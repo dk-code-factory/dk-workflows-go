@@ -157,7 +157,7 @@ func loadPrefix(options Options, snapshot value.Map) (*importedPrefix, error) {
 		if !singleModel(*receipt, imported.model) || source.Options.Model != imported.model || (options.Provider == "codex" && !strings.HasPrefix(imported.model, "gpt-") && !strings.HasPrefix(imported.model, "codex-")) || (options.Provider == "claude" && !strings.HasPrefix(imported.model, "claude-")) {
 			return nil, errors.New("prefix receipts must agree on the actual provider model")
 		}
-		original, err := value.Object([]byte(receipt.Text))
+		original, err := workflow.DecodeReport(receipt.Text)
 		if err != nil || !value.Equal(original, stage.Report) {
 			return nil, errors.New("prefix outcome differs from original native report")
 		}

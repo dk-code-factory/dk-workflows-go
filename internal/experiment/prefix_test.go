@@ -250,3 +250,38 @@ func TestValidateCapturedPrefix(t *testing.T) {
 	}
 	t.Log(prefix.reference)
 }
+
+func TestPrefixUsesLiveStrictReportDecoding(t *testing.T) {
+	for _, introduction := range []string{"", "Here are the results.\n"} {
+		t.Run(fmt.Sprintf("prose=%t", introduction != ""), func(t *testing.T) {
+			_, path, snapshot := prefixFixture(t)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var source Run
+			if err := json.Unmarshal(data, &source); err != nil {
+				t.Fatal(err)
+			}
+			for n := 0; n < 2; n++ {
+				result := value.Obj(source.Receipts[n]["result"])
+				text := introduction + "```json\n" + value.String(result["text"]) + "\n```"
+				result["text"] = text
+				source.Stages[n].Original = []byte(text)
+			}
+			if err := storage.Write(path, source); err != nil {
+				t.Fatal(err)
+			}
+			options := source.Options
+			options.Prefix = path
+			prefix, err := loadPrefix(options, snapshot)
+			if introduction != "" {
+				if err == nil {
+					t.Fatal("prose-prefixed report imported", prefix)
+				}
+			} else if err != nil || len(prefix.stages) != 2 {
+				t.Fatal("supported exact JSON fence rejected", prefix, err)
+			}
+		})
+	}
+}

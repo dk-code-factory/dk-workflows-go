@@ -233,6 +233,11 @@ func (w *SDKWorker) Prepare(ctx context.Context, request Request) (agents.AgentC
 	}
 	return cfg, string(prompt), nil
 }
+
+// DecodeReport applies the same strict report contract as live leaf execution.
+// Only a JSON object or an exact JSON fence is accepted, never surrounding prose.
+func DecodeReport(text string) (value.Map, error) { return parseReport(text) }
+
 func parseReport(text string) (value.Map, error) {
 	s := strings.TrimSpace(text)
 	if strings.HasPrefix(s, "```json\n") && strings.HasSuffix(s, "\n```") {
