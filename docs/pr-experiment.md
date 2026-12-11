@@ -59,3 +59,26 @@ the comparison. Do not count a documented compatibility decision as an
 unambiguous implementation defect. Native tokenizers, cache state and stochastic
 leaf behavior differ: compare modes within a provider and PR, and show coordinator
 usage separately. Token valuations are not subscription invoices.
+
+The optional `--handoffs` candidate changes only predecessor delivery in this
+bounded experiment. It keeps the full review for verification, then supplies the
+full verifier report to progress and the full verifier and progress reports to
+postcheck. The original review is omitted from those last two requests only when
+the verifier explicitly accounts for every candidate and repeats the complete
+details of every confirmed finding. Missing dispositions, unknown review fields,
+partial reports, or incomplete confirmed findings retain the full history. All
+original stage reports remain in `stages.json` and `result.json`.
+
+The option defaults to false. Custom workflow tasks retain the engine's existing
+delivery of every prior report unless an application explicitly supplies an
+`Engine.Dependencies` selector. Selectors can run concurrently for sibling tasks
+and must not mutate prior outcomes. A selector error prevents that leaf submission
+and follows the task's existing required/optional failure rules.
+
+Candidate cells have a `-handoffs` suffix and include `handoffs.json`, with the
+kept predecessor IDs and canonical before/after byte counts and SHA-256 hashes
+for each stage. Byte reductions are a diagnostic, not a token-saving claim. Use
+fresh native receipts from matched runs to compare tokens and retain all failed
+attempts. This option leaves incoming review and the initial independent review
+and verification requests unchanged, apart from the native receipt IDs that differ
+between all fresh runs.

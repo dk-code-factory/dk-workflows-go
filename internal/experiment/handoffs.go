@@ -38,6 +38,9 @@ func verificationCoversReview(review, verification workflow.Outcome) bool {
 	if !review.Complete || !verification.Complete || review.Error != "" || verification.Error != "" {
 		return false
 	}
+	if !value.Bool(review.Report["complete"]) || !value.Bool(verification.Report["complete"]) {
+		return false
+	}
 	// Extra review fields may carry information outside this bounded contract.
 	// Keep those reports intact in the handoff instead of guessing relevance.
 	for key := range review.Report {

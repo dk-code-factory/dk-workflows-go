@@ -82,6 +82,8 @@ func TestRejectedAndUnverifiedCandidateDispositionsSurvive(t *testing.T) {
 type handoffBackend struct {
 	base         fakeBackend
 	dependencies map[string]int
+	prompts      map[string]string
+	instructions map[string]string
 }
 
 func (b *handoffBackend) Run(ctx context.Context, r agents.Request, emit func(agents.Event)) (agents.Response, error) {
@@ -91,8 +93,55 @@ func (b *handoffBackend) Run(ctx context.Context, r agents.Request, emit func(ag
 	}
 	if id := value.String(payload["assignment"]); id != "coordinator" {
 		b.dependencies[id] = len(value.List(value.Obj(payload["inputs"])["previous"]))
+		if b.prompts != nil {
+			b.prompts[id] = r.Prompt
+			b.instructions[id] = r.Agent.Instructions
+		}
 	}
 	return b.base.Run(ctx, r, emit)
+}
+
+func TestHandoffLeavesReviewersAndIncomingPayloadsUnchanged(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		for _, mode := range []string{"go", "agent"} {
+			root := fixture(t, own)
+			backends := []*handoffBackend{}
+			for _, handoffs := range []bool{false, true} {
+				backend := &handoffBackend{base: fakeBackend{wantWrite: own}, dependencies: map[string]int{}, prompts: map[string]string{}, instructions: map[string]string{}}
+				run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: time.Second, Handoffs: handoffs})
+				if err != nil || !run.Complete {
+					t.Fatalf("%s own=%v handoffs=%v: %v", mode, own, handoffs, err)
+				}
+				backends = append(backends, backend)
+			}
+			for stage, prompt := range backends[0].prompts {
+				if stage == "experiment/0" || stage == "experiment/1" {
+					if normalizedReceiptIDs(t, prompt) != normalizedReceiptIDs(t, backends[1].prompts[stage]) {
+						t.Fatalf("%s own=%v changed %s reviewer payload", mode, own, stage)
+					}
+				}
+				if backends[0].instructions[stage] != backends[1].instructions[stage] {
+					t.Fatalf("changed %s semantic instructions", stage)
+				}
+			}
+		}
+	}
+}
+
+func normalizedReceiptIDs(t *testing.T, prompt string) string {
+	t.Helper()
+	payload, err := value.Object([]byte(prompt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prior := range value.List(value.Obj(payload["inputs"])["previous"]) {
+		value.Obj(prior)["evidence"] = "<native-receipt-id>"
+	}
+	data, err := value.Canonical(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func TestBothSchedulersUseSameOptInDependencies(t *testing.T) {
