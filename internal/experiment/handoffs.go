@@ -83,7 +83,25 @@ func verificationCoversReview(review, verification workflow.Outcome) bool {
 	}
 	seen := map[string]bool{}
 	for _, raw := range candidates {
-		id := value.String(value.Obj(raw)["id"])
+		candidate := value.Obj(raw)
+		// Candidate extensions can carry fix constraints or source material that
+		// the verifier did not repeat. Unknown nested structures also fall back;
+		// the bounded finding contract uses primitive values only.
+		for key, field := range candidate {
+			switch key {
+			case "id", "title", "path", "severity", "reason", "scenario", "disposition":
+				if !value.Text(field) {
+					return false
+				}
+			case "line":
+				if value.Int(field) <= 0 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		id := value.String(candidate["id"])
 		if id == "" || seen[id] || statuses[id] == "" || (statuses[id] == "confirmed") != findings[id] {
 			return false
 		}

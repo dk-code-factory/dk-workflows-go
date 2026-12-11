@@ -44,6 +44,18 @@ func TestBoundedHandoffsPreserveCompleteRequiredReports(t *testing.T) {
 func TestIncompleteOrUnknownCandidateContractsKeepFullHistory(t *testing.T) {
 	for _, mutation := range []func([]workflow.Outcome){
 		func(p []workflow.Outcome) { p[0].Report["custom_review_field"] = "do not discard" },
+		func(p []workflow.Outcome) {
+			value.Obj(value.List(p[0].Report["findings"])[0])["fix_constraints"] = value.Map{"preserve": []any{"backwards compatibility"}}
+		},
+		func(p []workflow.Outcome) {
+			value.Obj(value.List(p[0].Report["findings"])[0])["proposed_patch"] = "must not disappear"
+		},
+		func(p []workflow.Outcome) {
+			value.Obj(value.List(p[0].Report["findings"])[0])["source_urls"] = []any{"https://example.invalid/source"}
+		},
+		func(p []workflow.Outcome) {
+			value.Obj(value.List(p[0].Report["findings"])[0])["reason"] = value.Map{"additional_constraint": "unknown nested structure"}
+		},
 		func(p []workflow.Outcome) { delete(p[0].Report, "findings") },
 		func(p []workflow.Outcome) { p[0].Error = "partial" },
 		func(p []workflow.Outcome) { p[1].Complete = false },
