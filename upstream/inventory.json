@@ -1698,154 +1698,183 @@
     {
       "defaults": "codex/skills/dk-alternatives-review/config.json",
       "skill": "dk-workflows:dk-alternatives-review",
+      "source_sha256": "e76257c5ebd78acd6b34d196dab107dcecce5bef7b4cbc12bd114484f19b7b5d",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-asd-ste100/config.json",
       "skill": "dk-workflows:dk-asd-ste100",
+      "source_sha256": "b811d3d5deb925c92ab71409a12a15e29f2045c9043df9d3d76fd9fddfa59f0b",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-ci/config.json",
       "scope": "Read-only Go CI polling and pure classifier; repair/rerun/live waiver controllers remain.",
       "skill": "dk-workflows:dk-ci",
+      "source_sha256": "ab1b6bbafa66c8d47c67f575a112de8b6d43c267e59162ba1d1385c35a9d6ad9",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-ci-approve/config.json",
       "skill": "dk-workflows:dk-ci-approve",
+      "source_sha256": "a983686a07a79037b12fe19c0806889cdd953321aeb3ac9797fdb207f89499c4",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-ci-flakes/config.json",
       "skill": "dk-workflows:dk-ci-flakes",
+      "source_sha256": "114b012be17715b64ae918412d80e583cacda05c6be8619084991c084bded159",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-code-simplify/config.json",
       "skill": "dk-workflows:dk-code-simplify",
+      "source_sha256": "a4f50f59c1c3446880bff16afd128ff0639b9a94faa73133c07c3291cc3aa819",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-commit-message/config.json",
       "skill": "dk-workflows:dk-commit-message",
+      "source_sha256": "4d69460b2c24d0f5116058075a460f625ebf38903aa061316c56322105a18cbd",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-commit-split/config.json",
       "skill": "dk-workflows:dk-commit-split",
+      "source_sha256": "fec3f944e12bf747dbe854adc7b08987c0f844ebb4fdcbb8e994cbabd708af58",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-config/config.json",
       "scope": "Configuration inspection and native prompt resolution. Request-bound edits and history migration remain blocked.",
       "skill": "dk-workflows:dk-config",
+      "source_sha256": "991654042ce3091fc019e5925874e5090a39c88631ccc6da094720bda44aabb8",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-issue/config.json",
       "skill": "dk-workflows:dk-issue",
+      "source_sha256": "31a2930d1498f11f7222e5cd901b8f44e9b6f95adc01b2cee589b0ba1fda5436",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-issue-alternatives/config.json",
       "skill": "dk-workflows:dk-issue-alternatives",
+      "source_sha256": "133bb0f539444ae4254f23dc87b509d35fadf7ab4f4207860ecfd867a0d083ee",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-plain-english/config.json",
       "skill": "dk-workflows:dk-plain-english",
+      "source_sha256": "5123a5179f547aca1a922affcc1e46a1ced6ca3d3fd83cfdbaddd97484ca8869",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-alternatives/config.json",
       "skill": "dk-workflows:dk-pr-alternatives",
+      "source_sha256": "a1ab9a8f8f9d16e1ed246576b083c10e6c3f483615d191cab98e9389c93a1a8f",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-approvers/config.json",
       "skill": "dk-workflows:dk-pr-approvers",
+      "source_sha256": "14c4191a8384e1c5d8ccaa425a8f1e733ac9303039cdc3f092569d784843338e",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-decisions/config.json",
       "skill": "dk-workflows:dk-pr-decisions",
+      "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-description/config.json",
       "skill": "dk-workflows:dk-pr-description",
+      "source_sha256": "3a0dc30e1e831fdece7da5f00aa978de5af154a2110dc4250d2dfbe29ffb53d0",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-feedback-address/config.json",
       "skill": "dk-workflows:dk-pr-feedback-address",
+      "source_sha256": "cf2fa74d0529174a879eb2f71a875f80fc3b45ce2f4d96f1e1fdc66687ddbd0c",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-feedback-read/config.json",
       "scope": "Complete conversation/thread collection; finding-specific history extraction remains.",
       "skill": "dk-workflows:dk-pr-feedback-read",
+      "source_sha256": "b13920dfff7920c2eafaf397c9cd9d5f9357179882b0a05a1cb494ff29a41b2c",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-pr-feedback-reply/config.json",
       "skill": "dk-workflows:dk-pr-feedback-reply",
+      "source_sha256": "eb73a4e92159dd03bdee9df5ae34d5eaefff9a2ef020c3dc38b95c6fa154c1ea",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-fix/config.json",
       "scope": "Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers.",
       "skill": "dk-workflows:dk-pr-fix",
+      "source_sha256": "15104046c0261479fdb3f967d77b88c800081a8fec87d81306736625c95fb15d",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-pr-iter/config.json",
       "scope": "Go ownership/configured routing; downstream workflows retain their own incomplete controller coverage.",
       "skill": "dk-workflows:dk-pr-iter",
+      "source_sha256": "1dab4ee85b77969c519bad4eaa4d948e8ecb71ed496a4d683fce9d8ece194530",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-pr-publish/config.json",
       "skill": "dk-workflows:dk-pr-publish",
+      "source_sha256": "517f4060a89d613655c25df6f01ac0c1aaae406bb0f4f1b284b9b9df972c2c7c",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-review/config.json",
       "scope": "Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers.",
       "skill": "dk-workflows:dk-pr-review",
+      "source_sha256": "434a05ff3cb62177db533abfebc769cbcf63101f592f50a25d1708eacf07df86",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-pr-review-alternatives/config.json",
       "skill": "dk-workflows:dk-pr-review-alternatives",
+      "source_sha256": "f778383e6afb3172ec109b950ddc00f073f276a721d2ad6836161cb82d6b152a",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-review-post/config.json",
       "skill": "dk-workflows:dk-pr-review-post",
+      "source_sha256": "12c7ba40c40de08f0ae36781ca71f7ce46fa0c7b004984addcf219fd33cd0f07",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-reviewers-run/config.json",
       "scope": "Configured sequential/parallel scheduling. External reviewer plugin contracts and finding-verification publication gates remain.",
       "skill": "dk-workflows:dk-pr-reviewers-run",
+      "source_sha256": "992f61e160c54e1aef9757bbc1fb0914ec130edd4009be6922a84a975930a12c",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-pr-split/config.json",
       "skill": "dk-workflows:dk-pr-split",
+      "source_sha256": "0ea680f3feddc51b70e022c0fbfb4f28a6844c23cabf0c653c9e54546eb3a0ba",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-preferences/config.json",
       "scope": "Deterministic catalog/selector/handoff/proposal/CAS commit operations. Semantic admission remains.",
       "skill": "dk-workflows:dk-preferences",
+      "source_sha256": "ba74794a7124bc6c0cd2ea499a52b71eb9b6fa436ff9d3dde8b19e8d45be5830",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-repo-onboard/config.json",
       "skill": "dk-workflows:dk-repo-onboard",
+      "source_sha256": "6b77ba4105db7f437b5b8d688370b817d11d02ca9bc59b84541a0e2e5145dcab",
       "status": "pending"
     }
   ],

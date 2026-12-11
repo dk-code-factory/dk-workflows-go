@@ -23,7 +23,7 @@ jobs:
         with:
           go-version: stable
           cache: true
-      - run: go test -race ./...
+      - run: go test -race ./internal/... ./cmd/... .
       - name: Read candidate source contracts without executing upstream code
         run: go run ./cmd/source-inventory --source candidate-source --candidate --output compatibility-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

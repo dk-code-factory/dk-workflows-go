@@ -132,16 +132,47 @@ func run() error {
 		}
 		report[key] = modules
 	}
-	if !*candidate {
-		for _, raw := range value.List(report["skills"]) {
-			m := value.Obj(raw)
-			if annotation := value.Obj(coverage[value.String(m["skill"])]); annotation != nil {
-				for key, v := range annotation {
+	oldSkills := map[string]value.Map{}
+	for _, raw := range value.List(report["skills"]) {
+		m := value.Obj(raw)
+		oldSkills[value.String(m["skill"])] = m
+	}
+	entries, err := os.ReadDir(filepath.Join(*source, "codex", "skills"))
+	if err != nil {
+		return err
+	}
+	skills := []any{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		relative := filepath.Join("codex", "skills", entry.Name())
+		if _, err := os.Stat(filepath.Join(*source, relative, "config.json")); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		resource, err := tasks.Resource(filepath.Join(*source, relative))
+		if err != nil {
+			return err
+		}
+		identity := "dk-workflows:" + entry.Name()
+		m := value.Map{"skill": identity, "defaults": filepath.ToSlash(filepath.Join(relative, "config.json")), "source_sha256": value.MustDigest(resource), "status": "pending"}
+		if old := oldSkills[identity]; old != nil && (!*candidate || old["source_sha256"] == m["source_sha256"]) {
+			for _, key := range []string{"status", "goImplementation", "scope"} {
+				if v, ok := old[key]; ok {
 					m[key] = v
 				}
 			}
 		}
+		if !*candidate {
+			if annotation := value.Obj(coverage[identity]); annotation != nil {
+				m = value.Merge(m, annotation)
+			}
+		}
+		skills = append(skills, m)
 	}
+	report["skills"] = skills
 	if *candidate && commit != report["commit"] {
 		report["supported_commit"] = report["commit"]
 		report["commit"] = commit
