@@ -59,7 +59,15 @@ func verificationCoversReview(review, verification workflow.Outcome) bool {
 		return false
 	}
 	statuses := map[string]string{}
-	for _, raw := range value.List(verification.Report["verifications"]) {
+	var verifications []any
+	if raw, present := verification.Report["verifications"]; present {
+		var ok bool
+		verifications, ok = raw.([]any)
+		if !ok {
+			return false
+		}
+	}
+	for _, raw := range verifications {
 		entry := value.Obj(raw)
 		id, disposition := value.String(entry["id"]), value.String(entry["disposition"])
 		if id == "" || statuses[id] != "" || (disposition != "confirmed" && disposition != "rejected" && disposition != "unverified") {
@@ -106,6 +114,14 @@ func verificationCoversReview(review, verification workflow.Outcome) bool {
 			return false
 		}
 		seen[id] = true
+	}
+	if len(statuses) != len(seen) {
+		return false
+	}
+	for id := range findings {
+		if !seen[id] {
+			return false
+		}
 	}
 	return true
 }

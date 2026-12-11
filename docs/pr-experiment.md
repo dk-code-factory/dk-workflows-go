@@ -93,7 +93,14 @@ go run ./cmd/pr-experiment --root /absolute/downstream --pr 865 --provider codex
 
 Populate the downstream root with the exact same immutable snapshots and source
 objects first. This local fixture mode accepts only owned PRs with paged evidence
-and Go scheduling. It checks the snapshot digest, complete identical snapshot and
+and Go scheduling. Produce the baseline with an explicit `--model` and use the
+same compiled experiment executable in both arms. Each actual leaf submission
+records a fingerprint of its complete generated request, prompt, instructions,
+native configuration, tool schemas, billing and approval policy, and executable
+SHA-256. Only the absolute checkout directory is normalized to the pinned head.
+An imported prefix must match those originally captured fingerprints before its
+reports can be reused. Older baselines without these contracts are rejected.
+It also checks the snapshot digest, complete identical snapshot and
 head, original successful native receipts, actual model, unchanged report bodies,
 read-only prefix tools and original coverage. It pins fresh downstream work to
 the imported actual model and fails if a new receipt reports a different model.
@@ -102,3 +109,6 @@ under `imported_prefix`; `receipts` contains only newly accepted progress and
 postcheck work. Imported charges are zero, and the original artifacts are left
 intact. Cells append `-prefix` to their identity. This is an explicit experiment
 fixture import, not automatic runtime conversation recovery or a fresh review.
+Keep the original prefix's cold usage in the experiment report. When presenting
+whole-graph estimates, add that same original prefix usage to both downstream
+arms; do not count the explicit fixture import as a handoff saving.

@@ -145,6 +145,7 @@ type Options struct {
 	Paged                         bool
 	Handoffs                      bool
 	Prefix                        string
+	Model                         string
 }
 type Run struct {
 	Options          Options            `json:"options"`
@@ -164,6 +165,7 @@ type Run struct {
 	Coverage         value.Map          `json:"coverage,omitempty"`
 	HandoffAudit     []value.Map        `json:"handoff_audit,omitempty"`
 	ImportedPrefix   value.Map          `json:"imported_prefix,omitempty"`
+	RequestContracts map[string]string  `json:"request_contracts,omitempty"`
 }
 
 // Execute refuses to overwrite evidence or replay interrupted paid work.
@@ -192,6 +194,10 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 		if e != nil {
 			return result, e
 		}
+		if o.Model != "" && o.Model != prefix.model {
+			return result, errors.New("requested model differs from imported prefix")
+		}
+		o.Model = prefix.model
 	}
 	cell := filepath.Join(root, "runs", fmt.Sprintf("%d-%s-%s", o.Number, o.Provider, o.Mode))
 	if o.Paged {
@@ -280,9 +286,19 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	if result.Route == "own_pr" {
 		stages = append(stages, "progress", "postcheck")
 	}
-	worker := &workflow.SDKWorker{Config: loader, Repository: engine.Repository, Provider: agents.Provider(o.Provider), Backend: runtime, Directory: checkout, Concurrency: 1, OnResult: saveReceipt}
-	if prefix != nil {
-		worker.Model = prefix.model
+	worker := &workflow.SDKWorker{Config: loader, Repository: engine.Repository, Provider: agents.Provider(o.Provider), Model: o.Model, Backend: runtime, Directory: checkout, Concurrency: 1, OnResult: saveReceipt}
+	worker.OnPrepared = func(request workflow.Request, cfg agents.AgentConfig, prompt string) error {
+		hash, e := requestFingerprint(request, cfg, prompt, snapshot)
+		if e != nil {
+			return e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if result.RequestContracts == nil {
+			result.RequestContracts = map[string]string{}
+		}
+		result.RequestContracts[request.ID] = hash
+		return storage.Write(filepath.Join(cell, "requests.json"), result.RequestContracts)
 	}
 	logTool := func(stage, name string, fn func(context.Context, json.RawMessage) (any, error)) func(context.Context, json.RawMessage) (any, error) {
 		return func(c context.Context, b json.RawMessage) (any, error) {
@@ -365,7 +381,7 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	// deadline rules in both scheduling modes.
 	var leaf workflow.Worker = worker
 	if prefix != nil {
-		leaf = &prefixWorker{next: worker, prefix: prefix}
+		leaf = &prefixWorker{next: worker, prefix: prefix, snapshot: snapshot}
 	}
 	records := &recordWorker{worker: leaf, timeout: o.StageTimeout, save: func(r workflow.Request, out workflow.Outcome, e error) error {
 		mu.Lock()

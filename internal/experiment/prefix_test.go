@@ -9,11 +9,54 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dkropachev/dk-workflows-go/internal/config"
 	"github.com/dkropachev/dk-workflows-go/internal/github"
 	"github.com/dkropachev/dk-workflows-go/internal/storage"
 	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dkropachev/dk-workflows-go/internal/workflow"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
+
+func TestRequestFingerprintBindsAssignmentNativeControlsAndTools(t *testing.T) {
+	snapshot := value.Map{"head": "pinned", "fingerprint": "snapshot"}
+	worker := &workflow.SDKWorker{Provider: agents.Codex, Model: "gpt-fixture", Directory: t.TempDir()}
+	request := workflow.Request{ID: "experiment/0", Role: "worker", Invocation: config.Invocation{Instructions: "Review", Options: value.Map{}}, Inputs: value.Map{"head": "pinned"}}
+	cfg, prompt, err := worker.Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := requestFingerprint(request, cfg, prompt, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*workflow.Request, *agents.AgentConfig, *string){
+		func(r *workflow.Request, _ *agents.AgentConfig, _ *string) {
+			r.Invocation.Instructions = "Different review"
+		},
+		func(_ *workflow.Request, c *agents.AgentConfig, _ *string) {
+			c.Instructions += "Different native prompt"
+		},
+		func(_ *workflow.Request, c *agents.AgentConfig, _ *string) { c.Model = "gpt-other" },
+		func(_ *workflow.Request, c *agents.AgentConfig, _ *string) {
+			c.Native = value.Map{"thread": value.Map{"approvalPolicy": "always"}}
+		},
+		func(_ *workflow.Request, c *agents.AgentConfig, _ *string) {
+			c.Tools = []agents.Tool{{Name: "shell", InputSchema: value.Map{"type": "object"}}}
+		},
+		func(_ *workflow.Request, _ *agents.AgentConfig, text *string) { *text += "changed input" },
+	} {
+		copyRequest, copyConfig, copyPrompt := request, cfg, prompt
+		mutate(&copyRequest, &copyConfig, &copyPrompt)
+		after, err := requestFingerprint(copyRequest, copyConfig, copyPrompt, snapshot)
+		if err != nil || before == after {
+			t.Fatal("contract did not bind a changed input", err)
+		}
+	}
+	cfg.Directory = t.TempDir()
+	if after, err := requestFingerprint(request, cfg, prompt, snapshot); err != nil || after != before {
+		t.Fatal("same pinned source cannot use a distinct checkout", err)
+	}
+}
 
 func TestLegacyTypedSnapshotDigestSurvivesJSONPersistence(t *testing.T) {
 	snapshot := value.Map{"head": "commit", "route": "own_pr", "pr": github.Pull{Head: "commit", Number: 1, AuthorID: 2}}
@@ -85,7 +128,7 @@ func prefixFixture(t *testing.T) (string, string, value.Map) {
 		t.Fatal(err)
 	}
 	backend := &prefixBackend{}
-	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: time.Second, Paged: true})
+	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: time.Second, Paged: true, Model: "gpt-fixture"})
 	if err != nil || !run.Complete || len(backend.calls) != 4 {
 		t.Fatal(run, err, backend.calls)
 	}
@@ -141,6 +184,9 @@ func TestPrefixMismatchFailsBeforeModelSubmission(t *testing.T) {
 		func(r *Run) { r.Tools = nil },
 		func(r *Run) { r.Options.Paged = false },
 		func(r *Run) { r.Options.Prefix = "recursive" },
+		func(r *Run) { r.Options.Model = "" },
+		func(r *Run) { r.RequestContracts = nil },
+		func(r *Run) { r.RequestContracts["experiment/0"] = "different actual request" },
 		func(r *Run) { r.Route = "other_pr" },
 	}
 	for n, mutation := range mutations {

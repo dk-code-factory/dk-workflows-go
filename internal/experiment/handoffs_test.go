@@ -60,6 +60,12 @@ func TestIncompleteOrUnknownCandidateContractsKeepFullHistory(t *testing.T) {
 		func(p []workflow.Outcome) { p[0].Error = "partial" },
 		func(p []workflow.Outcome) { p[1].Complete = false },
 		func(p []workflow.Outcome) { delete(p[1].Report, "verifications") },
+		func(p []workflow.Outcome) { p[1].Report["verifications"] = nil },
+		func(p []workflow.Outcome) { p[1].Report["verifications"] = value.Map{} },
+		func(p []workflow.Outcome) {
+			p[1].Report["verifications"] = append(value.List(p[1].Report["verifications"]), value.Map{"id": "phantom", "disposition": "confirmed"})
+		},
+		func(p []workflow.Outcome) { p[0].Report["findings"] = []any{} },
 		func(p []workflow.Outcome) {
 			p[1].Report["verifications"] = []any{value.Map{"id": "other", "disposition": "confirmed"}}
 		},

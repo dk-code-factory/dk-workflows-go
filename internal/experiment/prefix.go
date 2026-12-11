@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/dkropachev/dk-workflows-go/internal/github"
 	"github.com/dkropachev/dk-workflows-go/internal/storage"
@@ -26,6 +27,35 @@ type importedPrefix struct {
 	model     string
 	coverage  map[string]map[string]map[int]bool
 	reference value.Map
+	contracts map[string]string
+}
+
+var executableContract struct {
+	once sync.Once
+	hash string
+	err  error
+}
+
+func requestFingerprint(request workflow.Request, cfg agents.AgentConfig, prompt string, snapshot value.Map) (string, error) {
+	executableContract.once.Do(func() {
+		var path string
+		path, executableContract.err = os.Executable()
+		if executableContract.err == nil {
+			var data []byte
+			data, executableContract.err = os.ReadFile(path)
+			if executableContract.err == nil {
+				executableContract.hash = value.Hash(data)
+			}
+		}
+	})
+	if executableContract.err != nil {
+		return "", executableContract.err
+	}
+	// Executable identity binds Go handler behavior and the SDK's pinned native
+	// versions, not only tool names. Different checkouts of the same pinned tree
+	// have different absolute directories; nothing else is normalized.
+	cfg.Directory = "pinned-checkout:" + value.String(snapshot["head"])
+	return value.Digest(value.Map{"schema": "local-pr-leaf-v1", "executable_sha256": executableContract.hash, "snapshot_fingerprint": snapshot["fingerprint"], "request": request, "prompt": prompt, "agent": cfg, "billing": string(cfg.Billing), "approval_policy": "deny"})
 }
 
 func snapshotEvidence(snapshot value.Map) map[string]any {
@@ -90,11 +120,14 @@ func loadPrefix(options Options, snapshot value.Map) (*importedPrefix, error) {
 	if err != nil || !snapshotIdentity(sourceSnapshot) || !value.Equal(snapshot, sourceSnapshot) {
 		return nil, errors.New("prefix source snapshot/head differ from current pinned evidence")
 	}
-	imported := &importedPrefix{coverage: map[string]map[string]map[int]bool{}}
+	imported := &importedPrefix{coverage: map[string]map[string]map[int]bool{}, contracts: source.RequestContracts}
 	receiptIDs := []any{}
 	reportDigests := []any{}
 	for n, stage := range source.Stages[:2] {
 		id := fmt.Sprintf("experiment/%d", n)
+		if source.RequestContracts[id] == "" || source.Options.Model == "" {
+			return nil, errors.New("prefix lacks an originally captured explicit-model request contract")
+		}
 		if stage.ID != id || !stage.Complete || stage.Error != "" || !value.Bool(stage.Report["complete"]) || stage.Evidence == "" || stage.Reused {
 			return nil, errors.New("prefix stage must be an original complete read-only outcome")
 		}
@@ -121,7 +154,7 @@ func loadPrefix(options Options, snapshot value.Map) (*importedPrefix, error) {
 		if n == 0 {
 			imported.model = receipt.Cost.Models[0].Model
 		}
-		if !singleModel(*receipt, imported.model) || (options.Provider == "codex" && !strings.HasPrefix(imported.model, "gpt-") && !strings.HasPrefix(imported.model, "codex-")) || (options.Provider == "claude" && !strings.HasPrefix(imported.model, "claude-")) {
+		if !singleModel(*receipt, imported.model) || source.Options.Model != imported.model || (options.Provider == "codex" && !strings.HasPrefix(imported.model, "gpt-") && !strings.HasPrefix(imported.model, "codex-")) || (options.Provider == "claude" && !strings.HasPrefix(imported.model, "claude-")) {
 			return nil, errors.New("prefix receipts must agree on the actual provider model")
 		}
 		original, err := value.Object([]byte(receipt.Text))
@@ -206,8 +239,9 @@ func (p *importedPrefix) restoreCoverage(reader *evidenceReader) error {
 }
 
 type prefixWorker struct {
-	next   workflow.Worker
-	prefix *importedPrefix
+	next     *workflow.SDKWorker
+	prefix   *importedPrefix
+	snapshot value.Map
 }
 
 func (w *prefixWorker) Execute(ctx context.Context, request workflow.Request) (workflow.Outcome, error) {
@@ -215,6 +249,19 @@ func (w *prefixWorker) Execute(ctx context.Context, request workflow.Request) (w
 		if request.ID == stage.ID {
 			if err := ctx.Err(); err != nil {
 				return workflow.Outcome{ID: request.ID}, err
+			}
+			cfg, prompt, err := w.next.Prepare(ctx, request)
+			if err != nil {
+				return workflow.Outcome{ID: request.ID}, err
+			}
+			hash, err := requestFingerprint(request, cfg, prompt, w.snapshot)
+			if err != nil || hash != w.prefix.contracts[request.ID] {
+				return workflow.Outcome{ID: request.ID}, errors.New("imported prefix request/native contract differs from current leaf")
+			}
+			if w.next.OnPrepared != nil {
+				if err := w.next.OnPrepared(request, cfg, prompt); err != nil {
+					return workflow.Outcome{ID: request.ID}, err
+				}
 			}
 			if request.Validate != nil {
 				if err := request.Validate(stage.Report); err != nil {
