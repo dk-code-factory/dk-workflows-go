@@ -123,6 +123,45 @@ func TestSourceToolsRejectEscapeAndUnauthorizedEdits(t *testing.T) {
 	}
 }
 
+func TestSourceToolsResolveAliasedCheckoutAndRetainConfinement(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "checkout")
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		filepath.Join(root, "source.py"):      "old\n",
+		filepath.Join(root, ".git", "config"): "private Git state",
+		filepath.Join(parent, "secret"):       "outside",
+	} {
+		if err := os.WriteFile(name, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(parent, "aliased-checkout")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(parent, "secret"), filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := searchTool(alias).Execute(context.Background(), json.RawMessage(`{"path":"source.py","query":"old"}`)); err != nil {
+		t.Fatal("valid source under aliased root rejected:", err)
+	}
+	if _, err := editTool(alias, []any{"source.py"}).Execute(context.Background(), json.RawMessage(`{"path":"source.py","old":"old","new":"new"}`)); err != nil {
+		t.Fatal("valid edit under aliased root rejected:", err)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "source.py"))
+	if err != nil || string(content) != "new\n" {
+		t.Fatal("aliased edit was not retained", string(content), err)
+	}
+	for _, name := range []string{"../secret", "escape", ".git/config"} {
+		if _, err := sourcePath(alias, name); err == nil {
+			t.Fatalf("aliased root admitted forbidden source %q", name)
+		}
+	}
+}
+
 type fakeBackend struct {
 	calls     []string
 	fail      bool
@@ -202,11 +241,13 @@ func fixture(t *testing.T, own bool) string {
 	return root
 }
 func TestBothSchedulersUseSameStagesAndNoReviewWrites(t *testing.T) {
+	// This checks correctness, not latency. Native assignment and receipt
+	// fixtures sync files, which can exceed one second on hosted race-test VMs.
 	for _, own := range []bool{false, true} {
 		root := fixture(t, own)
 		for _, mode := range []string{"go", "agent"} {
 			backend := &fakeBackend{wantWrite: own}
-			r, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: time.Second})
+			r, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: 15 * time.Second})
 			if e != nil {
 				t.Fatal(mode, e)
 			}
@@ -226,7 +267,7 @@ func TestBothSchedulersUseSameStagesAndNoReviewWrites(t *testing.T) {
 func TestFailureStopsDependenciesAndRetainsReceipt(t *testing.T) {
 	for _, mode := range []string{"go", "agent"} {
 		root := fixture(t, false)
-		r, _ := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: &fakeBackend{fail: true}, StageTimeout: time.Second})
+		r, _ := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: &fakeBackend{fail: true}, StageTimeout: 15 * time.Second})
 		if r.Complete || len(r.Stages) != 1 || len(r.Receipts) < 1 {
 			t.Fatalf("bad failure %s %+v", mode, r)
 		}

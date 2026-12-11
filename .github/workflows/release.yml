@@ -24,14 +24,20 @@ jobs:
         with:
           go-version: stable
           cache: true
-      - run: ./scripts/package-release.sh dist
+      - name: Package Linux and macOS archives
+        run: |
+          ./scripts/package-release.sh dist
+          ./scripts/verify-release.sh dist
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          args=(--verify-tag --generate-notes)
+          args=(--verify-tag --generate-notes --notes "CLI archives for Linux and macOS on amd64 and arm64. Native model runtime setup/execution currently requires Linux; macOS supports deterministic CLI commands. See README.md for feature coverage and setup.")
           if [[ "$RELEASE_TAG" == *-* ]]; then
             args+=(--prerelease)
           fi
-          gh release create "$RELEASE_TAG" dist/*.tar.gz dist/SHA256SUMS "${args[@]}"
+          gh release create "$RELEASE_TAG" \
+            dist/dk-workflows-go-{linux,darwin}-{amd64,arm64}.tar.gz \
+            dist/SHA256SUMS "${args[@]}"

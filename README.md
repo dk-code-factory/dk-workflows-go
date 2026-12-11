@@ -8,7 +8,7 @@ Production workflow helpers are Go. The runner never starts Python, Node, JavaSc
 
 ## Build and inspect
 
-Use Linux amd64/arm64 and Go 1.22 or newer. GitHub collection also requires authenticated `gh`; model execution requires an explicitly installed SDK runtime.
+Use Linux or macOS (amd64/arm64) and Go 1.22 or newer. GitHub collection also requires authenticated `gh`. The pinned SDK currently installs native model runtimes only on Linux; macOS supports the deterministic CLI commands, but native model setup/execution is not yet supported there.
 
 ```sh
 go build -o bin/dk-workflows ./cmd/dk-workflows
@@ -71,7 +71,29 @@ DK_WORKFLOWS_LIVE_RUNTIME=/absolute/private/runtime \
 go test -count=1 -run '^TestLiveRestrictedLeaves$' -v ./internal/workflow
 ```
 
-CI runs Go 1.22 and stable formatting, race tests, vet, dependency checks and Linux cross-builds. Tag releases package Linux amd64/arm64 binaries and checksums after those checks pass. Weekly compatibility reports read upstream source as data; they do not execute its scripts or automatically upgrade the supported contract.
+CI runs Go 1.22 and stable on Linux, plus stable Go on native Linux ARM64, Intel macOS and Apple Silicon macOS runners. Checks cover formatting, race tests, vet, dependency consistency and native CLI smoke tests. Every pull request also builds and verifies all four release archives.
+
+Download binaries from [GitHub Releases](https://github.com/dkropachev/dk-workflows-go/releases). Each release contains the CLI, examples, feature status and license:
+
+| Platform | Archive |
+| --- | --- |
+| Linux Intel/AMD | `dk-workflows-go-linux-amd64.tar.gz` |
+| Linux ARM64 | `dk-workflows-go-linux-arm64.tar.gz` |
+| macOS Intel | `dk-workflows-go-darwin-amd64.tar.gz` |
+| macOS Apple Silicon | `dk-workflows-go-darwin-arm64.tar.gz` |
+
+Verify downloads against the release's `SHA256SUMS` using `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS (download all four archives for the complete manifest check). Extract your archive and place its `dk-workflows` binary on your `PATH`. macOS binaries are not Apple Developer signed or notarized. Native model runtime support remains Linux-only; a macOS CLI release does not expand the SDK's provider bindings.
+
+Maintainers publish a release by pushing a version tag after merging its code:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The release workflow reruns the complete CI matrix before building, checking and publishing the four archives and checksums. Tags containing a hyphen, such as `v0.2.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.
+
+Weekly compatibility reports read upstream source as data; they do not execute its scripts or automatically upgrade the supported contract.
 
 The reference is pinned to upstream `3d9a6e7b6fc837082be3bbd295d23116ff7f71fa` (5.12.3). Refresh the inventory using Go:
 

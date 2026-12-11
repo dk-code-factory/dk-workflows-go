@@ -15,7 +15,9 @@ import (
 
 func TestAssignmentNativeFilesKeepDistinctConsumedBehavior(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "native")
-	if err := agents.PrepareRuntime(dir); err != nil {
+	// This tests assignment files against a fixture, not native setup (whose
+	// pinned provider binaries currently support Linux only).
+	if err := storage.Atomic(filepath.Join(dir, ".universal-runtime"), []byte("universal-ai-sdk-native-v2\n")); err != nil {
 		t.Fatal(err)
 	}
 	l := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}

@@ -218,7 +218,7 @@ func TestSelectiveExperimentPreservesReviewerAssignments(t *testing.T) {
 		backend   *toolProfileBackend
 		selective bool
 	}{{baseline, false}, {candidate, true}} {
-		out, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: c.backend, SelectiveSource: c.selective, StageTimeout: time.Second})
+		out, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: c.backend, SelectiveSource: c.selective, StageTimeout: 15 * time.Second})
 		if e != nil || !out.Complete {
 			t.Fatal("experiment failed", e)
 		}
