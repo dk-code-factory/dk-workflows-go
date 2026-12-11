@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dkropachev/dk-workflows-go/internal/config"
-	"github.com/dkropachev/dk-workflows-go/internal/storage"
-	"github.com/dkropachev/dk-workflows-go/internal/tasks"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 const recordGrace = 5 * time.Second

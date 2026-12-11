@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // Assessment implements the purpose-sensitive rubric contract introduced in

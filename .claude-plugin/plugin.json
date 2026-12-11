@@ -1,0 +1,12 @@
+{
+  "author": {
+    "name": "Dmitry Kropachev"
+  },
+  "description": "Thin workflow entry points; the Go runner owns configuration, state, orchestration and native workers.",
+  "license": "MIT",
+  "mcpServers": "./.mcp.claude.json",
+  "name": "dk-workflows-go",
+  "repository": "https://github.com/dk-code-factory/dk-workflows-go",
+  "skills": "./skills/",
+  "version": "0.2.0"
+}

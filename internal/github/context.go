@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dkropachev/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 )
 
 var remotePart = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)

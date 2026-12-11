@@ -15,11 +15,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dkropachev/dk-workflows-go/internal/config"
-	"github.com/dkropachev/dk-workflows-go/internal/github"
-	"github.com/dkropachev/dk-workflows-go/internal/storage"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
-	"github.com/dkropachev/dk-workflows-go/internal/workflow"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/workflow"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
 

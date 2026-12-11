@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 const threadsQuery = `query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){url headRefOid reviewThreads(first:100,after:$cursor){nodes{id isResolved isOutdated path line startLine diffSide startDiffSide resolvedBy{login} comments(first:100){nodes{id databaseId body url createdAt updatedAt author{login} originalCommit{oid} commit{oid} replyTo{id} pullRequestReview{id databaseId state}} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}}}}}`

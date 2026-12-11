@@ -6,6 +6,43 @@ A standalone Go workflow runner built on [universal-ai-sdk](https://github.com/d
 
 Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its only direct subprocesses are native `git` and `gh`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
 
+## Codex and Claude Code plugin
+
+The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the same 29 entry names as the bundled catalog. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
+
+Install the matching platform archive from [Releases](https://github.com/dk-code-factory/dk-workflows-go/releases), put its `dk-workflows` executable on your `PATH`, and prepare/login to a private runtime as described below. Set `DK_WORKFLOWS_RUNTIME` in the host's environment if using a non-default runtime directory; the default is `XDG_DATA_HOME/dk-workflows-go/native` (or `~/.local/share/dk-workflows-go/native`). Optional `DK_WORKFLOWS_MODEL` selects an explicit default model. Provider-specific plugin wiring defaults to Codex in Codex and Claude in Claude Code; explicit saved/invocation agent settings still apply.
+
+For Claude Code:
+
+```text
+/plugin marketplace add dk-code-factory/dk-workflows-go
+/plugin install dk-workflows-go@dk-workflows-go
+/dk-workflows-go:dk-pr-iter https://github.com/OWNER/REPOSITORY/pull/NUMBER
+```
+
+For Codex:
+
+```sh
+codex plugin marketplace add dk-code-factory/dk-workflows-go
+codex plugin add dk-workflows-go@dk-workflows-go
+```
+
+Invoke a skill such as `$dk-workflows-go:dk-pr-iter`. A local checkout or extracted archive includes `.agents/plugins/marketplace.json` and `.codex-plugin/plugin.json`. The upstream `dk-workflows` plugin may remain installed; this plugin has its own identity and does not fall back to it.
+
+Both manifests start `dk-workflows plugin serve` directly through stdio, with no shell bootstrap, Python or JavaScript helper. Restart the host after installing/updating the executable so the MCP server uses the new binary. Plugin files and the binary must come from the same release. macOS supports deterministic controllers; native model leaves still require the SDK's Linux bindings.
+
+The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`; the plugin does not expose new publication dispatch or managed-edit capabilities.
+
+The Go server owns a FIFO queue with one workflow active at a time and the normal leaf concurrency within that workflow. Waiting cancels only waiting; use `cancel_workflow` to cancel accepted work. Closing the host cancels queued/running work cooperatively and preserves native receipts. Jobs are retained privately under `XDG_STATE_HOME/dk-workflows/v2/plugin-runs`, alongside the existing task namespace. Another session can inspect them; an active record whose owning server has disappeared becomes `interrupted`, never replayed automatically. After an uncertain start response, inspect `list_workflows` before submitting another request. Existing configuration, budgets and original results are not moved or reset.
+
+Plugin manifests and thin skills are generated in Go from the embedded catalog:
+
+```sh
+go run ./cmd/plugin-assets
+```
+
+CI verifies generated assets and runs protocol, queue, cancellation, interrupted-state, configuration and preflight integration fixtures. These checks do not claim that every catalog entry is fully implemented.
+
 ## Build and inspect
 
 Use Linux or macOS (amd64/arm64) and Go 1.22 or newer. GitHub collection also requires authenticated `gh`. The pinned SDK currently installs native model runtimes only on Linux; macOS supports the deterministic CLI commands, but native model setup/execution is not yet supported there.
@@ -73,7 +110,7 @@ go test -count=1 -run '^TestLiveRestrictedLeaves$' -v ./internal/workflow
 
 CI runs Go 1.22 and stable on Linux, plus stable Go on native Linux ARM64, Intel macOS and Apple Silicon macOS runners. Checks cover formatting, race tests, vet, dependency consistency and native CLI smoke tests. Every pull request also builds and verifies all four release archives.
 
-Download binaries from [GitHub Releases](https://github.com/dkropachev/dk-workflows-go/releases). Each release contains the CLI, examples, feature status and license:
+Download binaries from [GitHub Releases](https://github.com/dk-code-factory/dk-workflows-go/releases). Each release contains the CLI, both plugin manifests, marketplace catalogs, thin skills, examples, feature status and license:
 
 | Platform | Archive |
 | --- | --- |
@@ -87,8 +124,8 @@ Verify downloads against the release's `SHA256SUMS` using `sha256sum -c SHA256SU
 Maintainers publish a release by pushing a version tag after merging its code:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 The release workflow reruns the complete CI matrix before building, checking and publishing the four archives and checksums. Tags containing a hyphen, such as `v0.2.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.

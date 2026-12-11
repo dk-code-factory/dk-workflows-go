@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 type Locations struct {
@@ -130,6 +130,11 @@ func TryLock(path string) (func(), error) {
 		return nil, e
 	}
 	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }, nil
+}
+
+// LockHeld distinguishes live ownership from permission and filesystem errors.
+func LockHeld(err error) bool {
+	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
 }
 func Mutate(ctx context.Context, path string, initial value.Map, fn func(value.Map) error) error {
 	unlock, e := Lock(ctx, path+".lock")

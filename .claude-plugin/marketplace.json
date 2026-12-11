@@ -1,0 +1,14 @@
+{
+  "name": "dk-workflows-go",
+  "owner": {
+    "name": "dk-code-factory"
+  },
+  "plugins": [
+    {
+      "description": "Go-managed workflows with thin entry-point skills",
+      "name": "dk-workflows-go",
+      "source": "./",
+      "version": "0.2.0"
+    }
+  ]
+}

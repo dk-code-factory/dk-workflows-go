@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dkropachev/dk-workflows-go/internal/storage"
-	"github.com/dkropachev/dk-workflows-go/internal/tasks"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 func TestTaskStartFreshFlagReachesRetainedStore(t *testing.T) {

@@ -1,0 +1,428 @@
+// Package plugin provides a thin host transport for Go-owned workflow runs.
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+const Version = "0.2.0"
+
+// Input preserves the user's instruction separately from structured parameters.
+// The plugin namespace maps to the existing configuration namespace in Go.
+type Input struct {
+	Skill     string    `json:"skill"`
+	Request   string    `json:"request"`
+	Directory string    `json:"directory"`
+	PR        string    `json:"pr,omitempty"`
+	Options   value.Map `json:"options,omitempty"`
+	Agent     value.Map `json:"agent,omitempty"`
+	Inputs    value.Map `json:"inputs,omitempty"`
+}
+
+type Runner func(context.Context, string, Input) (value.Map, error)
+type record struct {
+	Schema  int       `json:"schema"`
+	ID      string    `json:"id"`
+	Input   Input     `json:"input"`
+	State   string    `json:"state"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+	Result  value.Map `json:"result,omitempty"`
+	Error   string    `json:"error,omitempty"`
+}
+type job struct {
+	mu     sync.Mutex
+	r      record
+	ctx    context.Context
+	cancel context.CancelFunc
+	unlock func()
+}
+type Manager struct {
+	root   string
+	runner Runner
+	ctx    context.Context
+	cancel context.CancelFunc
+	mu     sync.Mutex
+	active map[string]*job
+	queue  chan *job
+	done   chan struct{}
+	closed bool
+}
+
+// New serializes workflows; each workflow retains the CLI's leaf concurrency.
+// Another host can inspect the same durable records without replaying work.
+func New(ctx context.Context, loc storage.Locations, runner Runner) (*Manager, error) {
+	if runner == nil {
+		return nil, errors.New("workflow runner required")
+	}
+	root, err := loc.Path("tasks")
+	if err != nil {
+		return nil, err
+	}
+	root, err = storage.ResolveExisting(filepath.Join(root, "plugin-runs"))
+	if err != nil {
+		return nil, err
+	}
+	for p := root; filepath.Dir(p) != p; p = filepath.Dir(p) {
+		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			return nil, errors.New("plugin state must remain outside Git checkouts")
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	m := &Manager{root: root, runner: runner, ctx: ctx, cancel: cancel, active: map[string]*job{}, queue: make(chan *job, 64), done: make(chan struct{})}
+	go m.loop()
+	return m, nil
+}
+
+var runID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var prURL = regexp.MustCompile(`https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*`)
+
+func normalize(in Input) (Input, error) {
+	if in.Options == nil {
+		in.Options = value.Map{}
+	}
+	in.Skill = config.CanonicalSkill(strings.Replace(in.Skill, "dk-workflows-go:", "dk-workflows:", 1))
+	found := false
+	for _, s := range config.Catalog() {
+		found = found || s == in.Skill
+	}
+	if !found {
+		return in, errors.New("unknown bundled workflow skill")
+	}
+	if len(in.Request) > 1<<20 || strings.ContainsRune(in.Request, 0) {
+		return in, errors.New("request must be at most 1 MiB without NUL")
+	}
+	if !filepath.IsAbs(in.Directory) {
+		return in, errors.New("directory must be an absolute checkout path")
+	}
+	dir, err := filepath.EvalSymlinks(in.Directory)
+	if err != nil {
+		return in, errors.New("checkout directory is unavailable")
+	}
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return in, errors.New("checkout directory is unavailable")
+	}
+	in.Directory = dir
+	if in.PR == "" {
+		urls := prURL.FindAllString(in.Request, -1)
+		for _, u := range urls {
+			if in.PR != "" && in.PR != u {
+				return in, errors.New("multiple PR targets; supply one explicit pr parameter")
+			}
+			in.PR = u
+		}
+	}
+	if in.PR != "" {
+		match := prURL.FindString(in.PR)
+		if match != in.PR {
+			return in, errors.New("canonical PR URL required")
+		}
+		if _, err := tasks.Identity(strings.SplitN(strings.TrimPrefix(in.PR, "https://"), "/pull/", 2)[0], in.PR); err != nil {
+			return in, errors.New("canonical PR URL required")
+		}
+	}
+	if err := config.ValidateOptions(in.Skill, in.Options); err != nil {
+		return in, errors.New("invalid invocation options for selected skill")
+	}
+	invocation := value.Map{"skill": in.Skill, "options": in.Options}
+	if len(in.Agent) > 0 {
+		invocation["agent"] = in.Agent
+	}
+	if _, err := config.ParseInvocation(invocation); err != nil {
+		return in, errors.New("invalid workflow invocation or agent settings")
+	}
+	if in.Inputs == nil {
+		in.Inputs = value.Map{}
+	}
+	if in.Request != "" && (in.Skill == "dk-workflows:dk-config" || in.Skill == "dk-workflows:dk-preferences") && in.Inputs["action"] == nil {
+		return in, errors.New("this deterministic entry requires structured inputs.action; natural-language configuration admission is not yet ported")
+	}
+	return in, nil
+}
+
+func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
+	if in.Options == nil {
+		in.Options = value.Map{}
+	}
+	// Clone accepted data: a caller cannot change a queued request after return.
+	b, err := json.Marshal(in)
+	if err != nil {
+		return nil, errors.New("invalid workflow input")
+	}
+	if len(b) > 2<<20 {
+		return nil, errors.New("workflow input exceeds 2 MiB")
+	}
+	var acceptedInput Input
+	if err = json.Unmarshal(b, &acceptedInput); err != nil {
+		return nil, err
+	}
+	in = acceptedInput
+	in, err = normalize(in)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.ctx.Err() != nil {
+		return nil, errors.New("plugin server is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(m.queue) == cap(m.queue) {
+		return nil, errors.New("workflow queue is full")
+	}
+	if err := storage.Outside(m.root, in.Directory); err != nil {
+		return nil, err
+	}
+	id := tasks.ID()
+	dir := filepath.Join(m.root, id)
+	unlock, err := storage.TryLock(filepath.Join(dir, ".lock"))
+	if err != nil {
+		return nil, err
+	}
+	jobCtx, cancel := context.WithCancel(m.ctx)
+	j := &job{r: record{Schema: 1, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	if err = m.save(j); err != nil {
+		cancel()
+		unlock()
+		return nil, err
+	}
+	m.active[id] = j
+	accepted := public(j.r, false)
+	m.queue <- j
+	return accepted, nil
+}
+
+func (m *Manager) save(j *job) error {
+	j.r.Updated = time.Now().UTC()
+	return storage.Write(filepath.Join(m.root, j.r.ID, "run.json"), j.r)
+}
+func terminal(s string) bool { return s != "queued" && s != "running" }
+func public(r record, result bool) value.Map {
+	v := value.Map{"id": r.ID, "skill": r.Input.Skill, "directory": r.Input.Directory, "pr": r.Input.PR, "state": r.State, "created": r.Created, "updated": r.Updated}
+	if r.Error != "" {
+		v["error"] = r.Error
+	}
+	if result && r.Result != nil {
+		v["result"] = r.Result
+	}
+	return v
+}
+func (m *Manager) loop() {
+	defer close(m.done)
+	for j := range m.queue {
+		j.mu.Lock()
+		canRun := false
+		if j.ctx.Err() == nil {
+			j.r.State = "running"
+			if err := m.save(j); err == nil {
+				canRun = true
+			} else {
+				j.r.State, j.r.Error = "failed", "could not persist running state; no workflow work started"
+			}
+		}
+		id, in := j.r.ID, j.r.Input
+		j.mu.Unlock()
+		var result value.Map
+		var err error
+		if canRun {
+			result, err = m.runner(j.ctx, id, in)
+		}
+		j.mu.Lock()
+		if canRun {
+			j.r.Result, j.r.State = result, "succeeded"
+			if err != nil {
+				j.r.State, j.r.Error = "failed", err.Error()
+			}
+			if result["complete"] != true && err == nil {
+				j.r.State, j.r.Error = "failed", "workflow is incomplete"
+			}
+		}
+		if j.ctx.Err() != nil {
+			j.r.State, j.r.Error = "canceled", "workflow canceled; retained native receipts are preserved"
+		}
+		// If this write fails, the on-disk active record is reconciled as
+		// interrupted after unlock. Never manufacture a durable success.
+		_ = m.save(j)
+		j.mu.Unlock()
+		j.cancel()
+		j.unlock()
+		m.mu.Lock()
+		delete(m.active, j.r.ID)
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) Status(id string) (value.Map, error) {
+	if !runID.MatchString(id) {
+		return nil, errors.New("invalid workflow run id")
+	}
+	dir := filepath.Join(m.root, id)
+	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return nil, errors.New("workflow run not found or unreadable")
+	}
+	var r record
+	if decodeRecord(data, &r) != nil || r.Schema != 1 || r.ID != id || !validState(r.State) {
+		return nil, errors.New("damaged workflow run; retain state for recovery")
+	}
+	if !terminal(r.State) {
+		if unlock, err := storage.TryLock(filepath.Join(dir, ".lock")); err == nil {
+			defer unlock()
+			// Re-read under the lock: another process might have finished.
+			data, err = os.ReadFile(filepath.Join(dir, "run.json"))
+			if err != nil || decodeRecord(data, &r) != nil || r.Schema != 1 || r.ID != id || !validState(r.State) {
+				return nil, errors.New("damaged workflow run; retain state for recovery")
+			}
+			if !terminal(r.State) {
+				r.State, r.Error, r.Updated = "interrupted", "plugin server stopped without a terminal outcome; inspect retained native receipts before starting new work", time.Now().UTC()
+				if err = storage.Write(filepath.Join(dir, "run.json"), r); err != nil {
+					return nil, err
+				}
+			}
+		} else if !storage.LockHeld(err) {
+			return nil, err
+		}
+	}
+	return public(r, true), nil
+}
+func decodeRecord(data []byte, r *record) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(r); err != nil {
+		return err
+	}
+	var extra any
+	if d.Decode(&extra) != io.EOF {
+		return errors.New("extra record data")
+	}
+	return nil
+}
+func validState(s string) bool {
+	switch s {
+	case "queued", "running", "succeeded", "failed", "canceled", "interrupted":
+		return true
+	}
+	return false
+}
+
+func (m *Manager) Wait(ctx context.Context, id string, duration time.Duration) (value.Map, error) {
+	if duration < 0 || duration > 20*time.Second {
+		return nil, errors.New("wait_seconds must be between 0 and 20")
+	}
+	deadline := time.NewTimer(duration)
+	defer deadline.Stop()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		r, err := m.Status(id)
+		if err != nil || terminal(value.String(r["state"])) {
+			return r, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
+			return r, nil
+		case <-tick.C:
+		}
+	}
+}
+func (m *Manager) Cancel(id string) (value.Map, error) {
+	m.mu.Lock()
+	if j := m.active[id]; j != nil {
+		j.cancel()
+		m.mu.Unlock()
+		j.mu.Lock()
+		if j.r.State == "queued" {
+			j.r.State, j.r.Error = "canceled", "queued workflow canceled before execution"
+			if err := m.save(j); err != nil {
+				j.mu.Unlock()
+				return nil, err
+			}
+		}
+		j.mu.Unlock()
+		return m.Status(id)
+	}
+	m.mu.Unlock()
+	r, err := m.Status(id)
+	if err != nil {
+		return nil, err
+	}
+	if !terminal(value.String(r["state"])) {
+		return nil, errors.New("run belongs to another plugin server; cancel it through its owning session")
+	}
+	return r, nil
+}
+func (m *Manager) List(directory string) ([]value.Map, error) {
+	if directory != "" {
+		if !filepath.IsAbs(directory) {
+			return nil, errors.New("directory must be absolute")
+		}
+		var err error
+		directory, err = filepath.EvalSymlinks(directory)
+		if err != nil {
+			return nil, errors.New("checkout directory is unavailable")
+		}
+	}
+	entries, err := os.ReadDir(m.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return []value.Map{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows := []value.Map{}
+	for _, e := range entries {
+		if !e.IsDir() || !runID.MatchString(e.Name()) {
+			continue
+		}
+		r, err := m.Status(e.Name())
+		if err != nil {
+			return nil, err
+		}
+		if directory != "" && r["directory"] != directory {
+			continue
+		}
+		delete(r, "result")
+		rows = append(rows, r)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i]["created"].(time.Time).After(rows[j]["created"].(time.Time)) })
+	if len(rows) > 20 {
+		rows = rows[:20]
+	}
+	return rows, nil
+}
+func (m *Manager) Close(ctx context.Context) error {
+	m.mu.Lock()
+	if !m.closed {
+		m.closed = true
+		m.cancel()
+		close(m.queue)
+	}
+	m.mu.Unlock()
+	select {
+	case <-m.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

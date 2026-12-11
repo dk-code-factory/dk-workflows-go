@@ -1,0 +1,20 @@
+{
+  "interface": {
+    "displayName": "dk-workflows-go"
+  },
+  "name": "dk-workflows-go",
+  "plugins": [
+    {
+      "category": "Developer Tools",
+      "name": "dk-workflows-go",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./",
+        "source": "local"
+      }
+    }
+  ]
+}

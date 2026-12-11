@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "dk_workflows_go": {
+      "args": [
+        "plugin",
+        "serve",
+        "--provider",
+        "claude"
+      ],
+      "command": "dk-workflows",
+      "type": "stdio"
+    }
+  }
+}

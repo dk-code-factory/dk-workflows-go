@@ -1,4 +1,4 @@
-module github.com/dkropachev/dk-workflows-go
+module github.com/dk-code-factory/dk-workflows-go
 
 go 1.22
 

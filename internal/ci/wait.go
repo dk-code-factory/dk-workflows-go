@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 type Snapshot func(context.Context) (value.Map, error)

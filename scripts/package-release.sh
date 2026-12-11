@@ -14,6 +14,8 @@ for target_os in linux darwin; do
     CGO_ENABLED=0 GOOS="$target_os" GOARCH="$arch" go build -trimpath -o "$work/$package/dk-workflows" ./cmd/dk-workflows
     cp README.md FEATURES.md LICENSE "$work/$package/"
     cp -R examples "$work/$package/examples"
+    cp -R skills .codex-plugin .claude-plugin .agents "$work/$package/"
+    cp .mcp.codex.json .mcp.claude.json "$work/$package/"
     tar -czf "$output/$package.tar.gz" -C "$work" "$package"
   done
 done

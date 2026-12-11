@@ -22,7 +22,10 @@ for target_os in linux darwin; do
     tar -xzf "$output/$package.tar.gz" -C "$work"
     binary="$work/$package/dk-workflows"
     test -x "$binary"
-    for resource in README.md FEATURES.md LICENSE examples/leaf.json; do
+    for resource in README.md FEATURES.md LICENSE examples/leaf.json \
+      .codex-plugin/plugin.json .claude-plugin/plugin.json \
+      .claude-plugin/marketplace.json .agents/plugins/marketplace.json \
+      .mcp.codex.json .mcp.claude.json skills/dk-pr-iter/SKILL.md; do
       test -s "$work/$package/$resource"
     done
     metadata=$(go version -m "$binary")
@@ -33,6 +36,12 @@ for target_os in linux darwin; do
       "$binary" features > "$work/features.json"
       test -s "$work/catalog.json"
       test -s "$work/features.json"
+      printf '%s\n' \
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+        '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+        '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | \
+        "$binary" plugin serve --runtime "$work/native" > "$work/plugin.jsonl"
+      awk '/"name":"start_workflow"/ { found=1 } END { exit !found }' "$work/plugin.jsonl"
     fi
   done
 done
