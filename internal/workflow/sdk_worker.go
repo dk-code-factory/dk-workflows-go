@@ -54,9 +54,10 @@ func (w *SDKWorker) selection(request Request) (agents.Provider, string) {
 }
 
 // ExecutionIdentity returns non-secret selection inputs for retained work. The
-// caller must version contract whenever backend, tool or callback behavior not
-// captured by Request changes. An empty model denotes an unpinned native default
-// and must not be used to authorize reuse.
+// caller must supply and version a contract that covers every external input
+// not captured by Request: backend, tools, callbacks, runtime configuration,
+// native presets, plugins and profiles. An empty model or contract must not
+// authorize reuse. This method does not inspect or retain credentials.
 func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Map {
 	provider, model := w.selection(request)
 	return value.Map{"provider": string(provider), "model": model, "effort": config.ReasoningEffort(request.Invocation.Agent), "billing": string(agents.Subscription), "contract": contract}

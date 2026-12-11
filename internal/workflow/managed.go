@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,9 +156,9 @@ type LeafDefinition struct {
 	Config                          config.Loader
 	Repository, Upstream, Directory string
 	ReadOnly                        bool
-	// Execution captures the resolved provider/model and all caller-controlled
-	// backend/tool behavior. Without an explicit model and execution identity,
-	// results are recorded but cannot be reused.
+	// Execution captures the resolved provider/model and a caller assertion
+	// covering every external runtime/profile/plugin/tool/callback input. Without
+	// an explicit model and execution identity, results cannot be reused.
 	Execution func(Request) (value.Map, error)
 }
 
@@ -192,6 +193,30 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	if e != nil {
 		return nil, e
 	}
+	// Repository read tools can inspect ignored files too. Their content is not
+	// part of the source capture below; conservatively refuse cache reuse rather
+	// than read potentially secret/generated ignored inputs into retained state.
+	ignored, e := tasks.Git(ctx, d.Directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if e != nil {
+		return nil, e
+	}
+	hasIgnored := len(ignored) != 0
+	cacheable = cacheable && !hasIgnored
+	if cacheable {
+		// Git may skip an unreadable untracked directory with only a warning.
+		// Establish traversal ourselves before declaring the capture complete.
+		if e = filepath.WalkDir(d.Directory, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.Name() == ".git" && entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}); e != nil {
+			return nil, e
+		}
+	}
 	resources := value.Map{}
 	for _, name := range strings.Split(string(files), "\x00") {
 		if name == "" {
@@ -208,7 +233,7 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		resources[name] = resource
 	}
 	invocation := value.Map{"skill": request.Invocation.Skill, "instructions": request.Invocation.Instructions, "options": request.Invocation.Options, "agent": request.Invocation.Agent, "behavior": request.Invocation.Behavior, "required": request.Invocation.Required}
-	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution}
+	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
 	b, e := value.Canonical(payload)
 	if e != nil {
 		return nil, e

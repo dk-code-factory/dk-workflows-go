@@ -2,8 +2,10 @@ package workflow
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dkropachev/dk-workflows-go/internal/config"
@@ -85,5 +87,75 @@ func TestExecutionIdentityUsesActualModelOverride(t *testing.T) {
 	identity := w.ExecutionIdentity(r, "custom-backend-tools-v1")
 	if identity["provider"] != "claude" || identity["model"] != "claude-explicit" || identity["effort"] != "high" {
 		t.Fatal(identity)
+	}
+}
+
+func TestIgnoredInputsDisableWarmReuseWithoutRetainingContents(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	if err := storage.Atomic(filepath.Join(dir, ".gitignore"), []byte("ignored/\n")); err != nil {
+		t.Fatal(err)
+	}
+	managed, calls := retainedFixture(t)
+	worker := &SDKWorker{Model: "gpt-pinned"}
+	definition := LeafDefinition{Store: managed.Store, Directory: dir, ReadOnly: true, Execution: func(r Request) (value.Map, error) {
+		return worker.ExecutionIdentity(r, "test-all-external-inputs-v1"), nil
+	}}
+	managed.Spec = definition.Spec
+	request := Request{ID: "review", Invocation: config.Invocation{Instructions: "Review source"}}
+	if out, err := managed.Execute(ctx, request); err != nil || out.Reused || !out.Complete {
+		t.Fatalf("cold result: %+v %v", out, err)
+	}
+	if out, err := managed.Execute(ctx, request); err != nil || !out.Reused || *calls != 1 {
+		t.Fatalf("warm result: %+v %v calls=%d", out, err, *calls)
+	}
+	secret := "ignored input must not enter retained capture"
+	if err := storage.Atomic(filepath.Join(dir, "ignored", "local.conf"), []byte(secret)); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := definition.Spec(ctx, request)
+	if err != nil || spec["cacheable"] != false {
+		t.Fatalf("ignored input authorized reuse: %v %v", spec, err)
+	}
+	assignment, err := storage.Read(value.String(value.Obj(spec["inputs"])["assignment"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytes, err := value.Canonical(assignment)
+	if err != nil || strings.Contains(string(bytes), secret) || assignment["uncaptured_ignored_inputs"] != true {
+		t.Fatalf("ignored content leaked or guard absent: %v", err)
+	}
+	for want := 2; want <= 3; want++ {
+		if out, err := managed.Execute(ctx, request); err != nil || out.Reused || *calls != want {
+			t.Fatalf("ignored input reused: %+v %v calls=%d", out, err, *calls)
+		}
+	}
+}
+
+func TestUnreadableDirectoryCannotAuthorizeReuse(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	blocked := filepath.Join(dir, "unreadable")
+	if err := os.Mkdir(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(blocked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0700) })
+	if _, err := os.ReadDir(blocked); err == nil {
+		t.Skip("current OS user can traverse directories without read permissions")
+	}
+	managed, _ := retainedFixture(t)
+	definition := LeafDefinition{Store: managed.Store, Directory: dir, ReadOnly: true, Execution: func(r Request) (value.Map, error) {
+		return (&SDKWorker{Model: "gpt-pinned"}).ExecutionIdentity(r, "test-all-inputs-v1"), nil
+	}}
+	if _, err := definition.Spec(context.Background(), Request{ID: "review"}); err == nil {
+		t.Fatal("unreadable input directory authorized complete cache capture")
 	}
 }

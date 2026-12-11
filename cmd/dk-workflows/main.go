@@ -84,6 +84,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	recoverID := flags.String("recover", "", "explicit active claim to recover")
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
+	reuseContract := flags.String("reuse-contract", "", "assert pinned external runtime/profile/plugins/backend/tools/callback inputs by version or digest; empty disables run reuse")
 	claim := flags.String("claim", "", "task claim identity")
 	originalPath := flags.String("original", "", "exact original result bytes")
 	evidencePath := flags.String("evidence", "", "native host observation JSON")
@@ -405,7 +406,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write, Execution: func(r workflow.Request) (value.Map, error) {
-				return worker.ExecutionIdentity(r, "native-sdk-repository-readonly-v1"), nil
+				return worker.ExecutionIdentity(r, *reuseContract), nil
 			}}
 			engine.Worker = &workflow.ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		}
