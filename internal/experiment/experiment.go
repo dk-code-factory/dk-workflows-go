@@ -143,6 +143,9 @@ type Options struct {
 	StageTimeout                  time.Duration
 	Backend                       agents.Backend `json:"-"`
 	Paged                         bool
+	Handoffs                      bool
+	Prefix                        string
+	Model                         string
 }
 type Run struct {
 	Options          Options            `json:"options"`
@@ -160,6 +163,9 @@ type Run struct {
 	RemoteMutations  int                `json:"remote_mutations"`
 	DefaultPreflight string             `json:"default_preflight"`
 	Coverage         value.Map          `json:"coverage,omitempty"`
+	HandoffAudit     []value.Map        `json:"handoff_audit,omitempty"`
+	ImportedPrefix   value.Map          `json:"imported_prefix,omitempty"`
+	RequestContracts map[string]string  `json:"request_contracts,omitempty"`
 }
 
 // Execute refuses to overwrite evidence or replay interrupted paid work.
@@ -182,9 +188,26 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	if e != nil {
 		return result, e
 	}
+	var prefix *importedPrefix
+	if o.Prefix != "" {
+		prefix, e = loadPrefix(o, snapshot)
+		if e != nil {
+			return result, e
+		}
+		if o.Model != "" && o.Model != prefix.model {
+			return result, errors.New("requested model differs from imported prefix")
+		}
+		o.Model = prefix.model
+	}
 	cell := filepath.Join(root, "runs", fmt.Sprintf("%d-%s-%s", o.Number, o.Provider, o.Mode))
 	if o.Paged {
 		cell += "-paged"
+	}
+	if o.Handoffs {
+		cell += "-handoffs"
+	}
+	if prefix != nil {
+		cell += "-prefix"
 	}
 	if e = os.MkdirAll(cell, 0700); e != nil {
 		return result, e
@@ -195,8 +218,13 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	}
 	claim.Close()
 	result = Run{Options: o, Snapshot: value.String(snapshot["fingerprint"]), Route: value.String(snapshot["route"]), Started: time.Now().UTC(), Receipts: []value.Map{}, Tools: []value.Map{}, Stages: []workflow.Outcome{}}
-	metadata := value.Map{"title": snapshot["title"], "body": snapshot["body"], "head": snapshot["head"], "base": snapshot["base"], "guidance": snapshot["guidance"], "changed_paths": snapshot["changed_paths"], "route": result.Route}
-	evidenceReader := newEvidenceReader(map[string]any{"metadata": metadata, "diff": snapshot["diff"], "feedback": FeedbackProjection(value.Obj(snapshot["conversation"]))})
+	evidenceReader := newEvidenceReader(snapshotEvidence(snapshot))
+	if prefix != nil {
+		if e = prefix.restoreCoverage(evidenceReader); e != nil {
+			return result, e
+		}
+		result.ImportedPrefix = prefix.reference
+	}
 	defer func() {
 		if o.Paged {
 			result.Coverage = evidenceReader.coverage()
@@ -222,18 +250,56 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 		runtime = o.Backend
 	}
 	var mu sync.Mutex
+	selectDependencies := func(next workflow.Request, prior []workflow.Outcome) ([]workflow.Outcome, error) {
+		selected, e := boundedDependencies(next, prior)
+		if e != nil {
+			return nil, e
+		}
+		before, e := value.Canonical(handoffValues(prior))
+		if e != nil {
+			return nil, e
+		}
+		after, e := value.Canonical(handoffValues(selected))
+		if e != nil {
+			return nil, e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		result.HandoffAudit = append(result.HandoffAudit, value.Map{"stage": next.ID, "before_bytes": len(before), "after_bytes": len(after), "before_sha256": value.Hash(before), "after_sha256": value.Hash(after), "kept_ids": workflow.SortedIDs(selected)})
+		return selected, storage.Write(filepath.Join(cell, "handoffs.json"), result.HandoffAudit)
+	}
+	if o.Handoffs {
+		engine.Dependencies = selectDependencies
+	}
 	saveReceipt := func(r workflow.Request, receipt agents.Result) error {
 		row := value.Map{"stage": r.ID, "result": receipt}
 		mu.Lock()
 		defer mu.Unlock()
 		result.Receipts = append(result.Receipts, row)
-		return storage.Write(filepath.Join(cell, "receipts.json"), result.Receipts)
+		e := storage.Write(filepath.Join(cell, "receipts.json"), result.Receipts)
+		if prefix != nil && !singleModel(receipt, prefix.model) {
+			e = errors.Join(e, errors.New("new receipt does not match imported prefix model"))
+		}
+		return e
 	}
 	stages := []string{"review", "verify"}
 	if result.Route == "own_pr" {
 		stages = append(stages, "progress", "postcheck")
 	}
-	worker := &workflow.SDKWorker{Config: loader, Repository: engine.Repository, Provider: agents.Provider(o.Provider), Backend: runtime, Directory: checkout, Concurrency: 1, OnResult: saveReceipt}
+	worker := &workflow.SDKWorker{Config: loader, Repository: engine.Repository, Provider: agents.Provider(o.Provider), Model: o.Model, Backend: runtime, Directory: checkout, Concurrency: 1, OnResult: saveReceipt}
+	worker.OnPrepared = func(request workflow.Request, cfg agents.AgentConfig, prompt string) error {
+		hash, e := requestFingerprint(request, cfg, prompt, snapshot)
+		if e != nil {
+			return e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if result.RequestContracts == nil {
+			result.RequestContracts = map[string]string{}
+		}
+		result.RequestContracts[request.ID] = hash
+		return storage.Write(filepath.Join(cell, "requests.json"), result.RequestContracts)
+	}
 	logTool := func(stage, name string, fn func(context.Context, json.RawMessage) (any, error)) func(context.Context, json.RawMessage) (any, error) {
 		return func(c context.Context, b json.RawMessage) (any, error) {
 			mu.Lock()
@@ -313,7 +379,11 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	}
 	// Record each request/outcome, while ensuring the exact same leaf payload and
 	// deadline rules in both scheduling modes.
-	records := &recordWorker{worker: worker, timeout: o.StageTimeout, save: func(r workflow.Request, out workflow.Outcome, e error) error {
+	var leaf workflow.Worker = worker
+	if prefix != nil {
+		leaf = &prefixWorker{next: worker, prefix: prefix, snapshot: snapshot}
+	}
+	records := &recordWorker{worker: leaf, timeout: o.StageTimeout, save: func(r workflow.Request, out workflow.Outcome, e error) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if e != nil {
@@ -368,7 +438,14 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 				return nil, e
 			}
 			prior := []any{}
-			for _, out := range result.Stages {
+			selected := result.Stages
+			if o.Handoffs {
+				selected, e = selectDependencies(workflow.Request{ID: fmt.Sprintf("experiment/%d", index)}, selected)
+				if e != nil {
+					return nil, e
+				}
+			}
+			for _, out := range selected {
 				prior = append(prior, value.Map{"id": out.ID, "complete": out.Complete, "report": out.Report, "evidence": out.Evidence, "error": out.Error})
 			}
 			out, e := records.Execute(c, workflow.Request{ID: fmt.Sprintf("experiment/%d", index), Role: "worker", Inputs: value.Merge(inputs, value.Map{"previous": prior}), Invocation: invocation})

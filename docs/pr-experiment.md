@@ -59,3 +59,56 @@ the comparison. Do not count a documented compatibility decision as an
 unambiguous implementation defect. Native tokenizers, cache state and stochastic
 leaf behavior differ: compare modes within a provider and PR, and show coordinator
 usage separately. Token valuations are not subscription invoices.
+
+The optional `--handoffs` candidate changes only predecessor delivery in this
+bounded experiment. It keeps the full review for verification, then supplies the
+full verifier report to progress and the full verifier and progress reports to
+postcheck. The original review is omitted from those last two requests only when
+the verifier explicitly accounts for every candidate and repeats the complete
+details of every confirmed finding. Missing dispositions, unknown review fields,
+partial reports, or incomplete confirmed findings retain the full history. All
+original stage reports remain in `stages.json` and `result.json`.
+
+The option defaults to false. Custom workflow tasks retain the engine's existing
+delivery of every prior report unless an application explicitly supplies an
+`Engine.Dependencies` selector. Selectors can run concurrently for sibling tasks
+and must not mutate prior outcomes. A selector error prevents that leaf submission
+and follows the task's existing required/optional failure rules.
+
+Candidate cells have a `-handoffs` suffix and include `handoffs.json`, with the
+kept predecessor IDs and canonical before/after byte counts and SHA-256 hashes
+for each stage. Byte reductions are a diagnostic, not a token-saving claim. Use
+fresh native receipts from matched runs to compare tokens and retain all failed
+attempts. This option leaves incoming review and the initial independent review
+and verification requests unchanged, apart from the native receipt IDs that differ
+between all fresh runs.
+
+For a controlled comparison of downstream handoffs, `--prefix` imports the
+review and verification outcomes from a complete, unoptimized local baseline:
+
+```sh
+go run ./cmd/pr-experiment --root /absolute/downstream --pr 865 --provider codex --mode go --runtime /absolute/native-runtime --prefix /absolute/baseline/runs/865-codex-go-paged/result.json
+go run ./cmd/pr-experiment --root /absolute/downstream --pr 865 --provider codex --mode go --runtime /absolute/native-runtime --prefix /absolute/baseline/runs/865-codex-go-paged/result.json --handoffs
+```
+
+Populate the downstream root with the exact same immutable snapshots and source
+objects first. This local fixture mode accepts only owned PRs with paged evidence
+and Go scheduling. Produce the baseline with an explicit `--model` and use the
+same compiled experiment executable in both arms. Each actual leaf submission
+records a fingerprint of its complete generated request, prompt, instructions,
+native configuration, tool schemas, billing and approval policy, and executable
+SHA-256. Only the absolute checkout directory is normalized to the pinned head.
+An imported prefix must match those originally captured fingerprints before its
+reports can be reused. Older baselines without these contracts are rejected.
+It also checks the snapshot digest, complete identical snapshot and
+head, original successful native receipts, actual model, unchanged report bodies,
+read-only prefix tools and original coverage. It pins fresh downstream work to
+the imported actual model and fails if a new receipt reports a different model.
+Review and verification are marked reused. Their original receipts are referenced
+under `imported_prefix`; `receipts` contains only newly accepted progress and
+postcheck work. Imported charges are zero, and the original artifacts are left
+intact. Cells append `-prefix` to their identity. This is an explicit experiment
+fixture import, not automatic runtime conversation recovery or a fresh review.
+Keep the original prefix's cold usage in the experiment report. When presenting
+whole-graph estimates, add that same original prefix usage to both downstream
+arms; do not count the explicit fixture import as a handoff saving.
