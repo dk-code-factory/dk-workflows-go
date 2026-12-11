@@ -112,3 +112,39 @@ fixture import, not automatic runtime conversation recovery or a fresh review.
 Keep the original prefix's cold usage in the experiment report. When presenting
 whole-graph estimates, add that same original prefix usage to both downstream
 arms; do not count the explicit fixture import as a handoff saving.
+
+`--selective-source` is an opt-in source transport experiment. It keeps the same
+reviewer assignments and the existing `read_file` tool. `search_file` returns
+every selected match while omitting context lines already returned for an earlier
+match in that response. Match lines and context line numbers remain one-based;
+more than 30 hits get explicit `truncated`/`next_match_offset` pagination.
+The optional `context` accepts 0 through 100 lines (default2), `match_limit`
+accepts 1 through 30 hits (default30), and `match_offset` is nonnegative
+(default0). These bounds appear in the description as well as the input schema;
+some native tool displays omit numeric schema constraints. Requests are never
+silently clamped. `read_ranges` can retrieve up to 16
+exact ranges from one source file in one call. It merges overlapping or adjacent
+ranges and rejects requests beyond 1000 unique lines or 128 KiB. Search responses
+also reject output beyond 128 KiB rather than silently truncating source text.
+Baseline and selective runs have distinct immutable run identities.
+
+Replay actual recorded searches without making provider calls:
+
+```sh
+SOURCE_TRACE_ROOT=/absolute/artifacts SOURCE_TRACE_REPORT=/absolute/replay.json go test ./internal/experiment -run TestSelectiveTraceReplay -v -count=1
+```
+
+The replay checks all legacy match/context lines against the pinned source head
+and reports serialized output bytes. Those are transport measurements, not token
+counts; only live native receipts measure token usage.
+
+`tool_attempts.json` separately journals SDK `tool.call` and `tool.result`
+metadata, including schema-rejected attempts that never enter a handler. It
+records the stage, host-generated call ID, registered tool name and status.
+Safe schema-validation feedback may be retained; arguments, outputs and
+arbitrary handler errors are excluded. `tools.json` continues to count handler
+invocations, so it must not be described as the total number of tool attempts.
+Missing diagnostic metadata or a failed journal write cancels the workflow and
+retains accepted-message receipts. This observer requires the SDK tool-diagnostics
+binding; the runner fails explicitly when an older backend emits metadata-free
+tool events.

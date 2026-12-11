@@ -23,6 +23,7 @@ func main() {
 	handoffs := flag.Bool("handoffs", false, "use explicit stage dependencies after complete candidate verification (experimental)")
 	prefix := flag.String("prefix", "", "import a verified local baseline result's read-only review/verification prefix; charge only fresh downstream work")
 	model := flag.String("model", "", "explicit native model; required for producing an importable prefix")
+	selective := flag.Bool("selective-source", false, "merge overlapping search context and offer focused read_ranges source tool")
 	timeout := flag.Duration("stage-timeout", 4*time.Minute, "deadline per leaf stage")
 	flag.Parse()
 	if *root == "" || *number <= 0 {
@@ -40,7 +41,7 @@ func main() {
 			os.Exit(2)
 		}
 		var r experiment.Run
-		r, err = experiment.Execute(ctx, experiment.Options{Root: *root, Runtime: *runtime, Provider: *provider, Mode: *mode, Number: *number, StageTimeout: *timeout, Paged: *paged, Handoffs: *handoffs, Prefix: *prefix, Model: *model})
+		r, err = experiment.Execute(ctx, experiment.Options{Root: *root, Runtime: *runtime, Provider: *provider, Mode: *mode, Number: *number, StageTimeout: *timeout, Paged: *paged, Handoffs: *handoffs, Prefix: *prefix, Model: *model, SelectiveSource: *selective})
 		fmt.Printf("PR %d %s/%s complete=%v stages=%d receipts=%d seconds=%.1f\n", *number, *provider, *mode, r.Complete, len(r.Stages), len(r.Receipts), r.Seconds)
 	}
 	if err != nil {

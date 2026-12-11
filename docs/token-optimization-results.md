@@ -1,9 +1,13 @@
 # Token optimization results, 2026-12-11
 
+This is the initial study snapshot. A later [selective-tool repair](selective-tool-repair.md)
+traces the native-session failures and records eight fresh complete reruns.
+The initial outcomes and costs below remain unchanged.
+
 Five opportunities were implemented in separate agents and isolated branches,
 with at most three refinement rounds each. Exact completed-result reuse and
 opt-in stage handoffs passed their gates. Evidence preloading, deterministic
-no-op stages and selective source tools remain unmerged.
+no-op stages and selective source tools were rejected in this initial study.
 
 | Opportunity | Rounds | Measurement | Decision |
 | --- | ---: | --- | --- |
@@ -42,7 +46,9 @@ distinct persisted native receipts and 19,767,841 processed tokens. Failed work
 is included. Every token category was reported: input, cache read, cache write
 and output; output already includes reasoning. The sanitized
 [measurements CSV](token-optimization-measurements.csv) retains every attempt,
-actual model, token categories, message/tool counts and result SHA-256. Raw
+actual model, token categories, message/tool counts and result SHA-256. Its
+`tool_calls` column counts handler invocations; pre-handler validation rejections
+were absent and were subsequently recovered from native histories. Raw
 reports, patches and native logs remain local; they are not published here.
 
 These totals exclude the historical reuse fixtures and the agents implementing
@@ -138,7 +144,9 @@ tokens versus 3,111,010 (1.26% lower), but four cases regressed. Total candidate
 expenditure was 3,612,064, including 540,310 on failures; comparing that partial
 total against a complete baseline would be misleading. One failure had prose
 before strict JSON; another reported a source-search failure whose precise cause
-was not established. Failures were retained without parser relaxation or paid
+was not established at the time. The subsequent [forensic investigation](selective-tool-repair.md)
+identified undocumented argument bounds and generic validation feedback.
+Failures were retained without parser relaxation or paid
 retries. Both completed owned Codex patches passed independent regression checks.
 
 Full Go race tests, vet and independent review are required for accepted code;
