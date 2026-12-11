@@ -159,6 +159,7 @@ type Run struct {
 	Stages           []workflow.Outcome `json:"stages"`
 	Receipts         []value.Map        `json:"receipts"`
 	Tools            []value.Map        `json:"tool_calls"`
+	ToolAttempts     []value.Map        `json:"tool_attempts,omitempty"`
 	Patch            string             `json:"patch"`
 	PatchCheck       string             `json:"patch_check"`
 	RemoteMutations  int                `json:"remote_mutations"`
@@ -222,6 +223,9 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	}
 	claim.Close()
 	result = Run{Options: o, Snapshot: value.String(snapshot["fingerprint"]), Route: value.String(snapshot["route"]), Started: time.Now().UTC(), Receipts: []value.Map{}, Tools: []value.Map{}, Stages: []workflow.Outcome{}}
+	ctx, cancelObservation := context.WithCancel(ctx)
+	defer cancelObservation()
+	toolAttempts := &toolAttemptRecorder{path: filepath.Join(cell, "tool_attempts.json"), onError: cancelObservation}
 	evidenceReader := newEvidenceReader(snapshotEvidence(snapshot))
 	if prefix != nil {
 		if e = prefix.restoreCoverage(evidenceReader); e != nil {
@@ -230,6 +234,9 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 		result.ImportedPrefix = prefix.reference
 	}
 	defer func() {
+		var observationErr error
+		result.ToolAttempts, observationErr = toolAttempts.snapshot()
+		err = errors.Join(err, observationErr)
 		if o.Paged {
 			result.Coverage = evidenceReader.coverage()
 		}
@@ -290,7 +297,7 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	if result.Route == "own_pr" {
 		stages = append(stages, "progress", "postcheck")
 	}
-	worker := &workflow.SDKWorker{Config: loader, Repository: engine.Repository, Provider: agents.Provider(o.Provider), Model: o.Model, Backend: runtime, Directory: checkout, Concurrency: 1, OnResult: saveReceipt}
+	worker := &workflow.SDKWorker{Config: loader, Repository: engine.Repository, Provider: agents.Provider(o.Provider), Model: o.Model, Backend: runtime, Directory: checkout, Concurrency: 1, OnResult: saveReceipt, OnEvent: toolAttempts.observe}
 	worker.OnPrepared = func(request workflow.Request, cfg agents.AgentConfig, prompt string) error {
 		hash, e := requestFingerprint(request, cfg, prompt, snapshot)
 		if e != nil {
@@ -470,7 +477,7 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 		}}
 		coordinator := &workflow.SDKWorker{Provider: agents.Provider(o.Provider), Backend: runtime, Directory: checkout, Config: loader, Tools: func(workflow.Request) ([]agents.Tool, error) {
 			return []agents.Tool{{Name: runStage.Name, Description: runStage.Description, InputSchema: runStage.InputSchema, Execute: logTool("coordinator", runStage.Name, runStage.Execute)}}, nil
-		}, OnResult: saveReceipt}
+		}, OnResult: saveReceipt, OnEvent: toolAttempts.observe}
 		plan := strings.Join(stages, ", ")
 		coordinatorCtx, cancel := context.WithTimeout(ctx, time.Duration(len(stages))*o.StageTimeout+2*time.Minute)
 		defer cancel()

@@ -72,12 +72,14 @@ func boundedRegions(lines []string, spans []sourceSpan) ([]any, error) {
 	return spanResults(lines, spans), nil
 }
 
+const maxSearchContext = 100
+
 // selectiveSearchTool preserves every selected match and its exact context,
 // returning overlapping context once. Pagination exposes every additional hit.
 func selectiveSearchTool(root string) agents.Tool {
-	return agents.Tool{Name: "search_file", Description: "Find a literal substring in one source file. Returns one-based match line, context_start and exact lines; context already returned for an earlier match is omitted. Defaults: context=2, match_limit=30. More hits set truncated=true and next_match_offset; use match_offset to read them. Source response bound:128 KiB; excess fails explicitly.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{
+	return agents.Tool{Name: "search_file", Description: "Find a literal substring in one source file. Returns one-based match line, context_start and exact lines; context already returned for an earlier match is omitted. Bounds: context=0..100 (default2), match_limit=1..30 (default30), match_offset>=0 (default0). More hits set truncated=true and next_match_offset; use match_offset to read them. Source response bound:128 KiB; excess fails explicitly, so use fewer matches or less context.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 		"path": map[string]any{"type": "string"}, "query": map[string]any{"type": "string", "minLength": 1},
-		"context":      map[string]any{"type": "integer", "minimum": 0, "maximum": 10},
+		"context":      map[string]any{"type": "integer", "minimum": 0, "maximum": maxSearchContext},
 		"match_offset": map[string]any{"type": "integer", "minimum": 0},
 		"match_limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": 30},
 	}, "required": []string{"path", "query"}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
@@ -97,7 +99,7 @@ func selectiveSearchTool(root string) agents.Tool {
 		if a.Limit != nil {
 			limit = *a.Limit
 		}
-		if a.Query == "" || a.Offset < 0 || contextLines < 0 || contextLines > 10 || limit < 1 || limit > 30 {
+		if a.Query == "" || a.Offset < 0 || contextLines < 0 || contextLines > maxSearchContext || limit < 1 || limit > 30 {
 			return nil, errors.New("invalid search bounds")
 		}
 		lines, _, e := sourceLines(ctx, root, a.Path)
@@ -157,7 +159,7 @@ func selectiveSearchTool(root string) agents.Tool {
 func readRangesTool(root string) agents.Tool {
 	integer := map[string]any{"type": "integer", "minimum": 1}
 	rangeSchema := map[string]any{"type": "object", "properties": map[string]any{"start_line": integer, "end_line": integer}, "required": []string{"start_line", "end_line"}, "additionalProperties": false}
-	return agents.Tool{Name: "read_ranges", Description: "Read up to 16 exact source ranges in one file/call using one-based inclusive start_line/end_line. Overlapping/adjacent ranges are merged. At most 1000 unique lines; invalid/out-of-file ranges fail explicitly. Use search_file line numbers for focused reads; read_file remains available.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{
+	return agents.Tool{Name: "read_ranges", Description: "Read up to 16 exact source ranges in one file/call using one-based inclusive start_line/end_line. Overlapping/adjacent ranges are merged. At most 1000 unique lines and128 KiB; invalid/out-of-file ranges or excess output fail explicitly. Use search_file line numbers for focused reads; read_file remains available.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 		"path": map[string]any{"type": "string"}, "ranges": map[string]any{"type": "array", "minItems": 1, "maxItems": 16, "items": rangeSchema},
 	}, "required": []string{"path", "ranges"}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 		var a struct {

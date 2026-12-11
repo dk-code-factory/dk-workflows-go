@@ -1,8 +1,10 @@
 package experiment
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/dkropachev/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func sourceFixture(t *testing.T, content string) string {
@@ -230,5 +233,89 @@ func TestSelectiveExperimentPreservesReviewerAssignments(t *testing.T) {
 	}
 	if !hasRanges || !hasRead {
 		t.Fatal("selective tools removed baseline source access")
+	}
+}
+
+func searchSchema(t *testing.T, root string) *jsonschema.Schema {
+	t.Helper()
+	encoded, e := json.Marshal(selectiveSearchTool(root).InputSchema)
+	if e != nil {
+		t.Fatal(e)
+	}
+	resource, e := jsonschema.UnmarshalJSON(bytes.NewReader(encoded))
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := jsonschema.NewCompiler()
+	if e = c.AddResource("urn:selective-search", resource); e != nil {
+		t.Fatal(e)
+	}
+	schema, e := c.Compile("urn:selective-search")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return schema
+}
+
+func TestSelectiveSearchAcceptsObservedNativeContextRequests(t *testing.T) {
+	root := t.TempDir()
+	// These three context-14 calls were rejected before handler entry in the
+	// original Codex 1309 run. The other contexts reproduce observed requests
+	// across Claude and Codex stages, including the largest observed value65.
+	cases := []struct {
+		path, query string
+		context     int
+	}{
+		{"tests/integration/__init__.py", "def skip_scylla_version_lt", 14},
+		{"cassandra/connection.py", "endpoint.resolve(", 14},
+		{"cassandra/cluster.py", "def connection_factory", 14},
+		{"source.py", "needle", 20}, {"source.py", "needle", 22},
+		{"source.py", "needle", 25}, {"source.py", "needle", 50},
+		{"source.py", "needle", 65}, {"source.py", "needle", 100},
+	}
+	schema := searchSchema(t, root)
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("%s-context%d", c.path, c.context), func(t *testing.T) {
+			lines := make([]string, 301)
+			for n := range lines {
+				lines[n] = fmt.Sprintf("line%d", n+1)
+			}
+			lines[150] = c.query
+			path := filepath.Join(root, c.path)
+			if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600); e != nil {
+				t.Fatal(e)
+			}
+			args := value.Map{"path": c.path, "query": c.query, "context": c.context}
+			if e := schema.Validate(args); e != nil {
+				t.Fatalf("observed native request still rejected before handler: %v", e)
+			}
+			raw, _ := json.Marshal(args)
+			out, e := selectiveSearchTool(root).Execute(context.Background(), raw)
+			if e != nil {
+				t.Fatal(e)
+			}
+			returned := searchContext(t, value.Obj(out))
+			if len(returned) != 2*c.context+1 {
+				t.Fatal("context silently clamped", len(returned), c.context)
+			}
+			for n := 150 - c.context; n <= 150+c.context; n++ {
+				if returned[n+1] != lines[n] {
+					t.Fatal("requested source context changed", n+1)
+				}
+			}
+		})
+	}
+	for _, contextLines := range []int{-1, 101} {
+		args := value.Map{"path": "source.py", "query": "needle", "context": contextLines}
+		if e := schema.Validate(args); e == nil {
+			t.Fatal("schema admitted context outside advertised bounds")
+		}
+		raw, _ := json.Marshal(args)
+		if _, e := selectiveSearchTool(root).Execute(context.Background(), raw); e == nil {
+			t.Fatal("handler admitted context outside advertised bounds")
+		}
 	}
 }

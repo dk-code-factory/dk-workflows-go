@@ -30,6 +30,9 @@ type SDKWorker struct {
 	Tools                func(Request) ([]agents.Tool, error)
 	OnInput              func(context.Context, string) (string, error)
 	OnResult             func(Request, agents.Result) error
+	// OnEvent observes SDK events, including tool attempts rejected before a
+	// handler runs. It may run concurrently; keep it quick and concurrency-safe.
+	OnEvent func(Request, agents.Event)
 	// OnPrepared observes the exact request before native resources or model work.
 	OnPrepared func(Request, agents.AgentConfig, string) error
 	once       sync.Once
@@ -89,7 +92,11 @@ func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, erro
 			return outcome, e
 		}
 	}
-	team, e := agents.New(agents.Options{Backend: w.Backend, Concurrency: 1, Agents: map[string]agents.AgentConfig{"worker": cfg}})
+	teamOptions := agents.Options{Backend: w.Backend, Concurrency: 1, Agents: map[string]agents.AgentConfig{"worker": cfg}}
+	if w.OnEvent != nil {
+		teamOptions.OnEvent = func(event agents.Event) { w.OnEvent(request, event) }
+	}
+	team, e := agents.New(teamOptions)
 	if e != nil {
 		return outcome, e
 	}
