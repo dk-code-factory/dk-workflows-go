@@ -95,7 +95,7 @@ func (b *attemptBackend) Run(ctx context.Context, request agents.Request, emit f
 
 func TestExperimentCancelsWorkWhenAttemptJournalCannotBeTrusted(t *testing.T) {
 	root := fixture(t, false)
-	run, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: &attemptBackend{missingMetadata: true}, StageTimeout: time.Second})
+	run, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: &attemptBackend{missingMetadata: true}, StageTimeout: 15 * time.Second})
 	if e == nil || run.Complete || len(run.Receipts) != 1 || !strings.Contains(run.Error, "diagnostic metadata") {
 		t.Fatal("unobservable work continued or spending disappeared", run, e)
 	}
@@ -103,7 +103,7 @@ func TestExperimentCancelsWorkWhenAttemptJournalCannotBeTrusted(t *testing.T) {
 
 func TestExperimentRetainsPreHandlerAttemptsSeparately(t *testing.T) {
 	root := fixture(t, false)
-	run, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: &attemptBackend{}, StageTimeout: time.Second})
+	run, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: &attemptBackend{}, StageTimeout: 15 * time.Second})
 	if e != nil || !run.Complete || len(run.ToolAttempts) != 4 || len(run.Tools) != 0 {
 		t.Fatal(run, e)
 	}

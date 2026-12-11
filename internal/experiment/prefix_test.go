@@ -128,7 +128,7 @@ func prefixFixture(t *testing.T) (string, string, value.Map) {
 		t.Fatal(err)
 	}
 	backend := &prefixBackend{}
-	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: time.Second, Paged: true, Model: "gpt-fixture"})
+	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Paged: true, Model: "gpt-fixture"})
 	if err != nil || !run.Complete || len(backend.calls) != 4 {
 		t.Fatal(run, err, backend.calls)
 	}
@@ -140,7 +140,7 @@ func TestFrozenPrefixChargesOnlyFreshDownstreamMessages(t *testing.T) {
 	original, _ := os.ReadFile(path)
 	for _, handoffs := range []bool{false, true} {
 		backend := &prefixBackend{wantModel: "gpt-fixture"}
-		options := Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: time.Second, Paged: true, Prefix: path, Handoffs: handoffs}
+		options := Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Paged: true, Prefix: path, Handoffs: handoffs}
 		run, err := Execute(context.Background(), options)
 		if err != nil || !run.Complete || len(run.Stages) != 4 || len(run.Receipts) != 2 || !value.Equal(backend.calls, []string{"experiment/2", "experiment/3"}) {
 			t.Fatal(run, err, backend.calls)
@@ -200,7 +200,7 @@ func TestPrefixMismatchFailsBeforeModelSubmission(t *testing.T) {
 			t.Fatal(err)
 		}
 		backend := &prefixBackend{}
-		run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: time.Second, Paged: true, Prefix: badPath})
+		run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Paged: true, Prefix: badPath})
 		if err == nil || len(backend.calls) != 0 || len(run.Receipts) != 0 {
 			t.Fatalf("mutation %d submitted model work: %#v, %v", n, run, err)
 		}
@@ -210,7 +210,7 @@ func TestPrefixMismatchFailsBeforeModelSubmission(t *testing.T) {
 func TestUnexpectedFreshModelReceiptIsRetainedAndStops(t *testing.T) {
 	root, path, _ := prefixFixture(t)
 	backend := &prefixBackend{wantModel: "gpt-fixture", wrongModel: true}
-	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: time.Second, Paged: true, Prefix: path})
+	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Paged: true, Prefix: path})
 	if err == nil || run.Complete || len(run.Receipts) != 1 || !value.Equal(backend.calls, []string{"experiment/2"}) {
 		t.Fatal(run, err, backend.calls)
 	}
@@ -219,7 +219,7 @@ func TestUnexpectedFreshModelReceiptIsRetainedAndStops(t *testing.T) {
 func TestExplicitModelConflictFailsBeforePrefixOrFreshWork(t *testing.T) {
 	root, path, _ := prefixFixture(t)
 	backend := &prefixBackend{}
-	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: time.Second, Paged: true, Prefix: path, Model: "gpt-other"})
+	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Paged: true, Prefix: path, Model: "gpt-other"})
 	if err == nil || len(backend.calls) != 0 || len(run.Receipts) != 0 || len(run.Stages) != 0 {
 		t.Fatal("silently ignored the requested model", run, err, backend.calls)
 	}

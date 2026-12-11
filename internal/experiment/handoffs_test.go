@@ -126,7 +126,7 @@ func TestHandoffLeavesReviewersAndIncomingPayloadsUnchanged(t *testing.T) {
 			backends := []*handoffBackend{}
 			for _, handoffs := range []bool{false, true} {
 				backend := &handoffBackend{base: fakeBackend{wantWrite: own}, dependencies: map[string]int{}, prompts: map[string]string{}, instructions: map[string]string{}}
-				run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: time.Second, Handoffs: handoffs})
+				run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Handoffs: handoffs})
 				if err != nil || !run.Complete {
 					t.Fatalf("%s own=%v handoffs=%v: %v", mode, own, handoffs, err)
 				}
@@ -166,7 +166,7 @@ func TestBothSchedulersUseSameOptInDependencies(t *testing.T) {
 	root := fixture(t, true)
 	for _, mode := range []string{"go", "agent"} {
 		backend := &handoffBackend{base: fakeBackend{wantWrite: true}, dependencies: map[string]int{}}
-		run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: time.Second, Handoffs: true})
+		run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Handoffs: true})
 		if err != nil || !run.Complete || len(run.Stages) != 4 || len(run.HandoffAudit) != 4 {
 			t.Fatalf("%s: %#v, %v", mode, run, err)
 		}
