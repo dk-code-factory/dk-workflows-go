@@ -34,6 +34,35 @@ type SDKWorker struct {
 	slots                chan struct{}
 }
 
+func (w *SDKWorker) selection(request Request) (agents.Provider, string) {
+	provider := w.Provider
+	if provider == "" {
+		provider = agents.Codex
+	}
+	model := value.String(request.Invocation.Agent["model"])
+	if model == "" {
+		model = w.Model
+	}
+	if strings.HasPrefix(model, "claude-") {
+		provider = agents.Claude
+	} else if strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "codex-") {
+		provider = agents.Codex
+	} else if strings.HasPrefix(model, "gemini-") {
+		provider = agents.Antigravity
+	}
+	return provider, model
+}
+
+// ExecutionIdentity returns non-secret selection inputs for retained work. The
+// caller must supply and version a contract that covers every external input
+// not captured by Request: backend, tools, callbacks, runtime configuration,
+// native presets, plugins and profiles. An empty model or contract must not
+// authorize reuse. This method does not inspect or retain credentials.
+func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Map {
+	provider, model := w.selection(request)
+	return value.Map{"provider": string(provider), "model": model, "effort": config.ReasoningEffort(request.Invocation.Agent), "billing": string(agents.Subscription), "contract": contract}
+}
+
 func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, error) {
 	outcome := Outcome{ID: request.ID}
 	w.once.Do(func() {
@@ -57,21 +86,7 @@ func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, erro
 			return outcome, e
 		}
 	}
-	provider := w.Provider
-	if provider == "" {
-		provider = agents.Codex
-	}
-	model := value.String(request.Invocation.Agent["model"])
-	if model == "" {
-		model = w.Model
-	}
-	if strings.HasPrefix(model, "claude-") {
-		provider = agents.Claude
-	} else if strings.HasPrefix(model, "gpt-") || strings.HasPrefix(model, "codex-") {
-		provider = agents.Codex
-	} else if strings.HasPrefix(model, "gemini-") {
-		provider = agents.Antigravity
-	}
+	provider, model := w.selection(request)
 	native := map[string]any{}
 	switch provider {
 	case agents.Codex:

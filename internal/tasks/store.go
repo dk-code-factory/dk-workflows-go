@@ -158,7 +158,10 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 type StartOptions struct {
 	Run, Cycle, Recover, Head string
 	Retry, CIRepair, CIRerun  bool
-	Limits                    value.Map
+	// Fresh bypasses a completed result. It never bypasses active claims,
+	// recovery checks or retained cycle/retry budgets.
+	Fresh  bool
+	Limits value.Map
 }
 
 func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map, error) {
@@ -174,7 +177,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			entries[c.Key] = entry
 		}
 		described := s.Describe(c, entry)
-		if value.Bool(described["reusable"]) {
+		if value.Bool(described["reusable"]) && !o.Fresh {
 			result = value.Merge(described, value.Map{"action": "reuse"})
 			return nil
 		}

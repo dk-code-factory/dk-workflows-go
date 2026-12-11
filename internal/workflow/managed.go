@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,12 +156,25 @@ type LeafDefinition struct {
 	Config                          config.Loader
 	Repository, Upstream, Directory string
 	ReadOnly                        bool
+	// Execution captures the resolved provider/model and a caller assertion
+	// covering every external runtime/profile/plugin/tool/callback input. Without
+	// an explicit model and execution identity, results cannot be reused.
+	Execution func(Request) (value.Map, error)
 }
 
 func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, error) {
 	if !d.ReadOnly {
 		return nil, errors.New("managed editing requires an output-effect receipt; use explicit task recording until that port is verified")
 	}
+	execution := value.Map{}
+	if d.Execution != nil {
+		var e error
+		execution, e = d.Execution(request)
+		if e != nil {
+			return nil, e
+		}
+	}
+	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
 	settings := value.Map{}
 	behavior := value.Map{}
 	if request.Invocation.Skill != "" {
@@ -179,6 +193,30 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	if e != nil {
 		return nil, e
 	}
+	// Repository read tools can inspect ignored files too. Their content is not
+	// part of the source capture below; conservatively refuse cache reuse rather
+	// than read potentially secret/generated ignored inputs into retained state.
+	ignored, e := tasks.Git(ctx, d.Directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if e != nil {
+		return nil, e
+	}
+	hasIgnored := len(ignored) != 0
+	cacheable = cacheable && !hasIgnored
+	if cacheable {
+		// Git may skip an unreadable untracked directory with only a warning.
+		// Establish traversal ourselves before declaring the capture complete.
+		if e = filepath.WalkDir(d.Directory, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.Name() == ".git" && entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}); e != nil {
+			return nil, e
+		}
+	}
 	resources := value.Map{}
 	for _, name := range strings.Split(string(files), "\x00") {
 		if name == "" {
@@ -195,7 +233,7 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		resources[name] = resource
 	}
 	invocation := value.Map{"skill": request.Invocation.Skill, "instructions": request.Invocation.Instructions, "options": request.Invocation.Options, "agent": request.Invocation.Agent, "behavior": request.Invocation.Behavior, "required": request.Invocation.Required}
-	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources}
+	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
 	b, e := value.Canonical(payload)
 	if e != nil {
 		return nil, e
@@ -222,5 +260,5 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	if !value.Text(instructions) {
 		instructions = "Perform the assigned semantic leaf using the captured options and source evidence"
 	}
-	return value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": true, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
+	return value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
 }
