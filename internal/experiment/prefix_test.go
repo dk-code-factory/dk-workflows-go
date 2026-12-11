@@ -216,6 +216,15 @@ func TestUnexpectedFreshModelReceiptIsRetainedAndStops(t *testing.T) {
 	}
 }
 
+func TestExplicitModelConflictFailsBeforePrefixOrFreshWork(t *testing.T) {
+	root, path, _ := prefixFixture(t)
+	backend := &prefixBackend{}
+	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: time.Second, Paged: true, Prefix: path, Model: "gpt-other"})
+	if err == nil || len(backend.calls) != 0 || len(run.Receipts) != 0 || len(run.Stages) != 0 {
+		t.Fatal("silently ignored the requested model", run, err, backend.calls)
+	}
+}
+
 func TestValidateCapturedPrefix(t *testing.T) {
 	path := os.Getenv("HANDOFF_PREFIX_SOURCE")
 	if path == "" {
