@@ -1,0 +1,61 @@
+# Local PR experiments
+
+`go run ./cmd/pr-experiment` compares bounded Go-managed PR workflows with an
+agent scheduling the same leaf stages. It is an opt-in live experiment, uses
+subscription quota, and does not establish full upstream workflow parity.
+The shipped default fix/review plans still fail preflight where controllers
+are missing. The experiment overrides tasks/finalizers explicitly.
+
+The stages are review and independent verification, followed by local progress
+and a static post-check for an owned PR. Ownership uses the numeric authenticated
+GitHub account ID. The agent baseline can call only an at-most-once stage tool;
+the host checks order and completion. Both modes use the same SDKWorker and
+leaf instructions, fresh detached checkouts, pinned snapshots, and native model
+defaults. Native result receipts retain the actual model IDs and accounting.
+
+Prepare an artifact directory outside your working repository. Populate its
+`source.git` bare cache with the PR heads as `refs/heads/eval-N` and their base
+commits using `git fetch` from the public repository. Disable hooks and set any
+remote push URL to `disabled://no-publishing`. Then collect each snapshot:
+
+```sh
+go run ./cmd/pr-experiment --root /absolute/artifacts --repo scylladb/python-driver --pr 1324 --prepare
+```
+
+Snapshot collection permits only GitHub GETs and GraphQL queries. It retains
+all paginated feedback, thread resolution, exact head/base/target commits and
+the merge-base diff, and rejects a moving target during collection. Repeated
+snapshot collection cannot overwrite an existing snapshot.
+
+Use an explicitly prepared and authenticated private native SDK runtime:
+
+```sh
+go run ./cmd/pr-experiment --root /absolute/artifacts --pr 1324 --provider codex --mode go --runtime /absolute/native-runtime
+go run ./cmd/pr-experiment --root /absolute/artifacts --pr 1324 --provider codex --mode agent --runtime /absolute/native-runtime
+```
+
+Use `--provider claude` for the Claude pair. Native approvals are denied and
+executable tools are disabled. Models receive source-reading tools and bounded
+evidence pages. Only the progress stage of an owned PR gets a local editing tool,
+restricted to existing PR-changed files. No model gets a GitHub API or publication
+tool. No workflow Python/JavaScript helpers are executed.
+
+Paged evidence is the CLI default. The review completion gate requires every
+metadata, diff and feedback page to have been fetched. Feedback projection keeps
+all bodies while removing REST inline bodies already present in review threads;
+the full original responses remain in the snapshot. The legacy nonpaged protocol
+is retained behind `--paged=false` solely to reproduce earlier experiments.
+It is unsuitable for large evidence: native harness output limits can prevent
+workers from seeing the complete diff or feedback.
+
+Each run has an exclusive `started` marker. Failed or interrupted paid work is
+retained and cannot be replayed in the same run identity. Receipts are written
+after each native message, including failed work. Outcomes, tool calls, coverage,
+wall time, local patches and `git diff --check` results stay under `runs/`.
+
+A completed graph proves stage execution, **not patch correctness**. Validate
+patches separately with the target project's tests, and keep failing tests in
+the comparison. Do not count a documented compatibility decision as an
+unambiguous implementation defect. Native tokenizers, cache state and stochastic
+leaf behavior differ: compare modes within a provider and PR, and show coordinator
+usage separately. Token valuations are not subscription invoices.
