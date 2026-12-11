@@ -492,7 +492,12 @@ func searchTool(root string) agents.Tool {
 	}}
 }
 func editTool(root string, paths []any) agents.Tool {
+	// A harness may issue several MCP requests concurrently. Serialize the entire
+	// read/replace/promote operation so accepted disjoint edits cannot be lost.
+	var editMu sync.Mutex
 	return agents.Tool{Name: "edit_file", Description: "Replace exactly one literal source span in an existing PR changed file. Local only. Supply old and new text; a unique match is mandatory.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "old": map[string]any{"type": "string", "minLength": 1}, "new": map[string]any{"type": "string"}}, "required": []string{"path", "old", "new"}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+		editMu.Lock()
+		defer editMu.Unlock()
 		var a struct{ Path, Old, New string }
 		if e := json.Unmarshal(b, &a); e != nil {
 			return nil, e
@@ -525,7 +530,28 @@ func editTool(root string, paths []any) agents.Tool {
 			return nil, e
 		}
 		updated := []byte(strings.Replace(string(data), a.Old, a.New, 1))
-		if e = os.WriteFile(p, updated, st.Mode().Perm()); e != nil {
+		temp, e := os.CreateTemp(filepath.Dir(p), ".experiment-edit-")
+		if e != nil {
+			return nil, e
+		}
+		defer os.Remove(temp.Name())
+		if e = temp.Chmod(st.Mode().Perm()); e == nil {
+			_, e = temp.Write(updated)
+		}
+		if e == nil {
+			e = temp.Sync()
+		}
+		closeErr := temp.Close()
+		if e != nil {
+			return nil, e
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if e = ctx.Err(); e != nil {
+			return nil, e
+		}
+		if e = os.Rename(temp.Name(), p); e != nil {
 			return nil, e
 		}
 		return value.Map{"path": a.Path, "sha256": value.Hash(updated)}, nil

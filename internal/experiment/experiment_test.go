@@ -10,9 +10,55 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+func TestConcurrentEditsAreRetainedAndCancellationLeavesSourceUntouched(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "source.py")
+	if err := os.WriteFile(path, []byte("alpha\nbeta\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	tool := editTool(root, []any{"source.py"})
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, old := range []string{"alpha", "beta"} {
+		wg.Add(1)
+		go func(old string) {
+			defer wg.Done()
+			b, _ := json.Marshal(value.Map{"path": "source.py", "old": old, "new": strings.ToUpper(old)})
+			_, err := tool.Execute(context.Background(), b)
+			errs <- err
+		}(old)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "ALPHA\nBETA\n" {
+		t.Fatalf("lost edit: %q %v", data, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0755 {
+		t.Fatal("mode changed", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = tool.Execute(ctx, json.RawMessage(`{"path":"source.py","old":"ALPHA","new":"cancelled"}`))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(path)
+	if string(after) != string(data) {
+		t.Fatal("cancelled edit changed source")
+	}
+}
 
 type apiStub struct{ calls int }
 
