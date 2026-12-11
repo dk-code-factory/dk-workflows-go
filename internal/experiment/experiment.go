@@ -143,6 +143,7 @@ type Options struct {
 	StageTimeout                  time.Duration
 	Backend                       agents.Backend `json:"-"`
 	Paged                         bool
+	Handoffs                      bool
 }
 type Run struct {
 	Options          Options            `json:"options"`
@@ -160,6 +161,7 @@ type Run struct {
 	RemoteMutations  int                `json:"remote_mutations"`
 	DefaultPreflight string             `json:"default_preflight"`
 	Coverage         value.Map          `json:"coverage,omitempty"`
+	HandoffAudit     []value.Map        `json:"handoff_audit,omitempty"`
 }
 
 // Execute refuses to overwrite evidence or replay interrupted paid work.
@@ -185,6 +187,9 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	cell := filepath.Join(root, "runs", fmt.Sprintf("%d-%s-%s", o.Number, o.Provider, o.Mode))
 	if o.Paged {
 		cell += "-paged"
+	}
+	if o.Handoffs {
+		cell += "-handoffs"
 	}
 	if e = os.MkdirAll(cell, 0700); e != nil {
 		return result, e
@@ -222,6 +227,27 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 		runtime = o.Backend
 	}
 	var mu sync.Mutex
+	selectDependencies := func(next workflow.Request, prior []workflow.Outcome) ([]workflow.Outcome, error) {
+		selected, e := boundedDependencies(next, prior)
+		if e != nil {
+			return nil, e
+		}
+		before, e := value.Canonical(handoffValues(prior))
+		if e != nil {
+			return nil, e
+		}
+		after, e := value.Canonical(handoffValues(selected))
+		if e != nil {
+			return nil, e
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		result.HandoffAudit = append(result.HandoffAudit, value.Map{"stage": next.ID, "before_bytes": len(before), "after_bytes": len(after), "before_sha256": value.Hash(before), "after_sha256": value.Hash(after), "kept_ids": workflow.SortedIDs(selected)})
+		return selected, storage.Write(filepath.Join(cell, "handoffs.json"), result.HandoffAudit)
+	}
+	if o.Handoffs {
+		engine.Dependencies = selectDependencies
+	}
 	saveReceipt := func(r workflow.Request, receipt agents.Result) error {
 		row := value.Map{"stage": r.ID, "result": receipt}
 		mu.Lock()
@@ -368,7 +394,14 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 				return nil, e
 			}
 			prior := []any{}
-			for _, out := range result.Stages {
+			selected := result.Stages
+			if o.Handoffs {
+				selected, e = selectDependencies(workflow.Request{ID: fmt.Sprintf("experiment/%d", index)}, selected)
+				if e != nil {
+					return nil, e
+				}
+			}
+			for _, out := range selected {
 				prior = append(prior, value.Map{"id": out.ID, "complete": out.Complete, "report": out.Report, "evidence": out.Evidence, "error": out.Error})
 			}
 			out, e := records.Execute(c, workflow.Request{ID: fmt.Sprintf("experiment/%d", index), Role: "worker", Inputs: value.Merge(inputs, value.Map{"previous": prior}), Invocation: invocation})

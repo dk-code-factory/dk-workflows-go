@@ -43,6 +43,11 @@ type Engine struct {
 	Worker               Worker
 	Handlers             map[string]Handler
 	Concurrency          int
+	// Dependencies optionally selects the completed predecessors delivered to a
+	// child. The default delivers every earlier group, preserving custom task
+	// contracts. Selectors must be safe for parallel sibling calls and must not
+	// mutate predecessor reports. Durable outcomes are never projected.
+	Dependencies func(Request, []Outcome) ([]Outcome, error)
 }
 
 func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) {
@@ -194,12 +199,21 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 					failures[n] = ctx.Err()
 					return
 				}
-				inputs := value.Merge(parent.Inputs, value.Map{"previous": dependencyOutcomes(prior)})
 				role := parent.Role
 				if role == "" {
 					role = "worker"
 				}
-				o, err := e.execute(ctx, Request{ID: id, Invocation: call, Inputs: inputs, Role: role}, ancestors)
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role}
+				selected := prior
+				var err error
+				if e.Dependencies != nil {
+					selected, err = e.Dependencies(child, prior)
+				}
+				var o Outcome
+				if err == nil {
+					child.Inputs = value.Merge(parent.Inputs, value.Map{"previous": dependencyOutcomes(selected)})
+					o, err = e.execute(ctx, child, ancestors)
+				}
 				o.ID = id
 				o.Optional = !call.Required
 				if err != nil {
