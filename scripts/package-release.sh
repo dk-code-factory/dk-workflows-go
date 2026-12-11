@@ -1,18 +1,29 @@
 #!/bin/sh
 set -eu
-repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo"
 output=${1:-dist}
 mkdir -p "$output"
-output=$(CDPATH= cd -- "$output" && pwd)
+output=$(CDPATH='' cd -- "$output" && pwd)
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT HUP INT TERM
-for arch in amd64 arm64; do
-  package="dk-workflows-go-linux-$arch"
-  mkdir -p "$work/$package"
-  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o "$work/$package/dk-workflows" ./cmd/dk-workflows
-  cp README.md FEATURES.md LICENSE "$work/$package/"
-  cp -R examples "$work/$package/examples"
-  tar -czf "$output/$package.tar.gz" -C "$work" "$package"
+for target_os in linux darwin; do
+  for arch in amd64 arm64; do
+    package="dk-workflows-go-$target_os-$arch"
+    mkdir -p "$work/$package"
+    CGO_ENABLED=0 GOOS="$target_os" GOARCH="$arch" go build -trimpath -o "$work/$package/dk-workflows" ./cmd/dk-workflows
+    cp README.md FEATURES.md LICENSE "$work/$package/"
+    cp -R examples "$work/$package/examples"
+    tar -czf "$output/$package.tar.gz" -C "$work" "$package"
+  done
 done
-(cd "$output" && sha256sum dk-workflows-go-linux-*.tar.gz > SHA256SUMS)
+(
+  cd "$output"
+  set -- dk-workflows-go-linux-amd64.tar.gz dk-workflows-go-linux-arm64.tar.gz \
+    dk-workflows-go-darwin-amd64.tar.gz dk-workflows-go-darwin-arm64.tar.gz
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@" > SHA256SUMS
+  else
+    shasum -a 256 "$@" > SHA256SUMS
+  fi
+)

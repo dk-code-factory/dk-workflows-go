@@ -9,13 +9,18 @@ permissions:
   contents: read
 jobs:
   test:
-    name: Go ${{ matrix.go }}
-    runs-on: ubuntu-latest
+    name: Go ${{ matrix.go }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        go: ['1.22.x', stable]
+        include:
+          - {os: ubuntu-latest, go: '1.22.x'}
+          - {os: ubuntu-latest, go: stable}
+          - {os: ubuntu-24.04-arm, go: stable}
+          - {os: macos-15-intel, go: stable}
+          - {os: macos-15, go: stable}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,10 +40,16 @@ jobs:
       - run: go mod verify
       - run: go test -race -count=1 -timeout 120s ./...
       - run: go vet ./...
-      - name: Build Linux binaries
+      - name: Build and smoke-test native CLI
         run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/dk-workflows-amd64 ./cmd/dk-workflows
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/dk-workflows-arm64 ./cmd/dk-workflows
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dk-workflows" ./cmd/dk-workflows
+          "$RUNNER_TEMP/dk-workflows" catalog > "$RUNNER_TEMP/catalog.json"
+          "$RUNNER_TEMP/dk-workflows" features > "$RUNNER_TEMP/features.json"
+      - name: Check all release archives
+        if: matrix.os == 'ubuntu-latest' && matrix.go == 'stable'
+        run: |
+          ./scripts/package-release.sh "$RUNNER_TEMP/release"
+          ./scripts/verify-release.sh "$RUNNER_TEMP/release"
       - name: Dependency metadata
         run: |
           go mod tidy
