@@ -146,6 +146,7 @@ type Options struct {
 	Handoffs                      bool
 	Prefix                        string
 	Model                         string
+	SelectiveSource               bool
 }
 type Run struct {
 	Options          Options            `json:"options"`
@@ -208,6 +209,9 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	}
 	if prefix != nil {
 		cell += "-prefix"
+	}
+	if o.SelectiveSource {
+		cell += "-selective"
 	}
 	if e = os.MkdirAll(cell, 0700); e != nil {
 		return result, e
@@ -360,7 +364,12 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 				return git(c, checkout, "diff", "--no-ext-diff", "--no-textconv", "HEAD")
 			})
 		}
-		tools = append(tools, evidence, searchTool(checkout))
+		search := searchTool(checkout)
+		if o.SelectiveSource {
+			search = selectiveSearchTool(checkout)
+			tools = append(tools, readRangesTool(checkout))
+		}
+		tools = append(tools, evidence, search)
 		if strings.HasSuffix(r.ID, "/2") && result.Route == "own_pr" {
 			tools = append(tools, editTool(checkout, value.List(snapshot["changed_paths"])))
 		}
