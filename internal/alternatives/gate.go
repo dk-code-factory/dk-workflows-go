@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // Record is a validated original result supplied by the host's task store.

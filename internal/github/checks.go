@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // CheckSnapshot reads both check runs and commit statuses for one immutable head.

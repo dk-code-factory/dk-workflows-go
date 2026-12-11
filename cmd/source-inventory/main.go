@@ -14,10 +14,10 @@ import (
 	"sort"
 	"strings"
 
-	workflows "github.com/dkropachev/dk-workflows-go"
-	"github.com/dkropachev/dk-workflows-go/internal/storage"
-	"github.com/dkropachev/dk-workflows-go/internal/tasks"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 func main() {

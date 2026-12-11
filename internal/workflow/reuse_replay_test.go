@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dkropachev/dk-workflows-go/internal/storage"
-	"github.com/dkropachev/dk-workflows-go/internal/tasks"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 func retainedFixture(t *testing.T) (*ManagedWorker, *int) {

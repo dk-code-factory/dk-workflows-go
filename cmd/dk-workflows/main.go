@@ -14,16 +14,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	workflows "github.com/dkropachev/dk-workflows-go"
-	"github.com/dkropachev/dk-workflows-go/internal/ci"
-	"github.com/dkropachev/dk-workflows-go/internal/config"
-	"github.com/dkropachev/dk-workflows-go/internal/github"
-	"github.com/dkropachev/dk-workflows-go/internal/preferences"
-	"github.com/dkropachev/dk-workflows-go/internal/publication"
-	"github.com/dkropachev/dk-workflows-go/internal/storage"
-	"github.com/dkropachev/dk-workflows-go/internal/tasks"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
-	"github.com/dkropachev/dk-workflows-go/internal/workflow"
+	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/workflow"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
@@ -48,8 +48,11 @@ func read(path string) (value.Map, error) {
 	return storage.Read(path)
 }
 func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc storage.Locations) error {
+	if len(args) > 0 && args[0] == "plugin" {
+		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
+	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|plan|state|task|preferences|publication|ci|run")
+		return errors.New("usage: dk-workflows catalog|features|config|plan|state|task|preferences|publication|ci|runtime|run|plugin")
 	}
 	op := args[0]
 	args = args[1:]

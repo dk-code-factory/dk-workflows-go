@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 var criteria = []string{"edge_coverage", "quality", "simplicity", "low_intrusiveness", "low_loc", "low_operational_cost"}

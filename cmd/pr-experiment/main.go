@@ -5,7 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"github.com/dkropachev/dk-workflows-go/internal/experiment"
+	"github.com/dk-code-factory/dk-workflows-go/internal/experiment"
 	"os"
 	"os/signal"
 	"time"

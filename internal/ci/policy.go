@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 var fullSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)

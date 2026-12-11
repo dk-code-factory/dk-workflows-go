@@ -34,7 +34,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          args=(--verify-tag --generate-notes --notes "CLI archives for Linux and macOS on amd64 and arm64. Native model runtime setup/execution currently requires Linux; macOS supports deterministic CLI commands. See README.md for feature coverage and setup.")
+          args=(--verify-tag --generate-notes --notes "CLI and Codex/Claude plugin bundles for Linux and macOS on amd64 and arm64. Put the matching dk-workflows binary on PATH before installing the plugin. Skills submit requests to Go over MCP; Go owns orchestration and retained state. This remains a partial workflow port. Native model runtime setup/execution currently requires Linux; macOS supports deterministic controllers. See README.md for feature coverage and setup.")
           if [[ "$RELEASE_TAG" == *-* ]]; then
             args+=(--prerelease)
           fi

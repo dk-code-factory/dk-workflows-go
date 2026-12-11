@@ -8,8 +8,8 @@ import (
 	"sync"
 	"unicode"
 
-	workflows "github.com/dkropachev/dk-workflows-go"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 

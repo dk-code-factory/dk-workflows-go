@@ -1,0 +1,319 @@
+package plugin
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+type tool struct {
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	InputSchema value.Map `json:"inputSchema"`
+}
+
+func tools() []tool {
+	str := func() value.Map { return value.Map{"type": "string"} }
+	object := func(properties value.Map, required ...string) value.Map {
+		schema := value.Map{"type": "object", "properties": properties, "additionalProperties": false}
+		if len(required) > 0 {
+			schema["required"] = required
+		}
+		return schema
+	}
+	id := func() value.Map { return value.Map{"type": "string", "pattern": "^[a-f0-9]{32}$"} }
+	return []tool{
+		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}}, "skill", "request", "directory")},
+		{"workflow_status", "Read a retained run and its terminal result. Interrupted work is never replayed.", object(value.Map{"id": id()}, "id")},
+		{"wait_workflow", "Wait up to 20 seconds for the same Go-owned run. A wait cancellation cancels only waiting. Repeat waiting on the same id while queued or running.", object(value.Map{"id": id(), "wait_seconds": value.Map{"type": "integer", "minimum": 0, "maximum": 20}}, "id")},
+		{"cancel_workflow", "Cancel a run owned by this plugin server, preserving accepted native receipts and results.", object(value.Map{"id": id()}, "id")},
+		{"list_workflows", "Inspect the newest 20 retained runs, for example after an uncertain start response. Does not start or resume work.", object(value.Map{"directory": str()})},
+	}
+}
+
+// Serve implements the bounded newline-delimited MCP stdio transport. The read
+// loop remains available while tools wait or native workflows execute. Stdout
+// contains JSON-RPC only. EOF and parent cancellation cooperatively close jobs.
+func Serve(parent context.Context, input io.Reader, output io.Writer, manager *Manager) (serveErr error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	// A disconnected host may stop reading while a response fills its pipe.
+	// Closing owned stdio on cancellation also releases blocked response writers.
+	stopOutputClose := context.AfterFunc(ctx, func() {
+		if c, ok := output.(io.Closer); ok {
+			_ = c.Close()
+		}
+	})
+	defer stopOutputClose()
+	defer func() {
+		grace, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		serveErr = errors.Join(serveErr, manager.Close(grace))
+	}()
+	var writeMu sync.Mutex
+	var transportErr error
+	write := func(v any) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if transportErr != nil {
+			return
+		}
+		if err := json.NewEncoder(output).Encode(v); err != nil {
+			transportErr = err
+			cancel()
+		}
+	}
+	fail := func(id json.RawMessage, code int, message string) {
+		if len(id) == 0 {
+			id = json.RawMessage("null")
+		}
+		write(value.Map{"jsonrpc": "2.0", "id": id, "error": value.Map{"code": code, "message": message}})
+	}
+	succeed := func(id json.RawMessage, result any) { write(value.Map{"jsonrpc": "2.0", "id": id, "result": result}) }
+	schemas := map[string]*jsonschema.Schema{}
+	for _, t := range tools() {
+		raw, _ := json.Marshal(t.InputSchema)
+		var schema any
+		_ = json.Unmarshal(raw, &schema)
+		compiler := jsonschema.NewCompiler()
+		if err := compiler.AddResource("tool.json", schema); err != nil {
+			return err
+		}
+		compiled, err := compiler.Compile("tool.json")
+		if err != nil {
+			return err
+		}
+		schemas[t.Name] = compiled
+	}
+	// A reader goroutine lets a signal end an idle stdio server. Closing the
+	// caller-owned reader unblocks its scan on shutdown when supported.
+	lines := make(chan []byte)
+	readErr := make(chan error, 1)
+	go func() {
+		scanner := bufio.NewScanner(input)
+		scanner.Buffer(make([]byte, 4096), 2<<20)
+		for scanner.Scan() {
+			line := bytes.Clone(scanner.Bytes())
+			select {
+			case lines <- line:
+			case <-ctx.Done():
+				return
+			}
+		}
+		readErr <- scanner.Err()
+		close(lines)
+	}()
+	defer func() {
+		if c, ok := input.(io.Closer); ok {
+			_ = c.Close()
+		}
+	}()
+	var callsMu sync.Mutex
+	calls := map[string]context.CancelFunc{}
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
+	initialized, ready := false, false
+	for {
+		var line []byte
+		var open bool
+		select {
+		case <-ctx.Done():
+			writeMu.Lock()
+			err := transportErr
+			writeMu.Unlock()
+			if err != nil {
+				return err
+			}
+			return nil
+		case line, open = <-lines:
+			if !open {
+				if err := <-readErr; err != nil {
+					return errors.New("invalid or oversized MCP stdio frame")
+				}
+				return nil
+			}
+		}
+		var message struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
+		}
+		if !json.Valid(line) {
+			fail(nil, -32700, "invalid JSON-RPC frame")
+			continue
+		}
+		if json.Unmarshal(line, &message) != nil {
+			fail(nil, -32600, "invalid JSON-RPC request")
+			continue
+		}
+		if message.JSONRPC != "2.0" || message.Method == "" {
+			fail(message.ID, -32600, "invalid JSON-RPC request")
+			continue
+		}
+		if len(message.ID) == 0 || bytes.Equal(message.ID, []byte("null")) {
+			switch message.Method {
+			case "notifications/initialized":
+				ready = initialized
+			case "notifications/cancelled":
+				var p struct {
+					ID json.RawMessage `json:"requestId"`
+				}
+				if json.Unmarshal(message.Params, &p) == nil {
+					callsMu.Lock()
+					if stop := calls[idKey(p.ID)]; stop != nil {
+						stop()
+					}
+					callsMu.Unlock()
+				}
+			}
+			continue
+		}
+		var idValue any
+		_ = json.Unmarshal(message.ID, &idValue)
+		switch idValue.(type) {
+		case string, float64:
+		default:
+			fail(nil, -32600, "request id must be string or number")
+			continue
+		}
+		switch message.Method {
+		case "initialize":
+			if initialized {
+				fail(message.ID, -32600, "already initialized")
+				continue
+			}
+			var p struct {
+				Version string `json:"protocolVersion"`
+			}
+			if json.Unmarshal(message.Params, &p) != nil || p.Version == "" {
+				fail(message.ID, -32602, "protocolVersion required")
+				continue
+			}
+			version := p.Version
+			switch version {
+			case "2024-11-05", "2025-03-26", "2025-06-18":
+			default:
+				version = "2025-06-18"
+			}
+			initialized = true
+			succeed(message.ID, value.Map{"protocolVersion": version, "capabilities": value.Map{"tools": value.Map{}}, "serverInfo": value.Map{"name": "dk-workflows-go", "version": Version}, "instructions": "Skills submit and await workflows. Go owns all routing, stages, state and native workers. Do not implement missing controllers in the host."})
+		case "ping":
+			succeed(message.ID, value.Map{})
+		case "tools/list":
+			if !ready {
+				fail(message.ID, -32002, "initialize the MCP session first")
+				continue
+			}
+			succeed(message.ID, value.Map{"tools": tools()})
+		case "tools/call":
+			if !ready {
+				fail(message.ID, -32002, "initialize the MCP session first")
+				continue
+			}
+			var p struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			if json.Unmarshal(message.Params, &p) != nil || schemas[p.Name] == nil {
+				fail(message.ID, -32602, "unknown tool or invalid call parameters")
+				continue
+			}
+			if len(p.Arguments) == 0 {
+				p.Arguments = json.RawMessage(`{}`)
+			}
+			var arguments value.Map
+			if json.Unmarshal(p.Arguments, &arguments) != nil || schemas[p.Name].Validate(arguments) != nil {
+				fail(message.ID, -32602, "invalid tool arguments; use the advertised input schema")
+				continue
+			}
+			callsMu.Lock()
+			if len(calls) >= 32 || calls[idKey(message.ID)] != nil {
+				callsMu.Unlock()
+				fail(message.ID, -32600, "too many in-flight calls or duplicate request id")
+				continue
+			}
+			callCtx, stop := context.WithCancel(ctx)
+			calls[idKey(message.ID)] = stop
+			callsMu.Unlock()
+			workers.Add(1)
+			go func(id json.RawMessage, name string, args json.RawMessage, callCtx context.Context, stop context.CancelFunc) {
+				defer workers.Done()
+				defer stop()
+				defer func() { callsMu.Lock(); delete(calls, idKey(id)); callsMu.Unlock() }()
+				result, err := dispatch(callCtx, manager, name, args)
+				text := ""
+				if err != nil {
+					text = err.Error()
+				} else {
+					raw, e := json.Marshal(result)
+					if e != nil {
+						err = e
+						text = "could not encode workflow result"
+					} else {
+						text = string(raw)
+					}
+				}
+				response := value.Map{"content": []any{value.Map{"type": "text", "text": text}}, "isError": err != nil}
+				if err == nil {
+					response["structuredContent"] = result
+				}
+				succeed(id, response)
+			}(bytes.Clone(message.ID), p.Name, bytes.Clone(p.Arguments), callCtx, stop)
+		default:
+			fail(message.ID, -32601, "method not supported")
+		}
+	}
+}
+
+func idKey(raw json.RawMessage) string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage) (value.Map, error) {
+	if name == "start_workflow" {
+		var in Input
+		if json.Unmarshal(args, &in) != nil {
+			return nil, errors.New("invalid workflow input")
+		}
+		return m.Start(ctx, in)
+	}
+	var p struct {
+		ID        string `json:"id"`
+		Directory string `json:"directory"`
+		Wait      *int   `json:"wait_seconds"`
+	}
+	if json.Unmarshal(args, &p) != nil {
+		return nil, errors.New("invalid workflow input")
+	}
+	switch name {
+	case "workflow_status":
+		return m.Status(p.ID)
+	case "wait_workflow":
+		seconds := 20
+		if p.Wait != nil {
+			seconds = *p.Wait
+		}
+		return m.Wait(ctx, p.ID, time.Duration(seconds)*time.Second)
+	case "cancel_workflow":
+		return m.Cancel(p.ID)
+	case "list_workflows":
+		rows, err := m.List(p.Directory)
+		return value.Map{"runs": rows}, err
+	}
+	return nil, errors.New("unknown workflow tool")
+}

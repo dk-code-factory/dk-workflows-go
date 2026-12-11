@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dkropachev/dk-workflows-go/internal/storage"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // TestSelectiveTraceReplay is an opt-in deterministic transport comparison.

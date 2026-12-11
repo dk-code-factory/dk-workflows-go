@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dkropachev/dk-workflows-go/internal/ci"
-	"github.com/dkropachev/dk-workflows-go/internal/config"
-	"github.com/dkropachev/dk-workflows-go/internal/github"
-	"github.com/dkropachev/dk-workflows-go/internal/preferences"
-	"github.com/dkropachev/dk-workflows-go/internal/storage"
-	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 type Runtime struct {
