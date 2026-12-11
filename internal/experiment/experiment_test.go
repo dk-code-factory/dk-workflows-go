@@ -1,0 +1,188 @@
+package experiment
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/dkropachev/dk-workflows-go/internal/storage"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type apiStub struct{ calls int }
+
+func (a *apiStub) Call(context.Context, string, string, value.Map) (any, error) {
+	a.calls++
+	return nil, nil
+}
+func TestReadOnlyTransportDeniesBeforeSending(t *testing.T) {
+	stub := &apiStub{}
+	api := &ReadOnlyAPI{API: stub}
+	for _, c := range []struct {
+		method, path string
+		body         value.Map
+	}{
+		{"POST", "repos/a/b/issues", value.Map{}}, {"PATCH", "repos/a/b/pulls/1", value.Map{}}, {"PUT", "x", nil}, {"DELETE", "x", nil}, {"POST", "graphql", value.Map{"query": "mutation{addComment{}}"}}, {"POST", "graphql", value.Map{"query": "query($x:Int){mutation}"}},
+	} {
+		if _, e := api.Call(context.Background(), c.method, c.path, c.body); e == nil {
+			t.Fatal("mutation admitted", c)
+		}
+	}
+	if stub.calls != 0 {
+		t.Fatal("mutation reached transport")
+	}
+	for _, c := range []struct {
+		method, path string
+		body         value.Map
+	}{{"GET", "user", nil}, {"POST", "graphql", value.Map{"query": "query($x:Int){viewer{login}}"}}} {
+		if _, e := api.Call(context.Background(), c.method, c.path, c.body); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if stub.calls != 2 {
+		t.Fatal(stub.calls)
+	}
+}
+
+func TestSourceToolsRejectEscapeAndUnauthorizedEdits(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "ok.py"), []byte("old\n"), 0600)
+	outside := t.TempDir()
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("private"), 0600)
+	os.Symlink(filepath.Join(outside, "secret"), filepath.Join(root, "link"))
+	os.Mkdir(filepath.Join(root, ".git"), 0700)
+	os.WriteFile(filepath.Join(root, ".git", "config"), []byte("private"), 0600)
+	for _, p := range []string{"../secret", "link", ".git/config"} {
+		if _, e := sourcePath(root, p); e == nil {
+			t.Fatal("escaped", p)
+		}
+	}
+	edit := editTool(root, []any{"ok.py"})
+	for _, raw := range []string{`{"path":"link","old":"private","new":"x"}`, `{"path":"ok.py","old":"missing","new":"x"}`} {
+		if _, e := edit.Execute(context.Background(), json.RawMessage(raw)); e == nil {
+			t.Fatal("bad edit admitted")
+		}
+	}
+	if _, e := edit.Execute(context.Background(), json.RawMessage(`{"path":"ok.py","old":"old","new":"new"}`)); e != nil {
+		t.Fatal(e)
+	}
+	data, _ := os.ReadFile(filepath.Join(root, "ok.py"))
+	if string(data) != "new\n" {
+		t.Fatal(string(data))
+	}
+}
+
+type fakeBackend struct {
+	calls     []string
+	fail      bool
+	wantWrite bool
+}
+
+func (b *fakeBackend) Run(ctx context.Context, r agents.Request, _ func(agents.Event)) (agents.Response, error) {
+	var payload value.Map
+	if e := json.Unmarshal([]byte(r.Prompt), &payload); e != nil {
+		return agents.Response{}, e
+	}
+	id := value.String(payload["assignment"])
+	b.calls = append(b.calls, id)
+	if id == "coordinator" {
+		for _, raw := range value.List(value.Obj(payload["inputs"])["plan"]) {
+			args, _ := json.Marshal(value.Map{"stage": raw})
+			for _, tool := range r.Agent.Tools {
+				if tool.Name == "run_stage" {
+					v, e := tool.Execute(ctx, args)
+					if e != nil {
+						return agents.Response{}, e
+					}
+					if value.String(value.Obj(v)["next"]) == "stop" {
+						return agents.Response{Text: `{"complete":false,"findings":[],"evidence":[],"summary":"stopped"}`}, nil
+					}
+				}
+			}
+		}
+	} else {
+		editable := false
+		for _, tool := range r.Agent.Tools {
+			if tool.Name == "edit_file" {
+				editable = true
+			}
+		}
+		if editable != (b.wantWrite && id == "experiment/2") {
+			return agents.Response{}, errors.New("wrong edit capability")
+		}
+		decision, e := r.Agent.OnApproval(ctx, agents.ApprovalRequest{})
+		if e != nil || decision != agents.Deny {
+			return agents.Response{}, errors.New("approval was not denied")
+		}
+		if b.fail {
+			return agents.Response{Text: `{"complete":false,"findings":[],"evidence":[],"summary":"evidence unavailable"}`}, nil
+		}
+	}
+	return agents.Response{Text: `{"complete":true,"findings":[],"evidence":[],"summary":"checked"}`}, nil
+}
+func fixture(t *testing.T, own bool) string {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	src := filepath.Join(root, "seed")
+	os.Mkdir(src, 0700)
+	for _, args := range [][]string{{"init"}, {"config", "user.name", "Fixture"}, {"config", "user.email", "fixture@example.invalid"}} {
+		if _, e := git(ctx, src, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	os.WriteFile(filepath.Join(src, "source.py"), []byte("x=1\n"), 0600)
+	for _, args := range [][]string{{"add", "source.py"}, {"commit", "-m", "fixture"}, {"clone", "--bare", src, filepath.Join(root, "source.git")}} {
+		if _, e := git(ctx, src, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	head, e := git(ctx, src, "rev-parse", "HEAD")
+	if e != nil {
+		t.Fatal(e)
+	}
+	route := "other_pr"
+	if own {
+		route = "own_pr"
+	}
+	if e = storage.Write(filepath.Join(root, "snapshots", "1.json"), value.Map{"head": strings.TrimSpace(head), "fingerprint": "fixture", "repository": "test/fixture", "route": route, "changed_paths": []any{"source.py"}}); e != nil {
+		t.Fatal(e)
+	}
+	return root
+}
+func TestBothSchedulersUseSameStagesAndNoReviewWrites(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		root := fixture(t, own)
+		for _, mode := range []string{"go", "agent"} {
+			backend := &fakeBackend{wantWrite: own}
+			r, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: time.Second})
+			if e != nil {
+				t.Fatal(mode, e)
+			}
+			expected := 2
+			if own {
+				expected = 4
+			}
+			if !r.Complete || len(r.Stages) != expected || len(r.Receipts) != expected+map[bool]int{false: 0, true: 1}[mode == "agent"] || r.Patch != "" || r.RemoteMutations != 0 {
+				t.Fatalf("bad run %s: %+v", mode, r)
+			}
+			if _, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend}); e == nil {
+				t.Fatal("paid work replayed")
+			}
+		}
+	}
+}
+func TestFailureStopsDependenciesAndRetainsReceipt(t *testing.T) {
+	for _, mode := range []string{"go", "agent"} {
+		root := fixture(t, false)
+		r, _ := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: &fakeBackend{fail: true}, StageTimeout: time.Second})
+		if r.Complete || len(r.Stages) != 1 || len(r.Receipts) < 1 {
+			t.Fatalf("bad failure %s %+v", mode, r)
+		}
+	}
+}
