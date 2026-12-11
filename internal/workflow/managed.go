@@ -155,12 +155,25 @@ type LeafDefinition struct {
 	Config                          config.Loader
 	Repository, Upstream, Directory string
 	ReadOnly                        bool
+	// Execution captures the resolved provider/model and all caller-controlled
+	// backend/tool behavior. Without an explicit model and execution identity,
+	// results are recorded but cannot be reused.
+	Execution func(Request) (value.Map, error)
 }
 
 func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, error) {
 	if !d.ReadOnly {
 		return nil, errors.New("managed editing requires an output-effect receipt; use explicit task recording until that port is verified")
 	}
+	execution := value.Map{}
+	if d.Execution != nil {
+		var e error
+		execution, e = d.Execution(request)
+		if e != nil {
+			return nil, e
+		}
+	}
+	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
 	settings := value.Map{}
 	behavior := value.Map{}
 	if request.Invocation.Skill != "" {
@@ -195,7 +208,7 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		resources[name] = resource
 	}
 	invocation := value.Map{"skill": request.Invocation.Skill, "instructions": request.Invocation.Instructions, "options": request.Invocation.Options, "agent": request.Invocation.Agent, "behavior": request.Invocation.Behavior, "required": request.Invocation.Required}
-	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources}
+	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution}
 	b, e := value.Canonical(payload)
 	if e != nil {
 		return nil, e
@@ -222,5 +235,5 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	if !value.Text(instructions) {
 		instructions = "Perform the assigned semantic leaf using the captured options and source evidence"
 	}
-	return value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": true, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
+	return value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
 }
