@@ -527,6 +527,12 @@ func sourcePath(root, name string) (string, error) {
 	if name == "" || filepath.IsAbs(name) {
 		return "", errors.New("relative source path required")
 	}
+	// macOS commonly aliases /var to /private/var. Compare resolved paths on
+	// both sides so a valid checkout under such a parent stays inside itself.
+	root, e := filepath.EvalSymlinks(root)
+	if e != nil {
+		return "", e
+	}
 	p, e := filepath.EvalSymlinks(filepath.Join(root, name))
 	if e != nil {
 		return "", e
