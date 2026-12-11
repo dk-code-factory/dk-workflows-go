@@ -1,0 +1,88 @@
+package config
+
+import (
+	"fmt"
+	"io/fs"
+	"regexp"
+	"strings"
+	"sync"
+	"unicode"
+
+	workflows "github.com/dkropachev/dk-workflows-go"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+const schemaBase = "https://raw.githubusercontent.com/dk-code-factory/dk-workflows/main/"
+
+type schemaLoader struct{ fs fs.FS }
+
+func (l schemaLoader) Load(url string) (any, error) {
+	if !strings.HasPrefix(url, schemaBase) {
+		return nil, fmt.Errorf("external schema loading is disabled")
+	}
+	b, e := fs.ReadFile(l.fs, "upstream/"+strings.TrimPrefix(url, schemaBase))
+	if e != nil {
+		return nil, e
+	}
+	return value.Decode(b)
+}
+
+type textPattern struct {
+	pattern string
+	reject  string
+}
+
+func (r textPattern) String() string { return r.pattern }
+func (r textPattern) MatchString(s string) bool {
+	nonspace := false
+	for _, c := range s {
+		if strings.ContainsRune(r.reject, c) {
+			return false
+		}
+		if !unicode.IsSpace(c) {
+			nonspace = true
+		}
+	}
+	return nonspace
+}
+func compilePattern(s string) (jsonschema.Regexp, error) {
+	switch s {
+	case `^(?=[\s\S]*\S)(?![\s\S]*\u0000)[\s\S]*$`:
+		return textPattern{s, "\x00"}, nil
+	case `^(?=[\s\S]*\S)(?![\s\S]*[\r\n#\u0000])[\s\S]+$`:
+		return textPattern{s, "\r\n#\x00"}, nil
+	}
+	s = strings.ReplaceAll(s, `(?![\s\S])`, "$")
+	s = strings.ReplaceAll(s, `\u0000`, `\x{0000}`)
+	return regexp.Compile(s)
+}
+
+var schemas sync.Map
+
+func ValidateSchema(path string, v any) error {
+	existing, ok := schemas.Load(path)
+	if !ok {
+		c := jsonschema.NewCompiler()
+		c.UseLoader(schemaLoader{workflows.Assets})
+		c.UseRegexpEngine(compilePattern)
+		s, e := c.Compile(schemaBase + path)
+		if e != nil {
+			return e
+		}
+		existing, _ = schemas.LoadOrStore(path, s)
+	}
+	// Normalize typed slices and Go integers to the JSON value vocabulary.
+	b, e := value.Canonical(v)
+	if e != nil {
+		return e
+	}
+	decoded, e := value.Decode(b)
+	if e != nil {
+		return e
+	}
+	if e = existing.(*jsonschema.Schema).Validate(decoded); e != nil {
+		return fmt.Errorf("configuration fails %s: %w", path, e)
+	}
+	return nil
+}

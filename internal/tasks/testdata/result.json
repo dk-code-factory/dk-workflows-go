@@ -1,0 +1,15 @@
+{
+  "cacheable": true,
+  "claim": "frozen-claim",
+  "contract": 2,
+  "fingerprint": "4a69e2ff9a9b80c2c83e4eca5c463a20bdf6432df89e05b93e73b35d7a04269b",
+  "key": "f97ca276eb089aec1a568cc4c9d1223a5d8e178b820db5e82054e8284a6ff604",
+  "normalized": {
+    "complete": true,
+    "findings": []
+  },
+  "original": "T3JpZ2luYWwgY29tcGxldGVkIHJldmlld2VyIG91dHB1dAo=",
+  "original_sha256": "bcbe93f071e5eaf668f3b941c24b339d479262b5b1f5a83f55385bfa43c7bcf6",
+  "provenance": {},
+  "status": "complete"
+}

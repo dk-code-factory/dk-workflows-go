@@ -1,0 +1,15 @@
+{
+  "id": "local-simplification",
+  "invocation": {
+    "skill": "dk-workflows:dk-pr-review",
+    "options": {
+      "tasks": [{"skill":"dk-workflows:dk-code-simplify","options":{},"required":true}],
+      "finalizers": [],
+      "alternatives": {"enabled":false},
+      "simplification": {"enabled":false}
+    },
+    "required": true
+  },
+  "inputs": {"scope":"Inspect the supplied local checkout. Recommend bounded behavior-preserving simplifications with source evidence. This custom analysis plan does not establish completion of an incoming PR review."},
+  "role": "review"
+}

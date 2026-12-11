@@ -1,0 +1,1858 @@
+{
+  "commit": "3d9a6e7b6fc837082be3bbd295d23116ff7f71fa",
+  "inventory_method": "Go reads source bytes and top-level symbol names; status is reviewed separately and does not certify semantic parity",
+  "repository": "https://github.com/dk-code-factory/dk-workflows",
+  "runtimeModules": [
+    {
+      "goImplementation": [
+        "internal/alternatives/scoring.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/alternatives.py",
+      "scope": "Rubrics, evidence, comparison arithmetic, selection and stage report validation. Publication, document rendering and legacy history gates remain.",
+      "source_sha256": "0e81ce54be15af58c7308a4887f51141d6976215ef5c9100cf9455d49e74dfed",
+      "status": "partial",
+      "symbols": [
+        "legacy_options",
+        "text",
+        "evidence",
+        "scoring_policy",
+        "rubric",
+        "comparison",
+        "choose",
+        "validate_report",
+        "evaluation",
+        "accepted",
+        "_settled",
+        "_accepted",
+        "stage_spec",
+        "_stage_spec",
+        "impact_selection_source",
+        "stage_execution",
+        "linked",
+        "validate_selection_impact",
+        "journal",
+        "live_pr",
+        "gate",
+        "incoming_evidence",
+        "_gate",
+        "html_end",
+        "ListContext",
+        "heading_view",
+        "next_section",
+        "decision_section",
+        "alternatives_bounds",
+        "replace_decision",
+        "render_decision",
+        "enforce",
+        "_enforce",
+        "governing_body",
+        "scoring_handoff"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/config/compat.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/alternatives_compat.py",
+      "scope": "Read aliases, conflicting legacy settings and options. Historical definition migration remains.",
+      "source_sha256": "a8c0c86783d621b635fce851c3db1fa8c666333a27c23f27c76603bcc12c3d29",
+      "status": "partial",
+      "symbols": [
+        "skill",
+        "aliases",
+        "permissions",
+        "alternatives_settings",
+        "options",
+        "call",
+        "configuration",
+        "descriptor",
+        "storage_identity"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/alternatives_history.py",
+      "source_sha256": "f0c3a4c0c07d5d6bcb2a37e4c101fcfc4442e09e8ead3e7ee8b955277d755069",
+      "status": "pending",
+      "symbols": [
+        "definition_valid",
+        "request",
+        "guard_route",
+        "entries",
+        "accepted",
+        "route",
+        "_route",
+        "admit",
+        "_automatic_route",
+        "legacy_gate",
+        "context"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/alternatives/assessment.go",
+        "internal/alternatives/gate.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/assessment_alternatives.py",
+      "scope": "Pure validation and deterministic next-stage gate. Managed history discovery and native execution wiring remain.",
+      "source_sha256": "fb2ad5b3bc18f1e6b52bb0a704258c9ec18b5ef275339c2071f8bb9eea064c0d",
+      "status": "partial",
+      "symbols": [
+        "provider",
+        "identity",
+        "key",
+        "entry",
+        "accepted",
+        "_historical_accepted",
+        "_current_accepted",
+        "pinned",
+        "stage_spec",
+        "find_decision",
+        "same_decision",
+        "same_choice",
+        "compare",
+        "select",
+        "scores",
+        "validate_report",
+        "gate",
+        "enforce"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/config/behavior.go",
+        "internal/workflow/assets.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/behavior.py",
+      "scope": "Read scoped role overrides/appends and native filesystem assignment assets. Behavior editing/admission remains.",
+      "source_sha256": "49f6a788e8a6695ebed0d1a1c90023dcf5b391ecdba73da38c90225b9386050d",
+      "status": "partial",
+      "symbols": [
+        "roles",
+        "validate",
+        "specialized",
+        "_reads_domain",
+        "resolve",
+        "assignment",
+        "bind",
+        "check",
+        "narrow_call",
+        "selection",
+        "for_task"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/checklists.py",
+      "source_sha256": "d06db1c85e5f05862fc14a670336e2b376b72290346e2991b765caeee4e40dcf",
+      "status": "pending",
+      "symbols": [
+        "contract",
+        "attach",
+        "summary",
+        "reserve",
+        "load_response",
+        "supplemental",
+        "require_responses",
+        "reply",
+        "load_primary_claim",
+        "validate_report",
+        "submit"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/commit_policy.py",
+      "source_sha256": "3bc18bcc5b1f3483d92f44b03a857d83bd9bb23d3b1b41d6cf5b83d3bee459d6",
+      "status": "pending",
+      "symbols": [
+        "validate",
+        "provider",
+        "selected_call",
+        "path",
+        "load",
+        "policy_spec",
+        "handoff",
+        "verify"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/config.py",
+      "source_sha256": "cafd5745c595955dfbd31a37576419ae8efb9667c988e8016e156789247151d7",
+      "status": "pending",
+      "symbols": [
+        "finalizer_groups",
+        "validate",
+        "path",
+        "_merge_settings",
+        "effective",
+        "calls",
+        "preflight",
+        "reviewers",
+        "select",
+        "make_invocation_spec",
+        "check_selection",
+        "make_completion_spec",
+        "make_finalizer_spec",
+        "hook_phase",
+        "make_hook_spec"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/config_adapters.py",
+      "source_sha256": "cdef68f802b3bfa38e28edb59bb6c119eb8f8938d33fe8cefbfe68f3b3bdd612",
+      "status": "pending",
+      "symbols": [
+        "normalize",
+        "chain",
+        "resolved",
+        "lock_paths",
+        "destination",
+        "owner",
+        "policy_chain",
+        "encode",
+        "project",
+        "input_paths",
+        "validate_observed",
+        "_patch",
+        "_patched",
+        "compact",
+        "matches",
+        "expand"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/config_requests.py",
+      "source_sha256": "3092387b611d92ca5f2eb8776d889bb54ccc2df548b0f9d96cf290b3090ad442",
+      "status": "pending",
+      "symbols": [
+        "fingerprint",
+        "digest",
+        "read_text",
+        "text",
+        "context_value",
+        "scope_identity",
+        "logical",
+        "differences",
+        "Requests",
+        "apply_bound"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/config_upgrades.py",
+      "source_sha256": "d771154ab0c18b8558fe033315e7d8e4cbd605c13bd326b814201dea71a9e7e1",
+      "status": "pending",
+      "symbols": [
+        "using_context",
+        "revision",
+        "internal",
+        "reading",
+        "read_admissions",
+        "configuration_read",
+        "ci_owner",
+        "scopes",
+        "context_error",
+        "dependency_paths",
+        "policy_path",
+        "receipt_owner",
+        "source_path",
+        "inventory",
+        "upstream_paths",
+        "validate_upstream",
+        "bootstrap",
+        "Upgrades"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/dk-ci/scripts/ci_retry.py",
+      "source_sha256": "fed6800788e9efc906554bfe5acde3579f29686f09c987b609d801ac8240fef1",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/ci/wait.go",
+        "internal/workflow/handlers.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/dk-ci/scripts/ci_wait.py",
+      "scope": "Single-owner polling with retained deadlines and no-check grace. Live red-check waivers, diagnosis/repair/rerun remain.",
+      "source_sha256": "282edf7c9034a8a23943527e66ef37a75474da96e7b8cdb42f2fad0b62ee81bb",
+      "status": "partial",
+      "symbols": [
+        "gh_json",
+        "observe",
+        "wait",
+        "require_head",
+        "main"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/dk-ci/scripts/flaky_tests.py",
+      "source_sha256": "ed7b2861b52c912eb5a3228730b4691abd3d0414b25ca5e0811703aafdd94ab9",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/github/client.go",
+        "internal/workflow/handlers.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/dk-pr-feedback-address/scripts/fetch_pr_conversation.py",
+      "scope": "Full REST comments/reviews/inline collection with pinned PR snapshots. Finding/edit histories remain.",
+      "source_sha256": "0d094335f81a9042af4705f3fd072e1d0cc9a388e256d899cb28eeb759d22ec2",
+      "status": "partial",
+      "symbols": [
+        "FetchError",
+        "gh_json",
+        "pages",
+        "normalize",
+        "fetch",
+        "main"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/github/threads.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/dk-pr-feedback-address/scripts/fetch_unresolved_review_threads.py",
+      "scope": "Complete nested thread/comment pagination and resolution/outdated state. Native CLI output shape differs.",
+      "source_sha256": "2b6bcb9173a37a70c62feceb0320847559c278de1500ad320b9a7d55fd5ff677",
+      "status": "partial",
+      "symbols": [
+        "FetchError",
+        "run_gh",
+        "graphql",
+        "split_pr_reference",
+        "selection_for",
+        "resolve_pull_request",
+        "fetch_all_threads",
+        "fetch_remaining_comments",
+        "normalize_comments",
+        "deduplicate_comments",
+        "prepare_items",
+        "item_sort_key",
+        "build_output",
+        "fetch_stable_snapshot",
+        "nested",
+        "require_dict",
+        "require_list",
+        "require_string",
+        "require_text",
+        "require_int",
+        "require_page_info",
+        "require_cursor",
+        "string_or_empty",
+        "parse_args",
+        "main"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/dk-pr-feedback-address/scripts/finding_anchors.py",
+      "source_sha256": "37c94e87ef258361e340dfbc917713a378190267e71eab48626e943a880386b4",
+      "status": "pending",
+      "symbols": [
+        "timestamp",
+        "canonical",
+        "markup",
+        "qodo_findings",
+        "revisions",
+        "report_head",
+        "resolve",
+        "review_head",
+        "graphql",
+        "connection",
+        "capture_node",
+        "capture_pushes",
+        "collect"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/dk-pr-feedback-address/scripts/finding_followups.py",
+      "source_sha256": "b47dccb76141983975c1b82e7e16c6cc1cc57fad431e8203e81c77a08121a73a",
+      "status": "pending",
+      "symbols": [
+        "local_history",
+        "github_history",
+        "commits",
+        "sources",
+        "operations",
+        "inspect",
+        "inspection_output",
+        "review_recovery",
+        "plan",
+        "main"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/dk-pr-feedback-address/scripts/pr_evidence.py",
+      "source_sha256": "b3a8a7a4ca10ad10000a6f66632e8d7514e1554600f2988d1e21c95911d8417e",
+      "status": "pending",
+      "symbols": [
+        "encoded",
+        "digest",
+        "identity",
+        "validate",
+        "source_references",
+        "write_artifact",
+        "load_artifact",
+        "supplied",
+        "collect",
+        "load_handoff",
+        "view",
+        "verify",
+        "main"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/fix_alternatives.py",
+      "source_sha256": "0f15bed6f2e84a351ac33add48138fa51d6b45c6dc0f412a8f4bb1226601e7a1",
+      "status": "pending",
+      "symbols": [
+        "reassessment",
+        "_binding",
+        "guard_reassessment",
+        "bind_reassessment",
+        "key",
+        "entry",
+        "pinned_definition",
+        "guard_completed",
+        "gate",
+        "_gate",
+        "enforce"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/instruction_sources.py",
+      "source_sha256": "4047d8abbf6b6e07410fc29e4a7de7251ef0e6dab9e82c150997d707b3cf499c",
+      "status": "pending",
+      "symbols": [
+        "key",
+        "policy_path",
+        "relative",
+        "validate",
+        "_baseline_policy",
+        "envelope",
+        "load",
+        "validate_saved",
+        "bootstrap_load",
+        "effective_policy",
+        "root",
+        "kind",
+        "discover",
+        "inspect",
+        "read_source",
+        "binding",
+        "check_paths"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/config/invocation.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/invocation.py",
+      "scope": "Validation, configured invocation defaults, ordered and parallel groups.",
+      "source_sha256": "e23c76155c146144afc744018218eaf139d0a7fee83e146c6a54c0794fdb11d6",
+      "status": "partial",
+      "symbols": [
+        "text",
+        "additional_instructions",
+        "skill_name",
+        "validate_settings",
+        "validate",
+        "normalize",
+        "merge",
+        "matches",
+        "configured",
+        "preflight"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/tasks/native.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/native_review.py",
+      "scope": "Native contracts and execution evidence validation. External driver integrations remain.",
+      "source_sha256": "50d9a3a71860ff92a66a87c1af05534c2e711eed947b4a750931e67b04c3760e",
+      "status": "partial",
+      "symbols": [
+        "reported_drivers",
+        "required",
+        "legacy_required",
+        "contract",
+        "evidence_required",
+        "binding",
+        "assess"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/next_actions.py",
+      "source_sha256": "7c0e895474381daf3056c70607e615be4919a4daef8e249a0941800ebf7f859a",
+      "status": "pending",
+      "symbols": [
+        "reference",
+        "_publications",
+        "_descriptor",
+        "_status",
+        "_budget",
+        "_row",
+        "_dependency",
+        "_applicability",
+        "_validate",
+        "inspect"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/alternatives/assessment.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/pr_assessment.py",
+      "scope": "Purpose and scoped rubric validation; pinned comparison and selection contracts.",
+      "source_sha256": "08adc181303cab65e2c9daeee4684327461c585bf3c4f2b8adfee03f0dbf96e7",
+      "status": "partial",
+      "symbols": [
+        "resolve",
+        "translate",
+        "assessment_policy",
+        "validate",
+        "rubric"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/preferences"
+      ],
+      "kind": "runtime",
+      "path": "runtime/preferences.py",
+      "scope": "Existing catalog reads, ownership, selector/glob matching, conditional handoffs, proposals and revision-guarded commits. Semantic contradiction admission/rendering remains.",
+      "source_sha256": "c60b21879dee840961fd6bb7d6113f37c09ecd1b8ffd7ae5e6e432399c49a816",
+      "status": "partial",
+      "symbols": [
+        "catalog_path",
+        "relative_path",
+        "selector",
+        "record",
+        "_signature",
+        "_catalog",
+        "_read",
+        "_owned",
+        "list_records",
+        "show",
+        "_apply",
+        "prepare",
+        "commit",
+        "remove",
+        "matches",
+        "task_paths",
+        "resolve",
+        "handoff",
+        "render"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/prose.py",
+      "source_sha256": "54362484c04771c9e5c4861a55f18c484f75608656e9a89b69df7c23a9f999b2",
+      "status": "pending",
+      "symbols": [
+        "commit",
+        "tree",
+        "patch",
+        "wrapped",
+        "execution_options",
+        "completion_descriptor",
+        "governing",
+        "handoff",
+        "request",
+        "validate_report"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/review_alternatives.py",
+      "source_sha256": "0035aeb1958cf34799cbd88b1ca583a63ef89a4691141bbaa39ba1f0152141a1",
+      "status": "pending",
+      "symbols": [
+        "entry",
+        "initial",
+        "pinned_definition",
+        "guard_completed"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/settings.py",
+      "source_sha256": "c8f648b904e27a8a9a0182aa739ab7ceca770687afb67af843c439fb9d11f26b",
+      "status": "pending",
+      "symbols": [
+        "domain_path",
+        "domain_load",
+        "load_sections"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/ci_approval.py",
+      "source_sha256": "7515fb600d22fcd107ae0090466efcb3229c30641ab49dc1fdd0ffd29f81bd1f",
+      "status": "pending",
+      "symbols": [
+        "_retained",
+        "ApprovalFailure",
+        "_workflow_selector",
+        "Approval"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/ci/observation.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/ci_deadline.py",
+      "scope": "Retained timeout budget with a single pending extension.",
+      "source_sha256": "a67a89a01ebadcb908318fefa3f236fa26fb02193ae4a8a147f99545d6eae5cc",
+      "status": "partial",
+      "symbols": [
+        "check_budget",
+        "ClassificationTimeout",
+        "Budget",
+        "BoundedAPI"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/ci_exceptions.py",
+      "source_sha256": "c0201f3bcdc4a23f906358817605f4fdabb0def515a286f65d71ee2813764b95",
+      "status": "pending",
+      "symbols": [
+        "data_root",
+        "config_path",
+        "fingerprint",
+        "entry",
+        "validate",
+        "load",
+        "configure",
+        "matching",
+        "receipt"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/ci/observation.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/ci_observation.py",
+      "scope": "Existing observation paths, history, exclusive observer ownership and verified rerun allowance.",
+      "source_sha256": "12e26b9c8487564d618b332f29787111592c8306bf61d88d8b81f9480fc4efca",
+      "status": "partial",
+      "symbols": [
+        "root",
+        "bind_url",
+        "PermissionDenied",
+        "Observation",
+        "canonical",
+        "NumberedObservation",
+        "for_pr"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/ci/policy.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/ci_policy.py",
+      "scope": "Pure exact-head/failure-provenance and all-failures-covered classification. Live proof discovery remains.",
+      "source_sha256": "5e29503a30d9e319ad2e63158b5282a6158793e85991856e86cb2ab48028cf53",
+      "status": "partial",
+      "symbols": [
+        "evaluate",
+        "fingerprint",
+        "failure_fingerprint",
+        "discovery_targets",
+        "finish_scan",
+        "_decide",
+        "decide"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/ci_retry.py",
+      "source_sha256": "b092e276d7406a89d999064be92795e45c45bd8a6da93be1ac49bcb6e53c4554",
+      "status": "pending",
+      "symbols": [
+        "retained",
+        "changes",
+        "revisions",
+        "run_inputs",
+        "diagnosis_behavior",
+        "run_capture",
+        "capture",
+        "validate",
+        "requests"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/gitstate/series.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/commit_message_lines.py",
+      "scope": "Unicode line limits and full-series commit capture; source CLI flags are different.",
+      "source_sha256": "77a62e487140587ac19026d6d26098f7276d7c1e74817ce23af03d8e88f3f13e",
+      "status": "partial",
+      "symbols": [
+        "git",
+        "overlong_lines",
+        "validate_commits",
+        "commits_since",
+        "main"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/diagnostics.py",
+      "source_sha256": "310632258f549eca2da39413b8619912ae6752d06528af6e3e9fb027b35e75e6",
+      "status": "pending",
+      "symbols": [
+        "command",
+        "task",
+        "human",
+        "Diagnostic",
+        "emit",
+        "preparation_failure"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/flaky_actions.py",
+      "source_sha256": "57c3acc08a473f3e717b6ee0776224b23c3d8e9db8791dcc561c694f4696825c",
+      "status": "pending",
+      "symbols": [
+        "GitHub",
+        "evidence_file",
+        "archive_report",
+        "collect_attempt",
+        "discover",
+        "check_job",
+        "collect_snapshot",
+        "pr_repository"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/flaky_tests.py",
+      "source_sha256": "4bc6a91180d7b300a1ebfbd1771a61dcc9ae1c0a9699c6f9c856e632d690c4af",
+      "status": "pending",
+      "symbols": [
+        "require_head",
+        "digest",
+        "now",
+        "normalize_repo",
+        "identity",
+        "issue_number",
+        "issue_match",
+        "historical_proof",
+        "Registry"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/publication/github.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/github_publications.py",
+      "scope": "Prepared edit/reply/review/request-review API payloads and read receipts. Full workflow prerequisite gates and remaining mutation kinds are unavailable.",
+      "source_sha256": "859a33685290cb77bd140122a47a2b3d77ebf74d0015c7bdae8194ad8b568f1d",
+      "status": "partial",
+      "symbols": [
+        "positive",
+        "sha",
+        "rerun_options",
+        "Handler"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/github"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/github_reads.py",
+      "scope": "Structured native gh API reads and complete bounded REST/GraphQL pagination.",
+      "source_sha256": "26ecebf883df47722a78afaee05c12b37bf3b5498a1251ee7f4680ea3901c0e3",
+      "status": "partial",
+      "symbols": [
+        "_bounded_run",
+        "read_only",
+        "transient",
+        "run"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/pr_flakes.py",
+      "source_sha256": "51d761ff4f0a0a1d77675db449fea042f40a29d02a236f596a3cf3284dea74a6",
+      "status": "pending",
+      "symbols": [
+        "GitHub",
+        "investigate",
+        "failure_targets",
+        "missing_followup_steps",
+        "collect_followups",
+        "compact"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/tasks/capture.go",
+        "internal/github/context.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/pr_identity.py",
+      "scope": "Canonical PR subjects and repository/remote identity resolution.",
+      "source_sha256": "00c63b68e3ca1ed8eb9da08049cf8ef6278c380022b01d2fa456fe6e3aa67281",
+      "status": "partial",
+      "symbols": [
+        "resolve"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/pr_merge.py",
+      "source_sha256": "ef190cf8ea7bdc7df9867822caf794b125c443fe61bc76d2c7bb2807bd8febec",
+      "status": "pending",
+      "symbols": [
+        "Merge"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/workflow/engine.go",
+        "internal/workflow/handlers.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/pr_ownership.py",
+      "scope": "Numeric GitHub ownership routing with saved personal accounts and configured routes.",
+      "source_sha256": "1f17763f34bc1a7c8ed1347a388f744e599fa611a82bccfa463e275cbe48c95a",
+      "status": "partial",
+      "symbols": [
+        "classify"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/pr_partition_policy.py",
+      "source_sha256": "81f467be71d8fcaf573bff1ab5275c42d93606f2d846150e7151f2b047b9dc3c",
+      "status": "pending",
+      "symbols": [
+        "identity",
+        "path",
+        "text",
+        "initial",
+        "transition",
+        "validate",
+        "load",
+        "binding",
+        "configure",
+        "proposal",
+        "decline",
+        "add_parser",
+        "dispatch"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/gitstate/series.go",
+        "internal/config/config.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/pr_size.py",
+      "scope": "Final-diff added-line counting and saved policy reads. Configuration writes and partition execution remain.",
+      "source_sha256": "01a9948343f044c531d25db7cd93e3e9fafac5c531f3726cbdcfa750f2b86922",
+      "status": "partial",
+      "symbols": [
+        "validate",
+        "path",
+        "load",
+        "effective",
+        "configure",
+        "additions"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/storage"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/private_state.py",
+      "scope": "Private atomic fsync writes, locking, cancellation and damaged-state retention.",
+      "source_sha256": "c3b6ded1cc3d66cb1248bfd4bb6d697cbb4dea5f0beeefab8149205b8c6ea0dd",
+      "status": "partial",
+      "symbols": [
+        "root",
+        "read",
+        "write",
+        "sync_directory",
+        "atomic_text",
+        "atomic_bytes",
+        "mutate"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/publication/journal.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/publication.py",
+      "scope": "Durable intent, one dispatch and uncertain read reconciliation. Kind-specific recovery remains.",
+      "source_sha256": "67f8073ead5e790df17c1f747b4e8a6219e7ac860da6f99dbf75c8604f060aad",
+      "status": "partial",
+      "symbols": [
+        "digest",
+        "now",
+        "provenance",
+        "safe_error",
+        "prepare",
+        "load",
+        "require_target",
+        "refresh_prepared",
+        "execute"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/recovery_diagnostics.py",
+      "source_sha256": "9a6edcf7a623e4a2cdd90a98841f986ac41d1801223040dda7cfe3f2c612de76",
+      "status": "pending",
+      "symbols": [
+        "Condition",
+        "EvidenceProblem",
+        "evidence_code",
+        "condition",
+        "from_exception",
+        "failure",
+        "cli_failure",
+        "configuration_validation",
+        "annotate",
+        "allowance",
+        "publication"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/reply_recovery.py",
+      "source_sha256": "1212b0b47b284f7e7c7c70cf81ef0ff3c4ae845ab32bb5fbe06a8996d19ccbc0",
+      "status": "pending",
+      "symbols": [
+        "same_comment_url",
+        "positive_id",
+        "same_parent",
+        "same_thread_comment",
+        "Recovery"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/repository_scope.py",
+      "source_sha256": "514abead2cfc730de8ebd186a591f88e54eb4a9bb6fd14336d6563682a5b1cbf",
+      "status": "pending",
+      "symbols": [
+        "scope_keys",
+        "checkout_roots",
+        "inside_checkout",
+        "normalize_remote",
+        "git_remote",
+        "repository",
+        "upstream",
+        "identities"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/review_request_recovery.py",
+      "source_sha256": "5127de2f904a05789858f41e2457db33e62f113936b228d153ee06338b8e7c4c",
+      "status": "pending",
+      "symbols": [
+        "Recovery"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/storage"
+      ],
+      "kind": "runtime",
+      "path": "runtime/shared/storage_paths.py",
+      "scope": "Existing XDG roots and relative-XDG rejection.",
+      "source_sha256": "8bca8f16d19af72ea44b2654d688fe57e08256507f53990c6f490b05ca7f4dc8",
+      "status": "partial",
+      "symbols": [
+        "location"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/test_evidence.py",
+      "source_sha256": "b1fb0030187954e2d343040f8e6bf58bb843dfc1f7ec04eadab67cf57451b786",
+      "status": "reference",
+      "symbols": [
+        "clean",
+        "result",
+        "case",
+        "junit",
+        "pytest_output",
+        "go_output",
+        "jest_output",
+        "jest_text",
+        "parse_report"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_ci_classification.py",
+      "source_sha256": "779334eca984da25ea1c8e4c0e9051ed05abe4406ef470f5261359f6031c668a",
+      "status": "reference",
+      "symbols": [
+        "registry",
+        "decide",
+        "test_unparseable_current_failure_never_scans_history",
+        "test_mixed_parser_and_unknown_failures_do_not_scan",
+        "test_explicit_issue_proof_avoids_all_historical_archives",
+        "test_targeted_discovery_skips_unrelated_workflows_and_reuses_attempts",
+        "test_deadline_during_current_collection_is_retained_and_never_accepts",
+        "test_deadline_during_discovery_retains_failed_scan_and_cannot_accept",
+        "test_deadline_after_live_refresh_revokes_known_flake_acceptance",
+        "test_final_attempt_expiry_reports_live_verification_phase",
+        "test_real_transport_caps_requests_retries_and_issue_scan_to_remaining_budget",
+        "test_invalid_classification_budget_never_dispatches",
+        "test_final_snapshot_reads_share_the_remaining_deadline_and_restore_context",
+        "test_corrupt_cached_archive_is_recollected",
+        "test_deadline_during_discovery_issue_refresh_records_actual_phase",
+        "test_exact_job_targeting_excludes_other_jobs_and_avoids_unneeded_archive",
+        "test_historical_cache_reuses_job_evidence_for_different_unknown_tests",
+        "test_transient_retry_and_backoff_consume_active_classification_budget",
+        "test_initial_expiry_retains_blocking_decision",
+        "test_scan_allocation_expiry_records_terminal_status",
+        "large_failure_evidence",
+        "test_large_report_target_mapping_uses_one_blocker_pass",
+        "test_large_target_mapping_checks_the_deadline_in_batches",
+        "test_disabled_or_claimed_discovery_skips_target_mapping",
+        "test_automatic_discovery_reads_scopes_and_preserves_scan_reuse",
+        "test_default_limit_discovery_reuses_legacy_and_interrupted_scan_keys",
+        "test_contended_registry_lock_obeys_active_classification_deadline",
+        "test_incomplete_success_step_cannot_trigger_historical_discovery",
+        "test_scan_finalization_contention_is_bounded_and_retained",
+        "discover",
+        "test_green_ci_does_not_refresh_unrelated_flake_issues",
+        "test_request_timeout_with_remaining_budget_is_missing_evidence",
+        "test_final_read_timeout_is_distinct_from_classification_expiry",
+        "test_interrupted_snapshot_retains_completed_check_sources",
+        "test_per_call_deadline_checks_do_not_flood_phase_progress",
+        "test_request_timeout_keeps_command_endpoint_and_duration",
+        "timeout_production_transport",
+        "test_production_request_timeout_keeps_original_transport_details",
+        "test_production_issue_timeout_survives_registry_and_decision",
+        "test_prior_issue_error_survives_later_fetch_expiry_and_serialization",
+        "test_prior_issue_error_survives_synchronization_lock_expiry",
+        "issue",
+        "test_targeted_discovery_finds_history_beyond_busy_unrelated_workflows",
+        "test_report_parsing_checks_deadline_and_retains_downloaded_sources",
+        "test_large_go_report_groups_events_without_repeated_scans",
+        "test_targeted_workflow_queries_share_one_run_limit",
+        "test_historical_parse_timeout_keeps_both_current_and_attempt_evidence",
+        "test_log_download_expiry_retains_attempt_provenance",
+        "test_large_issue_matching_respects_classification_deadline",
+        "test_historical_proof_checks_deadline_while_scanning_observations",
+        "test_malformed_go_field_types_return_blockers_without_discovery",
+        "test_nested_junit_suite_counts_use_bounded_traversal",
+        "test_wide_junit_counts_cooperate_with_classification_deadline"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_ci_exceptions.py",
+      "source_sha256": "eb9e53f702ee7ca5b3f4c33a73dae41be7aab958f8a4fa4e7a0b51f8ad960537",
+      "status": "reference",
+      "symbols": [
+        "setup",
+        "add",
+        "decide",
+        "test_test_exception_accepts_without_issue_and_records_source",
+        "test_optional_signature_accepts_new_error_only_for_the_exact_test",
+        "test_matchers_are_literal_and_do_not_broaden",
+        "test_pipeline_exception_covers_non_test_errors_without_downloading_logs",
+        "test_job_restricted_pipeline_does_not_cover_other_jobs",
+        "test_test_exception_does_not_hide_mixed_failures_or_build_errors",
+        "test_explicit_and_automatic_coverage_can_cover_different_failures",
+        "test_pipeline_exception_does_not_cover_unsettled_checks",
+        "test_pipeline_exception_still_requires_current_head_and_attempt",
+        "test_configuration_removal_and_change_during_decision_revoke_acceptance",
+        "test_repository_settings_override_user_defaults_and_empty_list_masks_them",
+        "test_repository_isolation_and_user_defaults_apply_to_other_repos",
+        "test_readding_same_matcher_updates_reason_without_duplicating_it",
+        "test_malformed_local_config_never_falls_back_and_can_be_reset",
+        "test_malformed_entry_and_corrupt_json_fail_closed_and_reset",
+        "test_cli_base_repository_identity_crud_and_private_permissions",
+        "test_cli_rejects_incomplete_matchers_without_writing_config"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_ci_observation.py",
+      "source_sha256": "0f62f4ab45b3212eaed7fc410b9c49d6b48d6de7c6efc63313dc1f754badc0e0",
+      "status": "reference",
+      "symbols": [
+        "test_interruption_keeps_deadline_and_one_extension",
+        "test_denied_access_and_concurrent_observer_require_explicit_recovery",
+        "test_new_head_gets_own_window_and_returning_head_does_not_reset",
+        "test_ci_observation_uses_private_state_home"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_ci_retry.py",
+      "source_sha256": "857a5fc58359761a98c2ea54473673762961e461efefec58c867dc2621d441e6",
+      "status": "reference",
+      "symbols": [
+        "API",
+        "context",
+        "test_unrelated_infrastructure_failure_prepares_each_failed_workflow",
+        "test_pr_caused_ambiguous_and_nonrecoverable_failures_do_not_retry",
+        "test_fresh_session_unchanged_capture_reuses_native_diagnosis",
+        "test_equivalent_pr_url_reuses_complete_capture_and_native_diagnosis",
+        "RecollectionAPI",
+        "recollected_diagnosis",
+        "test_fresh_process_recollection_preserves_only_unchanged_diagnosis",
+        "test_unrelated_repository_metadata_preserves_diagnosis",
+        "test_repository_activity_during_live_reads_preserves_diagnosis",
+        "test_reference_identity_changes_invalidate_diagnosis",
+        "test_revision_changes_during_live_reads_block_diagnosis",
+        "test_relevant_input_changes_invalidate_diagnosis",
+        "test_every_failed_job_requires_a_complete_native_decision",
+        "test_colliding_log_job_directories_block_only_affected_workflow",
+        "test_unrelated_verdict_requires_change_comparison_and_real_failed_job_logs",
+        "test_missing_archive_leaves_only_affected_workflow_blocked",
+        "test_failed_log_collection_preserves_independent_retry",
+        "test_unavailable_evidence_reference_blocks_only_affected_workflow",
+        "test_unavailable_shared_evidence_blocks_all_retry_diagnosis",
+        "test_source_evidence_loss_during_workflow_read_preserves_independent_retry",
+        "test_unavailable_workflow_metadata_preserves_independent_retry",
+        "test_unavailable_shared_pr_inputs_block_all_retry_diagnosis",
+        "test_diagnosis_behavior_changes_refresh_only_consumed_role",
+        "test_diagnosis_behavior_upstream_and_local_selector_survive_validation"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_ci_wait.py",
+      "source_sha256": "376d1f476080fcd82823d6412c701804e3c5d9f24b4fd2f71c1cf0d9a2f46471",
+      "status": "reference",
+      "symbols": [
+        "test_error_exit_rejects_partial_json",
+        "test_checks_accept_documented_terminal_and_pending_exits"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_commit_message_lines.py",
+      "source_sha256": "ae886c495ad1c0032f2e4e8274a0f9691c3bfd69a2a86209b5b7ae3508e6a719",
+      "status": "reference",
+      "symbols": [
+        "run",
+        "CommitMessageLinesTest"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_flaky_tests.py",
+      "source_sha256": "82ab6b4bbd6156f1fdc45449af1b601b895c2ceb5f1fcefef7fe4453b947e9df",
+      "status": "reference",
+      "symbols": [
+        "declaration",
+        "archive",
+        "test_binary_archive_read_enforces_limit_during_transport",
+        "test_bounded_transport_preserves_bytes",
+        "test_bounded_transport_reaps_timeout",
+        "test_offline_guard_rejects_unmocked_github_transport",
+        "FakeAPI",
+        "snapshot",
+        "registry",
+        "decide",
+        "test_end_to_end_discover_accept_close_reject_reopen",
+        "test_inaccessible_issue_never_authorizes",
+        "test_explicit_and_historical_proof_and_cross_commit",
+        "test_successful_job_or_skip_is_not_named_pass",
+        "test_unrelated_issue_and_changed_signature",
+        "test_mixed_known_unknown_test_and_non_test_step",
+        "test_unsettled_and_cancelled_checks_block",
+        "test_missing_unsupported_and_extra_errors_block",
+        "test_changed_head_old_attempt_and_wrong_job_provenance",
+        "test_rerun_or_snapshot_changes_during_decision_block",
+        "test_discovery_dedup_same_head_failure_across_attempts",
+        "test_repository_normalization_isolation_and_outside_checkout",
+        "_add_event",
+        "test_concurrent_atomic_writes",
+        "test_scan_limits_and_linked_issue_refresh_outside_scan",
+        "test_report_formats_and_incomplete_evidence",
+        "test_other_provider_and_unknown_outcomes_block",
+        "test_linked_issue_is_refreshed_when_open_scan_and_runs_unavailable",
+        "test_prose_proof_requires_exact_context_and_unambiguous_claim",
+        "test_success_race_and_missing_checks_cannot_authorize_completion",
+        "test_attempt_api_pagination_and_no_cross_attempt_fallback",
+        "test_junit_parent_totals_and_missing_counts_do_not_hide_truncation",
+        "test_actions_command_preamble_requires_one_test_command",
+        "test_shell_operations_cannot_hide_failures_behind_a_test_report",
+        "test_quoted_test_filters_do_not_count_as_shell_pipelines",
+        "test_actions_bom_preserves_go_command_and_failure_coverage",
+        "test_report_selection_requires_recognized_evidence",
+        "test_bom_does_not_hide_incomplete_actions_preamble",
+        "test_every_failed_step_requires_coverage_and_complete_metadata",
+        "test_complete_source_evidence_and_issue_lifecycle_retained",
+        "test_jest_complete_text_and_actions_json_exit_trailer",
+        "test_partial_issue_context_remains_candidate_despite_history",
+        "test_registry_from_non_repository_home_and_nested_checkout"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_pr_flakes.py",
+      "source_sha256": "a54e2577394bb365cb574373164ee7415699a0fd82574941eec30ddae8720e3d",
+      "status": "reference",
+      "symbols": [
+        "registry",
+        "classify",
+        "green",
+        "assert_no_history",
+        "test_default_records_current_failure_and_only_searches_its_test",
+        "test_green_head_without_failure_has_no_investigation_or_state",
+        "test_named_pass_after_failure_is_learned_and_reused_across_processes",
+        "test_green_job_alone_never_proves_the_failed_test_passed",
+        "test_new_head_does_not_collect_passes_for_old_failure",
+        "test_passing_workflow_is_learned_while_independent_workflow_stays_red",
+        "test_optional_followup_deadline_leaves_green_ci_verification_time",
+        "test_failure_and_pass_without_issue_remain_unlinked",
+        "test_missing_followup_archive_is_not_proof_or_a_green_ci_failure",
+        "test_corrupt_followup_artifact_refreshes_only_that_attempt",
+        "test_incomplete_successful_step_recovers_in_fresh_process",
+        "test_unrelated_successful_setup_step_preserves_followup_reuse",
+        "test_scoped_refresh_preserves_unrelated_issue_record",
+        "test_explicit_history_scan_still_discovers_unhandled_attempts",
+        "test_targeted_issue_transport_quotes_tests_and_shares_limit",
+        "load_cli",
+        "test_compact_status_pages_and_targeted_show_avoid_unrelated_reads"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_pr_identity.py",
+      "source_sha256": "c7ed17a51b1f9d7c3d0347d8be7d949551c7e51076a8927f9b39ebaf43cdf6ae",
+      "status": "reference",
+      "symbols": [
+        "evidence",
+        "test_cli_shapes_resolve_same_repository_and_forks",
+        "test_conflicting_or_inaccessible_rest_evidence_fails_closed",
+        "test_repository_configuration_uses_authoritative_head",
+        "test_rest_read_failure_retains_failure_semantics",
+        "test_only_read_only_consumers_can_accept_explicitly_deleted_head",
+        "test_deleted_head_requires_positive_fork_evidence",
+        "test_deleted_head_without_fork_flag_uses_consistent_independent_ids",
+        "test_deleted_head_rejects_malformed_identity_containers",
+        "test_deleted_head_does_not_hide_other_identity_failures",
+        "test_optional_head_still_blocks_failed_authoritative_read",
+        "test_configuration_rest_transport_errors_are_actionable"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_pr_partition_policy.py",
+      "source_sha256": "1411df4156e747e1c54b2119fde5406511b04782e9b0b8984c6b3a226e746986",
+      "status": "reference",
+      "symbols": [
+        "test_disable_is_a_durable_pr_specific_decision_with_exact_source",
+        "test_enable_and_reset_retain_prior_decisions_and_identical_retries_are_idempotent",
+        "test_conditional_instructions_are_exact_and_survive_disable_enable",
+        "test_action_declines_are_audited_without_changing_the_governing_fingerprint",
+        "test_concurrent_decisions_preserve_all_history",
+        "test_policy_requires_unambiguous_base_pr_identity",
+        "test_invalid_decision_does_not_create_a_record",
+        "test_corrupted_history_never_reenables_a_disabled_pr",
+        "test_pr_policy_cli_works_without_a_checkout_or_github_reads",
+        "test_instruction_source_remains_the_exact_condition_source_after_toggle"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_pr_size.py",
+      "source_sha256": "cc65480ef2b9dbee58c1948d2d84c47f6d965b76cba79fa1639e04ad94c7750f",
+      "status": "reference",
+      "symbols": [
+        "git",
+        "test_defaults_independent_inheritance_and_reset",
+        "test_modes_resolve_independently",
+        "test_invalid_config_is_not_saved",
+        "test_malformed_config_does_not_fall_back",
+        "init",
+        "test_threshold_boundaries_and_final_diff_not_commit_churn",
+        "test_rename_detection_binary_and_unusual_paths",
+        "test_additions_include_the_whole_repository_from_a_subdirectory"
+      ]
+    },
+    {
+      "kind": "test",
+      "path": "runtime/shared/tests/test_repository_scope.py",
+      "source_sha256": "ab0ff29e3d223583193d8fcff22568f513a78a82cb546caf49f2eb9129dfcaf8",
+      "status": "reference",
+      "symbols": [
+        "test_pr_identities_use_head_then_base_even_from_upstream_checkout",
+        "test_pr_with_missing_head_repository_fails_closed",
+        "test_upstream_remote_or_github_parent_resolves_fork",
+        "test_private_storage_uses_checkout_root_not_cwd",
+        "test_private_storage_protects_bare_git_directory",
+        "test_private_storage_protects_linked_worktree_common_directory",
+        "test_repository_lookup_failure_does_not_disable_storage_guard"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/shared/workflow_storage.py",
+      "source_sha256": "1e718f7f45dc8a7d87a1d3a4ba9dd72784ffb43c1cf961be370a1f850326c1e7",
+      "status": "pending",
+      "symbols": [
+        "operations_root",
+        "allocate",
+        "owned"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/simplification.py",
+      "source_sha256": "917b5900c7d02962fa8d28de7f016915083af31031dfdc90b25dd2677d82d99f",
+      "status": "pending",
+      "symbols": [
+        "validate_policy",
+        "governing",
+        "compose",
+        "runner_configuration",
+        "selection"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/config"
+      ],
+      "kind": "runtime",
+      "path": "runtime/skill_config.py",
+      "scope": "Bundled schemas/defaults and scoped read precedence, domains and compatibility. Full managed definitions/admission remain.",
+      "source_sha256": "03cc7d28f86a3360636725a2768ba844a67258346741d175783e50eaf4fb23da",
+      "status": "partial",
+      "symbols": [
+        "directory",
+        "catalog",
+        "_read",
+        "_validate",
+        "validate",
+        "defaults",
+        "scope_path",
+        "_scope_record",
+        "repository_key",
+        "reads_domain",
+        "_domain_layer",
+        "effective",
+        "for_context",
+        "bind_options",
+        "check_options",
+        "groups",
+        "configured_call",
+        "select",
+        "plan",
+        "calls",
+        "make_spec",
+        "check_selection"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/state.py",
+      "source_sha256": "63c958f796e77ef6cf6a0d2f3698bc527f0ef78388ea7dc48cecb3765ddb9477",
+      "status": "pending",
+      "symbols": []
+    },
+    {
+      "goImplementation": [
+        "internal/tasks/capture.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/task_capture.py",
+      "scope": "Resources, assigned input bytes, canonical hashes and Git pins. Policy-specific bindings remain.",
+      "source_sha256": "87e7178f21cf1713250ddc47484f3206c9c893a20b2eea3ca42c7de807403512",
+      "status": "partial",
+      "symbols": [
+        "resource",
+        "_packed_refs_safe",
+        "_GitContextGuard",
+        "_git_context",
+        "_capture_git",
+        "_CaptureContext",
+        "capture"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/task_policy.py",
+      "source_sha256": "cc369914fdf1138ed3aef0bdca97c65c44dc754993e248638dae37c22f5f8476",
+      "status": "pending",
+      "symbols": [
+        "make_spec",
+        "validate_current",
+        "capture"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/value",
+        "internal/tasks/capture.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/task_primitives.py",
+      "scope": "Canonical JSON, resource and subject fingerprints.",
+      "source_sha256": "57a7d513f3f8d0fef9ec40759dca27fcc550df022a45ff5e7c73a2b4922f3922",
+      "status": "partial",
+      "symbols": [
+        "digest",
+        "task_key",
+        "has_output_content",
+        "read",
+        "write",
+        "git",
+        "identity"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/task_runtime.py",
+      "source_sha256": "11f39602f3bccf11ff99ec1a09878d9f27a4ed321d19734b07e721c6a88f9c04",
+      "status": "pending",
+      "symbols": [
+        "_pointer",
+        "_component_changes",
+        "Store"
+      ]
+    },
+    {
+      "goImplementation": [
+        "internal/tasks/store.go"
+      ],
+      "kind": "runtime",
+      "path": "runtime/task_storage.py",
+      "scope": "Contract-v2 manifest, immutable original reports, claims, terminal outcomes and spending evidence. Full checklist/managed recovery remains.",
+      "source_sha256": "4d7fc60f20c5d7bbafef7bf31f3a92eae1a060cef7019e195531702f2812ed7e",
+      "status": "partial",
+      "symbols": [
+        "TaskStorage"
+      ]
+    },
+    {
+      "kind": "runtime",
+      "path": "runtime/tasks.py",
+      "source_sha256": "fc123bb565bd57ee1004424582b26e4c4b149fdeedbf4fc20ada731b1fb674e0",
+      "status": "pending",
+      "symbols": [
+        "Tasks"
+      ]
+    }
+  ],
+  "scriptModules": [
+    {
+      "kind": "entrypoint",
+      "path": "scripts/alternatives.py",
+      "source_sha256": "a71284d536739ac6bbe408fc3e5cfd53c1e3b0de29f2a919b7ebb0501b7a0a3e",
+      "status": "pending",
+      "symbols": [
+        "body_text",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/check.py",
+      "source_sha256": "2481d3176cdf1063a0000f9225c4b120b5194ed4faf3d1955d5028889ac0d20c",
+      "status": "pending",
+      "symbols": [
+        "version",
+        "package",
+        "check"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/ci_approve.py",
+      "source_sha256": "b006a0c10a1bf061bc3b0851e64384bba55d1c288029ba706c18679c02fe9dfe",
+      "status": "pending",
+      "symbols": [
+        "request",
+        "snapshot",
+        "bridge",
+        "approve",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/commit_changes.py",
+      "source_sha256": "bc17a8c03df26e7e77606eac17907ec52f1ee3cdbc36da43824846659f698c5c",
+      "status": "pending",
+      "symbols": [
+        "inspect_changes",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/commit_policy.py",
+      "source_sha256": "b77698328c62d54883a5e46c71ec866ba70e6f38a92890d6e42eef26e3484418",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/commit_series.py",
+      "source_sha256": "109a60b3d9a946572cae85828c2f3bdb84b52a9bcb010d4cdb5a39f0b9fc5497",
+      "status": "pending",
+      "symbols": [
+        "inspect_series",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/config.py",
+      "source_sha256": "64fc911a1075363cdedd2769b076c9764071b98e8196ab3dacbb8e2de1e6f8aa",
+      "status": "pending",
+      "symbols": [
+        "main",
+        "dispatch"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/config_requests.py",
+      "source_sha256": "eea81c579a6bb7f3c2c706c127cbaefd3ecce544a0db1e945060b281ed48be9b",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/dk.py",
+      "source_sha256": "90fdac2bc060b4c1678714bbe2e4114621d957f3f4494e966d3cb1c6f9dff716",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/instruction_sources.py",
+      "source_sha256": "c2094c25ad58cbefbf6ebc5f2c5900b08511549895d5f7d0d1e72eee9e9dae45",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/pr_approvers.py",
+      "source_sha256": "3f485e7a5fdd665a4141bc8c834f8b4f77e4dc53ec73697680890edcc1d19afc",
+      "status": "pending",
+      "symbols": [
+        "selection",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/pr_config.py",
+      "source_sha256": "05d1228439a5df34ef0297d2d584ea91c227cffc658003b3128fb9bbfac60c5c",
+      "status": "pending",
+      "symbols": [
+        "main",
+        "dispatch"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/pr_route.py",
+      "source_sha256": "06e56a6af40879f8958eb2edc4b41efc0dc2ede94f03d14efe42911698f59b94",
+      "status": "pending",
+      "symbols": [
+        "route",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/preferences.py",
+      "source_sha256": "401d85f0c4d468c9517046aaa49c279293c837b452cd1febf3ddad112a884157",
+      "status": "pending",
+      "symbols": [
+        "load",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/prose.py",
+      "source_sha256": "d9db48992258c9321cdfca5ce14383149583ee1d8cfb6e292e14a1026a37d1a9",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/publish.py",
+      "source_sha256": "13c7fcbae7be44ce19451eaf42a43f6c99c36df351e85260c1f91e0521229742",
+      "status": "pending",
+      "symbols": [
+        "run",
+        "endpoint",
+        "api",
+        "metadata",
+        "remote_head",
+        "replies",
+        "_prepare",
+        "handler",
+        "recovery",
+        "review_recovery",
+        "blocks",
+        "rejected_push",
+        "validate_rerun_authorization",
+        "rerun_reservation",
+        "prepare",
+        "publish",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/release_validation.py",
+      "source_sha256": "15e26ccc4a6fbff27821842b5793e0ce427050f42fd4ea256787b44f88218914",
+      "status": "pending",
+      "symbols": [
+        "validated_run",
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/sync_skills.py",
+      "source_sha256": "780acb84fd65e349af88337813dd606f19111497e781ef0e8ea1efc0c0236ff9",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/test.py",
+      "source_sha256": "5acc1b961913d5490d4a4b814c7dfa254efe2c1640b6c3d2363c0b571cfb5c1c",
+      "status": "pending",
+      "symbols": [
+        "main"
+      ]
+    },
+    {
+      "kind": "entrypoint",
+      "path": "scripts/version.py",
+      "source_sha256": "da502bf0d6bf195099190c0674c554b946fc1a0164645fe71f2864ac82eebd16",
+      "status": "pending",
+      "symbols": []
+    }
+  ],
+  "skills": [
+    {
+      "defaults": "codex/skills/dk-alternatives-review/config.json",
+      "skill": "dk-workflows:dk-alternatives-review",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-asd-ste100/config.json",
+      "skill": "dk-workflows:dk-asd-ste100",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-ci/config.json",
+      "scope": "Read-only Go CI polling and pure classifier; repair/rerun/live waiver controllers remain.",
+      "skill": "dk-workflows:dk-ci",
+      "status": "partial"
+    },
+    {
+      "defaults": "codex/skills/dk-ci-approve/config.json",
+      "skill": "dk-workflows:dk-ci-approve",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-ci-flakes/config.json",
+      "skill": "dk-workflows:dk-ci-flakes",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-code-simplify/config.json",
+      "skill": "dk-workflows:dk-code-simplify",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-commit-message/config.json",
+      "skill": "dk-workflows:dk-commit-message",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-commit-split/config.json",
+      "skill": "dk-workflows:dk-commit-split",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-config/config.json",
+      "scope": "Configuration inspection and native prompt resolution. Request-bound edits and history migration remain blocked.",
+      "skill": "dk-workflows:dk-config",
+      "status": "partial"
+    },
+    {
+      "defaults": "codex/skills/dk-issue/config.json",
+      "skill": "dk-workflows:dk-issue",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-issue-alternatives/config.json",
+      "skill": "dk-workflows:dk-issue-alternatives",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-plain-english/config.json",
+      "skill": "dk-workflows:dk-plain-english",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-alternatives/config.json",
+      "skill": "dk-workflows:dk-pr-alternatives",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-approvers/config.json",
+      "skill": "dk-workflows:dk-pr-approvers",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-decisions/config.json",
+      "skill": "dk-workflows:dk-pr-decisions",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-description/config.json",
+      "skill": "dk-workflows:dk-pr-description",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-feedback-address/config.json",
+      "skill": "dk-workflows:dk-pr-feedback-address",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-feedback-read/config.json",
+      "scope": "Complete conversation/thread collection; finding-specific history extraction remains.",
+      "skill": "dk-workflows:dk-pr-feedback-read",
+      "status": "partial"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-feedback-reply/config.json",
+      "skill": "dk-workflows:dk-pr-feedback-reply",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-fix/config.json",
+      "scope": "Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers.",
+      "skill": "dk-workflows:dk-pr-fix",
+      "status": "partial"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-iter/config.json",
+      "scope": "Go ownership/configured routing; downstream workflows retain their own incomplete controller coverage.",
+      "skill": "dk-workflows:dk-pr-iter",
+      "status": "partial"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-publish/config.json",
+      "skill": "dk-workflows:dk-pr-publish",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-review/config.json",
+      "scope": "Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers.",
+      "skill": "dk-workflows:dk-pr-review",
+      "status": "partial"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-review-alternatives/config.json",
+      "skill": "dk-workflows:dk-pr-review-alternatives",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-review-post/config.json",
+      "skill": "dk-workflows:dk-pr-review-post",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-reviewers-run/config.json",
+      "scope": "Configured sequential/parallel scheduling. External reviewer plugin contracts and finding-verification publication gates remain.",
+      "skill": "dk-workflows:dk-pr-reviewers-run",
+      "status": "partial"
+    },
+    {
+      "defaults": "codex/skills/dk-pr-split/config.json",
+      "skill": "dk-workflows:dk-pr-split",
+      "status": "pending"
+    },
+    {
+      "defaults": "codex/skills/dk-preferences/config.json",
+      "scope": "Deterministic catalog/selector/handoff/proposal/CAS commit operations. Semantic admission remains.",
+      "skill": "dk-workflows:dk-preferences",
+      "status": "partial"
+    },
+    {
+      "defaults": "codex/skills/dk-repo-onboard/config.json",
+      "skill": "dk-workflows:dk-repo-onboard",
+      "status": "pending"
+    }
+  ],
+  "statusDefinitions": {
+    "partial": "only the described Go scope is implemented",
+    "pending": "not ported or not verified",
+    "reference": "upstream test source used as a reference"
+  },
+  "version": "5.12.3"
+}

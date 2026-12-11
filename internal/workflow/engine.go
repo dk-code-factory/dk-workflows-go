@@ -1,0 +1,280 @@
+// Package workflow owns deterministic task graphs; agents execute leaf work only.
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"sync"
+
+	"github.com/dkropachev/dk-workflows-go/internal/config"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+)
+
+type Request struct {
+	ID           string                `json:"id"`
+	Invocation   config.Invocation     `json:"invocation"`
+	Inputs       value.Map             `json:"inputs"`
+	Role         string                `json:"role"`
+	Contract     string                `json:"contract,omitempty"`
+	BehaviorRole string                `json:"behavior_role,omitempty"`
+	Validate     func(value.Map) error `json:"-"`
+}
+type Outcome struct {
+	ID            string    `json:"id"`
+	Complete      bool      `json:"complete"`
+	Reused        bool      `json:"reused"`
+	Report        value.Map `json:"report,omitempty"`
+	Evidence      string    `json:"evidence,omitempty"`
+	Error         string    `json:"error,omitempty"`
+	Original      []byte    `json:"-"`
+	NativeReceipt value.Map `json:"-"`
+	Accepted      bool      `json:"-"`
+	Optional      bool      `json:"optional,omitempty"`
+}
+type Worker interface {
+	Execute(context.Context, Request) (Outcome, error)
+}
+type Handler func(context.Context, Request) (Outcome, error)
+type Engine struct {
+	Config               config.Loader
+	Repository, Upstream string
+	Worker               Worker
+	Handlers             map[string]Handler
+	Concurrency          int
+}
+
+func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) {
+	configured, err := e.Config.Configured(request.Invocation, e.Repository, e.Upstream)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	request.Invocation = configured
+	if err := e.Preflight(request); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	return e.execute(ctx, request, nil)
+}
+func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	if err := ctx.Err(); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	skill := config.CanonicalSkill(request.Invocation.Skill)
+	for _, a := range ancestors {
+		if a == skill && skill != "" {
+			return Outcome{ID: request.ID}, errors.New("recursive workflow invocation")
+		}
+	}
+	request.Invocation.Skill = config.CanonicalSkill(skill)
+	if handler := e.Handlers[skill]; handler != nil {
+		return handler(ctx, request)
+	}
+	if controlled[skill] {
+		return Outcome{ID: request.ID}, fmt.Errorf("deterministic handler required for %s", skill)
+	}
+	switch skill {
+	case "dk-workflows:dk-pr-fix", "dk-workflows:dk-pr-review":
+		return e.plan(ctx, request, append(ancestors, skill))
+	case "dk-workflows:dk-pr-reviewers-run":
+		groups, settings, err := e.Config.Plan(skill, "reviewers", e.Repository, e.Upstream, request.Invocation.Options)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if value.String(settings.Options["execution"]) == "parallel" {
+			var all []config.Invocation
+			for _, g := range groups {
+				all = append(all, g...)
+			}
+			groups = nil
+			if len(all) > 0 {
+				groups = [][]config.Invocation{all}
+			}
+		}
+		if value.String(settings.Options["execution"]) == "sequential" {
+			var serial [][]config.Invocation
+			for _, g := range groups {
+				for _, i := range g {
+					serial = append(serial, []config.Invocation{i})
+				}
+			}
+			groups = serial
+		}
+		outcomes, err := e.groups(ctx, request, groups, append(ancestors, skill))
+		return aggregate(request.ID, outcomes), err
+	case "dk-workflows:dk-pr-iter":
+		return Outcome{ID: request.ID}, errors.New("routing requires deterministic GitHub ownership handler")
+	case "dk-workflows:dk-pr-publish", "dk-workflows:dk-pr-review-post", "dk-workflows:dk-ci-approve", "dk-workflows:dk-ci", "dk-workflows:dk-config", "dk-workflows:dk-preferences":
+		return Outcome{ID: request.ID}, fmt.Errorf("deterministic handler required for %s", skill)
+	default:
+		if e.Worker == nil {
+			return Outcome{ID: request.ID}, errors.New("native worker is unavailable")
+		}
+		return e.Worker.Execute(ctx, request)
+	}
+}
+func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	tasks, settings, err := e.Config.Plan(request.Invocation.Skill, "tasks", e.Repository, e.Upstream, request.Invocation.Options)
+	if err != nil {
+		return Outcome{}, err
+	}
+	// Alternatives and simplification are explicit Go-controlled stages, never a
+	// second agent deciding whether to invoke the selected workflow plan.
+	var prefix [][]config.Invocation
+	if alternatives := value.Obj(settings.Options["alternatives"]); value.Bool(alternatives["enabled"]) {
+		skill := value.String(alternatives["review_skill"])
+		if skill == "" {
+			return Outcome{}, errors.New("enabled alternatives need a configured skill")
+		}
+		prefix = append(prefix, []config.Invocation{{Skill: skill, Options: value.Map{}, Required: true}})
+	}
+	if simplification := value.Obj(settings.Options["simplification"]); value.Bool(simplification["enabled"]) {
+		i, err := config.ParseInvocation(simplification["reviewer"])
+		if err != nil {
+			return Outcome{}, err
+		}
+		inserted := false
+		for n, g := range tasks {
+			for _, call := range g {
+				if call.Skill == "dk-workflows:dk-pr-reviewers-run" {
+					tasks[n] = append(tasks[n], i)
+					inserted = true
+					break
+				}
+			}
+			if inserted {
+				break
+			}
+		}
+		if !inserted {
+			return Outcome{}, errors.New("simplification is enabled but selected plan has no reviewer stage")
+		}
+	}
+	outcomes, err := e.groups(ctx, request, append(prefix, tasks...), ancestors)
+	if err != nil {
+		return aggregate(request.ID, outcomes), err
+	}
+	finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
+	if err != nil {
+		return aggregate(request.ID, outcomes), err
+	}
+	finalRequest := request
+	finalRequest.ID += "/finalizers"
+	finalRequest.Inputs = value.Merge(request.Inputs, value.Map{"tasks": outcomes})
+	ending, err := e.groups(ctx, finalRequest, finals, ancestors)
+	return aggregate(request.ID, append(outcomes, ending...)), err
+}
+func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string) ([]Outcome, error) {
+	all := []Outcome{}
+	index := 0
+	for _, group := range groups {
+		if err := ctx.Err(); err != nil {
+			return all, err
+		}
+		prior := make([]Outcome, len(all))
+		copy(prior, all)
+		outcomes := make([]Outcome, len(group))
+		failures := make([]error, len(group))
+		var wg sync.WaitGroup
+		limit := e.Concurrency
+		if limit < 1 {
+			limit = 4
+		}
+		slots := make(chan struct{}, limit)
+		for n, call := range group {
+			n, call := n, call
+			id := fmt.Sprintf("%s/%d", parent.ID, index+n)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				select {
+				case slots <- struct{}{}:
+					defer func() { <-slots }()
+				case <-ctx.Done():
+					failures[n] = ctx.Err()
+					return
+				}
+				inputs := value.Merge(parent.Inputs, value.Map{"previous": dependencyOutcomes(prior)})
+				role := parent.Role
+				if role == "" {
+					role = "worker"
+				}
+				o, err := e.execute(ctx, Request{ID: id, Invocation: call, Inputs: inputs, Role: role}, ancestors)
+				o.ID = id
+				o.Optional = !call.Required
+				if err != nil {
+					o.Error = err.Error()
+				}
+				outcomes[n] = o
+				if call.Required && (err != nil || !o.Complete) {
+					if err == nil {
+						err = errors.New("required task is incomplete")
+					}
+					failures[n] = fmt.Errorf("%s: %w", id, err)
+				}
+			}()
+		}
+		wg.Wait()
+		all = append(all, outcomes...)
+		index += len(group)
+		var errs []error
+		for _, err := range failures {
+			if err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if len(errs) > 0 {
+			return all, errors.Join(errs...)
+		}
+	}
+	return all, nil
+}
+
+// Cache inputs represent the outcome, not whether this invocation reused it.
+func dependencyOutcomes(outcomes []Outcome) []any {
+	result := make([]any, 0, len(outcomes))
+	for _, o := range outcomes {
+		result = append(result, value.Map{"id": o.ID, "complete": o.Complete, "report": o.Report, "evidence": o.Evidence, "error": o.Error})
+	}
+	return result
+}
+func aggregate(id string, outcomes []Outcome) Outcome {
+	complete := true
+	var findings []any
+	for _, o := range outcomes {
+		if !o.Complete && !o.Optional {
+			complete = false
+		}
+		findings = append(findings, value.List(o.Report["findings"])...)
+	}
+	if findings == nil {
+		findings = []any{}
+	}
+	return Outcome{ID: id, Complete: complete, Report: value.Map{"complete": complete, "findings": findings, "tasks": outcomes}}
+}
+
+// Ownership uses stable numeric IDs; account names are display metadata only.
+func Route(authorID int, host string, activeID int, personal []any) (string, error) {
+	if authorID <= 0 || activeID <= 0 {
+		return "", errors.New("verified numeric GitHub identities required")
+	}
+	own := authorID == activeID
+	for _, raw := range personal {
+		a := value.Obj(raw)
+		if a["host"] == host && value.Int(a["id"]) == authorID {
+			own = true
+		}
+	}
+	if own {
+		return "own_pr", nil
+	}
+	return "other_pr", nil
+}
+func SortedIDs(outcomes []Outcome) []string {
+	ids := make([]string, len(outcomes))
+	for i, o := range outcomes {
+		ids[i] = o.ID
+	}
+	sort.Strings(ids)
+	return ids
+}

@@ -1,0 +1,83 @@
+# dk-workflows-go
+
+A standalone Go workflow runner built on [universal-ai-sdk](https://github.com/dkropachev/universal-ai-sdk). Go owns routing, configured task order, concurrency, retained state, validation, CI polling and publication bookkeeping. Native Codex and Claude processes perform assigned semantic work.
+
+**This is a partial port of dk-workflows, not yet a complete replacement.** The default full fix/review workflows fail preflight where a required controller is unavailable. An unavailable controller is never handed to a model to improvise. [FEATURES.md](FEATURES.md), [upstream/coverage.json](upstream/coverage.json) and the generated [source inventory](upstream/inventory.json) distinguish implemented portions from remaining work.
+
+Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its only direct subprocesses are native `git` and `gh`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
+
+## Build and inspect
+
+Use Linux amd64/arm64 and Go 1.22 or newer. GitHub collection also requires authenticated `gh`; model execution requires an explicitly installed SDK runtime.
+
+```sh
+go build -o bin/dk-workflows ./cmd/dk-workflows
+bin/dk-workflows catalog
+bin/dk-workflows features
+bin/dk-workflows config --skill dk-workflows:dk-ci --directory /path/to/checkout
+bin/dk-workflows plan --skill dk-workflows:dk-pr-review --directory /path/to/checkout
+```
+
+The catalog lists 29 bundled skill configurations, not 29 completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
+
+## Native setup and a leaf run
+
+```sh
+bin/dk-workflows runtime prepare --runtime "$HOME/.local/share/dk-workflows-go/native"
+bin/dk-workflows runtime install --runtime "$HOME/.local/share/dk-workflows-go/native" --provider codex
+bin/dk-workflows runtime login --runtime "$HOME/.local/share/dk-workflows-go/native" --provider codex
+bin/dk-workflows run --runtime "$HOME/.local/share/dk-workflows-go/native" \
+  --provider codex --directory /path/to/checkout --input examples/leaf.json
+```
+
+Use `--provider claude` for Claude and its native login. Explicitly provision `CLAUDE_CODE_OAUTH_TOKEN` for Claude automation; the runner does not copy credentials from global installations. Subscription billing is the default and conflicting API billing configuration is rejected by the SDK. Authentication remains provider-owned. Setup and login are explicit; ordinary unit tests never install runtimes, authenticate or call models.
+
+`examples/analysis-plan.json` shows a bounded custom analysis plan. Full upstream workflow defaults remain in the bundle. Native executable tools are disabled for leaves; Go supplies bounded repository listing/reading, selected native skill-file reading, and optional compare-before-write file edits. Every native approval is denied. The resolved consumed skill role is installed as a uniquely named native filesystem/plugin asset, not flattened into the model prompt. Native restrictions currently support Codex and Claude; Antigravity leaves are blocked until equivalent restrictions are verified.
+
+Pass `--pr` to use the contract-v2 per-PR managed task store for read-only leaves. State reuse requires captured inputs, validated original bytes and real terminal SDK receipts. Unfinished claims need explicit `--recover`; work is never silently replayed. Cancellation records terminal accounting when available and retains unresolved claims. Managed edits are currently blocked pending output-effect receipts. Local runs without a PR persist native receipts but do not claim restart/cache parity.
+
+## Existing configuration and state
+
+The runner uses the upstream XDG locations rather than an application-local replacement:
+
+| Data | Location relative to the corresponding XDG root |
+| --- | --- |
+| User/repository settings and preferences | `XDG_CONFIG_HOME/dk-workflows/v2` |
+| Task manifests, immutable results and native receipts | `XDG_STATE_HOME/dk-workflows/v2` |
+| Publication journal | `XDG_STATE_HOME/dk-pr-skills/v2/operations` |
+| CI observations | `XDG_STATE_HOME/dk-pr-skills/v2/ci` |
+| Domain policies | `XDG_DATA_HOME/codex-repo-rules` |
+| Completion instructions | `XDG_DATA_HOME/dk-pr-iter/completion-prompts` |
+
+Unset XDG roots use the usual home-directory defaults. Relative XDG roots, malformed JSON, unsupported contracts and damaged original results produce errors. Reads do not reset state, restore empty finalizers or migrate history. Tests use isolated roots; development has not migrated your personal workflow stores. Existing checklist and unsupported recovery formats are deliberately blocked until their validators are ported.
+
+Commands include `task capture|inspect|start|record`, `preferences list|resolve|handoff|prepare|commit`, `ci evaluate`, and `publication list|show|prepare|reconcile`. Flags describe their JSON file inputs. Publication reconciliation is read-only: a pending/verified operation can be observed, and an unsent preparation cannot be marked dispatched. New live publication dispatch is not exposed by this CLI while the complete workflow prerequisite gates remain unported.
+
+## Verification and delivery
+
+```sh
+go test -race -count=1 ./...
+go vet ./...
+go mod verify
+```
+
+Fixtures cover configuration precedence and role behavior, canonical hashes and existing result bytes, FIFO stage scheduling and cancellation, retained claims/results/budgets, preference matching, complete GitHub pagination, CI deadlines/failure proofs, publication no-resend recovery, and Git final-diff/message accounting. They do not establish full upstream parity.
+
+Live checks are separate and spend provider quota. Prepare and authenticate a private runtime first:
+
+```sh
+DK_WORKFLOWS_LIVE_CODEX=1 DK_WORKFLOWS_LIVE_CLAUDE=1 \
+DK_WORKFLOWS_LIVE_RUNTIME=/absolute/private/runtime \
+go test -count=1 -run '^TestLiveRestrictedLeaves$' -v ./internal/workflow
+```
+
+CI runs Go 1.22 and stable formatting, race tests, vet, dependency checks and Linux cross-builds. Tag releases package Linux amd64/arm64 binaries and checksums after those checks pass. Weekly compatibility reports read upstream source as data; they do not execute its scripts or automatically upgrade the supported contract.
+
+The reference is pinned to upstream `3d9a6e7b6fc837082be3bbd295d23116ff7f71fa` (5.12.3). Refresh the inventory using Go:
+
+```sh
+go run ./cmd/source-inventory --source /path/to/pinned/upstream \
+  --coverage upstream/coverage.json --output upstream/inventory.json
+```
+
+Use `--candidate` to inspect another revision without declaring it supported. Source hashes and symbol names are an inventory, not a semantic compatibility certificate. Bundled reference assets retain the upstream MIT license.

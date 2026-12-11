@@ -1,0 +1,280 @@
+// Package tasks implements compatible identities, input capture and retained work.
+package tasks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/dkropachev/dk-workflows-go/internal/config"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+)
+
+const Contract = 2
+
+var repoPattern = regexp.MustCompile(`^[a-z0-9.-]+/[a-z0-9_.-]+/[a-z0-9_.-]+$`)
+
+func Identity(repository, pr string) (value.Map, error) {
+	repository = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(repository), "remote:"), ".git")
+	if !repoPattern.MatchString(repository) {
+		return nil, errors.New("repository must be HOST/OWNER/REPO")
+	}
+	for _, part := range strings.Split(repository, "/") {
+		if part == "." || part == ".." {
+			return nil, errors.New("repository identity cannot contain path traversal components")
+		}
+	}
+	u, e := url.Parse(pr)
+	if e != nil {
+		return nil, e
+	}
+	parts := strings.Split(strings.TrimSuffix(u.Path, "/"), "/")
+	if u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(parts) != 5 || parts[3] != "pull" || strings.ToLower(u.Host+"/"+parts[1]+"/"+parts[2]) != repository {
+		return nil, errors.New("PR URL must identify the canonical repository")
+	}
+	n, e := strconv.Atoi(parts[4])
+	if e != nil || n <= 0 {
+		return nil, errors.New("positive PR number required")
+	}
+	return value.Map{"repository": repository, "pr": fmt.Sprintf("https://%s/pull/%d", repository, n)}, nil
+}
+func Key(subject value.Map, task, skill string, options value.Map) string {
+	const assessment = "dk-workflows:dk-pr-assessment"
+	if task == "pr-purpose-assessment" && (skill == assessment || skill == "dk-workflows:dk-issue-alternatives" || skill == "dk-workflows:dk-pr-alternatives" || skill == "dk-workflows:dk-issue-implementation-alternatives") {
+		skill = assessment
+	} else if value.Obj(options["alternatives"])["owner"] == "dk-workflows:dk-pr-fix" {
+		skill = "dk-workflows:dk-pr-fix"
+	} else {
+		stages := map[string]bool{"assessment": true, "comparison": true, "impact": true, "selection": true, "alignment": true, "verification": true}
+		stage := value.String(value.Obj(options["alternatives"])["stage"])
+		compatible := skill == "dk-workflows:dk-pr-review" || aliasesSkill(skill) || stages[stage]
+		if candidate := strings.TrimSuffix(strings.TrimPrefix(task, "alternatives-"), "-review"); compatible && stages[candidate] && task == "alternatives-"+candidate+"-review" {
+			task = "architecture-" + strings.TrimPrefix(task, "alternatives-")
+		}
+		for newName, old := range map[string]string{"dk-workflows:dk-alternatives-review": "dk-workflows:dk-architecture-review", "dk-workflows:dk-pr-review-alternatives": "dk-workflows:dk-pr-review-architect", "dk-workflows:dk-issue-alternatives": "dk-workflows:dk-issue-implementation-alternatives"} {
+			if skill == newName {
+				skill = old
+			}
+		}
+	}
+	return value.MustDigest(value.Merge(subject, value.Map{"task": task, "skill": skill}))
+}
+func aliasesSkill(skill string) bool {
+	for _, pair := range [][2]string{{"dk-workflows:dk-architecture-review", "dk-workflows:dk-alternatives-review"}, {"dk-workflows:dk-pr-review-architect", "dk-workflows:dk-pr-review-alternatives"}, {"dk-workflows:dk-issue-implementation-alternatives", "dk-workflows:dk-issue-alternatives"}} {
+		if pair[0] == skill || pair[1] == skill {
+			return true
+		}
+	}
+	return false
+}
+func Resource(path string) (value.Map, error) { return resource(path, map[string]bool{}) }
+func resource(path string, ancestors map[string]bool) (value.Map, error) {
+	abs, e := filepath.Abs(path)
+	if e != nil {
+		return nil, e
+	}
+	resolved, e := filepath.EvalSymlinks(abs)
+	if e != nil {
+		return nil, e
+	}
+	if ancestors[resolved] {
+		return nil, errors.New("cyclic resource symlink")
+	}
+	info, e := os.Stat(abs)
+	if e != nil {
+		return nil, e
+	}
+	own, e := os.Lstat(abs)
+	if e != nil {
+		return nil, e
+	}
+	var link any
+	if own.Mode()&os.ModeSymlink != 0 {
+		link = resolved
+	}
+	if info.IsDir() {
+		entries, e := os.ReadDir(abs)
+		if e != nil {
+			return nil, e
+		}
+		children := value.Map{}
+		next := map[string]bool{}
+		for k, v := range ancestors {
+			next[k] = v
+		}
+		next[resolved] = true
+		for _, entry := range entries {
+			if entry.Name() == ".git" || entry.Name() == "__pycache__" || entry.Name() == ".pytest_cache" {
+				continue
+			}
+			v, e := resource(filepath.Join(abs, entry.Name()), next)
+			if e != nil {
+				return nil, e
+			}
+			children[entry.Name()] = v
+		}
+		return value.Map{"kind": "directory", "link": link, "children": children}, nil
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("resource must be a regular file")
+	}
+	b, e := os.ReadFile(abs)
+	if e != nil {
+		return nil, e
+	}
+	return value.Map{"kind": "file", "sha256": value.Hash(b), "executable": info.Mode()&0111 != 0, "link": link}, nil
+}
+func Git(ctx context.Context, checkout string, args ...string) ([]byte, error) {
+	if len(args) == 0 {
+		return nil, errors.New("Git capture operation required")
+	}
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", checkout}, args...)...)
+	b, e := cmd.Output()
+	if e != nil {
+		return nil, fmt.Errorf("Git capture failed for %s: %w", args[0], e)
+	}
+	return b, nil
+}
+func captureGit(ctx context.Context, source value.Map) (value.Map, value.Map, error) {
+	checkout := value.String(source["checkout"])
+	commits := value.Map{}
+	trees := value.Map{}
+	for _, key := range []string{"target", "base", "head"} {
+		ref := value.String(source[key])
+		if !value.Text(ref) {
+			return nil, nil, errors.New("Git pins must be nonempty")
+		}
+		b, e := Git(ctx, checkout, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+		if e != nil {
+			return nil, nil, e
+		}
+		commits[key] = strings.TrimSpace(string(b))
+		b, e = Git(ctx, checkout, "rev-parse", "--verify", "--end-of-options", value.String(commits[key])+"^{tree}")
+		if e != nil {
+			return nil, nil, e
+		}
+		trees[key] = strings.TrimSpace(string(b))
+	}
+	diff, e := Git(ctx, checkout, "-c", "diff.renames=false", "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames", value.String(commits["base"]), value.String(commits["head"]), "--")
+	if e != nil {
+		return nil, nil, e
+	}
+	inputs := value.Map{"trees": trees, "diff_sha256": value.Hash(diff)}
+	if value.Bool(source["history"]) {
+		b, e := Git(ctx, checkout, "log", "--format=raw", "--no-abbrev", "--no-decorate", "--no-notes", value.String(commits["target"])+".."+value.String(commits["head"]))
+		if e != nil {
+			return nil, nil, e
+		}
+		inputs["history"] = value.Hash(b)
+	}
+	if value.Bool(source["head_sensitive"]) {
+		inputs["commits"] = commits
+	}
+	abs, e := filepath.EvalSymlinks(checkout)
+	if e != nil {
+		return nil, nil, e
+	}
+	abs, e = filepath.Abs(abs)
+	return inputs, value.Map{"checkout": abs, "commits": commits}, e
+}
+
+type Capture struct {
+	Key         string
+	Fingerprint string
+	Components  value.Map
+	Provenance  value.Map
+	Subject     value.Map
+	Cacheable   bool
+}
+
+func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
+	var c Capture
+	subject, e := Identity(value.String(spec["repository"]), value.String(spec["pr"]))
+	if e != nil {
+		return c, e
+	}
+	task := value.Obj(spec["task"])
+	skill := value.Obj(spec["skill"])
+	if !value.Text(task["id"]) || !value.Text(task["instructions"]) {
+		return c, errors.New("task id and instructions required")
+	}
+	if e = config.ValidateSkill(value.String(skill["identity"])); e != nil {
+		return c, e
+	}
+	files := func(raw any) (value.Map, error) {
+		m := value.Obj(raw)
+		if m == nil {
+			return nil, errors.New("resource map required")
+		}
+		r := value.Map{}
+		for k, v := range m {
+			p, ok := v.(string)
+			if !ok || p == "" {
+				return nil, errors.New("resource path must be a nonempty string")
+			}
+			capture, e := Resource(p)
+			if e != nil {
+				return nil, e
+			}
+			r[k] = capture
+		}
+		return r, nil
+	}
+	resources, e := files(skill["resources"])
+	if e != nil {
+		return c, e
+	}
+	instructions, e := files(spec["instructions"])
+	if e != nil {
+		return c, e
+	}
+	inputs, e := files(spec["inputs"])
+	if e != nil {
+		return c, e
+	}
+	cacheable := true
+	if v, ok := spec["cacheable"]; ok {
+		var valid bool
+		cacheable, valid = v.(bool)
+		if !valid {
+			return c, errors.New("cacheable must be boolean")
+		}
+	}
+	if cacheable && (len(resources) == 0 || spec["governing_inputs_complete"] != true) {
+		return c, errors.New("cache requires captured resources and complete governing inputs")
+	}
+	provenance := value.Map{}
+	if source := value.Obj(spec["git"]); source != nil {
+		captured, p, e := captureGit(ctx, source)
+		if e != nil {
+			return c, e
+		}
+		if previous, ok := inputs["git"]; ok {
+			captured["resource"] = previous
+		}
+		inputs["git"] = captured
+		provenance = p
+	}
+	options := value.Obj(spec["options"])
+	if options == nil {
+		return c, errors.New("options object required")
+	}
+	options = value.Clone(options).(value.Map)
+	delete(options, "hook_phase")
+	components := value.Merge(subject, value.Map{"contract": Contract, "task": task, "skill": value.Map{"identity": skill["identity"], "resources": resources}, "instructions": instructions, "inputs": inputs, "options": options})
+	if policy := value.Obj(spec["instruction_policy"]); policy != nil {
+		components["instruction_policy"] = policy["fingerprint"]
+	}
+	if review, ok := spec["native_review"]; ok {
+		components["native_review"] = review
+	}
+	c = Capture{Key: Key(subject, value.String(task["id"]), value.String(skill["identity"]), options), Fingerprint: value.MustDigest(components), Components: components, Provenance: provenance, Subject: subject, Cacheable: cacheable}
+	return c, nil
+}

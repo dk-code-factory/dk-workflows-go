@@ -1,0 +1,83 @@
+package config
+
+import (
+	"github.com/dkropachev/dk-workflows-go/internal/storage"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"path/filepath"
+	"testing"
+)
+
+func loader(t *testing.T) Loader {
+	t.Helper()
+	root := t.TempDir()
+	return Loader{storage.Locations{Home: root, Env: func(s string) string { return filepath.Join(root, s) }}}
+}
+func TestAllBundledSchemasAndDefaults(t *testing.T) {
+	if len(Catalog()) != 29 {
+		t.Fatal("missing skills")
+	}
+	for _, skill := range Catalog() {
+		t.Run(skill, func(t *testing.T) {
+			if _, e := Defaults(skill); e != nil {
+				t.Fatal(e)
+			}
+		})
+	}
+}
+func TestExistingScopesPrecedenceAndEmptyPlan(t *testing.T) {
+	l := loader(t)
+	repo := "github.com/o/r"
+	upstream := "github.com/up/r"
+	write := func(scope string, m value.Map) {
+		p, e := l.ScopePath(scope)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = storage.Write(p, m); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write("", value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-ci": value.Map{"options": value.Map{"timeout_seconds": 100}}}})
+	write(upstream, value.Map{"skill_defaults": value.Map{"dk-workflows:dk-ci": value.Map{"options": value.Map{"timeout_seconds": 200}}}})
+	write(repo, value.Map{"skill_defaults": value.Map{"dk-workflows:dk-ci": value.Map{"options": value.Map{"timeout_seconds": 300}}, "dk-workflows:dk-pr-fix": value.Map{"options": value.Map{"finalizers": []any{}}}}})
+	r, e := l.Effective("dk-workflows:dk-ci", repo, upstream, value.Map{"timeout_seconds": 400})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if value.Int(r.Options["timeout_seconds"]) != 400 || r.Provenance["timeout_seconds"] != "invocation" {
+		t.Fatal(r)
+	}
+	r, e = l.Effective("dk-workflows:dk-pr-fix", repo, upstream, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(value.List(r.Options["finalizers"])) != 0 {
+		t.Fatal("restored omitted finalizers")
+	}
+}
+func TestDamagedScopeNeverFallsBack(t *testing.T) {
+	l := loader(t)
+	p, _ := l.ScopePath("")
+	if e := storage.Write(p, value.Map{"schema_version": 99}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := l.Effective("dk-workflows:dk-ci", "github.com/o/r", "", nil); e == nil {
+		t.Fatal("ignored unsupported scope")
+	}
+}
+
+func TestLegacyOwnershipRoutesResolveConfiguredCoordinators(t *testing.T) {
+	l := loader(t)
+	p, _ := l.ScopePath("")
+	if err := storage.Write(p, value.Map{"processes": value.Map{"pr-iter": value.Map{"routes": value.Map{"own_pr": "custom-fix"}}, "custom-fix": value.Map{"coordinator": value.Map{"skill": "dk-workflows:dk-pr-fix", "options": value.Map{"finalizers": []any{}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := l.Effective("dk-workflows:dk-pr-iter", "github.com/o/r", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := value.Obj(value.Obj(settings.Options["routes"])["own_pr"])
+	if route["skill"] != "dk-workflows:dk-pr-fix" || len(value.List(value.Obj(route["options"])["finalizers"])) != 0 {
+		t.Fatal(route)
+	}
+}

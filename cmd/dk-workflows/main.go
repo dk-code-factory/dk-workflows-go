@@ -1,0 +1,417 @@
+// dk-workflows executes the deterministic Go runtime. No interpreter is used.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+
+	workflows "github.com/dkropachev/dk-workflows-go"
+	"github.com/dkropachev/dk-workflows-go/internal/ci"
+	"github.com/dkropachev/dk-workflows-go/internal/config"
+	"github.com/dkropachev/dk-workflows-go/internal/github"
+	"github.com/dkropachev/dk-workflows-go/internal/preferences"
+	"github.com/dkropachev/dk-workflows-go/internal/publication"
+	"github.com/dkropachev/dk-workflows-go/internal/storage"
+	"github.com/dkropachev/dk-workflows-go/internal/tasks"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"github.com/dkropachev/dk-workflows-go/internal/workflow"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	if e := command(ctx, os.Args[1:], os.Stdout, os.Stderr, storage.Default()); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}
+func emit(out io.Writer, v any) error {
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(v)
+}
+func read(path string) (value.Map, error) {
+	if path == "" {
+		return value.Map{}, nil
+	}
+	return storage.Read(path)
+}
+func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc storage.Locations) error {
+	if len(args) == 0 {
+		return errors.New("usage: dk-workflows catalog|features|config|plan|state|task|preferences|publication|ci|run")
+	}
+	op := args[0]
+	args = args[1:]
+	sub := ""
+	if op == "task" || op == "preferences" || op == "publication" || op == "ci" || op == "runtime" {
+		if len(args) == 0 {
+			return fmt.Errorf("%s subcommand required", op)
+		}
+		sub = args[0]
+		args = args[1:]
+	}
+	flags := flag.NewFlagSet(op, flag.ContinueOnError)
+	flags.SetOutput(diagnostics)
+	repo := flags.String("repository", "", "canonical HOST/OWNER/REPO or preference remote:/path: identity")
+	pr := flags.String("pr", "", "canonical PR URL")
+	directory := flags.String("directory", ".", "checkout directory")
+	skill := flags.String("skill", "dk-workflows:dk-pr-review", "fully qualified skill")
+	upstream := flags.String("upstream", "", "upstream repository configuration identity")
+	optionsPath := flags.String("options", "", "invocation options JSON file")
+	kind := flags.String("kind", "tasks", "plan kind or publication kind")
+	inputPath := flags.String("input", "", "request/spec/proposal JSON file")
+	specPath := flags.String("spec", "", "task specification JSON file")
+	mode := flags.String("mode", "review", "preference application mode")
+	runtimeDir := flags.String("runtime", "", "prepared native SDK runtime directory")
+	provider := flags.String("provider", "codex", "native provider: codex or claude")
+	model := flags.String("model", "", "native model")
+	concurrency := flags.Int("concurrency", 4, "global native leaf concurrency")
+	write := flags.Bool("write", false, "allow Go source editing tools for assigned implementation leaves")
+	headless := flags.Bool("headless", false, "use the provider-supported native headless login flow")
+	run := flags.String("run", "", "retained process run identity")
+	cycle := flags.String("cycle", "", "retained review cycle identity")
+	recoverID := flags.String("recover", "", "explicit active claim to recover")
+	retry := flags.Bool("retry", false, "reserve one task retry")
+	claim := flags.String("claim", "", "task claim identity")
+	originalPath := flags.String("original", "", "exact original result bytes")
+	evidencePath := flags.String("evidence", "", "native host observation JSON")
+	status := flags.String("status", "complete", "explicit task terminal status")
+	operation := flags.String("operation", "", "private publication operation path")
+	if e := flags.Parse(args); e != nil {
+		return e
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected positional arguments")
+	}
+	loader := config.Loader{Locations: loc}
+	switch op {
+	case "config", "plan", "state", "preferences", "run":
+		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, *directory, *repo, *pr, *upstream)
+		if e != nil {
+			return e
+		}
+		*repo, *upstream = resolvedRepo, resolvedUpstream
+	}
+	switch op {
+	case "runtime":
+		if *runtimeDir == "" {
+			return errors.New("runtime requires --runtime directory")
+		}
+		switch sub {
+		case "prepare":
+			if e := agents.PrepareRuntime(*runtimeDir); e != nil {
+				return e
+			}
+		case "install":
+			if e := agents.InstallRuntime(ctx, *runtimeDir, agents.Provider(*provider)); e != nil {
+				return e
+			}
+		case "login":
+			mode := agents.LoginAutomatic
+			if *headless {
+				mode = agents.LoginHeadless
+			}
+			backend := &agents.SDKRuntime{Directory: *runtimeDir}
+			if e := backend.Login(ctx, agents.Provider(*provider), agents.LoginOptions{Mode: mode}); e != nil {
+				return e
+			}
+		default:
+			return errors.New("runtime subcommand: prepare|install|login")
+		}
+		return emit(out, value.Map{"runtime": *runtimeDir, "provider": *provider, "operation": sub, "complete": true})
+	case "catalog":
+		return emit(out, config.Catalog())
+	case "features":
+		b, e := workflows.Assets.ReadFile("upstream/inventory.json")
+		if e != nil {
+			return e
+		}
+		v, e := value.Decode(b)
+		if e != nil {
+			return e
+		}
+		return emit(out, v)
+	case "config":
+		options, e := read(*optionsPath)
+		if e != nil {
+			return e
+		}
+		resolved, e := loader.Effective(*skill, *repo, *upstream, options)
+		if e != nil {
+			return e
+		}
+		return emit(out, resolved)
+	case "plan":
+		options, e := read(*optionsPath)
+		if e != nil {
+			return e
+		}
+		groups, settings, e := loader.Plan(*skill, *kind, *repo, *upstream, options)
+		if e != nil {
+			return e
+		}
+		return emit(out, value.Map{"kind": *kind, "groups": groups, "configuration": settings})
+	case "state":
+		s, e := tasks.New(loc, *repo, *pr, *directory)
+		if e != nil {
+			return e
+		}
+		m, e := s.Read()
+		if e != nil {
+			return e
+		}
+		return emit(out, m)
+	case "task":
+		spec, e := read(*specPath)
+		if e != nil {
+			return e
+		}
+		if len(spec) == 0 {
+			return errors.New("--spec required")
+		}
+		c, e := tasks.CaptureSpec(ctx, spec)
+		if e != nil {
+			return e
+		}
+		if sub == "capture" {
+			return emit(out, c)
+		}
+		s, e := tasks.New(loc, value.String(c.Subject["repository"]), value.String(c.Subject["pr"]), *directory)
+		if e != nil {
+			return e
+		}
+		switch sub {
+		case "inspect":
+			m, e := s.Read()
+			if e != nil {
+				return e
+			}
+			return emit(out, s.Describe(c, value.Obj(value.Obj(m["entries"])[c.Key])))
+		case "start":
+			started, e := s.Start(ctx, c, tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Limits: value.Map{}})
+			if e != nil {
+				return e
+			}
+			return emit(out, started)
+		case "record":
+			report, e := read(*inputPath)
+			if e != nil {
+				return e
+			}
+			original, e := os.ReadFile(*originalPath)
+			if e != nil {
+				return e
+			}
+			var evidence []byte
+			if *evidencePath != "" {
+				evidence, e = os.ReadFile(*evidencePath)
+				if e != nil {
+					return e
+				}
+			}
+			finished, e := s.FinishNative(ctx, c, *claim, original, report, *status, evidence)
+			if e != nil {
+				return e
+			}
+			return emit(out, finished)
+		default:
+			return errors.New("task subcommand: capture|inspect|start|record")
+		}
+	case "preferences":
+		s, e := preferences.New(loc, *directory, *repo)
+		if e != nil {
+			return e
+		}
+		settings, e := loader.Effective("dk-workflows:dk-preferences", *repo, *upstream, nil)
+		if e != nil {
+			return e
+		}
+		s.Defaults = value.List(settings.Options["default_applies_to"])
+		switch sub {
+		case "list":
+			result, e := s.List()
+			if e != nil {
+				return e
+			}
+			return emit(out, result)
+		case "resolve", "handoff":
+			input, e := read(*inputPath)
+			if e != nil {
+				return e
+			}
+			paths := value.List(input["paths"])
+			if paths == nil {
+				return errors.New("input requires paths array")
+			}
+			var result value.Map
+			if sub == "resolve" {
+				result, e = s.Resolve(*mode, paths)
+			} else {
+				result, e = s.Handoff(*mode, paths, input["condition_context"], value.Obj(input["previous"]), value.List(input["decisions"]))
+			}
+			if e != nil {
+				return e
+			}
+			return emit(out, result)
+		case "prepare":
+			input, e := read(*inputPath)
+			if e != nil {
+				return e
+			}
+			result, e := s.Prepare(input)
+			if e != nil {
+				return e
+			}
+			return emit(out, result)
+		case "commit":
+			input, e := read(*inputPath)
+			if e != nil {
+				return e
+			}
+			result, e := s.Commit(ctx, input)
+			if e != nil {
+				return e
+			}
+			return emit(out, result)
+		default:
+			return errors.New("preferences subcommand: list|resolve|handoff|prepare|commit")
+		}
+	case "publication":
+		j, e := publication.New(loc, *directory)
+		if e != nil {
+			return e
+		}
+		switch sub {
+		case "list":
+			result, e := j.Operations(*pr)
+			if e != nil {
+				return e
+			}
+			return emit(out, result)
+		case "show":
+			result, e := j.Load(*operation)
+			if e != nil {
+				return e
+			}
+			return emit(out, result)
+		case "reconcile":
+			retained, e := j.Load(*operation)
+			if e != nil {
+				return e
+			}
+			target := value.String(value.Obj(retained["request"])["target"])
+			u, e := url.Parse(target)
+			if e != nil {
+				return e
+			}
+			parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+			if len(parts) != 4 {
+				return errors.New("canonical PR publication target required")
+			}
+			repository := u.Host + "/" + parts[0] + "/" + parts[1]
+			options, e := read(*optionsPath)
+			if e != nil {
+				return e
+			}
+			p := publication.GitHubPublisher{API: github.CLI{Host: u.Host, Directory: *directory}, Authorize: publication.ConfigAuthorization(loader, *skill, repository, *upstream, options)}
+			result, e := j.Execute(ctx, *operation, p, true)
+			if e != nil {
+				return e
+			}
+			return emit(out, result)
+		case "prepare":
+			input, e := read(*inputPath)
+			if e != nil {
+				return e
+			}
+			result, e := j.Prepare(ctx, *kind, *pr, value.Obj(input["expected"]), value.Obj(input["approved"]))
+			if e != nil {
+				return e
+			}
+			return emit(out, result)
+		default:
+			return errors.New("publication subcommand: list|show|prepare|reconcile")
+		}
+	case "ci":
+		if sub != "evaluate" {
+			return errors.New("ci subcommand: evaluate")
+		}
+		input, e := read(*inputPath)
+		if e != nil {
+			return e
+		}
+		return emit(out, ci.Evaluate(value.Obj(input["snapshot"]), value.Obj(input["evidence"]), value.Obj(input["verification"]), *repo, value.Obj(input["exceptions"])))
+	case "run":
+		if *runtimeDir == "" || *inputPath == "" {
+			return errors.New("run requires --runtime and --input request JSON")
+		}
+		if *concurrency < 1 || *concurrency > 64 {
+			return errors.New("concurrency must be 1..64")
+		}
+		input, e := read(*inputPath)
+		if e != nil {
+			return e
+		}
+		invocation, e := config.ParseInvocation(input["invocation"])
+		if e != nil {
+			return e
+		}
+		request := workflow.Request{ID: value.String(input["id"]), Invocation: invocation, Inputs: value.Obj(input["inputs"]), Role: value.String(input["role"]), BehaviorRole: value.String(input["behavior_role"])}
+		if request.ID == "" {
+			request.ID = request.Invocation.Skill
+			if request.ID == "" {
+				request.ID = "standalone-leaf"
+			}
+		}
+		backend := &agents.SDKRuntime{Directory: *runtimeDir}
+		worker := &workflow.SDKWorker{Backend: backend, Provider: agents.Provider(*provider), Model: *model, Directory: *directory, Concurrency: *concurrency, Config: loader, Repository: *repo, Upstream: *upstream}
+		worker.AssignmentSetup = func(ctx context.Context, p agents.Provider, r workflow.Request) (map[string]any, string, error) {
+			return workflow.InstallAssignment(ctx, *runtimeDir, p, r, loader, *repo, *upstream)
+		}
+		worker.AssignmentReader = func(name string) (agents.Tool, error) { return workflow.AssignmentReader(*runtimeDir, name) }
+		worker.Tools = func(r workflow.Request) ([]agents.Tool, error) {
+			editable := *write && (r.Role == "implementation" || r.Invocation.Skill == "dk-workflows:dk-pr-feedback-address" || r.Invocation.Skill == "dk-workflows:dk-plain-english" || r.Invocation.Skill == "dk-workflows:dk-asd-ste100")
+			return workflow.RepositoryTools(*directory, editable)
+		}
+		worker.OnResult = func(r workflow.Request, result agents.Result) error {
+			root, e := loc.Path("tasks")
+			if e != nil {
+				return e
+			}
+			return storage.Write(filepath.Join(root, "native-results", result.TaskID+".json"), value.Map{"assignment": r.ID, "result": result})
+		}
+		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
+		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
+		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		controller.Bind()
+		if e = engine.Preflight(request); e != nil {
+			return e
+		}
+		if *pr != "" {
+			store, e := tasks.New(loc, *repo, *pr, *directory)
+			if e != nil {
+				return e
+			}
+			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write}
+			engine.Worker = &workflow.ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Limits: value.Map{}}}
+		}
+		result, e := engine.Execute(ctx, request)
+		if outputErr := emit(out, result); outputErr != nil {
+			return outputErr
+		}
+		return e
+	default:
+		return fmt.Errorf("unknown command %q", strings.TrimSpace(op))
+	}
+}

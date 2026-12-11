@@ -1,0 +1,1107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dk-code-factory/dk-workflows/main/schemas/invocation.schema.json",
+  "title": "Native invocation",
+  "description": "Shared by process coordinators, named tasks, reviewers, hooks, finalizers, drafting selections and commit policy providers.",
+  "$ref": "#/$defs/invocation",
+  "$defs": {
+    "skill": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$",
+      "not": {
+        "pattern": "\\s"
+      },
+      "description": "Fully qualified installed plugin:skill identity. Short names and paths are rejected."
+    },
+    "instructions": {
+      "type": "string",
+      "pattern": "^(?=[\\s\\S]*\\S)(?![\\s\\S]*\\u0000)[\\s\\S]*$",
+      "description": "Original task-specific prompt, preserved verbatim alongside the skill's governing instructions."
+    },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "pattern": "^(?=[\\s\\S]*\\S)(?![\\s\\S]*\\u0000)[\\s\\S]*$",
+          "description": "Model identifier verified against the native host's available models."
+        },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Presence requests a separate native agent; omission uses normal process execution."
+    },
+    "options": {
+      "type": "object",
+      "properties": {
+        "reviewers": {
+          "$ref": "#/$defs/plan",
+          "description": "Ordered reviewers with explicit parallel groups."
+        }
+      },
+      "additionalProperties": true,
+      "default": {}
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "instructions": {
+          "$ref": "#/$defs/instructions"
+        },
+        "options": {
+          "$ref": "#/$defs/options"
+        },
+        "agent": {
+          "$ref": "#/$defs/agent"
+        },
+        "required": {
+          "type": "boolean",
+          "default": true,
+          "description": "Required work must complete before its caller can claim required coverage."
+        },
+        "behavior": {
+          "$ref": "#/$defs/behavior"
+        }
+      }
+    },
+    "invocation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/skill"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/settings"
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-ci"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-ci/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default",
+                        "failure-diagnosis"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-ci-approve"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-ci-approve/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-ci-flakes"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-ci-flakes/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-commit-message"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-commit-message/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-commit-split"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-commit-split/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-config"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-config/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "configuration-agent",
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-issue"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-issue/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-decisions"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-decisions/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default",
+                        "language-review"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-description"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-description/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-feedback-address"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-feedback-address/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-feedback-read"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-feedback-read/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-feedback-reply"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-feedback-reply/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-fix"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-fix/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "alternatives-alignment",
+                        "alternatives-assessment",
+                        "alternatives-comparison",
+                        "alternatives-impact",
+                        "alternatives-selection",
+                        "alternatives-verification",
+                        "completion",
+                        "default",
+                        "finding-fix"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-iter"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-iter/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-publish"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-publish/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-review"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-review/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "alternatives-alignment",
+                        "alternatives-assessment",
+                        "alternatives-comparison",
+                        "alternatives-impact",
+                        "alternatives-selection",
+                        "alternatives-verification",
+                        "default",
+                        "finding-verification"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-review-post"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-review-post/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-reviewers-run"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-reviewers-run/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-split"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-pr-split/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-preferences"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-preferences/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-alternatives-review"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-alternatives-review/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-code-simplify"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-code-simplify/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-asd-ste100"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-issue-alternatives"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "alignment",
+                        "assessment",
+                        "comparison",
+                        "default",
+                        "interactions",
+                        "inventory",
+                        "selection",
+                        "verification"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-plain-english"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-alternatives"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "alignment",
+                        "assessment",
+                        "comparison",
+                        "default",
+                        "interactions",
+                        "inventory",
+                        "selection",
+                        "verification"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-approvers"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-review-alternatives"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-repo-onboard"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-architecture-review"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "options": {
+                    "$ref": "../codex/skills/dk-alternatives-review/config.schema.json"
+                  },
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-pr-review-architect"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "skill": {
+                    "const": "dk-workflows:dk-issue-implementation-alternatives"
+                  }
+                },
+                "required": [
+                  "skill"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "behavior": {
+                    "$ref": "#/$defs/behavior",
+                    "propertyNames": {
+                      "enum": [
+                        "alignment",
+                        "assessment",
+                        "comparison",
+                        "default",
+                        "interactions",
+                        "inventory",
+                        "selection",
+                        "verification"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "skill"
+                ],
+                "properties": {
+                  "skill": {
+                    "not": {
+                      "enum": [
+                        "dk-workflows:dk-ci",
+                        "dk-workflows:dk-ci-approve",
+                        "dk-workflows:dk-ci-flakes",
+                        "dk-workflows:dk-commit-message",
+                        "dk-workflows:dk-commit-split",
+                        "dk-workflows:dk-config",
+                        "dk-workflows:dk-issue",
+                        "dk-workflows:dk-pr-decisions",
+                        "dk-workflows:dk-pr-description",
+                        "dk-workflows:dk-pr-feedback-address",
+                        "dk-workflows:dk-pr-feedback-read",
+                        "dk-workflows:dk-pr-feedback-reply",
+                        "dk-workflows:dk-pr-fix",
+                        "dk-workflows:dk-pr-iter",
+                        "dk-workflows:dk-pr-publish",
+                        "dk-workflows:dk-pr-review",
+                        "dk-workflows:dk-pr-review-post",
+                        "dk-workflows:dk-pr-reviewers-run",
+                        "dk-workflows:dk-pr-split",
+                        "dk-workflows:dk-preferences",
+                        "dk-workflows:dk-alternatives-review",
+                        "dk-workflows:dk-code-simplify",
+                        "dk-workflows:dk-asd-ste100",
+                        "dk-workflows:dk-issue-alternatives",
+                        "dk-workflows:dk-plain-english",
+                        "dk-workflows:dk-pr-alternatives",
+                        "dk-workflows:dk-pr-approvers",
+                        "dk-workflows:dk-pr-review-alternatives",
+                        "dk-workflows:dk-repo-onboard",
+                        "dk-workflows:dk-architecture-review",
+                        "dk-workflows:dk-pr-review-architect",
+                        "dk-workflows:dk-issue-implementation-alternatives"
+                      ]
+                    }
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "behavior": false
+                }
+              }
+            }
+          ],
+          "type": "object",
+          "properties": {
+            "skill": {
+              "$ref": "#/$defs/skill"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "skill"
+              ]
+            },
+            {
+              "required": [
+                "instructions"
+              ]
+            }
+          ],
+          "unevaluatedProperties": false
+        }
+      ]
+    },
+    "plan": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/invocation"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "parallel": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/invocation"
+                }
+              }
+            },
+            "required": [
+              "parallel"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/invocation"
+            },
+            "deprecated": true
+          }
+        ]
+      }
+    },
+    "behavior": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "override": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/instructions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "append": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/instructions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

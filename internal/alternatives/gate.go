@@ -1,0 +1,186 @@
+package alternatives
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+)
+
+// Record is a validated original result supplied by the host's task store.
+// Handle is the native invocation identity, never a model-declared identity.
+type Record struct {
+	Report value.Map
+	Handle string
+}
+type Gate struct {
+	Policy     value.Map
+	Target     string
+	HasPR, Fix bool
+	Records    map[string]Record
+	// UserChoices contains only explicit caller inputs, not model-generated text.
+	UserChoices map[string]value.Map
+}
+type Step struct {
+	Outcome          string `json:"outcome"`
+	Stage            string `json:"stage,omitempty"`
+	Decision         string `json:"decision,omitempty"`
+	ReleaseReviewers bool   `json:"release_reviewers"`
+	RequiredChanges  string `json:"required_changes,omitempty"`
+}
+
+func (g Gate) report(key string) (value.Map, bool, error) {
+	r, exists := g.Records[key]
+	if !exists {
+		return nil, false, nil
+	}
+	if r.Report["complete"] != true {
+		return nil, false, errors.New("retained alternatives stage is incomplete: " + key)
+	}
+	if !text(r.Handle) {
+		return nil, false, errors.New("alternatives stage requires original native receipt: " + key)
+	}
+	if err := Evidence(r.Report); err != nil {
+		return nil, false, err
+	}
+	return r.Report, true, nil
+}
+
+// Next is a deterministic gate: it requests one missing semantic responsibility
+// or returns a settled disposition. No model controls traversal or release.
+func (g Gate) Next() (Step, error) {
+	missing := func(stage, decision string) Step {
+		return Step{Outcome: "review_required", Stage: stage, Decision: decision}
+	}
+	assessment, found, err := g.report("assessment")
+	if err != nil {
+		return Step{}, err
+	}
+	if !found {
+		return missing("assessment", ""), nil
+	}
+	if err = Assessment(assessment); err != nil {
+		return Step{}, err
+	}
+	inventory, found, err := g.report("inventory")
+	if err != nil {
+		return Step{}, err
+	}
+	if !found {
+		return missing("inventory", ""), nil
+	}
+	if err = Inventory(inventory, assessment); err != nil {
+		return Step{}, err
+	}
+	for _, raw := range value.List(inventory["decisions"]) {
+		d := value.Obj(raw)
+		if d["questionable"] != true {
+			continue
+		}
+		id := value.String(d["id"])
+		comparison, found, err := g.report("comparison:" + id)
+		if err != nil {
+			return Step{}, err
+		}
+		if !found {
+			return missing("comparison", id), nil
+		}
+		compared, err := AssessedComparison(comparison, assessment, value.String(d["rubric"]), g.Target, g.HasPR)
+		if err != nil {
+			return Step{}, err
+		}
+		selected, found, err := g.report("selection:" + id)
+		if err != nil {
+			return Step{}, err
+		}
+		if !found {
+			return missing("selection", id), nil
+		}
+		choice, err := AssessedSelection(compared, value.Obj(g.Policy["selection"]), selected)
+		if err != nil {
+			return Step{}, err
+		}
+		if !value.Equal(choice, selected["choice"]) {
+			return Step{}, errors.New("selection disagrees with deterministic score and feasibility rules")
+		}
+		if selected["mode"] == "manual" {
+			user := g.UserChoices[id]
+			if user == nil || user["choice"] != choice || user["user_source"] != selected["user_source"] || !contains(value.List(selected["evidence"]), user["user_source"]) {
+				return Step{}, errors.New("manual selection requires its original explicit caller source")
+			}
+		}
+		if choice == nil {
+			return Step{Outcome: "choice_pending", Stage: "selection", Decision: id}, nil
+		}
+		reasons := value.Obj(selected["rejection_reasons"])
+		if !text(selected["reason"]) || len(reasons) != len(value.List(compared["solutions"]))-1 {
+			return Step{}, errors.New("settled choice requires reason and all rejection rationales")
+		}
+		for _, raw := range value.List(compared["solutions"]) {
+			s := value.Obj(raw)
+			if s["id"] != choice && !text(reasons[value.String(s["id"])]) {
+				return Step{}, errors.New("missing rejected alternative rationale")
+			}
+		}
+	}
+	interactions, found, err := g.report("interactions")
+	if err != nil {
+		return Step{}, err
+	}
+	if !found {
+		return missing("interactions", ""), nil
+	}
+	compatible, ok := interactions["compatible"].(bool)
+	if !ok || !text(interactions["reason"]) || !compatible && !text(interactions["required_changes"]) {
+		return Step{}, errors.New("interactions require compatible boolean and supported resolution")
+	}
+	if !compatible {
+		return Step{Outcome: "interactions_blocked"}, nil
+	}
+	alignment, found, err := g.report("alignment")
+	if err != nil {
+		return Step{}, err
+	}
+	if !found {
+		return missing("alignment", ""), nil
+	}
+	if err = ValidateStage("alignment", alignment, nil, nil, false); err != nil {
+		return Step{}, err
+	}
+	switch alignment["alignment"] {
+	case "aligned":
+		return Step{Outcome: "planned", ReleaseReviewers: true}, nil
+	case "uncertain":
+		return Step{Outcome: "alignment_blocked"}, nil
+	case "mismatch":
+		if g.Fix {
+			return Step{Outcome: "planned", ReleaseReviewers: true, RequiredChanges: value.String(alignment["required_changes"])}, nil
+		}
+		verification, found, err := g.report("verification")
+		if err != nil {
+			return Step{}, err
+		}
+		if !found {
+			return missing("verification", ""), nil
+		}
+		if g.Records["verification"].Handle == g.Records["alignment"].Handle {
+			return Step{}, errors.New("design mismatch requires independent native verification")
+		}
+		if err = ValidateStage("verification", verification, nil, nil, false); err != nil {
+			return Step{}, err
+		}
+		if verification["disposition"] == "confirmed" {
+			return Step{Outcome: "mismatch_verified", RequiredChanges: value.String(verification["required_changes"])}, nil
+		}
+		return Step{Outcome: "alignment_blocked"}, nil
+	}
+	return Step{}, fmt.Errorf("unsupported alignment: %v", alignment["alignment"])
+}
+func contains(items []any, wanted any) bool {
+	for _, item := range items {
+		if value.Equal(item, wanted) {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,226 @@
+package workflow
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/dkropachev/dk-workflows-go/internal/config"
+	"github.com/dkropachev/dk-workflows-go/internal/storage"
+	"github.com/dkropachev/dk-workflows-go/internal/tasks"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+)
+
+const recordGrace = 5 * time.Second
+
+type ManagedWorker struct {
+	Worker Worker
+	Store  *tasks.Store
+	Spec   func(context.Context, Request) (value.Map, error)
+	Start  tasks.StartOptions
+}
+
+func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, error) {
+	if w.Store == nil || w.Worker == nil || w.Spec == nil {
+		return Outcome{}, errors.New("managed leaf requires worker, store and capture definition")
+	}
+	spec, e := w.Spec(ctx, request)
+	if e != nil {
+		return Outcome{}, e
+	}
+	captured, e := tasks.CaptureSpec(ctx, spec)
+	if e != nil {
+		return Outcome{}, e
+	}
+	started, e := w.Store.Start(ctx, captured, w.Start)
+	if e != nil {
+		return Outcome{}, e
+	}
+	if started["action"] == "reuse" {
+		manifest, e := w.Store.Read()
+		if e != nil {
+			return Outcome{}, e
+		}
+		entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
+		if w.Store.Describe(captured, entry)["reusable"] != true {
+			return Outcome{}, errors.New("retained result changed during reuse")
+		}
+		saved, e := w.Store.Saved(entry)
+		if e != nil {
+			return Outcome{}, e
+		}
+		original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
+		if err != nil {
+			return Outcome{}, err
+		}
+		out := Outcome{ID: request.ID, Complete: true, Reused: true, Report: value.Obj(saved["normalized"]), Evidence: value.String(started["result"]), Original: original}
+		if raw := value.String(value.Obj(saved["native_execution"])["evidence"]); raw != "" {
+			b, err := base64.StdEncoding.Strict().DecodeString(raw)
+			if err != nil {
+				return Outcome{}, err
+			}
+			native, err := value.Object(b)
+			if err != nil {
+				return Outcome{}, err
+			}
+			out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
+			out.Evidence = value.String(out.NativeReceipt["taskId"])
+		}
+		if request.Validate != nil {
+			if err := request.Validate(out.Report); err != nil {
+				return Outcome{}, err
+			}
+		}
+		return out, nil
+	}
+	if started["action"] != "invoke" {
+		return Outcome{ID: request.ID}, fmt.Errorf("retained work requires explicit recovery: %s", w.Store.Manifest())
+	}
+	claim := value.Obj(started["claim"])
+	result, workErr := w.Worker.Execute(ctx, request)
+	if workErr == nil && result.Complete && request.Validate != nil {
+		workErr = request.Validate(result.Report)
+	}
+	if result.Accepted && !value.Text(result.NativeReceipt["taskId"]) {
+		return result, errors.Join(workErr, errors.New("accepted native work has no terminal receipt; original claim retained"))
+	}
+	// Capture again after native work. A concurrent change keeps the original
+	// claim and output available for explicit recovery, rather than accepting it.
+	captureCtx, captureCancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)
+	defer captureCancel()
+	current, e := w.Spec(captureCtx, request)
+	if e != nil {
+		return result, errors.Join(workErr, e)
+	}
+	fresh, e := tasks.CaptureSpec(captureCtx, current)
+	if e != nil {
+		return result, errors.Join(workErr, e)
+	}
+	if fresh.Fingerprint != captured.Fingerprint {
+		return result, errors.Join(workErr, errors.New("task inputs changed during native execution; original claim retained"))
+	}
+	report := result.Report
+	if report == nil {
+		report = value.Map{"complete": false, "findings": []any{}, "evidence": []any{}}
+	}
+	status := "incomplete"
+	if workErr != nil {
+		status = "failed"
+		report = value.Merge(report, value.Map{"complete": false})
+	} else if result.Complete {
+		status = "complete"
+	}
+	var observations []byte
+	if result.NativeReceipt != nil && value.Text(result.NativeReceipt["taskId"]) && result.Evidence == result.NativeReceipt["taskId"] {
+		binding, e := tasks.NativeBinding(fresh.Components, claim)
+		if e == nil {
+			binding["availability"], binding["tool_observations"], binding["passes"] = "available", false, []any{}
+			state := "failed"
+			if value.Obj(result.NativeReceipt["cost"])["status"] == "completed" {
+				state = "completed"
+			}
+			binding["invocation"] = value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt}
+			observations, e = value.Canonical(binding)
+			if e != nil {
+				return result, errors.Join(workErr, e)
+			}
+		}
+	}
+	// Cancellation must still record a terminal outcome. The storage grace is
+	// bounded and never resumes or replays native work.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)
+	defer cancel()
+	finished, e := w.Store.FinishNative(recordCtx, fresh, value.String(claim["id"]), result.Original, report, status, observations)
+	if e != nil {
+		return result, errors.Join(workErr, e)
+	}
+	if finished["status"] != "complete" {
+		result.Complete = false
+		if result.Report != nil {
+			result.Report = value.Merge(result.Report, value.Map{"complete": false})
+		}
+	}
+	return result, workErr
+}
+
+// LeafDefinition persists immutable input bytes addressed by their digest. It
+// never mutates the upstream manifest layout or uses an interpreter for capture.
+type LeafDefinition struct {
+	Store                           *tasks.Store
+	Config                          config.Loader
+	Repository, Upstream, Directory string
+	ReadOnly                        bool
+}
+
+func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, error) {
+	if !d.ReadOnly {
+		return nil, errors.New("managed editing requires an output-effect receipt; use explicit task recording until that port is verified")
+	}
+	settings := value.Map{}
+	behavior := value.Map{}
+	if request.Invocation.Skill != "" {
+		selected, e := d.Config.Effective(request.Invocation.Skill, d.Repository, d.Upstream, request.Invocation.Options)
+		if e != nil {
+			return nil, e
+		}
+		settings = selected.Options
+		selectedBehavior, e := d.Config.Behavior(request.Invocation.Skill, request.BehaviorRole, d.Repository, d.Upstream, request.Invocation.Behavior, request.Invocation.Options)
+		if e != nil {
+			return nil, e
+		}
+		behavior = value.Map{"role": selectedBehavior.Role, "fingerprint": selectedBehavior.Fingerprint}
+	}
+	files, e := tasks.Git(ctx, d.Directory, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if e != nil {
+		return nil, e
+	}
+	resources := value.Map{}
+	for _, name := range strings.Split(string(files), "\x00") {
+		if name == "" {
+			continue
+		}
+		resource, e := tasks.Resource(filepath.Join(d.Directory, name))
+		if errors.Is(e, os.ErrNotExist) {
+			resource = value.Map{"kind": "missing"}
+			e = nil
+		}
+		if e != nil {
+			return nil, e
+		}
+		resources[name] = resource
+	}
+	invocation := value.Map{"skill": request.Invocation.Skill, "instructions": request.Invocation.Instructions, "options": request.Invocation.Options, "agent": request.Invocation.Agent, "behavior": request.Invocation.Behavior, "required": request.Invocation.Required}
+	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources}
+	b, e := value.Canonical(payload)
+	if e != nil {
+		return nil, e
+	}
+	snapshot := filepath.Join(d.Store.Root, "inputs", value.Hash(b)+".json")
+	if previous, e := os.ReadFile(snapshot); e == nil {
+		if string(previous) != string(b) {
+			return nil, errors.New("immutable input snapshot collision")
+		}
+	} else if !errors.Is(e, os.ErrNotExist) {
+		return nil, e
+	} else if e = storage.Atomic(snapshot, b); e != nil {
+		return nil, e
+	}
+	executable, e := os.Executable()
+	if e != nil {
+		return nil, e
+	}
+	identity := request.Invocation.Skill
+	if identity == "" {
+		identity = "dk-workflows-go:leaf"
+	}
+	instructions := request.Invocation.Instructions
+	if !value.Text(instructions) {
+		instructions = "Perform the assigned semantic leaf using the captured options and source evidence"
+	}
+	return value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": true, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
+}

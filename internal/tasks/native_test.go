@@ -1,0 +1,56 @@
+package tasks
+
+import (
+	"context"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+	"testing"
+)
+
+func TestNativeProofBindingAndIndependence(t *testing.T) {
+	components := value.Map{"native_review": value.Map{"schema": 2, "required": true, "skill_version": "1", "passes": []any{value.Map{"role": "standards", "drivers": []any{}}}}, "skill": value.Map{"identity": "review:code-review", "resources": value.Map{"skill": "hash"}}}
+	claim := value.Map{"id": "claim", "fingerprint": "fp", "provenance": value.Map{}}
+	observed, e := NativeBinding(components, claim)
+	if e != nil {
+		t.Fatal(e)
+	}
+	original := []byte("original review")
+	observed["availability"], observed["inventory_complete"] = "available", true
+	observed["invocation"] = value.Map{"handle": "root", "state": "completed", "output_sha256": value.Hash(original), "receipt": "terminal"}
+	pass := value.Map{"role": "standards", "handle": "child", "parent": "root", "state": "completed", "output": "independent output", "spawn_receipt": "spawn", "terminal_receipt": "terminal", "drivers": []any{}}
+	observed["passes"] = []any{pass}
+	check := func() value.Map {
+		b, e := value.Canonical(observed)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return AssessNative(components, claim, original, b)
+	}
+	if p := check(); p != nil {
+		t.Fatal(p)
+	}
+	pass["handle"] = "root"
+	if p := check(); p["code"] != "nonindependent_pass" {
+		t.Fatal(p)
+	}
+	pass["handle"] = "child"
+	observed["fingerprint"] = "changed"
+	if p := check(); p["code"] != "binding_mismatch" {
+		t.Fatal(p)
+	}
+}
+func TestUnobservedNativeResultCannotBecomeComplete(t *testing.T) {
+	s, spec, _ := testStore(t)
+	spec["native_review"] = value.Map{"schema": 2, "required": true, "skill_version": "1", "passes": []any{}}
+	c, e := CaptureSpec(context.Background(), spec)
+	if e != nil {
+		t.Fatal(e)
+	}
+	started, e := s.Start(context.Background(), c, StartOptions{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	finished, e := s.Finish(context.Background(), c, value.String(value.Obj(started["claim"])["id"]), []byte("claims complete"), value.Map{"complete": true, "findings": []any{}}, "complete")
+	if e != nil || finished["status"] != "incomplete" || finished["reusable"] != false {
+		t.Fatal(finished, e)
+	}
+}

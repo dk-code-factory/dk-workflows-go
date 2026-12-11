@@ -1,0 +1,195 @@
+// Package storage retains upstream XDG addresses and durable private writes.
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+)
+
+type Locations struct {
+	Home string
+	Env  func(string) string
+}
+
+func Default() Locations { h, _ := os.UserHomeDir(); return Locations{h, os.Getenv} }
+func (l Locations) Path(name string) (string, error) {
+	entries := map[string][3]string{"tasks": {"STATE", ".local/state", "dk-workflows/v2"}, "config": {"CONFIG", ".config", "dk-workflows/v2"}, "operations": {"STATE", ".local/state", "dk-pr-skills/v2/operations"}, "ci": {"STATE", ".local/state", "dk-pr-skills/v2/ci"}, "policies": {"DATA", ".local/share", "codex-repo-rules"}, "completion": {"DATA", ".local/share", "dk-pr-iter/completion-prompts"}, "legacy_runs": {"DATA", ".local/share", "dk-pr-iter"}}
+	entry, ok := entries[name]
+	if !ok {
+		return "", fmt.Errorf("unknown storage domain %q", name)
+	}
+	base := ""
+	if l.Env != nil {
+		base = l.Env("XDG_" + entry[0] + "_HOME")
+	}
+	if base == "" {
+		base = filepath.Join(l.Home, entry[1])
+	}
+	if !filepath.IsAbs(base) {
+		return "", fmt.Errorf("XDG_%s_HOME must be absolute", entry[0])
+	}
+	return filepath.Join(base, entry[2]), nil
+}
+func Read(path string) (value.Map, error) {
+	b, e := os.ReadFile(path)
+	if e != nil {
+		return nil, e
+	}
+	m, e := value.Object(b)
+	if e != nil {
+		return nil, fmt.Errorf("damaged JSON at %s: %w; retain existing evidence", path, e)
+	}
+	return m, nil
+}
+func Atomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".state-")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if err = f.Chmod(0600); err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = os.Rename(name, path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+func Write(path string, v any) error {
+	b, e := value.Canonical(v)
+	if e != nil {
+		return e
+	}
+	return Atomic(path, append(b, '\n'))
+}
+func Lock(ctx context.Context, path string) (func(), error) {
+	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return nil, e
+	}
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if e != nil {
+		return nil, e
+	}
+	for {
+		e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if e == nil {
+			return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }, nil
+		}
+		if e != syscall.EWOULDBLOCK && e != syscall.EAGAIN {
+			f.Close()
+			return nil, e
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+// TryLock owns an observation for its full lifetime, including network waits.
+// A second observer must fail instead of silently extending an existing window.
+func TryLock(path string) (func(), error) {
+	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return nil, e
+	}
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if e != nil {
+		return nil, e
+	}
+	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+		f.Close()
+		return nil, e
+	}
+	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }, nil
+}
+func Mutate(ctx context.Context, path string, initial value.Map, fn func(value.Map) error) error {
+	unlock, e := Lock(ctx, path+".lock")
+	if e != nil {
+		return e
+	}
+	defer unlock()
+	m, e := Read(path)
+	if errors.Is(e, os.ErrNotExist) {
+		m = value.Clone(initial).(value.Map)
+	} else if e != nil {
+		return e
+	}
+	if e = fn(m); e != nil {
+		return e
+	}
+	return Write(path, m)
+}
+
+// ResolveExisting resolves symlinks even if the final suffix does not exist.
+func ResolveExisting(path string) (string, error) {
+	p, e := filepath.Abs(path)
+	if e != nil {
+		return "", e
+	}
+	var tail []string
+	for {
+		r, e := filepath.EvalSymlinks(p)
+		if e == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r, nil
+		}
+		if !errors.Is(e, os.ErrNotExist) {
+			return "", e
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return "", e
+		}
+		tail = append(tail, filepath.Base(p))
+		p = parent
+	}
+}
+func Outside(path, root string) error {
+	p, e := ResolveExisting(path)
+	if e != nil {
+		return e
+	}
+	r, e := ResolveExisting(root)
+	if e != nil {
+		return e
+	}
+	rel, e := filepath.Rel(r, p)
+	if e != nil {
+		return e
+	}
+	if rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("private workflow state must remain outside repositories")
+	}
+	return nil
+}

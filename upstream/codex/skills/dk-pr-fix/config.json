@@ -1,0 +1,138 @@
+{
+  "$schema": "./config.schema.json",
+  "tasks": [
+    {
+      "skill": "dk-workflows:dk-pr-feedback-read",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-decisions",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-feedback-address",
+      "options": {},
+      "required": true,
+      "instructions": "Verify and address actionable discussion feedback within the agreed scope."
+    },
+    {
+      "skill": "dk-workflows:dk-pr-publish",
+      "options": {},
+      "required": true,
+      "instructions": "Publish concrete prepared feedback-fix actions when authorized; otherwise return a no-op assessment."
+    },
+    {
+      "skill": "dk-workflows:dk-pr-split",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-description",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-reviewers-run",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-feedback-address",
+      "options": {},
+      "required": true,
+      "instructions": "Assess the current original reviewer outputs and address actionable findings within the agreed scope."
+    },
+    {
+      "skill": "dk-workflows:dk-pr-publish",
+      "options": {},
+      "required": true,
+      "instructions": "Publish concrete prepared reviewer-fix actions when authorized; otherwise return a no-op assessment."
+    }
+  ],
+  "finalizers": [
+    {
+      "skill": "dk-workflows:dk-plain-english",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-commit-split",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-decisions",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-description",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-feedback-reply",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-ci",
+      "options": {},
+      "required": true
+    },
+    {
+      "skill": "dk-workflows:dk-pr-publish",
+      "options": {},
+      "required": true
+    }
+  ],
+  "limits": {
+    "review_cycles": 5,
+    "retries_per_task": 1,
+    "ci_repairs_per_cycle": 5,
+    "ci_reruns_per_head": 3
+  },
+  "permissions": {
+    "push_commits": true,
+    "rewrite_commits": true,
+    "edit_pr": true,
+    "reply_to_feedback": true,
+    "resolve_threads": true,
+    "create_draft_prs": true,
+    "request_review": true,
+    "post_review": false,
+    "approve_fork_ci": false,
+    "approve_pr": false,
+    "merge_pr": {
+      "enabled": false,
+      "method": "squash"
+    }
+  },
+  "completion_instructions": null,
+  "simplification": {
+    "enabled": true,
+    "priority": "change-first",
+    "allow_untouched_code": false,
+    "reviewer": {
+      "skill": "dk-workflows:dk-code-simplify",
+      "options": {},
+      "required": true
+    }
+  },
+  "alternatives": {
+    "enabled": true,
+    "review_skill": "dk-workflows:dk-issue-alternatives",
+    "scoring": {
+      "profile": "auto",
+      "profile_selection_prompt": "Assess new features, existing behavior, tests, CI and maintenance. Choose a built-in scoring profile and explain why its trade-offs fit these circumstances.",
+      "custom_prompt": null
+    },
+    "auto_pick": {
+      "enabled": true,
+      "prompt": "Assess confidence and sensitivity to LOC and complexity estimates. Accept a clear winner only with supported feasibility, adequate score lead and no unresolved material doubts. For a sole feasible option substantiate rejection of every alternative.",
+      "min_score_gap": 10
+    }
+  }
+}

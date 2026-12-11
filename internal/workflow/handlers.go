@@ -1,0 +1,202 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/dkropachev/dk-workflows-go/internal/ci"
+	"github.com/dkropachev/dk-workflows-go/internal/config"
+	"github.com/dkropachev/dk-workflows-go/internal/github"
+	"github.com/dkropachev/dk-workflows-go/internal/preferences"
+	"github.com/dkropachev/dk-workflows-go/internal/storage"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+)
+
+type Runtime struct {
+	Engine                    *Engine
+	API                       github.API
+	Locations                 storage.Locations
+	Repository, PR, Directory string
+}
+
+func (r *Runtime) Bind() {
+	if r.Engine.Handlers == nil {
+		r.Engine.Handlers = map[string]Handler{}
+	}
+	r.Engine.Handlers["dk-workflows:dk-pr-iter"] = r.route
+	r.Engine.Handlers["dk-workflows:dk-pr-feedback-read"] = r.feedback
+	r.Engine.Handlers["dk-workflows:dk-config"] = r.configuration
+	r.Engine.Handlers["dk-workflows:dk-preferences"] = r.preference
+	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
+}
+func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) {
+	p, e := r.pull(ctx)
+	if e != nil {
+		return Outcome{}, e
+	}
+	if expected := value.String(request.Inputs["head"]); expected != "" && expected != p.Head {
+		return Outcome{}, errors.New("PR head changed before CI observation")
+	}
+	settings, e := r.Engine.Config.Effective(request.Invocation.Skill, r.Repository, r.Engine.Upstream, request.Invocation.Options)
+	if e != nil {
+		return Outcome{}, e
+	}
+	// Duration settings are the retained native dk-ci options, not per-poll timers.
+	timeout := value.Int(settings.Options["timeout_seconds"])
+	extension := value.Int(settings.Options["pending_extension_seconds"])
+	if value.Int(settings.Options["max_pending_extensions"]) == 0 {
+		extension = 0
+	}
+	o, e := ci.Open(r.Locations, r.Directory, p.URL, p.Head, ci.Options{Timeout: time.Duration(timeout) * time.Second, Extension: time.Duration(extension) * time.Second, RetryDenied: value.Bool(request.Inputs["retry_denied"])})
+	if e != nil {
+		return Outcome{}, e
+	}
+	defer o.Close()
+	result, e := ci.Wait(ctx, o, func(ctx context.Context) (value.Map, error) {
+		call, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		current, e := r.pull(call)
+		if e != nil {
+			return nil, e
+		}
+		if current.Head != p.Head {
+			return nil, errors.New("PR head changed during CI observation")
+		}
+		snapshot, e := github.CheckSnapshot(call, r.API, p)
+		if e != nil {
+			return nil, e
+		}
+		current, e = r.pull(call)
+		if e != nil {
+			return nil, e
+		}
+		if current.Head != p.Head {
+			return nil, errors.New("PR head changed while reading checks")
+		}
+		return snapshot, nil
+	}, ci.WaitOptions{Poll: time.Duration(value.Int(settings.Options["poll_interval_seconds"])) * time.Second, NoChecksGrace: time.Duration(value.Int(settings.Options["no_checks_grace_seconds"])) * time.Second})
+	if e != nil {
+		return Outcome{ID: request.ID, Report: result}, e
+	}
+	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
+	if decision["result"] != "success" {
+		return Outcome{ID: request.ID, Report: decision}, errors.New("CI requires current failure provenance and verified issue/exception classification")
+	}
+	return complete(request, value.Map{"ci": decision}), nil
+}
+func complete(request Request, report value.Map) Outcome {
+	return Outcome{ID: request.ID, Complete: true, Report: value.Merge(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, report)}
+}
+func (r *Runtime) pull(ctx context.Context) (github.Pull, error) {
+	if r.API == nil {
+		return github.Pull{}, errors.New("native GitHub API unavailable")
+	}
+	return github.FetchPull(ctx, r.API, r.Repository, r.PR)
+}
+func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
+	p, e := r.pull(ctx)
+	if e != nil {
+		return Outcome{}, e
+	}
+	account, e := github.CurrentAccount(ctx, r.API)
+	if e != nil {
+		return Outcome{}, e
+	}
+	settings, e := r.Engine.Config.Effective(request.Invocation.Skill, r.Repository, r.Engine.Upstream, request.Invocation.Options)
+	if e != nil {
+		return Outcome{}, e
+	}
+	selected, e := Route(p.AuthorID, p.Host, account, value.List(settings.Options["personal_accounts"]))
+	if e != nil {
+		return Outcome{}, e
+	}
+	invocation, e := config.ParseInvocation(value.Obj(settings.Options["routes"])[selected])
+	if e != nil {
+		return Outcome{}, e
+	}
+	if invocation.Skill == request.Invocation.Skill {
+		return Outcome{}, errors.New("recursive ownership route")
+	}
+	inputs := value.Merge(request.Inputs, value.Map{"ownership": value.Map{"author_id": p.AuthorID, "active_id": account, "route": selected, "pr": p.URL}, "head": p.Head, "base": p.Base, "target": p.BaseTip})
+	return r.Engine.Execute(ctx, Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Role: request.Role})
+}
+func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error) {
+	p, e := r.pull(ctx)
+	if e != nil {
+		return Outcome{}, e
+	}
+	conversation, e := github.Conversation(ctx, r.API, p)
+	if e != nil {
+		return Outcome{}, e
+	}
+	threads, e := github.Threads(ctx, r.API, p)
+	if e != nil {
+		return Outcome{}, e
+	}
+	fresh, e := r.pull(ctx)
+	if e != nil {
+		return Outcome{}, e
+	}
+	if fresh.Head != p.Head || fresh.BaseTip != p.BaseTip {
+		return Outcome{}, errors.New("PR changed while collecting feedback; retry a fresh snapshot")
+	}
+	conversation["threads"], conversation["pr"], conversation["head"], conversation["base"], conversation["target"] = threads, p.URL, p.Head, p.Base, p.BaseTip
+	return complete(request, value.Map{"conversation": conversation, "evidence": []any{p.URL}, "fingerprint": value.MustDigest(conversation)}), nil
+}
+func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, error) {
+	action := value.String(request.Inputs["action"])
+	if action != "" && action != "inspect" {
+		return Outcome{}, errors.New("configuration writes require prepared request-bound configuration transaction")
+	}
+	skill := value.String(request.Inputs["skill"])
+	if skill == "" {
+		skill = request.Invocation.Skill
+	}
+	settings, e := r.Engine.Config.Effective(skill, r.Repository, r.Engine.Upstream, value.Obj(request.Inputs["options"]))
+	if e != nil {
+		return Outcome{}, e
+	}
+	return complete(request, value.Map{"configuration": settings}), ctx.Err()
+}
+func (r *Runtime) preference(ctx context.Context, request Request) (Outcome, error) {
+	repository := r.Repository
+	if !strings.HasPrefix(repository, "remote:") && !strings.HasPrefix(repository, "path:") {
+		repository = "remote:" + repository
+	}
+	s, e := preferences.New(r.Locations, r.Directory, repository)
+	if e != nil {
+		return Outcome{}, e
+	}
+	settings, e := r.Engine.Config.Effective(request.Invocation.Skill, r.Repository, r.Engine.Upstream, request.Invocation.Options)
+	if e != nil {
+		return Outcome{}, e
+	}
+	s.Defaults = value.List(settings.Options["default_applies_to"])
+	var result value.Map
+	switch action := value.String(request.Inputs["action"]); action {
+	case "", "list":
+		result, e = s.List()
+	case "resolve":
+		result, e = s.Resolve(value.String(request.Inputs["mode"]), value.List(request.Inputs["paths"]))
+	case "handoff":
+		result, e = s.Handoff(value.String(request.Inputs["mode"]), value.List(request.Inputs["paths"]), request.Inputs["condition_context"], value.Obj(request.Inputs["previous_handoff"]), value.List(request.Inputs["decisions"]))
+	case "prepare":
+		result, e = s.Prepare(value.Obj(request.Inputs["changes"]))
+	case "commit":
+		return Outcome{}, errors.New("preference admission must be explicitly committed through the CLI with its retained revision")
+	default:
+		return Outcome{}, fmt.Errorf("unknown preference action %s", action)
+	}
+	if e != nil {
+		return Outcome{}, e
+	}
+	outcome := complete(request, value.Map{"preferences": result})
+	if result["complete"] == false {
+		outcome.Complete = false
+		outcome.Report["complete"] = false
+	}
+	return outcome, nil
+}

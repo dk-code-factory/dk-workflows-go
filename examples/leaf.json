@@ -1,0 +1,10 @@
+{
+  "id": "local-analysis",
+  "invocation": {
+    "instructions": "List the repository files using Go tools, inspect the main entry point, and report its responsibilities with source paths. Return complete:false if the entry point cannot be identified.",
+    "options": {},
+    "required": true
+  },
+  "role": "review",
+  "inputs": {}
+}

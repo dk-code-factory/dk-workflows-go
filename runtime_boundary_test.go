@@ -1,0 +1,105 @@
+package workflows
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Workflow logic must stay in Go. Native model processes belong to the SDK;
+// this module may invoke only git and gh, with argument arrays and no shell.
+func TestProductionProcessBoundary(t *testing.T) {
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		if d.IsDir() {
+			if d.Name() == "upstream" || d.Name() == ".git" || d.Name() == "candidate-source" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, e := parser.ParseFile(fset, path, nil, 0)
+		if e != nil {
+			return e
+		}
+		execAlias := ""
+		for _, i := range file.Imports {
+			p, _ := strconv.Unquote(i.Path.Value)
+			if p == "syscall" && filepath.ToSlash(path) != "internal/storage/storage.go" {
+				t.Errorf("%s: process syscalls must not bypass the command boundary", path)
+			}
+			if p == "os/exec" {
+				execAlias = "exec"
+				if i.Name != nil {
+					execAlias = i.Name.Name
+					if execAlias == "." || execAlias == "_" {
+						t.Errorf("%s: disallowed exec import alias", path)
+					}
+				}
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			s, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := s.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			if id.Name == "os" && s.Sel.Name == "StartProcess" {
+				t.Errorf("%s: os.StartProcess bypasses runtime boundary", fset.Position(s.Pos()))
+			}
+			if execAlias == "" || id.Name != execAlias {
+				return true
+			}
+			if s.Sel.Name != "CommandContext" {
+				t.Errorf("%s: only explicit CommandContext allowed", fset.Position(s.Pos()))
+				return true
+			}
+			return true
+		})
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if !ok || id.Name != execAlias || execAlias == "" {
+				return true
+			}
+			if len(call.Args) < 2 {
+				t.Errorf("%s: missing literal executable", path)
+				return true
+			}
+			literal, ok := call.Args[1].(*ast.BasicLit)
+			if !ok {
+				t.Errorf("%s: dynamic executable forbidden", path)
+				return true
+			}
+			name, _ := strconv.Unquote(literal.Value)
+			if name != "git" && name != "gh" {
+				t.Errorf("%s: workflow subprocess %q forbidden", path, name)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

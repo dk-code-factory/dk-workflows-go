@@ -1,0 +1,39 @@
+[
+  {
+    "input": {},
+    "canonical": "{}",
+    "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  {
+    "input": {
+      "z": "\ud83d\ude00\u007f",
+      "a": "\u00e9<>&\u2028"
+    },
+    "canonical": "{\"a\":\"\\u00e9<>&\\u2028\",\"z\":\"\\ud83d\\ude00\\u007f\"}",
+    "digest": "df70600ef31fd810c208f9616ca3fa7e1614b7378117c5591695b707799144ac"
+  },
+  {
+    "input": {
+      "numbers": [
+        1,
+        1.0,
+        1e-05,
+        0.0001,
+        1000000000000000.0,
+        1e+16,
+        -0.0,
+        1.2345678901234567
+      ]
+    },
+    "canonical": "{\"numbers\":[1,1.0,1e-05,0.0001,1000000000000000.0,1e+16,-0.0,1.2345678901234567]}",
+    "digest": "98aa6d762234d65c99bc02c0e87c74ed6fb75aa200af36c59a28f16f3e1a826d"
+  },
+  {
+    "input": {
+      "repository": "github.com/o/r",
+      "pr": "https://github.com/o/r/pull/1"
+    },
+    "canonical": "{\"pr\":\"https://github.com/o/r/pull/1\",\"repository\":\"github.com/o/r\"}",
+    "digest": "c9b3b4cb8429c254bd488b87d00ac2b98c3b992a3903b124f867cd3ff8a1e92d"
+  }
+]

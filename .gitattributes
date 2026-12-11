@@ -1,0 +1,2 @@
+# Preserve the pinned reference assets byte-for-byte, including source whitespace.
+upstream/** -whitespace

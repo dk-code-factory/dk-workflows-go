@@ -1,0 +1,70 @@
+# Compatibility inventory
+
+Baseline: [dk-code-factory/dk-workflows](https://github.com/dk-code-factory/dk-workflows/tree/3d9a6e7b6fc837082be3bbd295d23116ff7f71fa), version 5.12.3. The upstream deterministic runtime is Python; this counterpart implements its responsibilities in Go. `upstream/inventory.json` lists every runtime module and bundled skill; pending entries are not implemented parity claims.
+
+The inventory covers 77 runtime source files (including upstream test sources), 20 script entry points and 29 skill configurations. `upstream/coverage.json` records reviewed partial scopes and Go implementation paths. Reading top-level Python symbol names does not run Python and does not establish semantic parity.
+
+## Current implementation status
+
+| Area | Available in Go | Remaining |
+| --- | --- | --- |
+| Configuration | Schemas/defaults, scoped precedence, aliases/process routes, domain reads, saved agent settings and consumed role overrides/appends; automatic repository/upstream identity | Request admission, revisioned history, migration and rule-source discovery |
+| Execution | Deterministic groups/finalizers, preflight, optional-stage handling, global leaf limit, Codex/Claude native assignments, cancellation receipts | Full fix/review cycles, external reviewer plugins and managed edit-effect receipts |
+| Tasks | Compatible capture/hash/subject formats, immutable originals, validated native evidence, claims, budgets, managed read-only leaf reuse | Complete checklist validation, targeted managed invalidation, legacy resume/allowance APIs and all historical definitions |
+| Preferences | Existing catalogs, ownership, glob/path/mode matching, conditional handoffs, CAS proposals/commits | Full semantic contradiction admission and rendered guidance |
+| GitHub reads | Numeric identities, complete conversation and nested thread pagination, exact-head checks | Finding-specific edit/push history, native comment ancestry and all approver evidence |
+| Alternatives | Purpose/rubric validation, pinned comparison arithmetic, sourced selection and deterministic pure next-stage gate | Managed history/once-per-PR orchestration and explicit reassessment execution wiring |
+| CI | Exclusive observer, retained deadlines/extensions, no-check grace, exact-head poller and pure proof-based classifier | Live issue proof discovery, exception store editing, fork approvals, diagnosis/repair/rerun controllers |
+| Publication | Durable journal, prepared edit/reply/review/request payloads, current permissions, receipt reconciliation without resend | CLI dispatch is withheld pending complete prerequisite gates; push, merge, fork approval, partition creation and specialized recovery remain |
+| Commit/size helpers | Full-series metadata/messages/trailers capture, Unicode line limits, final-diff added-line accounting and tree invariants | Applying rewrites/splits with authorship mapping, leases and publication |
+
+Default complete fix/review workflows therefore remain blocked before paid work. A custom bounded semantic analysis plan is available in `examples/analysis-plan.json`. Bundled prose/drafting guidance can be assigned as a semantic leaf, but this is not a completed port of each corresponding upstream workflow.
+
+| Feature family | Required behavior |
+| --- | --- |
+| Ownership and routing | Numeric host account identities; route own PRs to fixing and others to incoming review. |
+| Configuration | Skill defaults/schemas, user/upstream/repository/invocation precedence, legacy process records, domain policies, configuration admission/history. |
+| Preferences and repository rules | Existing XDG catalogs, scoped path/mode matching, conditional handoffs, source discovery and explicit overrides. |
+| Tasks and recovery | Contract-v2 identities, input capture, immutable originals, claims, partial reuse, targeted invalidation, compact resume, completion checks, retained cycle/retry budgets. |
+| Native execution | Provider/model/effort selection, ordered/parallel plans, independent reviews, genuine native results and cancellation. |
+| Alternatives | Purpose assessment, scoring, comparison, selection, impact/alignment/verification, once-per-PR history and explicit reassessment. |
+| Review | Selected external reviewers, simplification, independent finding verification, anchored outputs and post authorization. |
+| Fixing and feedback | Complete conversation reads, unresolved threads, finding anchors/follow-ups, fixes, replies and resolution. |
+| Drafting and prose | PR/issue fields, decisions/reconciliation, plain English and ASD-STE100 edits. |
+| Commits and splitting | Full series, grouping/messages, tree/author/trailer preservation, scope sizing, draft PR partitions and exact leases. |
+| Publication | Prepared intent, fresh head/base/policy checks, one dispatch, uncertain reconciliation, verified receipts, no-resend dispositions and separate approval/merge authorization. |
+| CI | Exact-head checks, retained deadlines/extensions/reruns, fork approval, issue-backed flakes, named-test evidence and infrastructure diagnosis. |
+| Storage compatibility | XDG paths, Python canonical hashes, JSON formats, locks, claims, original results, budgets and journal receipts; never reset damaged/unknown state. |
+| Maintenance | Offline tests, build/release CI, bundled native assets and source provenance. |
+
+## Bundled skills
+
+- `dk-workflows:dk-alternatives-review`
+- `dk-workflows:dk-asd-ste100`
+- `dk-workflows:dk-ci`
+- `dk-workflows:dk-ci-approve`
+- `dk-workflows:dk-ci-flakes`
+- `dk-workflows:dk-code-simplify`
+- `dk-workflows:dk-commit-message`
+- `dk-workflows:dk-commit-split`
+- `dk-workflows:dk-config`
+- `dk-workflows:dk-issue`
+- `dk-workflows:dk-issue-alternatives`
+- `dk-workflows:dk-plain-english`
+- `dk-workflows:dk-pr-alternatives`
+- `dk-workflows:dk-pr-approvers`
+- `dk-workflows:dk-pr-decisions`
+- `dk-workflows:dk-pr-description`
+- `dk-workflows:dk-pr-feedback-address`
+- `dk-workflows:dk-pr-feedback-read`
+- `dk-workflows:dk-pr-feedback-reply`
+- `dk-workflows:dk-pr-fix`
+- `dk-workflows:dk-pr-iter`
+- `dk-workflows:dk-pr-publish`
+- `dk-workflows:dk-pr-review`
+- `dk-workflows:dk-pr-review-alternatives`
+- `dk-workflows:dk-pr-review-post`
+- `dk-workflows:dk-pr-reviewers-run`
+- `dk-workflows:dk-pr-split`
+- `dk-workflows:dk-preferences`
+- `dk-workflows:dk-repo-onboard`

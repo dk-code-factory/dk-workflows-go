@@ -1,0 +1,6 @@
+/bin/
+/dist/
+/compatibility-report.json
+/candidate-source/
+*.test
+coverage.out

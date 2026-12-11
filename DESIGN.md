@@ -1,0 +1,17 @@
+# Deterministic Go workflow runner
+
+This describes the target architecture. [FEATURES.md](FEATURES.md) and [upstream/coverage.json](upstream/coverage.json) record the implemented scope and remaining ports; unavailable controllers fail preflight.
+
+The executable owns routing, configuration resolution, task graphs, ordered and parallel execution, result validation, retries, retained budgets, cache freshness, CI polling and publication state transitions. Model agents are workers for semantic assessment, review, verification, editing and drafting. A model cannot advance a workflow, grant itself authorization, reset a budget or assert that an uncertain write succeeded.
+
+This is a standalone runner built on universal-ai-sdk, explicitly replacing upstream's existing-session execution boundary. Upstream assets under `upstream/` are a pinned compatibility reference, not executable runtime dependencies. Production code does not invoke Python or JavaScript. Native providers keep their own internal agent loops and skills. Unsupported native evidence remains incomplete; prose assertions cannot manufacture independent execution evidence.
+
+Settings retain the upstream XDG locations and precedence. Read defaults, user, upstream repository, repository and invocation options in order; arrays replace and objects merge. Preserve existing domain-specific policy stores. Report malformed/newer configuration without falling back to an empty scope. Inspecting settings never mutates them. Configuration edits use explicit request records and atomic writes.
+
+Retained state keeps the contract-v2 subject/task identities and Python-compatible canonical JSON hashes. Claims, immutable original reports, attempts, input fingerprints, completion checks, publication intent/receipts and bounded allowances avoid repeated paid work and uncertain external effects. Never reset unknown/damaged manifests or discard completed siblings. Changed governing inputs invalidate only affected work; current publication and CI checks remain live. New runner metadata must not overwrite legacy fields. Native execution records carry real SDK task identities and terminal results; historical evidence formats require validation before reuse.
+
+Go controllers build input fingerprints from selected skill/config/rules, exact Git content, relevant feedback and task dependencies. Capture before claim and before accepting results. Resources are hashed from bytes, names, executable bits and symlink destinations. Capture sharing is command-local. New agent instances are fresh conversations; message follow-ups retain their instance until closed. Global concurrency uses the SDK limit. Interrupted work is not silently replayed.
+
+Publication has four states: prepared, pending, verified and not_applied. Persist pending intent before the send. An uncertain send only permits read reconciliation. Every action rechecks current authorization, exact head/base and action-specific prerequisites. A receipt never grants future permission. Read-only/native agent roles cannot bypass these Go boundaries by invoking shell-based GitHub writes; provider tool capabilities must enforce the selected role.
+
+No real user state is migrated or modified during development. Tests use isolated XDG directories and offline Git/GitHub/model fixtures. Exact-format fixtures and cross-process reopen tests establish compatibility. Native spending evidence remains separate from fixture correctness; no API dollar savings are claimed without measurement.

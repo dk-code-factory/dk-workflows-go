@@ -1,0 +1,279 @@
+// Package publication owns durable, at-most-once mutation intent and recovery.
+package publication
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/dkropachev/dk-workflows-go/internal/storage"
+	"github.com/dkropachev/dk-workflows-go/internal/tasks"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+)
+
+type Journal struct{ Root string }
+
+func normalizedTarget(target string) string {
+	u, e := url.Parse(target)
+	if e == nil && u.Scheme == "https" && u.Fragment == "" && u.RawQuery == "" {
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(parts) == 4 && parts[2] == "pull" {
+			return strings.ToLower(strings.TrimRight(target, "/"))
+		}
+	}
+	return target
+}
+
+type Diagnostic struct {
+	Code      string
+	Operation string
+	Err       error
+}
+
+func (d *Diagnostic) Error() string { return fmt.Sprintf("%s: %s", d.Code, d.Operation) }
+func (d *Diagnostic) Unwrap() error { return d.Err }
+func New(loc storage.Locations, checkout string) (Journal, error) {
+	root, e := loc.Path("operations")
+	if e != nil {
+		return Journal{}, e
+	}
+	root, e = storage.ResolveExisting(root)
+	if e != nil {
+		return Journal{}, e
+	}
+	if checkout != "" {
+		if e = storage.Outside(root, checkout); e != nil {
+			return Journal{}, e
+		}
+	}
+	return Journal{root}, nil
+}
+func (j Journal) owned(path string) (string, error) {
+	p, e := storage.ResolveExisting(path)
+	if e != nil {
+		return "", e
+	}
+	rel, e := filepath.Rel(j.Root, p)
+	if e != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("operation must remain in private publication storage")
+	}
+	return p, nil
+}
+func (j Journal) Load(path string) (value.Map, error) {
+	path, e := j.owned(path)
+	if e != nil {
+		return nil, e
+	}
+	m, e := storage.Read(path)
+	if e != nil {
+		return nil, e
+	}
+	request := value.Obj(m["request"])
+	status := value.String(m["status"])
+	if !value.Equal(m["schema_version"], 1) || !value.Text(m["operation_id"]) || len(request) != 4 || !value.Text(request["kind"]) || !value.Text(request["target"]) || value.Obj(request["expected"]) == nil || value.Obj(request["approved"]) == nil || m["request_hash"] != value.MustDigest(request) || (status != "prepared" && status != "pending" && status != "verified" && status != "not_applied") {
+		return nil, errors.New("invalid or changed prepared publication")
+	}
+	argv := value.List(m["reconcile_argv"])
+	if len(argv) == 0 {
+		return nil, errors.New("publication reconciliation command missing")
+	}
+	for _, arg := range argv {
+		if !value.Text(arg) {
+			return nil, errors.New("invalid publication reconciliation command")
+		}
+	}
+	if intent, ok := m["intent"]; ok {
+		expected := value.Map{"operation_id": m["operation_id"], "request_hash": m["request_hash"]}
+		if status == "prepared" || !value.Equal(intent, expected) {
+			return nil, errors.New("retained publication intent changed")
+		}
+	} else if status == "pending" {
+		return nil, errors.New("pending publication intent missing")
+	}
+	return m, nil
+}
+func (j Journal) Operations(target string) ([]value.Map, error) {
+	var results []value.Map
+	root := j.Root
+	if target != "" {
+		target = normalizedTarget(target)
+		root = filepath.Join(root, value.MustDigest(target))
+	}
+	e := filepath.WalkDir(root, func(path string, d fs.DirEntry, e error) error {
+		if errors.Is(e, os.ErrNotExist) && path == root {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		if d.IsDir() || filepath.Ext(path) != ".json" {
+			return nil
+		}
+		m, e := j.Load(path)
+		if e != nil {
+			return fmt.Errorf("damaged publication evidence at %s: %w", path, e)
+		}
+		if target == "" || strings.EqualFold(value.String(value.Obj(m["request"])["target"]), target) {
+			m["operation"] = path
+			results = append(results, m)
+		}
+		return nil
+	})
+	return results, e
+}
+func (j Journal) Prepare(ctx context.Context, kind, target string, expected, approved value.Map) (value.Map, error) {
+	if !value.Text(kind) || filepath.Base(kind) != kind || expected == nil || approved == nil {
+		return nil, errors.New("kind, expected inputs and authorization required")
+	}
+	target = normalizedTarget(target)
+	if !value.Text(target) {
+		return nil, errors.New("publication target required")
+	}
+	request := value.Map{"kind": kind, "target": target, "expected": expected, "approved": approved}
+	digest := value.MustDigest(request)
+	// These addresses and lock ordering are shared with the Python runtime.
+	scope := filepath.Join(j.Root, value.MustDigest(target))
+	unlock, e := storage.Lock(ctx, filepath.Join(scope, ".prepare.lock"))
+	if e != nil {
+		return nil, e
+	}
+	defer unlock()
+	dispatch, e := storage.Lock(ctx, filepath.Join(scope, ".dispatch.lock"))
+	if e != nil {
+		return nil, e
+	}
+	defer dispatch()
+	existing, e := j.Operations(target)
+	if e != nil {
+		return nil, e
+	}
+	for _, m := range existing {
+		if m["status"] == "pending" {
+			return nil, &Diagnostic{"publication_uncertain", value.String(m["operation"]), nil}
+		}
+		if m["status"] == "prepared" && m["request_hash"] == digest {
+			return m, nil
+		}
+	}
+	directory, e := os.MkdirTemp(scope, "workflow-")
+	if e != nil {
+		return nil, e
+	}
+	path := filepath.Join(directory, kind+"-"+tasks.ID()+".json")
+	m := value.Map{"schema_version": 1, "operation_id": tasks.ID(), "request": request, "request_hash": digest, "status": "prepared", "reconcile_argv": []any{"dk-workflows", "publication", "reconcile", "--operation", path}}
+	if kind == "request-review" {
+		m["created_at"] = time.Now().UTC().Format(time.RFC3339Nano)
+		m["origin"] = value.Map{}
+	}
+	if e = storage.Write(path, m); e != nil {
+		return nil, e
+	}
+	m["operation"] = path
+	return m, nil
+}
+
+type Publisher interface {
+	Check(context.Context, value.Map, bool) error
+	Send(context.Context, value.Map) (any, error)
+	Observe(context.Context, value.Map) (any, error)
+}
+
+func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcile bool) (value.Map, error) {
+	if p == nil {
+		return nil, errors.New("publication adapter required")
+	}
+	path, e := j.owned(path)
+	if e != nil {
+		return nil, e
+	}
+	dispatch, e := storage.Lock(ctx, filepath.Join(filepath.Dir(filepath.Dir(path)), ".dispatch.lock"))
+	if e != nil {
+		return nil, e
+	}
+	defer dispatch()
+	unlock, e := storage.Lock(ctx, path+".lock")
+	if e != nil {
+		return nil, e
+	}
+	defer unlock()
+	m, e := j.Load(path)
+	if e != nil {
+		return nil, e
+	}
+	status := value.String(m["status"])
+	if reconcile && status == "prepared" {
+		return nil, &Diagnostic{"publication_not_dispatched", path, nil}
+	}
+	if status == "prepared" && !reconcile {
+		others, e := j.Operations(value.String(value.Obj(m["request"])["target"]))
+		if e != nil {
+			return nil, e
+		}
+		for _, other := range others {
+			if other["status"] == "pending" && other["operation"] != path {
+				return nil, &Diagnostic{"publication_uncertain", value.String(other["operation"]), nil}
+			}
+		}
+	}
+	if status == "not_applied" {
+		if reconcile {
+			return value.Map{"operation": path, "status": status, "reused": true}, nil
+		}
+		return nil, &Diagnostic{"fresh_preparation_required", path, nil}
+	}
+	fail := func(code, phase string, err error) (value.Map, error) {
+		field := "failure"
+		if phase == "reconcile" {
+			field = "reconciliation_failure"
+		}
+		if m[field] == nil {
+			m[field] = value.Map{"message": "publication operation failed", "phase": phase, "observed_at": time.Now().UTC().Format(time.RFC3339Nano)}
+		}
+		_ = storage.Write(path, m)
+		return nil, &Diagnostic{code, path, err}
+	}
+	receipt := func(reused bool) (value.Map, error) {
+		observed, e := p.Observe(ctx, m)
+		if e != nil {
+			if m["status"] == "verified" {
+				return fail("publication_not_ready", "reconcile", e)
+			}
+			return fail("publication_uncertain", "reconcile", e)
+		}
+		m["receipt"] = observed
+		m["status"] = "verified"
+		if e = storage.Write(path, m); e != nil {
+			return nil, &Diagnostic{"artifact_storage", path, e}
+		}
+		if e = p.Check(ctx, m, true); e != nil {
+			return fail("publication_not_ready", "check", e)
+		}
+		return value.Map{"operation": path, "status": "verified", "reused": reused, "receipt": observed}, nil
+	}
+	if status == "pending" || status == "verified" || reconcile {
+		return receipt(true)
+	}
+	if e = p.Check(ctx, m, false); e != nil {
+		return nil, &Diagnostic{"publication_not_ready", path, e}
+	}
+	m["status"] = "pending"
+	m["intent"] = value.Map{"operation_id": m["operation_id"], "request_hash": m["request_hash"]}
+	if e = storage.Write(path, m); e != nil {
+		return nil, &Diagnostic{"artifact_storage", path, e}
+	}
+	response, e := p.Send(ctx, m)
+	if e != nil {
+		return fail("publication_uncertain", "send", e)
+	}
+	m["response"] = response
+	if e = storage.Write(path, m); e != nil {
+		return nil, &Diagnostic{"publication_uncertain", path, e}
+	}
+	return receipt(false)
+}

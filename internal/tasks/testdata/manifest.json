@@ -1,0 +1,54 @@
+{
+  "contract": 2,
+  "entries": {
+    "f97ca276eb089aec1a568cc4c9d1223a5d8e178b820db5e82054e8284a6ff604": {
+      "attempts": [
+        {
+          "id": "frozen-claim",
+          "result": "812dcce73b1887e752ca62f262072ed1075ad3fc393181b6c401f4d3bc1ea0ad.json",
+          "status": "complete"
+        }
+      ],
+      "components": {
+        "contract": 2,
+        "inputs": {},
+        "instructions": {},
+        "options": {},
+        "pr": "https://github.com/owner/repo/pull/7",
+        "repository": "github.com/owner/repo",
+        "skill": {
+          "identity": "example:review",
+          "resources": {
+            "resource": {
+              "executable": false,
+              "kind": "file",
+              "link": null,
+              "sha256": "4c95d1ea4f51ece1c81d225304e60d8fbc3c2f16c310a692b88512b107ef6a0e"
+            }
+          }
+        },
+        "task": {
+          "id": "review-changes",
+          "instructions": "Inspect this frozen input"
+        }
+      },
+      "key": "f97ca276eb089aec1a568cc4c9d1223a5d8e178b820db5e82054e8284a6ff604",
+      "result": {
+        "file": "812dcce73b1887e752ca62f262072ed1075ad3fc393181b6c401f4d3bc1ea0ad.json",
+        "fingerprint": "4a69e2ff9a9b80c2c83e4eca5c463a20bdf6432df89e05b93e73b35d7a04269b",
+        "hash": "812dcce73b1887e752ca62f262072ed1075ad3fc393181b6c401f4d3bc1ea0ad"
+      },
+      "unknown_legacy_field": {
+        "preserve": true
+      }
+    }
+  },
+  "runs": {},
+  "subject": {
+    "pr": "https://github.com/owner/repo/pull/7",
+    "repository": "github.com/owner/repo"
+  },
+  "unknown_extension": {
+    "preserve": true
+  }
+}

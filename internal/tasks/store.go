@@ -1,0 +1,424 @@
+package tasks
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/dkropachev/dk-workflows-go/internal/storage"
+	"github.com/dkropachev/dk-workflows-go/internal/value"
+)
+
+type Store struct {
+	Root    string
+	Subject value.Map
+}
+
+func New(loc storage.Locations, repository, pr, checkout string) (*Store, error) {
+	subject, e := Identity(repository, pr)
+	if e != nil {
+		return nil, e
+	}
+	root, e := loc.Path("tasks")
+	if e != nil {
+		return nil, e
+	}
+	root = filepath.Join(root, value.MustDigest(subject))
+	if checkout != "" {
+		if e = storage.Outside(root, checkout); e != nil {
+			return nil, e
+		}
+	}
+	resolved, e := storage.ResolveExisting(root)
+	if e != nil {
+		return nil, e
+	}
+	for p := resolved; filepath.Dir(p) != p; p = filepath.Dir(p) {
+		if _, e := os.Stat(filepath.Join(p, ".git")); e == nil {
+			return nil, errors.New("state must stay outside Git checkouts")
+		}
+	}
+	return &Store{resolved, subject}, nil
+}
+func ID() string {
+	var b [16]byte
+	if _, e := rand.Read(b[:]); e != nil {
+		panic(e)
+	}
+	return hex.EncodeToString(b[:])
+}
+func (s *Store) Manifest() string { return filepath.Join(s.Root, "manifest.json") }
+func (s *Store) Read() (value.Map, error) {
+	m, e := storage.Read(s.Manifest())
+	if errors.Is(e, os.ErrNotExist) {
+		return value.Map{"contract": Contract, "subject": s.Subject, "entries": value.Map{}, "runs": value.Map{}}, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	if !value.Equal(m["contract"], Contract) || !value.Equal(m["subject"], s.Subject) || value.Obj(m["entries"]) == nil || value.Obj(m["runs"]) == nil {
+		return nil, errors.New("unsupported or damaged manifest; do not reset retained budgets")
+	}
+	return m, nil
+}
+func (s *Store) transaction(ctx context.Context, fn func(value.Map) error) error {
+	unlock, e := storage.Lock(ctx, filepath.Join(s.Root, ".lock"))
+	if e != nil {
+		return e
+	}
+	defer unlock()
+	m, e := s.Read()
+	if e != nil {
+		return e
+	}
+	if e = fn(m); e != nil {
+		return e
+	}
+	return storage.Write(s.Manifest(), m)
+}
+func (s *Store) Saved(entry value.Map) (value.Map, error) {
+	ref := value.Obj(entry["result"])
+	name := value.String(ref["file"])
+	if name == "" || filepath.Base(name) != name {
+		return nil, errors.New("missing or damaged result reference")
+	}
+	p := filepath.Join(s.Root, "results", name)
+	resolved, e := filepath.EvalSymlinks(p)
+	if e != nil {
+		return nil, e
+	}
+	if filepath.Dir(resolved) != filepath.Join(s.Root, "results") {
+		return nil, errors.New("result path escapes retained store")
+	}
+	m, e := storage.Read(p)
+	if e != nil {
+		return nil, e
+	}
+	original, e := base64.StdEncoding.Strict().DecodeString(value.String(m["original"]))
+	if e != nil {
+		return nil, e
+	}
+	complete, valid := value.Obj(m["normalized"])["complete"].(bool)
+	status := value.String(m["status"])
+	if value.MustDigest(m) != ref["hash"] || value.Int(m["contract"]) != Contract || m["key"] != entry["key"] || m["fingerprint"] != ref["fingerprint"] || value.Hash(original) != m["original_sha256"] || !valid || (status == "complete") != complete || (status != "complete" && status != "failed" && status != "incomplete") || complete && len(strings.TrimSpace(string(original))) == 0 {
+		return nil, errors.New("damaged original result; retain recovery evidence")
+	}
+	return m, nil
+}
+func (s *Store) Describe(c Capture, entry value.Map) value.Map {
+	r := value.Map{"key": c.Key, "reusable": false, "reason": "missing_or_incomplete_result", "unfinished": entry["claim"], "attempts": len(value.List(entry["attempts"]))}
+	if entry["claim"] != nil {
+		r["reason"] = "unfinished"
+		return r
+	}
+	if entry["invalidated"] != nil {
+		r["reason"] = "invalidated"
+		return r
+	}
+	saved, e := s.Saved(entry)
+	if e != nil {
+		r["reason"] = e.Error()
+		return r
+	}
+	r["result"] = filepath.Join(s.Root, "results", value.String(value.Obj(entry["result"])["file"]))
+	if saved["status"] != "complete" {
+		r["reason"] = saved["status"]
+		return r
+	}
+	if saved["fingerprint"] != c.Fingerprint || !value.Equal(entry["components"], c.Components) {
+		r["reason"] = "changed_inputs"
+		return r
+	}
+	if problem := savedNativeDiagnostic(c, saved); problem != nil {
+		r["reason"] = problem["code"]
+		r["execution_diagnostic"] = problem
+		return r
+	}
+	if checklist := value.Obj(entry["checklist"]); checklist != nil {
+		if checklist["fingerprint"] != c.Fingerprint || checklist["result"] != value.Obj(entry["result"])["hash"] || (checklist["outcome"] != "complete" && checklist["outcome"] != "best_effort") {
+			r["reason"] = "checklist_pending"
+			return r
+		}
+	}
+	if c.Cacheable && saved["cacheable"] == true {
+		r["reusable"] = true
+		r["reason"] = "reusable"
+		r["findings"] = value.Obj(saved["normalized"])["findings"]
+	}
+	return r
+}
+
+type StartOptions struct {
+	Run, Cycle, Recover, Head string
+	Retry, CIRepair, CIRerun  bool
+	Limits                    value.Map
+}
+
+func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map, error) {
+	var result value.Map
+	if !value.Equal(c.Subject, s.Subject) {
+		return nil, errors.New("task belongs to another PR")
+	}
+	e := s.transaction(ctx, func(m value.Map) error {
+		entries := value.Obj(m["entries"])
+		entry := value.Obj(entries[c.Key])
+		if entry == nil {
+			entry = value.Map{"key": c.Key, "attempts": []any{}}
+			entries[c.Key] = entry
+		}
+		described := s.Describe(c, entry)
+		if value.Bool(described["reusable"]) {
+			result = value.Merge(described, value.Map{"action": "reuse"})
+			return nil
+		}
+		if entry["checklist"] != nil {
+			return errors.New("retained checklist needs its evidence validator; preserve original work")
+		}
+		if claim := value.Obj(entry["claim"]); claim != nil {
+			if claim["id"] != o.Recover {
+				result = value.Merge(described, value.Map{"action": "recover_required"})
+				return nil
+			}
+			if value.String(claim["run"]) != o.Run || (claim["fingerprint"] == c.Fingerprint && value.String(claim["cycle"]) != o.Cycle) {
+				return errors.New("recovery must retain original run and unchanged-input cycle")
+			}
+			attempts := value.List(entry["attempts"])
+			if len(attempts) == 0 {
+				return errors.New("damaged attempt history")
+			}
+			value.Obj(attempts[len(attempts)-1])["status"] = "interrupted"
+			delete(entry, "claim")
+		} else if o.Recover != "" {
+			return errors.New("recovery id is not active")
+		}
+		if e := reserve(m, c, o); e != nil {
+			return e
+		}
+		var run, cycle any
+		if o.Run != "" {
+			run = o.Run
+		}
+		if o.Cycle != "" {
+			cycle = o.Cycle
+		}
+		claim := value.Map{"id": ID(), "key": c.Key, "fingerprint": c.Fingerprint, "cacheable": c.Cacheable, "started": float64(time.Now().UnixNano()) / 1e9, "run": run, "cycle": cycle, "provenance": c.Provenance}
+		entry["claim"] = claim
+		entry["components"] = c.Components
+		entry["attempts"] = append(value.List(entry["attempts"]), value.Merge(claim, value.Map{"status": "started"}))
+		result = value.Map{"action": "invoke", "claim": claim, "manifest": s.Manifest()}
+		return nil
+	})
+	return result, e
+}
+func reserve(m value.Map, c Capture, o StartOptions) error {
+	ceilings := value.Map{"review_cycles": 5, "retries_per_task": 1, "ci_repairs_per_cycle": 5, "ci_reruns_per_head": 3}
+	for k, v := range o.Limits {
+		limit, ok := ceilings[k]
+		minimum := 0
+		if k == "review_cycles" {
+			minimum = 1
+		}
+		if !ok || value.Int(v) < minimum || value.Int(v) > value.Int(limit) {
+			return errors.New("invalid process limits")
+		}
+		ceilings[k] = v
+	}
+	if o.Run == "" {
+		if o.Cycle != "" || o.Retry || o.CIRepair || o.CIRerun {
+			return errors.New("budgeted work requires a retained run")
+		}
+		return nil
+	}
+	runs := value.Obj(m["runs"])
+	state := value.Obj(runs[o.Run])
+	if state == nil {
+		state = value.Map{"cycles": []any{}, "retries": value.Map{}, "ci_repairs": value.Map{}, "ci_reruns": value.Map{}, "review_tasks": value.Map{}, "progress": []any{}}
+		runs[o.Run] = state
+	}
+	prior := value.Obj(state["limits"])
+	for k, v := range prior {
+		if v != nil && value.Int(v) < value.Int(ceilings[k]) {
+			ceilings[k] = v
+		}
+	}
+	state["limits"] = ceilings
+	if o.Cycle != "" {
+		found := false
+		for _, id := range value.List(state["cycles"]) {
+			if id == o.Cycle {
+				found = true
+			}
+		}
+		if !found {
+			if o.Retry || o.CIRepair || o.CIRerun {
+				return errors.New("retry or CI work must retain existing cycle")
+			}
+			budget, e := ReviewBudget(state)
+			if e != nil {
+				return e
+			}
+			if value.Int(budget["remaining"]) == 0 {
+				return errors.New("review cycle budget exhausted; explicit continuation required")
+			}
+			state["cycles"] = append(value.List(state["cycles"]), o.Cycle)
+		}
+	}
+	increment := func(field, key, limit string) error {
+		items := value.Obj(state[field])
+		if items == nil {
+			return errors.New("damaged retained budget")
+		}
+		used := value.Int(items[key])
+		if used >= value.Int(ceilings[limit]) {
+			return fmt.Errorf("%s allowance exhausted", field)
+		}
+		items[key] = used + 1
+		return nil
+	}
+	if o.Retry {
+		if o.Cycle == "" {
+			return errors.New("retry requires its cycle")
+		}
+		if e := increment("retries", o.Cycle+":"+c.Key, "retries_per_task"); e != nil {
+			return e
+		}
+	}
+	if o.CIRepair {
+		cycle := o.Cycle
+		if cycle == "" {
+			cycle = "0"
+		}
+		if e := increment("ci_repairs", cycle, "ci_repairs_per_cycle"); e != nil {
+			return e
+		}
+	}
+	if o.CIRerun {
+		if o.Head == "" {
+			return errors.New("CI rerun requires exact head")
+		}
+		if e := increment("ci_reruns", o.Head, "ci_reruns_per_head"); e != nil {
+			return e
+		}
+	}
+	if o.Cycle != "" && !o.CIRepair && !o.CIRerun {
+		tasks := value.Obj(state["review_tasks"])
+		group := value.Obj(tasks[o.Cycle])
+		if group == nil {
+			group = value.Map{}
+			tasks[o.Cycle] = group
+		}
+		if previous, ok := group[c.Key]; ok {
+			if previous != c.Fingerprint {
+				return errors.New("changed review inputs require a new cycle")
+			}
+			if !o.Retry && o.Recover == "" {
+				return errors.New("same-cycle work requires retry or recovery")
+			}
+		} else if o.Retry {
+			return errors.New("retry requires an original attempt")
+		}
+		group[c.Key] = c.Fingerprint
+	}
+	return nil
+}
+func ReviewBudget(state value.Map) (value.Map, error) {
+	limit := 5
+	if v, ok := value.Obj(state["limits"])["review_cycles"]; ok {
+		limit = value.Int(v)
+	}
+	seen := map[string]bool{}
+	for _, raw := range value.List(state["review_allowances"]) {
+		a := value.Obj(raw)
+		id := value.String(a["request_id"])
+		n := value.Int(a["cycles"])
+		if id == "" || seen[id] || !value.Text(a["authorization"]) || !value.Text(a["source"]) || n < 1 || n > 5 || value.Int(a["previous_limit"]) != limit || value.Int(a["cycle_limit"]) != limit+n {
+			return nil, errors.New("damaged review allowance history")
+		}
+		seen[id] = true
+		limit += n
+	}
+	used := len(value.List(state["cycles"]))
+	remaining := limit - used
+	if remaining < 0 {
+		remaining = 0
+	}
+	return value.Map{"used": used, "limit": limit, "remaining": remaining}, nil
+}
+func (s *Store) Finish(ctx context.Context, c Capture, claimID string, original []byte, report value.Map, status string) (value.Map, error) {
+	return s.FinishNative(ctx, c, claimID, original, report, status, nil)
+}
+func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, original []byte, report value.Map, status string, evidence []byte) (value.Map, error) {
+	if status != "complete" && status != "failed" && status != "incomplete" {
+		return nil, errors.New("unsupported completion status")
+	}
+	complete, ok := report["complete"].(bool)
+	if !ok || (status == "complete") != complete || complete && !value.Text(string(original)) {
+		return nil, errors.New("explicit complete report and nonempty original required")
+	}
+	var result value.Map
+	e := s.transaction(ctx, func(m value.Map) error {
+		entry := value.Obj(value.Obj(m["entries"])[c.Key])
+		claim := value.Obj(entry["claim"])
+		if claim["id"] != claimID {
+			return errors.New("claim absent or owned by another attempt")
+		}
+		if claim["fingerprint"] != c.Fingerprint {
+			return errors.New("inputs changed during execution; preserve claim and explicitly recover")
+		}
+		var native any
+		required, e := NativeRequired(c.Components)
+		if e != nil {
+			return e
+		}
+		if required {
+			problem := AssessNative(c.Components, claim, original, evidence)
+			var encoded any
+			if evidence != nil {
+				encoded = base64.StdEncoding.EncodeToString(evidence)
+			}
+			native = value.Map{"evidence": encoded, "diagnostic": problem, "requested_status": status, "requested_normalized": value.Clone(report)}
+			if status == "complete" && problem != nil {
+				status = "incomplete"
+				complete = false
+				report = value.Merge(report, value.Map{"complete": false, "execution_diagnostic": problem})
+			}
+		}
+		envelope := value.Map{"contract": Contract, "key": c.Key, "fingerprint": c.Fingerprint, "cacheable": claim["cacheable"], "provenance": claim["provenance"], "claim": claimID, "status": status, "original": base64.StdEncoding.EncodeToString(original), "original_sha256": value.Hash(original), "normalized": report}
+		if native != nil {
+			envelope["native_execution"] = native
+		}
+		digest := value.MustDigest(envelope)
+		filename := digest + ".json"
+		path := filepath.Join(s.Root, "results", filename)
+		if previous, e := storage.Read(path); e == nil {
+			if !value.Equal(previous, envelope) {
+				return errors.New("immutable result collision")
+			}
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return e
+		} else if e = storage.Write(path, envelope); e != nil {
+			return e
+		}
+		entry["result"] = value.Map{"file": filename, "hash": digest, "fingerprint": c.Fingerprint}
+		attempts := value.List(entry["attempts"])
+		if len(attempts) == 0 {
+			return errors.New("damaged attempt history")
+		}
+		last := value.Obj(attempts[len(attempts)-1])
+		last["status"] = status
+		last["result"] = filename
+		last["finished"] = float64(time.Now().UnixNano()) / 1e9
+		delete(entry, "claim")
+		delete(entry, "invalidated")
+		result = value.Map{"status": status, "result": path, "reusable": complete && c.Cacheable}
+		return nil
+	})
+	return result, e
+}
