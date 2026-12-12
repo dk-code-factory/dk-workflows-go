@@ -62,6 +62,14 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		}
 		for _, group := range groups {
 			for _, call := range group {
+				if kind == "reviewers" && call.Schedule != "" && call.Schedule != "each_cycle" {
+					if e.Handlers[call.Skill] != nil || controlled[call.Skill] || call.Skill == "dk-workflows:dk-pr-fix" || call.Skill == "dk-workflows:dk-pr-review" || call.Skill == "dk-workflows:dk-pr-reviewers-run" {
+						return errors.New("scheduled reviewers must be semantic leaves")
+					}
+					if worker, ok := e.Worker.(*ManagedWorker); ok && worker.Start.Run == "" {
+						return errors.New("scheduled reviewers require --run for retained phase completion; no native work was started")
+					}
+				}
 				if err = e.preflight(Request{ID: request.ID, Invocation: call, Inputs: request.Inputs, Role: request.Role}, ancestors); err != nil {
 					return err
 				}

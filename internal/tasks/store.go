@@ -162,10 +162,17 @@ type StartOptions struct {
 	// recovery checks or retained cycle/retry budgets.
 	Fresh  bool
 	Limits value.Map
+	// OnceIdentity binds a scheduled reviewer phase to its governing assignment.
+	// The caller namespaces its task ID by run and phase. Source changes do not
+	// repeat completed work; returned results are historical, not fresh coverage.
+	OnceIdentity string
 }
 
 func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map, error) {
 	var result value.Map
+	if o.OnceIdentity != "" && o.Run == "" {
+		return nil, errors.New("scheduled reviewers require a retained run identity")
+	}
 	if !value.Equal(c.Subject, s.Subject) {
 		return nil, errors.New("task belongs to another PR")
 	}
@@ -176,8 +183,40 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			entry = value.Map{"key": c.Key, "attempts": []any{}}
 			entries[c.Key] = entry
 		}
+		if o.OnceIdentity != "" {
+			marker := value.Obj(entry["go_reviewer_phase"])
+			if _, exists := entry["go_reviewer_phase"]; exists && marker == nil {
+				return errors.New("damaged scheduled reviewer assignment")
+			}
+			if marker != nil && (marker["run"] != o.Run || marker["identity"] != o.OnceIdentity) {
+				return errors.New("scheduled reviewer assignment changed; start a new run")
+			}
+			if marker == nil && (entry["result"] != nil || entry["claim"] != nil || len(value.List(entry["attempts"])) != 0) {
+				return errors.New("scheduled reviewer is missing its retained assignment; preserve existing work")
+			}
+			if entry["invalidated"] != nil || entry["checklist"] != nil {
+				return errors.New("scheduled reviewer needs explicit recovery; preserve existing evidence")
+			}
+			if entry["claim"] == nil && entry["result"] != nil {
+				saved, err := s.Saved(entry)
+				if err != nil {
+					return err
+				}
+				if saved["status"] == "complete" {
+					if value.MustDigest(entry["components"]) != saved["fingerprint"] {
+						return errors.New("damaged scheduled reviewer capture")
+					}
+					originalCapture := Capture{Components: value.Obj(entry["components"])}
+					if problem := savedNativeDiagnostic(originalCapture, saved); problem != nil {
+						return fmt.Errorf("scheduled reviewer evidence invalid: %s", problem["code"])
+					}
+					result = value.Map{"action": "once_complete", "result": filepath.Join(s.Root, "results", value.String(value.Obj(entry["result"])["file"]))}
+					return nil
+				}
+			}
+		}
 		described := s.Describe(c, entry)
-		if value.Bool(described["reusable"]) && !o.Fresh {
+		if o.OnceIdentity == "" && value.Bool(described["reusable"]) && !o.Fresh {
 			result = value.Merge(described, value.Map{"action": "reuse"})
 			return nil
 		}
@@ -212,6 +251,9 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			cycle = o.Cycle
 		}
 		claim := value.Map{"id": ID(), "key": c.Key, "fingerprint": c.Fingerprint, "cacheable": c.Cacheable, "started": float64(time.Now().UnixNano()) / 1e9, "run": run, "cycle": cycle, "provenance": c.Provenance}
+		if o.OnceIdentity != "" {
+			entry["go_reviewer_phase"] = value.Map{"run": o.Run, "identity": o.OnceIdentity}
+		}
 		entry["claim"] = claim
 		entry["components"] = c.Components
 		entry["attempts"] = append(value.List(entry["attempts"]), value.Merge(claim, value.Map{"status": "started"}))

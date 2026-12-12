@@ -75,6 +75,50 @@ Pass `--pr` to use the contract-v2 per-PR managed task store for read-only leave
 
 ## Existing configuration and state
 
+Reviewer invocations support a Go-only `schedule` field: `each_cycle` (the default,
+at each selected reviewer stage), `start` (once before workflow tasks), `end`
+(once after tasks and before finalizers), or `both` (once at each boundary).
+Set it beside `skill`, not inside the reviewer's `options`:
+
+```json
+{
+  "skill": "dk-workflows:dk-pr-reviewers-run",
+  "options": {
+    "reviewers": [
+      {"instructions": "Review architecture and scope", "schedule": "start"},
+      {"instructions": "Review correctness and regressions", "schedule": "each_cycle"},
+      {"instructions": "Review security", "schedule": "both"},
+      {"instructions": "Review final test coverage", "schedule": "end"}
+    ]
+  }
+}
+```
+
+For fix/review plans, the runner lifts boundary reviewers from selected task-list
+reviewer stages. Identical reviewer invocations share boundary work across stages,
+including failed dispositions; duplicate stages never grant an automatic retry. Within each
+phase, `execution`, `max_parallel`, invocation order and required/optional behavior
+still apply. A standalone reviewers-run call runs start, regular, then end phases.
+Boundary reviewers must be semantic leaves. Scheduling is rejected on tasks and
+finalizers themselves; use the reviewer list. Omitted schedules preserve existing
+reviewer task IDs and cache inputs.
+
+Managed PR runs require an explicit `--run` identity for boundary reviewers. Resume
+with the same run and request ID: completed phases retain their original reports
+despite later source edits, cycle changes or `--fresh`. Their outcomes carry
+`historical: true`; these are phase obligations, not current-head review coverage.
+Changed governing assignments (instructions, options, model, behavior, runtime or
+non-progress inputs, excluding source pins) require a new run. Active claims still require `--recover`;
+failed/incomplete attempts retain the normal retry and cycle budgets. A new run
+has separate phase entries. Local runs without a PR apply scheduling only within
+the current invocation.
+
+Full fix/review cycle orchestration remains unported. Currently, end findings
+return an incomplete workflow and block finalizers until verification/fixing is
+handled; this change does not add an automatic repair loop. Start and body results
+are available to boundary reviewers in `review_context`; start results also reach
+body tasks through `run_start`. CI and publication checks retain their live gates.
+
 The runner uses the upstream XDG locations rather than an application-local replacement:
 
 | Data | Location relative to the corresponding XDG root |

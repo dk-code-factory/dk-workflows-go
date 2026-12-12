@@ -21,6 +21,12 @@ The inventory covers 77 runtime source files (including upstream test sources), 
 
 Default complete fix/review workflows therefore remain blocked before paid work. A custom bounded semantic analysis plan is available in `examples/analysis-plan.json`. Bundled prose/drafting guidance can be assigned as a semantic leaf, but this is not a completed port of each corresponding upstream workflow.
 
+Go-only reviewer schedules support `each_cycle`, `start`, `end` and `both` in
+bounded plans and standalone reviewer calls. Managed run-phase completion survives
+restart and source edits as historical evidence. End findings block finalizers;
+automatic verification/fix loops remain unported. See [README.md](README.md) for
+configuration and recovery semantics.
+
 | Feature family | Required behavior |
 | --- | --- |
 | Ownership and routing | Numeric host account identities; route own PRs to fixing and others to incoming review. |

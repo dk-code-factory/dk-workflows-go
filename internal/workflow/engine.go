@@ -13,13 +13,18 @@ import (
 )
 
 type Request struct {
-	ID           string                `json:"id"`
-	Invocation   config.Invocation     `json:"invocation"`
-	Inputs       value.Map             `json:"inputs"`
-	Role         string                `json:"role"`
-	Contract     string                `json:"contract,omitempty"`
-	BehaviorRole string                `json:"behavior_role,omitempty"`
-	Validate     func(value.Map) error `json:"-"`
+	ID              string                `json:"id"`
+	Invocation      config.Invocation     `json:"invocation"`
+	Inputs          value.Map             `json:"inputs"`
+	Role            string                `json:"role"`
+	Contract        string                `json:"contract,omitempty"`
+	BehaviorRole    string                `json:"behavior_role,omitempty"`
+	ReviewerPhase   string                `json:"reviewer_phase,omitempty"`
+	Validate        func(value.Map) error `json:"-"`
+	reviewersInPlan bool
+	seenReviewers   map[string]bool
+	failedReviewers map[string]Outcome
+	reviewerIDs     map[string]string
 }
 type Outcome struct {
 	ID            string    `json:"id"`
@@ -32,6 +37,7 @@ type Outcome struct {
 	NativeReceipt value.Map `json:"-"`
 	Accepted      bool      `json:"-"`
 	Optional      bool      `json:"optional,omitempty"`
+	Historical    bool      `json:"historical,omitempty"`
 }
 type Worker interface {
 	Execute(context.Context, Request) (Outcome, error)
@@ -56,6 +62,9 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 		return Outcome{ID: request.ID}, err
 	}
 	request.Invocation = configured
+	if configured.Schedule != "" || request.ReviewerPhase != "" {
+		return Outcome{ID: request.ID}, errors.New("schedule and reviewer_phase are only supported inside a reviewer list")
+	}
 	if err := e.Preflight(request); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
@@ -82,31 +91,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	case "dk-workflows:dk-pr-fix", "dk-workflows:dk-pr-review":
 		return e.plan(ctx, request, append(ancestors, skill))
 	case "dk-workflows:dk-pr-reviewers-run":
-		groups, settings, err := e.Config.Plan(skill, "reviewers", e.Repository, e.Upstream, request.Invocation.Options)
-		if err != nil {
-			return Outcome{}, err
-		}
-		if value.String(settings.Options["execution"]) == "parallel" {
-			var all []config.Invocation
-			for _, g := range groups {
-				all = append(all, g...)
-			}
-			groups = nil
-			if len(all) > 0 {
-				groups = [][]config.Invocation{all}
-			}
-		}
-		if value.String(settings.Options["execution"]) == "sequential" {
-			var serial [][]config.Invocation
-			for _, g := range groups {
-				for _, i := range g {
-					serial = append(serial, []config.Invocation{i})
-				}
-			}
-			groups = serial
-		}
-		outcomes, err := e.groups(ctx, request, groups, append(ancestors, skill))
-		return aggregate(request.ID, outcomes), err
+		return e.reviewers(ctx, request, append(ancestors, skill))
 	case "dk-workflows:dk-pr-iter":
 		return Outcome{ID: request.ID}, errors.New("routing requires deterministic GitHub ownership handler")
 	case "dk-workflows:dk-pr-publish", "dk-workflows:dk-pr-review-post", "dk-workflows:dk-ci-approve", "dk-workflows:dk-ci", "dk-workflows:dk-config", "dk-workflows:dk-preferences":
@@ -155,9 +140,30 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 			return Outcome{}, errors.New("simplification is enabled but selected plan has no reviewer stage")
 		}
 	}
-	outcomes, err := e.groups(ctx, request, append(prefix, tasks...), ancestors)
+	stages := e.reviewerStages(tasks)
+	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
+	if err != nil {
+		return aggregate(request.ID, started), err
+	}
+	taskRequest := request
+	taskRequest.reviewersInPlan = true
+	if len(started) != 0 {
+		taskRequest.Inputs = value.Merge(request.Inputs, value.Map{"run_start": dependencyOutcomes(started)})
+	}
+	body, err := e.groups(ctx, taskRequest, append(prefix, tasks...), ancestors)
+	outcomes := append(started, body...)
 	if err != nil {
 		return aggregate(request.ID, outcomes), err
+	}
+	endingReviews, err := e.runReviewerStages(ctx, request, stages, "end", outcomes, ancestors)
+	outcomes = append(outcomes, endingReviews...)
+	if err != nil {
+		return aggregate(request.ID, outcomes), err
+	}
+	if len(value.List(aggregate(request.ID, endingReviews).Report["findings"])) != 0 {
+		out := aggregate(request.ID, outcomes)
+		out.Complete, out.Report["complete"] = false, false
+		return out, errors.New("end reviewers reported findings; verification and fixes are required before finalizers")
 	}
 	finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
 	if err != nil {
@@ -189,6 +195,9 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 		for n, call := range group {
 			n, call := n, call
 			id := fmt.Sprintf("%s/%d", parent.ID, index+n)
+			if stable := parent.reviewerIDs[value.MustDigest(call)]; parent.ReviewerPhase != "" && stable != "" {
+				id = stable
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -204,6 +213,8 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 					role = "worker"
 				}
 				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role}
+				child.ReviewerPhase = parent.ReviewerPhase
+				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior
 				var err error
 				if e.Dependencies != nil {
@@ -248,14 +259,43 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 func dependencyOutcomes(outcomes []Outcome) []any {
 	result := make([]any, 0, len(outcomes))
 	for _, o := range outcomes {
-		result = append(result, value.Map{"id": o.ID, "complete": o.Complete, "report": o.Report, "evidence": o.Evidence, "error": o.Error})
+		report := o.Report
+		if o.Historical {
+			report = phaseDependencyReport(report)
+		}
+		item := value.Map{"id": o.ID, "complete": o.Complete, "report": report, "evidence": o.Evidence, "error": o.Error}
+		if o.Historical {
+			item["historical"] = true
+		}
+		result = append(result, item)
 	}
 	return result
 }
+
+// A boundary aggregate contains worker outcomes recursively. Project their
+// execution-only reuse flags too, without changing ordinary legacy handoffs or
+// the original reports returned to the user.
+func phaseDependencyReport(report value.Map) value.Map {
+	children, ok := report["tasks"].([]Outcome)
+	if !ok {
+		return report
+	}
+	stable := make([]Outcome, len(children))
+	for n, child := range children {
+		child.Reused = false
+		child.Report = phaseDependencyReport(child.Report)
+		stable[n] = child
+	}
+	projected := value.Merge(report, value.Map{})
+	projected["tasks"] = stable
+	return projected
+}
 func aggregate(id string, outcomes []Outcome) Outcome {
 	complete := true
+	historical := false
 	var findings []any
 	for _, o := range outcomes {
+		historical = historical || o.Historical
 		if !o.Complete && !o.Optional {
 			complete = false
 		}
@@ -264,7 +304,7 @@ func aggregate(id string, outcomes []Outcome) Outcome {
 	if findings == nil {
 		findings = []any{}
 	}
-	return Outcome{ID: id, Complete: complete, Report: value.Map{"complete": complete, "findings": findings, "tasks": outcomes}}
+	return Outcome{ID: id, Complete: complete, Historical: historical, Report: value.Map{"complete": complete, "findings": findings, "tasks": outcomes}}
 }
 
 // Ownership uses stable numeric IDs; account names are display metadata only.
