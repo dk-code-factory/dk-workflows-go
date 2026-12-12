@@ -31,6 +31,7 @@ func (e *Engine) reviewerStages(tasks [][]config.Invocation) []config.Invocation
 func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages []config.Invocation, phase string, prior []Outcome, ancestors []string) ([]Outcome, error) {
 	var all []Outcome
 	seen := map[string]bool{}
+	failed := map[string]Outcome{}
 	for n, call := range stages {
 		groups, _, err := e.Config.Plan(call.Skill, "reviewers", e.Repository, e.Upstream, call.Options)
 		if err != nil {
@@ -44,6 +45,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		child.Invocation = call
 		child.ReviewerPhase = phase
 		child.seenReviewers = seen
+		child.failedReviewers = failed
 		child.Inputs = value.Merge(request.Inputs, value.Map{"previous": dependencyOutcomes(append(prior[:len(prior):len(prior)], all...))})
 		out, err := e.execute(ctx, child, ancestors)
 		out.Optional = !call.Required
@@ -97,6 +99,10 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 		seen = map[string]bool{}
 	}
 	planned := map[string]bool{}
+	failed := request.failedReviewers
+	if failed == nil {
+		failed = map[string]Outcome{}
+	}
 	for _, group := range groups {
 		var matching []config.Invocation
 		for _, call := range group {
@@ -107,6 +113,13 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			if schedule == phase || schedule == "both" && (phase == "start" || phase == "end") {
 				if phase != "each_cycle" {
 					key := value.MustDigest(call)
+					if prior, exists := failed[key]; exists {
+						if call.Required {
+							prior.Optional = false
+							return aggregate(request.ID, []Outcome{prior}), fmt.Errorf("required %s reviewer previously failed or was incomplete; explicit retry required", phase)
+						}
+						continue
+					}
 					if seen[key] || planned[key] {
 						continue
 					}
@@ -158,8 +171,13 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 		index := 0
 		for _, group := range selected {
 			for _, call := range group {
-				if index < len(outcomes) && outcomes[index].Complete && outcomes[index].Error == "" {
-					seen[value.MustDigest(call)] = true
+				if index < len(outcomes) {
+					key := value.MustDigest(call)
+					if outcomes[index].Complete && outcomes[index].Error == "" {
+						seen[key] = true
+					} else {
+						failed[key] = outcomes[index]
+					}
 				}
 				index++
 			}

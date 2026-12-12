@@ -146,15 +146,20 @@ func TestFailedOptionalBoundaryCannotSatisfyRequiredStage(t *testing.T) {
 		value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "required": true, "options": options},
 	}
 	finalized := false
+	calls := 0
 	e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		if r.Invocation.Skill == "test:shared" {
-			return Outcome{}, errors.New("review failed")
+			calls++
+			if calls == 1 {
+				return Outcome{}, errors.New("review failed")
+			}
+			return Outcome{Complete: true}, nil
 		}
 		finalized = true
 		return Outcome{Complete: true}, nil
 	}))
 	_, err := e.Execute(context.Background(), request)
-	if err == nil || finalized {
-		t.Fatal("failed optional stage bypassed required boundary review", err, finalized)
+	if err == nil || finalized || calls != 1 {
+		t.Fatal("failed optional stage bypassed required review or retried through a duplicate", err, finalized, calls)
 	}
 }

@@ -95,7 +95,8 @@ Set it beside `skill`, not inside the reviewer's `options`:
 ```
 
 For fix/review plans, the runner lifts boundary reviewers from selected task-list
-reviewer stages. Identical reviewer invocations share boundary work across stages. Within each
+reviewer stages. Identical reviewer invocations share boundary work across stages,
+including failed dispositions; duplicate stages never grant an automatic retry. Within each
 phase, `execution`, `max_parallel`, invocation order and required/optional behavior
 still apply. A standalone reviewers-run call runs start, regular, then end phases.
 Boundary reviewers must be semantic leaves. Scheduling is rejected on tasks and

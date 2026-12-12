@@ -23,6 +23,7 @@ type Request struct {
 	Validate        func(value.Map) error `json:"-"`
 	reviewersInPlan bool
 	seenReviewers   map[string]bool
+	failedReviewers map[string]Outcome
 }
 type Outcome struct {
 	ID            string    `json:"id"`
