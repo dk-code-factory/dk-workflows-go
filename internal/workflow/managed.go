@@ -30,6 +30,15 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if w.Store == nil || w.Worker == nil || w.Spec == nil {
 		return Outcome{}, errors.New("managed leaf requires worker, store and capture definition")
 	}
+	start := w.Start
+	if request.ReviewerPhase != "" {
+		if start.Run == "" {
+			return Outcome{}, errors.New("scheduled reviewers require --run for retained phase completion")
+		}
+		// Separate entries retain each run's immutable originals and capture. A
+		// later run cannot overwrite the evidence needed to resume this phase.
+		request.ID += "/run/" + value.MustDigest(start.Run)
+	}
 	spec, e := w.Spec(ctx, request)
 	if e != nil {
 		return Outcome{}, e
@@ -38,17 +47,23 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if e != nil {
 		return Outcome{}, e
 	}
-	started, e := w.Store.Start(ctx, captured, w.Start)
+	if request.ReviewerPhase != "" {
+		start.OnceIdentity = value.String(spec["go_reviewer_identity"])
+		if start.OnceIdentity == "" {
+			return Outcome{}, errors.New("scheduled reviewer capture requires governing assignment identity")
+		}
+	}
+	started, e := w.Store.Start(ctx, captured, start)
 	if e != nil {
 		return Outcome{}, e
 	}
-	if started["action"] == "reuse" {
+	if started["action"] == "reuse" || started["action"] == "once_complete" {
 		manifest, e := w.Store.Read()
 		if e != nil {
 			return Outcome{}, e
 		}
 		entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
-		if w.Store.Describe(captured, entry)["reusable"] != true {
+		if started["action"] == "reuse" && w.Store.Describe(captured, entry)["reusable"] != true {
 			return Outcome{}, errors.New("retained result changed during reuse")
 		}
 		saved, e := w.Store.Saved(entry)
@@ -60,6 +75,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{}, err
 		}
 		out := Outcome{ID: request.ID, Complete: true, Reused: true, Report: value.Obj(saved["normalized"]), Evidence: value.String(started["result"]), Original: original}
+		out.Historical = started["action"] == "once_complete"
 		if raw := value.String(value.Obj(saved["native_execution"])["evidence"]); raw != "" {
 			b, err := base64.StdEncoding.Strict().DecodeString(raw)
 			if err != nil {
@@ -84,6 +100,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	}
 	claim := value.Obj(started["claim"])
 	result, workErr := w.Worker.Execute(ctx, request)
+	result.Historical = request.ReviewerPhase != ""
 	if workErr == nil && result.Complete && request.Validate != nil {
 		workErr = request.Validate(result.Report)
 	}
@@ -233,6 +250,9 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		resources[name] = resource
 	}
 	invocation := value.Map{"skill": request.Invocation.Skill, "instructions": request.Invocation.Instructions, "options": request.Invocation.Options, "agent": request.Invocation.Agent, "behavior": request.Invocation.Behavior, "required": request.Invocation.Required}
+	if request.Invocation.Schedule != "" {
+		invocation["schedule"] = request.Invocation.Schedule
+	}
 	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
 	b, e := value.Canonical(payload)
 	if e != nil {
@@ -260,5 +280,19 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	if !value.Text(instructions) {
 		instructions = "Perform the assigned semantic leaf using the captured options and source evidence"
 	}
-	return value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
+	spec := value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
+	if request.ReviewerPhase != "" {
+		runtime, err := tasks.Resource(executable)
+		if err != nil {
+			return nil, err
+		}
+		// Dynamic source and predecessor reports deliberately do not govern the
+		// once-per-run obligation. All other assignment inputs remain pinned.
+		inputs := value.Merge(request.Inputs, value.Map{})
+		for _, key := range []string{"previous", "tasks", "run_start", "review_context"} {
+			delete(inputs, key)
+		}
+		spec["go_reviewer_identity"] = value.MustDigest(value.Map{"invocation": invocation, "configured": settings, "behavior": behavior, "execution": execution, "runtime": runtime, "inputs": inputs, "phase": request.ReviewerPhase, "role": request.Role, "contract": request.Contract})
+	}
+	return spec, nil
 }

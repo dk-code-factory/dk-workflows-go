@@ -15,3 +15,41 @@ Go controllers build input fingerprints from selected skill/config/rules, exact 
 Publication has four states: prepared, pending, verified and not_applied. Persist pending intent before the send. An uncertain send only permits read reconciliation. Every action rechecks current authorization, exact head/base and action-specific prerequisites. A receipt never grants future permission. Read-only/native agent roles cannot bypass these Go boundaries by invoking shell-based GitHub writes; provider tool capabilities must enforce the selected role.
 
 No real user state is migrated or modified during development. Tests use isolated XDG directories and offline Git/GitHub/model fixtures. Exact-format fixtures and cross-process reopen tests establish compatibility. Native spending evidence remains separate from fixture correctness; no API dollar savings are claimed without measurement.
+
+Reviewer schedules are a Go-only overlay on the pinned invocation schema; bundled
+upstream reference files stay unchanged. A reviewer may run at each selected
+review stage (default), once at run start, once at run end, or at both boundaries.
+The fix/review planner extracts distinct reviewer stages from its task list and
+runs boundary phases before tasks and before finalizers. Each boundary has its own
+task identity; sequential/parallel ordering, capacity and required-work gates still
+apply. Ordinary review stages keep their original IDs and input captures when no
+boundary reviewers are selected. Boundary reviewers are semantic leaves so nested
+workflows and deterministic handlers cannot escape the phase accounting.
+
+Managed boundary task IDs include the run identity. The existing task entry keeps
+one `go_reviewer_phase` marker (run plus governing-assignment digest), alongside its
+existing original result, source capture, native evidence, claims and attempts.
+Completion and marker retention use the existing atomic manifest transaction;
+there is no second completion journal or duplicated report. A fresh session checks
+this marker and validates the immutable result, original source capture and native
+receipt before skipping the completed phase. This small marker avoids repeating a
+paid reviewer after body edits or restart; expected avoided review cost exceeds
+hashing and loading the existing evidence. Offline tests establish behavior, not
+measured API dollar savings.
+
+The freshness boundary is deliberately the run-phase obligation, not current-head
+coverage. Source and predecessor outputs may evolve without rerunning a completed
+phase. Governing assignment, behavior, execution identity, binary/resources and
+non-progress input changes require a new run; damaged evidence blocks reuse.
+Phase outputs are always marked historical, including their first delivery, so
+later resume does not alter dependent input fingerprints merely because a phase
+was skipped. They cannot establish fresh CI/publication coverage. Unfinished
+claims require explicit recovery and failed/incomplete attempts consume existing
+retry/cycle budgets. New runs get separate entries and ordinary leaf cache keys
+remain untouched. Local non-PR calls have invocation-local scheduling only.
+
+Full fix/review cycles are still unavailable. End findings block finalizers and
+return incomplete rather than permitting publication with unverified findings.
+The future cycle controller must consume those findings for verification/fixing
+without repeating already completed boundary obligations. No new controller or
+publication permission is implied by scheduling.

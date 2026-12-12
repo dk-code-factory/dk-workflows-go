@@ -1,0 +1,76 @@
+package workflow
+
+import (
+	"context"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	if err := storage.Atomic(filepath.Join(dir, "source.go"), []byte("package source\n")); err != nil {
+		t.Fatal(err)
+	}
+	store, err := tasks.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "https://github.com/o/r/pull/1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition := LeafDefinition{Store: store, Directory: dir, ReadOnly: true}
+	calls := 0
+	worker := workerFunc(func(_ context.Context, r Request) (Outcome, error) {
+		calls++
+		original := []byte(`{"complete":true,"findings":[],"evidence":[]}`)
+		return Outcome{ID: r.ID, Complete: true, Evidence: "fixture-task", Original: original,
+			Report:        value.Map{"complete": true, "findings": []any{}, "evidence": []any{}},
+			NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
+	})
+	managed := ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: "run-1", Cycle: "cycle-1"}}
+	request := Request{ID: "review/start/0", ReviewerPhase: "start", Invocation: config.Invocation{Instructions: "Review architecture", Schedule: "both"}}
+	first, err := managed.Execute(ctx, request)
+	if err != nil || !first.Complete || !first.Historical {
+		t.Fatal(first, err)
+	}
+	end := request
+	end.ID, end.ReviewerPhase = "review/end/0", "end"
+	if out, err := managed.Execute(ctx, end); err != nil || !out.Complete || calls != 2 {
+		t.Fatal(out, err, calls)
+	}
+	// A new session sees edited source, changed predecessors and a later cycle.
+	// Only the once-per-run obligation is reused; no current-head claim is made.
+	if err := storage.Atomic(filepath.Join(dir, "source.go"), []byte("package source\n// edited\n")); err != nil {
+		t.Fatal(err)
+	}
+	managed.Store = &tasks.Store{Root: store.Root, Subject: store.Subject}
+	managed.Start.Cycle, managed.Start.Fresh = "cycle-2", true
+	request.Inputs = value.Map{"previous": []any{"changed prior output"}}
+	resumed, err := managed.Execute(ctx, request)
+	if err != nil || !resumed.Reused || !resumed.Historical || calls != 2 {
+		t.Fatal(resumed, err, calls)
+	}
+	if !value.Equal(dependencyOutcomes([]Outcome{first}), dependencyOutcomes([]Outcome{resumed})) {
+		t.Fatal("phase reuse changed dependent input fingerprints")
+	}
+	if out, err := managed.Execute(ctx, end); err != nil || !out.Reused || calls != 2 {
+		t.Fatal(out, err, calls)
+	}
+	request.Invocation.Instructions = "Changed assignment"
+	if _, err := managed.Execute(ctx, request); err == nil || !strings.Contains(err.Error(), "assignment changed") || calls != 2 {
+		t.Fatal(err, calls)
+	}
+	request.Invocation.Instructions = "Review architecture"
+	managed.Start.Run, managed.Start.Cycle, managed.Start.Fresh = "run-2", "cycle-1", false
+	if out, err := managed.Execute(ctx, request); err != nil || out.Reused || calls != 3 {
+		t.Fatal(out, err, calls)
+	}
+}

@@ -15,6 +15,7 @@ type Invocation struct {
 	Agent        value.Map `json:"agent,omitempty"`
 	Required     bool      `json:"required"`
 	Behavior     value.Map `json:"behavior,omitempty"`
+	Schedule     string    `json:"schedule,omitempty"`
 }
 
 func ParseInvocation(v any) (Invocation, error) {
@@ -43,7 +44,7 @@ func ParseInvocation(v any) (Invocation, error) {
 	if e := ValidateSchema("schemas/invocation.schema.json", m); e != nil {
 		return Invocation{}, e
 	}
-	i := Invocation{Skill: CanonicalSkill(value.String(m["skill"])), Instructions: value.String(m["instructions"]), Options: value.Obj(m["options"]), Agent: value.Obj(m["agent"]), Required: true, Behavior: value.Obj(m["behavior"])}
+	i := Invocation{Skill: CanonicalSkill(value.String(m["skill"])), Instructions: value.String(m["instructions"]), Options: value.Obj(m["options"]), Agent: value.Obj(m["agent"]), Required: true, Behavior: value.Obj(m["behavior"]), Schedule: value.String(m["schedule"])}
 	if required, ok := m["required"].(bool); ok {
 		i.Required = required
 	}
@@ -119,6 +120,9 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 	if len(i.Behavior) > 0 {
 		own["behavior"] = i.Behavior
 	}
+	if i.Schedule != "" {
+		own["schedule"] = i.Schedule
+	}
 	merged := value.Merge(m, own)
 	if p, ok := i.Options["policy"]; ok {
 		value.Obj(merged["options"])["policy"] = p
@@ -145,9 +149,15 @@ func (l Loader) Plan(skill, kind, repository, upstream string, options value.Map
 	}
 	for g := range groups {
 		for n := range groups[g] {
+			if kind != "reviewers" && groups[g][n].Schedule != "" {
+				return nil, effective, errors.New("schedule is only supported on reviewer invocations")
+			}
 			i, e := l.Configured(groups[g][n], repository, upstream)
 			if e != nil {
 				return nil, effective, e
+			}
+			if kind != "reviewers" && i.Schedule != "" {
+				return nil, effective, errors.New("schedule is only supported on reviewer invocations")
 			}
 			if i.Skill == skill {
 				return nil, effective, fmt.Errorf("recursive configured workflow %s", skill)
