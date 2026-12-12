@@ -49,6 +49,8 @@ type Engine struct {
 	Worker               Worker
 	Handlers             map[string]Handler
 	Concurrency          int
+	BeforeLeaf           func(context.Context, Request) (Request, error)
+	AfterLeaf            func(context.Context, Request, Outcome) (Outcome, error)
 	// Dependencies optionally selects the completed predecessors delivered to a
 	// child. The default delivers every earlier group, preserving custom task
 	// contracts. Selectors must be safe for parallel sibling calls and must not
@@ -100,7 +102,18 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		if e.Worker == nil {
 			return Outcome{ID: request.ID}, errors.New("native worker is unavailable")
 		}
-		return e.Worker.Execute(ctx, request)
+		if e.BeforeLeaf != nil {
+			var err error
+			request, err = e.BeforeLeaf(ctx, request)
+			if err != nil {
+				return Outcome{ID: request.ID}, err
+			}
+		}
+		out, err := e.Worker.Execute(ctx, request)
+		if err == nil && e.AfterLeaf != nil {
+			return e.AfterLeaf(ctx, request, out)
+		}
+		return out, err
 	}
 }
 func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {

@@ -9,6 +9,7 @@ import (
 )
 
 var controlled = map[string]bool{
+	"dk-workflows:dk-repo-decisions": true, "dk-workflows:dk-pr-decisions": true,
 	"dk-workflows:dk-pr-iter": true, "dk-workflows:dk-pr-publish": true, "dk-workflows:dk-pr-review-post": true, "dk-workflows:dk-ci-approve": true, "dk-workflows:dk-ci": true, "dk-workflows:dk-config": true, "dk-workflows:dk-preferences": true,
 	"dk-workflows:dk-alternatives-review": true, "dk-workflows:dk-issue-alternatives": true, "dk-workflows:dk-pr-alternatives": true, "dk-workflows:dk-pr-review-alternatives": true,
 }

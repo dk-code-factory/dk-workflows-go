@@ -8,11 +8,12 @@ The inventory covers 77 runtime source files (including upstream test sources), 
 
 | Area | Available in Go | Remaining |
 | --- | --- | --- |
-| Host plugin | Codex/Claude manifests, 29 thin skills, Go MCP queue/status/wait/cancel, retained interrupted outcomes and existing configuration namespace | Unsupported workflow controllers below remain blocked; natural-language configuration admission is not ported |
+| Host plugin | Codex/Claude manifests, 30 thin skills, Go MCP queue/status/wait/cancel, decision read tools, retained interrupted outcomes and existing configuration namespace | Unsupported workflow controllers below remain blocked; general natural-language configuration admission is not ported |
 | Configuration | Schemas/defaults, scoped precedence, aliases/process routes, domain reads, saved agent settings and consumed role overrides/appends; automatic repository/upstream identity | Request admission, revisioned history, migration and rule-source discovery |
 | Execution | Deterministic groups/finalizers, preflight, optional-stage handling, global leaf limit, Codex/Claude native assignments, cancellation receipts | Full fix/review cycles, external reviewer plugins and managed edit-effect receipts |
 | Tasks | Compatible capture/hash/subject formats, immutable originals, validated native evidence, claims, budgets, managed read-only leaf reuse | Complete checklist validation, targeted managed invalidation, legacy resume/allowance APIs and all historical definitions |
 | Preferences | Existing catalogs, ownership, glob/path/mode matching, conditional handoffs, CAS proposals/commits | Full semantic contradiction admission and rendered guidance |
+| Repository decisions | Private revisioned catalogs/areas/proofs, scoped search and resolution, bounded native semantic matching, resumable inventory/origins/verification/reconciliation, paginated PR catch-up and consumed-source revalidation, selection capture before claim/acceptance | Full native Scylla bootstrap has not been validated live; discussion edit/deletion coverage gaps remain explicit; large selections require task subdivision |
 | GitHub reads | Numeric identities, complete conversation and nested thread pagination, exact-head checks | Finding-specific edit/push history, native comment ancestry and all approver evidence |
 | Alternatives | Purpose/rubric validation, pinned comparison arithmetic, sourced selection and deterministic pure next-stage gate | Managed history/once-per-PR orchestration and explicit reassessment execution wiring |
 | CI | Exclusive observer, retained deadlines/extensions, no-check grace, exact-head poller and pure proof-based classifier | Live issue proof discovery, exception store editing, fork approvals, diagnosis/repair/rerun controllers |
@@ -75,3 +76,4 @@ configuration and recovery semantics.
 - `dk-workflows:dk-pr-split`
 - `dk-workflows:dk-preferences`
 - `dk-workflows:dk-repo-onboard`
+- `dk-workflows:dk-repo-decisions`

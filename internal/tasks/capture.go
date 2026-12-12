@@ -21,6 +21,21 @@ const Contract = 2
 
 var repoPattern = regexp.MustCompile(`^[a-z0-9.-]+/[a-z0-9_.-]+/[a-z0-9_.-]+$`)
 
+// RepositoryIdentity adds repository subjects without changing historical PR
+// identities, keys or manifest paths.
+func RepositoryIdentity(repository string) (value.Map, error) {
+	repository = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(repository), "remote:"), ".git")
+	if !repoPattern.MatchString(repository) {
+		return nil, errors.New("repository must be HOST/OWNER/REPO")
+	}
+	for _, part := range strings.Split(repository, "/") {
+		if part == "." || part == ".." {
+			return nil, errors.New("repository identity cannot contain traversal")
+		}
+	}
+	return value.Map{"repository": repository, "subject_kind": "repository"}, nil
+}
+
 func Identity(repository, pr string) (value.Map, error) {
 	repository = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(repository), "remote:"), ".git")
 	if !repoPattern.MatchString(repository) {
@@ -196,7 +211,16 @@ type Capture struct {
 
 func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	var c Capture
-	subject, e := Identity(value.String(spec["repository"]), value.String(spec["pr"]))
+	var subject value.Map
+	var e error
+	if spec["subject_kind"] == "repository" {
+		if value.String(spec["pr"]) != "" {
+			return c, errors.New("repository subject cannot carry a PR")
+		}
+		subject, e = RepositoryIdentity(value.String(spec["repository"]))
+	} else {
+		subject, e = Identity(value.String(spec["repository"]), value.String(spec["pr"]))
+	}
 	if e != nil {
 		return c, e
 	}

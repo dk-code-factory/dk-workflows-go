@@ -3,15 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
 	"path/filepath"
 	"strconv"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/workflow"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 func pluginCommand(ctx context.Context, args []string, input io.Reader, out, diagnostics io.Writer, loc storage.Locations) error {
@@ -81,6 +85,10 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 	})
 	if err != nil {
 		return err
+	}
+	manager.ReadDecisions = func(ctx context.Context, name string, raw json.RawMessage) (value.Map, error) {
+		base := &workflow.SDKWorker{Backend: &agents.SDKRuntime{Directory: *runtimeDir}, Provider: agents.Provider(*provider), Model: *model, Config: config.Loader{Locations: loc}}
+		return workflow.ReadDecisionTool(ctx, loc, base, name, raw)
 	}
 	return plugin.Serve(ctx, input, out, manager)
 }

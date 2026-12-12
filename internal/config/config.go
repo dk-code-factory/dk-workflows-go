@@ -42,7 +42,7 @@ func ValidateSkill(skill string) error {
 }
 func Catalog() []string {
 	entries, _ := fs.ReadDir(workflows.Assets, "upstream/codex/skills")
-	var names []string
+	names := []string{RepoDecisions}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -64,6 +64,9 @@ func bundled(skill string) bool {
 }
 func Defaults(skill string) (value.Map, error) {
 	skill = CanonicalSkill(skill)
+	if skill == RepoDecisions {
+		return decisionDefaults(), nil
+	}
 	if e := ValidateSkill(skill); e != nil {
 		return nil, e
 	}
@@ -84,6 +87,9 @@ func Defaults(skill string) (value.Map, error) {
 func ValidateOptions(skill string, m value.Map) error {
 	if m == nil {
 		return errors.New("skill options must be an object")
+	}
+	if skill == RepoDecisions {
+		return validateDecisionOptions(m)
 	}
 	if !bundled(skill) {
 		return nil

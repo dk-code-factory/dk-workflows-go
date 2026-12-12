@@ -13,7 +13,7 @@ func loader(t *testing.T) Loader {
 	return Loader{storage.Locations{Home: root, Env: func(s string) string { return filepath.Join(root, s) }}}
 }
 func TestAllBundledSchemasAndDefaults(t *testing.T) {
-	if len(Catalog()) != 29 {
+	if len(Catalog()) != 30 {
 		t.Fatal("missing skills")
 	}
 	for _, skill := range Catalog() {
