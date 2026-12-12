@@ -26,6 +26,16 @@ func New(loc storage.Locations, repository, pr, checkout string) (*Store, error)
 	if e != nil {
 		return nil, e
 	}
+	return newSubjectStore(loc, subject, checkout)
+}
+func NewRepository(loc storage.Locations, repository, checkout string) (*Store, error) {
+	subject, e := RepositoryIdentity(repository)
+	if e != nil {
+		return nil, e
+	}
+	return newSubjectStore(loc, subject, checkout)
+}
+func newSubjectStore(loc storage.Locations, subject value.Map, checkout string) (*Store, error) {
 	root, e := loc.Path("tasks")
 	if e != nil {
 		return nil, e

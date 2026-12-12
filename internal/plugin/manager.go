@@ -54,15 +54,17 @@ type job struct {
 	unlock func()
 }
 type Manager struct {
-	root   string
-	runner Runner
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	active map[string]*job
-	queue  chan *job
-	done   chan struct{}
-	closed bool
+	ReadDecisions func(context.Context, string, json.RawMessage) (value.Map, error)
+	locations     storage.Locations
+	root          string
+	runner        Runner
+	ctx           context.Context
+	cancel        context.CancelFunc
+	mu            sync.Mutex
+	active        map[string]*job
+	queue         chan *job
+	done          chan struct{}
+	closed        bool
 }
 
 // New serializes workflows; each workflow retains the CLI's leaf concurrency.
@@ -85,7 +87,7 @@ func New(ctx context.Context, loc storage.Locations, runner Runner) (*Manager, e
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	m := &Manager{root: root, runner: runner, ctx: ctx, cancel: cancel, active: map[string]*job{}, queue: make(chan *job, 64), done: make(chan struct{})}
+	m := &Manager{locations: loc, root: root, runner: runner, ctx: ctx, cancel: cancel, active: map[string]*job{}, queue: make(chan *job, 64), done: make(chan struct{})}
 	go m.loop()
 	return m, nil
 }

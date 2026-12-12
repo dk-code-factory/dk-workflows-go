@@ -20,6 +20,7 @@ type Runtime struct {
 	API                       github.API
 	Locations                 storage.Locations
 	Repository, PR, Directory string
+	DecisionWorker            *DecisionInvestigator
 }
 
 func (r *Runtime) Bind() {
@@ -31,6 +32,10 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers["dk-workflows:dk-config"] = r.configuration
 	r.Engine.Handlers["dk-workflows:dk-preferences"] = r.preference
 	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
+	r.Engine.Handlers[config.RepoDecisions] = r.decisions
+	r.Engine.Handlers["dk-workflows:dk-pr-decisions"] = r.decisions
+	r.Engine.BeforeLeaf = r.beforeDecisionLeaf
+	r.Engine.AfterLeaf = r.afterDecisionLeaf
 }
 func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) {
 	p, e := r.pull(ctx)
@@ -148,6 +153,16 @@ func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error
 }
 func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, error) {
 	action := value.String(request.Inputs["action"])
+	if action == "set" && request.Inputs["skill"] == config.RepoDecisions {
+		scope := r.Repository
+		if request.Inputs["scope"] == "user" {
+			scope = ""
+		} else if request.Inputs["scope"] != "repository" {
+			return Outcome{}, errors.New("decision configuration scope must be user or repository")
+		}
+		result, err := r.Engine.Config.ConfigureDecisionOptions(ctx, scope, value.String(request.Inputs["expected"]), value.Obj(request.Inputs["options"]))
+		return complete(request, value.Map{"configuration": result}), err
+	}
 	if action != "" && action != "inspect" {
 		return Outcome{}, errors.New("configuration writes require prepared request-bound configuration transaction")
 	}

@@ -177,9 +177,21 @@ type LeafDefinition struct {
 	// covering every external runtime/profile/plugin/tool/callback input. Without
 	// an explicit model and execution identity, results cannot be reused.
 	Execution func(Request) (value.Map, error)
+	Refresh   func(context.Context, Request) (Request, error)
 }
 
 func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, error) {
+	if d.Refresh != nil {
+		expected := value.String(value.Obj(request.Inputs["repository_decisions"])["selection_fingerprint"])
+		var err error
+		request, err = d.Refresh(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		if expected != "" && expected != value.String(value.Obj(request.Inputs["repository_decisions"])["selection_fingerprint"]) {
+			return nil, errors.New("repository decisions changed since assignment selection; preserve current claims and select again")
+		}
+	}
 	if !d.ReadOnly {
 		return nil, errors.New("managed editing requires an output-effect receipt; use explicit task recording until that port is verified")
 	}

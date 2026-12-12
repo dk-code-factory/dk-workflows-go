@@ -17,6 +17,7 @@ import (
 	workflows "github.com/dk-code-factory/dk-workflows-go"
 	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
@@ -52,12 +53,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|plan|state|task|preferences|publication|ci|runtime|run|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|plan|state|task|preferences|decisions|publication|ci|runtime|run|plugin")
 	}
 	op := args[0]
 	args = args[1:]
 	sub := ""
-	if op == "task" || op == "preferences" || op == "publication" || op == "ci" || op == "runtime" {
+	if op == "task" || op == "preferences" || op == "publication" || op == "ci" || op == "runtime" || op == "decisions" {
 		if len(args) == 0 {
 			return fmt.Errorf("%s subcommand required", op)
 		}
@@ -101,7 +102,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	}
 	loader := config.Loader{Locations: loc}
 	switch op {
-	case "config", "plan", "state", "preferences", "run":
+	case "config", "plan", "state", "preferences", "run", "decisions":
 		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, *directory, *repo, *pr, *upstream)
 		if e != nil {
 			return e
@@ -109,6 +110,99 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		*repo, *upstream = resolvedRepo, resolvedUpstream
 	}
 	switch op {
+	case "decisions":
+		input, e := read(*inputPath)
+		if e != nil {
+			return e
+		}
+		s, e := decisions.New(loc, *repo, *directory)
+		if e != nil {
+			return e
+		}
+		settings, e := loader.Effective(config.RepoDecisions, *repo, *upstream, nil)
+		if e != nil {
+			return e
+		}
+		b, _ := json.Marshal(settings.Options["authority"])
+		if e = json.Unmarshal(b, &s.Policy); e != nil {
+			return e
+		}
+		if *runtimeDir != "" {
+			base := &workflow.SDKWorker{Backend: &agents.SDKRuntime{Directory: *runtimeDir}, Provider: agents.Provider(*provider), Model: *model, Config: loader, Repository: *repo, Upstream: *upstream}
+			investigator := &workflow.DecisionInvestigator{Base: base, Store: s, Locations: loc, Directory: *directory}
+			s.Semantic = investigator.Match
+		}
+		var result value.Map
+		switch sub {
+		case "configure":
+			scope := *repo
+			if value.String(input["scope"]) == "user" {
+				scope = ""
+			} else if value.String(input["scope"]) != "repository" {
+				return errors.New("decision configuration scope must be user or repository")
+			}
+			result, e = loader.ConfigureDecisionOptions(ctx, scope, value.String(input["expected"]), value.Obj(input["options"]))
+		case "search", "resolve":
+			var q decisions.Query
+			b, _ := json.Marshal(input)
+			if e = json.Unmarshal(b, &q); e != nil {
+				return e
+			}
+			q.Directory = *directory
+			if sub == "search" {
+				result, e = s.SearchContext(ctx, q)
+			} else {
+				q, e = s.PopulateCommitContext(ctx, *directory, q)
+				if e != nil {
+					return e
+				}
+				result, e = s.ResolveContext(ctx, q)
+			}
+		case "get":
+			result, e = s.Get(value.String(input["id"]), value.String(input["snapshot"]), value.String(input["continuation"]))
+		case "area":
+			var a decisions.Area
+			b, _ := json.Marshal(input["area"])
+			if e = json.Unmarshal(b, &a); e != nil {
+				return e
+			}
+			c, err := s.PutArea(ctx, value.String(input["snapshot"]), a)
+			e = err
+			result = value.Map{"snapshot": decisions.Snapshot(c)}
+		case "capture":
+			var source decisions.Source
+			b, _ := json.Marshal(input["source"])
+			if e = json.Unmarshal(b, &source); e != nil {
+				return e
+			}
+			src, err := s.Capture(ctx, source, []byte(value.String(input["content"])))
+			e = err
+			result = value.Map{"source": src}
+		case "record":
+			var d decisions.Decision
+			b, _ := json.Marshal(input["decision"])
+			if e = json.Unmarshal(b, &d); e != nil {
+				return e
+			}
+			c, err := s.PutDecision(ctx, value.String(input["snapshot"]), d)
+			e = err
+			result = value.Map{"snapshot": decisions.Snapshot(c)}
+		case "answer":
+			var scope decisions.Scope
+			b, _ := json.Marshal(input["scope"])
+			if e = json.Unmarshal(b, &scope); e != nil {
+				return e
+			}
+			c, err := s.ResolveQuestion(ctx, value.String(input["id"]), value.String(input["answer"]), value.String(input["source"]), scope)
+			e = err
+			result = value.Map{"snapshot": decisions.Snapshot(c)}
+		default:
+			return errors.New("decisions subcommand: search|resolve|get|area|capture|record|answer|configure; bootstrap/maintenance use run with invocation.skill dk-workflows:dk-repo-decisions")
+		}
+		if e != nil {
+			return e
+		}
+		return emit(out, result)
 	case "runtime":
 		if *runtimeDir == "" {
 			return errors.New("runtime requires --runtime directory")
@@ -192,7 +286,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if sub == "capture" {
 			return emit(out, c)
 		}
-		s, e := tasks.New(loc, value.String(c.Subject["repository"]), value.String(c.Subject["pr"]), *directory)
+		var s *tasks.Store
+		if c.Subject["subject_kind"] == "repository" {
+			s, e = tasks.NewRepository(loc, value.String(c.Subject["repository"]), *directory)
+		} else {
+			s, e = tasks.New(loc, value.String(c.Subject["repository"]), value.String(c.Subject["pr"]), *directory)
+		}
 		if e != nil {
 			return e
 		}
@@ -387,7 +486,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		worker.AssignmentReader = func(name string) (agents.Tool, error) { return workflow.AssignmentReader(*runtimeDir, name) }
 		worker.Tools = func(r workflow.Request) ([]agents.Tool, error) {
 			editable := *write && (r.Role == "implementation" || r.Invocation.Skill == "dk-workflows:dk-pr-feedback-address" || r.Invocation.Skill == "dk-workflows:dk-plain-english" || r.Invocation.Skill == "dk-workflows:dk-asd-ste100")
-			return workflow.RepositoryTools(*directory, editable)
+			tools, err := workflow.RepositoryTools(*directory, editable)
+			if err != nil {
+				return nil, err
+			}
+			return append(tools, workflow.DecisionTools(loc, *directory)...), nil
 		}
 		worker.OnResult = func(r workflow.Request, result agents.Result) error {
 			root, e := loc.Path("tasks")
@@ -399,6 +502,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		controller.DecisionWorker = &workflow.DecisionInvestigator{Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()
 		if e = engine.Preflight(request); e != nil {
 			return e
@@ -408,7 +512,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e != nil {
 				return e
 			}
-			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write, Execution: func(r workflow.Request) (value.Map, error) {
+			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write, Refresh: controller.RefreshDecisionContext, Execution: func(r workflow.Request) (value.Map, error) {
 				return worker.ExecutionIdentity(r, *reuseContract), nil
 			}}
 			engine.Worker = &workflow.ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}

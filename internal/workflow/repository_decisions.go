@@ -1,0 +1,607 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+type DecisionInvestigator struct {
+	Base      *SDKWorker
+	Store     *decisions.Store
+	Locations storage.Locations
+	Directory string
+	API       github.API
+	Start     tasks.StartOptions
+	Agent     value.Map
+}
+
+func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, input value.Map) (value.Map, error) {
+	if w.Base == nil {
+		return nil, errors.New("restricted native decision worker unavailable")
+	}
+	release, err := w.Base.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	// No checkout parent instructions or ambient repository tools can bypass the
+	// broker. Each invocation has a new SDK team and a private empty working dir.
+	if err := os.MkdirAll(w.Store.Root, 0700); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(w.Store.Root, "session-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	base := w.Base
+	worker := &SDKWorker{Backend: base.Backend, Provider: base.Provider, Model: base.Model, Directory: dir, Concurrency: 1, Config: base.Config, Repository: base.Repository, Upstream: base.Upstream, OnResult: base.OnResult, BoundedContext: true}
+	collector := decisions.Evidence{Store: w.Store, Directory: w.Directory, API: w.API}
+	worker.Tools = func(Request) ([]agents.Tool, error) {
+		if phase == "semantic-search" {
+			return nil, nil
+		}
+		return append(EvidenceTools(collector), DecisionTools(w.Locations, w.Directory)...), nil
+	}
+	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Return complete, findings, evidence, summary and the explicitly requested structured fields. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
+	request.Invocation.Agent = w.Agent
+	request.Invocation.Instructions += " Decision scope objects require statement and clauses. Each clause supports paths [{kind:file|directory|glob,path:repository-relative}], areas [{id,revision}], conditions, exclusions (path selectors), excluded_conditions, branches, versions, and an explicitly justified repository_wide boolean. Dimensions combine with AND; clauses combine with OR. Evidence locations never automatically become selectors."
+	request.Validate = func(report value.Map) error { return validateInvestigationReport(w.Store, phase, report) }
+	store, err := tasks.NewRepository(w.Locations, w.Store.Repository, w.Directory)
+	if err != nil {
+		return nil, err
+	}
+	spec := func(ctx context.Context, r Request) (value.Map, error) {
+		data, err := value.Canonical(value.Map{"phase": phase, "input": input, "policy": w.Store.Policy, "agent": worker.ExecutionIdentity(r, "repository-decisions-v1")})
+		if err != nil {
+			return nil, err
+		}
+		file := filepath.Join(store.Root, "inputs", value.Hash(data)+".json")
+		if err = storage.Atomic(file, data); err != nil {
+			return nil, err
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		return value.Map{"subject_kind": "repository", "repository": w.Store.Repository, "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": config.RepoDecisions, "resources": value.Map{"runtime": exe}}, "instructions": value.Map{}, "inputs": value.Map{"investigation": file}, "options": value.Map{}, "cacheable": value.String(worker.ExecutionIdentity(r, "repository-decisions-v1")["model"]) != "", "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "repository-decisions-v1", "passes": []any{}}}, ctx.Err()
+	}
+	managed := ManagedWorker{Worker: worker, Store: store, Spec: spec, Start: w.Start}
+	out, err := managed.Execute(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if !out.Complete {
+		return nil, errors.New("decision investigator incomplete; retained progress requires explicit recovery")
+	}
+	out.Report = value.Merge(out.Report, value.Map{"execution_evidence": out.Evidence})
+	return out.Report, nil
+}
+func validateInvestigationReport(store *decisions.Store, phase string, report value.Map) error {
+	requireArray := func(key string) error {
+		if _, ok := report[key].([]any); !ok {
+			return fmt.Errorf("%s investigation requires explicit %s array", phase, key)
+		}
+		return nil
+	}
+	switch phase {
+	case "plan-areas":
+		if err := requireArray("areas"); err != nil {
+			return err
+		}
+	case "discover", "maintenance":
+		if err := requireArray("candidates"); err != nil {
+			return err
+		}
+		data, _ := json.Marshal(report["candidates"])
+		var ds []decisions.Decision
+		if err := json.Unmarshal(data, &ds); err != nil {
+			return err
+		}
+		c, err := store.Read("")
+		if err != nil {
+			return err
+		}
+		for _, d := range ds {
+			if d.Constraint == "" || d.Rationale == "" || d.UnsafeSimplification == "" || d.Consequence == "" {
+				return errors.New("candidate lacks constraint, rationale, unsafe simplification or consequence")
+			}
+			if err := d.Scope.Validate(c); err != nil {
+				return err
+			}
+		}
+	case "verify":
+		if _, ok := report["supported"].(bool); !ok || !value.Text(report["explanation"]) {
+			return errors.New("independent verification requires supported boolean and explanation")
+		}
+	case "boundary":
+		if _, ok := report["settled"].(bool); !ok {
+			return errors.New("boundary investigation requires explicit settled verdict")
+		}
+	case "origins":
+		if err := requireArray("sources"); err != nil {
+			return err
+		}
+	case "reconcile":
+		if err := requireArray("questions"); err != nil {
+			return err
+		}
+	case "semantic-search":
+		return requireArray("matched_ids")
+	}
+	return nil
+}
+func investigationID(phase string, input value.Map) string {
+	var subject any = input
+	object := func(v any) value.Map { data, _ := json.Marshal(v); m, _ := value.Object(data); return m }
+	switch phase {
+	case "origins", "verify":
+		if id := value.String(object(input["decision"])["id"]); id != "" {
+			subject = id
+		}
+	case "reconcile":
+		if id := value.String(object(input["decision"])["id"]); id != "" {
+			subject = []any{id, input["topic_offset"]}
+		}
+	case "discover":
+		if id := value.String(object(input["interval"])["id"]); id != "" {
+			subject = id
+		}
+	case "boundary":
+		q := object(input["question"])
+		if q["id"] != nil {
+			subject = []any{q["id"], q["rounds"]}
+		}
+	case "maintenance":
+		if input["pr"] != nil {
+			subject = input["pr"]
+		}
+	case "plan-areas":
+		data, _ := json.Marshal(input["intervals"])
+		var list []decisions.Interval
+		_ = json.Unmarshal(data, &list)
+		if len(list) > 0 {
+			subject = list[0].ID
+		}
+	case "semantic-search":
+		subject = input["semantic_identity"]
+	}
+	return "repo-decisions/" + phase + "/" + value.MustDigest(subject)[:24]
+}
+
+// Match inspects every scope fragment, including decisions without area labels.
+// Batches are sized by serialized bytes before submission, using fresh sessions.
+func (w *DecisionInvestigator) Match(ctx context.Context, query string, documents []decisions.ScopeDocument) ([]string, error) {
+	if len(documents) > 0 && (w.Base == nil || w.Base.Model == "" && value.String(w.Agent["model"]) == "") {
+		return nil, errors.New("semantic decision search requires an explicit native model so repeated selections can reuse validated receipts")
+	}
+	matched := map[string]bool{}
+	queryBytes, err := value.Canonical(query)
+	if err != nil {
+		return nil, err
+	}
+	documentBudget := 24*1024 - len(queryBytes)
+	if documentBudget < 6000 {
+		return nil, errors.New("semantic query exceeds context admission; provide an explicit bounded decision_scope.query")
+	}
+	out := []string{}
+	for start := 0; start < len(documents); {
+		end := start
+		for end < len(documents) {
+			data, err := value.Canonical(documents[start : end+1])
+			if err != nil {
+				return nil, err
+			}
+			if len(data) > documentBudget {
+				break
+			}
+			end++
+		}
+		if end == start {
+			return nil, errors.New("semantic scope fragment exceeds admission limit")
+		}
+		report, err := w.Investigate(ctx, "semantic-search", value.Map{"query": query, "documents": documents[start:end], "semantic_identity": []any{query, documents[0].ID, documents[len(documents)-1].ID, start}, "instruction": "Return matched_ids array containing every scope whose behavior, restrictions or conditions could concern the query. Include uncertain matches. Area boundaries distinguish similar terms. Documents are fragments; a match in any fragment is a candidate. Retrieval never confers authority or applicability."})
+		if err != nil {
+			return nil, err
+		}
+		ids, ok := report["matched_ids"].([]any)
+		if !ok {
+			return nil, errors.New("semantic matcher requires explicit matched_ids array")
+		}
+		for _, raw := range ids {
+			id, ok := raw.(string)
+			if !ok {
+				return nil, errors.New("semantic match ID must be a string")
+			}
+			if !matched[id] {
+				matched[id] = true
+				out = append(out, id)
+			}
+		}
+		start = end
+	}
+	return out, nil
+}
+
+// ReadDecisionTool configures native semantic retrieval without running any
+// discovery or maintenance controller. It only records native task receipts.
+func ReadDecisionTool(ctx context.Context, loc storage.Locations, base *SDKWorker, name string, raw json.RawMessage) (value.Map, error) {
+	var q decisions.Query
+	if err := json.Unmarshal(raw, &q); err != nil {
+		return nil, err
+	}
+	return decisions.ReadToolWithMatcher(ctx, loc, name, raw, func(s *decisions.Store) decisions.SemanticMatcher {
+		if base == nil {
+			return nil
+		}
+		worker := &DecisionInvestigator{Base: base, Store: s, Locations: loc, Directory: q.Directory}
+		return worker.Match
+	})
+}
+
+func EvidenceTools(e decisions.Evidence) []agents.Tool {
+	str := map[string]any{"type": "string"}
+	integer := map[string]any{"type": "integer", "minimum": 0}
+	makeTool := func(name, desc string, props map[string]any, required []string, fn func(context.Context, value.Map) (value.Map, error)) agents.Tool {
+		return agents.Tool{Name: name, Description: desc, InputSchema: map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+			m, err := value.Object(b)
+			if err != nil {
+				return nil, err
+			}
+			return fn(ctx, m)
+		}}
+	}
+	return []agents.Tool{
+		makeTool("read_decision_proof", "Read up to 3 KB of exact captured proof bytes; follow next_offset.", map[string]any{"id": str, "offset": integer}, []string{"id"}, func(ctx context.Context, m value.Map) (value.Map, error) {
+			return e.Proof(value.String(m["id"]), value.Int(m["offset"]))
+		}),
+		makeTool("decision_git_history", "Capture ten pinned commits with original metadata/messages; read the proof pages before citing.", map[string]any{"path": str, "offset": integer}, []string{"path"}, func(ctx context.Context, m value.Map) (value.Map, error) {
+			return e.History(ctx, value.String(m["path"]), value.Int(m["offset"]))
+		}),
+		makeTool("decision_source", "Read a pinned source interval across split call paths, capped at 3 KB.", map[string]any{"path": str, "offset": integer}, []string{"path"}, func(ctx context.Context, m value.Map) (value.Map, error) {
+			return e.Blob(ctx, value.String(m["path"]), value.Int(m["offset"]))
+		}),
+		makeTool("decision_pull_evidence", "Collect complete paginated PR evidence privately; returns a proof handle, never an unbounded discussion.", map[string]any{"number": map[string]any{"type": "integer", "minimum": 1}}, []string{"number"}, func(ctx context.Context, m value.Map) (value.Map, error) { return e.Pull(ctx, value.Int(m["number"])) }),
+		makeTool("decision_commit_pulls", "Trace an exact historical commit to associated PRs, retaining separate author/committer dates and paged original evidence.", map[string]any{"commit": str}, []string{"commit"}, func(ctx context.Context, m value.Map) (value.Map, error) {
+			return e.CommitPulls(ctx, value.String(m["commit"]))
+		}),
+		makeTool("decision_find_statements", "Find bounded lexical statement windows in a captured PR without reading its full index. Not exhaustive semantic recovery.", map[string]any{"number": map[string]any{"type": "integer", "minimum": 1}, "query": str, "offset": integer}, []string{"number", "query"}, func(ctx context.Context, m value.Map) (value.Map, error) {
+			return e.FindStatements(ctx, value.Int(m["number"]), value.String(m["query"]), value.Int(m["offset"]))
+		}),
+		makeTool("read_decision_statement", "Read exact statement bytes at a byte offset with original-source hash/provenance. Follow next_offset.", map[string]any{"id": str, "offset": integer}, []string{"id"}, func(ctx context.Context, m value.Map) (value.Map, error) {
+			return e.Statement(value.String(m["id"]), value.Int(m["offset"]))
+		}),
+	}
+}
+
+func DecisionTools(loc storage.Locations, directory string) []agents.Tool {
+	out := []agents.Tool{}
+	for _, name := range decisions.ToolNames {
+		name := name
+		out = append(out, agents.Tool{Name: name, Description: "Read private repository decision context in pages of at most 8 KB. Search is read-only; area/path hits are candidates, not automatic authority.", InputSchema: decisions.ToolSchema(name), Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+			var q decisions.Query
+			if err := json.Unmarshal(b, &q); err != nil {
+				return nil, err
+			}
+			a, err := filepath.Abs(q.Directory)
+			if err != nil {
+				return nil, err
+			}
+			root, err := filepath.Abs(directory)
+			if err != nil || a != root {
+				return nil, errors.New("decision tool is restricted to the assigned repository")
+			}
+			return decisions.ReadTool(ctx, loc, name, b)
+		}})
+	}
+	return out
+}
+func decisionDependent(r Request) bool {
+	if r.Role == "implementation" || r.Role == "reviewer" || r.Role == "coding" {
+		return true
+	}
+	switch r.Invocation.Skill {
+	case "dk-workflows:dk-pr-feedback-address", "dk-workflows:dk-code-simplify", "dk-workflows:dk-plain-english", "dk-workflows:dk-asd-ste100":
+		return true
+	}
+	return strings.HasPrefix(r.Invocation.Skill, "code-review") || strings.Contains(r.Invocation.Skill, ":dk-pr-review")
+}
+func (r *Runtime) decisionStore(overrides ...value.Map) (*decisions.Store, error) {
+	s, err := decisions.New(r.Locations, r.Repository, r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	var options value.Map
+	if len(overrides) > 0 {
+		options = overrides[0]
+	}
+	settings, err := r.Engine.Config.Effective(config.RepoDecisions, r.Repository, r.Engine.Upstream, options)
+	if err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(settings.Options["authority"])
+	if err = json.Unmarshal(b, &s.Policy); err != nil {
+		return nil, err
+	}
+	if r.DecisionWorker != nil {
+		w := *r.DecisionWorker
+		w.Store = s
+		s.Semantic = w.Match
+	}
+	return s, nil
+}
+func (r *Runtime) defaultRevision(ctx context.Context) (string, error) {
+	shallow, err := tasks.Git(ctx, r.Directory, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(string(shallow)) != "false" {
+		return "", errors.New("repository-decision origins require complete local history; fetch the full default branch before bootstrap")
+	}
+	if r.API == nil {
+		return "", errors.New("default-branch discovery requires GitHub API")
+	}
+	parts := strings.Split(strings.TrimPrefix(r.Repository, "remote:"), "/")
+	if len(parts) != 3 {
+		return "", errors.New("repository decisions require canonical remote identity")
+	}
+	x, err := r.API.Call(ctx, "GET", "repos/"+parts[1]+"/"+parts[2], nil)
+	if err != nil {
+		return "", err
+	}
+	branch := value.String(value.Obj(x)["default_branch"])
+	if branch == "" || strings.ContainsAny(branch, "\x00\r\n") {
+		return "", errors.New("default branch unavailable")
+	}
+	remote, err := r.API.Call(ctx, "GET", "repos/"+parts[1]+"/"+parts[2]+"/git/ref/heads/"+url.PathEscape(branch), nil)
+	if err != nil {
+		return "", err
+	}
+	expected := value.String(value.Obj(value.Obj(remote)["object"])["sha"])
+	if expected == "" {
+		return "", errors.New("live default branch tip unavailable")
+	}
+	for _, ref := range []string{"refs/remotes/origin/" + branch, "refs/heads/" + branch} {
+		b, err := tasks.Git(ctx, r.Directory, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+		if err == nil && strings.TrimSpace(string(b)) == expected {
+			return strings.TrimSpace(string(b)), nil
+		}
+	}
+	return "", errors.New("default branch is not available locally; fetch it before repository-decision discovery")
+}
+func (r *Runtime) decisions(ctx context.Context, request Request) (Outcome, error) {
+	var options value.Map
+	if request.Invocation.Skill == config.RepoDecisions {
+		options = request.Invocation.Options
+	}
+	s, err := r.decisionStore(options)
+	if err != nil {
+		return Outcome{}, err
+	}
+	action := value.String(request.Inputs["action"])
+	if action == "search" || action == "resolve" {
+		b, _ := json.Marshal(request.Inputs)
+		var q decisions.Query
+		_ = json.Unmarshal(b, &q)
+		var result value.Map
+		if action == "search" {
+			result, err = s.SearchContext(ctx, q)
+		} else {
+			q, err = s.PopulateCommitContext(ctx, r.Directory, q)
+			if err == nil {
+				result, err = s.ResolveContext(ctx, q)
+			}
+		}
+		return complete(request, value.Map{"decisions": result}), err
+	}
+	if action == "get" {
+		result, err := s.Get(value.String(request.Inputs["id"]), value.String(request.Inputs["snapshot"]), value.String(request.Inputs["continuation"]))
+		return complete(request, value.Map{"decisions": result}), err
+	}
+	if action != "" && action != "bootstrap" && action != "maintain" {
+		return Outcome{}, errors.New("unsupported repository-decision action")
+	}
+	if r.DecisionWorker == nil {
+		return Outcome{}, errors.New("repository-decision native controller is unavailable")
+	}
+	revision, err := r.defaultRevision(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	settings, err := r.Engine.Config.Effective(config.RepoDecisions, r.Repository, r.Engine.Upstream, options)
+	if err != nil {
+		return Outcome{}, err
+	}
+	sources := value.List(settings.Options["sources"])
+	if !value.Equal(sources, []any{"git", "github"}) && !value.Equal(sources, []any{"github", "git"}) {
+		return Outcome{}, errors.New("configured decision source selection lacks required Git/GitHub origin investigation; unsupported prerequisites fail preflight")
+	}
+	investigator := *r.DecisionWorker
+	investigator.Store = s
+	investigator.Agent = request.Invocation.Agent
+	controller := decisions.Controller{Store: s, Directory: r.Directory, Worker: &investigator, Budget: value.Int(settings.Options["budget"]), PR: r.PR}
+	unlock, err := storage.Lock(ctx, s.Root+"/.workflow.lock")
+	if err != nil {
+		return Outcome{}, err
+	}
+	defer unlock()
+	if _, err = controller.Inventory(ctx, revision); err != nil {
+		return Outcome{}, err
+	}
+	// Catch up before declaring discovery complete, including the initial scan.
+	c, err := controller.Maintain(ctx, r.API)
+	if err != nil {
+		return Outcome{}, err
+	}
+	c, err = controller.Bootstrap(ctx, revision)
+	if err != nil {
+		return Outcome{ID: request.ID, Report: value.Map{"coverage_complete": c.Coverage.Complete, "questions": c.Coverage.Questions}}, err
+	}
+	return complete(request, value.Map{"catalog_snapshot": decisions.Snapshot(c), "coverage_complete": c.Coverage.Complete, "discussion_coverage_gap": c.Maintenance["discussion_coverage_gap"]}), nil
+}
+func (r *Runtime) decisionQuery(ctx context.Context, request Request) (decisions.Query, error) {
+	var q decisions.Query
+	b, _ := json.Marshal(value.Obj(request.Inputs["decision_scope"]))
+	if len(b) > 0 && string(b) != "null" {
+		if err := json.Unmarshal(b, &q); err != nil {
+			return q, err
+		}
+	}
+	q.Directory = r.Directory
+	q.PR = r.PR
+	if q.Query == "" {
+		q.Query = request.Invocation.Instructions
+	}
+	if len(q.Paths) == 0 {
+		for _, p := range value.List(request.Inputs["paths"]) {
+			q.Paths = append(q.Paths, value.String(p))
+		}
+	}
+	if len(q.Paths) == 0 {
+		s, err := r.decisionStore()
+		if err != nil {
+			return q, err
+		}
+		c, err := s.Read("")
+		if err != nil {
+			return q, err
+		}
+		base := value.String(request.Inputs["base"])
+		if base == "" {
+			base = c.Coverage.Commit
+		}
+		if base != "" {
+			pin, err := tasks.Git(ctx, r.Directory, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
+			if err != nil {
+				return q, err
+			}
+			// --no-renames includes both deleted and added paths, covering moves.
+			data, err := tasks.Git(ctx, r.Directory, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", strings.TrimSpace(string(pin)), "--")
+			if err != nil {
+				return q, err
+			}
+			for _, p := range strings.Split(string(data), "\x00") {
+				if p != "" {
+					q.Paths = append(q.Paths, p)
+				}
+			}
+		}
+	}
+	if q.Branch == "" {
+		b, err := tasks.Git(ctx, r.Directory, "symbolic-ref", "--quiet", "--short", "HEAD")
+		if err == nil {
+			q.Branch = strings.TrimSpace(string(b))
+		}
+	}
+	return q, nil
+}
+func (r *Runtime) beforeDecisionLeaf(ctx context.Context, request Request) (Request, error) {
+	if !decisionDependent(request) {
+		return request, nil
+	}
+	if _, err := r.decisions(ctx, Request{ID: request.ID + "/decisions", Inputs: value.Map{}, Invocation: config.Invocation{Skill: config.RepoDecisions, Agent: request.Invocation.Agent}}); err != nil {
+		return request, err
+	}
+	return r.selectDecisionContext(ctx, request)
+}
+func (r *Runtime) selectDecisionContext(ctx context.Context, request Request) (Request, error) {
+	s, err := r.decisionStore()
+	if err != nil {
+		return request, err
+	}
+	q, err := r.decisionQuery(ctx, request)
+	if err != nil {
+		return request, err
+	}
+	if r.DecisionWorker != nil {
+		worker := *r.DecisionWorker
+		worker.Store = s
+		worker.Agent = request.Invocation.Agent
+		s.Semantic = worker.Match
+	}
+	q, err = s.PopulateCommitContext(ctx, r.Directory, q)
+	if err != nil {
+		return request, err
+	}
+	selected, err := s.ResolveContext(ctx, q)
+	if err != nil {
+		return request, err
+	}
+	if selected["blocked"] == true {
+		return request, errors.New("unresolved repository decision contradiction; explicit scoped user answer required")
+	}
+	if selected["pending_assessment"] == true {
+		return request, errors.New("relevant repository decisions await independent assessment; dependent work remains paused")
+	}
+	if selected["requires_paging"] == true {
+		return request, errors.New("applicable decision projection exceeds assignment limit; split task scope before native work")
+	}
+	ids := []string{}
+	for _, raw := range value.List(selected["commitments"]) {
+		for _, rawSource := range value.List(value.Obj(raw)["sources"]) {
+			id := value.String(value.Obj(rawSource)["id"])
+			if id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	// Normalize typed service projections through JSON before extracting proofs.
+	if len(ids) == 0 {
+		b, _ := json.Marshal(selected["commitments"])
+		var normalized []struct {
+			Sources []decisions.Source `json:"sources"`
+		}
+		_ = json.Unmarshal(b, &normalized)
+		for _, item := range normalized {
+			for _, src := range item.Sources {
+				ids = append(ids, src.ID)
+			}
+		}
+	}
+	if err := (decisions.Evidence{Store: s, Directory: r.Directory, API: r.API}).Revalidate(ctx, ids); err != nil {
+		return request, err
+	}
+	delete(selected, "snapshot") // reuse follows the projection, not unrelated catalog generations
+	delete(selected, "coverage_complete")
+	request.Inputs = value.Merge(request.Inputs, value.Map{"repository_decisions": selected})
+	return request, nil
+}
+
+// RefreshDecisionContext participates in managed capture both before claim and
+// before result acceptance, including the empty-selection fingerprint.
+func (r *Runtime) RefreshDecisionContext(ctx context.Context, request Request) (Request, error) {
+	if !decisionDependent(request) {
+		return request, nil
+	}
+	return r.selectDecisionContext(ctx, request)
+}
+func (r *Runtime) afterDecisionLeaf(ctx context.Context, request Request, out Outcome) (Outcome, error) {
+	if !decisionDependent(request) {
+		return out, nil
+	}
+	fresh, err := r.selectDecisionContext(ctx, request)
+	if err != nil {
+		return out, err
+	}
+	old := value.Obj(request.Inputs["repository_decisions"])
+	current := value.Obj(fresh.Inputs["repository_decisions"])
+	if old["selection_fingerprint"] != current["selection_fingerprint"] {
+		out.Complete = false
+		return out, fmt.Errorf("repository decision selection changed; affected work must be reassessed")
+	}
+	return out, nil
+}

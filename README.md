@@ -8,7 +8,7 @@ Production workflow helpers are Go. The runner never starts Python, Node, JavaSc
 
 ## Codex and Claude Code plugin
 
-The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the same 29 entry names as the bundled catalog. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
+The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the 29 upstream entry names plus `dk-repo-decisions`. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
 
 Install the matching platform archive from [Releases](https://github.com/dk-code-factory/dk-workflows-go/releases), put its `dk-workflows` executable on your `PATH`, and prepare/login to a private runtime as described below. Set `DK_WORKFLOWS_RUNTIME` in the host's environment if using a non-default runtime directory; the default is `XDG_DATA_HOME/dk-workflows-go/native` (or `~/.local/share/dk-workflows-go/native`). Optional `DK_WORKFLOWS_MODEL` selects an explicit default model. Provider-specific plugin wiring defaults to Codex in Codex and Claude in Claude Code; explicit saved/invocation agent settings still apply.
 
@@ -41,6 +41,8 @@ Plugin manifests and thin skills are generated in Go from the embedded catalog:
 go run ./cmd/plugin-assets
 ```
 
+Repository constraints use `dk-repo-decisions` for bootstrap and `dk-pr-decisions` for maintenance. Supported coding/review leaves wait for completed discovery and merged-PR catch-up. The same read service exposes `search_decisions`, `get_decision` and `resolve_decision_context` through MCP and restricted worker tools, and `decisions search|get|resolve` through the CLI. Natural-language queries use bounded native semantic matching when a private runtime and explicit model are configured; deterministic-only searches explicitly report the semantic coverage gap. See [repository decisions](docs/repository-decisions.md) for configuration, scope clauses, proof paging, recovery and verification limits.
+
 CI verifies generated assets and runs protocol, queue, cancellation, interrupted-state, configuration and preflight integration fixtures. These checks do not claim that every catalog entry is fully implemented.
 
 ## Build and inspect
@@ -55,7 +57,7 @@ bin/dk-workflows config --skill dk-workflows:dk-ci --directory /path/to/checkout
 bin/dk-workflows plan --skill dk-workflows:dk-pr-review --directory /path/to/checkout
 ```
 
-The catalog lists 29 bundled skill configurations, not 29 completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
+The catalog lists 30 entry configurations; this count does not establish completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
 
 ## Native setup and a leaf run
 
