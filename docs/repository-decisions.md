@@ -66,6 +66,12 @@ Dimensions inside a clause combine with AND; clauses combine with OR. Path alter
 
 Task inputs may provide `decision_scope` with paths, old paths, areas, area assertions, conditions, branch, version and a natural-language query. Applicable commitments, provisional constraints, exact scoped user resolutions, uncertainties and proof handles enter the assignment. Selection hashes cover the query and applicable projection, including empty results. Managed capture repeats selection before accepting a result; a relevant change preserves the unfinished recovery claim. Unrelated catalog revisions preserve reuse.
 
+Automatic selection follows the resolved `implementation`, `coding`, or
+`reviewer` responsibility role. Reviewer controllers assign `reviewer` to every
+reviewer, including custom skills whose names do not mention review. Roles are
+resolved before decision hooks and native startup; skill-name prefixes do not
+decide whether an agent receives repository commitments.
+
 ## Discovery and recovery
 
 Go inventories a pinned Git tree and records source intervals, exclusions, hashes and dispositions. Large files and large single lines are split by bytes. Area planning is paged. Fresh workers discover candidates, find origins, independently verify them, and reconcile bounded connected topics. New proof or supersession introduced during reconciliation requires a fresh independent assessment of that exact projection. Proof collectors privately capture individual GitHub sources and return handles before serializing model-visible pages. No unbounded conversation is handed to a worker.

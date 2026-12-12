@@ -126,7 +126,7 @@ func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
 		return Outcome{}, errors.New("recursive ownership route")
 	}
 	inputs := value.Merge(request.Inputs, value.Map{"ownership": value.Map{"author_id": p.AuthorID, "active_id": account, "route": selected, "pr": p.URL}, "head": p.Head, "base": p.Base, "target": p.BaseTip})
-	return r.Engine.Execute(ctx, Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Role: request.Role})
+	return r.Engine.Execute(ctx, Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs})
 }
 func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error) {
 	p, e := r.pull(ctx)

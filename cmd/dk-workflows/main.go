@@ -485,7 +485,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		worker.AssignmentReader = func(name string) (agents.Tool, error) { return workflow.AssignmentReader(*runtimeDir, name) }
 		worker.Tools = func(r workflow.Request) ([]agents.Tool, error) {
-			editable := *write && (r.Role == "implementation" || r.Invocation.Skill == "dk-workflows:dk-pr-feedback-address" || r.Invocation.Skill == "dk-workflows:dk-plain-english" || r.Invocation.Skill == "dk-workflows:dk-asd-ste100")
+			editable := *write && r.Role == "implementation"
 			tools, err := workflow.RepositoryTools(*directory, editable)
 			if err != nil {
 				return nil, err

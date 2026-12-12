@@ -42,7 +42,8 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		if e.Worker == nil {
 			return errors.New("native worker unavailable")
 		}
-		return nil
+		_, err := ResolveRole(request)
+		return err
 	}
 	for _, kind := range kinds {
 		groups, settings, err := e.Config.Plan(skill, kind, e.Repository, e.Upstream, request.Invocation.Options)
@@ -51,10 +52,14 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		}
 		if kind == "tasks" {
 			if alternatives := value.Obj(settings.Options["alternatives"]); alternatives["enabled"] == true {
-				groups = append([][]config.Invocation{{{Skill: value.String(alternatives["review_skill"]), Options: value.Map{}, Required: true}}}, groups...)
+				groups = append([][]config.Invocation{{{Skill: value.String(alternatives["review_skill"]), Role: "reviewer", Options: value.Map{}, Required: true}}}, groups...)
 			}
 			if simplify := value.Obj(settings.Options["simplification"]); simplify["enabled"] == true {
 				call, err := config.ParseInvocation(simplify["reviewer"])
+				if err != nil {
+					return err
+				}
+				call, err = reviewerInvocation(call)
 				if err != nil {
 					return err
 				}
@@ -71,7 +76,15 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 						return errors.New("scheduled reviewers require --run for retained phase completion; no native work was started")
 					}
 				}
-				if err = e.preflight(Request{ID: request.ID, Invocation: call, Inputs: request.Inputs, Role: request.Role}, ancestors); err != nil {
+				role := ""
+				if kind == "reviewers" {
+					role = "reviewer"
+					call, err = reviewerInvocation(call)
+					if err != nil {
+						return err
+					}
+				}
+				if err = e.preflight(Request{ID: request.ID, Invocation: call, Inputs: request.Inputs, Role: role}, ancestors); err != nil {
 					return err
 				}
 			}

@@ -22,7 +22,7 @@ func scheduledRequest() Request {
 		},
 	}}
 	return Request{ID: "run", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-fix", Required: true, Options: value.Map{
-		"tasks": []any{"test:before", runner, "test:between", runner, "test:after"}, "finalizers": []any{"test:final"},
+		"tasks": []any{value.Map{"skill": "test:before", "role": "implementation"}, runner, value.Map{"skill": "test:between", "role": "implementation"}, runner, value.Map{"skill": "test:after", "role": "implementation"}}, "finalizers": []any{value.Map{"skill": "test:final", "role": "completion-reporter"}},
 		"alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false},
 	}}}
 }

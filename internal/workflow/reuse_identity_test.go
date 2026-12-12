@@ -33,7 +33,7 @@ func TestLeafReuseIdentityAndInvalidation(t *testing.T) {
 	definition := LeafDefinition{Store: store, Directory: dir, ReadOnly: true, Execution: func(r Request) (value.Map, error) {
 		return worker.ExecutionIdentity(r, contract), nil
 	}}
-	request := Request{ID: "review", Invocation: config.Invocation{Instructions: "Review the supplied changes", Agent: value.Map{}}, Inputs: value.Map{"head": "head", "feedback": "unchanged"}}
+	request := Request{ID: "review", Role: "reviewer", Invocation: config.Invocation{Instructions: "Review the supplied changes", Agent: value.Map{}}, Inputs: value.Map{"head": "head", "feedback": "unchanged"}}
 	capture := func(r Request) tasks.Capture {
 		t.Helper()
 		spec, err := definition.Spec(ctx, r)
@@ -64,6 +64,7 @@ func TestLeafReuseIdentityAndInvalidation(t *testing.T) {
 	checkChanged("tools/backend contract", func() { contract = "test-backend-tools-v2" }, func() { contract = "test-backend-tools-v1" })
 	checkChanged("effort", func() { request.Invocation.Agent["reasoning_effort"] = "high" }, func() { delete(request.Invocation.Agent, "reasoning_effort") })
 	checkChanged("feedback", func() { request.Inputs["feedback"] = "new feedback" }, func() { request.Inputs["feedback"] = "unchanged" })
+	checkChanged("role", func() { request.Role = "verifier" }, func() { request.Role = "reviewer" })
 	checkChanged("source", func() { _ = storage.Atomic(filepath.Join(dir, "source.go"), []byte("package changed\n")) }, func() { _ = storage.Atomic(filepath.Join(dir, "source.go"), []byte("package source\n")) })
 	checkChanged("prompt", func() { request.Invocation.Instructions += " Now inspect tests" }, func() { request.Invocation.Instructions = "Review the supplied changes" })
 	worker.Model = ""
@@ -105,7 +106,7 @@ func TestIgnoredInputsDisableWarmReuseWithoutRetainingContents(t *testing.T) {
 		return worker.ExecutionIdentity(r, "test-all-external-inputs-v1"), nil
 	}}
 	managed.Spec = definition.Spec
-	request := Request{ID: "review", Invocation: config.Invocation{Instructions: "Review source"}}
+	request := Request{ID: "review", Role: "reviewer", Invocation: config.Invocation{Instructions: "Review source"}}
 	if out, err := managed.Execute(ctx, request); err != nil || out.Reused || !out.Complete {
 		t.Fatalf("cold result: %+v %v", out, err)
 	}
@@ -155,7 +156,7 @@ func TestUnreadableDirectoryCannotAuthorizeReuse(t *testing.T) {
 	definition := LeafDefinition{Store: managed.Store, Directory: dir, ReadOnly: true, Execution: func(r Request) (value.Map, error) {
 		return (&SDKWorker{Model: "gpt-pinned"}).ExecutionIdentity(r, "test-all-inputs-v1"), nil
 	}}
-	if _, err := definition.Spec(context.Background(), Request{ID: "review"}); err == nil {
+	if _, err := definition.Spec(context.Background(), Request{ID: "review", Role: "reviewer"}); err == nil {
 		t.Fatal("unreadable input directory authorized complete cache capture")
 	}
 }

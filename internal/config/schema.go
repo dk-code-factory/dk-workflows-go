@@ -33,6 +33,11 @@ func (l schemaLoader) Load(url string) (any, error) {
 			"type": "string", "enum": []any{"each_cycle", "start", "end", "both"},
 			"description": "Reviewer timing within one Go workflow run; omission means each_cycle.",
 		}
+		value.Obj(settings["properties"])["role"] = value.Map{
+			"type": "string", "pattern": "^[a-z][a-z0-9-]*$",
+			"not":         value.Map{"enum": []any{"worker", "agent", "default"}},
+			"description": "Semantic responsibility of the assigned agent; required for custom tasks without a controller-assigned role.",
+		}
 	}
 	return v, err
 }

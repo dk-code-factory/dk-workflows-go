@@ -24,7 +24,7 @@ func TestExplicitDependenciesKeepDurableOutcomesAndDefaultHistory(t *testing.T) 
 				return prior, nil
 			}
 		}
-		groups := [][]config.Invocation{{{Skill: "test:a", Required: true}}, {{Skill: "test:b", Required: true}}, {{Skill: "test:c", Required: true}}}
+		groups := [][]config.Invocation{{{Skill: "test:a", Role: "reviewer", Required: true}}, {{Skill: "test:b", Role: "verifier", Required: true}}, {{Skill: "test:c", Role: "implementation", Required: true}}}
 		out, err := e.groups(context.Background(), Request{ID: "run"}, groups, nil)
 		wantLast := 2
 		if selective {
@@ -45,7 +45,7 @@ func TestDependencySelectionFailureDoesNotSubmitLeaf(t *testing.T) {
 			return Outcome{Complete: true}, nil
 		}),
 	}
-	out, err := e.groups(context.Background(), Request{ID: "run"}, [][]config.Invocation{{{Skill: "test:a", Required: true}}}, nil)
+	out, err := e.groups(context.Background(), Request{ID: "run"}, [][]config.Invocation{{{Skill: "test:a", Role: "reviewer", Required: true}}}, nil)
 	if err == nil || called || len(out) != 1 || out[0].Complete || out[0].ID != "run/0" {
 		t.Fatal(out, err, called)
 	}

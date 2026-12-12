@@ -137,6 +137,10 @@ var stageInstructions = map[string]string{
 	"postcheck": `Review the local patch from read_evidence(local_patch), verify it addresses the confirmed issues without unrelated edits, and inspect the edited source/tests. If no patch was warranted, confirm the no-change decision. Do not edit. Return remaining findings and explicit limitations; never claim tests ran.`,
 }
 
+var stageRoles = map[string]string{
+	"review": "reviewer", "verify": "verifier", "progress": "implementation", "postcheck": "reviewer",
+}
+
 type Options struct {
 	Root, Runtime, Provider, Mode string
 	Number                        int
@@ -418,7 +422,7 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 		instructions = strings.Replace(common, "18 tool calls", "40 tool calls", 1) + "\nEvidence is paged. For review you MUST fetch every metadata, diff and feedback page (indices 0 through count-1 in inputs.evidence_pages), even if some comments are resolved or outdated. Return only JSON, without introductory prose or fences. Never mark complete if any required source evidence is unread. In verify, evaluate prior report.findings, not the prior outcome itself as a finding. Partial review is incomplete."
 	}
 	for _, stage := range stages {
-		tasks = append(tasks, value.Map{"instructions": instructions + "\n\n" + stageInstructions[stage], "required": true, "options": value.Map{}})
+		tasks = append(tasks, value.Map{"role": stageRoles[stage], "instructions": instructions + "\n\n" + stageInstructions[stage], "required": true, "options": value.Map{}})
 	}
 	inputs := value.Map{"number": o.Number, "repository": snapshot["repository"], "head": snapshot["head"], "title": snapshot["title"], "ownership": result.Route, "changed_paths": snapshot["changed_paths"], "publication": "forbidden; local experiment only"}
 	if o.Paged {
@@ -427,7 +431,7 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 			return result, e
 		}
 	}
-	request := workflow.Request{ID: "experiment", Role: "worker", Inputs: inputs, Invocation: config.Invocation{Skill: skill, Required: true, Options: value.Map{"tasks": tasks, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}}
+	request := workflow.Request{ID: "experiment", Inputs: inputs, Invocation: config.Invocation{Skill: skill, Required: true, Options: value.Map{"tasks": tasks, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}}
 	if o.Mode == "go" {
 		out, e := engine.Execute(ctx, request)
 		err = e
@@ -464,7 +468,7 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 			for _, out := range selected {
 				prior = append(prior, value.Map{"id": out.ID, "complete": out.Complete, "report": out.Report, "evidence": out.Evidence, "error": out.Error})
 			}
-			out, e := records.Execute(c, workflow.Request{ID: fmt.Sprintf("experiment/%d", index), Role: "worker", Inputs: value.Merge(inputs, value.Map{"previous": prior}), Invocation: invocation})
+			out, e := records.Execute(c, workflow.Request{ID: fmt.Sprintf("experiment/%d", index), Role: invocation.Role, Inputs: value.Merge(inputs, value.Map{"previous": prior}), Invocation: invocation})
 			if e != nil || !out.Complete {
 				next = len(stages) + 1
 				return value.Map{"complete": false, "outcome": out, "error": fmt.Sprint(e), "next": "stop"}, nil

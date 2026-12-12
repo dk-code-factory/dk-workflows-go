@@ -37,7 +37,7 @@ func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
 			NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
 	})
 	managed := ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: "run-1", Cycle: "cycle-1"}}
-	request := Request{ID: "review/start/0", ReviewerPhase: "start", Inputs: value.Map{"head": "old-head", "base": "old-base", "target": "old-target"}, Invocation: config.Invocation{Instructions: "Review architecture", Schedule: "both"}}
+	request := Request{ID: "review/start/0", Role: "reviewer", ReviewerPhase: "start", Inputs: value.Map{"head": "old-head", "base": "old-base", "target": "old-target"}, Invocation: config.Invocation{Instructions: "Review architecture", Schedule: "both"}}
 	first, err := managed.Execute(ctx, request)
 	if err != nil || !first.Complete || !first.Historical {
 		t.Fatal(first, err)

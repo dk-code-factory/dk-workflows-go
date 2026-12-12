@@ -26,7 +26,7 @@ func TestParallelSiblingFailureStillWaitsAndStopsDependents(t *testing.T) {
 		completed.Add(1)
 		return Outcome{Complete: true}, nil
 	})}
-	groups := [][]config.Invocation{{{Skill: "test:fail", Required: true}, {Skill: "test:ok", Required: true}}, {{Skill: "test:after", Required: true}}}
+	groups := [][]config.Invocation{{{Skill: "test:fail", Role: "reviewer", Required: true}, {Skill: "test:ok", Role: "reviewer", Required: true}}, {{Skill: "test:after", Role: "verifier", Required: true}}}
 	outcomes, err := e.groups(context.Background(), Request{ID: "root"}, groups, nil)
 	if err == nil || completed.Load() != 1 || len(outcomes) != 2 {
 		t.Fatal(outcomes, err, completed.Load())
@@ -43,7 +43,7 @@ func TestConfiguredOrderAndEmptyFinalizersAreDeterministic(t *testing.T) {
 		mu.Unlock()
 		return Outcome{Complete: true, Report: value.Map{"complete": true}}, nil
 	})}
-	r := Request{ID: "run", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-fix", Required: true, Options: value.Map{"tasks": []any{"test:first", "test:second"}, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}}
+	r := Request{ID: "run", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-fix", Required: true, Options: value.Map{"tasks": []any{value.Map{"skill": "test:first", "role": "reviewer"}, value.Map{"skill": "test:second", "role": "verifier"}}, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}}
 	o, err := e.Execute(context.Background(), r)
 	if err != nil || !o.Complete || len(seen) != 2 || seen[0] != "test:first" || seen[1] != "test:second" {
 		t.Fatal(o, err, seen)
@@ -66,7 +66,7 @@ func TestOptionalFailureDoesNotBlockRequiredDependents(t *testing.T) {
 		}
 		return Outcome{Complete: true}, nil
 	})}
-	groups := [][]config.Invocation{{{Skill: "test:optional", Required: false}}, {{Skill: "test:required", Required: true}}}
+	groups := [][]config.Invocation{{{Skill: "test:optional", Role: "reviewer", Required: false}}, {{Skill: "test:required", Role: "verifier", Required: true}}}
 	outcomes, err := e.groups(context.Background(), Request{ID: "run"}, groups, nil)
 	if err != nil || len(outcomes) != 2 || !aggregate("run", outcomes).Complete || outcomes[0].Error == "" {
 		t.Fatal(outcomes, err)

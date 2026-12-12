@@ -16,6 +16,16 @@ Publication has four states: prepared, pending, verified and not_applied. Persis
 
 No real user state is migrated or modified during development. Tests use isolated XDG directories and offline Git/GitHub/model fixtures. Exact-format fixtures and cross-process reopen tests establish compatibility. Native spending evidence remains separate from fixture correctness; no API dollar savings are claimed without measurement.
 
+Every native launch has a resolved responsibility role. Reviewer controllers set
+`reviewer` for each selected reviewer in every phase. Other tasks resolve their
+own explicit invocation role or known skill responsibility; parent roles are not
+inherited. Unknown skills and instruction-only tasks need explicit roles unless
+their controller supplies one. Preflight checks the full selected graph before
+work begins, and capture and SDK entry points validate direct callers too. The
+same role reaches tools, prompts, SDK agent names and retained input fingerprints.
+Repository-decision selection uses these roles rather than skill-name matching.
+Go-only controller envelopes may omit roles because they never start agents.
+
 Reviewer schedules are a Go-only overlay on the pinned invocation schema; bundled
 upstream reference files stay unchanged. A reviewer may run at each selected
 review stage (default), once at run start, once at run end, or at both boundaries.

@@ -16,6 +16,7 @@ type Invocation struct {
 	Required     bool      `json:"required"`
 	Behavior     value.Map `json:"behavior,omitempty"`
 	Schedule     string    `json:"schedule,omitempty"`
+	Role         string    `json:"role,omitempty"`
 }
 
 func ParseInvocation(v any) (Invocation, error) {
@@ -45,6 +46,12 @@ func ParseInvocation(v any) (Invocation, error) {
 		return Invocation{}, e
 	}
 	i := Invocation{Skill: CanonicalSkill(value.String(m["skill"])), Instructions: value.String(m["instructions"]), Options: value.Obj(m["options"]), Agent: value.Obj(m["agent"]), Required: true, Behavior: value.Obj(m["behavior"]), Schedule: value.String(m["schedule"])}
+	i.Role = value.String(m["role"])
+	if i.Role != "" {
+		if err := ValidateRole(i.Role); err != nil {
+			return i, err
+		}
+	}
 	if required, ok := m["required"].(bool); ok {
 		i.Required = required
 	}
@@ -122,6 +129,9 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 	}
 	if i.Schedule != "" {
 		own["schedule"] = i.Schedule
+	}
+	if i.Role != "" {
+		own["role"] = i.Role
 	}
 	merged := value.Merge(m, own)
 	if p, ok := i.Options["policy"]; ok {

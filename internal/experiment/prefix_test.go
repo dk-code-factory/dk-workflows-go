@@ -20,7 +20,7 @@ import (
 func TestRequestFingerprintBindsAssignmentNativeControlsAndTools(t *testing.T) {
 	snapshot := value.Map{"head": "pinned", "fingerprint": "snapshot"}
 	worker := &workflow.SDKWorker{Provider: agents.Codex, Model: "gpt-fixture", Directory: t.TempDir()}
-	request := workflow.Request{ID: "experiment/0", Role: "worker", Invocation: config.Invocation{Instructions: "Review", Options: value.Map{}}, Inputs: value.Map{"head": "pinned"}}
+	request := workflow.Request{ID: "experiment/0", Role: "reviewer", Invocation: config.Invocation{Instructions: "Review", Options: value.Map{}}, Inputs: value.Map{"head": "pinned"}}
 	cfg, prompt, err := worker.Prepare(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
