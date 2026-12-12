@@ -105,6 +105,26 @@ func TestStandaloneReviewerRunsBothPhases(t *testing.T) {
 	}
 }
 
+func TestBoundaryReviewerSharedAcrossDifferentStages(t *testing.T) {
+	request := scheduledRequest()
+	reviewer := value.Map{"skill": "test:shared", "schedule": "both"}
+	request.Invocation.Options["tasks"] = []any{
+		value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{"reviewers": []any{reviewer}}},
+		value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{"reviewers": []any{reviewer, "test:cycle"}}},
+	}
+	var phases []string
+	e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
+		if r.Invocation.Skill == "test:shared" {
+			phases = append(phases, r.ReviewerPhase)
+		}
+		return Outcome{Complete: true}, nil
+	}))
+	_, err := e.Execute(context.Background(), request)
+	if err != nil || !reflect.DeepEqual(phases, []string{"start", "end"}) {
+		t.Fatal("shared reviewer repeated at run boundary", err, phases)
+	}
+}
+
 func TestScheduledManagedReviewRequiresRunBeforeAnyWork(t *testing.T) {
 	var calls int
 	worker := &ManagedWorker{Worker: workerFunc(func(context.Context, Request) (Outcome, error) {

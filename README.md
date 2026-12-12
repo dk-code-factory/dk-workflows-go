@@ -95,7 +95,7 @@ Set it beside `skill`, not inside the reviewer's `options`:
 ```
 
 For fix/review plans, the runner lifts boundary reviewers from selected task-list
-reviewer stages. Repeated identical stages share their boundary work. Within each
+reviewer stages. Identical reviewer invocations share boundary work across stages. Within each
 phase, `execution`, `max_parallel`, invocation order and required/optional behavior
 still apply. A standalone reviewers-run call runs start, regular, then end phases.
 Boundary reviewers must be semantic leaves. Scheduling is rejected on tasks and
@@ -107,7 +107,7 @@ with the same run and request ID: completed phases retain their original reports
 despite later source edits, cycle changes or `--fresh`. Their outcomes carry
 `historical: true`; these are phase obligations, not current-head review coverage.
 Changed governing assignments (instructions, options, model, behavior, runtime or
-non-progress inputs) require a new run. Active claims still require `--recover`;
+non-progress inputs, excluding source pins) require a new run. Active claims still require `--recover`;
 failed/incomplete attempts retain the normal retry and cycle budgets. A new run
 has separate phase entries. Local runs without a PR apply scheduling only within
 the current invocation.

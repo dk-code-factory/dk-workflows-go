@@ -20,7 +20,8 @@ Reviewer schedules are a Go-only overlay on the pinned invocation schema; bundle
 upstream reference files stay unchanged. A reviewer may run at each selected
 review stage (default), once at run start, once at run end, or at both boundaries.
 The fix/review planner extracts distinct reviewer stages from its task list and
-runs boundary phases before tasks and before finalizers. Each boundary has its own
+runs boundary phases before tasks and before finalizers. Identical reviewer
+invocations share boundary work even across different stages. Each boundary has its own
 task identity; sequential/parallel ordering, capacity and required-work gates still
 apply. Ordinary review stages keep their original IDs and input captures when no
 boundary reviewers are selected. Boundary reviewers are semantic leaves so nested
@@ -38,7 +39,7 @@ hashing and loading the existing evidence. Offline tests establish behavior, not
 measured API dollar savings.
 
 The freshness boundary is deliberately the run-phase obligation, not current-head
-coverage. Source and predecessor outputs may evolve without rerunning a completed
+coverage. Source pins and predecessor outputs may evolve without rerunning a completed
 phase. Governing assignment, behavior, execution identity, binary/resources and
 non-progress input changes require a new run; damaged evidence blocks reuse.
 Phase outputs are always marked historical, including their first delivery, so

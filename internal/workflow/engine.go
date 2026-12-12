@@ -22,6 +22,7 @@ type Request struct {
 	ReviewerPhase   string                `json:"reviewer_phase,omitempty"`
 	Validate        func(value.Map) error `json:"-"`
 	reviewersInPlan bool
+	seenReviewers   map[string]bool
 }
 type Outcome struct {
 	ID            string    `json:"id"`
@@ -253,13 +254,36 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 func dependencyOutcomes(outcomes []Outcome) []any {
 	result := make([]any, 0, len(outcomes))
 	for _, o := range outcomes {
-		item := value.Map{"id": o.ID, "complete": o.Complete, "report": o.Report, "evidence": o.Evidence, "error": o.Error}
+		report := o.Report
+		if o.Historical {
+			report = phaseDependencyReport(report)
+		}
+		item := value.Map{"id": o.ID, "complete": o.Complete, "report": report, "evidence": o.Evidence, "error": o.Error}
 		if o.Historical {
 			item["historical"] = true
 		}
 		result = append(result, item)
 	}
 	return result
+}
+
+// A boundary aggregate contains worker outcomes recursively. Project their
+// execution-only reuse flags too, without changing ordinary legacy handoffs or
+// the original reports returned to the user.
+func phaseDependencyReport(report value.Map) value.Map {
+	children, ok := report["tasks"].([]Outcome)
+	if !ok {
+		return report
+	}
+	stable := make([]Outcome, len(children))
+	for n, child := range children {
+		child.Reused = false
+		child.Report = phaseDependencyReport(child.Report)
+		stable[n] = child
+	}
+	projected := value.Merge(report, value.Map{})
+	projected["tasks"] = stable
+	return projected
 }
 func aggregate(id string, outcomes []Outcome) Outcome {
 	complete := true

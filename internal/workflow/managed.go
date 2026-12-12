@@ -289,7 +289,7 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		// Dynamic source and predecessor reports deliberately do not govern the
 		// once-per-run obligation. All other assignment inputs remain pinned.
 		inputs := value.Merge(request.Inputs, value.Map{})
-		for _, key := range []string{"previous", "tasks", "run_start", "review_context"} {
+		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "head", "base", "target"} {
 			delete(inputs, key)
 		}
 		spec["go_reviewer_identity"] = value.MustDigest(value.Map{"invocation": invocation, "configured": settings, "behavior": behavior, "execution": execution, "runtime": runtime, "inputs": inputs, "phase": request.ReviewerPhase, "role": request.Role, "contract": request.Contract})

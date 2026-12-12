@@ -36,7 +36,7 @@ func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
 			NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
 	})
 	managed := ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: "run-1", Cycle: "cycle-1"}}
-	request := Request{ID: "review/start/0", ReviewerPhase: "start", Invocation: config.Invocation{Instructions: "Review architecture", Schedule: "both"}}
+	request := Request{ID: "review/start/0", ReviewerPhase: "start", Inputs: value.Map{"head": "old-head", "base": "old-base", "target": "old-target"}, Invocation: config.Invocation{Instructions: "Review architecture", Schedule: "both"}}
 	first, err := managed.Execute(ctx, request)
 	if err != nil || !first.Complete || !first.Historical {
 		t.Fatal(first, err)
@@ -53,13 +53,19 @@ func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
 	}
 	managed.Store = &tasks.Store{Root: store.Root, Subject: store.Subject}
 	managed.Start.Cycle, managed.Start.Fresh = "cycle-2", true
-	request.Inputs = value.Map{"previous": []any{"changed prior output"}}
+	request.Inputs = value.Map{"previous": []any{"changed prior output"}, "head": "pushed-head", "base": "updated-base", "target": "updated-target"}
 	resumed, err := managed.Execute(ctx, request)
 	if err != nil || !resumed.Reused || !resumed.Historical || calls != 2 {
 		t.Fatal(resumed, err, calls)
 	}
 	if !value.Equal(dependencyOutcomes([]Outcome{first}), dependencyOutcomes([]Outcome{resumed})) {
 		t.Fatal("phase reuse changed dependent input fingerprints")
+	}
+	// Real plans hand aggregate phase outcomes to body tasks, not bare leaves.
+	freshAggregate := aggregate("start", []Outcome{first})
+	reusedAggregate := aggregate("start", []Outcome{resumed})
+	if !value.Equal(dependencyOutcomes([]Outcome{freshAggregate}), dependencyOutcomes([]Outcome{reusedAggregate})) {
+		t.Fatal("nested phase reuse changed dependent input fingerprints")
 	}
 	if out, err := managed.Execute(ctx, end); err != nil || !out.Reused || calls != 2 {
 		t.Fatal(out, err, calls)
