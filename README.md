@@ -170,11 +170,11 @@ Verify downloads against the release's `SHA256SUMS` using `sha256sum -c SHA256SU
 Maintainers publish a release by pushing a version tag after merging its code:
 
 ```sh
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
-The release workflow reruns the complete CI matrix before building, checking and publishing the four archives and checksums. Tags containing a hyphen, such as `v0.2.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.
+The release workflow reruns the complete CI matrix before building, checking and publishing the four archives and checksums. Tags containing a hyphen, such as `v0.3.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.
 
 Weekly compatibility reports read upstream source as data; they do not execute its scripts or automatically upgrade the supported contract.
 

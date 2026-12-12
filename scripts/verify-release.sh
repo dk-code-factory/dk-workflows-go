@@ -25,7 +25,8 @@ for target_os in linux darwin; do
     for resource in README.md FEATURES.md LICENSE examples/leaf.json \
       .codex-plugin/plugin.json .claude-plugin/plugin.json \
       .claude-plugin/marketplace.json .agents/plugins/marketplace.json \
-      .mcp.codex.json .mcp.claude.json skills/dk-pr-iter/SKILL.md; do
+      .mcp.codex.json .mcp.claude.json skills/dk-pr-iter/SKILL.md \
+      skills/dk-repo-decisions/SKILL.md docs/repository-decisions.md; do
       test -s "$work/$package/$resource"
     done
     metadata=$(go version -m "$binary")
