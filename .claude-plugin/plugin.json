@@ -8,5 +8,5 @@
   "name": "dk-workflows-go",
   "repository": "https://github.com/dk-code-factory/dk-workflows-go",
   "skills": "./skills/",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
