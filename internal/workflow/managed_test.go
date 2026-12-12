@@ -28,7 +28,7 @@ func TestManagedLeafReusesActualTerminalReceipt(t *testing.T) {
 		return Outcome{ID: r.ID, Complete: true, Evidence: "sdk-task-1", Original: original, NativeReceipt: value.Map{"taskId": "sdk-task-1", "text": string(original), "cost": value.Map{"status": "completed"}}, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{"source"}}}, nil
 	})
 	managed := ManagedWorker{Store: store, Worker: worker, Spec: func(context.Context, Request) (value.Map, error) { return spec, nil }}
-	request := Request{ID: "review"}
+	request := Request{ID: "review", Role: "reviewer"}
 	first, e := managed.Execute(context.Background(), request)
 	if e != nil || !first.Complete || first.Reused {
 		t.Fatal(first, e)

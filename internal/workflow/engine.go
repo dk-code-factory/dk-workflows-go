@@ -102,6 +102,11 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		if e.Worker == nil {
 			return Outcome{ID: request.ID}, errors.New("native worker is unavailable")
 		}
+		var err error
+		request, err = ResolveRole(request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 		if e.BeforeLeaf != nil {
 			var err error
 			request, err = e.BeforeLeaf(ctx, request)
@@ -129,10 +134,14 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 		if skill == "" {
 			return Outcome{}, errors.New("enabled alternatives need a configured skill")
 		}
-		prefix = append(prefix, []config.Invocation{{Skill: skill, Options: value.Map{}, Required: true}})
+		prefix = append(prefix, []config.Invocation{{Skill: skill, Role: "reviewer", Options: value.Map{}, Required: true}})
 	}
 	if simplification := value.Obj(settings.Options["simplification"]); value.Bool(simplification["enabled"]) {
 		i, err := config.ParseInvocation(simplification["reviewer"])
+		if err != nil {
+			return Outcome{}, err
+		}
+		i, err = reviewerInvocation(i)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -189,6 +198,10 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	return aggregate(request.ID, append(outcomes, ending...)), err
 }
 func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string) ([]Outcome, error) {
+	return e.groupsForRole(ctx, parent, groups, ancestors, "")
+}
+
+func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string, role string) ([]Outcome, error) {
 	all := []Outcome{}
 	index := 0
 	for _, group := range groups {
@@ -221,16 +234,14 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 					failures[n] = ctx.Err()
 					return
 				}
-				role := parent.Role
-				if role == "" {
-					role = "worker"
-				}
 				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role}
 				child.ReviewerPhase = parent.ReviewerPhase
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior
-				var err error
-				if e.Dependencies != nil {
+				// Parent roles describe the parent task, not each child's purpose.
+				// Reviewer lists supply their role explicitly for every phase.
+				child, err := ResolveRole(child)
+				if err == nil && e.Dependencies != nil {
 					selected, err = e.Dependencies(child, prior)
 				}
 				var o Outcome

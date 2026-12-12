@@ -186,7 +186,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			local.Concurrency = cap
 		}
 	}
-	outcomes, err := local.groups(ctx, request, selected, ancestors)
+	outcomes, err := local.groupsForRole(ctx, request, selected, ancestors, "reviewer")
 	if phase != "each_cycle" {
 		index := 0
 		for _, group := range selected {

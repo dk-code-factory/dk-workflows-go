@@ -11,5 +11,5 @@
     "required": true
   },
   "inputs": {"scope":"Inspect the supplied local checkout. Recommend bounded behavior-preserving simplifications with source evidence. This custom analysis plan does not establish completion of an incoming PR review."},
-  "role": "review"
+  "role": "pr-review-coordinator"
 }

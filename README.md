@@ -73,6 +73,24 @@ Use `--provider claude` for Claude and its native login. Explicitly provision `C
 
 `examples/analysis-plan.json` shows a bounded custom analysis plan. Full upstream workflow defaults remain in the bundle. Native executable tools are disabled for leaves; Go supplies bounded repository listing/reading, selected native skill-file reading, and optional compare-before-write file edits. Every native approval is denied. The resolved consumed skill role is installed as a uniquely named native filesystem/plugin asset, not flattened into the model prompt. Native restrictions currently support Codex and Claude; Antigravity leaves are blocked until equivalent restrictions are verified.
 
+Every native agent has a responsibility role before tools are selected or work is
+captured. Reviewer lists assign `reviewer` in every phase, including custom skills
+and instruction-only reviewers. Other tasks and finalizers use their own skill's
+role rather than inheriting the parent's role. Known editing skills use
+`implementation`; drafting and investigation skills have their own roles. Coding
+and review roles receive applicable repository decisions automatically.
+
+For an unknown skill or instruction-only task outside a reviewer list, set
+`"role": "verifier"` (or the task's actual responsibility) beside `skill` or
+`instructions` in the invocation. Saved skill defaults can supply it using normal
+configuration precedence. Standalone requests also accept the top-level `role`;
+conflicting roles are rejected. Unresolved roles and generic `worker`, `agent`, or
+`default` roles cannot start an agent. An unresolved role blocks the whole plan during
+preflight. `behavior_role` separately selects a skill's configured prompt variant.
+Go controller requests may omit a role because they do not start an agent; every
+leaf they dispatch is assigned one. File editing still requires `--write` and an
+`implementation` role.
+
 Pass `--pr` to use the contract-v2 per-PR managed task store for read-only leaves. State reuse requires captured inputs, an explicit `--model` (or invocation agent model), validated original bytes and real terminal SDK receipts. CLI reuse also requires `--reuse-contract VERSION_OR_DIGEST`: the caller's assertion pinning all external runtime configuration, profiles, presets, plugins, backend, tool and callback inputs. The default empty contract records results without authorizing reuse; the runner cannot verify that caller assertion. The resolved provider, model, reasoning effort and contract participate in the fingerprint. Implicit model defaults or any ignored checkout entries disable reuse. Use `--fresh` to request new work even when an exact completed result exists. This flag preserves active claims and cycle/retry budgets; same-cycle fresh work still requires `--retry` or a new cycle. Unfinished claims need explicit `--recover`; work is never silently replayed. Cancellation records terminal accounting when available and retains unresolved claims. Managed edits are currently blocked pending output-effect receipts. Local runs without a PR persist native receipts but do not claim restart/cache parity.
 
 ## Existing configuration and state

@@ -30,6 +30,10 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if w.Store == nil || w.Worker == nil || w.Spec == nil {
 		return Outcome{}, errors.New("managed leaf requires worker, store and capture definition")
 	}
+	request, err := ResolveRole(request)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
 	start := w.Start
 	if request.ReviewerPhase != "" {
 		if start.Run == "" {
@@ -181,6 +185,10 @@ type LeafDefinition struct {
 }
 
 func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, error) {
+	request, err := ResolveRole(request)
+	if err != nil {
+		return nil, err
+	}
 	if d.Refresh != nil {
 		expected := value.String(value.Obj(request.Inputs["repository_decisions"])["selection_fingerprint"])
 		var err error

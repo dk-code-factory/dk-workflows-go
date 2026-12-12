@@ -74,7 +74,7 @@ func TestBoundedAssignmentRejectsOversizedInstructionsBeforeNativeWork(t *testin
 		calls.Add(1)
 		return agents.Response{}, nil
 	})}
-	_, err := w.Execute(context.Background(), Request{Invocation: config.Invocation{Instructions: strings.Repeat("x", decisions.MaxContext), Options: value.Map{}}})
+	_, err := w.Execute(context.Background(), Request{Role: "repository-decision-discover", Invocation: config.Invocation{Instructions: strings.Repeat("x", decisions.MaxContext), Options: value.Map{}}})
 	if err == nil || calls.Load() != 0 {
 		t.Fatal(err, calls.Load())
 	}
@@ -92,6 +92,10 @@ func TestDecisionInvestigatorIsolationReceiptsAndReuse(t *testing.T) {
 	var calls atomic.Int32
 	base := &SDKWorker{Provider: agents.Codex, Model: "fixture-model", Config: config.Loader{Locations: loc}, Backend: leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
 		calls.Add(1)
+		payload, err := value.Object([]byte(r.Prompt))
+		if err != nil || payload["role"] != "repository-decision-verify" {
+			t.Fatal("investigator lost its phase role", payload, err)
+		}
 		if r.Agent.Directory == checkout || !strings.HasPrefix(r.Agent.Directory, s.Root) {
 			t.Fatal("repository ambient guidance can bypass broker", r.Agent.Directory)
 		}

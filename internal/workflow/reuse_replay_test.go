@@ -38,7 +38,7 @@ func retainedFixture(t *testing.T) (*ManagedWorker, *int) {
 func TestManagedFreshAndValidation(t *testing.T) {
 	w, calls := retainedFixture(t)
 	ctx := context.Background()
-	request := Request{ID: "review"}
+	request := Request{ID: "review", Role: "reviewer"}
 	if _, err := w.Execute(ctx, request); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +72,8 @@ func TestManagedFailedAndUncertainWorkIsNotReused(t *testing.T) {
 				}
 				return out, nil
 			})
-			_, _ = w.Execute(context.Background(), Request{ID: "review"})
-			second, err := w.Execute(context.Background(), Request{ID: "review"})
+			_, _ = w.Execute(context.Background(), Request{ID: "review", Role: "reviewer"})
+			second, err := w.Execute(context.Background(), Request{ID: "review", Role: "reviewer"})
 			if second.Reused {
 				t.Fatal("reused non-complete work")
 			}
@@ -129,7 +129,7 @@ func TestRetainedReceiptReplay(t *testing.T) {
 					spec["options"] = value.Map{"fixture_replay": true, "source_fingerprint": retained["snapshot_fingerprint"], "stage": id}
 					return spec, err
 				}
-				request := Request{ID: id}
+				request := Request{ID: id, Role: "reviewer"}
 				cold, err := w.Execute(context.Background(), request)
 				if err != nil || cold.Reused || calls != 1 {
 					t.Fatalf("cold replay %s/%s: %v", name, id, err)

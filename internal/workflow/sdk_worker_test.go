@@ -51,7 +51,7 @@ func TestNativeLeafRestrictionsAndInstructionOnlyAssignments(t *testing.T) {
 				}
 				return agents.Response{Text: `{"complete":true,"findings":[],"evidence":["fixture"],"summary":"checked"}`}, nil
 			})
-			outcome, e := w.Execute(context.Background(), Request{ID: "verification", Invocation: config.Invocation{Instructions: "Verify supplied finding", Options: value.Map{}, Required: true}})
+			outcome, e := w.Execute(context.Background(), Request{ID: "verification", Role: "verifier", Invocation: config.Invocation{Instructions: "Verify supplied finding", Options: value.Map{}, Required: true}})
 			if e != nil || !outcome.Complete || outcome.Evidence == "" || calls.Load() != 1 || recorded.Load() != 1 {
 				t.Fatal(outcome, e)
 			}
@@ -75,7 +75,7 @@ func TestLeafConcurrencySharedAcrossPlans(t *testing.T) {
 	e := Engine{Worker: &w, Concurrency: 20}
 	group := []config.Invocation{}
 	for n := 0; n < 8; n++ {
-		group = append(group, config.Invocation{Instructions: "Assess", Options: value.Map{}, Required: true})
+		group = append(group, config.Invocation{Role: "assessor", Instructions: "Assess", Options: value.Map{}, Required: true})
 	}
 	if _, err := e.groups(context.Background(), Request{ID: "root"}, [][]config.Invocation{group}, nil); err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func TestCanceledLeafCollectsTerminalAccounting(t *testing.T) {
 		return nil
 	}}
 	go func() { <-started; cancel() }()
-	outcome, err := w.Execute(ctx, Request{ID: "canceled", Invocation: config.Invocation{Instructions: "Assess", Options: value.Map{}}})
+	outcome, err := w.Execute(ctx, Request{ID: "canceled", Role: "assessor", Invocation: config.Invocation{Instructions: "Assess", Options: value.Map{}}})
 	if err == nil || !outcome.Accepted || outcome.Evidence == "" || recorded.Load() != 1 {
 		t.Fatal(outcome, err, recorded.Load())
 	}

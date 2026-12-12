@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -175,6 +176,13 @@ func (b *fakeBackend) Run(ctx context.Context, r agents.Request, _ func(agents.E
 	}
 	id := value.String(payload["assignment"])
 	b.calls = append(b.calls, id)
+	wantRole := "coordinator"
+	if id != "coordinator" {
+		wantRole = map[string]string{"experiment/0": "reviewer", "experiment/1": "verifier", "experiment/2": "implementation", "experiment/3": "reviewer"}[id]
+	}
+	if payload["role"] != wantRole {
+		return agents.Response{}, fmt.Errorf("stage %s has role %v, want %s", id, payload["role"], wantRole)
+	}
 	if id == "coordinator" {
 		for _, raw := range value.List(value.Obj(payload["inputs"])["plan"]) {
 			args, _ := json.Marshal(value.Map{"stage": raw})

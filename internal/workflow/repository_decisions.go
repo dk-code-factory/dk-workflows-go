@@ -311,14 +311,7 @@ func DecisionTools(loc storage.Locations, directory string) []agents.Tool {
 	return out
 }
 func decisionDependent(r Request) bool {
-	if r.Role == "implementation" || r.Role == "reviewer" || r.Role == "coding" {
-		return true
-	}
-	switch r.Invocation.Skill {
-	case "dk-workflows:dk-pr-feedback-address", "dk-workflows:dk-code-simplify", "dk-workflows:dk-plain-english", "dk-workflows:dk-asd-ste100":
-		return true
-	}
-	return strings.HasPrefix(r.Invocation.Skill, "code-review") || strings.Contains(r.Invocation.Skill, ":dk-pr-review")
+	return r.Role == "implementation" || r.Role == "reviewer" || r.Role == "coding"
 }
 func (r *Runtime) decisionStore(overrides ...value.Map) (*decisions.Store, error) {
 	s, err := decisions.New(r.Locations, r.Repository, r.Directory)
