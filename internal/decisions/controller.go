@@ -605,6 +605,9 @@ func connected(c Catalog, d Decision) []value.Map {
 		match := false
 		for _, cl := range d.Scope.Clauses {
 			for _, xc := range x.Scope.Clauses {
+				// Areas may overlap, and behavioral conditions do not establish
+				// disjoint paths. Omit a topic only when paths prove separation.
+				match = match || cl.RepositoryWide || xc.RepositoryWide || len(cl.Paths) == 0 || len(xc.Paths) == 0
 				for _, a := range cl.Areas {
 					for _, b := range xc.Areas {
 						match = match || a.ID == b.ID
@@ -612,7 +615,7 @@ func connected(c Catalog, d Decision) []value.Map {
 				}
 				for _, a := range cl.Paths {
 					for _, b := range xc.Paths {
-						match = match || under(a.Path, b.Path) || under(b.Path, a.Path)
+						match = match || selectorsOverlap(a, b)
 					}
 				}
 			}
@@ -623,6 +626,21 @@ func connected(c Catalog, d Decision) []value.Map {
 	}
 	sort.Slice(out, func(i, j int) bool { return value.String(out[i]["id"]) < value.String(out[j]["id"]) })
 	return out
+}
+
+func selectorsOverlap(a, b Selector) bool {
+	if a.Kind == "file" {
+		return matches(b, a.Path)
+	}
+	if b.Kind == "file" {
+		return matches(a, b.Path)
+	}
+	if a.Kind == "glob" || b.Kind == "glob" {
+		// Glob/directory and glob/glob overlap cannot be disproved by literal
+		// ancestry. Let the bounded investigator assess these candidates.
+		return true
+	}
+	return under(a.Path, b.Path) || under(b.Path, a.Path)
 }
 
 func (s *Store) ResolveQuestion(ctx context.Context, id, answer, source string, scope Scope) (Catalog, error) {
@@ -646,21 +664,24 @@ func (s *Store) ResolveQuestion(ctx context.Context, id, answer, source string, 
 			if q.ID != id {
 				continue
 			}
-			if q.Disposition != "" {
+			if q.Disposition != "" && (q.Disposition != "user_resolved" || resolutionCurrent(*c, *q)) {
 				return errors.New("question already resolved")
 			}
+			q.Governing = questionGoverning(*c, *q)
 			q.Answer = answer
 			q.Source = source
 			q.Scope = &scope
 			q.Disposition = "user_resolved"
 			// Keep original decisions intact. The exact scoped answer is a new
 			// commitment; narrower scopes never implicitly override old constraints.
-			d := Decision{ID: "resolution-" + value.Hash([]byte(id))[:24], Revision: 1, Constraint: answer, Rationale: q.Text, UnsafeSimplification: "Ignore the scoped user resolution", Consequence: "Reintroduce the recorded contradiction", Scope: scope, Status: "confirmed", Sources: []string{source}, DiscoveredAt: now(), VerifiedAt: now(), Verification: "explicit user resolution of " + id}
+			decisionID := resolutionID(id)
+			d := Decision{ID: decisionID, Revision: len(c.Decisions[decisionID]) + 1, Constraint: answer, Rationale: q.Text, UnsafeSimplification: "Ignore the scoped user resolution", Consequence: "Reintroduce the recorded contradiction", Scope: scope, Status: "confirmed", Sources: []string{source}, DiscoveredAt: now(), VerifiedAt: now(), Verification: "user-resolution-" + value.MustDigest([]any{id, source, scope, q.Governing, len(c.Decisions[decisionID])})[:24], RevisionSource: source, RevisionQuote: answer}
 			c.Assessments[d.Verification] = Assessment{Decision: d.ID, Supported: true, Explanation: "Exact sourced user answer", Execution: "user:" + source, At: d.VerifiedAt, AuthoritySource: source, AuthorityQuote: answer, Subject: AssessmentSubject(d)}
 			if err := ValidateDecision(d, *c, s.Policy); err != nil {
 				return err
 			}
-			c.Decisions[d.ID] = []Decision{d}
+			c.Decisions[d.ID] = append(c.Decisions[d.ID], d)
+			c.Coverage.Candidates[d.ID] = "accepted"
 			return nil
 		}
 		return errors.New("unknown decision question")

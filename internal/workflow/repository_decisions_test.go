@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,100 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
+
+type decisionAPI func(context.Context, string, string, value.Map) (any, error)
+
+func (f decisionAPI) Call(ctx context.Context, method, path string, body value.Map) (any, error) {
+	return f(ctx, method, path, body)
+}
+
+func TestDecisionWorkflowResumesRetainedPinBeforeLiveTip(t *testing.T) {
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		b, err := tasks.Git(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	git("init")
+	git("branch", "-M", "main")
+	git("config", "user.name", "Fixture")
+	git("config", "user.email", "fixture@example.test")
+	file := filepath.Join(dir, "source.go")
+	if err := os.WriteFile(file, []byte("original behavior"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-m", "initial")
+	old := git("rev-parse", "HEAD")
+	engine := &Engine{Config: config.Loader{Locations: loc}}
+	r := Runtime{Engine: engine, Locations: loc, Repository: "github.com/o/r", Directory: dir}
+	s, err := r.decisionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip := old
+	r.API = decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+		switch path {
+		case "repos/o/r":
+			return value.Map{"default_branch": "main"}, nil
+		case "repos/o/r/git/ref/heads/main":
+			return value.Map{"object": value.Map{"sha": tip}}, nil
+		default:
+			if strings.HasPrefix(path, "repos/o/r/pulls?state=all") {
+				return []any{}, nil
+			}
+			return nil, fmt.Errorf("unexpected API %s %s", method, path)
+		}
+	})
+	discovered := []string{}
+	base := &SDKWorker{Provider: agents.Codex, Model: "fixture-model", Config: engine.Config, Backend: leafBackend(func(_ context.Context, req agents.Request) (agents.Response, error) {
+		m, err := value.Object([]byte(req.Prompt))
+		if err != nil {
+			return agents.Response{}, err
+		}
+		report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{}, "summary": "fixture"}
+		switch value.String(m["role"]) {
+		case "repository-decision-plan-areas":
+			report["areas"] = []any{}
+		case "repository-decision-discover":
+			src := value.Obj(value.Obj(m["inputs"])["source"])
+			discovered = append(discovered, value.String(src["commit"]))
+			report["candidates"] = []any{}
+		default:
+			return agents.Response{}, fmt.Errorf("unexpected role %v", m["role"])
+		}
+		data, err := json.Marshal(report)
+		return agents.Response{Text: string(data)}, err
+	})}
+	r.DecisionWorker = &DecisionInvestigator{Base: base, Store: s, Locations: loc, Directory: dir, API: r.API}
+	request := Request{ID: "bootstrap", Invocation: config.Invocation{Skill: config.RepoDecisions, Options: value.Map{"budget": 1}}}
+	if _, err := r.decisions(ctx, request); err == nil || !strings.Contains(err.Error(), "budget") {
+		t.Fatal("expected budget stop", err)
+	}
+	if err := os.WriteFile(file, []byte("new behavior"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-m", "advance default branch")
+	tip = git("rev-parse", "HEAD")
+	request.Invocation.Options = value.Map{"budget": 100}
+	out, err := r.decisions(ctx, request)
+	if err != nil || !out.Complete {
+		t.Fatal(out, err)
+	}
+	c, err := s.Read("")
+	if err != nil || !c.Coverage.Complete || c.Coverage.Commit != tip {
+		t.Fatal(c.Coverage, err)
+	}
+	if !value.Equal(discovered, []string{old, tip}) {
+		t.Fatal("did not finish old pin before catch-up", discovered)
+	}
+}
 
 func TestContextAdmissionCountsArgumentsResponsesAndCancels(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

@@ -432,6 +432,18 @@ func (r *Runtime) decisions(ctx context.Context, request Request) (Outcome, erro
 		return Outcome{}, err
 	}
 	defer unlock()
+	// Finish the retained pin before advancing to the live tip. Inventory must
+	// not discard incomplete coverage when the default branch moves.
+	retained, err := s.Read("")
+	if err != nil {
+		return Outcome{}, err
+	}
+	if retained.Coverage.Commit != "" && retained.Coverage.Commit != revision && !retained.Coverage.Complete {
+		c, err := controller.Bootstrap(ctx, retained.Coverage.Commit)
+		if err != nil {
+			return Outcome{ID: request.ID, Report: value.Map{"coverage_complete": c.Coverage.Complete, "questions": c.Coverage.Questions}}, err
+		}
+	}
 	if _, err = controller.Inventory(ctx, revision); err != nil {
 		return Outcome{}, err
 	}
