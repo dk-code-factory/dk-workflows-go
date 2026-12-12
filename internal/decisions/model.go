@@ -133,6 +133,7 @@ type Question struct {
 	Answer      string   `json:"answer,omitempty"`
 	Scope       *Scope   `json:"scope,omitempty"`
 	Source      string   `json:"source,omitempty"`
+	Governing   string   `json:"governing,omitempty"`
 }
 type Coverage struct {
 	PlanPages  int               `json:"plan_pages"`

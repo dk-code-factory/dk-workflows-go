@@ -80,6 +80,10 @@ Each native session runs in an isolated working directory with shell/native tool
 
 Bootstrap completes only after all planned intervals, candidate assessments and required investigation questions have dispositions. Budget stops preserve incomplete coverage and pause dependent work. Completed phases reuse validated native receipts when an explicit model and unchanged inputs permit reuse. Unfinished claims require the existing explicit `--recover` mechanism; retries and cycle budgets are not reset.
 
+If the default branch advances during incomplete discovery, the workflow resumes the retained commit before catching up to the current tip. Reconciliation includes repository-wide, conditional and potentially overlapping glob scopes; path separation is used only when it proves topics disjoint. Path retrieval keeps constraints without path selectors for explicit behavior and condition evaluation.
+
+Saved user answers bind to the question's governing decision projections and proof identities. Reverification dates and unrelated catalog changes preserve an answer. Changed governing evidence makes the answer stale and blocks dependent work until an explicit answer renews it; renewal appends history. Older answers without a governing binding remain retained but need renewal before reuse.
+
 An unresolved material contradiction receives at most three fresh investigation rounds, then requires a user answer. Missing historical intent stays provisional. Capture the exact user statement with `decisions capture`, then use `decisions answer` with its source ID, question ID, exact `answer`, and explicit `scope`. The answer is retained privately and reused only for tasks fully covered by that scope and unchanged governing evidence. Original decisions remain available. `decisions area` and `decisions record` admit structured append-only revisions; changing confirmed intent/scope or retiring it requires authoritative revision evidence.
 
 ## Configuration

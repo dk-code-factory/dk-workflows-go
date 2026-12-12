@@ -74,7 +74,9 @@ func matches(sel Selector, p string) bool {
 }
 func pathSignal(d Decision, q Query) bool {
 	for _, cl := range d.Scope.Clauses {
-		if cl.RepositoryWide && (len(q.Paths)+len(q.OldPaths)+len(q.Directories) > 0) {
+		if len(cl.Paths) == 0 && (len(q.Paths)+len(q.OldPaths)+len(q.Directories) > 0) {
+			// Behavioral/area clauses have no path restriction. Keep them for
+			// applicability evaluation even without a lexical or semantic hit.
 			return true
 		}
 		for _, sel := range cl.Paths {
@@ -350,7 +352,7 @@ func candidates(c Catalog, q Query, offset, budget int, semantic map[string]bool
 		if signals > 0 && (matched == 0 || q.Intersection && matched < signals) {
 			global := false
 			for _, cl := range d.Scope.Clauses {
-				global = global || cl.RepositoryWide && len(cl.Paths)+len(cl.Areas)+len(cl.Conditions)+len(cl.ExcludedConditions) == 0
+				global = global || len(cl.Paths)+len(cl.Areas) == 0
 			}
 			if !global || q.Intersection && !forceGlobal {
 				continue
@@ -369,6 +371,9 @@ func candidates(c Catalog, q Query, offset, budget int, semantic map[string]bool
 			if status != "retired" && c.Sources[src].Stale {
 				status = "stale"
 			}
+		}
+		if staleResolution(c, d.ID) {
+			status = "stale"
 		}
 		if d.OverlayPR != "" && d.OverlayPR != q.PR {
 			app = "excluded"
@@ -595,7 +600,7 @@ func (s *Store) ResolveContext(ctx context.Context, q Query) (value.Map, error) 
 		for _, id := range d.Conflicts {
 			settled := false
 			for _, question := range c.Coverage.Questions {
-				if question.ID == id && question.Disposition == "user_resolved" && question.Scope != nil && !c.Sources[question.Source].Stale {
+				if question.ID == id && question.Disposition == "user_resolved" && question.Scope != nil && resolutionCurrent(c, question) && s.Policy.Authoritative(c.Sources[question.Source]) {
 					scopeDecision := Decision{Scope: *question.Scope}
 					if coversTask(scopeDecision.Scope, q, c) && m.Status != "stale" {
 						settled = true
@@ -607,7 +612,7 @@ func (s *Store) ResolveContext(ctx context.Context, q Query) (value.Map, error) 
 		}
 		projection = append(projection, value.Map{"decision": d, "sources": srcs, "applicability": m.Applicability, "uncertain": m.Uncertain, "scoped_resolutions": exceptions, "assessment_state": state, "superseded_within_task_by": superseded})
 		proofs = append(proofs, m.Proof)
-		blocked = blocked || unresolved || m.Status == "conflicting" && len(d.Conflicts) == 0
+		blocked = blocked || unresolved || staleResolution(c, d.ID) || m.Status == "conflicting" && len(d.Conflicts) == 0
 	}
 	hash := value.MustDigest(value.Map{"query": queryHash(q), "projection": projection})
 	// The complete projection stays private. Agents receive bounded commitments
