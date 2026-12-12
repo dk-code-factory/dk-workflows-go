@@ -137,3 +137,24 @@ func TestScheduledManagedReviewRequiresRunBeforeAnyWork(t *testing.T) {
 		t.Fatal(err, calls)
 	}
 }
+
+func TestFailedOptionalBoundaryCannotSatisfyRequiredStage(t *testing.T) {
+	request := scheduledRequest()
+	options := value.Map{"reviewers": []any{value.Map{"skill": "test:shared", "schedule": "start"}}}
+	request.Invocation.Options["tasks"] = []any{
+		value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "required": false, "options": options},
+		value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "required": true, "options": options},
+	}
+	finalized := false
+	e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
+		if r.Invocation.Skill == "test:shared" {
+			return Outcome{}, errors.New("review failed")
+		}
+		finalized = true
+		return Outcome{Complete: true}, nil
+	}))
+	_, err := e.Execute(context.Background(), request)
+	if err == nil || finalized {
+		t.Fatal("failed optional stage bypassed required boundary review", err, finalized)
+	}
+}

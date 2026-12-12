@@ -96,6 +96,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 	if seen == nil {
 		seen = map[string]bool{}
 	}
+	planned := map[string]bool{}
 	for _, group := range groups {
 		var matching []config.Invocation
 		for _, call := range group {
@@ -106,10 +107,10 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			if schedule == phase || schedule == "both" && (phase == "start" || phase == "end") {
 				if phase != "each_cycle" {
 					key := value.MustDigest(call)
-					if seen[key] {
+					if seen[key] || planned[key] {
 						continue
 					}
-					seen[key] = true
+					planned[key] = true
 				}
 				matching = append(matching, call)
 			}
@@ -153,6 +154,17 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 		}
 	}
 	outcomes, err := local.groups(ctx, request, selected, ancestors)
+	if phase != "each_cycle" {
+		index := 0
+		for _, group := range selected {
+			for _, call := range group {
+				if index < len(outcomes) && outcomes[index].Complete && outcomes[index].Error == "" {
+					seen[value.MustDigest(call)] = true
+				}
+				index++
+			}
+		}
+	}
 	return aggregate(request.ID, outcomes), err
 }
 
