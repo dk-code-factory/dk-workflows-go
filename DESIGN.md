@@ -22,7 +22,10 @@ review stage (default), once at run start, once at run end, or at both boundarie
 The fix/review planner extracts distinct reviewer stages from its task list and
 runs boundary phases before tasks and before finalizers. Identical reviewer
 invocations share boundary work even across different stages. Each boundary has its own
-task identity; sequential/parallel ordering, capacity and required-work gates still
+task identity based on the reviewer's first declared slot, pinned before any stage
+executes. This identity also applies when an earlier optional stage stops before
+reaching that slot. Duplicate stages share failed dispositions and cannot grant
+an automatic retry. Sequential/parallel ordering, capacity and required-work gates still
 apply. Ordinary review stages keep their original IDs and input captures when no
 boundary reviewers are selected. Boundary reviewers are semantic leaves so nested
 workflows and deterministic handlers cannot escape the phase accounting.

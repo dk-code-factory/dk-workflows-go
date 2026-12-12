@@ -32,11 +32,30 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 	var all []Outcome
 	seen := map[string]bool{}
 	failed := map[string]Outcome{}
+	// Pin each reviewer's first declared slot before executing any stage. A
+	// failed optional stage may stop before reaching that reviewer; a later
+	// stage must still claim the same retained task, including on next resume.
+	ids := map[string]string{}
+	plans := make([][][]config.Invocation, len(stages))
 	for n, call := range stages {
 		groups, _, err := e.Config.Plan(call.Skill, "reviewers", e.Repository, e.Upstream, call.Options)
 		if err != nil {
 			return all, err
 		}
+		plans[n] = groups
+		index := 0
+		for _, group := range groups {
+			for _, reviewer := range group {
+				key := value.MustDigest(reviewer)
+				if (reviewer.Schedule == phase || reviewer.Schedule == "both") && ids[key] == "" {
+					ids[key] = fmt.Sprintf("%s/reviewer-stages/%d/%s/%d", request.ID, n, phase, index)
+				}
+				index++
+			}
+		}
+	}
+	for n, call := range stages {
+		groups := plans[n]
 		if !hasReviewerPhase(groups, phase) {
 			continue
 		}
@@ -46,6 +65,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		child.ReviewerPhase = phase
 		child.seenReviewers = seen
 		child.failedReviewers = failed
+		child.reviewerIDs = ids
 		child.Inputs = value.Merge(request.Inputs, value.Map{"previous": dependencyOutcomes(append(prior[:len(prior):len(prior)], all...))})
 		out, err := e.execute(ctx, child, ancestors)
 		out.Optional = !call.Required

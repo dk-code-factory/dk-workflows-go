@@ -24,6 +24,7 @@ type Request struct {
 	reviewersInPlan bool
 	seenReviewers   map[string]bool
 	failedReviewers map[string]Outcome
+	reviewerIDs     map[string]string
 }
 type Outcome struct {
 	ID            string    `json:"id"`
@@ -194,6 +195,9 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 		for n, call := range group {
 			n, call := n, call
 			id := fmt.Sprintf("%s/%d", parent.ID, index+n)
+			if stable := parent.reviewerIDs[value.MustDigest(call)]; parent.ReviewerPhase != "" && stable != "" {
+				id = stable
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()

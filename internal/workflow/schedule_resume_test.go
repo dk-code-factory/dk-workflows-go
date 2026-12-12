@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -78,5 +79,58 @@ func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
 	managed.Start.Run, managed.Start.Cycle, managed.Start.Fresh = "run-2", "cycle-1", false
 	if out, err := managed.Execute(ctx, request); err != nil || out.Reused || calls != 3 {
 		t.Fatal(out, err, calls)
+	}
+}
+
+func TestBoundaryFirstDeclarationRetainsLaterStageCompletion(t *testing.T) {
+	store, err := tasks.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "https://github.com/o/r/pull/1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guidance := filepath.Join(t.TempDir(), "guidance")
+	if err := storage.Atomic(guidance, []byte("review guidance")); err != nil {
+		t.Fatal(err)
+	}
+	blockerCalls, sharedCalls, calls := 0, 0, 0
+	worker := workerFunc(func(_ context.Context, r Request) (Outcome, error) {
+		calls++
+		complete := true
+		if r.Invocation.Instructions == "blocker" {
+			blockerCalls++
+			complete = blockerCalls > 1
+		} else {
+			sharedCalls++
+		}
+		report := value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}}
+		original, _ := value.Canonical(report)
+		id := "fixture-" + strconv.Itoa(calls)
+		return Outcome{Complete: complete, Original: original, Report: report, Evidence: id,
+			NativeReceipt: value.Map{"taskId": id, "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
+	})
+	managed := &ManagedWorker{Store: store, Worker: worker, Start: tasks.StartOptions{Run: "run", Cycle: "cycle-1"}, Spec: func(_ context.Context, r Request) (value.Map, error) {
+		return value.Map{"repository": store.Subject["repository"], "pr": store.Subject["pr"],
+			"task":         value.Map{"id": r.ID, "instructions": r.Invocation.Instructions},
+			"skill":        value.Map{"identity": "test:review", "resources": value.Map{"guidance": guidance}},
+			"instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{"assignment": r.Inputs},
+			"cacheable": false, "go_reviewer_identity": value.MustDigest(r.Invocation),
+			"native_review": value.Map{"schema": 2, "required": true, "skill_version": "fixture-v1", "passes": []any{}}}, nil
+	}}
+	request := scheduledRequest()
+	shared := value.Map{"instructions": "shared", "schedule": "start"}
+	request.Invocation.Options["tasks"] = []any{
+		value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "required": false, "options": value.Map{"execution": "sequential", "reviewers": []any{value.Map{"instructions": "blocker", "schedule": "start"}, shared}}},
+		value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{"execution": "sequential", "reviewers": []any{shared}}},
+	}
+	request.Invocation.Options["finalizers"] = []any{}
+	e := reviewerEngine(t, managed)
+	if out, err := e.Execute(context.Background(), request); err != nil || !out.Complete || sharedCalls != 1 {
+		t.Fatal(out, err, sharedCalls)
+	}
+	// First stage now reaches the shared reviewer. It must find the completed
+	// original from the later stage, rather than execute under another task ID.
+	managed.Store = &tasks.Store{Root: store.Root, Subject: store.Subject}
+	managed.Start.Cycle = "cycle-2"
+	if out, err := e.Execute(context.Background(), request); err != nil || !out.Complete || sharedCalls != 1 || blockerCalls != 2 {
+		t.Fatal(out, err, sharedCalls, blockerCalls)
 	}
 }
