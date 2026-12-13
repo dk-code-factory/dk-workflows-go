@@ -9,6 +9,10 @@ on:
   workflow_call:
 permissions:
   contents: read
+concurrency:
+  # Keep release verification independent from ordinary CI on the same ref.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     name: Go ${{ matrix.go }} / ${{ matrix.os }}
