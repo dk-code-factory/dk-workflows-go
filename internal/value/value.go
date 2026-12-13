@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"reflect"
 	"strconv"
 	"strings"
@@ -28,6 +29,11 @@ func Decode(data []byte) (any, error) {
 	var trailing any
 	if err := d.Decode(&trailing); err != io.EOF {
 		return nil, errors.New("multiple or malformed JSON values")
+	}
+	// Reject numbers outside the canonical representation at the input boundary,
+	// before callers use Clone or MustDigest on otherwise valid JSON.
+	if _, err := normalizeNumbers(v); err != nil {
+		return nil, fmt.Errorf("invalid JSON number: %w", err)
 	}
 	return v, nil
 }
@@ -113,8 +119,25 @@ func Int(v any) int {
 	case float64:
 		return int(n)
 	case json.Number:
-		i, _ := strconv.Atoi(string(n))
-		return i
+		if i, err := strconv.Atoi(string(n)); err == nil {
+			return i
+		}
+		// Integer schemas also accept decimal and exponent notation. Check the
+		// magnitude before exact parsing so extreme exponents cannot expand into
+		// arbitrarily large integers. Preserve precision near the int limits.
+		f, err := n.Float64()
+		limit := math.Ldexp(1, strconv.IntSize-1)
+		if err != nil || f == 0 || f < -limit || f > limit || math.Trunc(f) != f {
+			return 0
+		}
+		r, ok := new(big.Rat).SetString(string(n))
+		if !ok || !r.IsInt() || !r.Num().IsInt64() {
+			return 0
+		}
+		i := r.Num().Int64()
+		if int64(int(i)) == i {
+			return int(i)
+		}
 	}
 	return 0
 }

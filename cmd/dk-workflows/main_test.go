@@ -5,11 +5,40 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
+
+func TestCLIRejectsUncanonicalizableNumbersBeforeProcessingInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		args        []string
+	}{
+		{"publication expected", `{"expected":{"value":1e9999},"approved":{}}`, []string{"publication", "prepare", "--kind", "edit-pr", "--pr", "https://github.com/o/r/pull/1"}},
+		{"publication approved", `{"expected":{},"approved":{"value":1e9999}}`, []string{"publication", "prepare", "--kind", "edit-pr", "--pr", "https://github.com/o/r/pull/1"}},
+		{"preference preparation", `{"upsert":1e400}`, []string{"preferences", "prepare", "--repository", "remote:github.com/o/r"}},
+		{"preference handoff", `{"paths":[],"condition_context":{"value":1e400}}`, []string{"preferences", "handoff", "--repository", "remote:github.com/o/r"}},
+		{"invocation", `{"invocation":{"skill":"dk-workflows:dk-ci","options":{"timeout_seconds":1e400}}}`, []string{"run", "--runtime", t.TempDir()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := filepath.Join(t.TempDir(), "input.json")
+			if err := os.WriteFile(input, []byte(tc.input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, diagnostics bytes.Buffer
+			err := command(context.Background(), append(tc.args, "--input", input), &out, &diagnostics, storage.Locations{Home: t.TempDir()})
+			if err == nil || !strings.Contains(err.Error(), "invalid JSON number") {
+				t.Fatalf("expected numeric input error, got %v", err)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("produced output for rejected input: %s", out.String())
+			}
+		})
+	}
+}
 
 func TestCLIReadsDefaultsWithoutCreatingPrivateState(t *testing.T) {
 	home := t.TempDir()

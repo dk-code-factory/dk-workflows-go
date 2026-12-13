@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,13 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
+
+func TestDecodeReportRejectsOverflowBeforeRecording(t *testing.T) {
+	_, err := DecodeReport(`{"complete":true,"findings":[],"evidence":[],"summary":"done","n":1e400}`)
+	if err == nil || !strings.Contains(err.Error(), "invalid JSON number") {
+		t.Fatalf("expected structured numeric input error, got %v", err)
+	}
+}
 
 type leafBackend func(context.Context, agents.Request) (agents.Response, error)
 

@@ -3,9 +3,42 @@ package config
 import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestScopeRejectsOverflowingJSONNumbers(t *testing.T) {
+	l := loader(t)
+	p, err := l.ScopePath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(p, []byte(`{"extensions":{"value":1e1000}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = l.Effective("dk-workflows:dk-ci", "github.com/o/r", "", nil); err == nil || !strings.Contains(err.Error(), "invalid JSON number") {
+		t.Fatalf("expected numeric input error, got %v", err)
+	}
+}
+
+func TestIntegralDecimalOptionsRetainTheirValue(t *testing.T) {
+	options, err := value.Object([]byte(`{"timeout_seconds":600.0,"pending_extension_seconds":6e2,"max_pending_extensions":0}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := loader(t).Effective("dk-workflows:dk-ci", "github.com/o/r", "", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value.Int(r.Options["timeout_seconds"]) != 600 || value.Int(r.Options["pending_extension_seconds"]) != 600 {
+		t.Fatal("lost integral decimal CI duration", r.Options)
+	}
+}
 
 func loader(t *testing.T) Loader {
 	t.Helper()
