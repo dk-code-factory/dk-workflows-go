@@ -93,6 +93,7 @@ func TestLeafConcurrencySharedAcrossPlans(t *testing.T) {
 	}
 }
 func TestRepositoryWritesCompareCurrentBytesAndRejectSymlinks(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	root := t.TempDir()
 	tools, e := RepositoryTools(root, true)
 	if e != nil {

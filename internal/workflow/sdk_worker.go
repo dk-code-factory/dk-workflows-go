@@ -301,7 +301,20 @@ func parseReport(text string) (value.Map, error) {
 	return report, nil
 }
 
-var editLock sync.Mutex
+// repositoryEditLock serializes edits in the same physical parent directory.
+// Directory identity covers filename aliases and remains stable across file replacement.
+// Keep lock files in private state rather than adding files to the checkout.
+func repositoryEditLock(path string) (string, error) {
+	state, err := storage.Default().Path("tasks")
+	if err != nil {
+		return "", err
+	}
+	identity, err := storage.DirectoryIdentity(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(state, "source-edit-locks", value.Hash([]byte(identity))+".lock"), nil
+}
 
 func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
 	root, e := filepath.EvalSymlinks(directory)
@@ -443,33 +456,44 @@ func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
 			if e != nil {
 				return nil, e
 			}
-			editLock.Lock()
-			defer editLock.Unlock()
-			previous, e := os.ReadFile(path)
-			mode := os.FileMode(0644)
+			if e = ctx.Err(); e != nil {
+				return nil, e
+			}
+			if len(args.Content) > 8<<20 {
+				return nil, errors.New("source content exceeds limit")
+			}
+			if args.Expected == "" {
+				if e = os.MkdirAll(filepath.Dir(path), 0755); e != nil {
+					return nil, e
+				}
+				path, e = resolve(args.Path, false)
+				if e != nil {
+					return nil, e
+				}
+			}
+			lockPath, e := repositoryEditLock(path)
+			if e != nil {
+				return nil, e
+			}
+			unlock, e := storage.Lock(ctx, lockPath)
+			if e != nil {
+				return nil, e
+			}
+			defer unlock()
+			previous, mode, e := storage.ReadRegular(path, 8<<20)
 			if errors.Is(e, os.ErrNotExist) {
+				mode = 0644
 				if args.Expected != "" {
 					return nil, errors.New("source no longer exists")
 				}
 			} else if e != nil {
 				return nil, e
 			} else {
-				info, e := os.Lstat(path)
-				if e != nil {
-					return nil, e
-				}
-				if !info.Mode().IsRegular() {
-					return nil, errors.New("write target must be a regular file")
-				}
-				mode = info.Mode().Perm()
 				if args.Expected == "" || value.Hash(previous) != args.Expected {
 					return nil, errors.New("source changed since read")
 				}
 			}
 			if e = ctx.Err(); e != nil {
-				return nil, e
-			}
-			if e = os.MkdirAll(filepath.Dir(path), 0755); e != nil {
 				return nil, e
 			}
 			temp, e := os.CreateTemp(filepath.Dir(path), ".workflow-edit-")

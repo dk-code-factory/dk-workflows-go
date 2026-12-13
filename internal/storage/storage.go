@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,4 +233,54 @@ func Outside(path, root string) error {
 		return errors.New("private workflow state must remain outside repositories")
 	}
 	return nil
+}
+
+// DirectoryIdentity identifies the physical directory independently of path spelling.
+func DirectoryIdentity(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("edit parent must be a directory")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", errors.New("directory identity unavailable")
+	}
+	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino), nil
+}
+
+// ReadRegular opens without following the final symlink or blocking on a FIFO.
+// The descriptor type and bounded read also cover replacement and file growth.
+func ReadRegular(path string, limit int64) ([]byte, os.FileMode, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, errors.New("file must be a bounded regular file")
+	}
+	// O_NONBLOCK avoids blocking if a regular file is replaced by a FIFO before
+	// open; O_NOFOLLOW rejects final symlinks atomically with opening the file.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	info, err = f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, 0, errors.New("file must be a bounded regular file")
+	}
+	previous, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, 0, err
+	}
+	if int64(len(previous)) > limit {
+		return nil, 0, errors.New("file exceeds read limit")
+	}
+	return previous, info.Mode().Perm(), nil
 }
