@@ -117,10 +117,20 @@ func TestSearchSignalsPagingAndPinnedSnapshot(t *testing.T) {
 	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "code", strings.Repeat("oversized proof \"\n", 10000))
-	for n := 0; n < 90; n++ {
-		d := decision(fmt.Sprintf("d-%03d", n), scoped("other"))
-		d.Constraint = "Unassigned semantic constraint on Paxos SELECT"
-		put(t, s, d)
+	// Seed all 90 valid decisions in one durable fixture snapshot.
+	if _, err := s.Update(context.Background(), "", func(c *Catalog) error {
+		for n := 0; n < 90; n++ {
+			d := decision(fmt.Sprintf("d-%03d", n), scoped("other"))
+			d.Constraint = "Unassigned semantic constraint on Paxos SELECT"
+			if err := ValidateDecision(d, *c, s.Policy); err != nil {
+				return err
+			}
+			c.Decisions[d.ID] = []Decision{d}
+			c.Coverage.Candidates[d.ID] = "origins"
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	put(t, s, decision("z-target", scoped("src/net")))
 	q := Query{Paths: []string{"src/net/a"}, Query: "Paxos", SemanticBudget: 1}
