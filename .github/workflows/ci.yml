@@ -12,6 +12,7 @@ permissions:
 concurrency:
   # Keep release verification independent from ordinary CI on the same ref.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # Main and release verification finish even when a newer run is queued.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
