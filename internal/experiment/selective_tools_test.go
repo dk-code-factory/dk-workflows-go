@@ -264,7 +264,7 @@ func searchSchema(t *testing.T, root string) *jsonschema.Schema {
 
 func TestSelectiveSearchAcceptsObservedNativeContextRequests(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root := sourceFixture(t, "needle\n")
 	// These three context-14 calls were rejected before handler entry in the
 	// original Codex 1309 run. The other contexts reproduce observed requests
 	// across Claude and Codex stages, including the largest observed value65.
