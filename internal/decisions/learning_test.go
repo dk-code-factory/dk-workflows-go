@@ -27,6 +27,7 @@ func TestConnectedIncludesPotentialScopeOverlaps(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			a := decision("a", Scope{Statement: "first", Clauses: []Clause{tt.a}})
 			b := decision("b", Scope{Statement: "second", Clauses: []Clause{tt.b}})
 			c := Catalog{Decisions: map[string][]Decision{"a": {a}, "b": {b}}}
@@ -57,6 +58,7 @@ func TestConditionalConstraintsSurviveRetrieval(t *testing.T) {
 		{"unrelated-text", Query{Query: "cleanup unrelated memory"}, "uncertain"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := s.Search(tt.q)
 			if err != nil {
 				t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 // and checks that no legacy match/context was lost. It makes no provider calls
 // and does not estimate tokens from byte counts.
 func TestSelectiveTraceReplay(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("SOURCE_TRACE_ROOT")
 	if root == "" {
 		t.Skip("set SOURCE_TRACE_ROOT to immutable experiment artifacts")

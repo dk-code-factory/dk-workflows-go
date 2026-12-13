@@ -45,6 +45,7 @@ func journal(t *testing.T) Journal {
 	return j
 }
 func TestUncertainPublicationNeverResends(t *testing.T) {
+	t.Parallel()
 	j := journal(t)
 	m, e := j.Prepare(context.Background(), "edit-pr", "https://github.com/o/r/pull/1", value.Map{"head": "head"}, value.Map{"edit_pr": true})
 	if e != nil {
@@ -71,6 +72,7 @@ func TestUncertainPublicationNeverResends(t *testing.T) {
 	}
 }
 func TestReadinessFailurePreservesReceipt(t *testing.T) {
+	t.Parallel()
 	j := journal(t)
 	m, e := j.Prepare(context.Background(), "edit-pr", "target", value.Map{}, value.Map{})
 	if e != nil {
@@ -95,6 +97,7 @@ func TestReadinessFailurePreservesReceipt(t *testing.T) {
 }
 
 func TestReconcileNeverMarksUnsentPreparationAsPublished(t *testing.T) {
+	t.Parallel()
 	j := journal(t)
 	ctx := context.Background()
 	m, err := j.Prepare(ctx, "edit-pr", "target", value.Map{}, value.Map{})

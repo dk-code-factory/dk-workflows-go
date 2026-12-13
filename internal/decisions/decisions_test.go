@@ -85,6 +85,7 @@ func TestScopeClausesBoundariesAndUncertainty(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, _, _ := evaluate(Decision{Scope: tt.scope}, tt.q, c)
 			if got != tt.want {
 				t.Fatalf("got %s want %s", got, tt.want)

@@ -11,6 +11,7 @@ import (
 )
 
 func TestRetainedDeadlineAndSinglePendingExtension(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	now := time.Unix(1000, 0)
 	options := Options{Timeout: time.Minute, Extension: time.Minute, Clock: func() time.Time { return now }}
@@ -55,6 +56,7 @@ func TestRetainedDeadlineAndSinglePendingExtension(t *testing.T) {
 	}
 }
 func TestCorruptDeadlineAndDeniedAccessPreserved(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	const pr = "https://github.com/o/r/pull/1"
 	o, e := Open(loc, "", pr, "head", Options{})

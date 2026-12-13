@@ -14,6 +14,7 @@ import (
 // Read-only API validation spends no provider quota and never saves to the
 // user's workflow catalog. Full native discovery is a separate opt-in exercise.
 func TestLiveScyllaDecisionEvidence(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("DK_WORKFLOWS_LIVE_SCYLLA_EVIDENCE") != "1" {
 		t.Skip("explicit live GitHub evidence opt-in required")
 	}

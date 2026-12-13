@@ -51,6 +51,7 @@ func TestUnknownReviewerNamesReceiveDecisionContextInEveryPhase(t *testing.T) {
 	t.Parallel()
 	for _, parentRole := range []string{"", "implementation", "pr-review-coordinator"} {
 		t.Run("parent-"+parentRole, func(t *testing.T) {
+			t.Parallel()
 			calls := 0
 			e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 				calls++
@@ -156,6 +157,7 @@ func TestNativeRoleIsResolvedBeforeToolsPromptAndReceipts(t *testing.T) {
 	t.Parallel()
 	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
 		t.Run(string(provider), func(t *testing.T) {
+			t.Parallel()
 			calls, tools, prepared, receipts := 0, 0, 0, 0
 			w := SDKWorker{Provider: provider, Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}},
 				Backend: leafBackend(func(_ context.Context, r agents.Request) (agents.Response, error) {

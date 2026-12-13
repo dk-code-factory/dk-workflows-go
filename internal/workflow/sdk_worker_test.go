@@ -34,6 +34,7 @@ func TestNativeLeafRestrictionsAndInstructionOnlyAssignments(t *testing.T) {
 	t.Parallel()
 	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
 		t.Run(string(provider), func(t *testing.T) {
+			t.Parallel()
 			var calls, recorded atomic.Int32
 			w := SDKWorker{Provider: provider, Directory: t.TempDir(), Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, OnResult: func(Request, agents.Result) error { recorded.Add(1); return nil }}
 			w.Backend = leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
@@ -96,7 +97,7 @@ func TestLeafConcurrencySharedAcrossPlans(t *testing.T) {
 	}
 }
 func TestRepositoryWritesCompareCurrentBytesAndRejectSymlinks(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Parallel()
 	root := t.TempDir()
 	tools, e := RepositoryTools(root, true)
 	if e != nil {

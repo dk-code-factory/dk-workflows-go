@@ -14,6 +14,7 @@ import (
 // Workflow logic must stay in Go. Native model processes belong to the SDK;
 // this module may invoke only git and gh, with argument arrays and no shell.
 func TestProductionProcessBoundary(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, e error) error {
 		if e != nil {

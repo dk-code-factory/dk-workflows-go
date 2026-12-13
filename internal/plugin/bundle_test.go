@@ -13,6 +13,7 @@ import (
 )
 
 func TestCheckedInPluginIsCompleteAndMatchesGeneratedCatalog(t *testing.T) {
+	t.Parallel()
 	files, err := Bundle()
 	if err != nil {
 		t.Fatal(err)

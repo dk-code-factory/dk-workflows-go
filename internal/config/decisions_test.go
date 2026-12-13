@@ -9,6 +9,7 @@ import (
 )
 
 func TestDecisionConfigurationAdmissionPrecedenceAndCAS(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	p, _ := l.ScopePath("")
 	original := value.Map{"skill_defaults": value.Map{"dk-workflows:dk-ci": value.Map{"options": value.Map{"timeout_seconds": 321}}}}

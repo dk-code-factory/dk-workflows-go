@@ -282,6 +282,8 @@ func TestSelectiveSearchAcceptsObservedNativeContextRequests(t *testing.T) {
 	schema := searchSchema(t, root)
 	for _, c := range cases {
 		t.Run(fmt.Sprintf("%s-context%d", c.path, c.context), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
 			lines := make([]string, 301)
 			for n := range lines {
 				lines[n] = fmt.Sprintf("line%d", n+1)

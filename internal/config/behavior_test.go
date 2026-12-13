@@ -9,6 +9,7 @@ import (
 )
 
 func TestScopedBehaviorReplacementAppendAndNullReset(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	skill := "dk-workflows:dk-ci"
 	user, _ := l.ScopePath("")

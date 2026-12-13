@@ -13,6 +13,7 @@ func TestGlobDirectoryRetrievalKeepsPotentialDescendants(t *testing.T) {
 	t.Parallel()
 	for _, pattern := range []string{"src/**/*.go", "src/net/*.go", "src/n?t/*.go", "src/[nm]et/*.go", "**/*.go"} {
 		t.Run(pattern, func(t *testing.T) {
+			t.Parallel()
 			s, _ := fixture(t)
 			proof(t, s, "proof", "maintainer", "keep callbacks ordered")
 			put(t, s, decision("glob", Scope{Statement: "source files", Clauses: []Clause{{Paths: []Selector{{Kind: "glob", Path: pattern}}}}}))

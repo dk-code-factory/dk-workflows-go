@@ -10,6 +10,7 @@ import (
 )
 
 func TestScopeRejectsOverflowingJSONNumbers(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	p, err := l.ScopePath("")
 	if err != nil {
@@ -27,6 +28,7 @@ func TestScopeRejectsOverflowingJSONNumbers(t *testing.T) {
 }
 
 func TestIntegralDecimalOptionsRetainTheirValue(t *testing.T) {
+	t.Parallel()
 	options, err := value.Object([]byte(`{"timeout_seconds":600.0,"pending_extension_seconds":6e2,"max_pending_extensions":0}`))
 	if err != nil {
 		t.Fatal(err)
@@ -46,11 +48,13 @@ func loader(t *testing.T) Loader {
 	return Loader{storage.Locations{Home: root, Env: func(s string) string { return filepath.Join(root, s) }}}
 }
 func TestAllBundledSchemasAndDefaults(t *testing.T) {
+	t.Parallel()
 	if len(Catalog()) != 30 {
 		t.Fatal("missing skills")
 	}
 	for _, skill := range Catalog() {
 		t.Run(skill, func(t *testing.T) {
+			t.Parallel()
 			if _, e := Defaults(skill); e != nil {
 				t.Fatal(e)
 			}
@@ -58,6 +62,7 @@ func TestAllBundledSchemasAndDefaults(t *testing.T) {
 	}
 }
 func TestExistingScopesPrecedenceAndEmptyPlan(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	repo := "github.com/o/r"
 	upstream := "github.com/up/r"
@@ -89,6 +94,7 @@ func TestExistingScopesPrecedenceAndEmptyPlan(t *testing.T) {
 	}
 }
 func TestDamagedScopeNeverFallsBack(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	p, _ := l.ScopePath("")
 	if e := storage.Write(p, value.Map{"schema_version": 99}); e != nil {
@@ -100,6 +106,7 @@ func TestDamagedScopeNeverFallsBack(t *testing.T) {
 }
 
 func TestLegacyOwnershipRoutesResolveConfiguredCoordinators(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	p, _ := l.ScopePath("")
 	if err := storage.Write(p, value.Map{"processes": value.Map{"pr-iter": value.Map{"routes": value.Map{"own_pr": "custom-fix"}}, "custom-fix": value.Map{"coordinator": value.Map{"skill": "dk-workflows:dk-pr-fix", "options": value.Map{"finalizers": []any{}}}}}}); err != nil {
@@ -116,6 +123,7 @@ func TestLegacyOwnershipRoutesResolveConfiguredCoordinators(t *testing.T) {
 }
 
 func TestScopePathsPreserveLocalCaseAndFoldRemoteCase(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	upper, _ := l.ScopePath("path:/work/Project")
 	lower, _ := l.ScopePath("path:/work/project")

@@ -8,6 +8,7 @@ import (
 )
 
 func TestFreshBypassesOnlyCompletedResult(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, _, c := testStore(t)
 	first, err := s.Start(ctx, c, StartOptions{Run: "run", Cycle: "1"})

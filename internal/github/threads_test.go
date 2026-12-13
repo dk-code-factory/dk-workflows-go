@@ -11,6 +11,7 @@ func connection(nodes []any, more bool, cursor string) value.Map {
 	return value.Map{"nodes": nodes, "pageInfo": value.Map{"hasNextPage": more, "endCursor": cursor}}
 }
 func TestThreadsReadEveryCommentPageAndRejectChangedHead(t *testing.T) {
+	t.Parallel()
 	p := Pull{Repository: "o/r", URL: "https://github.com/o/r/pull/1", Head: strings.Repeat("a", 40), Number: 1}
 	for _, changed := range []bool{false, true} {
 		calls := 0
@@ -39,6 +40,7 @@ func TestThreadsReadEveryCommentPageAndRejectChangedHead(t *testing.T) {
 	}
 }
 func TestChecksPendingPrecedesFailureAndUnknownConclusionsFail(t *testing.T) {
+	t.Parallel()
 	p := Pull{Repository: "o/r", URL: "https://github.com/o/r/pull/1", Head: strings.Repeat("a", 40)}
 	runs := []any{value.Map{"id": 1, "head_sha": p.Head, "name": "failed", "status": "completed", "conclusion": "failure"}, value.Map{"id": 2, "head_sha": p.Head, "name": "pending", "status": "in_progress"}}
 	api := apiFunc(func(_ context.Context, _, path string, _ value.Map) (any, error) {

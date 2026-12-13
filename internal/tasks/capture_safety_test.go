@@ -13,6 +13,7 @@ import (
 )
 
 func TestResourceRejectsAcyclicSymlinkAmplification(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for n := 0; n < 12; n++ {
 		dir := filepath.Join(root, fmt.Sprint(n))
@@ -37,6 +38,7 @@ func TestResourceRejectsAcyclicSymlinkAmplification(t *testing.T) {
 	}
 }
 func TestResourceRejectsInvalidUTF8AndHonorsCancellation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{string([]byte{'x', 0xfe}), string([]byte{'x', 0xff})} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0600); err != nil {
@@ -53,6 +55,7 @@ func TestResourceRejectsInvalidUTF8AndHonorsCancellation(t *testing.T) {
 	}
 }
 func TestResourcePreservesAdmittedFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "file"), []byte("content"), 0755); err != nil {
 		t.Fatal(err)
@@ -68,6 +71,7 @@ func TestResourcePreservesAdmittedFingerprint(t *testing.T) {
 }
 
 func TestResourceCapturerSharesBudgetAndRejectsDepth(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "leaf")
 	if err := os.WriteFile(path, []byte("content"), 0600); err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ func TestRevalidateChecksEveryConsumedEndpointVersion(t *testing.T) {
 	t.Parallel()
 	for _, currentFirst := range []bool{true, false} {
 		t.Run(map[bool]string{true: "current-first", false: "older-first"}[currentFirst], func(t *testing.T) {
+			t.Parallel()
 			s, _ := fixture(t)
 			ctx := context.Background()
 			endpoint := "repos/owner/repo/issues/comments/101"
@@ -107,6 +108,7 @@ func TestFindStatementsPreservesUnicodeOriginalOffsets(t *testing.T) {
 	for _, letter := range []string{"Ⱥ", "K", "中"} {
 		for name, suffix := range map[string]string{"end-of-statement": "", "long-suffix": strings.Repeat("中", 200)} {
 			t.Run(letter+"/"+name, func(t *testing.T) {
+				t.Parallel()
 				s, _ := fixture(t)
 				text := strings.Repeat(letter, 200) + " target rationale " + suffix
 				// Retain the exact JSON statement format captured from GitHub.

@@ -31,6 +31,7 @@ func (o *observedOutput) Write(b []byte) (int, error) {
 }
 
 func TestMCPCancellationUnblocksHostThatStoppedReading(t *testing.T) {
+	t.Parallel()
 	m := testManager(t, func(context.Context, string, Input) (value.Map, error) {
 		t.Error("initialization must not start work")
 		return nil, nil
@@ -137,6 +138,7 @@ func structured(t *testing.T, r value.Map) value.Map {
 }
 
 func TestMCPInitializationValidationAndConcurrentWaitCancellation(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	m := testManager(t, func(ctx context.Context, _ string, in Input) (value.Map, error) {
 		if in.Request != "verbatim\n$(do not execute); 'quote'" {
@@ -188,6 +190,7 @@ func TestMCPInitializationValidationAndConcurrentWaitCancellation(t *testing.T) 
 }
 
 func TestMCPProtocolErrorsAndVersionNegotiation(t *testing.T) {
+	t.Parallel()
 	m := testManager(t, func(context.Context, string, Input) (value.Map, error) { return value.Map{"complete": true}, nil })
 	c := clientFixture(t, m)
 	for _, raw := range []string{"{invalid\n", "[]\n"} {
@@ -214,6 +217,7 @@ func TestMCPProtocolErrorsAndVersionNegotiation(t *testing.T) {
 }
 
 func TestServerEOFCooperativelyCancelsAcceptedNativeWork(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
 		close(started)
@@ -232,6 +236,7 @@ func TestServerEOFCooperativelyCancelsAcceptedNativeWork(t *testing.T) {
 }
 
 func TestRequestIDKeysPreserveNumberPrecisionAndStringIdentity(t *testing.T) {
+	t.Parallel()
 	ids := []string{`9007199254740992`, `9007199254740993`, `"9007199254740992"`, `1e400`}
 	seen := map[string]bool{}
 	for _, raw := range ids {
@@ -259,6 +264,7 @@ func TestRequestIDKeysPreserveNumberPrecisionAndStringIdentity(t *testing.T) {
 }
 
 func TestMCPLargeNumericIDsCancelOnlyMatchingCall(t *testing.T) {
+	t.Parallel()
 	workflowStarted := make(chan struct{})
 	m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
 		close(workflowStarted)

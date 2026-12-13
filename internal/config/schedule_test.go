@@ -8,6 +8,7 @@ import (
 )
 
 func TestReviewerScheduleSchemaAndScopes(t *testing.T) {
+	t.Parallel()
 	l := Loader{Locations: storage.Locations{Home: t.TempDir()}}
 	for _, schedule := range []string{"each_cycle", "start", "end", "both"} {
 		raw := value.Map{"skill": "test:review", "schedule": schedule}

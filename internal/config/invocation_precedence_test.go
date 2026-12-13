@@ -19,6 +19,7 @@ func writeInvocationScope(t *testing.T, l Loader, scope string, settings value.M
 }
 
 func TestConfiguredOptionsRetainScopedPrecedence(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	skill, repo := "dk-workflows:dk-pr-fix", "github.com/o/r"
 	writeInvocationScope(t, l, "", value.Map{"skill_defaults": value.Map{skill: value.Map{"options": value.Map{
@@ -58,6 +59,7 @@ func localOptions(m value.Map) value.Map {
 }
 
 func TestConfiguredRequiredDistinguishesOmittedAndExplicit(t *testing.T) {
+	t.Parallel()
 	for _, inherited := range []bool{false, true} {
 		for _, explicit := range []any{nil, false, true} {
 			l := loader(t)
@@ -86,6 +88,7 @@ func TestConfiguredRequiredDistinguishesOmittedAndExplicit(t *testing.T) {
 }
 
 func TestConfiguredPoliciesReplaceAcrossScopes(t *testing.T) {
+	t.Parallel()
 	l := loader(t)
 	skill, repo, upstream := "dk-workflows:dk-commit-split", "github.com/o/r", "github.com/up/r"
 	prompt := value.Map{"prompt": "Keep independent changes separate"}

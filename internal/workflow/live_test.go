@@ -19,8 +19,10 @@ import (
 // Live checks are separate from unit tests and never load or copy credentials.
 // The caller explicitly prepares a private native runtime and opts into quota use.
 func TestLiveRestrictedLeaves(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
 		t.Run(string(provider), func(t *testing.T) {
+			t.Parallel()
 			if os.Getenv("DK_WORKFLOWS_LIVE_"+strings.ToUpper(string(provider))) != "1" {
 				t.Skip("explicit live provider opt-in required")
 			}

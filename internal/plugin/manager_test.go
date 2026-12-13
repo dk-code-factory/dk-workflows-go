@@ -47,6 +47,7 @@ func waitTerminal(t *testing.T, m *Manager, id string) value.Map {
 }
 
 func TestFIFOImmutableInputWaitOnlyCancellationAndRetainedResults(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var mu sync.Mutex
@@ -117,6 +118,7 @@ func TestFIFOImmutableInputWaitOnlyCancellationAndRetainedResults(t *testing.T) 
 }
 
 func TestQueuedCancellationAndServerClosePreserveAcceptedWork(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	var calls int
 	m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
@@ -158,6 +160,7 @@ func TestQueuedCancellationAndServerClosePreserveAcceptedWork(t *testing.T) {
 }
 
 func TestInterruptedRunsNeverReplayAndLiveForeignOwnerIsRetained(t *testing.T) {
+	t.Parallel()
 	var calls int
 	m := testManager(t, func(context.Context, string, Input) (value.Map, error) {
 		calls++
@@ -202,6 +205,7 @@ func TestInterruptedRunsNeverReplayAndLiveForeignOwnerIsRetained(t *testing.T) {
 }
 
 func TestIncompleteWorkInvalidAdmissionAndAliases(t *testing.T) {
+	t.Parallel()
 	m := testManager(t, func(context.Context, string, Input) (value.Map, error) { return value.Map{"complete": false}, nil })
 	in := inputFixture(t)
 	row, err := m.Start(context.Background(), in)
@@ -237,6 +241,7 @@ func TestIncompleteWorkInvalidAdmissionAndAliases(t *testing.T) {
 }
 
 func TestPersistenceFailureRetainsUnknownOutcome(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	finish := make(chan struct{})
 	m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {

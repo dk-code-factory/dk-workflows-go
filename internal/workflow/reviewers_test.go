@@ -56,6 +56,7 @@ func TestReviewerPhaseFailuresBlockLaterWork(t *testing.T) {
 	t.Parallel()
 	for _, fail := range []string{"test:start", "test:before", "test:end", "finding"} {
 		t.Run(fail, func(t *testing.T) {
+			t.Parallel()
 			var seen []string
 			e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 				seen = append(seen, r.Invocation.Skill)

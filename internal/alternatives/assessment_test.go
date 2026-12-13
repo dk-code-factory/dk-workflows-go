@@ -9,6 +9,7 @@ func featureAssessment() value.Map {
 	return value.Map{"complete": true, "evidence": []any{"issue:1"}, "purpose": "Add API", "scope": "API", "rationale": "new behavior", "work_type": "feature", "mandatory_constraints": []any{"compatibility"}, "rubrics": []any{value.Map{"id": "api", "scope": "API", "rationale": "maintainability", "evidence": []any{"issue:1"}, "work_type": "feature", "weights": value.Map{"quality": 100}, "anchors": value.Map{"quality": value.Map{"0": "unsupported", "50": "partial", "100": "proven"}}}}}
 }
 func TestFeatureRubricExcludesChangeVolumeAndRequiresAnchors(t *testing.T) {
+	t.Parallel()
 	a := featureAssessment()
 	if err := Assessment(a); err != nil {
 		t.Fatal(err)
@@ -31,6 +32,7 @@ func TestFeatureRubricExcludesChangeVolumeAndRequiresAnchors(t *testing.T) {
 	}
 }
 func TestGateRequiresIndependentVerificationAndBlocksInteractions(t *testing.T) {
+	t.Parallel()
 	a := featureAssessment()
 	g := Gate{Target: "target", HasPR: true, Records: map[string]Record{"assessment": {a, "assessment-handle"}, "inventory": {value.Map{"complete": true, "coverage": "all branch decisions", "decisions": []any{}, "evidence": []any{"tree"}}, "inventory-handle"}}}
 	step, err := g.Next()
@@ -67,9 +69,11 @@ func TestGateRequiresIndependentVerificationAndBlocksInteractions(t *testing.T) 
 }
 
 func TestGatePreservesSettledChoicesAcrossSelectionModes(t *testing.T) {
+	t.Parallel()
 	for _, selectedMode := range []string{"manual", "auto"} {
 		for _, currentMode := range []string{"automatic", "manual", "semi-manual"} {
 			t.Run(selectedMode+"-to-"+currentMode, func(t *testing.T) {
+				t.Parallel()
 				a := featureAssessment()
 				option := func(id, kind string, rating int) value.Map {
 					m := value.Map{"id": id, "kind": kind, "production_loc": value.Map{"min": 1, "expected": 2, "max": 3, "reason": "bounded change"}, "complexity": 10, "intrusiveness": 10, "feasible": true, "recommended": true, "material_doubts": []any{}, "evidence": []any{"tree"}, "ratings": value.Map{"quality": rating}, "rating_evidence": value.Map{"quality": "verified against requirements"}}
