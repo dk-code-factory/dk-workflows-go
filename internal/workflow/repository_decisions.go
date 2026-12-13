@@ -27,12 +27,25 @@ type DecisionInvestigator struct {
 	API       github.API
 	Start     tasks.StartOptions
 	Agent     value.Map
+
+	Recovery *RecoveryState
+}
+
+func (w *DecisionInvestigator) copy() DecisionInvestigator {
+	if w.Start.Recover != "" {
+		recoveryState(&w.Recovery)
+	}
+	return *w
 }
 
 func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, input value.Map) (value.Map, error) {
 	if w.Base == nil {
 		return nil, errors.New("restricted native decision worker unavailable")
 	}
+	if w.Start.Recover != "" {
+		recoveryState(&w.Recovery)
+	}
+
 	release, err := w.Base.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -80,7 +93,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		}
 		return value.Map{"subject_kind": "repository", "repository": w.Store.Repository, "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": config.RepoDecisions, "resources": value.Map{"runtime": exe}}, "instructions": value.Map{}, "inputs": value.Map{"investigation": file}, "options": value.Map{}, "cacheable": value.String(worker.ExecutionIdentity(r, "repository-decisions-v1")["model"]) != "", "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "repository-decisions-v1", "passes": []any{}}}, ctx.Err()
 	}
-	managed := ManagedWorker{Worker: worker, Store: store, Spec: spec, Start: w.Start}
+	managed := ManagedWorker{Worker: worker, Store: store, Spec: spec, Start: w.Start, Recovery: w.Recovery}
 	out, err := managed.Execute(ctx, request)
 	if err != nil {
 		return nil, err
@@ -331,7 +344,7 @@ func (r *Runtime) decisionStore(overrides ...value.Map) (*decisions.Store, error
 		return nil, err
 	}
 	if r.DecisionWorker != nil {
-		w := *r.DecisionWorker
+		w := r.DecisionWorker.copy()
 		w.Store = s
 		s.Semantic = w.Match
 	}
@@ -423,7 +436,7 @@ func (r *Runtime) decisions(ctx context.Context, request Request) (Outcome, erro
 	if !value.Equal(sources, []any{"git", "github"}) && !value.Equal(sources, []any{"github", "git"}) {
 		return Outcome{}, errors.New("configured decision source selection lacks required Git/GitHub origin investigation; unsupported prerequisites fail preflight")
 	}
-	investigator := *r.DecisionWorker
+	investigator := r.DecisionWorker.copy()
 	investigator.Store = s
 	investigator.Agent = request.Invocation.Agent
 	controller := decisions.Controller{Store: s, Directory: r.Directory, Worker: &investigator, Budget: value.Int(settings.Options["budget"]), PR: r.PR}
@@ -533,7 +546,7 @@ func (r *Runtime) selectDecisionContext(ctx context.Context, request Request) (R
 		return request, err
 	}
 	if r.DecisionWorker != nil {
-		worker := *r.DecisionWorker
+		worker := r.DecisionWorker.copy()
 		worker.Store = s
 		worker.Agent = request.Invocation.Agent
 		s.Semantic = worker.Match

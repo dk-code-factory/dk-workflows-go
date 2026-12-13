@@ -9,14 +9,15 @@ import (
 )
 
 type Invocation struct {
-	Skill        string    `json:"skill,omitempty"`
-	Instructions string    `json:"instructions,omitempty"`
-	Options      value.Map `json:"options"`
-	Agent        value.Map `json:"agent,omitempty"`
-	Required     bool      `json:"required"`
-	Behavior     value.Map `json:"behavior,omitempty"`
-	Schedule     string    `json:"schedule,omitempty"`
-	Role         string    `json:"role,omitempty"`
+	Skill             string    `json:"skill,omitempty"`
+	Instructions      string    `json:"instructions,omitempty"`
+	Options           value.Map `json:"options"`
+	Agent             value.Map `json:"agent,omitempty"`
+	Required          bool      `json:"required"`
+	Behavior          value.Map `json:"behavior,omitempty"`
+	Schedule          string    `json:"schedule,omitempty"`
+	Role              string    `json:"role,omitempty"`
+	requiredDefaulted bool
 }
 
 func ParseInvocation(v any) (Invocation, error) {
@@ -54,6 +55,8 @@ func ParseInvocation(v any) (Invocation, error) {
 	}
 	if required, ok := m["required"].(bool); ok {
 		i.Required = required
+	} else {
+		i.requiredDefaulted = true
 	}
 	if i.Options == nil {
 		i.Options = value.Map{}
@@ -115,9 +118,17 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 			return i, e
 		}
 		settings := value.Obj(value.Obj(raw["skill_defaults"])[i.Skill])
-		m = value.Merge(m, settings)
+		// Options retain their original scope until Effective resolves domain,
+		// legacy and skill settings together. Promoting them here would turn
+		// inherited values into invocation overrides.
+		metadata := value.Merge(settings, value.Map{})
+		delete(metadata, "options")
+		m = value.Merge(m, metadata)
 	}
-	own := value.Map{"skill": i.Skill, "options": i.Options, "required": i.Required}
+	own := value.Map{"skill": i.Skill, "options": i.Options}
+	if !i.requiredDefaulted {
+		own["required"] = i.Required
+	}
 	if i.Instructions != "" {
 		own["instructions"] = i.Instructions
 	}
@@ -134,9 +145,6 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 		own["role"] = i.Role
 	}
 	merged := value.Merge(m, own)
-	if p, ok := i.Options["policy"]; ok {
-		value.Obj(merged["options"])["policy"] = p
-	}
 	configured, err := ParseInvocation(merged)
 	configured.Behavior = i.Behavior // scoped role provenance is resolved separately
 	return configured, err
