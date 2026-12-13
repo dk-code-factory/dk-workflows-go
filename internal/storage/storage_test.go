@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -47,5 +48,50 @@ func TestContendedLockHonorsCancellation(t *testing.T) {
 			second()
 		}
 		t.Fatal(err)
+	}
+}
+
+func TestDurabilityBarrierIncludesAncestorsAndPropagatesFailures(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	// This directory exists before Atomic, as publication's workflow-* does.
+	scope, err := os.MkdirTemp(alias, "workflow-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(scope, "nested", "operation.json")
+	if err := Atomic(path, []byte("existing")); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := atomic(path, []byte("pending"), func(p string) error {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != "pending" {
+			t.Fatal("directory barrier ran before publication", string(data), err)
+		}
+		got = append(got, p)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	canonicalScope := filepath.Join(root, filepath.Base(scope))
+	want := []string{filepath.Join(canonicalScope, "nested"), canonicalScope, root}
+	if len(got) <= len(want) || !reflect.DeepEqual(got[:len(want)], want) || got[len(got)-1] != string(filepath.Separator) {
+		t.Fatal("missing directory durability barrier", got)
+	}
+	failure := errors.New("parent sync failed")
+	if err := atomic(path, []byte("pending"), func(p string) error {
+		if p == root {
+			return failure
+		}
+		return nil
+	}); !errors.Is(err, failure) {
+		t.Fatal("lost parent sync failure", err)
 	}
 }
