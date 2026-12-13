@@ -172,7 +172,7 @@ DK_WORKFLOWS_LIVE_RUNTIME=/absolute/private/runtime \
 go test -count=1 -run '^TestLiveRestrictedLeaves$' -v ./internal/workflow
 ```
 
-CI runs Go 1.22 and stable on Linux, plus stable Go on native Linux ARM64, Intel macOS and Apple Silicon macOS runners. Checks cover formatting, race tests, vet, dependency consistency and native CLI smoke tests. Every pull request also builds and verifies all four release archives.
+Pull requests run Go 1.22 and stable on Linux, plus stable Go on native Linux ARM64 and Apple Silicon macOS. Stable Linux runs the race detector; the other PR jobs run ordinary tests. Pushes to main, nightly checks, manual runs and release verification run the full five-platform race matrix, including Intel macOS. Checks also cover formatting, vet, dependency consistency and native CLI smoke tests. Every pull request builds and verifies all four release archives.
 
 Download binaries from [GitHub Releases](https://github.com/dk-code-factory/dk-workflows-go/releases). Each release contains the CLI, both plugin manifests, marketplace catalogs, thin skills, examples, feature status and license:
 

@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '0 4 * * *'
   workflow_dispatch:
   workflow_call:
 permissions:
@@ -15,12 +17,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm","macos-26-intel","macos-latest"]') }}
+        go: [stable]
         include:
           - {os: ubuntu-latest, go: '1.22.x'}
-          - {os: ubuntu-latest, go: stable}
-          - {os: ubuntu-24.04-arm, go: stable}
-          - {os: macos-26-intel, go: stable}
-          - {os: macos-latest, go: stable}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +37,15 @@ jobs:
           fi
       - run: go mod download
       - run: go mod verify
-      - run: go test -race -count=1 -timeout 120s ./...
+      - name: Run tests
+        env:
+          RUN_RACE: ${{ github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable') }}
+        run: |
+          args=(-count=1 -timeout 120s)
+          if [ "$RUN_RACE" = true ]; then
+            args+=(-race)
+          fi
+          go test "${args[@]}" ./...
       - run: go vet ./...
       - name: Build and smoke-test native CLI
         run: |
