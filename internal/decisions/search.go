@@ -72,6 +72,23 @@ func under(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/"
 func matches(sel Selector, p string) bool {
 	return preferences.Matches(value.Map{"type": sel.Kind, "path": sel.Path}, p)
 }
+
+// Keep a glob candidate when its literal directory prefix could intersect the
+// requested directory. Wildcard components require actual paths for applicability.
+func globDirectoryOverlap(pattern, directory string) bool {
+	prefix := []string{}
+	for _, component := range strings.Split(pattern, "/") {
+		if strings.ContainsAny(component, "*?[") {
+			break
+		}
+		prefix = append(prefix, component)
+	}
+	if len(prefix) == 0 {
+		return true
+	}
+	literal := strings.Join(prefix, "/")
+	return under(directory, literal) || under(literal, directory)
+}
 func pathSignal(d Decision, q Query) bool {
 	for _, cl := range d.Scope.Clauses {
 		if len(cl.Paths) == 0 && (len(q.Paths)+len(q.OldPaths)+len(q.Directories) > 0) {
@@ -86,7 +103,7 @@ func pathSignal(d Decision, q Query) bool {
 				}
 			}
 			for _, dir := range q.Directories {
-				if sel.Kind == "directory" && (under(dir, sel.Path) || under(sel.Path, dir)) || sel.Kind == "file" && under(sel.Path, dir) || sel.Kind == "glob" && (under(sel.Path, dir) || under(dir, strings.Split(sel.Path, "*")[0])) {
+				if sel.Kind == "directory" && (under(dir, sel.Path) || under(sel.Path, dir)) || sel.Kind == "file" && under(sel.Path, dir) || sel.Kind == "glob" && globDirectoryOverlap(sel.Path, dir) {
 					return true
 				}
 			}
@@ -182,6 +199,9 @@ func areaSignal(d Decision, q Query, c Catalog) (bool, []string) {
 	return len(reasons) > 0, reasons
 }
 func evaluate(d Decision, q Query, c Catalog) (string, []string, []string) {
+	if d.OverlayPR != "" && d.OverlayPR != q.PR {
+		return "excluded", nil, []string{"unmerged PR overlay"}
+	}
 	var uncertainties, exclusions []string
 	for _, cl := range d.Scope.Clauses {
 		possible, uncertain := true, []string{}
@@ -360,28 +380,28 @@ func candidates(c Catalog, q Query, offset, budget int, semantic map[string]bool
 			reasons = append(reasons, "explicit repository-wide constraint")
 		}
 		app, u, ex := evaluate(d, q, c)
-		status := d.Status
-		if status == "confirmed" {
-			a := c.Assessments[d.Verification]
-			if a.Subject != AssessmentSubject(d) || !policy.Authoritative(c.Sources[a.AuthoritySource]) {
-				status = "provisional"
-			}
-		}
-		for _, src := range append(append([]string{}, d.Sources...), d.Counterevidence...) {
-			if status != "retired" && c.Sources[src].Stale {
-				status = "stale"
-			}
-		}
-		if staleResolution(c, d.ID) {
-			status = "stale"
-		}
-		if d.OverlayPR != "" && d.OverlayPR != q.PR {
-			app = "excluded"
-			ex = append(ex, "unmerged PR overlay")
-		}
+		status := effectiveStatus(c, d, policy)
 		out = append(out, Match{d.ID, d.Revision, status, clip(d.Constraint, 300), clip(d.Scope.Statement, 200), concise(reasons), app, concise(u), concise(ex), "decision:" + d.ID})
 	}
 	return out, end, end == len(ids)
+}
+func effectiveStatus(c Catalog, d Decision, policy Policy) string {
+	status := d.Status
+	if status == "confirmed" {
+		a := c.Assessments[d.Verification]
+		if a.Subject != AssessmentSubject(d) || !policy.Authoritative(c.Sources[a.AuthoritySource]) {
+			status = "provisional"
+		}
+	}
+	for _, src := range append(append([]string{}, d.Sources...), d.Counterevidence...) {
+		if status != "retired" && c.Sources[src].Stale {
+			status = "stale"
+		}
+	}
+	if staleResolution(c, d.ID) {
+		status = "stale"
+	}
+	return status
 }
 func concise(xs []string) []string {
 	out := []string{}
@@ -558,7 +578,7 @@ func (s *Store) ResolveContext(ctx context.Context, q Query) (value.Map, error) 
 			if app == "excluded" {
 				continue
 			}
-			matches = append(matches, Match{ID: id, Revision: d.Revision, Status: d.Status, Applicability: app, Uncertain: u, Exclusions: ex, Reasons: []string{"explicit sourced revision dependency"}, Proof: "decision:" + id})
+			matches = append(matches, Match{ID: id, Revision: d.Revision, Status: effectiveStatus(c, d, s.Policy), Applicability: app, Uncertain: u, Exclusions: ex, Reasons: []string{"explicit sourced revision dependency"}, Proof: "decision:" + id})
 			known[id] = true
 			changed = true
 		}

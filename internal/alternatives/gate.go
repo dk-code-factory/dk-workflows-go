@@ -96,7 +96,15 @@ func (g Gate) Next() (Step, error) {
 		if !found {
 			return missing("selection", id), nil
 		}
-		choice, err := AssessedSelection(compared, value.Obj(g.Policy["selection"]), selected)
+		selectionPolicy := value.Obj(g.Policy["selection"])
+		mode := value.String(selectionPolicy["mode"])
+		if selected["choice"] != nil && (mode == "automatic" || mode == "manual" || mode == "semi-manual") {
+			// Selection mode controls new choices. Settled original choices
+			// retain both forms; score, feasibility and caller-source checks
+			// still apply to the retained report.
+			selectionPolicy = value.Merge(selectionPolicy, value.Map{"mode": "semi-manual"})
+		}
+		choice, err := AssessedSelection(compared, selectionPolicy, selected)
 		if err != nil {
 			return Step{}, err
 		}

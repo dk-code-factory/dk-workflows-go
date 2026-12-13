@@ -25,6 +25,7 @@ type DecisionInvestigator struct {
 	Locations storage.Locations
 	Directory string
 	API       github.API
+	PR        string
 	Start     tasks.StartOptions
 	Agent     value.Map
 
@@ -68,7 +69,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		if phase == "semantic-search" {
 			return nil, nil
 		}
-		return append(EvidenceTools(collector), DecisionTools(w.Locations, w.Directory)...), nil
+		return append(EvidenceTools(collector), DecisionTools(w.Locations, w.Directory, decisions.ReadContext{Repository: w.Store.Repository, Upstream: base.Upstream, PR: w.PR, Policy: &w.Store.Policy})...), nil
 	}
 	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Return complete, findings, evidence, summary and the explicitly requested structured fields. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
 	request.Invocation.Agent = w.Agent
@@ -257,7 +258,11 @@ func ReadDecisionTool(ctx context.Context, loc storage.Locations, base *SDKWorke
 	if err := json.Unmarshal(raw, &q); err != nil {
 		return nil, err
 	}
-	return decisions.ReadToolWithMatcher(ctx, loc, name, raw, func(s *decisions.Store) decisions.SemanticMatcher {
+	scope := decisions.ReadContext{PR: q.PR}
+	if base != nil {
+		scope.Repository, scope.Upstream = base.Repository, base.Upstream
+	}
+	return decisions.ReadToolInContext(ctx, loc, name, raw, scope, func(s *decisions.Store) decisions.SemanticMatcher {
 		if base == nil {
 			return nil
 		}
@@ -301,7 +306,7 @@ func EvidenceTools(e decisions.Evidence) []agents.Tool {
 	}
 }
 
-func DecisionTools(loc storage.Locations, directory string) []agents.Tool {
+func DecisionTools(loc storage.Locations, directory string, scope decisions.ReadContext) []agents.Tool {
 	out := []agents.Tool{}
 	for _, name := range decisions.ToolNames {
 		name := name
@@ -318,7 +323,7 @@ func DecisionTools(loc storage.Locations, directory string) []agents.Tool {
 			if err != nil || a != root {
 				return nil, errors.New("decision tool is restricted to the assigned repository")
 			}
-			return decisions.ReadTool(ctx, loc, name, b)
+			return decisions.ReadToolInContext(ctx, loc, name, b, scope, nil)
 		}})
 	}
 	return out
@@ -346,6 +351,7 @@ func (r *Runtime) decisionStore(overrides ...value.Map) (*decisions.Store, error
 	if r.DecisionWorker != nil {
 		w := r.DecisionWorker.copy()
 		w.Store = s
+		w.PR = r.PR
 		s.Semantic = w.Match
 	}
 	return s, nil
@@ -438,6 +444,7 @@ func (r *Runtime) decisions(ctx context.Context, request Request) (Outcome, erro
 	}
 	investigator := r.DecisionWorker.copy()
 	investigator.Store = s
+	investigator.PR = r.PR
 	investigator.Agent = request.Invocation.Agent
 	controller := decisions.Controller{Store: s, Directory: r.Directory, Worker: &investigator, Budget: value.Int(settings.Options["budget"]), PR: r.PR}
 	unlock, err := storage.Lock(ctx, s.Root+"/.workflow.lock")
@@ -516,6 +523,22 @@ func (r *Runtime) decisionQuery(ctx context.Context, request Request) (decisions
 				if p != "" {
 					q.Paths = append(q.Paths, p)
 				}
+			}
+		}
+		// Untracked sources are readable by workers and belong to automatic
+		// task scope just as tracked edits do. Ignored build artifacts do not.
+		data, err := tasks.Git(ctx, r.Directory, "ls-files", "--full-name", "--others", "--exclude-standard", "-z", "--")
+		if err != nil {
+			return q, err
+		}
+		seen := map[string]bool{}
+		for _, p := range q.Paths {
+			seen[p] = true
+		}
+		for _, p := range strings.Split(string(data), "\x00") {
+			if p != "" && !seen[p] {
+				q.Paths = append(q.Paths, p)
+				seen[p] = true
 			}
 		}
 	}
