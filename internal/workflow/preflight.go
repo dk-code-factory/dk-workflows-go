@@ -59,6 +59,10 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 				if err != nil {
 					return err
 				}
+				call, err = e.Config.Configured(call, e.Repository, e.Upstream)
+				if err != nil {
+					return err
+				}
 				call, err = reviewerInvocation(call)
 				if err != nil {
 					return err

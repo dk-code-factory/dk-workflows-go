@@ -55,6 +55,13 @@ The freshness boundary is deliberately the run-phase obligation, not current-hea
 coverage. Source pins and predecessor outputs may evolve without rerunning a completed
 phase. Governing assignment, behavior, execution identity, binary/resources and
 non-progress input changes require a new run; damaged evidence blocks reuse.
+Dependency projections omit execution-only reuse changes recursively in engine
+aggregates, including ordinary reviewer aggregates and finalizer inputs. Native
+leaf extension fields remain substantive report data. Original reports and existing
+task keys stay intact; substantive predecessor output still invalidates affected
+work. This adds no durable state and avoids repeated paid downstream work after
+unchanged fresh-session reuse.
+
 Phase outputs are always marked historical, including their first delivery, so
 later resume does not alter dependent input fingerprints merely because a phase
 was skipped. They cannot establish fresh CI/publication coverage. Unfinished
@@ -71,3 +78,11 @@ publication permission is implied by scheduling.
 Repository decisions use a separate repository subject and immutable private snapshots. PR subjects and existing task keys remain unchanged. Areas have versioned behavioral boundaries; evidence spans never become scope selectors implicitly. Clause restrictions combine with AND, clauses combine with OR, and explicit conditions remain unevaluated until task context establishes them. Coding/review leaves wait for coverage and catch-up, then capture the selected projection before claims and acceptance. Projection hashes include empty selections and omit unrelated catalog generations.
 
 Discovery and maintenance are Go controllers. Fresh native investigators use isolated directories, broker-only evidence tools and serialized context admission. Tool responses are at most 8 KB, initial delivery targets 48 KB, and total controller-delivered context reserves 8 KB of the 60 KB ceiling for output. Provider-internal context is opaque. Failed/budget-limited investigations retain claims, immutable evidence and coverage; no host fallback can mark them complete. [Repository decision documentation](docs/repository-decisions.md) records the implemented interfaces and live verification limits.
+
+Managed workers consume an explicit recovery ID when the store validates and
+replaces its matching claim. Completed prefix investigations can reuse their
+receipts; later batches, phases and PR tasks run without the consumed ID. This
+start transition is serialized and shared across contextual investigator copies
+and the following PR worker. Admission is released before native execution.
+Caller options stay immutable; the existing store still owns claims and
+retry/fresh allowances. No new durable recovery state is added.

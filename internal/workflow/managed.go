@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -20,10 +21,51 @@ import (
 const recordGrace = 5 * time.Second
 
 type ManagedWorker struct {
-	Worker Worker
-	Store  *tasks.Store
-	Spec   func(context.Context, Request) (value.Map, error)
-	Start  tasks.StartOptions
+	Worker   Worker
+	Store    *tasks.Store
+	Spec     func(context.Context, Request) (value.Map, error)
+	Start    tasks.StartOptions
+	Recovery *RecoveryState
+}
+
+// RecoveryState shares consumption of one explicit recovery request across the
+// managed workers participating in a workflow. It is transient, not task state.
+type RecoveryState struct {
+	once     sync.Once
+	slot     chan struct{}
+	consumed string
+}
+
+var recoveryInit sync.Mutex
+
+func recoveryState(state **RecoveryState) *RecoveryState {
+	recoveryInit.Lock()
+	defer recoveryInit.Unlock()
+	if *state == nil {
+		*state = &RecoveryState{}
+	}
+	return *state
+}
+
+func (r *RecoveryState) start(ctx context.Context, store *tasks.Store, captured tasks.Capture, options tasks.StartOptions) (value.Map, error) {
+	r.once.Do(func() { r.slot = make(chan struct{}, 1) })
+	select {
+	case r.slot <- struct{}{}:
+		defer func() { <-r.slot }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if options.Recover == r.consumed {
+		options.Recover = ""
+	}
+	started, err := store.Start(ctx, captured, options)
+	// Start validates and replaces the matching claim atomically. The old ID is
+	// consumed at that transition, even if subsequent native work fails. Release
+	// admission before native execution so shared SDK capacity cannot invert locks.
+	if err == nil && options.Recover != "" && started["action"] == "invoke" {
+		r.consumed = options.Recover
+	}
+	return started, err
 }
 
 func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, error) {
@@ -57,7 +99,12 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{}, errors.New("scheduled reviewer capture requires governing assignment identity")
 		}
 	}
-	started, e := w.Store.Start(ctx, captured, start)
+	var started value.Map
+	if start.Recover != "" {
+		started, e = recoveryState(&w.Recovery).start(ctx, w.Store, captured, start)
+	} else {
+		started, e = w.Store.Start(ctx, captured, start)
+	}
 	if e != nil {
 		return Outcome{}, e
 	}

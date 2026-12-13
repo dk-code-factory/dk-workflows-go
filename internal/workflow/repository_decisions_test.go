@@ -327,3 +327,112 @@ func TestManagedDecisionSelectionIsRecheckedBeforeAcceptingResult(t *testing.T) 
 		})
 	}
 }
+
+func TestSemanticMatcherRecoversMiddleBatchAndContinues(t *testing.T) {
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	s, err := decisions.New(loc, "github.com/o/r", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	base := &SDKWorker{Provider: agents.Codex, Model: "fixture-model", Config: config.Loader{Locations: loc}, Backend: leafBackend(func(_ context.Context, r agents.Request) (agents.Response, error) {
+		if calls.Add(1) == 2 {
+			// A relevant input changes during native execution. ManagedWorker must retain
+			// the actual second-batch claim rather than accepting changed-input output.
+			s.Policy.Authors = []string{"changed-during-investigation"}
+		}
+		return agents.Response{Text: `{"complete":true,"findings":[],"evidence":[],"matched_ids":["scope"],"supported":true,"explanation":"fixture verification"}`}, nil
+	})}
+	docs := make([]decisions.ScopeDocument, 15)
+	for n := range docs {
+		docs[n] = decisions.ScopeDocument{ID: "scope", Text: fmt.Sprint(n) + strings.Repeat("s", 6000)}
+	}
+	first := &DecisionInvestigator{Base: base, Store: s, Locations: loc}
+	if _, err := first.Match(ctx, "query", docs); err == nil || !strings.Contains(err.Error(), "inputs changed") || calls.Load() != 2 {
+		t.Fatal("did not retain interrupted middle batch", err, calls.Load())
+	}
+	s.Policy = decisions.DefaultPolicy()
+	store, err := tasks.NewRepository(loc, s.Repository, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recoverID, prefixKey, targetKey string
+	var prefixResult any
+	for key, raw := range value.Obj(before["entries"]) {
+		entry := value.Obj(raw)
+		if claim := value.Obj(entry["claim"]); claim != nil {
+			recoverID = value.String(claim["id"])
+			targetKey = key
+		} else if entry["result"] != nil {
+			prefixKey = key
+			prefixResult = value.Clone(entry["result"])
+		}
+	}
+	if recoverID == "" || prefixKey == "" {
+		t.Fatal("missing actual retained claim or completed prefix")
+	}
+	recovery := &RecoveryState{}
+	resumed := &DecisionInvestigator{Recovery: recovery, Base: base, Store: s, Locations: loc, Start: tasks.StartOptions{Recover: recoverID}}
+	ids, err := resumed.Match(ctx, "query", docs)
+	if err != nil || len(ids) != 1 || ids[0] != "scope" || calls.Load() != 5 {
+		t.Fatal("recovery failed to reuse prefix and continue new batches", ids, err, calls.Load())
+	}
+	if resumed.Start.Recover != recoverID {
+		t.Fatal("investigation mutated caller recovery options")
+	}
+	after, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := value.Obj(after["entries"])
+	if !value.Equal(value.Obj(entries[prefixKey])["result"], prefixResult) {
+		t.Fatal("completed prefix result was replaced")
+	}
+	target := value.Obj(entries[targetKey])
+	attempts := value.List(target["attempts"])
+	if target["claim"] != nil || len(attempts) != 2 || value.Obj(attempts[0])["status"] != "interrupted" || value.Obj(attempts[1])["status"] != "complete" {
+		t.Fatal("matching claim recovery was not retained", target)
+	}
+	fresh := &DecisionInvestigator{Base: base, Store: s, Locations: loc}
+	if _, err := fresh.Match(ctx, "query", docs); err != nil || calls.Load() != 5 {
+		t.Fatal("fresh-session reuse repeated semantic work", err, calls.Load())
+	}
+	// The same investigator serves other sequential decision phases, too.
+	copied := resumed.copy()
+	if _, err := copied.Investigate(ctx, "verify", value.Map{"constraint": "new phase"}); err != nil || calls.Load() != 6 {
+		t.Fatal("consumed recovery leaked into another phase", err, calls.Load())
+	}
+
+	// The CLI shares recovery with the separate PR worker after investigation.
+	prStore, err := tasks.New(loc, s.Repository, "https://github.com/o/r/pull/1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource := filepath.Join(t.TempDir(), "guidance")
+	if err := storage.Atomic(resource, []byte("stable PR guidance")); err != nil {
+		t.Fatal(err)
+	}
+	var prCalls int
+	prWorker := &ManagedWorker{Store: prStore, Recovery: recovery, Start: resumed.Start, Spec: func(context.Context, Request) (value.Map, error) {
+		return value.Map{"repository": prStore.Subject["repository"], "pr": prStore.Subject["pr"], "task": value.Map{"id": "review", "instructions": "Review after recovered investigation"}, "skill": value.Map{"identity": "test:review", "resources": value.Map{"guidance": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "fixture-v1", "passes": []any{}}}, nil
+	}, Worker: workerFunc(func(context.Context, Request) (Outcome, error) {
+		prCalls++
+		text := `{"complete":true,"findings":[],"evidence":[]}`
+		return Outcome{Complete: true, Original: []byte(text), Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: "pr-native", NativeReceipt: value.Map{"taskId": "pr-native", "text": text, "cost": value.Map{"status": "completed"}}}, nil
+	})}
+	if out, err := prWorker.Execute(ctx, Request{ID: "review", Role: "reviewer"}); err != nil || !out.Complete || prCalls != 1 {
+		t.Fatal("consumed investigation recovery leaked into PR worker", out, err, prCalls)
+	}
+	if prWorker.Start.Recover != recoverID {
+		t.Fatal("PR worker mutated caller options")
+	}
+	invalid := &DecisionInvestigator{Base: base, Store: s, Locations: loc, Start: tasks.StartOptions{Recover: "not-an-active-claim"}}
+	if _, err := invalid.Match(ctx, "different query", docs); err == nil || calls.Load() != 6 {
+		t.Fatal("unmatched recovery ID was silently discarded", err, calls.Load())
+	}
+}

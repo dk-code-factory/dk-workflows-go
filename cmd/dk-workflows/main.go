@@ -129,7 +129,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		if *runtimeDir != "" {
 			base := &workflow.SDKWorker{Backend: &agents.SDKRuntime{Directory: *runtimeDir}, Provider: agents.Provider(*provider), Model: *model, Config: loader, Repository: *repo, Upstream: *upstream}
-			investigator := &workflow.DecisionInvestigator{Base: base, Store: s, Locations: loc, Directory: *directory}
+			investigator := &workflow.DecisionInvestigator{Base: base, Store: s, Locations: loc, Directory: *directory, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 			s.Semantic = investigator.Match
 		}
 		var result value.Map
@@ -502,7 +502,8 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
-		controller.DecisionWorker = &workflow.DecisionInvestigator{Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
+		recovery := &workflow.RecoveryState{}
+		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()
 		if e = engine.Preflight(request); e != nil {
 			return e
@@ -515,7 +516,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write, Refresh: controller.RefreshDecisionContext, Execution: func(r workflow.Request) (value.Map, error) {
 				return worker.ExecutionIdentity(r, *reuseContract), nil
 			}}
-			engine.Worker = &workflow.ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
+			engine.Worker = &workflow.ManagedWorker{Recovery: recovery, Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		}
 		result, e := engine.Execute(ctx, request)
 		if outputErr := emit(out, result); outputErr != nil {

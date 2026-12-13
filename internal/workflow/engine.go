@@ -141,6 +141,10 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 		if err != nil {
 			return Outcome{}, err
 		}
+		i, err = e.Config.Configured(i, e.Repository, e.Upstream)
+		if err != nil {
+			return Outcome{}, err
+		}
 		i, err = reviewerInvocation(i)
 		if err != nil {
 			return Outcome{}, err
@@ -193,7 +197,7 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	}
 	finalRequest := request
 	finalRequest.ID += "/finalizers"
-	finalRequest.Inputs = value.Merge(request.Inputs, value.Map{"tasks": outcomes})
+	finalRequest.Inputs = value.Merge(request.Inputs, value.Map{"tasks": phaseDependencyReport(value.Map{"tasks": outcomes})["tasks"]})
 	ending, err := e.groups(ctx, finalRequest, finals, ancestors)
 	return aggregate(request.ID, append(outcomes, ending...)), err
 }
@@ -283,10 +287,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 func dependencyOutcomes(outcomes []Outcome) []any {
 	result := make([]any, 0, len(outcomes))
 	for _, o := range outcomes {
-		report := o.Report
-		if o.Historical {
-			report = phaseDependencyReport(report)
-		}
+		report := phaseDependencyReport(o.Report)
 		item := value.Map{"id": o.ID, "complete": o.Complete, "report": report, "evidence": o.Evidence, "error": o.Error}
 		if o.Historical {
 			item["historical"] = true
@@ -296,9 +297,8 @@ func dependencyOutcomes(outcomes []Outcome) []any {
 	return result
 }
 
-// A boundary aggregate contains worker outcomes recursively. Project their
-// execution-only reuse flags too, without changing ordinary legacy handoffs or
-// the original reports returned to the user.
+// Only engine aggregates contain typed Outcome children. A native leaf's
+// extension fields, including report.tasks, remain substantive report data.
 func phaseDependencyReport(report value.Map) value.Map {
 	children, ok := report["tasks"].([]Outcome)
 	if !ok {
@@ -310,10 +310,14 @@ func phaseDependencyReport(report value.Map) value.Map {
 		child.Report = phaseDependencyReport(child.Report)
 		stable[n] = child
 	}
-	projected := value.Merge(report, value.Map{})
+	projected := value.Map{}
+	for k, v := range report {
+		projected[k] = v
+	}
 	projected["tasks"] = stable
 	return projected
 }
+
 func aggregate(id string, outcomes []Outcome) Outcome {
 	complete := true
 	historical := false
