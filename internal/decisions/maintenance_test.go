@@ -93,6 +93,11 @@ func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) 
 	if d.OverlayPR != "" || d.MergeCommit != "merge-sha" || d.Scope.Clauses[0].Branches[0] != "main" {
 		t.Fatal("overlay not promoted with branch applicability", d)
 	}
+	for _, old := range h[:len(h)-1] {
+		if old.OverlayPR == url && len(old.Scope.Clauses[0].Branches) != 0 {
+			t.Fatal("overlay promotion changed historical scope", old)
+		}
+	}
 	// A comment edit without any new commit or PR updated_at is still detected
 	// when directly consumed. The old immutable proof is retained.
 	_, e = s.Update(context.Background(), "", func(c *Catalog) error {
@@ -110,6 +115,10 @@ func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) 
 	if e = collector.Revalidate(context.Background(), []string{source}); e != nil {
 		t.Fatal(e)
 	}
+	oldIndex, e := collector.Pull(context.Background(), 1)
+	if e != nil {
+		t.Fatal(e)
+	}
 	comment["body"] = "edited statement"
 	if e = collector.Revalidate(context.Background(), []string{source}); e == nil {
 		t.Fatal("edited old comment accepted")
@@ -125,7 +134,13 @@ func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) 
 	if fresh["source"] == "" {
 		t.Fatal(fresh)
 	}
+	if e = collector.Revalidate(context.Background(), []string{value.String(fresh["source"]), value.String(oldIndex["source"])}); e == nil {
+		t.Fatal("older consumed conversation index accepted after current index")
+	}
 	c, _ = s.Read("")
+	if !c.Sources[value.String(oldIndex["source"])].Stale {
+		t.Fatal("older conversation index did not become stale")
+	}
 	for k, v := range c.Sources {
 		if v.Endpoint == "repos/owner/repo/issues/comments/101" && !v.Stale {
 			source = k
