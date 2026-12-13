@@ -257,24 +257,27 @@ func TestBothSchedulersUseSameStagesAndNoReviewWrites(t *testing.T) {
 	// This checks correctness, not latency. Native assignment and receipt
 	// fixtures sync files, which can exceed one second on hosted race-test VMs.
 	for _, own := range []bool{false, true} {
-		root := fixture(t, own)
-		for _, mode := range []string{"go", "agent"} {
-			backend := &fakeBackend{wantWrite: own}
-			r, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: 15 * time.Second})
-			if e != nil {
-				t.Fatal(mode, e)
+		t.Run(fmt.Sprintf("own=%t", own), func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, own)
+			for _, mode := range []string{"go", "agent"} {
+				backend := &fakeBackend{wantWrite: own}
+				r, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: 15 * time.Second})
+				if e != nil {
+					t.Fatal(mode, e)
+				}
+				expected := 2
+				if own {
+					expected = 4
+				}
+				if !r.Complete || len(r.Stages) != expected || len(r.Receipts) != expected+map[bool]int{false: 0, true: 1}[mode == "agent"] || r.Patch != "" || r.RemoteMutations != 0 {
+					t.Fatalf("bad run %s: %+v", mode, r)
+				}
+				if _, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend}); e == nil {
+					t.Fatal("paid work replayed")
+				}
 			}
-			expected := 2
-			if own {
-				expected = 4
-			}
-			if !r.Complete || len(r.Stages) != expected || len(r.Receipts) != expected+map[bool]int{false: 0, true: 1}[mode == "agent"] || r.Patch != "" || r.RemoteMutations != 0 {
-				t.Fatalf("bad run %s: %+v", mode, r)
-			}
-			if _, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend}); e == nil {
-				t.Fatal("paid work replayed")
-			}
-		}
+		})
 	}
 }
 func TestFailureStopsDependenciesAndRetainsReceipt(t *testing.T) {
