@@ -12,6 +12,7 @@ import (
 )
 
 func TestManagedLeafReusesActualTerminalReceipt(t *testing.T) {
+	t.Parallel()
 	store, e := tasks.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "https://github.com/o/r/pull/1", "")
 	if e != nil {
 		t.Fatal(e)

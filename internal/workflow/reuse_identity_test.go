@@ -16,6 +16,7 @@ import (
 )
 
 func TestLeafReuseIdentityAndInvalidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
@@ -83,6 +84,7 @@ func TestLeafReuseIdentityAndInvalidation(t *testing.T) {
 }
 
 func TestExecutionIdentityUsesActualModelOverride(t *testing.T) {
+	t.Parallel()
 	w := &SDKWorker{Provider: agents.Codex, Model: "gpt-default"}
 	r := Request{Invocation: config.Invocation{Agent: value.Map{"model": "claude-explicit", "reasoning_effort": "high"}}}
 	identity := w.ExecutionIdentity(r, "custom-backend-tools-v1")
@@ -92,6 +94,7 @@ func TestExecutionIdentityUsesActualModelOverride(t *testing.T) {
 }
 
 func TestIgnoredInputsDisableWarmReuseWithoutRetainingContents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
@@ -137,6 +140,7 @@ func TestIgnoredInputsDisableWarmReuseWithoutRetainingContents(t *testing.T) {
 }
 
 func TestUnreadableDirectoryCannotAuthorizeReuse(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)

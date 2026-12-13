@@ -18,6 +18,7 @@ import (
 )
 
 func TestRequestFingerprintBindsAssignmentNativeControlsAndTools(t *testing.T) {
+	t.Parallel()
 	snapshot := value.Map{"head": "pinned", "fingerprint": "snapshot"}
 	worker := &workflow.SDKWorker{Provider: agents.Codex, Model: "gpt-fixture", Directory: t.TempDir()}
 	request := workflow.Request{ID: "experiment/0", Role: "reviewer", Invocation: config.Invocation{Instructions: "Review", Options: value.Map{}}, Inputs: value.Map{"head": "pinned"}}
@@ -59,6 +60,7 @@ func TestRequestFingerprintBindsAssignmentNativeControlsAndTools(t *testing.T) {
 }
 
 func TestLegacyTypedSnapshotDigestSurvivesJSONPersistence(t *testing.T) {
+	t.Parallel()
 	snapshot := value.Map{"head": "commit", "route": "own_pr", "pr": github.Pull{Head: "commit", Number: 1, AuthorID: 2}}
 	snapshot["fingerprint"] = value.MustDigest(snapshot)
 	path := filepath.Join(t.TempDir(), "snapshot.json")
@@ -136,6 +138,7 @@ func prefixFixture(t *testing.T) (string, string, value.Map) {
 }
 
 func TestFrozenPrefixChargesOnlyFreshDownstreamMessages(t *testing.T) {
+	t.Parallel()
 	root, path, _ := prefixFixture(t)
 	original, _ := os.ReadFile(path)
 	for _, handoffs := range []bool{false, true} {
@@ -163,6 +166,7 @@ func TestFrozenPrefixChargesOnlyFreshDownstreamMessages(t *testing.T) {
 }
 
 func TestPrefixMismatchFailsBeforeModelSubmission(t *testing.T) {
+	t.Parallel()
 	root, path, _ := prefixFixture(t)
 	original, _ := os.ReadFile(path)
 	mutations := []func(*Run){
@@ -208,6 +212,7 @@ func TestPrefixMismatchFailsBeforeModelSubmission(t *testing.T) {
 }
 
 func TestUnexpectedFreshModelReceiptIsRetainedAndStops(t *testing.T) {
+	t.Parallel()
 	root, path, _ := prefixFixture(t)
 	backend := &prefixBackend{wantModel: "gpt-fixture", wrongModel: true}
 	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Paged: true, Prefix: path})
@@ -217,6 +222,7 @@ func TestUnexpectedFreshModelReceiptIsRetainedAndStops(t *testing.T) {
 }
 
 func TestExplicitModelConflictFailsBeforePrefixOrFreshWork(t *testing.T) {
+	t.Parallel()
 	root, path, _ := prefixFixture(t)
 	backend := &prefixBackend{}
 	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Paged: true, Prefix: path, Model: "gpt-other"})
@@ -226,6 +232,7 @@ func TestExplicitModelConflictFailsBeforePrefixOrFreshWork(t *testing.T) {
 }
 
 func TestValidateCapturedPrefix(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("HANDOFF_PREFIX_SOURCE")
 	if path == "" {
 		t.Skip("set HANDOFF_PREFIX_SOURCE to validate a captured baseline prefix without model calls")
@@ -252,6 +259,7 @@ func TestValidateCapturedPrefix(t *testing.T) {
 }
 
 func TestPrefixUsesLiveStrictReportDecoding(t *testing.T) {
+	t.Parallel()
 	for _, introduction := range []string{"", "Here are the results.\n"} {
 		t.Run(fmt.Sprintf("prose=%t", introduction != ""), func(t *testing.T) {
 			_, path, snapshot := prefixFixture(t)

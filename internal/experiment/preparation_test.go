@@ -12,6 +12,7 @@ import (
 )
 
 func TestConcurrentPreparationCannotReplaceSnapshot(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "snapshots", "1.json")
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()

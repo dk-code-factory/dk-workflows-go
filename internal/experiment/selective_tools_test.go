@@ -27,6 +27,7 @@ func sourceFixture(t *testing.T, content string) string {
 }
 
 func TestSelectiveSearchPreservesAllMatchContext(t *testing.T) {
+	t.Parallel()
 	content := "before\nneedle α\nneedle β\nneedle γ\nafter\nother\n"
 	root := sourceFixture(t, content)
 	args := json.RawMessage(`{"path":"source.py","query":"needle"}`)
@@ -63,6 +64,7 @@ func TestSelectiveSearchPreservesAllMatchContext(t *testing.T) {
 }
 
 func TestSelectiveSearchPaginationAndZeroContext(t *testing.T) {
+	t.Parallel()
 	root := sourceFixture(t, strings.Repeat("hit\n", 70))
 	tool := selectiveSearchTool(root)
 	seen := []int{}
@@ -114,6 +116,7 @@ func searchContext(t *testing.T, result value.Map) map[int]string {
 }
 
 func TestReadRangesExactMergedAndBounded(t *testing.T) {
+	t.Parallel()
 	root := sourceFixture(t, "one\ntwo\nthree\nfour\nfive\n")
 	tool := readRangesTool(root)
 	out, e := tool.Execute(context.Background(), json.RawMessage(`{"path":"source.py","ranges":[{"start_line":4,"end_line":5},{"start_line":1,"end_line":2},{"start_line":2,"end_line":4}]}`))
@@ -145,6 +148,7 @@ func TestReadRangesExactMergedAndBounded(t *testing.T) {
 }
 
 func TestSelectiveToolsConfinementAndCancellation(t *testing.T) {
+	t.Parallel()
 	root := sourceFixture(t, "hit\n")
 	outside := sourceFixture(t, "secret\n")
 	if e := os.Symlink(filepath.Join(outside, "source.py"), filepath.Join(root, "link")); e != nil {
@@ -212,6 +216,7 @@ func (b *toolProfileBackend) Run(ctx context.Context, r agents.Request, emit fun
 }
 
 func TestSelectiveExperimentPreservesReviewerAssignments(t *testing.T) {
+	t.Parallel()
 	root := fixture(t, false)
 	baseline, candidate := &toolProfileBackend{}, &toolProfileBackend{}
 	for _, c := range []struct {
@@ -258,6 +263,7 @@ func searchSchema(t *testing.T, root string) *jsonschema.Schema {
 }
 
 func TestSelectiveSearchAcceptsObservedNativeContextRequests(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	// These three context-14 calls were rejected before handler entry in the
 	// original Codex 1309 run. The other contexts reproduce observed requests

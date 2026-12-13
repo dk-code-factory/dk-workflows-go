@@ -10,6 +10,7 @@ import (
 )
 
 func TestGlobDirectoryRetrievalKeepsPotentialDescendants(t *testing.T) {
+	t.Parallel()
 	for _, pattern := range []string{"src/**/*.go", "src/net/*.go", "src/n?t/*.go", "src/[nm]et/*.go", "**/*.go"} {
 		t.Run(pattern, func(t *testing.T) {
 			s, _ := fixture(t)
@@ -35,6 +36,7 @@ func TestGlobDirectoryRetrievalKeepsPotentialDescendants(t *testing.T) {
 }
 
 func TestRevisionDependenciesKeepPRIsolation(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "maintainer", "Replace routing rule")
 	old := decision("old", scoped("src"))
@@ -58,6 +60,7 @@ func TestRevisionDependenciesKeepPRIsolation(t *testing.T) {
 }
 
 func TestReadToolsPreservePRRepositoryAndUpstreamAuthority(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, loc := fixture(t)
 	dir := t.TempDir()
@@ -120,6 +123,7 @@ func TestReadToolsPreservePRRepositoryAndUpstreamAuthority(t *testing.T) {
 }
 
 func TestExpandedRevisionsUseInheritedAuthority(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, loc := fixture(t)
 	dir := t.TempDir()

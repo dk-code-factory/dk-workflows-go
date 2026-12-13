@@ -18,6 +18,7 @@ func handlerPull(head string) value.Map {
 }
 
 func TestOwnershipRoutingPreservesWorkflowAncestors(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	engine := &Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r"}
 	accounts := 0
@@ -47,6 +48,7 @@ func TestOwnershipRoutingPreservesWorkflowAncestors(t *testing.T) {
 }
 
 func TestWaitCIReportsExpiredRetainedObservationAsTimeout(t *testing.T) {
+	t.Parallel()
 	head := strings.Repeat("a", 40)
 	pr := "https://github.com/o/r/pull/1"
 	loc := storage.Locations{Home: t.TempDir()}
@@ -79,6 +81,7 @@ func TestWaitCIReportsExpiredRetainedObservationAsTimeout(t *testing.T) {
 }
 
 func TestParallelPlansKeepRoutedAncestorsImmutable(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	engine := &Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r", Concurrency: 2}
 	reviewers := value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{"reviewers": []any{}}}

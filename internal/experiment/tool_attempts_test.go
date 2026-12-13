@@ -22,6 +22,7 @@ func toolEvent(kind, id, status string) agents.Event {
 }
 
 func TestToolAttemptsRecordRejectedCallsWithoutArgumentsOrOutputs(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "tool_attempts.json")
 	r := &toolAttemptRecorder{path: path}
 	request := workflow.Request{ID: "review"}
@@ -43,6 +44,7 @@ func TestToolAttemptsRecordRejectedCallsWithoutArgumentsOrOutputs(t *testing.T) 
 }
 
 func TestToolAttemptsConcurrentEventsAndObservationFailures(t *testing.T) {
+	t.Parallel()
 	r := &toolAttemptRecorder{path: filepath.Join(t.TempDir(), "tool_attempts.json")}
 	var wg sync.WaitGroup
 	for n := 0; n < 20; n++ {
@@ -94,6 +96,7 @@ func (b *attemptBackend) Run(ctx context.Context, request agents.Request, emit f
 }
 
 func TestExperimentCancelsWorkWhenAttemptJournalCannotBeTrusted(t *testing.T) {
+	t.Parallel()
 	root := fixture(t, false)
 	run, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: &attemptBackend{missingMetadata: true}, StageTimeout: 15 * time.Second})
 	if e == nil || run.Complete || len(run.Receipts) != 1 || !strings.Contains(run.Error, "diagnostic metadata") {
@@ -102,6 +105,7 @@ func TestExperimentCancelsWorkWhenAttemptJournalCannotBeTrusted(t *testing.T) {
 }
 
 func TestExperimentRetainsPreHandlerAttemptsSeparately(t *testing.T) {
+	t.Parallel()
 	root := fixture(t, false)
 	run, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: &attemptBackend{}, StageTimeout: 15 * time.Second})
 	if e != nil || !run.Complete || len(run.ToolAttempts) != 4 || len(run.Tools) != 0 {

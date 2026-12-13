@@ -25,6 +25,7 @@ func (f decisionAPI) Call(ctx context.Context, method, path string, body value.M
 }
 
 func TestDecisionWorkflowResumesRetainedPinBeforeLiveTip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	loc := storage.Locations{Home: t.TempDir()}
 	dir := t.TempDir()
@@ -113,6 +114,7 @@ func TestDecisionWorkflowResumesRetainedPinBeforeLiveTip(t *testing.T) {
 }
 
 func TestContextAdmissionCountsArgumentsResponsesAndCancels(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	b := &DeliveryBudget{cancel: cancel}
@@ -149,6 +151,7 @@ func TestContextAdmissionCountsArgumentsResponsesAndCancels(t *testing.T) {
 }
 
 func TestDecisionInvocationPolicyAndAdmission(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	r := Runtime{Locations: loc, Repository: "github.com/o/r", Directory: t.TempDir(), Engine: &Engine{Config: config.Loader{Locations: loc}}}
 	s, err := r.decisionStore(value.Map{"authority": value.Map{"kinds": []any{"user"}}})
@@ -164,6 +167,7 @@ func TestDecisionInvocationPolicyAndAdmission(t *testing.T) {
 	}
 }
 func TestBoundedAssignmentRejectsOversizedInstructionsBeforeNativeWork(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	w := SDKWorker{BoundedContext: true, Provider: agents.Codex, Directory: t.TempDir(), Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
 		calls.Add(1)
@@ -175,6 +179,7 @@ func TestBoundedAssignmentRejectsOversizedInstructionsBeforeNativeWork(t *testin
 	}
 }
 func TestDecisionInvestigatorIsolationReceiptsAndReuse(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	checkout := t.TempDir()
 	if err := os.WriteFile(filepath.Join(checkout, "AGENTS.md"), []byte("ambient instructions must not load"), 0600); err != nil {
@@ -227,6 +232,7 @@ func TestDecisionInvestigatorIsolationReceiptsAndReuse(t *testing.T) {
 	}
 }
 func TestSemanticMatcherFragmentsAreBoundedAndIncludeUnassignedDecisions(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	s, err := decisions.New(loc, "github.com/o/r", "")
 	if err != nil {
@@ -258,6 +264,7 @@ func TestSemanticMatcherFragmentsAreBoundedAndIncludeUnassignedDecisions(t *test
 }
 
 func TestManagedDecisionSelectionIsRecheckedBeforeAcceptingResult(t *testing.T) {
+	t.Parallel()
 	for _, relevant := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unrelated", true: "new-relevant"}[relevant], func(t *testing.T) {
 			loc := storage.Locations{Home: t.TempDir()}
@@ -329,6 +336,7 @@ func TestManagedDecisionSelectionIsRecheckedBeforeAcceptingResult(t *testing.T) 
 }
 
 func TestAutomaticDecisionScopeIncludesUntrackedSourcesAndRefreshes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	loc := storage.Locations{Home: t.TempDir(), Env: func(string) string { return "" }}
@@ -405,6 +413,7 @@ func TestAutomaticDecisionScopeIncludesUntrackedSourcesAndRefreshes(t *testing.T
 }
 
 func TestAutomaticDecisionScopeUsesRepositoryRelativeUntrackedPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	loc := storage.Locations{Home: t.TempDir(), Env: func(string) string { return "" }}
@@ -443,6 +452,7 @@ func TestAutomaticDecisionScopeUsesRepositoryRelativeUntrackedPaths(t *testing.T
 }
 
 func TestDecisionToolsBindControllerRepositoryAndPR(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	loc := storage.Locations{Home: t.TempDir(), Env: func(string) string { return "" }}
@@ -480,6 +490,7 @@ func TestDecisionToolsBindControllerRepositoryAndPR(t *testing.T) {
 }
 
 func TestSemanticMatcherRecoversMiddleBatchAndContinues(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	loc := storage.Locations{Home: t.TempDir()}
 	s, err := decisions.New(loc, "github.com/o/r", "")
