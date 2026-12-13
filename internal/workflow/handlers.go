@@ -87,6 +87,9 @@ func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) 
 		return Outcome{ID: request.ID, Report: result}, e
 	}
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
+	if decision["result"] == "timeout" {
+		return Outcome{ID: request.ID, Report: decision}, errors.New("CI observation timed out")
+	}
 	if decision["result"] != "success" {
 		return Outcome{ID: request.ID, Report: decision}, errors.New("CI requires current failure provenance and verified issue/exception classification")
 	}

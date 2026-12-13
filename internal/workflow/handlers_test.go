@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -41,6 +43,38 @@ func TestOwnershipRoutingPreservesWorkflowAncestors(t *testing.T) {
 	out, err := engine.Execute(context.Background(), request)
 	if err == nil || !strings.Contains(err.Error(), "recursive workflow invocation") || out.Complete || accounts != 1 {
 		t.Fatal(out, err, accounts)
+	}
+}
+
+func TestWaitCIReportsExpiredRetainedObservationAsTimeout(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	pr := "https://github.com/o/r/pull/1"
+	loc := storage.Locations{Home: t.TempDir()}
+	dir := t.TempDir()
+	old, err := ci.Open(loc, dir, pr, head, ci.Options{Timeout: time.Second, Clock: func() time.Time { return time.Now().Add(-time.Hour) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	engine := &Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r"}
+	r := Runtime{Engine: engine, Locations: loc, Directory: dir, Repository: engine.Repository, PR: pr, API: decisionAPI(func(_ context.Context, _, path string, _ value.Map) (any, error) {
+		switch {
+		case path == "repos/o/r/pulls/1":
+			return handlerPull(head), nil
+		case path == "repos/o/r/git/ref/heads/main":
+			return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
+		case strings.Contains(path, "/check-runs?"):
+			return value.Map{"total_count": 1, "check_runs": []any{value.Map{"id": 1, "head_sha": head, "name": "test", "status": "in_progress"}}}, nil
+		case strings.Contains(path, "/status?"):
+			return value.Map{"total_count": 0, "statuses": []any{}}, nil
+		default:
+			return nil, fmt.Errorf("unexpected API path %s", path)
+		}
+	})}
+	request := Request{ID: "ci", Invocation: config.Invocation{Skill: "dk-workflows:dk-ci", Options: value.Map{"max_pending_extensions": 0}}}
+	out, err := r.waitCI(context.Background(), request)
+	if err == nil || err.Error() != "CI observation timed out" || out.Complete || out.Report["result"] != "timeout" || out.Report["raw_result"] != "pending" || out.Report["last_state"] != "pending" || len(value.List(out.Report["pending_checks"])) != 1 || value.Obj(out.Report["observation"])["remaining_seconds"] == nil {
+		t.Fatal(out, err)
 	}
 }
 
