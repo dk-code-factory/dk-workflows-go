@@ -114,3 +114,17 @@ func TestLegacyOwnershipRoutesResolveConfiguredCoordinators(t *testing.T) {
 		t.Fatal(route)
 	}
 }
+
+func TestScopePathsPreserveLocalCaseAndFoldRemoteCase(t *testing.T) {
+	l := loader(t)
+	upper, _ := l.ScopePath("path:/work/Project")
+	lower, _ := l.ScopePath("path:/work/project")
+	if upper == lower {
+		t.Fatal("distinct local paths share configuration")
+	}
+	a, _ := l.ScopePath("GitHub.com/Owner/Repo")
+	b, _ := l.ScopePath("github.com/owner/repo")
+	if a != b {
+		t.Fatal("remote configuration identity changed")
+	}
+}

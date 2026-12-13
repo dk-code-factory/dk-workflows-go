@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -89,8 +91,40 @@ func aliasesSkill(skill string) bool {
 	}
 	return false
 }
-func Resource(path string) (value.Map, error) { return resource(path, map[string]bool{}) }
-func resource(path string, ancestors map[string]bool) (value.Map, error) {
+
+const resourceNodeLimit = 100000
+const resourceDepthLimit = 256
+
+// Resource preserves the historical capture format for admitted resources.
+func Resource(path string) (value.Map, error) { return ResourceContext(context.Background(), path) }
+
+// ResourceCapturer shares a traversal budget across one command's resources.
+// It is used serially and discarded after the command.
+type ResourceCapturer struct {
+	ctx       context.Context
+	remaining int
+}
+
+func NewResourceCapturer(ctx context.Context) *ResourceCapturer {
+	return &ResourceCapturer{ctx: ctx, remaining: resourceNodeLimit}
+}
+func (c *ResourceCapturer) Capture(path string) (value.Map, error) {
+	return resource(c.ctx, path, map[string]bool{}, &c.remaining)
+}
+func ResourceContext(ctx context.Context, path string) (value.Map, error) {
+	return NewResourceCapturer(ctx).Capture(path)
+}
+func resource(ctx context.Context, path string, ancestors map[string]bool, remaining *int) (value.Map, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !utf8.ValidString(path) {
+		return nil, errors.New("resource path must be valid UTF-8")
+	}
+	if *remaining <= 0 || len(ancestors) >= resourceDepthLimit {
+		return nil, errors.New("resource traversal limit exceeded")
+	}
+	*remaining--
 	abs, e := filepath.Abs(path)
 	if e != nil {
 		return nil, e
@@ -98,6 +132,9 @@ func resource(path string, ancestors map[string]bool) (value.Map, error) {
 	resolved, e := filepath.EvalSymlinks(abs)
 	if e != nil {
 		return nil, e
+	}
+	if !utf8.ValidString(resolved) {
+		return nil, errors.New("resolved resource path must be valid UTF-8")
 	}
 	if ancestors[resolved] {
 		return nil, errors.New("cyclic resource symlink")
@@ -115,21 +152,29 @@ func resource(path string, ancestors map[string]bool) (value.Map, error) {
 		link = resolved
 	}
 	if info.IsDir() {
-		entries, e := os.ReadDir(abs)
+		dir, e := os.Open(abs)
 		if e != nil {
 			return nil, e
 		}
-		children := value.Map{}
-		next := map[string]bool{}
-		for k, v := range ancestors {
-			next[k] = v
+		entries, e := dir.ReadDir(*remaining + 1)
+		closeErr := dir.Close()
+		if e != nil && !errors.Is(e, io.EOF) {
+			return nil, e
 		}
-		next[resolved] = true
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if len(entries) > *remaining {
+			return nil, errors.New("resource traversal limit exceeded")
+		}
+		children := value.Map{}
+		ancestors[resolved] = true
+		defer delete(ancestors, resolved)
 		for _, entry := range entries {
 			if entry.Name() == ".git" || entry.Name() == "__pycache__" || entry.Name() == ".pytest_cache" {
 				continue
 			}
-			v, e := resource(filepath.Join(abs, entry.Name()), next)
+			v, e := resource(ctx, filepath.Join(abs, entry.Name()), ancestors, remaining)
 			if e != nil {
 				return nil, e
 			}
@@ -232,6 +277,7 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	if e = config.ValidateSkill(value.String(skill["identity"])); e != nil {
 		return c, e
 	}
+	capturer := NewResourceCapturer(ctx)
 	files := func(raw any) (value.Map, error) {
 		m := value.Obj(raw)
 		if m == nil {
@@ -243,7 +289,10 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 			if !ok || p == "" {
 				return nil, errors.New("resource path must be a nonempty string")
 			}
-			capture, e := Resource(p)
+			if !utf8.ValidString(k) {
+				return nil, errors.New("resource name must be valid UTF-8")
+			}
+			capture, e := capturer.Capture(p)
 			if e != nil {
 				return nil, e
 			}
