@@ -9,6 +9,7 @@ import (
 )
 
 func TestEvidencePagesPreserveLongUnicodeAndRequireEveryPage(t *testing.T) {
+	t.Parallel()
 	text := strings.Repeat("line 界🙂\n", 2500)
 	pages, e := evidencePages(text)
 	if e != nil || len(pages) < 2 || strings.Join(pages, "") != text {
@@ -42,6 +43,7 @@ func TestEvidencePagesPreserveLongUnicodeAndRequireEveryPage(t *testing.T) {
 	}
 }
 func TestFeedbackProjectionRetainsBodiesAndThreadState(t *testing.T) {
+	t.Parallel()
 	c := value.Map{"comments": []any{value.Map{"body": "general"}}, "reviews": []any{value.Map{"body": "review", "state": "CHANGES_REQUESTED"}}, "threads": []any{value.Map{"id": "t", "isResolved": false, "isOutdated": true, "comments": []any{value.Map{"id": "x", "url": "url-x", "body": "thread-body"}}}}, "inline_comments": []any{value.Map{"html_url": "url-x", "body": "thread-body"}, value.Map{"html_url": "url-y", "body": "orphan-body"}}}
 	p := FeedbackProjection(c)
 	if len(value.List(p["orphan_inline"])) != 1 {

@@ -15,6 +15,7 @@ import (
 )
 
 func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "init", dir).CombinedOutput(); err != nil {
@@ -83,6 +84,7 @@ func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
 }
 
 func TestBoundaryFirstDeclarationRetainsLaterStageCompletion(t *testing.T) {
+	t.Parallel()
 	store, err := tasks.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "https://github.com/o/r/pull/1", "")
 	if err != nil {
 		t.Fatal(err)

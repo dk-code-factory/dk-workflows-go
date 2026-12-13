@@ -59,6 +59,7 @@ func normalize(t *testing.T, m value.Map) value.Map {
 	return r
 }
 func TestScopeClausesBoundariesAndUncertainty(t *testing.T) {
+	t.Parallel()
 	c := Catalog{Areas: map[string][]Area{"routing": {{ID: "routing", Revision: 1}}}}
 	tests := []struct {
 		name  string
@@ -92,6 +93,7 @@ func TestScopeClausesBoundariesAndUncertainty(t *testing.T) {
 	}
 }
 func TestAreaRevisionCannotBroadenDecision(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "code", "code")
 	a := Area{ID: "routing", Revision: 1, Name: "Routing", Description: "Paxos request routing", Includes: []string{"LWT"}, ConfusedWith: []string{"Raft"}}
@@ -112,6 +114,7 @@ func TestAreaRevisionCannotBroadenDecision(t *testing.T) {
 	}
 }
 func TestSearchSignalsPagingAndPinnedSnapshot(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "code", strings.Repeat("oversized proof \"\n", 10000))
 	for n := 0; n < 90; n++ {
@@ -171,6 +174,7 @@ func TestSearchSignalsPagingAndPinnedSnapshot(t *testing.T) {
 	}
 }
 func TestSemanticTopicsAndDirectoryExpansion(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "code", "code")
 	for _, x := range []struct{ id, text string }{{"paxos", "Route SERIAL SELECT using Paxos ordinary consistency"}, {"raft", "Global Raft leader preference"}, {"discovery", "Capability negotiation for metadata queries"}, {"snapshot", "Snapshot publication and mutable node lifecycle"}} {
@@ -198,6 +202,7 @@ func TestSemanticTopicsAndDirectoryExpansion(t *testing.T) {
 	}
 }
 func TestProofPagesPreserveHistoryAfterEdit(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	old := strings.Repeat("single long line\"", 20000)
 	proof(t, s, "proof", "user", old)
@@ -242,6 +247,7 @@ func TestProofPagesPreserveHistoryAfterEdit(t *testing.T) {
 	}
 }
 func TestAuthorityDatesAndSupersessionAdmission(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "code", "code")
 	c, _ := s.Read("")
@@ -275,6 +281,7 @@ func TestAuthorityDatesAndSupersessionAdmission(t *testing.T) {
 	}
 }
 func TestSelectionFingerprintAndScopedAnswers(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "user", "original")
 	q := Query{Paths: []string{"src/net/a"}}
@@ -325,6 +332,7 @@ func TestSelectionFingerprintAndScopedAnswers(t *testing.T) {
 	}
 }
 func TestPrivateStoreConcurrencyIdentityAndCAS(t *testing.T) {
+	t.Parallel()
 	s, loc := fixture(t)
 	proof(t, s, "proof", "user", "source")
 	c, _ := s.Read("")
@@ -400,6 +408,7 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(b))
 }
 func TestBootstrapResumeLargeLinesNewFilesAndSharedCheckout(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	dir := t.TempDir()
 	git(t, dir, "init")
@@ -454,6 +463,7 @@ func TestBootstrapResumeLargeLinesNewFilesAndSharedCheckout(t *testing.T) {
 }
 
 func TestSourcedSupersessionRequiresIndependentScopeBinding(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "older", "maintainer", "Keep the old selection")
 	quote := "Replace the old selection for this exact path"
@@ -525,6 +535,7 @@ func TestSourcedSupersessionRequiresIndependentScopeBinding(t *testing.T) {
 	}
 }
 func TestConcurrentBootstrapAndReturningSourceContent(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	dir := t.TempDir()
 	git(t, dir, "init")
@@ -568,6 +579,7 @@ func TestConcurrentBootstrapAndReturningSourceContent(t *testing.T) {
 }
 
 func TestSupersessionCannotCycleOrReuseAnotherProjection(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "maintainer", "Replace this selection")
 	a := decision("first", scoped("src"))
@@ -589,6 +601,7 @@ func TestSupersessionCannotCycleOrReuseAnotherProjection(t *testing.T) {
 }
 
 func TestReconciliationReverifiesItsNewSupersession(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "maintainer", "Replace this selection")
 	dir := t.TempDir()

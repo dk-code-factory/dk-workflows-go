@@ -10,6 +10,7 @@ import (
 )
 
 func TestExplicitDependenciesKeepDurableOutcomesAndDefaultHistory(t *testing.T) {
+	t.Parallel()
 	for _, selective := range []bool{false, true} {
 		var received []int
 		e := Engine{Worker: workerFunc(func(_ context.Context, r Request) (Outcome, error) {
@@ -37,6 +38,7 @@ func TestExplicitDependenciesKeepDurableOutcomesAndDefaultHistory(t *testing.T) 
 }
 
 func TestDependencySelectionFailureDoesNotSubmitLeaf(t *testing.T) {
+	t.Parallel()
 	called := false
 	e := Engine{
 		Dependencies: func(Request, []Outcome) ([]Outcome, error) { return nil, errors.New("bad dependency contract") },

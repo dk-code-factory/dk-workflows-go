@@ -27,6 +27,7 @@ func (b *preparationBackend) Run(_ context.Context, request agents.Request, _ fu
 }
 
 func TestPreparedRequestMatchesActualSubmissionWithoutStartingNativeWork(t *testing.T) {
+	t.Parallel()
 	backend := &preparationBackend{}
 	worker := &SDKWorker{Backend: backend, Provider: agents.Codex, Model: "gpt-fixture", Directory: t.TempDir()}
 	request := Request{ID: "fixture", Role: "reviewer", Inputs: value.Map{"source": "pinned"}, Invocation: config.Invocation{Instructions: "Review", Options: value.Map{}}}
@@ -49,6 +50,7 @@ func TestPreparedRequestMatchesActualSubmissionWithoutStartingNativeWork(t *test
 }
 
 func TestPreparedObserverFailurePreventsNativeInitialization(t *testing.T) {
+	t.Parallel()
 	backend := &preparationBackend{}
 	worker := &SDKWorker{Backend: backend, Provider: agents.Codex, OnPrepared: func(Request, agents.AgentConfig, string) error { return errors.New("contract persistence failed") }}
 	if _, err := worker.Execute(context.Background(), Request{ID: "fixture", Role: "reviewer"}); err == nil || backend.starts != 0 || backend.calls != 0 {

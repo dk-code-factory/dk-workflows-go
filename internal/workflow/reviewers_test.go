@@ -33,6 +33,7 @@ func reviewerEngine(t *testing.T, worker Worker) Engine {
 }
 
 func TestReviewerRunPhasesAndDependencies(t *testing.T) {
+	t.Parallel()
 	var seen []string
 	e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		seen = append(seen, r.Invocation.Skill+":"+r.ReviewerPhase)
@@ -52,6 +53,7 @@ func TestReviewerRunPhasesAndDependencies(t *testing.T) {
 }
 
 func TestReviewerPhaseFailuresBlockLaterWork(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []string{"test:start", "test:before", "test:end", "finding"} {
 		t.Run(fail, func(t *testing.T) {
 			var seen []string
@@ -81,6 +83,7 @@ func TestReviewerPhaseFailuresBlockLaterWork(t *testing.T) {
 }
 
 func TestReviewerDefaultKeepsIDsAndInputs(t *testing.T) {
+	t.Parallel()
 	e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		if r.ID != "root/0" || r.ReviewerPhase != "" || !value.Equal(r.Inputs, value.Map{"head": "pinned", "previous": []any{}}) {
 			t.Fatal("default reviewer capture changed", r)
@@ -94,6 +97,7 @@ func TestReviewerDefaultKeepsIDsAndInputs(t *testing.T) {
 }
 
 func TestStandaloneReviewerRunsBothPhases(t *testing.T) {
+	t.Parallel()
 	var phases []string
 	e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		phases = append(phases, r.ReviewerPhase)
@@ -106,6 +110,7 @@ func TestStandaloneReviewerRunsBothPhases(t *testing.T) {
 }
 
 func TestBoundaryReviewerSharedAcrossDifferentStages(t *testing.T) {
+	t.Parallel()
 	request := scheduledRequest()
 	reviewer := value.Map{"skill": "test:shared", "schedule": "both"}
 	request.Invocation.Options["tasks"] = []any{
@@ -126,6 +131,7 @@ func TestBoundaryReviewerSharedAcrossDifferentStages(t *testing.T) {
 }
 
 func TestScheduledManagedReviewRequiresRunBeforeAnyWork(t *testing.T) {
+	t.Parallel()
 	var calls int
 	worker := &ManagedWorker{Worker: workerFunc(func(context.Context, Request) (Outcome, error) {
 		calls++
@@ -139,6 +145,7 @@ func TestScheduledManagedReviewRequiresRunBeforeAnyWork(t *testing.T) {
 }
 
 func TestFailedOptionalBoundaryCannotSatisfyRequiredStage(t *testing.T) {
+	t.Parallel()
 	request := scheduledRequest()
 	options := value.Map{"reviewers": []any{value.Map{"skill": "test:shared", "schedule": "start"}}}
 	request.Invocation.Options["tasks"] = []any{

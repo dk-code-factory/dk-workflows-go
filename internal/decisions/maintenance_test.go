@@ -19,6 +19,7 @@ func (f investigatorFunc) Investigate(c context.Context, p string, m value.Map) 
 	return f(c, p, m)
 }
 func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	url := "https://github.com/owner/repo/pull/1"
 	pull := value.Map{"number": 1, "html_url": url, "title": "routing", "body": "explicit rationale", "state": "open", "user": value.Map{"id": 42}, "head": value.Map{"sha": "head", "ref": "topic", "repo": value.Map{"full_name": "owner/repo"}}, "base": value.Map{"sha": "base", "ref": "main", "repo": value.Map{"full_name": "owner/repo"}}, "updated_at": "2026-12-10T12:00:00Z"}

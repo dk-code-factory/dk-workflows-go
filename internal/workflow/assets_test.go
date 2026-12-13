@@ -14,6 +14,7 @@ import (
 )
 
 func TestAssignmentNativeFilesKeepDistinctConsumedBehavior(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "native")
 	// This tests assignment files against a fixture, not native setup (whose
 	// pinned provider binaries currently support Linux only).

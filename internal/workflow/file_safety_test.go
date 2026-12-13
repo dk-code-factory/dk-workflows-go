@@ -77,6 +77,7 @@ func TestWritesRejectUnboundedAndNonregularTargets(t *testing.T) {
 }
 
 func TestRepositoryWritesSerializeAcrossProcesses(t *testing.T) {
+	// The helper changes the process environment; keep this parent sequential.
 	if root := os.Getenv("DK_EDIT_TEST_ROOT"); root != "" {
 		tools, err := RepositoryTools(root, true)
 		if err != nil {
@@ -321,6 +322,7 @@ func TestRepositoryWriteCreatesNestedParentsWithinRoot(t *testing.T) {
 }
 
 func TestManagedCaptureRejectsInvalidUTF8Filename(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

@@ -18,6 +18,7 @@ import (
 )
 
 func TestDecodeReportRejectsOverflowBeforeRecording(t *testing.T) {
+	t.Parallel()
 	_, err := DecodeReport(`{"complete":true,"findings":[],"evidence":[],"summary":"done","n":1e400}`)
 	if err == nil || !strings.Contains(err.Error(), "invalid JSON number") {
 		t.Fatalf("expected structured numeric input error, got %v", err)
@@ -30,6 +31,7 @@ func (f leafBackend) Run(ctx context.Context, r agents.Request, _ func(agents.Ev
 	return f(ctx, r)
 }
 func TestNativeLeafRestrictionsAndInstructionOnlyAssignments(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
 		t.Run(string(provider), func(t *testing.T) {
 			var calls, recorded atomic.Int32
@@ -67,6 +69,7 @@ func TestNativeLeafRestrictionsAndInstructionOnlyAssignments(t *testing.T) {
 	}
 }
 func TestLeafConcurrencySharedAcrossPlans(t *testing.T) {
+	t.Parallel()
 	var active, peak atomic.Int32
 	w := SDKWorker{Provider: agents.Claude, Concurrency: 2, Directory: t.TempDir(), Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, Backend: leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
 		n := active.Add(1)
@@ -140,6 +143,7 @@ func TestRepositoryWritesCompareCurrentBytesAndRejectSymlinks(t *testing.T) {
 }
 
 func TestCanceledLeafCollectsTerminalAccounting(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

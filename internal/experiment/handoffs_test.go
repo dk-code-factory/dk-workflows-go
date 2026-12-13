@@ -24,6 +24,7 @@ func handoffFixture() []workflow.Outcome {
 }
 
 func TestBoundedHandoffsPreserveCompleteRequiredReports(t *testing.T) {
+	t.Parallel()
 	prior := handoffFixture()
 	before := value.MustDigest(prior)
 	for _, test := range []struct {
@@ -42,6 +43,7 @@ func TestBoundedHandoffsPreserveCompleteRequiredReports(t *testing.T) {
 }
 
 func TestIncompleteOrUnknownCandidateContractsKeepFullHistory(t *testing.T) {
+	t.Parallel()
 	for _, mutation := range []func([]workflow.Outcome){
 		func(p []workflow.Outcome) { p[0].Report["custom_review_field"] = "do not discard" },
 		func(p []workflow.Outcome) {
@@ -86,6 +88,7 @@ func TestIncompleteOrUnknownCandidateContractsKeepFullHistory(t *testing.T) {
 }
 
 func TestRejectedAndUnverifiedCandidateDispositionsSurvive(t *testing.T) {
+	t.Parallel()
 	for _, disposition := range []string{"rejected", "unverified"} {
 		prior := handoffFixture()
 		prior[1].Report["findings"] = []any{}
@@ -120,6 +123,7 @@ func (b *handoffBackend) Run(ctx context.Context, r agents.Request, emit func(ag
 }
 
 func TestHandoffLeavesReviewersAndIncomingPayloadsUnchanged(t *testing.T) {
+	t.Parallel()
 	for _, own := range []bool{false, true} {
 		for _, mode := range []string{"go", "agent"} {
 			root := fixture(t, own)
@@ -163,6 +167,7 @@ func normalizedReceiptIDs(t *testing.T, prompt string) string {
 }
 
 func TestBothSchedulersUseSameOptInDependencies(t *testing.T) {
+	t.Parallel()
 	root := fixture(t, true)
 	for _, mode := range []string{"go", "agent"} {
 		backend := &handoffBackend{base: fakeBackend{wantWrite: true}, dependencies: map[string]int{}}
@@ -184,6 +189,7 @@ func TestBothSchedulersUseSameOptInDependencies(t *testing.T) {
 // This opt-in measurement reuses immutable, already captured native reports. It
 // measures payload bytes only; fresh model receipts are required for token claims.
 func TestMeasureCapturedHandoffs(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("HANDOFF_CAPTURE_ROOT")
 	if root == "" {
 		t.Skip("set HANDOFF_CAPTURE_ROOT to measure retained native reports")

@@ -13,6 +13,7 @@ import (
 )
 
 func TestTaskRolesFollowTheirResponsibilitiesInsteadOfTheirParent(t *testing.T) {
+	t.Parallel()
 	seen := map[string]string{}
 	e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		seen[r.Invocation.Skill] = r.Role
@@ -47,6 +48,7 @@ func TestTaskRolesFollowTheirResponsibilitiesInsteadOfTheirParent(t *testing.T) 
 }
 
 func TestUnknownReviewerNamesReceiveDecisionContextInEveryPhase(t *testing.T) {
+	t.Parallel()
 	for _, parentRole := range []string{"", "implementation", "pr-review-coordinator"} {
 		t.Run("parent-"+parentRole, func(t *testing.T) {
 			calls := 0
@@ -82,6 +84,7 @@ func TestUnknownReviewerNamesReceiveDecisionContextInEveryPhase(t *testing.T) {
 }
 
 func TestRoleErrorsBlockTheWholePlanBeforeAnyWork(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []any{
 		value.Map{"instructions": "Missing purpose"},
 		value.Map{"skill": "custom:unknown"},
@@ -105,6 +108,7 @@ func TestRoleErrorsBlockTheWholePlanBeforeAnyWork(t *testing.T) {
 }
 
 func TestReviewerCannotRequestImplementationRole(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	e := reviewerEngine(t, workerFunc(func(context.Context, Request) (Outcome, error) {
 		calls++
@@ -119,6 +123,7 @@ func TestReviewerCannotRequestImplementationRole(t *testing.T) {
 }
 
 func TestCustomSimplificationReviewerHasAControllerAssignedRole(t *testing.T) {
+	t.Parallel()
 	for _, explicit := range []string{"", "implementation"} {
 		calls := 0
 		e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
@@ -148,6 +153,7 @@ func TestCustomSimplificationReviewerHasAControllerAssignedRole(t *testing.T) {
 }
 
 func TestNativeRoleIsResolvedBeforeToolsPromptAndReceipts(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
 		t.Run(string(provider), func(t *testing.T) {
 			calls, tools, prepared, receipts := 0, 0, 0, 0
@@ -191,6 +197,7 @@ func TestNativeRoleIsResolvedBeforeToolsPromptAndReceipts(t *testing.T) {
 }
 
 func TestRolelessNativeAndManagedCallsNeverStartOrCapture(t *testing.T) {
+	t.Parallel()
 	for _, request := range []Request{
 		{Invocation: config.Invocation{Instructions: "Unknown purpose"}},
 		{Role: "worker"},

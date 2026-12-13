@@ -17,6 +17,7 @@ import (
 )
 
 func TestConcurrentEditsAreRetainedAndCancellationLeavesSourceUntouched(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "source.py")
 	if err := os.WriteFile(path, []byte("alpha\nbeta\n"), 0755); err != nil {
@@ -68,6 +69,7 @@ func (a *apiStub) Call(context.Context, string, string, value.Map) (any, error) 
 	return nil, nil
 }
 func TestReadOnlyTransportDeniesBeforeSending(t *testing.T) {
+	t.Parallel()
 	stub := &apiStub{}
 	api := &ReadOnlyAPI{API: stub}
 	for _, c := range []struct {
@@ -97,6 +99,7 @@ func TestReadOnlyTransportDeniesBeforeSending(t *testing.T) {
 }
 
 func TestSourceToolsRejectEscapeAndUnauthorizedEdits(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	os.WriteFile(filepath.Join(root, "ok.py"), []byte("old\n"), 0600)
 	outside := t.TempDir()
@@ -125,6 +128,7 @@ func TestSourceToolsRejectEscapeAndUnauthorizedEdits(t *testing.T) {
 }
 
 func TestSourceToolsResolveAliasedCheckoutAndRetainConfinement(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	root := filepath.Join(parent, "checkout")
 	if err := os.MkdirAll(filepath.Join(root, ".git"), 0700); err != nil {
@@ -249,6 +253,7 @@ func fixture(t *testing.T, own bool) string {
 	return root
 }
 func TestBothSchedulersUseSameStagesAndNoReviewWrites(t *testing.T) {
+	t.Parallel()
 	// This checks correctness, not latency. Native assignment and receipt
 	// fixtures sync files, which can exceed one second on hosted race-test VMs.
 	for _, own := range []bool{false, true} {
@@ -273,6 +278,7 @@ func TestBothSchedulersUseSameStagesAndNoReviewWrites(t *testing.T) {
 	}
 }
 func TestFailureStopsDependenciesAndRetainsReceipt(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"go", "agent"} {
 		root := fixture(t, false)
 		r, _ := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: &fakeBackend{fail: true}, StageTimeout: 15 * time.Second})
@@ -283,6 +289,7 @@ func TestFailureStopsDependenciesAndRetainsReceipt(t *testing.T) {
 }
 
 func TestEditsAuthorizeResolvedChangedPath(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	target := filepath.Join(root, "unchanged.py")
 	if err := os.WriteFile(target, []byte("old"), 0600); err != nil {

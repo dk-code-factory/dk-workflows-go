@@ -10,6 +10,7 @@ import (
 )
 
 func TestConnectedIncludesPotentialScopeOverlaps(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		a, b Clause
@@ -40,6 +41,7 @@ func TestConnectedIncludesPotentialScopeOverlaps(t *testing.T) {
 }
 
 func TestConditionalConstraintsSurviveRetrieval(t *testing.T) {
+	t.Parallel()
 	s, _ := fixture(t)
 	proof(t, s, "proof", "maintainer", "Do not cache routing results")
 	d := decision("routing", Scope{Statement: "routing requests", Clauses: []Clause{{Conditions: []string{"routing"}}}})
@@ -79,6 +81,7 @@ func TestConditionalConstraintsSurviveRetrieval(t *testing.T) {
 }
 
 func TestUserResolutionInvalidatesOnGoverningEvidenceChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, _ := fixture(t)
 	dir := t.TempDir()

@@ -14,6 +14,7 @@ import (
 )
 
 func TestInjectedSimplifierResolvesSavedDefaultsBeforeExecution(t *testing.T) {
+	t.Parallel()
 	for _, role := range []string{"reviewer", "implementation"} {
 		calls := 0
 		e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
@@ -47,6 +48,7 @@ func TestInjectedSimplifierResolvesSavedDefaultsBeforeExecution(t *testing.T) {
 }
 
 func TestDependencyProjectionHandlesNestedAggregates(t *testing.T) {
+	t.Parallel()
 	leaf := Outcome{ID: "review", Complete: true, Report: value.Map{"summary": "stable"}, Evidence: "original"}
 	first := aggregate("nested", []Outcome{aggregate("reviewers", []Outcome{leaf})})
 	leaf.Reused = true
@@ -60,6 +62,7 @@ func TestDependencyProjectionHandlesNestedAggregates(t *testing.T) {
 }
 
 func TestManagedPlanResumeKeepsReviewAndFinalizerFingerprints(t *testing.T) {
+	t.Parallel()
 	for _, interrupted := range []bool{false, true} {
 		t.Run(fmt.Sprint(interrupted), func(t *testing.T) {
 			ctx := context.Background()
@@ -142,6 +145,7 @@ func TestManagedPlanResumeKeepsReviewAndFinalizerFingerprints(t *testing.T) {
 }
 
 func TestDependencyProjectionPreservesCustomLeafTaskData(t *testing.T) {
+	t.Parallel()
 	for _, inputKey := range []string{"previous", "tasks"} {
 		t.Run(inputKey, func(t *testing.T) {
 			calls := 0
@@ -176,6 +180,7 @@ func TestDependencyProjectionPreservesCustomLeafTaskData(t *testing.T) {
 }
 
 func TestManagedRecoveryKeepsFailureAndCancellationEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := tasks.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "https://github.com/o/r/pull/1", "")
 	if err != nil {

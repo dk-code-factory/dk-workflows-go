@@ -17,6 +17,7 @@ type workerFunc func(context.Context, Request) (Outcome, error)
 
 func (f workerFunc) Execute(ctx context.Context, r Request) (Outcome, error) { return f(ctx, r) }
 func TestParallelSiblingFailureStillWaitsAndStopsDependents(t *testing.T) {
+	t.Parallel()
 	var completed atomic.Int32
 	e := Engine{Concurrency: 2, Worker: workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
 		if r.Invocation.Skill == "test:fail" {
@@ -33,6 +34,7 @@ func TestParallelSiblingFailureStillWaitsAndStopsDependents(t *testing.T) {
 	}
 }
 func TestConfiguredOrderAndEmptyFinalizersAreDeterministic(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	loader := config.Loader{Locations: storage.Locations{Home: root, Env: func(s string) string { return filepath.Join(root, s) }}}
 	var mu sync.Mutex
@@ -50,6 +52,7 @@ func TestConfiguredOrderAndEmptyFinalizersAreDeterministic(t *testing.T) {
 	}
 }
 func TestNumericOwnership(t *testing.T) {
+	t.Parallel()
 	route, e := Route(99, "github.com", 1, []any{value.Map{"host": "github.com", "id": 99}})
 	if e != nil || route != "own_pr" {
 		t.Fatal(route, e)
@@ -60,6 +63,7 @@ func TestNumericOwnership(t *testing.T) {
 }
 
 func TestOptionalFailureDoesNotBlockRequiredDependents(t *testing.T) {
+	t.Parallel()
 	e := Engine{Worker: workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		if r.Invocation.Skill == "test:optional" {
 			return Outcome{}, errors.New("unavailable optional result")
