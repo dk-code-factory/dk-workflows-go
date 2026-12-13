@@ -27,3 +27,24 @@ func TestEveryFailureRequiresFreshExactIssueProof(t *testing.T) {
 		t.Fatal("incomplete report waived", out)
 	}
 }
+
+func TestUnsupportedRawStatesCannotRetainAcceptedVerdicts(t *testing.T) {
+	for _, state := range []string{"known_flakes", "accepted_exceptions", "unknown", ""} {
+		t.Run(state, func(t *testing.T) {
+			snapshot := value.Map{"head": strings.Repeat("a", 40), "result": state, "checks": []any{value.Map{"bucket": "pass"}}}
+			out := Evaluate(snapshot, nil, nil, "github.com/o/r", nil)
+			if out["result"] != "failure" || out["raw_result"] != state || len(value.List(out["blockers"])) == 0 {
+				t.Fatal(out)
+			}
+		})
+	}
+}
+
+func TestTimeoutSurvivesEvaluationOfPendingRawSnapshot(t *testing.T) {
+	pending := []any{value.Map{"bucket": "pending", "name": "test"}}
+	snapshot := value.Map{"head": strings.Repeat("a", 40), "result": "timeout", "raw_result": "pending", "last_state": "pending", "pending_checks": pending, "checks": pending, "observation": value.Map{"remaining_seconds": 0}}
+	out := Evaluate(snapshot, nil, nil, "github.com/o/r", nil)
+	if out["result"] != "timeout" || out["raw_result"] != "pending" || out["last_state"] != "pending" || !value.Equal(out["pending_checks"], pending) || !value.Equal(out["observation"], snapshot["observation"]) || len(value.List(out["blockers"])) == 0 {
+		t.Fatal(out)
+	}
+}

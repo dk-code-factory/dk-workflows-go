@@ -43,10 +43,20 @@ func Evaluate(snapshot, evidence, verification value.Map, repository string, exc
 		checks = []any{}
 	}
 	out := value.Map{"result": raw, "raw_result": raw, "head": snapshot["head"], "checks": checks, "ignored_failures": []any{}, "blockers": []any{}, "verified_at": verification["checked_at"], "unavailable_issues": verification["unavailable_issues"], "issue_errors": verification["issue_errors"], "exception_config": exceptions}
+	for _, key := range []string{"observation", "last_state", "pending_checks"} {
+		if v, ok := snapshot[key]; ok {
+			out[key] = v
+		}
+	}
 	block := func(reason string, context value.Map) {
 		out["blockers"] = append(value.List(out["blockers"]), value.Merge(value.Map{"reason": reason}, context))
 	}
 	ignore := func(m value.Map) { out["ignored_failures"] = append(value.List(out["ignored_failures"]), m) }
+	if snapshot["result"] == "timeout" {
+		out["result"] = "timeout"
+		block("CI observation timed out", nil)
+		return out
+	}
 	if (raw == "success" || raw == "failure") && !fullSHA.MatchString(value.String(snapshot["head"])) {
 		block("CI snapshot lacks a pinned full head SHA", nil)
 		out["result"] = "failure"
@@ -55,6 +65,11 @@ func Evaluate(snapshot, evidence, verification value.Map, repository string, exc
 	if raw != "failure" {
 		if raw != "success" {
 			block(value.String(raw), nil)
+			switch raw {
+			case "pending", "no_checks", "head_changed":
+			default:
+				out["result"] = "failure"
+			}
 		} else {
 			valid := len(checks) > 0
 			for _, r := range checks {

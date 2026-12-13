@@ -17,11 +17,21 @@ import (
 
 var oid = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 
+// Capture physical objects: local replacement refs are not transferred with a
+// published commit and cannot establish its tree or ancestry.
+func physicalGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	data, err := tasks.Git(ctx, directory, append([]string{"--no-replace-objects"}, args...)...)
+	if err != nil && len(args) > 0 {
+		err = fmt.Errorf("%s: %w", args[0], err)
+	}
+	return data, err
+}
+
 func Resolve(ctx context.Context, directory, ref, kind string) (string, error) {
 	if !value.Text(ref) || strings.ContainsRune(ref, 0) || (kind != "commit" && kind != "tree") {
 		return "", errors.New("nonempty Git revision and commit/tree kind required")
 	}
-	b, err := tasks.Git(ctx, directory, "rev-parse", "--verify", "--end-of-options", ref+"^{"+kind+"}")
+	b, err := physicalGit(ctx, directory, "rev-parse", "--verify", "--end-of-options", ref+"^{"+kind+"}")
 	if err != nil {
 		return "", err
 	}
@@ -43,7 +53,7 @@ func AddedLines(ctx context.Context, directory, base, head string) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	raw, err := tasks.Git(ctx, directory, "diff", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames", "--numstat", "-z", b, h, "--")
+	raw, err := physicalGit(ctx, directory, "diff", "--no-ext-diff", "--no-textconv", "--no-relative", "--find-renames", "--numstat", "-z", b, h, "--")
 	if err != nil {
 		return 0, err
 	}
@@ -112,6 +122,13 @@ func MessageLines(message, label string, maximum int) ([]string, error) {
 }
 
 func Series(ctx context.Context, directory, base, head string) (value.Map, error) {
+	shallow, err := physicalGit(ctx, directory, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(string(shallow)) != "false" {
+		return nil, errors.New("complete series requires a non-shallow repository")
+	}
 	b, err := Resolve(ctx, directory, base, "commit")
 	if err != nil {
 		return nil, err
@@ -120,10 +137,10 @@ func Series(ctx context.Context, directory, base, head string) (value.Map, error
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tasks.Git(ctx, directory, "merge-base", "--is-ancestor", b, h); err != nil {
+	if _, err = physicalGit(ctx, directory, "merge-base", "--is-ancestor", b, h); err != nil {
 		return nil, errors.New("series base must be an ancestor of head")
 	}
-	raw, err := tasks.Git(ctx, directory, "rev-list", "--reverse", b+".."+h)
+	raw, err := physicalGit(ctx, directory, "rev-list", "--reverse", b+".."+h)
 	if err != nil {
 		return nil, err
 	}
@@ -138,12 +155,12 @@ func Series(ctx context.Context, directory, base, head string) (value.Map, error
 		}
 		// NUL is not permitted in Git headers. The final field contains the
 		// exact message, including its body, trailers and trailing newline.
-		data, err := tasks.Git(ctx, directory, "show", "--no-notes", "--no-patch", "--format=format:%H%x00%T%x00%P%x00%an%x00%ae%x00%aI%x00%B", id)
+		data, err := physicalGit(ctx, directory, "show", "--encoding=UTF-8", "--no-notes", "--no-patch", "--format=format:%H%x00%T%x00%P%x00%an%x00%ae%x00%aI%x00%B", id)
 		if err != nil {
 			return nil, err
 		}
 		parts := bytes.SplitN(data, []byte{0}, 7)
-		if len(parts) != 7 {
+		if len(parts) != 7 || !utf8.Valid(data) {
 			return nil, errors.New("malformed commit evidence")
 		}
 		commits = append(commits, value.Map{"commit": string(parts[0]), "tree": string(parts[1]), "parents": strings.Fields(string(parts[2])), "author": value.Map{"name": string(parts[3]), "email": string(parts[4]), "date": string(parts[5])}, "message": string(parts[6])})

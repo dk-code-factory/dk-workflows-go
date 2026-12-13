@@ -43,6 +43,9 @@ type Worker interface {
 	Execute(context.Context, Request) (Outcome, error)
 }
 type Handler func(context.Context, Request) (Outcome, error)
+
+type invocationAncestorsKey struct{}
+
 type Engine struct {
 	Config               config.Loader
 	Repository, Upstream string
@@ -70,7 +73,8 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	if err := e.Preflight(request); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	return e.execute(ctx, request, nil)
+	ancestors, _ := ctx.Value(invocationAncestorsKey{}).([]string)
+	return e.execute(ctx, request, ancestors)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
 	if err := ctx.Err(); err != nil {
@@ -83,17 +87,20 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 	}
 	request.Invocation.Skill = config.CanonicalSkill(skill)
+	// Give each invocation its own ancestry before extending the active chain.
+	// Handlers can re-enter Execute, and parallel plans must not share storage.
+	chain := append(append([]string{}, ancestors...), skill)
 	if handler := e.Handlers[skill]; handler != nil {
-		return handler(ctx, request)
+		return handler(context.WithValue(ctx, invocationAncestorsKey{}, chain), request)
 	}
 	if controlled[skill] {
 		return Outcome{ID: request.ID}, fmt.Errorf("deterministic handler required for %s", skill)
 	}
 	switch skill {
 	case "dk-workflows:dk-pr-fix", "dk-workflows:dk-pr-review":
-		return e.plan(ctx, request, append(ancestors, skill))
+		return e.plan(ctx, request, chain)
 	case "dk-workflows:dk-pr-reviewers-run":
-		return e.reviewers(ctx, request, append(ancestors, skill))
+		return e.reviewers(ctx, request, chain)
 	case "dk-workflows:dk-pr-iter":
 		return Outcome{ID: request.ID}, errors.New("routing requires deterministic GitHub ownership handler")
 	case "dk-workflows:dk-pr-publish", "dk-workflows:dk-pr-review-post", "dk-workflows:dk-ci-approve", "dk-workflows:dk-ci", "dk-workflows:dk-config", "dk-workflows:dk-preferences":
