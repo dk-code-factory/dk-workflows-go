@@ -18,13 +18,13 @@ func TestThreadsReadEveryCommentPageAndRejectChangedHead(t *testing.T) {
 			calls++
 			data := value.Map{}
 			if calls == 1 {
-				data["repository"] = value.Map{"pullRequest": value.Map{"url": p.URL, "headRefOid": p.Head, "reviewThreads": connection([]any{value.Map{"id": "thread", "isResolved": false, "isOutdated": false, "comments": connection([]any{value.Map{"id": "comment-1"}}, true, "first")}}, false, "")}}
+				data["repository"] = value.Map{"pullRequest": value.Map{"url": "https://github.com/O/R/pull/1", "headRefOid": p.Head, "reviewThreads": connection([]any{value.Map{"id": "thread", "isResolved": false, "isOutdated": false, "comments": connection([]any{value.Map{"id": "comment-1"}}, true, "first")}}, false, "")}}
 			} else {
 				head := p.Head
 				if changed {
 					head = strings.Repeat("b", 40)
 				}
-				data["node"] = value.Map{"id": "thread", "pullRequest": value.Map{"url": p.URL, "headRefOid": head}, "comments": connection([]any{value.Map{"id": "comment-2"}}, false, "")}
+				data["node"] = value.Map{"id": "thread", "pullRequest": value.Map{"url": "https://github.com/O/R/pull/1", "headRefOid": head}, "comments": connection([]any{value.Map{"id": "comment-2"}}, false, "")}
 			}
 			return value.Map{"data": data}, nil
 		})

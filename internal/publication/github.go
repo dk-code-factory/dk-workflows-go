@@ -49,7 +49,7 @@ func (p GitHubPublisher) metadata(ctx context.Context, pr string) (value.Map, er
 		return nil, e
 	}
 	m := value.Obj(raw)
-	if m["html_url"] != pr || !sha.MatchString(value.String(value.Obj(m["head"])["sha"])) {
+	if !strings.EqualFold(value.String(m["html_url"]), pr) || !sha.MatchString(value.String(value.Obj(m["head"])["sha"])) {
 		return nil, errors.New("PR identity or head unavailable")
 	}
 	body := m["body"]
@@ -107,6 +107,18 @@ func ids(items []any) []any {
 func contains(list []any, v any) bool {
 	for _, item := range list {
 		if value.Equal(item, v) {
+			return true
+		}
+	}
+	return false
+}
+func containsIdentity(list []any, identity any) bool {
+	name, ok := identity.(string)
+	if !ok {
+		return false
+	}
+	for _, item := range list {
+		if strings.EqualFold(value.String(item), name) {
 			return true
 		}
 	}
@@ -248,10 +260,10 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 			seen := map[string]bool{}
 			for _, v := range list {
 				s := value.String(v)
-				if !login.MatchString(s) || seen[s] {
+				if !login.MatchString(s) || seen[strings.ToLower(s)] {
 					return nil, nil, errors.New("review recipients must be distinct native logins/team slugs")
 				}
-				seen[s] = true
+				seen[strings.ToLower(s)] = true
 				count++
 			}
 		}
@@ -476,7 +488,7 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 		}
 		for _, k := range []string{"reviewers", "team_reviewers"} {
 			for _, v := range value.List(request[k]) {
-				if !contains(value.List(value.Clone(current[k])), v) {
+				if !containsIdentity(value.List(value.Clone(current[k])), v) {
 					return nil, errors.New("requested reviewer not observable; do not resend")
 				}
 			}
@@ -491,7 +503,11 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 		matches := []value.Map{}
 		for _, raw := range reviews {
 			m := value.Obj(raw)
-			if !contains(value.List(expected["review_ids"]), m["id"]) && m["commit_id"] == request["head"] && m["state"] == state && m["body"] == request["body"] && value.Obj(m["user"])["login"] == request["actor"] {
+			candidate := !contains(value.List(expected["review_ids"]), m["id"])
+			if operation["status"] == "verified" {
+				candidate = positive(value.Obj(operation["receipt"])["id"]) && value.Equal(m["id"], value.Obj(operation["receipt"])["id"])
+			}
+			if candidate && m["commit_id"] == request["head"] && m["state"] == state && m["body"] == request["body"] && value.Obj(m["user"])["login"] == request["actor"] {
 				matches = append(matches, m)
 			}
 		}
@@ -604,10 +620,13 @@ func (p GitHubPublisher) observeComments(ctx context.Context, request, review va
 		if u.Host == "github.com" {
 			apiURL = "https://api.github.com/" + root + "/pulls/" + n
 		}
-		if !value.Equal(comment["id"], listed["id"]) || !value.Equal(comment["pull_request_review_id"], review["id"]) || comment["pull_request_url"] != apiURL || value.Obj(comment["user"])["login"] != request["actor"] || comment["original_commit_id"] != request["head"] || comment["in_reply_to_id"] != nil || comment["start_line"] != nil || comment["original_start_line"] != nil {
+		if !value.Equal(comment["id"], listed["id"]) || !value.Equal(comment["pull_request_review_id"], review["id"]) || !strings.EqualFold(value.String(comment["pull_request_url"]), apiURL) || value.Obj(comment["user"])["login"] != request["actor"] || comment["original_commit_id"] != request["head"] || comment["in_reply_to_id"] != nil || comment["start_line"] != nil || comment["original_start_line"] != nil {
 			return nil, errors.New("published comment identity differs from prepared review")
 		}
 		for _, k := range []string{"path", "body", "line", "side", "original_line", "commit_id", "original_commit_id", "pull_request_review_id", "pull_request_url", "in_reply_to_id", "start_line", "original_start_line"} {
+			if k == "pull_request_url" && strings.EqualFold(value.String(listed[k]), value.String(comment[k])) {
+				continue
+			}
 			if listed[k] != nil && !value.Equal(listed[k], comment[k]) {
 				return nil, errors.New("inconsistent published review evidence")
 			}

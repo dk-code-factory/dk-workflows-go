@@ -60,7 +60,7 @@ func Threads(ctx context.Context, api API, p Pull) ([]any, error) {
 			return nil, e
 		}
 		pull := value.Obj(value.Obj(data["repository"])["pullRequest"])
-		if pull["url"] != p.URL || pull["headRefOid"] != p.Head {
+		if !strings.EqualFold(value.String(pull["url"]), p.URL) || pull["headRefOid"] != p.Head {
 			return nil, errors.New("PR changed while collecting review threads")
 		}
 		connection := value.Obj(pull["reviewThreads"])
@@ -99,7 +99,7 @@ func Threads(ctx context.Context, api API, p Pull) ([]any, error) {
 				var items []any
 				node := value.Obj(data["node"])
 				parent := value.Obj(node["pullRequest"])
-				if node["id"] != id || parent["url"] != p.URL || parent["headRefOid"] != p.Head {
+				if node["id"] != id || !strings.EqualFold(value.String(parent["url"]), p.URL) || parent["headRefOid"] != p.Head {
 					return nil, errors.New("review thread identity or head changed during pagination")
 				}
 				items, commentCursor, next, e = page(value.Obj(node["comments"]), seen)
