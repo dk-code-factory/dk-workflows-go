@@ -58,9 +58,26 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 // snapshots are immutable: a later run must use a different output directory.
 func Prepare(ctx context.Context, root, repository string, number int) error {
 	path := filepath.Join(root, "snapshots", strconv.Itoa(number)+".json")
-	if _, e := os.Stat(path); e == nil {
-		return errors.New("snapshot already exists")
+	return prepareSnapshot(ctx, path, func() error {
+		return collectSnapshot(ctx, root, repository, number, path)
+	})
+}
+
+func prepareSnapshot(ctx context.Context, path string, collect func() error) error {
+	unlock, err := storage.Lock(ctx, path+".lock")
+	if err != nil {
+		return err
 	}
+	defer unlock()
+	if _, err := os.Stat(path); err == nil {
+		return errors.New("snapshot already exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return collect()
+}
+
+func collectSnapshot(ctx context.Context, root, repository string, number int, path string) error {
 	api := &ReadOnlyAPI{API: github.CLI{Host: "github.com"}}
 	p, e := github.FetchPull(ctx, api, "github.com/"+repository, fmt.Sprintf("https://github.com/%s/pull/%d", repository, number))
 	if e != nil {
