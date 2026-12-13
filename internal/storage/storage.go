@@ -50,6 +50,10 @@ func Read(path string) (value.Map, error) {
 	return m, nil
 }
 func Atomic(path string, data []byte) error {
+	return atomic(path, data, syncDirectory)
+}
+
+func atomic(path string, data []byte, syncDir func(string) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -75,12 +79,43 @@ func Atomic(path string, data []byte) error {
 	if err = os.Rename(name, path); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
+	// The directory may itself have been created just before this write (for
+	// example by MkdirTemp). Persist its entry and every ancestor entry too.
+	directory, err := filepath.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
-	return dir.Sync()
+	directory, err = filepath.Abs(directory)
+	if err != nil {
+		return err
+	}
+	return syncAncestors(directory, syncDir)
+}
+
+func syncDirectory(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	err = dir.Sync()
+	closeErr := dir.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func syncAncestors(directory string, syncDir func(string) error) error {
+	for {
+		if err := syncDir(directory); err != nil {
+			return err
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			return nil
+		}
+		directory = parent
+	}
 }
 func Write(path string, v any) error {
 	b, e := value.Canonical(v)

@@ -573,7 +573,23 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			return c, fmt.Errorf("unresolved decision question %s: %s; explicit scoped user resolution required", q.ID, q.Text)
 		}
 	}
-	return r.Store.Update(ctx, "", func(c *Catalog) error { c.Coverage.Complete = true; return nil })
+	return r.Store.Update(ctx, "", func(c *Catalog) error {
+		// Selection-time evidence validation can reopen an already processed
+		// candidate without taking the bootstrap lock. Check the live queue while
+		// holding the catalog lock before declaring discovery complete.
+		for _, phase := range c.Coverage.Candidates {
+			if phase != "accepted" && phase != "rejected" {
+				return errors.New("decision investigation remains pending; resume discovery")
+			}
+		}
+		for _, question := range c.Coverage.Questions {
+			if question.Disposition == "" {
+				return errors.New("decision question remains pending; resume discovery")
+			}
+		}
+		c.Coverage.Complete = true
+		return nil
+	})
 }
 func areaContext(c Catalog) []value.Map {
 	ids := []string{}

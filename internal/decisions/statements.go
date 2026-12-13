@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -79,13 +81,20 @@ func (e Evidence) FindStatements(ctx context.Context, number int, query string, 
 		if position < 0 {
 			position = 0
 		}
+		position = originalFoldOffset(text, position)
 		start := position - 128
 		if start < 0 {
 			start = 0
 		}
+		for start < len(text) && !utf8.RuneStart(text[start]) {
+			start++
+		}
 		end := start + 384
 		if end > len(body) {
 			end = len(body)
+		}
+		for end < len(text) && !utf8.RuneStart(text[end]) {
+			end--
 		}
 		hits = append(hits, hit{src, score, start, strings.ToValidUTF8(text[start:end], "")})
 	}
@@ -111,6 +120,19 @@ func (e Evidence) FindStatements(ctx context.Context, number int, query string, 
 		r["next_offset"] = end
 	}
 	return bounded(r)
+}
+
+// strings.ToLower preserves rune count but can change UTF-8 byte widths.
+// Convert its match position before slicing or reporting offsets in the original.
+func originalFoldOffset(text string, folded int) int {
+	offset := 0
+	for original, r := range text {
+		if offset >= folded {
+			return original
+		}
+		offset += utf8.RuneLen(unicode.ToLower(r))
+	}
+	return len(text)
 }
 func (e Evidence) Statement(id string, offset int) (value.Map, error) {
 	c, err := e.Store.Read("")

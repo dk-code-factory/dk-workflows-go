@@ -239,7 +239,7 @@ func (e Evidence) Revalidate(ctx context.Context, ids []string) error {
 	if err != nil {
 		return err
 	}
-	seen := map[string]bool{}
+	freshHashes := map[string]string{}
 	for _, id := range ids {
 		src, ok := c.Sources[id]
 		if !ok {
@@ -261,58 +261,57 @@ func (e Evidence) Revalidate(ctx context.Context, ids []string) error {
 		if src.URL == "" && src.Endpoint == "" || src.Kind == "user" {
 			continue
 		}
-		key := src.Endpoint
-		if key == "" {
-			key = src.URL
+		key := "endpoint:" + src.Endpoint
+		if src.Endpoint == "" {
+			key = "url:" + src.URL
 		}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		freshHash := ""
-		if e.API == nil {
-			return errors.New("consumed live source requires GitHub API revalidation")
-		}
-		if src.Endpoint != "" {
-			parts := strings.Split(e.Store.Repository, "/")
-			prefix := "repos/" + parts[1] + "/" + parts[2] + "/"
-			if !strings.HasPrefix(src.Endpoint, prefix) || strings.Contains(src.Endpoint, "..") {
-				return errors.New("invalid captured source endpoint")
+		freshHash, fetched := freshHashes[key]
+		if !fetched {
+			if e.API == nil {
+				return errors.New("consumed live source requires GitHub API revalidation")
 			}
-			raw, err := e.API.Call(ctx, "GET", src.Endpoint, nil)
-			if err != nil {
-				return err
-			}
-			b, err := value.Canonical(raw)
-			if err != nil {
-				return err
-			}
-			freshHash = value.Hash(b)
-			if freshHash != src.SHA256 {
-				updated := src
-				updated.ID = "gh-" + value.MustDigest([]any{src.Endpoint, freshHash})[:24]
-				updated.Stale = false
-				updated.ReplacedBy = ""
-				updated.UpdatedAt = value.String(value.Obj(raw)["updated_at"])
-				updated.CheckedAt = now()
-				if _, err := e.Store.Capture(ctx, updated, b); err != nil {
+			if src.Endpoint != "" {
+				parts := strings.Split(e.Store.Repository, "/")
+				prefix := "repos/" + parts[1] + "/" + parts[2] + "/"
+				if !strings.HasPrefix(src.Endpoint, prefix) || strings.Contains(src.Endpoint, "..") {
+					return errors.New("invalid captured source endpoint")
+				}
+				raw, err := e.API.Call(ctx, "GET", src.Endpoint, nil)
+				if err != nil {
 					return err
 				}
+				b, err := value.Canonical(raw)
+				if err != nil {
+					return err
+				}
+				freshHash = value.Hash(b)
+				if freshHash != src.SHA256 {
+					updated := src
+					updated.ID = "gh-" + value.MustDigest([]any{src.Endpoint, freshHash})[:24]
+					updated.Stale = false
+					updated.ReplacedBy = ""
+					updated.UpdatedAt = value.String(value.Obj(raw)["updated_at"])
+					updated.CheckedAt = now()
+					if _, err := e.Store.Capture(ctx, updated, b); err != nil {
+						return err
+					}
+				}
+			} else {
+				prefix := "https://" + e.Store.Repository + "/pull/"
+				if !strings.HasPrefix(src.URL, prefix) {
+					return errors.New("live source revalidation unsupported for consumed URL")
+				}
+				n, err := ParsePositive(strings.TrimPrefix(src.URL, prefix))
+				if err != nil {
+					return err
+				}
+				fresh, err := e.Pull(ctx, n)
+				if err != nil {
+					return err
+				}
+				freshHash = value.String(fresh["sha256"])
 			}
-		} else {
-			prefix := "https://" + e.Store.Repository + "/pull/"
-			if !strings.HasPrefix(src.URL, prefix) {
-				return errors.New("live source revalidation unsupported for consumed URL")
-			}
-			n, err := ParsePositive(strings.TrimPrefix(src.URL, prefix))
-			if err != nil {
-				return err
-			}
-			fresh, err := e.Pull(ctx, n)
-			if err != nil {
-				return err
-			}
-			freshHash = value.String(fresh["sha256"])
+			freshHashes[key] = freshHash
 		}
 		if freshHash != src.SHA256 {
 			_, saveErr := e.Store.Update(ctx, "", func(c *Catalog) error {
@@ -471,6 +470,7 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 				for id, h := range c.Decisions {
 					d := h[len(h)-1]
 					if d.OverlayPR == value.String(row["html_url"]) {
+						d.Scope.Clauses = append([]Clause(nil), d.Scope.Clauses...)
 						d.Revision++
 						d.OverlayPR = ""
 						d.MergeCommit = value.String(row["merge_commit_sha"])
