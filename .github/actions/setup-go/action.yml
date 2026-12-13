@@ -1,0 +1,43 @@
+name: Set up cached Go
+description: Cache the exact Go toolchain and refresh compilation results after source changes.
+inputs:
+  go-version:
+    description: Go selector (stable or 1.MINOR.x).
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Resolve Go release
+      id: version
+      shell: bash
+      env:
+        GO_SELECTOR: ${{ inputs.go-version }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../scripts/resolve-go-version.py" "$GO_SELECTOR" >> "$GITHUB_OUTPUT"
+    - name: Restore Go toolchain
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ runner.tool_cache }}/go/${{ steps.version.outputs.version }}
+        key: go-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ steps.version.outputs.version }}
+        cache: false
+    - name: Locate Go caches
+      id: paths
+      shell: bash
+      run: |
+        echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+    - name: Cache Go modules
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ steps.paths.outputs.modules }}
+        key: go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}-${{ hashFiles('go.sum') }}
+    - name: Cache Go build results
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ steps.paths.outputs.build }}
+        key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ steps.version.outputs.version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ steps.version.outputs.version }}-${{ hashFiles('go.sum') }}-
+          go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ steps.version.outputs.version }}-
