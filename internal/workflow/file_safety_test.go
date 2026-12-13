@@ -19,6 +19,12 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+// These helpers finish their writes synchronously. Keep race instrumentation and
+// caller options, but avoid the race runtime's one-second exit sleep per child.
+func fileSafetyHelperEnv() []string {
+	return append(os.Environ(), "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0")
+}
+
 func TestWritesRejectUnboundedAndNonregularTargets(t *testing.T) {
 	if root := os.Getenv("DK_UNSAFE_WRITE_TEST_ROOT"); root != "" {
 		tools, err := RepositoryTools(root, true)
@@ -68,7 +74,7 @@ func TestWritesRejectUnboundedAndNonregularTargets(t *testing.T) {
 			}
 			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWritesRejectUnboundedAndNonregularTargets$")
 			command.WaitDelay = time.Second
-			command.Env = append(os.Environ(), "DK_UNSAFE_WRITE_TEST_ROOT="+root, "DK_UNSAFE_WRITE_TEST_PATH="+name, "DK_UNSAFE_WRITE_TEST_HASH="+expected)
+			command.Env = append(fileSafetyHelperEnv(), "DK_UNSAFE_WRITE_TEST_ROOT="+root, "DK_UNSAFE_WRITE_TEST_PATH="+name, "DK_UNSAFE_WRITE_TEST_HASH="+expected)
 			if output, err := command.CombinedOutput(); err != nil {
 				t.Fatalf("bounded rejection: %v %s", err, output)
 			}
@@ -189,7 +195,7 @@ func testRepositoryWritesSerializeAcrossProcesses(t *testing.T, mode string) {
 	defer cancelBlocked()
 	blocked := exec.CommandContext(blockedContext, os.Args[0], "-test.run=^TestRepositoryWritesSerializeAcrossProcesses$")
 	blocked.WaitDelay = time.Second
-	blocked.Env = append(os.Environ(), "DK_EDIT_TEST_ROOT="+roots[1], "DK_EDIT_TEST_PATH="+paths[1], "DK_EDIT_TEST_READY="+filepath.Join(root, "blocked-ready"), "DK_EDIT_TEST_BLOCKED=1")
+	blocked.Env = append(fileSafetyHelperEnv(), "DK_EDIT_TEST_ROOT="+roots[1], "DK_EDIT_TEST_PATH="+paths[1], "DK_EDIT_TEST_READY="+filepath.Join(root, "blocked-ready"), "DK_EDIT_TEST_BLOCKED=1")
 	if output, err := blocked.CombinedOutput(); err != nil || !strings.Contains(string(output), "WRITE_BLOCKED") {
 		t.Fatalf("held lock: %v %s", err, output)
 	}
@@ -210,7 +216,7 @@ func testRepositoryWritesSerializeAcrossProcesses(t *testing.T, mode string) {
 	for n := range commands {
 		commands[n] = exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRepositoryWritesSerializeAcrossProcesses$")
 		commands[n].WaitDelay = time.Second
-		commands[n].Env = append(os.Environ(), "DK_EDIT_TEST_ROOT="+roots[n], "DK_EDIT_TEST_PATH="+paths[n], "DK_EDIT_TEST_READY="+filepath.Join(root, fmt.Sprintf("ready%d", n)))
+		commands[n].Env = append(fileSafetyHelperEnv(), "DK_EDIT_TEST_ROOT="+roots[n], "DK_EDIT_TEST_PATH="+paths[n], "DK_EDIT_TEST_READY="+filepath.Join(root, fmt.Sprintf("ready%d", n)))
 		commands[n].Stdout = &outputs[n]
 		commands[n].Stderr = &outputs[n]
 		if err = commands[n].Start(); err != nil {
