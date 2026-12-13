@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -78,5 +79,35 @@ func TestCLIReopensPreferenceProposalAcrossCommands(t *testing.T) {
 	m, e := value.Object(out.Bytes())
 	if e != nil || value.Int(m["revision"]) != 1 {
 		t.Fatal(m, e)
+	}
+}
+
+func TestPreferencesInferRemoteAndPRRepositoryIdentity(t *testing.T) {
+	checkout := t.TempDir()
+	for _, args := range [][]string{{"init", checkout}, {"-C", checkout, "remote", "add", "origin", "git@github.com:Owner/Repo.git"}} {
+		if output, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatal(string(output), err)
+		}
+	}
+	loc := storage.Locations{Home: t.TempDir()}
+	for _, extra := range [][]string{nil, {"--pr", "https://github.com/Other/Project/pull/1"}, {"--repository", "remote:github.com/owner/repo"}} {
+		args := append([]string{"preferences", "resolve", "--directory", checkout}, extra...)
+		input := filepath.Join(t.TempDir(), "paths.json")
+		if err := storage.Write(input, value.Map{"paths": []any{}}); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "--input", input)
+		var out, diagnostics bytes.Buffer
+		if err := command(context.Background(), args, &out, &diagnostics, loc); err != nil {
+			t.Fatal(err)
+		}
+		result, err := value.Object(out.Bytes())
+		want := "remote:github.com/owner/repo"
+		if len(extra) > 0 && extra[0] == "--pr" {
+			want = "remote:github.com/other/project"
+		}
+		if err != nil || result["repository"] != want {
+			t.Fatal(result, err)
+		}
 	}
 }
