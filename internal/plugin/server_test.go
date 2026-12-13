@@ -66,6 +66,7 @@ func clientFixture(t *testing.T, m *Manager) *protocolClient {
 	go func() {
 		defer close(c.replies)
 		decoder := json.NewDecoder(outR)
+		decoder.UseNumber()
 		for {
 			var v value.Map
 			if decoder.Decode(&v) != nil {
@@ -147,7 +148,7 @@ func TestMCPInitializationValidationAndConcurrentWaitCancellation(t *testing.T) 
 	})
 	c := clientFixture(t, m)
 	c.send(t, "before", "tools/list", nil)
-	if value.Obj(c.reply(t)["error"])["code"] != float64(-32002) {
+	if value.Int(value.Obj(c.reply(t)["error"])["code"]) != -32002 {
 		t.Fatal("uninitialized tools admitted")
 	}
 	c.initialize(t)
@@ -203,7 +204,7 @@ func TestMCPProtocolErrorsAndVersionNegotiation(t *testing.T) {
 	}
 	c.send(t, "", "notifications/initialized", nil)
 	c.send(t, "unknown", "unimplemented", nil)
-	if value.Obj(c.reply(t)["error"])["code"] != float64(-32601) {
+	if value.Int(value.Obj(c.reply(t)["error"])["code"]) != -32601 {
 		t.Fatal("unknown method admitted")
 	}
 	c.send(t, "badwait", "tools/call", toolParams("wait_workflow", value.Map{"id": strings.Repeat("a", 32), "wait_seconds": 21}))
@@ -227,5 +228,94 @@ func TestServerEOFCooperativelyCancelsAcceptedNativeWork(t *testing.T) {
 	_ = c.in.Close()
 	if r := waitTerminal(t, m, id); r["state"] != "canceled" || value.Obj(r["result"])["receipt"] != "retained" {
 		t.Fatal(r)
+	}
+}
+
+func TestRequestIDKeysPreserveNumberPrecisionAndStringIdentity(t *testing.T) {
+	ids := []string{`9007199254740992`, `9007199254740993`, `"9007199254740992"`, `1e400`}
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		key := idKey(json.RawMessage(raw))
+		if key == "" || seen[key] {
+			t.Fatalf("request ID %s collapsed to %q", raw, key)
+		}
+		seen[key] = true
+	}
+	if idKey(json.RawMessage(`"a"`)) != idKey(json.RawMessage(`"\u0061"`)) {
+		t.Fatal("equivalent string IDs differ")
+	}
+	for _, equivalent := range [][]string{
+		{`1e3`, `1000`, `1000.0`, `10e2`},
+		{`-0`, `0.0`, `0e999999999999999999999999`},
+		{`-12.30`, `-123e-1`},
+		{`1e999999999999999999999999`, `10e999999999999999999999998`},
+	} {
+		for _, raw := range equivalent[1:] {
+			if idKey(json.RawMessage(raw)) != idKey(json.RawMessage(equivalent[0])) {
+				t.Fatalf("equivalent numeric IDs differ: %s / %s", raw, equivalent[0])
+			}
+		}
+	}
+}
+
+func TestMCPLargeNumericIDsCancelOnlyMatchingCall(t *testing.T) {
+	workflowStarted := make(chan struct{})
+	m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
+		close(workflowStarted)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	type call struct {
+		id  string
+		ctx context.Context
+	}
+	started := make(chan call, 2)
+	m.ReadDecisions = func(ctx context.Context, _ string, raw json.RawMessage) (value.Map, error) {
+		var args struct{ ID string }
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+		started <- call{args.ID, ctx}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	c := clientFixture(t, m)
+	c.initialize(t)
+	c.send(t, "start", "tools/call", toolParams("start_workflow", inputFixture(t)))
+	id := value.String(structured(t, c.reply(t))["id"])
+	select {
+	case <-workflowStarted:
+	case <-time.After(15 * time.Second):
+		t.Fatal("accepted workflow did not start")
+	}
+	requestIDs := []json.Number{"9007199254740992", "9007199254740993"}
+	cancelIDs := []json.Number{"9007199254740992.0", "9007199254740993e0"}
+	for _, requestID := range requestIDs {
+		request := value.Map{"jsonrpc": "2.0", "id": requestID, "method": "tools/call", "params": toolParams("get_decision", value.Map{"directory": t.TempDir(), "id": string(requestID)})}
+		if err := json.NewEncoder(c.in).Encode(request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	contexts := map[string]context.Context{}
+	for range requestIDs {
+		select {
+		case startedCall := <-started:
+			contexts[startedCall.id] = startedCall.ctx
+		case <-time.After(15 * time.Second):
+			t.Fatal("numeric calls did not start independently")
+		}
+	}
+	for i := len(requestIDs) - 1; i >= 0; i-- {
+		requestID := requestIDs[i]
+		c.send(t, "", "notifications/cancelled", value.Map{"requestId": cancelIDs[i]})
+		if r := c.reply(t); r["id"] != requestID || r["error"] != nil || value.Obj(r["result"])["isError"] != true {
+			t.Fatal("numeric cancellation did not select its call", r)
+		}
+		if i > 0 && contexts[string(requestIDs[0])].Err() != nil {
+			t.Fatal("canceling one numeric request canceled the other")
+		}
+	}
+	if r, err := m.Status(id); err != nil || r["state"] != "running" {
+		t.Fatal("canceling calls canceled accepted work", r, err)
 	}
 }
