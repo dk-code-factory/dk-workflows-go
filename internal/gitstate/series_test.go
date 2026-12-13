@@ -2,7 +2,9 @@ package gitstate
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -75,5 +77,119 @@ func TestSeriesAndFinalDiffIgnoreCommitChurn(t *testing.T) {
 	changed := value.Merge(series, value.Map{"tree": strings.Repeat("0", 40)})
 	if err := VerifyRewrite(series, changed); err == nil {
 		t.Fatal("changed reviewed final tree accepted")
+	}
+}
+
+func seriesFixture(t *testing.T) (string, func(...string) string) {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		b, err := tasks.Git(context.Background(), dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	git("init", "--quiet")
+	git("branch", "-M", "main")
+	git("config", "user.name", "Fixture Author")
+	git("config", "user.email", "fixture@example.invalid")
+	git("commit", "--quiet", "--allow-empty", "-m", "Base")
+	return dir, git
+}
+
+func TestSeriesPinsUTF8DespiteLogOutputEncoding(t *testing.T) {
+	dir, git := seriesFixture(t)
+	base := git("rev-parse", "HEAD")
+	git("config", "user.name", "René")
+	git("commit", "--quiet", "--allow-empty", "-m", "Café\n\nRésumé")
+	original, err := Series(context.Background(), dir, base, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	git("config", "i18n.logOutputEncoding", "ISO-8859-1")
+	captured, err := Series(context.Background(), dir, base, "HEAD")
+	if err != nil || !value.Equal(original, captured) {
+		t.Fatal("capture changed with Git output encoding", captured, err)
+	}
+	commit := value.Obj(value.List(captured["commits"])[0])
+	if commit["message"] != "Café\n\nRésumé\n" || value.Obj(commit["author"])["name"] != "René" {
+		t.Fatal("lost UTF-8 commit metadata", commit)
+	}
+	if _, err := MessageLines(value.String(commit["message"]), "commit", 80); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPhysicalGitErrorsNameOperation(t *testing.T) {
+	dir, _ := seriesFixture(t)
+	_, err := Resolve(context.Background(), dir, "missing-ref", "commit")
+	var exit *exec.ExitError
+	if err == nil || !strings.Contains(err.Error(), "rev-parse") || !errors.As(err, &exit) {
+		t.Fatalf("missing Git operation or original process error: %v", err)
+	}
+}
+
+func TestSeriesAndDiffIgnoreReplacementObjects(t *testing.T) {
+	dir, git := seriesFixture(t)
+	base := git("rev-parse", "HEAD")
+	file := filepath.Join(dir, "source.txt")
+	if err := os.WriteFile(file, []byte("reviewed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "source.txt")
+	git("commit", "--quiet", "-m", "Reviewed tree")
+	head := git("rev-parse", "HEAD")
+	original, err := Series(context.Background(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("changed\nextra\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "source.txt")
+	git("commit", "--quiet", "-m", "Changed tree")
+	candidate := git("rev-parse", "HEAD")
+	git("replace", candidate, head)
+	captured, err := Series(context.Background(), dir, base, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyRewrite(original, captured); err == nil {
+		t.Fatal("replacement hid the candidate's changed physical tree")
+	}
+	last := value.Obj(value.List(captured["commits"])[1])
+	if last["tree"] != captured["tree"] || last["message"] != "Changed tree\n" {
+		t.Fatal("replacement changed captured commit metadata", captured)
+	}
+	if added, err := AddedLines(context.Background(), dir, head, candidate); err != nil || added != 2 {
+		t.Fatal("replacement hid physical diff", added, err)
+	}
+}
+
+func TestSeriesRejectsShallowMergeSideDespiteBaseAncestry(t *testing.T) {
+	dir, git := seriesFixture(t)
+	base := git("rev-parse", "HEAD")
+	git("commit", "--quiet", "--allow-empty", "-m", "Main")
+	git("checkout", "--quiet", "-b", "side", base)
+	git("commit", "--quiet", "--allow-empty", "-m", "Hidden side parent")
+	hidden := git("rev-parse", "HEAD")
+	git("commit", "--quiet", "--allow-empty", "-m", "Shallow side tip")
+	boundary := git("rev-parse", "HEAD")
+	git("checkout", "--quiet", "main")
+	git("merge", "--quiet", "--no-ff", "side", "-m", "Merge side")
+	if _, err := Series(context.Background(), dir, base, "HEAD"); err != nil {
+		t.Fatal("complete merge was rejected", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "shallow"), []byte(boundary+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("merge-base", "--is-ancestor", base, "HEAD")
+	if strings.Contains(git("rev-list", base+"..HEAD"), hidden) {
+		t.Fatal("fixture did not truncate merge-side history")
+	}
+	if _, err := Series(context.Background(), dir, base, "HEAD"); err == nil || !strings.Contains(err.Error(), "non-shallow") {
+		t.Fatal("incomplete merge-side history accepted", err)
 	}
 }
