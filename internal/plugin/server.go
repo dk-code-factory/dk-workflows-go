@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/big"
+	"strings"
 	"sync"
 	"time"
 
@@ -184,9 +186,11 @@ func Serve(parent context.Context, input io.Reader, output io.Writer, manager *M
 			continue
 		}
 		var idValue any
-		_ = json.Unmarshal(message.ID, &idValue)
+		decoder := json.NewDecoder(bytes.NewReader(message.ID))
+		decoder.UseNumber()
+		_ = decoder.Decode(&idValue)
 		switch idValue.(type) {
-		case string, float64:
+		case string, json.Number:
 		default:
 			fail(nil, -32600, "request id must be string or number")
 			continue
@@ -282,8 +286,33 @@ func Serve(parent context.Context, input io.Reader, output io.Writer, manager *M
 
 func idKey(raw json.RawMessage) string {
 	var v any
-	if json.Unmarshal(raw, &v) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&v) != nil {
 		return ""
+	}
+	if number, ok := v.(json.Number); ok {
+		// Compare numeric values without rounding or expanding the exponent.
+		text := string(number)
+		sign := ""
+		if strings.HasPrefix(text, "-") {
+			sign, text = "-", text[1:]
+		}
+		exponent := new(big.Int)
+		if i := strings.IndexAny(text, "eE"); i >= 0 {
+			if _, ok := exponent.SetString(text[i+1:], 10); !ok {
+				return ""
+			}
+			text = text[:i]
+		}
+		whole, fraction, _ := strings.Cut(text, ".")
+		digits := strings.TrimLeft(whole+fraction, "0")
+		if digits == "" {
+			return "0"
+		}
+		coefficient := strings.TrimRight(digits, "0")
+		exponent.Add(exponent, big.NewInt(int64(len(digits)-len(coefficient)-len(fraction))))
+		return sign + coefficient + "e" + exponent.String()
 	}
 	b, _ := json.Marshal(v)
 	return string(b)

@@ -333,7 +333,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return errors.New("task subcommand: capture|inspect|start|record")
 		}
 	case "preferences":
-		s, e := preferences.New(loc, *directory, *repo)
+		preferenceRepo := *repo
+		if preferenceRepo != "" && !strings.HasPrefix(preferenceRepo, "remote:") && !strings.HasPrefix(preferenceRepo, "path:") {
+			preferenceRepo = "remote:" + preferenceRepo
+		}
+		s, e := preferences.New(loc, *directory, preferenceRepo)
 		if e != nil {
 			return e
 		}
