@@ -103,7 +103,11 @@ func (l Loader) ScopePath(repository string) (string, error) {
 	}
 	name := "user"
 	if repository != "" {
-		name = value.MustDigest(strings.ToLower(repository))
+		identity := repository
+		if !strings.HasPrefix(identity, "path:") {
+			identity = strings.ToLower(identity)
+		}
+		name = value.MustDigest(identity)
 	}
 	return filepath.Join(root, name+".json"), nil
 }
