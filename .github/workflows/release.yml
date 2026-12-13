@@ -24,6 +24,7 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           go-version: stable
+          cache-build: 'false'
       - name: Check verified artifact identity
         env:
           RELEASE_ARTIFACT_ID: ${{ needs.verify.outputs.release-artifact-id }}

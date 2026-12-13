@@ -7,6 +7,9 @@ inputs:
   cache-suffix:
     description: Separate compilation caches for jobs with different build targets.
     default: test
+  cache-build:
+    description: Restore and save module and compilation caches for jobs that build Go packages.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -26,12 +29,14 @@ runs:
         go-version: ${{ steps.version.outputs.version }}
         cache: false
     - name: Locate Go caches
+      if: inputs.cache-build == 'true'
       id: paths
       shell: bash
       run: |
         echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
         echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
     - name: Cache Go modules
+      if: inputs.cache-build == 'true'
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ steps.paths.outputs.modules }}
@@ -39,6 +44,7 @@ runs:
     # Reuse exact caches after prose/workflow edits and across merge commits.
     # Go still validates compilation artifacts; test results are never reused.
     - name: Cache Go build results
+      if: inputs.cache-build == 'true'
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ steps.paths.outputs.build }}
