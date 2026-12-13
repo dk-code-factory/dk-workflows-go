@@ -281,3 +281,25 @@ func TestFailureStopsDependenciesAndRetainsReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestEditsAuthorizeResolvedChangedPath(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "unchanged.py")
+	if err := os.WriteFile(target, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("unchanged.py", filepath.Join(root, "changed.py")); err != nil {
+		t.Fatal(err)
+	}
+	raw := json.RawMessage(`{"path":"changed.py","old":"old","new":"new"}`)
+	if _, err := editTool(root, []any{"changed.py"}).Execute(context.Background(), raw); err == nil {
+		t.Fatal("unchanged resolved target modified")
+	}
+	data, _ := os.ReadFile(target)
+	if string(data) != "old" {
+		t.Fatal(string(data))
+	}
+	if _, err := editTool(root, []any{"changed.py", "unchanged.py"}).Execute(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+}

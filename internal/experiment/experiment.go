@@ -635,6 +635,23 @@ func editTool(root string, paths []any) agents.Tool {
 		if e != nil {
 			return nil, e
 		}
+		resolvedRoot, e := filepath.EvalSymlinks(root)
+		if e != nil {
+			return nil, e
+		}
+		relative, e := filepath.Rel(resolvedRoot, p)
+		if e != nil {
+			return nil, e
+		}
+		allowed = false
+		for _, changed := range paths {
+			if changed == filepath.ToSlash(relative) {
+				allowed = true
+			}
+		}
+		if !allowed {
+			return nil, errors.New("resolved target is not a PR changed file")
+		}
 		data, e := os.ReadFile(p)
 		if e != nil {
 			return nil, e
