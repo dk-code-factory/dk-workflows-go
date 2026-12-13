@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -317,4 +318,23 @@ func TestRepositoryWriteCreatesNestedParentsWithinRoot(t *testing.T) {
 		return
 	}
 	t.Fatal("write tool missing")
+}
+
+func TestManagedCaptureRejectsInvalidUTF8Filename(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "git", "-C", root, "init")
+	command.WaitDelay = time.Second
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", output, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, string([]byte{'x', 0xff})), []byte("content"), 0600); err != nil {
+		t.Skip(err)
+	}
+	definition := LeafDefinition{Directory: root, ReadOnly: true}
+	_, err := definition.Spec(ctx, Request{ID: "read", Role: "verifier", Invocation: config.Invocation{Instructions: "Inspect source", Options: value.Map{}}})
+	if err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatal(err)
+	}
 }

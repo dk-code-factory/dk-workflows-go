@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -302,11 +303,15 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		}
 	}
 	resources := value.Map{}
+	capturer := tasks.NewResourceCapturer(ctx)
 	for _, name := range strings.Split(string(files), "\x00") {
 		if name == "" {
 			continue
 		}
-		resource, e := tasks.Resource(filepath.Join(d.Directory, name))
+		if !utf8.ValidString(name) {
+			return nil, errors.New("source filename must be valid UTF-8")
+		}
+		resource, e := capturer.Capture(filepath.Join(d.Directory, name))
 		if errors.Is(e, os.ErrNotExist) {
 			resource = value.Map{"kind": "missing"}
 			e = nil
