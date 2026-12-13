@@ -31,6 +31,7 @@ func testStore(t *testing.T) (*Store, value.Map, Capture) {
 	return s, spec, c
 }
 func TestFrozenPythonCaptureAndUnestablishedReviewEvidence(t *testing.T) {
+	t.Parallel()
 	s, spec, _ := testStore(t)
 	value.Obj(spec["task"])["id"] = "review-changes"
 	c, e := CaptureSpec(context.Background(), spec)
@@ -73,6 +74,7 @@ func TestFrozenPythonCaptureAndUnestablishedReviewEvidence(t *testing.T) {
 	}
 }
 func TestAtomicClaimCompletionAndFreshProcessReuse(t *testing.T) {
+	t.Parallel()
 	s, _, c := testStore(t)
 	var invoked atomic.Int32
 	var claim string
@@ -109,6 +111,7 @@ func TestAtomicClaimCompletionAndFreshProcessReuse(t *testing.T) {
 	}
 }
 func TestChangedInputsKeepClaimAndBudget(t *testing.T) {
+	t.Parallel()
 	s, spec, c := testStore(t)
 	r, e := s.Start(context.Background(), c, StartOptions{Run: "run", Cycle: "1"})
 	if e != nil {
@@ -136,6 +139,7 @@ func TestChangedInputsKeepClaimAndBudget(t *testing.T) {
 	}
 }
 func TestDamagedManifestNeverReset(t *testing.T) {
+	t.Parallel()
 	s, _, c := testStore(t)
 	if e := storage.Write(s.Manifest(), value.Map{"contract": 99, "sentinel": "retain"}); e != nil {
 		t.Fatal(e)

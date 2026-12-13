@@ -11,6 +11,7 @@ import (
 )
 
 func TestWaitUsesRetainedTimeAndOnlyOneExtension(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	head := strings.Repeat("a", 40)
 	o, e := Open(storage.Locations{Home: t.TempDir()}, "", "https://github.com/o/r/pull/1", head, Options{Timeout: time.Second, Extension: time.Second, Clock: func() time.Time { return now }})

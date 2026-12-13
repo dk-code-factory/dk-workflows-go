@@ -6,6 +6,7 @@ import (
 )
 
 func TestRemoteIdentitiesAndPRContext(t *testing.T) {
+	t.Parallel()
 	for _, remote := range []string{"git@GitHub.com:Owner/Repo.git", "https://github.com/Owner/Repo.git", "ssh://git@github.com/Owner/Repo"} {
 		id, err := RemoteIdentity(remote)
 		if err != nil || id != "github.com/owner/repo" {

@@ -14,6 +14,7 @@ import (
 )
 
 func TestNumstatHandlesRenameBinaryAndHostileNames(t *testing.T) {
+	t.Parallel()
 	raw := []byte("3\t1\tnew\tfile\nname\x002\t0\t\x00old\x00new\x00-\t-\tbinary\x00")
 	if n, err := ParseNumstat(raw); err != nil || n != 5 {
 		t.Fatal(n, err)
@@ -25,12 +26,14 @@ func TestNumstatHandlesRenameBinaryAndHostileNames(t *testing.T) {
 	}
 }
 func TestMessageLengthUsesCodepointsAndOriginalLineNumbers(t *testing.T) {
+	t.Parallel()
 	issues, err := MessageLines("short\r\n\r\n"+strings.Repeat("界", 81)+"\u2028ok", "draft", 80)
 	if err != nil || len(issues) != 1 || issues[0] != "draft: line 3 has 81 characters (maximum 80)" {
 		t.Fatal(issues, err)
 	}
 }
 func TestSeriesAndFinalDiffIgnoreCommitChurn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := context.Background()
 	git := func(args ...string) string {
@@ -100,6 +103,7 @@ func seriesFixture(t *testing.T) (string, func(...string) string) {
 }
 
 func TestSeriesPinsUTF8DespiteLogOutputEncoding(t *testing.T) {
+	t.Parallel()
 	dir, git := seriesFixture(t)
 	base := git("rev-parse", "HEAD")
 	git("config", "user.name", "René")
@@ -123,6 +127,7 @@ func TestSeriesPinsUTF8DespiteLogOutputEncoding(t *testing.T) {
 }
 
 func TestPhysicalGitErrorsNameOperation(t *testing.T) {
+	t.Parallel()
 	dir, _ := seriesFixture(t)
 	_, err := Resolve(context.Background(), dir, "missing-ref", "commit")
 	var exit *exec.ExitError
@@ -132,6 +137,7 @@ func TestPhysicalGitErrorsNameOperation(t *testing.T) {
 }
 
 func TestSeriesAndDiffIgnoreReplacementObjects(t *testing.T) {
+	t.Parallel()
 	dir, git := seriesFixture(t)
 	base := git("rev-parse", "HEAD")
 	file := filepath.Join(dir, "source.txt")
@@ -169,6 +175,7 @@ func TestSeriesAndDiffIgnoreReplacementObjects(t *testing.T) {
 }
 
 func TestSeriesRejectsShallowMergeSideDespiteBaseAncestry(t *testing.T) {
+	t.Parallel()
 	dir, git := seriesFixture(t)
 	base := git("rev-parse", "HEAD")
 	git("commit", "--quiet", "--allow-empty", "-m", "Main")

@@ -12,6 +12,7 @@ func pref(id string) value.Map {
 	return value.Map{"id": id, "owner": value.Map{"type": "user"}, "prompt": "Use explicit errors", "scope": value.Map{"include": []any{value.Map{"type": "glob", "path": "src/**/*.go"}}, "exclude": []any{value.Map{"type": "directory", "path": "src/generated"}}, "condition": "Only public API changes"}}
 }
 func TestCatalogRevisionsReuseAndConditions(t *testing.T) {
+	t.Parallel()
 	s, e := New(storage.Locations{Home: t.TempDir()}, "", "remote:github.com/o/r")
 	if e != nil {
 		t.Fatal(e)
@@ -54,6 +55,7 @@ func TestCatalogRevisionsReuseAndConditions(t *testing.T) {
 	}
 }
 func TestScopeGlobsAndForeignOwners(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		pattern, path string
 		want          bool

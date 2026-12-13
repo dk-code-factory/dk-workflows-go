@@ -13,6 +13,7 @@ import (
 )
 
 func TestAtomicWritesPrivateAndCorruptionIsNeverReset(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "private", "state.json")
 	if err := Write(p, value.Map{"kept": true}); err != nil {
 		t.Fatal(err)
@@ -35,6 +36,7 @@ func TestAtomicWritesPrivateAndCorruptionIsNeverReset(t *testing.T) {
 	}
 }
 func TestContendedLockHonorsCancellation(t *testing.T) {
+	t.Parallel()
 	p := filepath.Join(t.TempDir(), "lock")
 	unlock, err := Lock(context.Background(), p)
 	if err != nil {
@@ -52,6 +54,7 @@ func TestContendedLockHonorsCancellation(t *testing.T) {
 }
 
 func TestDurabilityBarrierIncludesAncestorsAndPropagatesFailures(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

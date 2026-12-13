@@ -12,6 +12,7 @@ import (
 )
 
 func TestTaskStartFreshFlagReachesRetainedStore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	loc := storage.Locations{Home: t.TempDir()}
 	dir := t.TempDir()

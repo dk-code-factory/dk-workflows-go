@@ -126,26 +126,29 @@ func TestHandoffLeavesReviewersAndIncomingPayloadsUnchanged(t *testing.T) {
 	t.Parallel()
 	for _, own := range []bool{false, true} {
 		for _, mode := range []string{"go", "agent"} {
-			root := fixture(t, own)
-			backends := []*handoffBackend{}
-			for _, handoffs := range []bool{false, true} {
-				backend := &handoffBackend{base: fakeBackend{wantWrite: own}, dependencies: map[string]int{}, prompts: map[string]string{}, instructions: map[string]string{}}
-				run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Handoffs: handoffs})
-				if err != nil || !run.Complete {
-					t.Fatalf("%s own=%v handoffs=%v: %v", mode, own, handoffs, err)
+			t.Run("own="+strconv.FormatBool(own)+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				root := fixture(t, own)
+				backends := []*handoffBackend{}
+				for _, handoffs := range []bool{false, true} {
+					backend := &handoffBackend{base: fakeBackend{wantWrite: own}, dependencies: map[string]int{}, prompts: map[string]string{}, instructions: map[string]string{}}
+					run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Handoffs: handoffs})
+					if err != nil || !run.Complete {
+						t.Fatalf("%s own=%v handoffs=%v: %v", mode, own, handoffs, err)
+					}
+					backends = append(backends, backend)
 				}
-				backends = append(backends, backend)
-			}
-			for stage, prompt := range backends[0].prompts {
-				if stage == "experiment/0" || stage == "experiment/1" {
-					if normalizedReceiptIDs(t, prompt) != normalizedReceiptIDs(t, backends[1].prompts[stage]) {
-						t.Fatalf("%s own=%v changed %s reviewer payload", mode, own, stage)
+				for stage, prompt := range backends[0].prompts {
+					if stage == "experiment/0" || stage == "experiment/1" {
+						if normalizedReceiptIDs(t, prompt) != normalizedReceiptIDs(t, backends[1].prompts[stage]) {
+							t.Fatalf("%s own=%v changed %s reviewer payload", mode, own, stage)
+						}
+					}
+					if backends[0].instructions[stage] != backends[1].instructions[stage] {
+						t.Fatalf("changed %s semantic instructions", stage)
 					}
 				}
-				if backends[0].instructions[stage] != backends[1].instructions[stage] {
-					t.Fatalf("changed %s semantic instructions", stage)
-				}
-			}
+			})
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 )
 
 func TestNativeProofBindingAndIndependence(t *testing.T) {
+	t.Parallel()
 	components := value.Map{"native_review": value.Map{"schema": 2, "required": true, "skill_version": "1", "passes": []any{value.Map{"role": "standards", "drivers": []any{}}}}, "skill": value.Map{"identity": "review:code-review", "resources": value.Map{"skill": "hash"}}}
 	claim := value.Map{"id": "claim", "fingerprint": "fp", "provenance": value.Map{}}
 	observed, e := NativeBinding(components, claim)
@@ -39,6 +40,7 @@ func TestNativeProofBindingAndIndependence(t *testing.T) {
 	}
 }
 func TestUnobservedNativeResultCannotBecomeComplete(t *testing.T) {
+	t.Parallel()
 	s, spec, _ := testStore(t)
 	spec["native_review"] = value.Map{"schema": 2, "required": true, "skill_version": "1", "passes": []any{}}
 	c, e := CaptureSpec(context.Background(), spec)

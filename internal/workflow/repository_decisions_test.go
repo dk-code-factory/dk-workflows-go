@@ -267,6 +267,7 @@ func TestManagedDecisionSelectionIsRecheckedBeforeAcceptingResult(t *testing.T) 
 	t.Parallel()
 	for _, relevant := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unrelated", true: "new-relevant"}[relevant], func(t *testing.T) {
+			t.Parallel()
 			loc := storage.Locations{Home: t.TempDir()}
 			dir := t.TempDir()
 			ctx := context.Background()

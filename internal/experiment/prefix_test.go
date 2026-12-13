@@ -262,6 +262,7 @@ func TestPrefixUsesLiveStrictReportDecoding(t *testing.T) {
 	t.Parallel()
 	for _, introduction := range []string{"", "Here are the results.\n"} {
 		t.Run(fmt.Sprintf("prose=%t", introduction != ""), func(t *testing.T) {
+			t.Parallel()
 			_, path, snapshot := prefixFixture(t)
 			data, err := os.ReadFile(path)
 			if err != nil {

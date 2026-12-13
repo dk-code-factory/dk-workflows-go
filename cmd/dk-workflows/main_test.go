@@ -14,6 +14,7 @@ import (
 )
 
 func TestCLIRejectsUncanonicalizableNumbersBeforeProcessingInput(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, input string
 		args        []string
@@ -25,6 +26,7 @@ func TestCLIRejectsUncanonicalizableNumbersBeforeProcessingInput(t *testing.T) {
 		{"invocation", `{"invocation":{"skill":"dk-workflows:dk-ci","options":{"timeout_seconds":1e400}}}`, []string{"run", "--runtime", t.TempDir()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			input := filepath.Join(t.TempDir(), "input.json")
 			if err := os.WriteFile(input, []byte(tc.input), 0600); err != nil {
 				t.Fatal(err)
@@ -42,6 +44,7 @@ func TestCLIRejectsUncanonicalizableNumbersBeforeProcessingInput(t *testing.T) {
 }
 
 func TestCLIReadsDefaultsWithoutCreatingPrivateState(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	loc := storage.Locations{Home: home}
 	var out, diagnostics bytes.Buffer
@@ -58,6 +61,7 @@ func TestCLIReadsDefaultsWithoutCreatingPrivateState(t *testing.T) {
 	}
 }
 func TestCLIReopensPreferenceProposalAcrossCommands(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	loc := storage.Locations{Home: home}
 	changes := filepath.Join(t.TempDir(), "changes.json")
@@ -83,6 +87,7 @@ func TestCLIReopensPreferenceProposalAcrossCommands(t *testing.T) {
 }
 
 func TestPreferencesInferRemoteAndPRRepositoryIdentity(t *testing.T) {
+	t.Parallel()
 	checkout := t.TempDir()
 	for _, args := range [][]string{{"init", checkout}, {"-C", checkout, "remote", "add", "origin", "git@github.com:Owner/Repo.git"}} {
 		if output, err := exec.Command("git", args...).CombinedOutput(); err != nil {

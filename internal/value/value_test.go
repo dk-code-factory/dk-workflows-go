@@ -8,6 +8,7 @@ import (
 )
 
 func TestDecodeRejectsNumbersThatCannotBeCanonicalized(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{`1e400`, `{"options":{"timeout_seconds":1e400}}`, `{"extensions":{"value":-1e1000}}`, `[{"value":1e9999}]`} {
 		if _, err := Decode([]byte(input)); err == nil {
 			t.Errorf("accepted %s", input)
@@ -25,6 +26,7 @@ func TestDecodeRejectsNumbersThatCannotBeCanonicalized(t *testing.T) {
 }
 
 func TestIntAcceptsIntegralJSONNotation(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{"600", "600.0", "6e2", "60000e-2", "0.0", "-6e2"} {
 		want := 600
 		if input == "0.0" {
@@ -49,6 +51,7 @@ func TestIntAcceptsIntegralJSONNotation(t *testing.T) {
 }
 
 func TestPythonCanonicalIdentities(t *testing.T) {
+	t.Parallel()
 	b, e := os.ReadFile("testdata/python-canonical.json")
 	if e != nil {
 		t.Fatal(e)
@@ -69,6 +72,7 @@ func TestPythonCanonicalIdentities(t *testing.T) {
 	}
 }
 func TestMergeReplacesListsAndRetainsUnknownFields(t *testing.T) {
+	t.Parallel()
 	base := Map{"unknown": 1, "nested": Map{"a": 1, "b": 2}, "plan": []any{1, 2}}
 	r := Merge(base, Map{"nested": Map{"a": 3}, "plan": []any{}})
 	if Int(Obj(r["nested"])["b"]) != 2 || len(List(r["plan"])) != 0 || Int(r["unknown"]) != 1 {

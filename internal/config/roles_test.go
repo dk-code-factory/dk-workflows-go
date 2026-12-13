@@ -8,6 +8,7 @@ import (
 )
 
 func TestCatalogSkillsHaveResponsibilities(t *testing.T) {
+	t.Parallel()
 	for _, skill := range Catalog() {
 		if err := ValidateRole(DefaultRole(skill)); err != nil {
 			t.Errorf("%s has no valid responsibility: %v", skill, err)
@@ -22,6 +23,7 @@ func TestCatalogSkillsHaveResponsibilities(t *testing.T) {
 }
 
 func TestInvocationRolesUseConfigurationPrecedence(t *testing.T) {
+	t.Parallel()
 	l := Loader{Locations: storage.Locations{Home: t.TempDir()}}
 	for scope, role := range map[string]string{"": "analyst", "github.com/o/r": "verifier"} {
 		path, _ := l.ScopePath(scope)
@@ -42,6 +44,7 @@ func TestInvocationRolesUseConfigurationPrecedence(t *testing.T) {
 }
 
 func TestInvocationRejectsMissingPurposeAndInvalidRoleSyntax(t *testing.T) {
+	t.Parallel()
 	for _, role := range []any{"", "worker", "default", "agent", " ", "reviewer\n", "Review", "reviewer/implementation", "reviewer\x00", false} {
 		if _, err := ParseInvocation(value.Map{"instructions": "Assess", "role": role}); err == nil {
 			t.Errorf("invalid role admitted: %q", role)

@@ -65,6 +65,7 @@ func TestManagedPlanResumeKeepsReviewAndFinalizerFingerprints(t *testing.T) {
 	t.Parallel()
 	for _, interrupted := range []bool{false, true} {
 		t.Run(fmt.Sprint(interrupted), func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			store, err := tasks.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "https://github.com/o/r/pull/1", "")
 			if err != nil {
@@ -148,6 +149,7 @@ func TestDependencyProjectionPreservesCustomLeafTaskData(t *testing.T) {
 	t.Parallel()
 	for _, inputKey := range []string{"previous", "tasks"} {
 		t.Run(inputKey, func(t *testing.T) {
+			t.Parallel()
 			calls := 0
 			report := value.Map{"complete": true, "findings": []any{}, "tasks": []any{value.Map{"id": "analysis", "reused": true}}}
 			e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {

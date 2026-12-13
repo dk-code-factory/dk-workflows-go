@@ -26,6 +26,7 @@ func fileSafetyHelperEnv() []string {
 }
 
 func TestWritesRejectUnboundedAndNonregularTargets(t *testing.T) {
+	t.Parallel()
 	if root := os.Getenv("DK_UNSAFE_WRITE_TEST_ROOT"); root != "" {
 		tools, err := RepositoryTools(root, true)
 		if err != nil {
@@ -42,7 +43,6 @@ func TestWritesRejectUnboundedAndNonregularTargets(t *testing.T) {
 		}
 		t.Fatal("write tool missing")
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	root := t.TempDir()
 	for _, name := range []string{"device", "dangling"} {
 		target := "/dev/zero"
@@ -66,6 +66,7 @@ func TestWritesRejectUnboundedAndNonregularTargets(t *testing.T) {
 	large.Close()
 	for _, name := range []string{"device", "dangling", "pipe", "large"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			expected := ""
@@ -83,7 +84,7 @@ func TestWritesRejectUnboundedAndNonregularTargets(t *testing.T) {
 }
 
 func TestRepositoryWritesSerializeAcrossProcesses(t *testing.T) {
-	// The helper changes the process environment; keep this parent sequential.
+	t.Parallel()
 	if root := os.Getenv("DK_EDIT_TEST_ROOT"); root != "" {
 		tools, err := RepositoryTools(root, true)
 		if err != nil {
@@ -126,13 +127,15 @@ func TestRepositoryWritesSerializeAcrossProcesses(t *testing.T) {
 		return
 	}
 	for _, mode := range []string{"aliases", "overlapping-roots", "case-aliases", "unicode-aliases", "parent-case-aliases"} {
-		t.Run(mode, func(t *testing.T) { testRepositoryWritesSerializeAcrossProcesses(t, mode) })
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			testRepositoryWritesSerializeAcrossProcesses(t, mode)
+		})
 	}
 }
 
 func testRepositoryWritesSerializeAcrossProcesses(t *testing.T, mode string) {
 	t.Helper()
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -257,7 +260,7 @@ func testRepositoryWritesSerializeAcrossProcesses(t *testing.T, mode string) {
 }
 
 func TestEditLockUsesParentIdentityAcrossNamesAndReplacement(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Parallel()
 	root := t.TempDir()
 	alias := filepath.Join(t.TempDir(), "alias")
 	if err := os.Symlink(root, alias); err != nil {
@@ -291,7 +294,7 @@ func TestEditLockUsesParentIdentityAcrossNamesAndReplacement(t *testing.T) {
 }
 
 func TestRepositoryWriteCreatesNestedParentsWithinRoot(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {

@@ -14,8 +14,10 @@ func (f apiFunc) Call(ctx context.Context, m, p string, b value.Map) (any, error
 	return f(ctx, m, p, b)
 }
 func TestPaginationRejectsChangingCountAndTruncation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"changed", "truncated"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			api := apiFunc(func(ctx context.Context, m, p string, b value.Map) (any, error) {
 				list := make([]any, 100)
 				count := 101
@@ -34,6 +36,7 @@ func TestPaginationRejectsChangingCountAndTruncation(t *testing.T) {
 	}
 }
 func TestLiveTargetTipDistinctFromHistoricalBase(t *testing.T) {
+	t.Parallel()
 	api := apiFunc(func(ctx context.Context, m, p string, b value.Map) (any, error) {
 		switch p {
 		case "repos/o/r/pulls/1":

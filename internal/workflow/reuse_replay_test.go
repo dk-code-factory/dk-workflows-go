@@ -36,6 +36,7 @@ func retainedFixture(t *testing.T) (*ManagedWorker, *int) {
 }
 
 func TestManagedFreshAndValidation(t *testing.T) {
+	t.Parallel()
 	w, calls := retainedFixture(t)
 	ctx := context.Background()
 	request := Request{ID: "review", Role: "reviewer"}
@@ -56,8 +57,10 @@ func TestManagedFreshAndValidation(t *testing.T) {
 }
 
 func TestManagedFailedAndUncertainWorkIsNotReused(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"failed", "incomplete", "missing_terminal_receipt"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			w, _ := retainedFixture(t)
 			calls := 0
 			w.Worker = workerFunc(func(_ context.Context, r Request) (Outcome, error) {
@@ -88,6 +91,7 @@ func TestManagedFailedAndUncertainWorkIsNotReused(t *testing.T) {
 // actual historical receipt bytes as explicitly labeled fixture observations,
 // never claims a new native invocation and never contacts providers or GitHub.
 func TestRetainedReceiptReplay(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("DK_REUSE_RECEIPTS")
 	if root == "" {
 		t.Skip("set DK_REUSE_RECEIPTS to a retained PR experiment root")

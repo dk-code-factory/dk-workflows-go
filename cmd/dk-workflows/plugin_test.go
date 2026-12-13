@@ -18,6 +18,7 @@ import (
 )
 
 func TestPluginUsesExistingConfigurationAndBlocksMissingControllers(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	loader := config.Loader{Locations: loc}
 	settings, err := loader.ScopePath("")
@@ -128,6 +129,7 @@ func TestPluginUsesExistingConfigurationAndBlocksMissingControllers(t *testing.T
 }
 
 func TestPluginServeRejectsInvalidSetupWithoutStartingWork(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"serve", "--runtime", "relative"}, {"serve", "--provider", "unknown"}, {"serve", "--concurrency", "0"}, {"unknown"}} {
 		var out, diag bytes.Buffer
 		if err := pluginCommand(context.Background(), args, strings.NewReader(""), &out, &diag, storage.Locations{Home: t.TempDir()}); err == nil {

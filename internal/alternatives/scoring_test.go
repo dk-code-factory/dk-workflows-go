@@ -6,6 +6,7 @@ import (
 )
 
 func TestHardSelectionRulesCannotBeOverriddenByConfidence(t *testing.T) {
+	t.Parallel()
 	a := value.Map{"id": "a", "feasible": true, "total": 80.1, "material_doubts": []any{}}
 	b := value.Map{"id": "b", "feasible": true, "total": 70.1, "material_doubts": []any{}}
 	compared := value.Map{"solutions": []any{a, b}}
@@ -30,6 +31,7 @@ func TestHardSelectionRulesCannotBeOverriddenByConfidence(t *testing.T) {
 	}
 }
 func TestRubricCannotOverrideBuiltins(t *testing.T) {
+	t.Parallel()
 	anchors := value.Map{}
 	for _, k := range criteria {
 		anchors[k] = "0 unsupported; 50 partial; 100 proven"

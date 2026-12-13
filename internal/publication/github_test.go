@@ -16,6 +16,7 @@ func (f gitHubAPI) Call(ctx context.Context, method, path string, body value.Map
 	return f(ctx, method, path, body)
 }
 func TestEditPublicationRechecksInputsAndNeverResends(t *testing.T) {
+	t.Parallel()
 	const pr = "https://github.com/o/r/pull/1"
 	head := strings.Repeat("a", 40)
 	title, body := "before", "body"
@@ -73,6 +74,7 @@ func TestEditPublicationRechecksInputsAndNeverResends(t *testing.T) {
 	}
 }
 func TestPreparedSiblingBlockedByUncertainSend(t *testing.T) {
+	t.Parallel()
 	j := journal(t)
 	ctx := context.Background()
 	a, e := j.Prepare(ctx, "edit-pr", "target", value.Map{}, value.Map{"title": "first"})
@@ -96,6 +98,7 @@ func TestPreparedSiblingBlockedByUncertainSend(t *testing.T) {
 }
 
 func TestReviewRecipientsUseCaseInsensitiveIdentity(t *testing.T) {
+	t.Parallel()
 	const pr = "https://github.com/o/r/pull/1"
 	head := strings.Repeat("a", 40)
 	p := GitHubPublisher{Authorize: func(context.Context, string, value.Map) error { return nil }, API: gitHubAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
@@ -146,6 +149,7 @@ func TestReviewRecipientsUseCaseInsensitiveIdentity(t *testing.T) {
 }
 
 func TestReviewReconciliationKeepsVerifiedReceiptIdentity(t *testing.T) {
+	t.Parallel()
 	const pr = "https://github.com/o/r/pull/1"
 	head := strings.Repeat("a", 40)
 	review := func(id int, state string) value.Map {
@@ -184,6 +188,7 @@ func TestReviewReconciliationKeepsVerifiedReceiptIdentity(t *testing.T) {
 }
 
 func TestInlineReviewCommentRepositoryIdentityIgnoresDisplayCasing(t *testing.T) {
+	t.Parallel()
 	head := strings.Repeat("a", 40)
 	for _, host := range []string{"github.com", "ghe.example.com"} {
 		pr := "https://" + host + "/o/r/pull/1"

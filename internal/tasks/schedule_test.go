@@ -10,6 +10,7 @@ import (
 )
 
 func TestScheduledPhaseReopensAcrossSourceChanges(t *testing.T) {
+	t.Parallel()
 	s, spec, c := testStore(t)
 	ctx := context.Background()
 	options := StartOptions{Run: "run-1", Cycle: "cycle-1", OnceIdentity: "governing-assignment"}
@@ -54,6 +55,7 @@ func TestScheduledPhaseReopensAcrossSourceChanges(t *testing.T) {
 }
 
 func TestScheduledPhasePartialRecoveryPreservesSibling(t *testing.T) {
+	t.Parallel()
 	s, spec, completed := testStore(t)
 	ctx := context.Background()
 	options := StartOptions{Run: "run", Cycle: "cycle", OnceIdentity: "assignment"}

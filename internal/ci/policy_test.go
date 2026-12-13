@@ -7,6 +7,7 @@ import (
 )
 
 func TestEveryFailureRequiresFreshExactIssueProof(t *testing.T) {
+	t.Parallel()
 	head := strings.Repeat("a", 40)
 	snapshot := value.Map{"head": head, "result": "failure", "checks": []any{value.Map{"bucket": "fail", "link": "job-url"}}}
 	test := value.Map{"test": "TestRace", "signature": "timeout", "outcome": "fail"}
@@ -29,8 +30,10 @@ func TestEveryFailureRequiresFreshExactIssueProof(t *testing.T) {
 }
 
 func TestUnsupportedRawStatesCannotRetainAcceptedVerdicts(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"known_flakes", "accepted_exceptions", "unknown", ""} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			snapshot := value.Map{"head": strings.Repeat("a", 40), "result": state, "checks": []any{value.Map{"bucket": "pass"}}}
 			out := Evaluate(snapshot, nil, nil, "github.com/o/r", nil)
 			if out["result"] != "failure" || out["raw_result"] != state || len(value.List(out["blockers"])) == 0 {
@@ -41,6 +44,7 @@ func TestUnsupportedRawStatesCannotRetainAcceptedVerdicts(t *testing.T) {
 }
 
 func TestTimeoutSurvivesEvaluationOfPendingRawSnapshot(t *testing.T) {
+	t.Parallel()
 	pending := []any{value.Map{"bucket": "pending", "name": "test"}}
 	snapshot := value.Map{"head": strings.Repeat("a", 40), "result": "timeout", "raw_result": "pending", "last_state": "pending", "pending_checks": pending, "checks": pending, "observation": value.Map{"remaining_seconds": 0}}
 	out := Evaluate(snapshot, nil, nil, "github.com/o/r", nil)
