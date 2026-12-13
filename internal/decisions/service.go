@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"path/filepath"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -18,7 +18,7 @@ var ToolNames = []string{"search_decisions", "get_decision", "resolve_decision_c
 func ToolSchema(name string) value.Map {
 	str := value.Map{"type": "string"}
 	list := value.Map{"type": "array", "items": str, "maxItems": 1000}
-	props := value.Map{"directory": str, "snapshot": str}
+	props := value.Map{"directory": str, "snapshot": str, "pr": str}
 	if name == "get_decision" {
 		props["id"] = str
 		props["continuation"] = str
@@ -35,15 +35,46 @@ func ToolSchema(name string) value.Map {
 	}
 	return value.Map{"type": "object", "properties": props, "required": []string{"directory"}, "additionalProperties": false}
 }
+
+// ReadContext binds worker reads to their controller's catalog and policy.
+// Standalone tools infer repository and upstream from the checkout and PR.
+type ReadContext struct {
+	Repository string
+	Upstream   string
+	PR         string
+	Policy     *Policy
+}
+
 func Open(ctx context.Context, loc storage.Locations, directory string) (*Store, error) {
+	return openContext(ctx, loc, directory, ReadContext{})
+}
+func openContext(ctx context.Context, loc storage.Locations, directory string, scope ReadContext) (*Store, error) {
 	if !filepath.IsAbs(directory) {
 		return nil, errors.New("absolute checkout directory required")
 	}
-	repo, _, err := github.RepositoryContext(ctx, directory, "", "", "")
+	repo, upstream, err := github.RepositoryContext(ctx, directory, scope.Repository, scope.PR, scope.Upstream)
 	if err != nil {
 		return nil, err
 	}
-	return New(loc, repo, directory)
+	s, err := New(loc, repo, directory)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := (config.Loader{Locations: loc}).Effective(config.RepoDecisions, s.Repository, upstream, nil)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := json.Marshal(settings.Options["authority"])
+	if err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(policy, &s.Policy); err != nil {
+		return nil, err
+	}
+	if scope.Policy != nil {
+		s.Policy = *scope.Policy
+	}
+	return s, nil
 }
 func ReadTool(ctx context.Context, loc storage.Locations, name string, raw json.RawMessage) (value.Map, error) {
 	return ReadToolWithMatcher(ctx, loc, name, raw, nil)
@@ -53,16 +84,17 @@ func ReadToolWithMatcher(ctx context.Context, loc storage.Locations, name string
 	if err := json.Unmarshal(raw, &q); err != nil {
 		return nil, err
 	}
-	s, err := Open(ctx, loc, q.Directory)
-	if err != nil {
+	return ReadToolInContext(ctx, loc, name, raw, ReadContext{PR: q.PR}, matcher)
+}
+
+func ReadToolInContext(ctx context.Context, loc storage.Locations, name string, raw json.RawMessage, scope ReadContext, matcher func(*Store) SemanticMatcher) (value.Map, error) {
+	var q Query
+	if err := json.Unmarshal(raw, &q); err != nil {
 		return nil, err
 	}
-	settings, err := (config.Loader{Locations: loc}).Effective(config.RepoDecisions, s.Repository, "", nil)
+	q.PR = scope.PR
+	s, err := openContext(ctx, loc, q.Directory, scope)
 	if err != nil {
-		return nil, err
-	}
-	policy, _ := json.Marshal(settings.Options["authority"])
-	if err = json.Unmarshal(policy, &s.Policy); err != nil {
 		return nil, err
 	}
 	if matcher != nil {

@@ -490,7 +490,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if err != nil {
 				return nil, err
 			}
-			return append(tools, workflow.DecisionTools(loc, *directory)...), nil
+			return append(tools, workflow.DecisionTools(loc, *directory, decisions.ReadContext{Repository: *repo, Upstream: *upstream, PR: *pr})...), nil
 		}
 		worker.OnResult = func(r workflow.Request, result agents.Result) error {
 			root, e := loc.Path("tasks")

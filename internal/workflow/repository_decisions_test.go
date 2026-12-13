@@ -328,6 +328,157 @@ func TestManagedDecisionSelectionIsRecheckedBeforeAcceptingResult(t *testing.T) 
 	}
 }
 
+func TestAutomaticDecisionScopeIncludesUntrackedSourcesAndRefreshes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir(), Env: func(string) string { return "" }}
+	gitRun := func(args ...string) string {
+		t.Helper()
+		b, err := tasks.Git(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	gitRun("init")
+	gitRun("config", "user.name", "Fixture")
+	gitRun("config", "user.email", "fixture@example.test")
+	write := func(path, text string) {
+		t.Helper()
+		full := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("README.md", "initial")
+	write(".gitignore", "ignored/\n")
+	gitRun("add", ".")
+	gitRun("commit", "-m", "initial")
+	base := gitRun("rev-parse", "HEAD")
+	write("README.md", "tracked edit")
+	write("ignored/generated.go", "ignored")
+	runtime := Runtime{Engine: &Engine{Config: config.Loader{Locations: loc}}, Locations: loc, Repository: "github.com/o/r", Directory: dir}
+	s, err := runtime.decisionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Capture(ctx, decisions.Source{ID: "proof", Kind: "user", Author: "user:1", CheckedAt: "2026-12-11T12:00:00Z"}, []byte("Preserve source callback order")); err != nil {
+		t.Fatal(err)
+	}
+	d := decisions.Decision{ID: "source", Revision: 1, Constraint: "Preserve source callback order", Rationale: "Consumers observe completion", UnsafeSimplification: "Swap callbacks", Consequence: "Consumers observe freed state", Scope: decisions.Scope{Statement: "Source files", Clauses: []decisions.Clause{{Paths: []decisions.Selector{{Kind: "directory", Path: "src"}}}}}, Status: "provisional", Sources: []string{"proof"}, DiscoveredAt: "2026-12-11T12:00:00Z"}
+	if _, err = s.PutDecision(ctx, "", d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Update(ctx, "", func(c *decisions.Catalog) error { c.Coverage.Candidates[d.ID] = "accepted"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	req := Request{Role: "reviewer", Inputs: value.Map{"base": base}}
+	before, err := runtime.selectDecisionContext(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("src/new\nfile.go", "new source")
+	q, err := runtime.decisionQuery(ctx, req)
+	if err != nil || !value.Equal(q.Paths, []string{"README.md", "src/new\nfile.go"}) {
+		t.Fatal(q, err)
+	}
+	after, err := runtime.selectDecisionContext(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := value.Obj(before.Inputs["repository_decisions"])
+	fresh := value.Obj(after.Inputs["repository_decisions"])
+	if old["selection_fingerprint"] == fresh["selection_fingerprint"] {
+		t.Fatal("untracked source did not invalidate selection", old, fresh)
+	}
+	if _, err = runtime.afterDecisionLeaf(ctx, before, Outcome{Complete: true}); err == nil {
+		t.Fatal("accepted selection captured before new source")
+	}
+	// Explicit task paths continue to describe the caller's chosen scope.
+	q, err = runtime.decisionQuery(ctx, Request{Inputs: value.Map{"base": base, "paths": []any{"README.md"}}})
+	if err != nil || !value.Equal(q.Paths, []string{"README.md"}) {
+		t.Fatal(q, err)
+	}
+}
+
+func TestAutomaticDecisionScopeUsesRepositoryRelativeUntrackedPaths(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir(), Env: func(string) string { return "" }}
+	gitRun := func(args ...string) string {
+		t.Helper()
+		b, err := tasks.Git(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	gitRun("init")
+	gitRun("config", "user.name", "Fixture")
+	gitRun("config", "user.email", "fixture@example.test")
+	subdir := filepath.Join(dir, "pkg")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tracked := filepath.Join(subdir, "tracked.go")
+	if err := os.WriteFile(tracked, []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gitRun("add", ".")
+	gitRun("commit", "-m", "initial")
+	base := gitRun("rev-parse", "HEAD")
+	for path, text := range map[string]string{tracked: "tracked edit", filepath.Join(subdir, "new.go"): "new source", filepath.Join(dir, "outside.go"): "outside task directory"} {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime := Runtime{Engine: &Engine{Config: config.Loader{Locations: loc}}, Locations: loc, Repository: "github.com/o/r", Directory: subdir}
+	q, err := runtime.decisionQuery(ctx, Request{Inputs: value.Map{"base": base}})
+	if err != nil || !value.Equal(q.Paths, []string{"pkg/tracked.go", "pkg/new.go"}) {
+		t.Fatal("automatic paths must use repository selectors and stay within the task directory", q, err)
+	}
+}
+
+func TestDecisionToolsBindControllerRepositoryAndPR(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir(), Env: func(string) string { return "" }}
+	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", "https://github.com/fork/r.git"}} {
+		if _, err := tasks.Git(ctx, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := decisions.New(loc, "github.com/o/r", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Capture(ctx, decisions.Source{ID: "proof", Kind: "user", Author: "user:1", CheckedAt: "2026-12-11T12:00:00Z"}, []byte("Preserve callback order")); err != nil {
+		t.Fatal(err)
+	}
+	d := decisions.Decision{ID: "source", Revision: 1, Constraint: "Preserve callback order", Rationale: "Consumers observe completion", UnsafeSimplification: "Swap callbacks", Consequence: "Consumers observe freed state", Scope: decisions.Scope{Statement: "Source files", Clauses: []decisions.Clause{{Paths: []decisions.Selector{{Kind: "directory", Path: "src"}}}}}, Status: "provisional", Sources: []string{"proof"}, DiscoveredAt: "2026-12-11T12:00:00Z", OverlayPR: "https://github.com/o/r/pull/1"}
+	if _, err = s.PutDecision(ctx, "", d); err != nil {
+		t.Fatal(err)
+	}
+	tools := DecisionTools(loc, dir, decisions.ReadContext{Repository: s.Repository, PR: d.OverlayPR})
+	raw, _ := json.Marshal(value.Map{"directory": dir, "paths": []string{"src/a.go"}, "pr": "https://github.com/fork/r/pull/99"})
+	got, err := tools[0].Execute(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := got.(value.Map)["matches"].([]decisions.Match)
+	if len(ms) != 1 || ms[0].ID != d.ID || ms[0].Applicability != "applicable" {
+		t.Fatal(got)
+	}
+	c, _ := s.Read("")
+	raw, _ = json.Marshal(value.Map{"directory": dir, "id": d.ID, "snapshot": decisions.Snapshot(c)})
+	if _, err = tools[1].Execute(ctx, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSemanticMatcherRecoversMiddleBatchAndContinues(t *testing.T) {
 	ctx := context.Background()
 	loc := storage.Locations{Home: t.TempDir()}

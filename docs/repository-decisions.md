@@ -28,7 +28,7 @@ The read interfaces share the same service:
 | `get_decision` | `dk-workflows decisions get --directory /checkout --input handle.json` |
 | `resolve_decision_context` | `dk-workflows decisions resolve --directory /checkout --input query.json` |
 
-Read tools never launch bootstrap or alter decision scope. Native semantic matching records ordinary private task receipts. CLI semantic matching additionally needs `--runtime` and an explicit `--model`; the plugin uses its configured runtime/model. Without a matcher, text/path/area search remains available and reports `semantic_complete:false` plus the coverage gap. Dependent work cannot accept an incomplete semantic selection.
+Read tools never launch bootstrap or alter decision scope. Standalone reads infer repository and upstream settings from the checkout; an optional `pr` selects the PR repository for searches and proof handles. Restricted worker reads use their controller’s repository, PR and authority context. Native semantic matching records ordinary private task receipts. CLI semantic matching additionally needs `--runtime` and an explicit `--model`; the plugin uses its configured runtime/model. Without a matcher, text/path/area search remains available and reports `semantic_complete:false` plus the coverage gap. Dependent work cannot accept an incomplete semantic selection.
 
 ```json
 {
@@ -39,7 +39,7 @@ Read tools never launch bootstrap or alter decision scope. Native semantic match
 }
 ```
 
-Search unions path, area and text/semantic signals; `intersection:true` narrows them. Directory searches include ancestor and descendant selectors. Supply both `paths` and `old_paths` for renames. Runtime selection also obtains both move paths through Git diff. Every result states its status, match reasons, exclusions, uncertain conditions and proof handle. Related areas expand retrieval only.
+Search unions path, area and text/semantic signals; `intersection:true` narrows them. Directory searches include ancestor and descendant selectors. Supply both `paths` and `old_paths` for renames. Runtime selection also obtains both move paths through Git diff and includes non-ignored untracked files when task paths are inferred. Every result states its status, match reasons, exclusions, uncertain conditions and proof handle. Related areas expand retrieval only.
 
 Follow `continuation` with the same query. Cursors pin both catalog/area snapshot and query; changes require a new search. Semantic work runs in bounded shards and reports incompleteness on budget stops. An empty incomplete search does not establish that no applicable decision exists. `get` pages revision JSON and exact proof bytes as base64, with offsets, total lengths, hashes and source metadata. Responses are capped at 8 KB, including serialization overhead. Large selections return `requires_paging`; split the dependent task before assigning it.
 
