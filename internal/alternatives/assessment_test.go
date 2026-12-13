@@ -65,3 +65,46 @@ func TestGateRequiresIndependentVerificationAndBlocksInteractions(t *testing.T) 
 		t.Fatal(step, err)
 	}
 }
+
+func TestGatePreservesSettledChoicesAcrossSelectionModes(t *testing.T) {
+	for _, selectedMode := range []string{"manual", "auto"} {
+		for _, currentMode := range []string{"automatic", "manual", "semi-manual"} {
+			t.Run(selectedMode+"-to-"+currentMode, func(t *testing.T) {
+				a := featureAssessment()
+				option := func(id, kind string, rating int) value.Map {
+					m := value.Map{"id": id, "kind": kind, "production_loc": value.Map{"min": 1, "expected": 2, "max": 3, "reason": "bounded change"}, "complexity": 10, "intrusiveness": 10, "feasible": true, "recommended": true, "material_doubts": []any{}, "evidence": []any{"tree"}, "ratings": value.Map{"quality": rating}, "rating_evidence": value.Map{"quality": "verified against requirements"}}
+					for _, key := range []string{"approach", "components", "pros", "cons", "handled_edges", "unhandled_edges", "complexity_reason", "intrusiveness_reason", "feasibility_reason", "recommendation_reason"} {
+						m[key] = "documented " + key
+					}
+					return m
+				}
+				first, second := option("a", "pr", 90), option("b", "smallest", 70)
+				selection := value.Map{"complete": true, "mode": selectedMode, "choice": "a", "reason": "meets requirements", "evidence": []any{"request:1"}, "rejection_reasons": value.Map{"b": "weaker boundary"}, "confident": true, "sensitivity": "stable against rating uncertainty", "user_source": "request:1"}
+				g := Gate{Target: "target", HasPR: true, Policy: value.Map{"selection": value.Map{"mode": currentMode, "enabled": true, "min_score_gap": 10}}, UserChoices: map[string]value.Map{"d": {"choice": "a", "user_source": "request:1"}}, Records: map[string]Record{
+					"assessment":   {a, "assessment"},
+					"inventory":    {value.Map{"complete": true, "coverage": "all decisions", "evidence": []any{"tree"}, "decisions": []any{value.Map{"id": "d", "origin": "introduced", "scope": "API", "decision": "use a", "reason": "boundary", "questionable": true, "rubric": "api", "evidence": []any{"tree"}}}}, "inventory"},
+					"comparison:d": {value.Map{"complete": true, "rubric": "api", "target_revision": "target", "alternative_coverage": "both viable approaches", "solutions": []any{first, second}, "evidence": []any{"tree"}}, "comparison"},
+					"selection:d":  {selection, "selection"},
+				}}
+				step, err := g.Next()
+				if err != nil || step.Stage != "interactions" {
+					t.Fatal(step, err)
+				}
+				if selection["mode"] != selectedMode || value.Obj(g.Policy["selection"])["mode"] != currentMode {
+					t.Fatal("mutated original selection or policy")
+				}
+				if selectedMode == "manual" {
+					delete(g.UserChoices, "d")
+					if _, err := g.Next(); err == nil {
+						t.Fatal("lost original manual source requirement")
+					}
+					g.UserChoices = map[string]value.Map{"d": {"choice": "a", "user_source": "request:1"}}
+				}
+				first["feasible"] = false
+				if _, err := g.Next(); err == nil {
+					t.Fatal("retained infeasible choice was accepted")
+				}
+			})
+		}
+	}
+}
