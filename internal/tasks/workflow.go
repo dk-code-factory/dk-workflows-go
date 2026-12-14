@@ -193,17 +193,9 @@ func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bo
 				return errors.New("retained task inputs changed; original evidence remains available")
 			}
 			if row["state"] == "succeeded" {
-				ref := value.Obj(row["result"])
-				name := value.String(ref["file"])
-				if name == "" || filepath.Base(name) != name {
-					return errors.New("damaged workflow result reference")
-				}
-				b, err := os.ReadFile(filepath.Join(w.Root, "outcomes", name))
+				b, err := w.Outcome(row)
 				if err != nil {
 					return err
-				}
-				if value.Hash(b) != ref["hash"] || !json.Valid(b) {
-					return errors.New("damaged workflow outcome")
 				}
 				saved = b
 				return nil
@@ -407,4 +399,54 @@ func ContinuationCapture(ctx context.Context, directory string, execution value.
 	}
 	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
 	return Capture{Fingerprint: value.MustDigest(value.Map{"source": source, "execution": execution}), Cacheable: cacheable}, nil
+}
+
+// Outcome loads the exact normalized artifact; native originals require their
+// separate receipt references and validation before semantic reuse.
+func (w *Workflow) Outcome(row value.Map) (json.RawMessage, error) {
+	ref := value.Obj(row["result"])
+	name := value.String(ref["file"])
+	if name == "" || filepath.Base(name) != name {
+		return nil, errors.New("damaged workflow result reference")
+	}
+	raw, err := os.ReadFile(filepath.Join(w.Root, "outcomes", name))
+	if err != nil {
+		return nil, err
+	}
+	if value.Hash(raw) != ref["hash"] || !json.Valid(raw) {
+		return nil, errors.New("damaged workflow outcome")
+	}
+	return raw, nil
+}
+func (w *Workflow) ValidateLocalOriginals(ctx context.Context, loc storage.Locations) error {
+	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := storage.Read(filepath.Join(w.Root, "control.json"))
+	if err != nil {
+		return err
+	}
+	if !value.Equal(m["schema"], 1) || value.Obj(m["tasks"]) == nil {
+		return errors.New("damaged workflow control")
+	}
+	for id, raw := range value.Obj(m["tasks"]) {
+		row := value.Obj(raw)
+		if row["state"] != "succeeded" || value.Obj(row["consumed"])["native_receipt_required"] != true {
+			continue
+		}
+		original, err := w.Outcome(row)
+		if err != nil {
+			return err
+		}
+		out, err := value.Object(original)
+		if err != nil {
+			return err
+		}
+		if _, err = ValidateNativeReceipt(ctx, loc, id, value.Obj(out["native_evidence"])); err != nil {
+			return err
+		}
+	}
+	return nil
 }

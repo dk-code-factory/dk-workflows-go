@@ -1,0 +1,108 @@
+package tasks
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func nativeReceiptPath(loc storage.Locations, id string) (string, error) {
+	if id == "" || filepath.Base(id) != id || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") {
+		return "", errors.New("invalid native receipt identity")
+	}
+	root, err := loc.Path("tasks")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, "native-results", id+".json"), nil
+}
+
+// SaveNativeReceipt preserves the existing native-results envelope and makes
+// terminal bytes immutable. It records SDK evidence, never a model assertion.
+func SaveNativeReceipt(ctx context.Context, loc storage.Locations, assignment string, result value.Map) error {
+	path, err := nativeReceiptPath(loc, value.String(result["taskId"]))
+	if err != nil {
+		return err
+	}
+	unlock, err := storage.Lock(ctx, filepath.Join(filepath.Dir(path), ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	envelope := value.Map{"assignment": assignment, "result": result}
+	if previous, err := storage.Read(path); err == nil {
+		if !value.Equal(previous, envelope) {
+			return errors.New("immutable native receipt collision")
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return storage.Write(path, envelope)
+}
+func readNativeReceipt(ctx context.Context, loc storage.Locations, assignment, id string) ([]byte, value.Map, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	path, err := nativeReceiptPath(loc, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return nil, nil, err
+	}
+	if filepath.Dir(resolved) != parent {
+		return nil, nil, errors.New("native receipt escapes retained store")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	envelope, err := value.Object(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	result := value.Obj(envelope["result"])
+	if len(envelope) != 2 || envelope["assignment"] != assignment || result["taskId"] != id || value.Obj(result["cost"])["status"] != "completed" {
+		return nil, nil, errors.New("native receipt does not establish terminal assignment evidence")
+	}
+	if _, ok := result["text"].(string); !ok {
+		return nil, nil, errors.New("native receipt has no original output")
+	}
+	return raw, result, nil
+}
+func NativeReceiptReference(ctx context.Context, loc storage.Locations, assignment, id string, original []byte, native value.Map) (value.Map, error) {
+	raw, result, err := readNativeReceipt(ctx, loc, assignment, id)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal([]byte(value.String(result["text"])), original) || !value.Equal(result, native) {
+		return nil, errors.New("native receipt differs from original result")
+	}
+	return value.Map{"file": id + ".json", "hash": value.Hash(raw), "task_id": id, "assignment": assignment, "original_sha256": value.Hash(original)}, nil
+}
+func ValidateNativeReceipt(ctx context.Context, loc storage.Locations, assignment string, reference value.Map) (value.Map, error) {
+	id := value.String(reference["task_id"])
+	if len(reference) != 5 || reference["file"] != id+".json" || reference["assignment"] != assignment {
+		return nil, errors.New("missing or damaged original native receipt reference")
+	}
+	raw, result, err := readNativeReceipt(ctx, loc, assignment, id)
+	if err != nil {
+		return nil, err
+	}
+	if value.Hash(raw) != reference["hash"] || value.Hash([]byte(value.String(result["text"]))) != reference["original_sha256"] {
+		return nil, errors.New("original native receipt changed")
+	}
+	return result, nil
+}

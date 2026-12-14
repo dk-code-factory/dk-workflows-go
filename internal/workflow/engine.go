@@ -30,18 +30,19 @@ type Request struct {
 	reviewerIDs     map[string]string
 }
 type Outcome struct {
-	ID            string    `json:"id"`
-	Complete      bool      `json:"complete"`
-	State         string    `json:"state,omitempty"`
-	Reused        bool      `json:"reused"`
-	Report        value.Map `json:"report,omitempty"`
-	Evidence      string    `json:"evidence,omitempty"`
-	Error         string    `json:"error,omitempty"`
-	Original      []byte    `json:"-"`
-	NativeReceipt value.Map `json:"-"`
-	Accepted      bool      `json:"-"`
-	Optional      bool      `json:"optional,omitempty"`
-	Historical    bool      `json:"historical,omitempty"`
+	ID             string    `json:"id"`
+	Complete       bool      `json:"complete"`
+	State          string    `json:"state,omitempty"`
+	Reused         bool      `json:"reused"`
+	Report         value.Map `json:"report,omitempty"`
+	Evidence       string    `json:"evidence,omitempty"`
+	Error          string    `json:"error,omitempty"`
+	Original       []byte    `json:"-"`
+	NativeReceipt  value.Map `json:"-"`
+	NativeEvidence value.Map `json:"native_evidence,omitempty"`
+	Accepted       bool      `json:"-"`
+	Optional       bool      `json:"optional,omitempty"`
+	Historical     bool      `json:"historical,omitempty"`
 }
 type Worker interface {
 	Execute(context.Context, Request) (Outcome, error)
@@ -108,8 +109,12 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 		return Outcome{ID: request.ID}, err
 	}
 	out, err := e.execute(ctx, request, ancestors)
+	if err != nil {
+		out.Complete = false
+	}
 	state := "succeeded"
-	if err != nil || !out.Complete {
+	if err != nil || !outcomeSatisfied(out) {
+		out.Complete = false
 		state = "blocked"
 	}
 	if ctx.Err() != nil {
@@ -151,6 +156,8 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	managed, isManaged := e.Worker.(*ManagedWorker)
 	controller := e.Handlers[skill] != nil
 	isManaged = isManaged && !controller
+	sdk, isSDK := e.Worker.(*SDKWorker)
+	isSDK = isSDK && !controller
 	retryLimit := e.lifecycleRetryLimit
 	if isManaged || controller {
 		retryLimit = -1
@@ -158,6 +165,22 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	prior, err := e.Lifecycle.Check(ctx, request.ID, identity, controller || !isManaged, retryLimit)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
+	}
+	if isSDK && prior["state"] == "succeeded" {
+		raw, err := e.Lifecycle.Outcome(prior)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		var original Outcome
+		if err = json.Unmarshal(raw, &original); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if prior["consumed"] == nil || value.Obj(prior["consumed"])["native_receipt_required"] != true {
+			return Outcome{ID: request.ID}, errors.New("missing native evidence admission")
+		}
+		if err = sdk.validateEvidence(ctx, request.ID, original.NativeEvidence); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 	}
 	var reconciliation value.Map
 	if isManaged && prior != nil {
@@ -201,6 +224,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 	}
 	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if isSDK {
+		consumed["native_receipt_required"] = true
+	}
 	if onceIdentity != "" {
 		consumed["fingerprint"], consumed["once_identity"] = onceIdentity, onceIdentity
 	}
@@ -246,7 +272,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 				if err = json.Unmarshal(saved, &out); err != nil {
 					return Outcome{ID: request.ID}, err
 				}
-				if out.ID != request.ID || !out.Complete || out.Error != "" {
+				if out.ID != request.ID || !outcomeSatisfied(out) {
 					return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
 				}
 				out.Reused, out.Historical = true, true
@@ -272,7 +298,18 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	}
 
 	out.ID = request.ID
+	if !controller && !isManaged && e.Freshness != nil {
+		current, err := e.Freshness(ctx, prepared)
+		if err != nil || current.Fingerprint != captured.Fingerprint || current.Cacheable != captured.Cacheable {
+			workErr = errors.Join(workErr, err, errors.New("native task inputs changed during execution; original evidence retained"))
+		}
+	}
+	if isSDK && out.Complete && workErr == nil {
+		out.NativeEvidence, err = sdk.retainedEvidence(ctx, prepared, out)
+		workErr = errors.Join(workErr, err)
+	}
 	if workErr != nil {
+		out.Complete = false
 		out.Error = workErr.Error()
 	}
 	// Lifecycle completion is historical even on first delivery, keeping dependent
@@ -305,6 +342,11 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		nativeRefs = append(nativeRefs, value.Map{"claim": reconciliation["claim"]})
 	}
 	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, ctx.Err() != nil, nativeRefs...)
+	if err != nil {
+		out.Complete = false
+		out.State = "blocked"
+		out.Error = errors.Join(workErr, err).Error()
+	}
 	return out, errors.Join(workErr, err)
 }
 func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
@@ -515,7 +557,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				}
 				if err == nil {
 					for _, dependency := range selected {
-						if !dependency.Complete && !dependency.Optional {
+						if !outcomeSatisfied(dependency) && !dependency.Optional {
 							err = fmt.Errorf("blocked by dependency %s", dependency.ID)
 							break
 						}
@@ -529,13 +571,14 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				o.ID = id
 				o.Optional = !call.Required
 				if err != nil {
+					o.Complete = false
 					o.Error = err.Error()
 					if e.Lifecycle != nil && o.State == "" {
 						o.State = "blocked"
 					}
 				}
 				outcomes[n] = o
-				if call.Required && (err != nil || !o.Complete) {
+				if call.Required && (err != nil || !outcomeSatisfied(o)) {
 					if err == nil {
 						err = errors.New("required task is incomplete")
 					}
@@ -601,7 +644,7 @@ func aggregate(id string, outcomes []Outcome) Outcome {
 	var findings []any
 	for _, o := range outcomes {
 		historical = historical || o.Historical
-		if !o.Complete && !o.Optional {
+		if !outcomeSatisfied(o) && !o.Optional {
 			complete = false
 		}
 		findings = append(findings, value.List(o.Report["findings"])...)
@@ -636,4 +679,15 @@ func SortedIDs(outcomes []Outcome) []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+func outcomeSatisfied(out Outcome) bool {
+	if !out.Complete || out.Error != "" {
+		return false
+	}
+	switch out.State {
+	case "blocked", "interrupted", "failed", "canceled":
+		return false
+	}
+	return true
 }

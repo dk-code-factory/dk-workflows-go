@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
@@ -496,13 +495,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return append(tools, workflow.DecisionTools(loc, *directory, decisions.ReadContext{Repository: *repo, Upstream: *upstream, PR: *pr})...), nil
 		}
-		worker.OnResult = func(r workflow.Request, result agents.Result) error {
-			root, e := loc.Path("tasks")
-			if e != nil {
-				return e
-			}
-			return storage.Write(filepath.Join(root, "native-results", result.TaskID+".json"), value.Map{"assignment": r.ID, "result": result})
-		}
+		worker.OnResult = worker.RecordResult
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
@@ -530,7 +523,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			engine.Lifecycle = control
 			engine.ExecutionIdentity = value.MustDigest(value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract})
 			engine.Freshness = func(ctx context.Context, r workflow.Request) (tasks.Capture, error) {
-				return tasks.ContinuationCapture(ctx, *directory, worker.ExecutionIdentity(r, *reuseContract))
+				return worker.ContinuationCapture(ctx, r, *reuseContract)
 			}
 
 			ctx = tasks.WithContinuation(ctx, tasks.Continuation{Retry: *retry, Recover: *recoverID})

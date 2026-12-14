@@ -162,3 +162,26 @@ transformation for alternatives and simplification. Dependency/group validation
 therefore precedes scheduled boundary work. Non-PR continuation uses an explicit
 resource policy including readable __pycache__ and .pytest_cache directories.
 The original resource/hash policy stays unchanged for compatible task captures.
+Runtime outcome failure is authoritative for dependency admission: a required
+predecessor with an execution/validation error or blocked/interrupted state cannot
+release descendants even if its immutable semantic original says complete.
+Optional predecessor handling retains its explicit configured behavior, and
+unrelated eligible tasks continue.
+
+Non-PR SDK continuation fingerprints the selected effective options, behavior
+role/guidance digest, prepared inputs and executable along with its readable
+source and external execution contract. These are transient projections hashed
+for freshness, not retained settings snapshots; unrelated policy stays outside
+the projection. The controller checks the projection again before acceptance.
+The external runtime contract cannot substitute for Go-owned consumed settings.
+
+Completed non-PR SDK checkpoints retain compact native-evidence references in
+their existing outcome artifacts: assignment, native task/file, receipt hash and
+original-output hash. The existing native-results envelopes preserve immutable
+SDK receipts and original text; no second original or conversation is copied.
+Reuse validates those actual bytes and terminal SDK evidence before preparation;
+terminal envelope recovery validates the same references. This avoids repeating
+paid semantic work without inferring native evidence from normalized JSON. Missing
+or damaged originals block continuation while preserving current allowances and
+other completed evidence. Deterministic controllers remain governed by their own
+checkpoint/journal evidence, and managed native validation remains unchanged.

@@ -469,6 +469,9 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		return nil, err
 	}
 	if completed != nil {
+		if err = control.ValidateLocalOriginals(ctx, m.locations); err != nil {
+			return nil, err
+		}
 		if r.Input.PR != "" {
 			repository := strings.SplitN(strings.TrimPrefix(r.Input.PR, "https://"), "/pull/", 2)[0]
 			store, err := tasks.New(m.locations, repository, r.Input.PR, r.Input.Directory)
