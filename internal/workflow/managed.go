@@ -510,9 +510,10 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 			if listed[name] {
 				continue
 			}
-			info, err := os.Stat(filepath.Join(d.Directory, name))
+			full := filepath.Join(d.Directory, name)
+			info, err := os.Stat(full)
 			switch {
-			case errors.Is(err, os.ErrNotExist):
+			case tasks.IsMissingResourceRoot(full, err):
 				resources[name] = value.Map{"kind": "missing"}
 			case err != nil:
 				return nil, err
@@ -534,8 +535,9 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		if !utf8.ValidString(name) {
 			return nil, errors.New("source filename must be valid UTF-8")
 		}
-		resource, e := capturer.Capture(filepath.Join(d.Directory, name))
-		if errors.Is(e, os.ErrNotExist) {
+		full := filepath.Join(d.Directory, name)
+		resource, e := capturer.Capture(full)
+		if tasks.IsMissingResourceRoot(full, e) {
 			resource = value.Map{"kind": "missing"}
 			e = nil
 		}

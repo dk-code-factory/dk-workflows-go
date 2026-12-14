@@ -231,7 +231,11 @@ Only the selected stage binding and consumed dependency results reach a leaf.
 Explicit empty path/input selections remain distinct from omitted selectors.
 Mandatory dependency evidence includes boundary review_context with body reports.
 A genuinely missing selected source root is captured as missing; a traversal error
-inside an existing root blocks acceptance and reuse.
+inside an existing root blocks acceptance and reuse. Managed Git-resource capture,
+selected-path admission, non-PR capture and decision-path expansion share the same
+root-entry test. An existing tracked or unlisted symlink with an unavailable target
+is not an absent selection, and a failed descendant traversal cannot collapse a
+readable subtree into a missing marker. Valid resource fingerprints are unchanged.
 The same path selection constrains broker reads, listings and writes. Managed
 source captures retain the global ignored-input guard and traversal limits;
 non-PR scopes share the continuation traversal budget. Selected effective policy,

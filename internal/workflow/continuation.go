@@ -34,12 +34,8 @@ func (w *SDKWorker) ContinuationCapture(ctx context.Context, request Request, co
 		for _, path := range *paths {
 			full := filepath.Join(w.Directory, path)
 			resource, err := capturer.Capture(full)
-			if errors.Is(err, os.ErrNotExist) {
-				// Only a missing selected root is an input value. An existing
-				// root with a dangling descendant has incomplete traversal.
-				if _, rootErr := os.Lstat(full); errors.Is(rootErr, os.ErrNotExist) {
-					resource, err = value.Map{"kind": "missing"}, nil
-				}
+			if tasks.IsMissingResourceRoot(full, err) {
+				resource, err = value.Map{"kind": "missing"}, nil
 			}
 			if err != nil {
 				return captured, err

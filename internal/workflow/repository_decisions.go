@@ -512,11 +512,9 @@ func (r *Runtime) decisionQuery(ctx context.Context, request Request) (decisions
 		for _, path := range *paths {
 			full := filepath.Join(r.Directory, path)
 			resource, err := capturer.Capture(full)
-			if errors.Is(err, os.ErrNotExist) {
-				if _, pathErr := os.Lstat(full); errors.Is(pathErr, os.ErrNotExist) {
-					q.Paths = append(q.Paths, path)
-					continue
-				}
+			if tasks.IsMissingResourceRoot(full, err) {
+				q.Paths = append(q.Paths, path)
+				continue
 			}
 			if err != nil {
 				return q, err
