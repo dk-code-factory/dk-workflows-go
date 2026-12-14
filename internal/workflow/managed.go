@@ -243,7 +243,10 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		if start.Run == "" {
 			return request, tasks.Capture{}, start, errors.New("scheduled reviewers require --run for retained phase completion")
 		}
-		request.ID += "/run/" + value.MustDigest(start.Run)
+		suffix := "/run/" + value.MustDigest(start.Run)
+		if !strings.HasSuffix(request.ID, suffix) {
+			request.ID += suffix
+		}
 	}
 	spec, err := w.Spec(ctx, request)
 	if err != nil {

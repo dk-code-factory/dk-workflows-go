@@ -45,9 +45,11 @@ nonempty source/result references. Native receipts and live CI/publication check
 remain independent requirements. Managed PR leaves retain successful primary
 output before checklist acceptance. Explicit continuation performs only the pending
 completion check, with at most three submitted rounds and no new primary retry or
-review allowance. Check reports and terminal SDK receipts remain immutable private
-artifacts. A failed required check blocks dependents; exhausted checks require a
-new authorized assignment rather than a reset. A started check with no verifiable
+review allowance. Check reports remain immutable private artifacts; compact
+references bind the original SDK receipt to that task's exact completion round.
+Interrupted or uncertain rounds retain their IDs and consumed submission even when
+the checklist changes. A failed required check blocks dependents; exhausted checks
+require a new authorized assignment rather than a reset. A started check with no verifiable
 terminal record remains interrupted or uncertain and cannot replay automatically.
 After a durable accepted check, a lost workflow response is reconciled from its
 original references. Non-PR native leaves currently require the complete checklist

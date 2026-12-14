@@ -13,6 +13,17 @@ type managedCompletionKey struct{}
 // checkCompletion runs only the retained acceptance obligation. Native primary
 // claims, originals and retry/review allowances are never replaced here.
 func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, captured tasks.Capture) (Outcome, error) {
+	outcomeID := request.ID
+	// Reconstruct the exact prepared request, including captured logical file
+	// names, before native tools are installed on a resumed completion worker.
+	prepared, current, start, err := w.prepare(ctx, request)
+	if err != nil {
+		return Outcome{ID: outcomeID}, err
+	}
+	request = prepared
+	if current.Key != captured.Key || current.Fingerprint != captured.Fingerprint || !value.Equal(current.Checklist, captured.Checklist) {
+		return Outcome{ID: outcomeID}, errors.New("completion assignment changed before admission")
+	}
 	historicalIdentity := ""
 	if request.ReviewerPhase != "" {
 		manifest, err := w.Store.Read()
@@ -26,11 +37,22 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 			return Outcome{ID: request.ID}, err
 		}
 		historicalIdentity = value.String(marker["identity"])
-		if historicalIdentity == "" || marker["run"] != w.Start.Run || spec["go_reviewer_identity"] != historicalIdentity {
+		if historicalIdentity == "" || marker["run"] != w.Start.Run || spec["go_reviewer_identity"] != historicalIdentity || start.OnceIdentity != historicalIdentity {
 			return Outcome{ID: request.ID}, errors.New("historical completion assignment changed")
 		}
 		original := value.Obj(entry["components"])
 		captured.Components, captured.Fingerprint = original, value.MustDigest(original)
+	}
+	assignment, err := w.Store.CapturedAssignment(captured)
+	if err != nil {
+		return Outcome{ID: outcomeID}, err
+	}
+	originalRequest := value.Obj(assignment["request"])
+	if historicalIdentity != "" {
+		request.sourceFiles = map[string]bool{}
+		for name := range value.Obj(assignment["source_files"]) {
+			request.sourceFiles[name] = true
+		}
 	}
 	state, err := w.Store.BeginCompletion(ctx, captured)
 	if err != nil {
@@ -38,13 +60,13 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 	}
 	round := value.String(state["round"])
 	check := request
-	check.ID += "/completion/" + round
+	check.ID = tasks.CompletionAssignment(captured.Key, round)
 	check.Invocation.Instructions = "Check completion of the retained assignment only. Inspect supplied immutable primary evidence, verify every required completion item, and return the structured checklist with evidence or unfinished reasons. Do not repeat primary analysis or retry external actions. Reconcile external effects through their controller journals."
-	checkInputs := request.Inputs
+	checkInputs := value.Obj(originalRequest["inputs"])
 	if historicalIdentity != "" {
-		checkInputs = value.Map{"historical_completion_only": true}
+		checkInputs = value.Merge(checkInputs, value.Map{"historical_completion_only": true})
 	}
-	check.Inputs = value.Merge(checkInputs, value.Map{"completion_only": true, "primary_result": state["primary"], "primary_report": state["primary_report"], "completion_round": round})
+	check.Inputs = value.Merge(checkInputs, value.Map{"completion_only": true, "primary_result": state["primary"], "primary_report": state["primary_report"], "completion_round": round, "primary_assignment": value.Map{"request": originalRequest, "configured_options": assignment["configured"], "selected_behavior": assignment["selected_behavior"], "fingerprint": captured.Fingerprint}})
 	check.Checklist = captured.Checklist
 	check.Validate = nil
 	out, workErr := w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), check)
@@ -71,7 +93,7 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	result, err := restoredTerminal(saved, request.ID)
+	result, err := restoredTerminal(saved, outcomeID)
 	result.Complete = accepted
 	result.Report = value.Merge(result.Report, value.Map{"complete": accepted, "completion_evidence": reference})
 	if !accepted {

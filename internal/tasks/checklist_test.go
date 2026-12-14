@@ -48,7 +48,7 @@ func TestCompletionExhaustionPreservesPrimaryAndBudgets(t *testing.T) {
 		}
 		report := checklistReport(false)
 		raw, _ := value.Canonical(report)
-		receipt := value.Map{"taskId": ID(), "text": string(raw), "cost": value.Map{"status": "completed"}}
+		receipt := completionNativeFixture(t, s, c, value.String(state["round"]), raw)
 		accepted, err := s.FinishCompletion(context.Background(), c, value.String(state["round"]), raw, report, receipt)
 		if err != nil || accepted {
 			t.Fatal(accepted, err)
@@ -160,5 +160,213 @@ func TestCompletionContractRefreshDoesNotRepeatPrimary(t *testing.T) {
 	}
 	if _, err = s.Start(context.Background(), changed, StartOptions{}); err == nil {
 		t.Fatal("corrupted original reused")
+	}
+}
+
+func completionNativeFixture(t *testing.T, s *Store, c Capture, round string, original []byte) value.Map {
+	t.Helper()
+	id := ID()
+	receipt := value.Map{"taskId": id, "provider": "codex", "agent": "reviewer", "text": string(original), "cost": value.Map{"taskId": id, "provider": "codex", "agent": "reviewer", "status": "completed"}}
+	path := filepath.Join(filepath.Dir(s.Root), "native-results", id+".json")
+	if err := storage.Write(path, value.Map{"assignment": CompletionAssignment(c.Key, round), "result": receipt}); err != nil {
+		t.Fatal(err)
+	}
+	return receipt
+}
+
+func TestCompletionContractChangesPreserveEveryUnresolvedSubmission(t *testing.T) {
+	for _, disposition := range []string{"running", "interrupted", "uncertain"} {
+		t.Run(disposition, func(t *testing.T) {
+			s, c := pendingCompletion(t)
+			state, err := s.BeginCompletion(context.Background(), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if disposition != "running" {
+				if err = s.StopCompletion(context.Background(), c, value.String(state["round"]), disposition == "uncertain", nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := os.ReadFile(s.Manifest())
+			changed := c
+			changed.Checklist = value.Clone(c.Checklist).(value.Map)
+			value.Obj(value.List(changed.Checklist["items"])[0])["text"] = "Additional applicable scope requirement"
+			s = &Store{Root: s.Root, Subject: s.Subject}
+			if _, err = s.Start(context.Background(), changed, StartOptions{Run: "run", Cycle: "cycle", Retry: true}); err == nil {
+				t.Fatal("contract refresh reopened unresolved native submission")
+			}
+			if _, err = s.BeginCompletion(context.Background(), changed); err == nil {
+				t.Fatal("unresolved native check replayed")
+			}
+			after, _ := os.ReadFile(s.Manifest())
+			if string(before) != string(after) {
+				t.Fatal("lost original round or allowances")
+			}
+		})
+	}
+}
+func TestCompletionGeneratedAdmissionPreservesExistingRecoveryGates(t *testing.T) {
+	for _, gate := range []string{"legacy pending", "legacy unsupported", "invalidated", "once missing", "once changed"} {
+		t.Run(gate, func(t *testing.T) {
+			s, c := pendingCompletion(t)
+			m, _ := s.Read()
+			entry := value.Obj(value.Obj(m["entries"])[c.Key])
+			opts := StartOptions{Run: "run", Cycle: "cycle"}
+			switch gate {
+			case "legacy pending":
+				entry["checklist"] = value.Map{"outcome": "pending"}
+			case "legacy unsupported":
+				entry["checklist"] = "unknown schema"
+			case "invalidated":
+				entry["invalidated"] = value.Map{"reason": "explicit invalidation"}
+			case "once missing":
+				opts.OnceIdentity = "assignment"
+			case "once changed":
+				entry["go_reviewer_phase"] = value.Map{"run": "run", "identity": "original"}
+				opts.OnceIdentity = "changed"
+			}
+			if err := storage.Write(s.Manifest(), m); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := os.ReadFile(s.Manifest())
+			if _, err := s.Start(context.Background(), c, opts); err == nil {
+				t.Fatal("generated completion bypassed existing recovery gate")
+			}
+			if gate == "legacy pending" || gate == "legacy unsupported" || gate == "invalidated" {
+				if _, err := s.BeginCompletion(context.Background(), c); err == nil {
+					t.Fatal("direct completion bypassed recovery gate")
+				}
+			}
+			after, _ := os.ReadFile(s.Manifest())
+			if string(before) != string(after) {
+				t.Fatal("recovery gate rewrote history")
+			}
+		})
+	}
+}
+func acceptedCompletion(t *testing.T) (*Store, Capture) {
+	t.Helper()
+	s, c := pendingCompletion(t)
+	state, err := s.BeginCompletion(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := checklistReport(true)
+	raw, _ := value.Canonical(report)
+	receipt := completionNativeFixture(t, s, c, value.String(state["round"]), raw)
+	ok, err := s.FinishCompletion(context.Background(), c, value.String(state["round"]), raw, report, receipt)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	return s, c
+}
+func TestCompletionRehashedUnsupportedArtifactsAndClaimsBlockRecovery(t *testing.T) {
+	for _, damage := range []string{"claim", "schema", "round format", "foreign round", "normalized report", "native ref", "native original missing", "native authority foreign", "native cost identity"} {
+		t.Run(damage, func(t *testing.T) {
+			s, c := acceptedCompletion(t)
+			m, _ := s.Read()
+			entry := value.Obj(value.Obj(m["entries"])[c.Key])
+			state := value.Obj(entry["go_completion"])
+			ref := value.Obj(value.List(state["checks"])[0])
+			artifact, err := storage.Read(filepath.Join(s.Root, "results", value.String(ref["file"])))
+			if err != nil {
+				t.Fatal(err)
+			}
+			nativeRef := value.Obj(artifact["native_result"])
+			nativePath := filepath.Join(filepath.Dir(s.Root), "native-results", value.String(nativeRef["file"]))
+			switch damage {
+			case "claim":
+				state["claim"] = ID()
+			case "schema":
+				artifact["schema"] = 99
+			case "round format":
+				artifact["round"] = "invalid"
+			case "foreign round":
+				artifact["round"] = ID()
+			case "normalized report":
+				value.Obj(artifact["report"])["omitted_obligation"] = "invented normalized claim"
+			case "native ref":
+				nativeRef["assignment"] = "foreign task/round"
+			case "native original missing":
+				if err = os.Remove(nativePath); err != nil {
+					t.Fatal(err)
+				}
+			case "native authority foreign":
+				authority, _ := storage.Read(nativePath)
+				authority["assignment"] = "foreign task/round"
+				if err = storage.Write(nativePath, authority); err != nil {
+					t.Fatal(err)
+				}
+			case "native cost identity":
+				authority, _ := storage.Read(nativePath)
+				value.Obj(value.Obj(authority["result"])["cost"])["taskId"] = ID()
+				if err = storage.Write(nativePath, authority); err != nil {
+					t.Fatal(err)
+				}
+				b, _ := os.ReadFile(nativePath)
+				nativeRef["hash"] = value.Hash(b)
+			}
+			hash := value.MustDigest(artifact)
+			if err = storage.Write(filepath.Join(s.Root, "results", hash+".json"), artifact); err != nil {
+				t.Fatal(err)
+			}
+			ref["hash"], ref["file"] = hash, hash+".json"
+			if err = storage.Write(s.Manifest(), m); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := os.ReadFile(s.Manifest())
+			s = &Store{Root: s.Root, Subject: s.Subject}
+			if _, err = s.Start(context.Background(), c, StartOptions{}); err == nil {
+				t.Fatal("unsupported/damaged evidence reused")
+			}
+			if _, err = s.BeginCompletion(context.Background(), c); err == nil {
+				t.Fatal("damaged evidence admitted another check")
+			}
+			after, _ := os.ReadFile(s.Manifest())
+			if string(before) != string(after) {
+				t.Fatal("damaged evidence rewrote original history")
+			}
+		})
+	}
+}
+func TestCompletionForeignOrMissingNativeAuthorityPreventsAcceptance(t *testing.T) {
+	for _, damage := range []string{"missing", "foreign assignment", "different round", "different result", "bad cost"} {
+		t.Run(damage, func(t *testing.T) {
+			s, c := pendingCompletion(t)
+			state, _ := s.BeginCompletion(context.Background(), c)
+			round := value.String(state["round"])
+			report := checklistReport(true)
+			raw, _ := value.Canonical(report)
+			receipt := completionNativeFixture(t, s, c, round, raw)
+			path := filepath.Join(filepath.Dir(s.Root), "native-results", value.String(receipt["taskId"])+".json")
+			authority, _ := storage.Read(path)
+			switch damage {
+			case "missing":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			case "foreign assignment":
+				authority["assignment"] = CompletionAssignment(ID(), round)
+			case "different round":
+				authority["assignment"] = CompletionAssignment(c.Key, ID())
+			case "different result":
+				value.Obj(authority["result"])["text"] = "foreign native result"
+			case "bad cost":
+				value.Obj(receipt["cost"])["taskId"] = ID()
+				authority["result"] = receipt
+			}
+			if damage != "missing" {
+				if err := storage.Write(path, authority); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ok, err := s.FinishCompletion(context.Background(), c, round, raw, report, receipt); err == nil || ok {
+				t.Fatal("unbound native authority accepted")
+			}
+			current, err := s.Completion(c.Key)
+			if err != nil || current["outcome"] != "running" || len(value.List(current["checks"])) != 0 {
+				t.Fatal("lost unresolved submitted check", current, err)
+			}
+		})
 	}
 }

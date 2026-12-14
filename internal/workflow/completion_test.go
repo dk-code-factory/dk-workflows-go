@@ -40,7 +40,7 @@ func TestCompletionMissingItemBlocksDependentsAndOnlyChecksPrimaryOnResume(t *te
 				checks++
 				report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
 				raw, _ := value.Canonical(report)
-				return Outcome{ID: r.ID, Complete: true, Report: report, Original: raw, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}, nil
+				return recordCompletionFixture(t, f.loc, r, Outcome{ID: r.ID, Complete: true, Report: report, Original: raw}), nil
 			}
 			primaryCalls++
 			out, err := base.Execute(ctx, r)
@@ -50,7 +50,7 @@ func TestCompletionMissingItemBlocksDependentsAndOnlyChecksPrimaryOnResume(t *te
 				out.Original, _ = value.Canonical(out.Report)
 				out.NativeReceipt["text"] = string(out.Original)
 			}
-			return out, err
+			return recordCompletionFixture(t, f.loc, r, out), err
 		})
 	}
 	out, err := f.run(tasks.Continuation{})
@@ -105,7 +105,7 @@ func TestCompletionUncertainCheckNeverReplaysOrAccepts(t *testing.T) {
 			delete(out.Report, "checklist")
 			out.Original, _ = value.Canonical(out.Report)
 			out.NativeReceipt["text"] = string(out.Original)
-			return out, err
+			return recordCompletionFixture(t, f.loc, r, out), err
 		})
 	}
 	if out, err := f.run(tasks.Continuation{}); err == nil || out.Complete {
@@ -138,7 +138,7 @@ func TestCompletionCorruptResponseBlocksFreshSession(t *testing.T) {
 				out.Original, _ = value.Canonical(out.Report)
 				out.NativeReceipt["text"] = string(out.Original)
 			}
-			return out, err
+			return recordCompletionFixture(t, f.loc, r, out), err
 		})
 	}
 	_, _ = f.run(tasks.Continuation{})
@@ -209,7 +209,7 @@ func TestCompletionTerminalAcceptanceGapDoesNotReplay(t *testing.T) {
 				out.Original, _ = value.Canonical(out.Report)
 				out.NativeReceipt["text"] = string(out.Original)
 			}
-			return out, err
+			return recordCompletionFixture(t, f.loc, r, out), err
 		})
 	}
 	_, _ = f.run(tasks.Continuation{})
@@ -225,7 +225,9 @@ func TestCompletionTerminalAcceptanceGapDoesNotReplay(t *testing.T) {
 		}
 		report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
 		original, _ := value.Canonical(report)
-		ok, err := f.store.FinishCompletion(context.Background(), c, value.String(state["round"]), original, report, value.Map{"taskId": "completed-" + key, "text": string(original), "cost": value.Map{"status": "completed"}})
+		check := Request{ID: tasks.CompletionAssignment(key, value.String(state["round"])), Inputs: value.Map{"completion_only": true}}
+		native := recordCompletionFixture(t, f.loc, check, Outcome{Original: original})
+		ok, err := f.store.FinishCompletion(context.Background(), c, value.String(state["round"]), original, report, native.NativeReceipt)
 		if err != nil || !ok {
 			t.Fatal(ok, err)
 		}
@@ -235,4 +237,18 @@ func TestCompletionTerminalAcceptanceGapDoesNotReplay(t *testing.T) {
 	if err != nil || !out.Complete || primaryCalls != 2 || checks != 0 {
 		t.Fatal("replayed accepted work after record gap", out, err, primaryCalls, checks)
 	}
+}
+
+func recordCompletionFixture(t *testing.T, loc storage.Locations, r Request, out Outcome) Outcome {
+	t.Helper()
+	if r.Inputs["completion_only"] != true {
+		return out
+	}
+	id := tasks.ID()
+	out.Evidence = id
+	out.NativeReceipt = value.Map{"taskId": id, "provider": "codex", "agent": r.Role, "text": string(out.Original), "cost": value.Map{"taskId": id, "provider": "codex", "agent": r.Role, "status": "completed"}}
+	if err := tasks.SaveNativeReceipt(context.Background(), loc, r.ID, out.NativeReceipt); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

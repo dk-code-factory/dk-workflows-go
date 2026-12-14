@@ -255,6 +255,25 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			entry = value.Map{"key": c.Key, "attempts": []any{}}
 			entries[c.Key] = entry
 		}
+		// New completion-only admission cannot bypass existing recovery gates.
+		if entry["checklist"] != nil {
+			return errors.New("retained checklist needs its evidence validator; preserve original work")
+		}
+		if entry["invalidated"] != nil && (c.Checklist != nil || entry["go_completion"] != nil) {
+			return errors.New("invalidated task needs explicit reassessment; preserve original work")
+		}
+		if o.OnceIdentity != "" {
+			marker := value.Obj(entry["go_reviewer_phase"])
+			if _, exists := entry["go_reviewer_phase"]; exists && marker == nil {
+				return errors.New("damaged scheduled reviewer assignment")
+			}
+			if marker != nil && (marker["run"] != o.Run || marker["identity"] != o.OnceIdentity) {
+				return errors.New("scheduled reviewer assignment changed; start a new run")
+			}
+			if marker == nil && (entry["result"] != nil || entry["claim"] != nil || len(value.List(entry["attempts"])) != 0) {
+				return errors.New("scheduled reviewer is missing its retained assignment; preserve existing work")
+			}
+		}
 		if c.Checklist != nil {
 			if err := ValidateChecklistContract(c.Checklist); err != nil {
 				return err
@@ -279,7 +298,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 					checks = value.Map{"schema": 1, "contract": c.Checklist, "fingerprint": c.Fingerprint, "primary": value.Obj(entry["result"])["hash"], "claim": saved["claim"], "checks": []any{}, "outcome": "pending", "round": ID()}
 					entry["go_completion"] = checks
 				} else if !value.Equal(checks["contract"], c.Checklist) {
-					if checks["outcome"] == "running" || len(value.List(checks["checks"])) >= value.Int(c.Checklist["max_checks"]) {
+					if checks["outcome"] != "complete" && checks["outcome"] != "pending" || len(value.List(checks["checks"])) >= value.Int(c.Checklist["max_checks"]) {
 						return errors.New("completion contract changed with unresolved or exhausted checks")
 					}
 					checks["contract"], checks["outcome"], checks["round"] = c.Checklist, "pending", ID()
@@ -301,17 +320,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			}
 		}
 		if o.OnceIdentity != "" {
-			marker := value.Obj(entry["go_reviewer_phase"])
-			if _, exists := entry["go_reviewer_phase"]; exists && marker == nil {
-				return errors.New("damaged scheduled reviewer assignment")
-			}
-			if marker != nil && (marker["run"] != o.Run || marker["identity"] != o.OnceIdentity) {
-				return errors.New("scheduled reviewer assignment changed; start a new run")
-			}
-			if marker == nil && (entry["result"] != nil || entry["claim"] != nil || len(value.List(entry["attempts"])) != 0) {
-				return errors.New("scheduled reviewer is missing its retained assignment; preserve existing work")
-			}
-			if entry["invalidated"] != nil || entry["checklist"] != nil {
+			if entry["invalidated"] != nil {
 				return errors.New("scheduled reviewer needs explicit recovery; preserve existing evidence")
 			}
 			if entry["claim"] == nil && entry["result"] != nil {
@@ -336,9 +345,6 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		if o.OnceIdentity == "" && value.Bool(described["reusable"]) && !o.Fresh {
 			result = value.Merge(described, value.Map{"action": "reuse"})
 			return nil
-		}
-		if entry["checklist"] != nil {
-			return errors.New("retained checklist needs its evidence validator; preserve original work")
 		}
 		if claim := value.Obj(entry["claim"]); claim != nil {
 			if err := s.validateStale(claim); err != nil {
@@ -701,6 +707,9 @@ func (s *Store) ValidateOriginal(key string, reference value.Map, expected ...st
 		return err
 	}
 	entry := value.Obj(value.Obj(m["entries"])[key])
+	if entry["checklist"] != nil || entry["invalidated"] != nil {
+		return errors.New("retained recovery obligations block original acceptance")
+	}
 	if entry == nil || reference == nil || !value.Equal(entry["result"], reference) {
 		return errors.New("original managed result reference changed")
 	}
@@ -751,6 +760,9 @@ func (s *Store) TerminalAttempt(key, claim string) (value.Map, value.Map, error)
 	entry := value.Obj(value.Obj(m["entries"])[key])
 	if entry == nil || entry["claim"] != nil {
 		return nil, nil, errors.New("native attempt is not terminal")
+	}
+	if entry["checklist"] != nil || entry["invalidated"] != nil {
+		return nil, nil, errors.New("retained recovery obligations block terminal acceptance")
 	}
 	saved, err := s.Saved(entry)
 	if err != nil {

@@ -111,10 +111,18 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 	if c["fingerprint"] != value.Obj(entry["result"])["fingerprint"] || c["primary"] != value.Obj(entry["result"])["hash"] || !value.Text(c["claim"]) {
 		return nil, errors.New("completion evidence does not bind original result")
 	}
+	primary, err := s.Saved(entry)
+	if err != nil {
+		return nil, err
+	}
+	if c["claim"] != primary["claim"] || value.MustDigest(entry["components"]) != primary["fingerprint"] {
+		return nil, errors.New("completion claim or original capture changed")
+	}
 	checks, ok := c["checks"].([]any)
 	if !ok || len(checks) > value.Int(value.Obj(c["contract"])["max_checks"]) {
 		return nil, errors.New("damaged completion allowance")
 	}
+	rounds := map[string]bool{}
 	for _, raw := range checks {
 		ref := value.Obj(raw)
 		hash := value.String(ref["hash"])
@@ -126,8 +134,21 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 			return nil, err
 		}
 		original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
-		if err != nil || value.MustDigest(saved) != hash || saved["primary"] != c["primary"] || saved["claim"] != c["claim"] || saved["original_sha256"] != value.Hash(original) || !completionReceipt(saved, original) {
-			return nil, errors.New("damaged original completion evidence")
+		round := value.String(saved["round"])
+		if err != nil || value.MustDigest(saved) != hash || !value.Equal(saved["schema"], 1) || len(saved) != 8 || !workflowID.MatchString(round) || rounds[round] || saved["primary"] != c["primary"] || saved["claim"] != c["claim"] || saved["original_sha256"] != value.Hash(original) {
+			return nil, errors.New("unsupported or damaged original completion evidence")
+		}
+		rounds[round] = true
+		parsed, err := completionObject(original)
+		if err != nil || !value.Equal(parsed, saved["report"]) {
+			return nil, errors.New("completion normalized report differs from original")
+		}
+		native, err := s.validateCompletionReceipt(context.Background(), value.String(entry["key"]), round, value.Obj(saved["native_result"]))
+		if err != nil {
+			return nil, err
+		}
+		if native["text"] != string(original) {
+			return nil, errors.New("completion original differs from SDK receipt")
 		}
 	}
 	if raw, exists := c["stopped_result"]; exists {
@@ -141,7 +162,7 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 			return nil, err
 		}
 		original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
-		if err != nil || value.MustDigest(saved) != hash || saved["primary"] != c["primary"] || saved["claim"] != c["claim"] || saved["round"] != c["round"] || saved["original_sha256"] != value.Hash(original) {
+		if err != nil || value.MustDigest(saved) != hash || !value.Equal(saved["schema"], 1) || len(saved) != 7 || !workflowID.MatchString(value.String(saved["round"])) || saved["primary"] != c["primary"] || saved["claim"] != c["claim"] || saved["round"] != c["round"] || saved["original_sha256"] != value.Hash(original) {
 			return nil, errors.New("damaged interrupted completion original")
 		}
 	}
@@ -154,6 +175,14 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 				return nil, err
 			}
 			report = value.Obj(saved["normalized"])
+			original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
+			if err != nil {
+				return nil, err
+			}
+			parsed, err := completionObject(original)
+			if err != nil || !value.Equal(parsed["checklist"], report["checklist"]) {
+				return nil, errors.New("primary completion evidence differs from original")
+			}
 		} else {
 			saved, err := storage.Read(filepath.Join(s.Root, "results", value.String(value.Obj(checks[len(checks)-1])["file"])))
 			if err != nil {
@@ -165,17 +194,16 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 			return nil, err
 		}
 	case "pending", "running", "failed", "interrupted", "uncertain":
-		if c["outcome"] != "failed" && (!workflowID.MatchString(value.String(c["round"])) || len(checks) >= value.Int(value.Obj(c["contract"])["max_checks"])) {
+		if c["outcome"] == "failed" && len(checks) != value.Int(value.Obj(c["contract"])["max_checks"]) {
+			return nil, errors.New("damaged exhausted completion allowance")
+		}
+		if c["outcome"] != "failed" && (!workflowID.MatchString(value.String(c["round"])) || rounds[value.String(c["round"])] || len(checks) >= value.Int(value.Obj(c["contract"])["max_checks"])) {
 			return nil, errors.New("damaged pending completion round")
 		}
 	default:
 		return nil, errors.New("unsupported completion disposition")
 	}
 	return c, nil
-}
-func completionReceipt(saved value.Map, original []byte) bool {
-	receipt := value.Obj(saved["receipt"])
-	return value.Text(receipt["taskId"]) && value.Obj(receipt["cost"])["status"] == "completed" && receipt["text"] == string(original)
 }
 func (s *Store) Completion(key string) (value.Map, error) {
 	m, err := s.Read()
@@ -191,6 +219,9 @@ func (s *Store) BeginCompletion(ctx context.Context, c Capture) (value.Map, erro
 		saved, err := s.Saved(entry)
 		if err != nil {
 			return err
+		}
+		if entry["invalidated"] != nil || entry["checklist"] != nil {
+			return errors.New("retained recovery obligations block completion")
 		}
 		if entry["claim"] != nil || saved["status"] != "complete" || saved["fingerprint"] != c.Fingerprint {
 			return errors.New("completion requires unchanged terminal primary evidence")
@@ -223,10 +254,12 @@ func (s *Store) FinishCompletion(ctx context.Context, c Capture, round string, o
 		if state == nil || state["outcome"] != "running" || state["round"] != round || state["fingerprint"] != c.Fingerprint || !value.Equal(state["contract"], c.Checklist) {
 			return errors.New("completion ownership or applicable evidence changed")
 		}
-		artifact := value.Map{"schema": 1, "primary": state["primary"], "claim": state["claim"], "round": round, "original": base64.StdEncoding.EncodeToString(original), "original_sha256": value.Hash(original), "report": report, "receipt": receipt}
-		if !completionReceipt(artifact, original) {
-			return errors.New("completion has no valid terminal native receipt; reconcile uncertain check")
+		artifact := value.Map{"schema": 1, "primary": state["primary"], "claim": state["claim"], "round": round, "original": base64.StdEncoding.EncodeToString(original), "original_sha256": value.Hash(original), "report": report}
+		reference, err := s.completionReceiptReference(ctx, c.Key, round, original, receipt)
+		if err != nil {
+			return err
 		}
+		artifact["native_result"] = reference
 		// Normalized evidence must be the native output, never a caller's replacement.
 		parsed, err := completionObject(original)
 		if err != nil || !value.Equal(parsed, report) {
@@ -301,4 +334,38 @@ func (s *Store) StopCompletion(ctx context.Context, c Capture, round string, acc
 		}
 		return nil
 	})
+}
+
+// CapturedAssignment reads the existing content-addressed assignment, without
+// duplicating a configuration snapshot in completion state. Historical checks
+// use its original inputs, rather than replacing them with today's checkout.
+func (s *Store) CapturedAssignment(c Capture) (value.Map, error) {
+	resource := value.Obj(value.Obj(c.Components["inputs"])["assignment"])
+	hash := value.String(resource["sha256"])
+	if resource["kind"] != "file" || !workflowHash.MatchString(hash) {
+		return nil, errors.New("missing original captured assignment")
+	}
+	path := filepath.Join(s.Root, "inputs", hash+".json")
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Dir(resolved) != filepath.Join(s.Root, "inputs") {
+		return nil, errors.New("captured assignment escapes retained store")
+	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if value.Hash(original) != hash {
+		return nil, errors.New("damaged original captured assignment")
+	}
+	snapshot, err := value.Object(original)
+	if err != nil {
+		return nil, err
+	}
+	if value.Obj(snapshot["request"]) == nil || value.Obj(snapshot["source_files"]) == nil {
+		return nil, errors.New("damaged captured assignment fields")
+	}
+	return snapshot, nil
 }

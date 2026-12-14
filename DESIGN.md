@@ -324,14 +324,22 @@ the original native output. Missing or unfinished items retain successful primar
 analysis but block task success and dependent admission. Native receipts remain
 separately validated; checklist prose cannot establish external readiness.
 
-Completion-only continuation supplies the original report/reference and selected
-assignment to a bounded native check. It never reserves a primary attempt, retry or
-review cycle. Each check is admitted durably before submission. Unknown terminal
-effects leave a running/interrupted/uncertain round blocked; explicit retry/recovery
-flags cannot replay it. Successful check artifacts retain the original bytes and
-terminal SDK receipt. Completion acceptance and later workflow-outcome persistence
-are separately reconciled by original primary claim, closing the terminal-write gap
-without new model work. Exhaustion blocks required work. An existence marker prevents
+Completion-only continuation reads the existing content-addressed assignment and
+supplies its original instructions, selected inputs/options and role alongside the
+primary report/reference to a bounded native check. It reconstructs the captured
+logical file allowlist before installing tools, including on fresh-session recovery;
+historical checks retain their original input values and admitted names. It never
+reserves a primary attempt, retry or review cycle. Each check is admitted durably
+before submission. Unknown terminal effects leave a running/interrupted/uncertain
+round blocked; explicit retry/recovery
+flags cannot replay it. Successful check artifacts retain original bytes and a
+compact reference to the existing native-results receipt. Its assignment binds
+the task key and exact round; reuse verifies the SDK task/cost identities,
+supported artifact schema, round and
+normalized/original equality. Changed contracts cannot reopen unresolved rounds.
+Completion acceptance and later workflow-outcome persistence are separately
+reconciled by original primary claim, closing the terminal-write gap without new
+model work. Exhaustion blocks required work. An existence marker prevents
 a lost native manifest from renewing consumed allowances or hiding an uncertain
 claim; legacy result directories also establish retained history.
 

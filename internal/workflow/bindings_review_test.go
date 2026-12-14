@@ -174,7 +174,7 @@ func TestStageBindingsHoistedReviewersKeepSelectedAndEmptyScopes(t *testing.T) {
 								t.Fatal("hoisted reviewer source scope changed", empty, err)
 							}
 						}
-						report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}
+						report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
 						raw, _ := value.Canonical(report)
 						return Outcome{Complete: true, Original: raw, Report: report, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}, nil
 					})
@@ -223,7 +223,7 @@ func TestStageBindingsDifferentScopesKeepSeparateBoundaryObligations(t *testing.
 				scope = "empty"
 			}
 			calls[scope+"/"+r.ReviewerPhase]++
-			report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}
+			report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
 			raw, _ := value.Canonical(report)
 			return Outcome{Complete: true, Original: raw, Report: report, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}, nil
 		})
@@ -252,7 +252,7 @@ func TestStageBindingsEmptyInputSelectionRetainsBodyReportsForEndReviewers(t *te
 			bodyCalls, endCalls := 0, 0
 			f.configure = func(_ *Engine, m *ManagedWorker) {
 				m.Worker = workerFunc(func(_ context.Context, r Request) (Outcome, error) {
-					report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}
+					report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
 					if r.ReviewerPhase == "" {
 						bodyCalls++
 						report["body_evidence"] = "body implementation report"
