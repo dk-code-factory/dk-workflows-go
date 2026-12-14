@@ -40,23 +40,22 @@ func endpoint(pr string) (string, string, error) {
 	return "repos/" + parts[0] + "/" + parts[1], parts[3], nil
 }
 func (p GitHubPublisher) metadata(ctx context.Context, pr string) (value.Map, error) {
-	root, number, e := endpoint(pr)
+	_, _, e := endpoint(pr)
 	if e != nil {
 		return nil, e
 	}
-	raw, e := p.API.Call(ctx, "GET", root+"/pulls/"+number, nil)
+	u, _ := url.Parse(pr)
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	pin, e := github.ObserveLifecycle(ctx, p.API, u.Host+"/"+parts[0]+"/"+parts[1], pr)
 	if e != nil {
 		return nil, e
 	}
-	m := value.Obj(raw)
-	if !strings.EqualFold(value.String(m["html_url"]), pr) || !sha.MatchString(value.String(value.Obj(m["head"])["sha"])) {
+	pull := pin.Pull
+	if !sha.MatchString(pull.Head) || !sha.MatchString(pull.Base) || !sha.MatchString(pull.BaseTip) {
 		return nil, errors.New("PR identity or head unavailable")
 	}
-	body := m["body"]
-	if body == nil {
-		body = ""
-	}
-	return value.Map{"url": pr, "headRefOid": value.Obj(m["head"])["sha"], "title": m["title"], "body": body}, nil
+	return value.Map{"url": pr, "headRefOid": pull.Head, "title": pull.Title, "body": pull.Body,
+		"lifecycle": value.Map{"base": pull.Base, "target": pull.BaseTip, "head_ref": pull.HeadRef, "head_repository": pull.HeadRepository, "base_ref": pull.BaseRef, "state": pull.State, "draft": pull.Draft}}, nil
 }
 
 var sha = regexp.MustCompile(`^[a-f0-9]{40}$`)
@@ -391,7 +390,10 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, error) {
 	record := value.Obj(operation["request"])
 	request, expected := value.Obj(record["approved"]), value.Obj(record["expected"])
-	if e := p.authorize(ctx, request); e != nil {
+	// Recheck after durable intent, including direct adapter callers. Supported
+	// comment/edit/review endpoints have no atomic current-head/base guard.
+	// Reviews still pin commit_id; post-send lifecycle races stay uncertain.
+	if e := p.Check(ctx, operation, false); e != nil {
 		return nil, e
 	}
 	root, n, e := endpoint(value.String(request["pr"]))
@@ -449,11 +451,19 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 	}
 	switch request["kind"] {
 	case "edit-pr":
-		meta, e := p.metadata(ctx, value.String(request["pr"]))
+		// Effect reconciliation remains possible after closure/deletion. A
+		// separate live Check controls readiness; a receipt grants no permission.
+		raw, e := p.API.Call(ctx, "GET", root+"/pulls/"+n, nil)
 		if e != nil {
 			return nil, e
 		}
-		if !value.Equal(meta, value.Merge(expected, value.Obj(request["fields"]))) {
+		m := value.Obj(raw)
+		body := m["body"]
+		if body == nil {
+			body = ""
+		}
+		meta := value.Map{"url": value.String(request["pr"]), "title": m["title"], "body": body}
+		if !strings.EqualFold(value.String(m["html_url"]), value.String(request["pr"])) || !value.Equal(meta, projection(value.Merge(expected, value.Obj(request["fields"])), "url", "title", "body")) {
 			return nil, errors.New("PR edit not verified")
 		}
 		return meta, nil

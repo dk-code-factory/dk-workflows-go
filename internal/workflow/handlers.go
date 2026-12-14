@@ -35,7 +35,7 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers[config.RepoDecisions] = r.decisions
 	r.Engine.Handlers["dk-workflows:dk-pr-decisions"] = r.decisions
 	r.Engine.BeforeLeaf = r.beforeStageLeaf
-	r.Engine.AfterLeaf = r.afterDecisionLeaf
+	r.Engine.AfterLeaf = r.afterStageLeaf
 }
 
 func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request, error) {
@@ -46,6 +46,39 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 	return r.beforeDecisionLeaf(ctx, request)
 }
 
+func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outcome) (Outcome, error) {
+	if _, err := r.RefreshStageContext(ctx, request); err != nil {
+		out.Complete, out.State = false, "blocked"
+		out.Report = value.Merge(out.Report, value.Map{"complete": false, "freshness": "needs-refresh", "lifecycle": github.LifecycleDisposition(err)})
+		return out, err
+	}
+	return r.afterDecisionLeaf(ctx, request, out)
+}
+
+// ObserveBoundary is shared by current native/CI controllers and future edit
+// and readiness controllers. Calling it grants no mutation capability. Each
+// effect must use CheckBoundary immediately before and after its own boundary.
+func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string) (github.LifecyclePin, error) {
+	switch boundary {
+	case "semantic", "ci", "publication", "editing", "mark-ready":
+	default:
+		return github.LifecyclePin{}, errors.New("unknown lifecycle boundary")
+	}
+	pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	if err == nil && (boundary == "editing" || boundary == "mark-ready") {
+		err = github.RequireWriteAccess(ctx, r.API, pin.Pull)
+	}
+	return pin, err
+}
+
+func (r *Runtime) CheckBoundary(ctx context.Context, boundary string, pin github.LifecyclePin) error {
+	current, err := r.ObserveBoundary(ctx, boundary)
+	if err != nil {
+		return err
+	}
+	return pin.Check(current, true, true, true)
+}
+
 // RefreshStageContext reads only consumed live PR fields. Head/base are included
 // by default; explicit input selections can omit them for source-local analysis.
 // Feedback selection uses the complete paginated conversation/thread collector.
@@ -54,24 +87,41 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 		return request, nil
 	}
 	inputs := value.Merge(request.Inputs, value.Map{})
+	_, hadFeedback := inputs["feedback"]
+	feedbackSelected := hadFeedback || request.Binding != nil && request.Binding.Inputs != nil && inputSelected(request, "feedback")
+	head, base, target := inputSelected(request, "head"), inputSelected(request, "base"), inputSelected(request, "target")
+	// Consumed conversation snapshots carry all three pins. Their consistency
+	// remains strict even if individual pin fields were omitted from the binding.
+	if feedbackSelected {
+		head, base, target = true, true, true
+	}
+	pin, err := github.ObserveSelectedLifecycle(ctx, r.API, r.Repository, r.PR, head, base, target)
+	if err != nil {
+		return request, err
+	}
+	if request.lifecycle != nil {
+		if err := request.lifecycle.Check(pin, head, base, target); err != nil {
+			return request, err
+		}
+	} else {
+		request.lifecycle = &pin
+	}
 	needsPR := false
 	for _, key := range []string{"head", "base", "target"} {
 		needsPR = needsPR || inputSelected(request, key)
 	}
-	_, hadFeedback := inputs["feedback"]
-	feedbackSelected := hadFeedback || request.Binding != nil && request.Binding.Inputs != nil && inputSelected(request, "feedback")
 	if feedbackSelected {
 		out, err := r.feedback(ctx, request)
 		if err != nil {
 			return request, err
 		}
 		inputs["feedback"] = out.Report["conversation"]
-	}
-	if needsPR {
-		p, err := r.pull(ctx)
-		if err != nil {
+		if err := r.CheckBoundary(ctx, "semantic", pin); err != nil {
 			return request, err
 		}
+	}
+	if needsPR {
+		p := pin.Pull
 		pins := value.Map{"head": p.Head, "base": p.Base, "target": p.BaseTip}
 		if feedbackSelected {
 			feedback := value.Obj(inputs["feedback"])
@@ -97,10 +147,11 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	return r.RefreshDecisionContext(ctx, request)
 }
 func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) {
-	p, e := r.pull(ctx)
+	pin, e := r.ObserveBoundary(ctx, "ci")
 	if e != nil {
 		return Outcome{}, e
 	}
+	p := pin.Pull
 	if expected := value.String(request.Inputs["head"]); expected != "" && expected != p.Head {
 		return Outcome{}, errors.New("PR head changed before CI observation")
 	}
@@ -122,28 +173,20 @@ func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) 
 	result, e := ci.Wait(ctx, o, func(ctx context.Context) (value.Map, error) {
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		current, e := r.pull(call)
-		if e != nil {
+		if e := r.CheckBoundary(call, "ci", pin); e != nil {
 			return nil, e
-		}
-		if current.Head != p.Head {
-			return nil, errors.New("PR head changed during CI observation")
 		}
 		snapshot, e := github.CheckSnapshot(call, r.API, p)
 		if e != nil {
 			return nil, e
 		}
-		current, e = r.pull(call)
-		if e != nil {
+		if e := r.CheckBoundary(call, "ci", pin); e != nil {
 			return nil, e
-		}
-		if current.Head != p.Head {
-			return nil, errors.New("PR head changed while reading checks")
 		}
 		return snapshot, nil
 	}, ci.WaitOptions{Poll: time.Duration(value.Int(settings.Options["poll_interval_seconds"])) * time.Second, NoChecksGrace: time.Duration(value.Int(settings.Options["no_checks_grace_seconds"])) * time.Second})
 	if e != nil {
-		return Outcome{ID: request.ID, Report: result}, e
+		return Outcome{ID: request.ID, State: "blocked", Report: value.Merge(result, value.Map{"complete": false, "lifecycle": github.LifecycleDisposition(e)})}, e
 	}
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
 	if decision["result"] == "timeout" {
@@ -171,10 +214,11 @@ func (r *Runtime) pull(ctx context.Context) (github.Pull, error) {
 	return github.FetchPull(ctx, r.API, r.Repository, r.PR)
 }
 func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
-	p, e := r.pull(ctx)
+	pin, e := r.ObserveBoundary(ctx, "semantic")
 	if e != nil {
 		return Outcome{}, e
 	}
+	p := pin.Pull
 	account, e := github.CurrentAccount(ctx, r.API)
 	if e != nil {
 		return Outcome{}, e

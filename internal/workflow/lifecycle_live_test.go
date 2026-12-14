@@ -75,6 +75,8 @@ func (f *liveCIFixture) run(ctx context.Context) (Outcome, error) {
 		switch {
 		case path == "repos/o/r/pulls/1":
 			return handlerPull(head), nil
+		case path == "repos/o/r/git/ref/heads/topic":
+			return value.Map{"object": value.Map{"sha": head}}, nil
 		case path == "repos/o/r/git/ref/heads/main":
 			return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
 		case strings.Contains(path, "/check-runs?"):

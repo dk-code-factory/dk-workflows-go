@@ -49,7 +49,36 @@ Source selections use logical checkout paths, including a symlink root or files 
 
 Changed completed work returns `needs-refresh` without replacing its successful original or reserving another native attempt. Dependents remain blocked; independent siblings continue. Reassessment requires an explicitly authorized new run/cycle under existing budget rules; continuation does not silently grant it. Changes during native execution retain the active claim, original capture, returned bytes/receipt and consumed budget. Inspect the claim's `stale_result` reference before explicit recovery. Missing/damaged stale originals block recovery. Historical run-boundary reviews remain historical obligations and cannot establish current-head coverage. Publication still checks current authorization and action-specific metadata through its journal; reusable analysis cannot supply those checks.
 
-These lifecycle controls do not provide managed implementation, draft creation or full development/fix cycles.
+PR semantic admission and acceptance now observe open/merged state and live head
+and target refs, including source-local assignments that omit head inputs. Closure
+or merge stops PR work; deleted/inaccessible branches and unavailable APIs block
+dependent operations. Head/base movement invalidates consumed pins while unrelated
+source-local analysis can keep its original evidence. The historical PR base SHA
+(`base`) and live target-branch tip (`target`) are independently selectable inputs;
+moving an unselected pin preserves otherwise valid semantic evidence, including
+movement between reads within one observation. Lifecycle availability and PR
+identity/state/draft checks remain mandatory. Errors retain the underlying failure
+alongside their controller disposition and recovery instruction. GitHub can hide a missing ref
+behind the same error as denied access, so `branch_unavailable` preserves both
+possibilities. Restore access and explicitly continue the accepted request; inspect
+retained stale results/claims before recovery. No controller recreates a branch or
+reopens/replaces a PR implicitly.
+
+CI checks lifecycle before and after every check snapshot. Publication adapters
+recheck lifecycle and authorization after durable intent and before dispatch,
+then reobserve effects and readiness. Existing comment, review and metadata APIs
+have no atomic current-head/base guard; review submissions pin `commit_id`.
+Observed post-send changes return `publication_residual_race`: the effect may have
+applied and only read reconciliation is allowed. A verified journal receipt records
+an observed effect, not current readiness. Unavailable reads cannot return successful
+publication/readiness. Changes after the last read remain an unavoidable race.
+
+The runtime's repository write broker checks lifecycle and current repository
+write permission before and after each PR write. A race after a local write keeps
+the edit and returns `applied-needs-reconciliation` with its receipt. Editing and
+mark-ready boundary gates are independently exercisable foundations; managed
+implementation, automatic external-push integration, draft creation, readiness
+dispatch and full development/fix cycles remain unavailable.
 
 Plugin manifests and thin skills are generated in Go from the embedded catalog:
 

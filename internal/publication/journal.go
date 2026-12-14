@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -36,7 +37,12 @@ type Diagnostic struct {
 	Err       error
 }
 
-func (d *Diagnostic) Error() string { return fmt.Sprintf("%s: %s", d.Code, d.Operation) }
+func (d *Diagnostic) Error() string {
+	if d.Err != nil {
+		return fmt.Sprintf("%s: %s: %v", d.Code, d.Operation, d.Err)
+	}
+	return fmt.Sprintf("%s: %s", d.Code, d.Operation)
+}
 func (d *Diagnostic) Unwrap() error { return d.Err }
 func New(loc storage.Locations, checkout string) (Journal, error) {
 	root, e := loc.Path("operations")
@@ -252,7 +258,7 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 			return nil, &Diagnostic{"artifact_storage", path, e}
 		}
 		if e = p.Check(ctx, m, true); e != nil {
-			return fail("publication_not_ready", "check", e)
+			return fail("publication_not_ready", "check", github.ResidualRace(e))
 		}
 		return value.Map{"operation": path, "status": "verified", "reused": reused, "receipt": observed}, nil
 	}

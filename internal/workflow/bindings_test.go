@@ -233,6 +233,8 @@ func TestStageBindingsRuntimeChecksLivePRBeforeAcceptance(t *testing.T) {
 					p := handlerPull(head)
 					value.Obj(p["base"])["sha"] = base
 					return p, nil
+				case path == "repos/o/r/git/ref/heads/topic":
+					return value.Map{"object": value.Map{"sha": head}}, nil
 				case path == "repos/o/r/git/ref/heads/main":
 					return value.Map{"object": value.Map{"sha": target}}, nil
 				case strings.HasPrefix(path, "repos/o/r/issues/1/comments?"):
@@ -465,11 +467,20 @@ func TestStageBindingsReusableAnalysisCannotAuthorizePublication(t *testing.T) {
 					return errors.New("current permission withdrawn")
 				}
 				return nil
-			}, API: decisionAPI(func(_ context.Context, method, _ string, _ value.Map) (any, error) {
+			}, API: decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
 				if method != "GET" {
 					sends++
 				}
-				return value.Map{"html_url": "https://github.com/o/r/pull/1", "head": value.Map{"sha": head}, "title": "before", "body": "body"}, nil
+				if strings.Contains(path, "/git/ref/heads/") {
+					sha := head
+					if strings.HasSuffix(path, "/main") {
+						sha = strings.Repeat("b", 40)
+					}
+					return value.Map{"object": value.Map{"sha": sha}}, nil
+				}
+				p := handlerPull(head)
+				p["title"], p["body"] = "before", "body"
+				return p, nil
 			})}
 			expected, approved, err := publisher.Prepare(context.Background(), value.Map{"kind": "edit-pr", "pr": "https://github.com/o/r/pull/1", "head": head, "fields": value.Map{"title": "after"}})
 			if err != nil {
