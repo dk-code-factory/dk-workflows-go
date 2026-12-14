@@ -43,7 +43,7 @@ func ValidateSkill(skill string) error {
 }
 func Catalog() []string {
 	entries, _ := fs.ReadDir(workflows.Assets, "upstream/codex/skills")
-	names := []string{RepoDecisions, ValidationSkill}
+	names := []string{RepoDecisions, ValidationSkill, DevelopSkill}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -65,6 +65,9 @@ func bundled(skill string) bool {
 }
 func Defaults(skill string) (value.Map, error) {
 	skill = CanonicalSkill(skill)
+	if skill == DevelopSkill {
+		return value.Map{}, nil
+	}
 	if skill == ValidationSkill {
 		return value.Map{}, nil
 	}
@@ -94,6 +97,12 @@ func Defaults(skill string) (value.Map, error) {
 func ValidateOptions(skill string, m value.Map) error {
 	if m == nil {
 		return errors.New("skill options must be an object")
+	}
+	if skill == DevelopSkill {
+		if len(m) != 0 {
+			return errors.New("develop has no skill options; use development permissions and decision_policies")
+		}
+		return nil
 	}
 	if skill == ValidationSkill {
 		if len(m) != 0 {
@@ -219,7 +228,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 		return result, e
 	}
 	result.Options = defaults
-	if bundled(skill) && skill != ValidationSkill {
+	if bundled(skill) && skill != ValidationSkill && skill != DevelopSkill {
 		p := "embedded:codex/skills/" + strings.SplitN(skill, ":", 2)[1]
 		result.Sources = []string{p + "/config.json", p + "/config.schema.json"}
 		result.Checked = append(result.Checked, result.Sources...)

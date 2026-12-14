@@ -388,6 +388,13 @@ func TestResumeReconcilesTerminalGapAndRejectsMissingCheckpoints(t *testing.T) {
 	in := inputFixture(t)
 	r := record{Schema: 1, Lifecycle: 1, ID: id, Input: in, State: "running", Created: time.Now().UTC()}
 	path := filepath.Join(m.root, id, "run.json")
+	// Every real Start retains this ownership file before saving an envelope.
+	// Preserve that shape while simulating lost lifecycle checkpoints below.
+	unlock, err := storage.TryLock(filepath.Join(m.root, id, ".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
 	if err := storage.Write(path, r); err != nil {
 		t.Fatal(err)
 	}

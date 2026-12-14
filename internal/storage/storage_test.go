@@ -98,3 +98,43 @@ func TestDurabilityBarrierIncludesAncestorsAndPropagatesFailures(t *testing.T) {
 		t.Fatal("lost parent sync failure", err)
 	}
 }
+
+func TestExistingOwnershipLockNeverCreatesAndRetainsExclusion(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "unknown", ".lock")
+	if unlock, err := TryLockExisting(path); !errors.Is(err, os.ErrNotExist) {
+		if unlock != nil {
+			unlock()
+		}
+		t.Fatal("missing ownership accepted", err)
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatal("unknown ownership created a directory", err)
+	}
+	if err := os.Mkdir(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TryLockExisting(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("missing file was recreated", err)
+	}
+	if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 0 {
+		t.Fatal("missing ownership file manufactured", entries, err)
+	}
+	unlock, err := TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other, err := TryLockExisting(path); !LockHeld(err) {
+		if other != nil {
+			other()
+		}
+		t.Fatal("retained owner bypassed", err)
+	}
+	unlock()
+	unlock, err = TryLockExisting(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+}

@@ -50,11 +50,14 @@ func read(path string) (value.Map, error) {
 	return storage.Read(path)
 }
 func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc storage.Locations) error {
+	if len(args) > 0 && args[0] == "develop" {
+		return developCommand(ctx, args[1:], out, diagnostics, loc)
+	}
 	if len(args) > 0 && args[0] == "plugin" {
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|ci|runtime|run|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|ci|runtime|run|develop|plugin")
 	}
 	op := args[0]
 	args = args[1:]

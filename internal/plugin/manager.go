@@ -30,19 +30,23 @@ const Version = "0.3.0"
 // Input preserves the user's instruction separately from structured parameters.
 // The plugin namespace maps to the existing configuration namespace in Go.
 type Input struct {
-	DecisionPolicies   *policies.Admission       `json:"decision_policies,omitempty"`
-	SelectedPolicies   *policies.Profile         `json:"-"`
-	Skill              string                    `json:"skill"`
-	Request            string                    `json:"request"`
-	Directory          string                    `json:"directory"`
-	PR                 string                    `json:"pr,omitempty"`
-	Options            value.Map                 `json:"options,omitempty"`
-	Validation         *config.ValidationOptions `json:"validation,omitempty"`
-	SelectedValidation *config.ValidationProfile `json:"-"`
-	Agent              value.Map                 `json:"agent,omitempty"`
-	Inputs             value.Map                 `json:"inputs,omitempty"`
-	ReuseContract      string                    `json:"reuse_contract,omitempty"`
-	ManagedWorkspace   bool                      `json:"managed_workspace,omitempty"`
+	Development         *DevelopmentOptions       `json:"development,omitempty"`
+	SelectedDevelopment *DevelopmentAdmission     `json:"-"`
+	LinkedRepository    string                    `json:"-"`
+	LinkedPR            string                    `json:"-"`
+	DecisionPolicies    *policies.Admission       `json:"decision_policies,omitempty"`
+	SelectedPolicies    *policies.Profile         `json:"-"`
+	Skill               string                    `json:"skill"`
+	Request             string                    `json:"request"`
+	Directory           string                    `json:"directory"`
+	PR                  string                    `json:"pr,omitempty"`
+	Options             value.Map                 `json:"options,omitempty"`
+	Validation          *config.ValidationOptions `json:"validation,omitempty"`
+	SelectedValidation  *config.ValidationProfile `json:"-"`
+	Agent               value.Map                 `json:"agent,omitempty"`
+	Inputs              value.Map                 `json:"inputs,omitempty"`
+	ReuseContract       string                    `json:"reuse_contract,omitempty"`
+	ManagedWorkspace    bool                      `json:"managed_workspace,omitempty"`
 	// Runtime workspace fields are supplied by the controller, never accepted JSON.
 	WorkspaceSource   string `json:"-"`
 	WorkspaceIdentity string `json:"-"`
@@ -50,6 +54,8 @@ type Input struct {
 
 type Runner func(context.Context, string, Input) (value.Map, error)
 type record struct {
+	Development       *DevelopmentAdmission     `json:"development,omitempty"`
+	DevelopmentPR     *DevelopmentPR            `json:"development_pr,omitempty"`
 	JSONNumbers       int                       `json:"json_numbers,omitempty"`
 	Schema            int                       `json:"schema"`
 	ValidationVersion int                       `json:"validation_version,omitempty"`
@@ -73,6 +79,7 @@ type job struct {
 	unlock func()
 }
 type Manager struct {
+	GitHub        func(repository, directory string) github.API
 	ReadDecisions func(context.Context, string, json.RawMessage) (value.Map, error)
 	locations     storage.Locations
 	root          string
@@ -148,7 +155,7 @@ func normalize(in Input) (Input, error) {
 		return in, errors.New("checkout directory is unavailable")
 	}
 	in.Directory = dir
-	if in.PR == "" {
+	if in.Skill != config.DevelopSkill && in.PR == "" {
 		urls := prURL.FindAllString(in.Request, -1)
 		for _, u := range urls {
 			if in.PR != "" && in.PR != u {
@@ -182,6 +189,9 @@ func normalize(in Input) (Input, error) {
 	if in.Request != "" && (in.Skill == "dk-workflows:dk-config" || in.Skill == "dk-workflows:dk-preferences") && in.Inputs["action"] == nil {
 		return in, errors.New("this deterministic entry requires structured inputs.action; natural-language configuration admission is not yet ported")
 	}
+	if err := normalizeDevelopment(&in); err != nil {
+		return in, err
+	}
 	return in, nil
 }
 
@@ -208,6 +218,18 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Serialize development admission across hosts. A lost accepted response is
+	// recovered by listing/status; an exact duplicate start cannot create effects.
+	if in.Skill == config.DevelopSkill {
+		unlock, lockErr := storage.Lock(ctx, filepath.Join(m.root, ".development-admission.lock"))
+		if lockErr != nil {
+			return nil, lockErr
+		}
+		defer unlock()
+		if prior, findErr := m.findDevelopment(ctx, in); findErr != nil || prior != nil {
+			return prior, findErr
+		}
+	}
 	if in.ManagedWorkspace {
 		if err := gitstate.ValidateWorkspaceEnvironment(); err != nil {
 			return nil, err
@@ -216,6 +238,13 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	repository, upstream, err := github.RepositoryContext(ctx, in.Directory, "", in.PR, "")
 	if err != nil {
 		return nil, err
+	}
+	var development *DevelopmentAdmission
+	if in.Skill == config.DevelopSkill {
+		development, err = m.admitDevelopment(ctx, in, repository, upstream)
+		if err != nil {
+			return nil, err
+		}
 	}
 	profile, err := (config.Loader{Locations: m.locations}).Validation(repository, upstream, in.Validation)
 	if err != nil {
@@ -249,25 +278,32 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	control, err := tasks.CreateWorkflow(ctx, m.locations, id, in.Directory)
+	scope := tasks.AdmissionScope{Version: 1, ID: id, Directory: in.Directory, Skill: in.Skill, InputDigest: value.MustDigest(in), Created: time.Now().UTC()}
+	if in.Development != nil {
+		scope.AdmissionKey = in.Development.AdmissionKey
+	}
+	incomplete := func(cause error) error {
+		return fmt.Errorf("workflow admission %s incomplete; inspect status/list and retained preparation before continuation: %w", id, cause)
+	}
+	control, err := tasks.CreateWorkflow(ctx, m.locations, id, in.Directory, scope)
 	if err != nil {
 		unlock()
-		return nil, err
+		return nil, incomplete(err)
 	}
 	if policyProfile != nil {
 		if err = policies.Bind(ctx, control, policyProfile); err != nil {
 			unlock()
-			return nil, err
+			return nil, incomplete(err)
 		}
 	}
 	if in.ManagedWorkspace {
 		if _, err = gitstate.PrepareWorkspace(ctx, m.locations, id, in.Directory, value.MustDigest(in)); err != nil {
 			unlock()
-			return nil, err
+			return nil, incomplete(err)
 		}
 	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
-	j := &job{r: record{Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	j := &job{r: record{Development: development, Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: scope.Created, Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
 	if policyProfile != nil {
 		j.r.PolicyVersion = 1
 		j.r.PolicyDigest = value.MustDigest(policyProfile)
@@ -275,7 +311,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err = m.save(j); err != nil {
 		cancel()
 		unlock()
-		return nil, err
+		return nil, incomplete(err)
 	}
 	m.active[id] = j
 	accepted := public(j.r, false)
@@ -290,6 +326,14 @@ func (m *Manager) save(j *job) error {
 func terminal(s string) bool { return s != "queued" && s != "running" }
 func public(r record, result bool) value.Map {
 	v := value.Map{"id": r.ID, "skill": r.Input.Skill, "directory": r.Input.Directory, "pr": r.Input.PR, "state": r.State, "created": r.Created, "updated": r.Updated}
+	if r.Development != nil {
+		v["development"] = value.Clone(r.Development)
+		v["original_request"] = r.Input.Request
+		v["original_authorization"] = value.Map{"development": value.Clone(r.Input.Development), "decision_policies": value.Clone(r.Input.DecisionPolicies)}
+		if r.DevelopmentPR != nil {
+			v["development_pr"] = value.Clone(r.DevelopmentPR)
+		}
+	}
 	if r.ValidationProfile != nil {
 		v["validation_profile"] = value.Clone(r.ValidationProfile)
 	}
@@ -319,6 +363,11 @@ func (m *Manager) loop() {
 			}
 		}
 		id, in := j.r.ID, j.r.Input
+		in.SelectedDevelopment = j.r.Development
+		if j.r.DevelopmentPR != nil {
+			in.LinkedPR = j.r.DevelopmentPR.URL
+			in.LinkedRepository = j.r.DevelopmentPR.Repository
+		}
 		if j.r.ValidationVersion == 1 {
 			selected := *j.r.ValidationProfile
 			selected.TargetedTests = append([]config.GoTestSelection(nil), selected.TargetedTests...)
@@ -341,7 +390,11 @@ func (m *Manager) loop() {
 				in, err = m.workspaceInput(j.ctx, id, in)
 			}
 			if err == nil {
-				result, err = m.runner(j.ctx, id, in)
+				if in.SelectedDevelopment != nil {
+					result, err = m.runDevelopment(j.ctx, id, in)
+				} else {
+					result, err = m.runner(j.ctx, id, in)
+				}
 			}
 			if in.ManagedWorkspace && in.WorkspaceSource != "" {
 				workspace, openErr := gitstate.OpenWorkspace(m.locations, id, in.WorkspaceSource, in.WorkspaceIdentity)
@@ -407,6 +460,10 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 	}
 	dir := filepath.Join(m.root, id)
 	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		partial, _, partialErr := m.partialAdmission(ctx, id)
+		return partial, partialErr
+	}
 	if err != nil {
 		return nil, errors.New("workflow run not found or unreadable")
 	}
@@ -415,7 +472,7 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 		return nil, errors.New("damaged workflow run; retain state for recovery")
 	}
 	if !terminal(r.State) {
-		if unlock, err := storage.TryLock(filepath.Join(dir, ".lock")); err == nil {
+		if unlock, err := storage.TryLockExisting(filepath.Join(dir, ".lock")); err == nil {
 			defer unlock()
 			// Re-read under the lock: another process might have finished.
 			data, err = os.ReadFile(filepath.Join(dir, "run.json"))
@@ -488,7 +545,7 @@ func decodeRecord(data []byte, r *record) error {
 	} else if r.ValidationProfile != nil || r.Input.Validation != nil {
 		return errors.New("validation profile missing its version")
 	}
-	return nil
+	return validateDevelopmentRecord(*r)
 }
 func validState(s string) bool {
 	switch s {
@@ -645,9 +702,12 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		return public(j.r, true), nil
 	}
 	dir := filepath.Join(m.root, id)
-	unlock, err := storage.TryLock(filepath.Join(dir, ".lock"))
+	unlock, err := storage.TryLockExisting(filepath.Join(dir, ".lock"))
 	if err != nil {
-		return nil, errors.New("workflow is owned by another session; inspect its status")
+		if storage.LockHeld(err) {
+			return nil, errors.New("workflow is owned by another session; inspect its status")
+		}
+		return nil, fmt.Errorf("workflow %s ownership unavailable; preserve retained state: %w", id, err)
 	}
 	retained := false
 	defer func() {
@@ -757,45 +817,112 @@ func (m *Manager) List(directory string) ([]value.Map, error) {
 	return m.ListContext(context.Background(), directory)
 }
 func (m *Manager) ListContext(ctx context.Context, directory string) ([]value.Map, error) {
+	return m.ListAdmissionContext(ctx, directory, "")
+}
+
+// ListAdmissionContext retains the original first-page interface.
+func (m *Manager) ListAdmissionContext(ctx context.Context, directory, admissionKey string) ([]value.Map, error) {
+	rows, _, err := m.ListPageContext(ctx, directory, admissionKey, "")
+	return rows, err
+}
+
+// ListPageContext returns at most 20 validated observations. Its cursor names
+// the last observed immutable creation-order boundary, never starts/resumes work,
+// and works for unkeyed requests after the original response/ID was lost.
+func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, before string) ([]value.Map, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	if before != "" && !runID.MatchString(before) {
+		return nil, "", errors.New("invalid workflow listing cursor")
+	}
 	if directory != "" {
 		if !filepath.IsAbs(directory) {
-			return nil, errors.New("directory must be absolute")
+			return nil, "", errors.New("directory must be absolute")
 		}
 		var err error
 		directory, err = filepath.EvalSymlinks(directory)
 		if err != nil {
-			return nil, errors.New("checkout directory is unavailable")
+			return nil, "", errors.New("checkout directory is unavailable")
 		}
 	}
 	entries, err := os.ReadDir(m.root)
-	if errors.Is(err, os.ErrNotExist) {
-		return []value.Map{}, nil
+	if errors.Is(err, os.ErrNotExist) && before == "" {
+		return []value.Map{}, "", nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	rows := []value.Map{}
 	for _, e := range entries {
 		if !e.IsDir() || !runID.MatchString(e.Name()) {
 			continue
 		}
-		r, err := m.StatusContext(ctx, e.Name())
-		if err != nil {
-			return nil, err
+		if admissionKey != "" {
+			raw, readErr := os.ReadFile(filepath.Join(m.root, e.Name(), "run.json"))
+			var route struct {
+				Input struct {
+					Skill       string              `json:"skill"`
+					Directory   string              `json:"directory"`
+					Development *DevelopmentOptions `json:"development"`
+				} `json:"input"`
+			}
+			if errors.Is(readErr, os.ErrNotExist) {
+				_, scope, scopeErr := m.partialAdmission(ctx, e.Name())
+				if scopeErr != nil {
+					return nil, "", scopeErr
+				}
+				if scope == nil || scope.Skill != config.DevelopSkill || (directory != "" && scope.Directory != directory) || scope.AdmissionKey != admissionKey {
+					continue
+				}
+			} else if readErr != nil || json.Unmarshal(raw, &route) != nil || route.Input.Skill == "" || route.Input.Directory == "" {
+				return nil, "", fmt.Errorf("unreadable retained admission scope %s", e.Name())
+			}
+			if readErr == nil && (route.Input.Skill != config.DevelopSkill || (directory != "" && route.Input.Directory != directory)) {
+				continue
+			}
+			if readErr == nil && route.Input.Development == nil {
+				return nil, "", errors.New("damaged development admission scope")
+			}
+			if readErr == nil && route.Input.Development.AdmissionKey != admissionKey {
+				continue
+			}
 		}
-		if directory != "" && r["directory"] != directory {
+		row, err := m.StatusContext(ctx, e.Name())
+		if err != nil {
+			return nil, "", err
+		}
+		if directory != "" && row["directory"] != "" && row["directory"] != directory {
 			continue
 		}
-		delete(r, "result")
-		rows = append(rows, r)
+		delete(row, "result")
+		rows = append(rows, row)
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i]["created"].(time.Time).After(rows[j]["created"].(time.Time)) })
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i]["created"].(time.Time), rows[j]["created"].(time.Time)
+		if a.Equal(b) {
+			return value.String(rows[i]["id"]) > value.String(rows[j]["id"])
+		}
+		return a.After(b)
+	})
+	if before != "" {
+		found := false
+		for i, row := range rows {
+			if row["id"] == before {
+				rows = rows[i+1:]
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, "", errors.New("workflow listing cursor is unavailable or outside the selected scope")
+		}
+	}
+	next := ""
 	if len(rows) > 20 {
 		rows = rows[:20]
+		next = value.String(rows[len(rows)-1]["id"])
 	}
-	return rows, nil
+	return rows, next, nil
 }
 func (m *Manager) Close(ctx context.Context) error {
 	m.mu.Lock()

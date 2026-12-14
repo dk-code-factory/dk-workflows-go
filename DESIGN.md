@@ -863,3 +863,90 @@ capabilities without loading repository guidance in that directory. Role text an
 invocation options cannot select this boundary; ordinary workers continue to
 consume custom source selections. Original broker, proof, authority and context
 limits remain unchanged.
+
+
+Development intake extends the existing plugin-runs envelope and Workflow control.
+`develop` and thin `dk-develop` submit the same original Input through Start;
+status/wait/list/cancel/resume retain E1 ownership and continuation semantics.
+A versioned development admission pins its original normalized input digest,
+repository/upstream, exact issue body/title and source version, and deterministic
+line-sourced checklist candidates (or the full request/body/title when no checklist
+exists). Original request text remains authority; issue text is requirement
+evidence and grants no permissions. Local `link_pr` authority is explicit in the
+original development options. The optional caller admission key distinguishes
+intentionally new requests with identical wording; reuse of one key with changed
+instructions/permissions is rejected. Exact normalized duplicate submissions
+reconcile to the original accepted run under a cross-host admission lock. Recovery
+uses list/status, never another start. No new task namespace or early PR identity
+is created.
+
+Admission source snapshots avoid re-fetching/reinterpreting an issue after a lost
+response; they establish original requirements, not current issue freshness for
+future semantic work. The initial deterministic development controller rechecks
+repository scope, original decision-policy stops and live setup blockers, then
+blocks at the unavailable E2.2 issue-alternatives prerequisite without native
+execution. It does not claim implementation/draft publication/iteration readiness.
+Future stages must consume the retained admission and apply their own selected
+source freshness, task/native and publication gates.
+
+`link_development_pr` / `develop link` is an idempotent local association under
+the existing workflow owner lock. Original local-link authorization and current
+repository/upstream scope are required; cancellation/whole-stop authority prevails.
+The existing live PR/ref observer verifies actual canonical repository identity,
+open/unmerged state and branch availability. Conflicting replacement is rejected.
+The link retains only URL and historical head/base/time evidence in the existing
+run envelope. Original Input.PR stays empty, control/task IDs and immutable
+outcomes stay byte-identical, and PR task manifests are neither moved nor renamed.
+Lost local-write responses reconcile through status or the same link; no external
+mutation occurs. GitHub reads are not an atomic snapshot; subsequent development
+continuation observes the linked PR lifecycle again and cannot reuse the link as
+current publication/readiness proof. Offline CLI/MCP process-restart fixtures,
+source/authority failure cases and consumed-retry/interrupted-sibling fixtures
+establish these boundaries without provider spending or live fixture mutations.
+
+Development recovery listing is paged for all accepted forms, including unkeyed
+requests. `list_workflows` / `develop list` returns at most 20 observations plus
+`next_before`; callers pass it as `before` while retaining directory/intent filters.
+The cursor identifies a validated run's immutable creation-time/ID boundary.
+Newer runs do not shift that boundary; missing or out-of-scope cursors fail
+explicitly. Intent-key filtering remains optional and occurs before pagination.
+This is read reconciliation, with no start/resume or replacement admission.
+
+An originally originless development request can bind an actual canonical
+repository only through an explicit `repository` argument on its authorized
+local PR association. The one-time repository reference stays beside the actual
+PR link; original path admission, instructions, task/control identities, selected
+validation and policy subjects remain unchanged. The source checkout must remain
+originless or have exactly the bound origin; upstream changes and replacement
+bindings fail closed. Managed workspace execution resolves that physical source
+scope through its retained controller-owned source reference. Continuation checks
+setup in both original and bound scopes and reobserves the real linked PR. Original
+scoped answers retain their original policy subject after binding. This metadata
+adds no native/edit/publication authority and cannot waive later stage freshness
+or configuration admission.
+
+
+Plugin admission now writes one compact `go_plugin_admission` routing reference
+in the existing control at initial creation, before fallible policy/workspace
+preparation. Its version, ID, normalized physical directory/skill/input digest,
+optional caller key and creation time isolate an incomplete request without a
+second store, transcript or settings snapshot. Preparation errors identify the
+retained ID. Missing-envelope status/list observations are non-resumable and
+never reconstruct original accepted inputs or rewrite control/workspace/native
+history. Matching intent or caller key stays blocked; trusted routing can leave
+unrelated work eligible. Unknown ID probes read atomically validated control and
+never create a new directory/lock as synthetic history.
+
+Legacy recovery uses existing fully validated workspace ownership when it proves
+source and assignment. A queued empty control alone does not prove workflow
+acceptance never happened: its accepted queued envelope may have been lost before
+task admission. Scope-unknown legacy state remains explicit and can block further
+admission; unknown artifacts, admitted history and damaged/newer evidence cannot
+be skipped or silently reset. No missing-envelope observation supplies permission
+to resume or replace accepted/native effects. These references avoid replay and
+unrelated admission poisoning without moving existing identities or originals.
+
+Local eventual-PR association canonicalizes accepted URLs through the existing
+subject validator before comparison. Canonical-equivalent retries reuse the same
+association receipt and original request/control history; live lifecycle, scope,
+original authorization and conflicting-replacement checks remain mandatory.
