@@ -107,6 +107,9 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if e != nil {
 		return Outcome{}, e
 	}
+	if started["action"] == "recheck" {
+		return w.checkCompletion(ctx, request, captured)
+	}
 	if started["action"] == "reuse" || started["action"] == "once_complete" {
 		manifest, e := w.Store.Read()
 		if e != nil {
@@ -154,7 +157,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{ID: request.ID}, err
 		}
 	}
-	result, workErr := w.Worker.Execute(ctx, request)
+	result, workErr := w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), request)
 	result.Historical = request.ReviewerPhase != ""
 	if workErr == nil && result.Complete && request.Validate != nil {
 		workErr = request.Validate(result.Report)
@@ -265,6 +268,7 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 			request.sourceFiles[path] = true
 		}
 	}
+	request.Checklist = value.Obj(spec["go_checklist"])
 	captured, err := tasks.CaptureSpec(ctx, spec)
 	if err != nil {
 		return request, captured, start, err
@@ -293,6 +297,22 @@ func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (val
 	}
 	if row["state"] == "succeeded" {
 		return nil, w.validateCheckpoint(row, nil, value.String(value.Obj(row["consumed"])["once_identity"]))
+	}
+	if row["state"] == "blocked" {
+		checks, err := w.Store.Completion(key)
+		if err != nil {
+			return nil, err
+		}
+		if checks != nil {
+			if checks["outcome"] != "pending" && checks["outcome"] != "complete" {
+				return nil, errors.New("completion check requires reconciliation or exhausted its allowance")
+			}
+			saved, result, err := w.Store.TerminalAttempt(key, value.String(row["native_claim"]))
+			if err != nil {
+				return nil, err
+			}
+			return value.Map{"kind": "terminal", "saved": saved, "reference": result, "claim": row["native_claim"], "completion": true}, nil
+		}
 	}
 	if row["state"] == "running" || row["state"] == "interrupted" {
 		marker := value.String(row["native_claim"])
@@ -323,7 +343,7 @@ func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (val
 				if recover := tasks.Continued(ctx).Recover; recover != "" && recover != marker {
 					return nil, errors.New("recovery id is not active")
 				}
-				return value.Map{"kind": "terminal", "saved": saved, "reference": result, "claim": marker}, nil
+				return value.Map{"kind": "terminal", "saved": saved, "reference": result, "claim": marker, "completion": true}, nil
 			}
 			// If the owned claim remains active, only its explicit recovery can
 			// proceed. A missing entry/result never proves that work did not start.
@@ -364,7 +384,7 @@ func restoredTerminal(saved value.Map, id string) (Outcome, error) {
 }
 func (w *ManagedWorker) validateCheckpoint(row value.Map, current *tasks.Capture, onceIdentity string) error {
 	key := value.String(value.Obj(row["consumed"])["managed_key"])
-	if err := w.Store.ValidateOriginal(key, value.Obj(row["native_result"])); err != nil {
+	if err := w.Store.ValidateOriginal(key, value.Obj(row["native_result"]), value.String(value.Obj(row["consumed"])["completion_contract"])); err != nil {
 		return err
 	}
 	m, err := w.Store.Read()
@@ -574,6 +594,7 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	}
 	spec := value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
 	spec["go_prepared_inputs"] = request.Inputs
+	spec["go_checklist"] = tasks.CompletionChecklist()
 	if sourcePaths(request) != nil {
 		paths := make([]any, 0, len(scopedFiles))
 		for _, path := range scopedFiles {

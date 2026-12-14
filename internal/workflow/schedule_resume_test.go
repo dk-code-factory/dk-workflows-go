@@ -32,9 +32,10 @@ func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
 	calls := 0
 	worker := workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		calls++
-		original := []byte(`{"complete":true,"findings":[],"evidence":[]}`)
+		report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
+		original, _ := value.Canonical(report)
 		return Outcome{ID: r.ID, Complete: true, Evidence: "fixture-task", Original: original,
-			Report:        value.Map{"complete": true, "findings": []any{}, "evidence": []any{}},
+			Report:        report,
 			NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
 	})
 	managed := ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: "run-1", Cycle: "cycle-1"}}

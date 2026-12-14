@@ -68,6 +68,11 @@ func (s *Store) Manifest() string { return filepath.Join(s.Root, "manifest.json"
 func (s *Store) Read() (value.Map, error) {
 	m, e := storage.Read(s.Manifest())
 	if errors.Is(e, os.ErrNotExist) {
+		for _, name := range []string{"retained", "results"} {
+			if _, err := os.Lstat(filepath.Join(s.Root, name)); err == nil || !errors.Is(err, os.ErrNotExist) {
+				return nil, errors.New("missing task manifest with retained history; do not reset claims or budgets")
+			}
+		}
 		return value.Map{"contract": Contract, "subject": s.Subject, "entries": value.Map{}, "runs": value.Map{}}, nil
 	}
 	if e != nil {
@@ -75,6 +80,47 @@ func (s *Store) Read() (value.Map, error) {
 	}
 	if !value.Equal(m["contract"], Contract) || !value.Equal(m["subject"], s.Subject) || value.Obj(m["entries"]) == nil || value.Obj(m["runs"]) == nil {
 		return nil, errors.New("unsupported or damaged manifest; do not reset retained budgets")
+	}
+	for _, raw := range value.Obj(m["runs"]) {
+		run := value.Obj(raw)
+		if run == nil || value.List(run["cycles"]) == nil {
+			return nil, errors.New("damaged retained run allowances")
+		}
+		for _, field := range []string{"retries", "ci_repairs", "ci_reruns", "review_tasks"} {
+			if value.Obj(run[field]) == nil {
+				return nil, errors.New("damaged retained budget")
+			}
+		}
+		for _, field := range []string{"retries", "ci_repairs", "ci_reruns"} {
+			for _, n := range value.Obj(run[field]) {
+				if !value.Equal(n, value.Int(n)) || value.Int(n) < 0 {
+					return nil, errors.New("damaged retained consumed allowance")
+				}
+			}
+		}
+		if _, err := ReviewBudget(run); err != nil {
+			return nil, err
+		}
+	}
+	for key, raw := range value.Obj(m["entries"]) {
+		entry := value.Obj(raw)
+		if entry == nil || entry["key"] != key || value.List(entry["attempts"]) == nil {
+			return nil, errors.New("damaged retained task entry")
+		}
+		for _, rawAttempt := range value.List(entry["attempts"]) {
+			attempt := value.Obj(rawAttempt)
+			switch attempt["status"] {
+			case "started", "complete", "failed", "incomplete", "interrupted":
+			default:
+				return nil, errors.New("unsupported or damaged native attempt disposition")
+			}
+		}
+		if claim, exists := entry["claim"]; exists && value.Obj(claim) == nil {
+			return nil, errors.New("damaged native claim")
+		}
+		if _, err := s.completion(entry); err != nil {
+			return nil, err
+		}
 	}
 	return m, nil
 }
@@ -90,6 +136,15 @@ func (s *Store) transaction(ctx context.Context, fn func(value.Map) error) error
 	}
 	if e = fn(m); e != nil {
 		return e
+	}
+	// A lost manifest must never look like an unattempted subject. This marker
+	// contains no settings/output; writing it first makes crash recovery fail closed.
+	if _, err := os.Lstat(filepath.Join(s.Root, "retained")); errors.Is(err, os.ErrNotExist) {
+		if err = storage.Atomic(filepath.Join(s.Root, "retained"), []byte("2\n")); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
 	}
 	return storage.Write(s.Manifest(), m)
 }
@@ -157,6 +212,13 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 			return r
 		}
 	}
+	if c.Checklist != nil || entry["go_completion"] != nil {
+		checks, err := s.completion(entry)
+		if err != nil || checks == nil || checks["outcome"] != "complete" || c.Checklist != nil && !value.Equal(checks["contract"], c.Checklist) {
+			r["reason"] = "completion_pending"
+			return r
+		}
+	}
 	if c.Cacheable && saved["cacheable"] == true {
 		r["reusable"] = true
 		r["reason"] = "reusable"
@@ -192,6 +254,51 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		if entry == nil {
 			entry = value.Map{"key": c.Key, "attempts": []any{}}
 			entries[c.Key] = entry
+		}
+		if c.Checklist != nil {
+			if err := ValidateChecklistContract(c.Checklist); err != nil {
+				return err
+			}
+		}
+		if entry["result"] != nil {
+			if _, err := s.Saved(entry); err != nil {
+				return err
+			}
+		}
+		if c.Checklist != nil && entry["claim"] == nil && entry["result"] != nil {
+			saved, err := s.Saved(entry)
+			if err != nil {
+				return err
+			}
+			if saved["status"] == "complete" && saved["fingerprint"] == c.Fingerprint && value.Equal(entry["components"], c.Components) {
+				checks, err := s.completion(entry)
+				if err != nil {
+					return err
+				}
+				if checks == nil {
+					checks = value.Map{"schema": 1, "contract": c.Checklist, "fingerprint": c.Fingerprint, "primary": value.Obj(entry["result"])["hash"], "claim": saved["claim"], "checks": []any{}, "outcome": "pending", "round": ID()}
+					entry["go_completion"] = checks
+				} else if !value.Equal(checks["contract"], c.Checklist) {
+					if checks["outcome"] == "running" || len(value.List(checks["checks"])) >= value.Int(c.Checklist["max_checks"]) {
+						return errors.New("completion contract changed with unresolved or exhausted checks")
+					}
+					checks["contract"], checks["outcome"], checks["round"] = c.Checklist, "pending", ID()
+				}
+			}
+		}
+		if entry["go_completion"] != nil {
+			checks, err := s.completion(entry)
+			if err != nil {
+				return err
+			}
+			if checks["outcome"] != "complete" {
+				historical := o.OnceIdentity != "" && value.Obj(entry["go_reviewer_phase"])["run"] == o.Run && value.Obj(entry["go_reviewer_phase"])["identity"] == o.OnceIdentity
+				if !historical && checks["fingerprint"] != c.Fingerprint || !value.Equal(checks["contract"], c.Checklist) {
+					return errors.New("completion inputs changed; preserve primary evidence")
+				}
+				result = value.Map{"action": "recheck", "completion": checks}
+				return nil
+			}
 		}
 		if o.OnceIdentity != "" {
 			marker := value.Obj(entry["go_reviewer_phase"])
@@ -473,6 +580,11 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 	if !ok || (status == "complete") != complete || complete && !value.Text(string(original)) {
 		return nil, errors.New("explicit complete report and nonempty original required")
 	}
+	if c.Checklist != nil {
+		if err := ValidateChecklistContract(c.Checklist); err != nil {
+			return nil, err
+		}
+	}
 	var result value.Map
 	e := s.transaction(ctx, func(m value.Map) error {
 		entry := value.Obj(value.Obj(m["entries"])[c.Key])
@@ -518,6 +630,18 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 			return e
 		}
 		entry["result"] = value.Map{"file": filename, "hash": digest, "fingerprint": c.Fingerprint}
+		delete(entry, "go_completion")
+		accepted := complete
+		if complete && c.Checklist != nil {
+			parsed, parseErr := completionObject(original)
+			accepted = parseErr == nil && value.Equal(parsed["checklist"], report["checklist"]) && ValidateChecklistReport(c.Checklist, report) == nil
+			checks := value.Map{"schema": 1, "contract": c.Checklist, "fingerprint": c.Fingerprint, "primary": digest, "claim": claimID, "checks": []any{}, "outcome": "complete"}
+			if !accepted {
+				checks["outcome"] = "pending"
+				checks["round"] = ID()
+			}
+			entry["go_completion"] = checks
+		}
 		attempts := value.List(entry["attempts"])
 		if len(attempts) == 0 {
 			return errors.New("damaged attempt history")
@@ -528,7 +652,10 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 		last["finished"] = float64(time.Now().UnixNano()) / 1e9
 		delete(entry, "claim")
 		delete(entry, "invalidated")
-		result = value.Map{"status": status, "result": path, "reusable": complete && c.Cacheable}
+		result = value.Map{"status": status, "result": path, "reusable": accepted && c.Cacheable}
+		if complete && !accepted {
+			result["status"] = "acceptance_pending"
+		}
 		return nil
 	})
 	return result, e
@@ -568,7 +695,7 @@ func (s *Store) CheckContinuation(key string, o StartOptions) error {
 
 // ValidateOriginal checks historical evidence without claiming current-input
 // coverage. Terminal transport recovery uses it before returning a saved output.
-func (s *Store) ValidateOriginal(key string, reference value.Map) error {
+func (s *Store) ValidateOriginal(key string, reference value.Map, expected ...string) error {
 	m, err := s.Read()
 	if err != nil {
 		return err
@@ -587,6 +714,11 @@ func (s *Store) ValidateOriginal(key string, reference value.Map) error {
 	}
 	if saved["status"] != "complete" || entry["claim"] != nil {
 		return errors.New("original managed task is not complete")
+	}
+	if checks, err := s.completion(entry); err != nil {
+		return err
+	} else if checks != nil && checks["outcome"] != "complete" || len(expected) > 0 && expected[0] != "" && (checks == nil || value.MustDigest(checks["contract"]) != expected[0]) {
+		return errors.New("required completion evidence is not accepted")
 	}
 	if problem := savedNativeDiagnostic(Capture{Components: components}, saved); problem != nil {
 		return fmt.Errorf("invalid original native evidence: %s", value.String(problem["code"]))

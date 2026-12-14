@@ -312,3 +312,40 @@ residual-race disposition and only read reconciliation may follow. Effect receip
 can survive closure while readiness stays blocked. Pre/post reads cannot exclude
 changes after the final observation. Automatic push integration, reopening,
 branch/PR creation and managed readiness remain separate authorized controllers.
+
+
+Managed semantic completion now has a separate acceptance boundary. The generated
+schema-1 contract requires scope, evidence, validation and deliverables. It is
+excluded from compatible primary fingerprints; its digest is separately consumed
+by lifecycle admission. The contract, original primary hash/claim/fingerprint,
+bounded round IDs and immutable response references live in `go_completion` on the
+existing contract-v2 entry. Initial complete checklist evidence is validated against
+the original native output. Missing or unfinished items retain successful primary
+analysis but block task success and dependent admission. Native receipts remain
+separately validated; checklist prose cannot establish external readiness.
+
+Completion-only continuation supplies the original report/reference and selected
+assignment to a bounded native check. It never reserves a primary attempt, retry or
+review cycle. Each check is admitted durably before submission. Unknown terminal
+effects leave a running/interrupted/uncertain round blocked; explicit retry/recovery
+flags cannot replay it. Successful check artifacts retain the original bytes and
+terminal SDK receipt. Completion acceptance and later workflow-outcome persistence
+are separately reconciled by original primary claim, closing the terminal-write gap
+without new model work. Exhaustion blocks required work. An existence marker prevents
+a lost native manifest from renewing consumed allowances or hiding an uncertain
+claim; legacy result directories also establish retained history.
+
+The saved primary capture defines applicability. Relevant semantic changes block
+a pending check and its descendants while unchanged siblings remain reusable.
+Scheduled historical completion checks validate the retained run/phase assignment
+and original result, without claiming current-source coverage. A task-store
+checklist-contract refresh uses only remaining checks against the same primary;
+it does not replace analysis. Full legacy checklist formats and automatic
+reassessment orchestration remain unavailable. Non-PR native output requires its
+initial checklist; its existing lifecycle/native-receipt retry rules still apply.
+
+These compact references avoid paying for repeated primary analysis or reconstructing
+uncertain accepted work in a fresh session. The expected avoided native analysis
+cost exceeds creating and validating small checklist artifacts; fixture execution
+counts are proxies, with no measured API-dollar savings claimed. Full development,
+managed editing, draft/readiness dispatch and automatic integration remain blocked.

@@ -205,7 +205,7 @@ func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, co
 			return nil, retryLimit, errors.New("interrupted task requires reconciliation of retained native or external effects")
 		}
 	case "blocked":
-		if !Continued(ctx).Retry && (controller || Continued(ctx).Recover == "") {
+		if !Continued(ctx).Retry && (controller || Continued(ctx).Recover == "") && !(inspect && !controller && value.Text(value.Obj(row["consumed"])["managed_key"])) {
 			return nil, retryLimit, errors.New("blocked task requires explicit retry or a matching native recovery claim")
 		}
 	default:
@@ -323,7 +323,7 @@ func (w *Workflow) begin(ctx context.Context, id, identity string, controller bo
 func (w *Workflow) Finish(ctx context.Context, id string, outcome []byte, complete, interrupted bool, native ...value.Map) error {
 	return w.transaction(ctx, func(m value.Map) error {
 		row := value.Obj(value.Obj(m["tasks"])[id])
-		if row == nil || row["state"] != "running" && !(len(native) > 1 && row["state"] == "interrupted") {
+		if row == nil || row["state"] != "running" && !(len(native) > 1 && (row["state"] == "interrupted" || row["state"] == "blocked")) {
 			return errors.New("task is not running")
 		}
 		if len(native) > 1 {
@@ -481,7 +481,7 @@ func (w *Workflow) ValidateManagedOriginals(ctx context.Context, store *Store) e
 			continue
 		}
 		if key := value.String(value.Obj(row["consumed"])["managed_key"]); key != "" {
-			if err := store.ValidateOriginal(key, value.Obj(row["native_result"])); err != nil {
+			if err := store.ValidateOriginal(key, value.Obj(row["native_result"]), value.String(value.Obj(row["consumed"])["completion_contract"])); err != nil {
 				return err
 			}
 		}

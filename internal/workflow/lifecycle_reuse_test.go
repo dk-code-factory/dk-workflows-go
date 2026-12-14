@@ -65,7 +65,7 @@ func (f *lifecycleFixture) run(c tasks.Continuation) (Outcome, error) {
 		if !complete && f.uncertain {
 			return Outcome{ID: r.ID, Accepted: true, Report: value.Map{"complete": false}}, errors.New("uncertain fixture launch")
 		}
-		report := value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}}
+		report := completionFixtureReport(value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}})
 		if b, err := os.ReadFile(filepath.Join(f.directory, "ignored", "input")); err == nil {
 			report["observed"] = string(b)
 		}
@@ -349,7 +349,7 @@ func TestLifecycleScheduledHistoricalPhaseKeepsOriginal(t *testing.T) {
 		if complete {
 			phaseCalls++
 		}
-		report := value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}}
+		report := completionFixtureReport(value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}})
 		raw, _ := value.Canonical(report)
 		return Outcome{Complete: complete, Report: report, Original: raw, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}, nil
 	})

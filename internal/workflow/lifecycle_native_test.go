@@ -92,7 +92,7 @@ func (f *nativeContinuationFixture) worker() *SDKWorker {
 				f.guidance[id] = value.String(value.Obj(read)["content"])
 			}
 		}
-		raw, err := value.Canonical(value.Map{"complete": id == f.id+"/0" || f.completeAll, "findings": []any{}, "evidence": []any{"fixture source"}, "summary": "offline native fixture"})
+		raw, err := value.Canonical(completionFixtureReport(value.Map{"complete": id == f.id+"/0" || f.completeAll, "findings": []any{}, "evidence": []any{"fixture source"}, "summary": "offline native fixture"}))
 		return agents.Response{Text: string(raw)}, err
 	})
 	return w

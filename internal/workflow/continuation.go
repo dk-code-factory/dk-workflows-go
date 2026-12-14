@@ -95,5 +95,5 @@ func (w *SDKWorker) validateEvidence(ctx context.Context, assignment string, ref
 	if report["complete"] != true {
 		return errors.New("original native result is incomplete")
 	}
-	return nil
+	return tasks.ValidateChecklistReport(tasks.CompletionChecklist(), report)
 }

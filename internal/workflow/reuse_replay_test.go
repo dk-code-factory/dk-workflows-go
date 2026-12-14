@@ -29,8 +29,9 @@ func retainedFixture(t *testing.T) (*ManagedWorker, *int) {
 	w := &ManagedWorker{Store: store, Spec: func(context.Context, Request) (value.Map, error) { return spec, nil }}
 	w.Worker = workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		*calls++
-		original := []byte(`{"complete":true,"findings":[],"evidence":["source"]}`)
-		return Outcome{ID: r.ID, Complete: true, Accepted: true, Evidence: "fixture-task", Original: original, NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{"source"}}}, nil
+		report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{"source"}})
+		original, _ := value.Canonical(report)
+		return Outcome{ID: r.ID, Complete: true, Accepted: true, Evidence: "fixture-task", Original: original, NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}, Report: report}, nil
 	})
 	return w, calls
 }

@@ -26,6 +26,7 @@ type Request struct {
 	ReviewerPhase   string                `json:"reviewer_phase,omitempty"`
 	Binding         *StageBinding         `json:"binding,omitempty"`
 	Validate        func(value.Map) error `json:"-"`
+	Checklist       value.Map             `json:"-"`
 	reviewersInPlan bool
 	seenReviewers   map[string]bool
 	failedReviewers map[string]Outcome
@@ -263,6 +264,12 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 	}
 	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if prepared.Checklist != nil {
+		consumed["completion_contract"] = value.MustDigest(prepared.Checklist)
+	}
+	if captured.Checklist != nil {
+		consumed["completion_contract"] = value.MustDigest(captured.Checklist)
+	}
 	if !controller && captured.Fingerprint != "" {
 		consumed["freshness_required"] = true
 	}
@@ -292,7 +299,15 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		if saved["status"] == "complete" && !captured.Cacheable && onceIdentity == "" {
 			return Outcome{ID: request.ID}, errors.New("terminal task is not eligible for current-input reuse")
 		}
-		out, workErr = restoredTerminal(saved, request.ID)
+		checks, checkErr := managed.Store.Completion(captured.Key)
+		if checkErr != nil {
+			return Outcome{ID: request.ID}, checkErr
+		}
+		if checks != nil && checks["outcome"] != "complete" {
+			out, workErr = managed.checkCompletion(ctx, prepared, captured)
+		} else {
+			out, workErr = restoredTerminal(saved, request.ID)
+		}
 		if workErr == nil && out.Complete && request.Validate != nil {
 			workErr = request.Validate(out.Report)
 		}
@@ -470,6 +485,9 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	request, err = ResolveRole(request)
 	if err != nil {
 		return request, err
+	}
+	if _, ok := e.Worker.(*SDKWorker); ok {
+		request.Checklist = tasks.CompletionChecklist()
 	}
 	if e.BeforeLeaf != nil {
 		return e.BeforeLeaf(ctx, request)
