@@ -71,7 +71,7 @@ Relay the Go result or blocker. Go owns routing, configuration, state, budgets, 
 			path := "skills/" + name + "/SKILL.md"
 			body := strings.Replace(string(files[path]), " and structured inputs.", ", structured inputs, structured decision_policies and development options (issue URL, caller admission_key and explicit local link_pr authorization).", 1)
 			body = strings.Replace(body, "and any explicit PR URL, options", "and explicit options", 1)
-			body = strings.Replace(body, "For a queued or running result,", "Keep the caller admission_key for this intent; a deliberately new request uses a new key. Leave pr empty at admission. Associate an eventual actual PR with link_development_pr and the existing ID only when the original request explicitly authorized local link_pr.\n\nFor a queued or running result,", 1)
+			body = strings.Replace(body, "For a queued or running result,", "Keep the caller admission_key for this intent; a deliberately new request uses a new key. Leave pr empty at admission. Associate an eventual actual PR with link_development_pr and the existing ID only when the original request explicitly authorized local link_pr; an originless admission also needs an explicit canonical repository binding. Follow list_workflows next_before with before until the original request is found.\n\nFor a queued or running result,", 1)
 			files[path] = []byte(body)
 		}
 	}

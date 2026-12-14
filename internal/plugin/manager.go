@@ -32,6 +32,7 @@ const Version = "0.3.0"
 type Input struct {
 	Development         *DevelopmentOptions       `json:"development,omitempty"`
 	SelectedDevelopment *DevelopmentAdmission     `json:"-"`
+	LinkedRepository    string                    `json:"-"`
 	LinkedPR            string                    `json:"-"`
 	DecisionPolicies    *policies.Admission       `json:"decision_policies,omitempty"`
 	SelectedPolicies    *policies.Profile         `json:"-"`
@@ -358,6 +359,7 @@ func (m *Manager) loop() {
 		in.SelectedDevelopment = j.r.Development
 		if j.r.DevelopmentPR != nil {
 			in.LinkedPR = j.r.DevelopmentPR.URL
+			in.LinkedRepository = j.r.DevelopmentPR.Repository
 		}
 		if j.r.ValidationVersion == 1 {
 			selected := *j.r.ValidationProfile
@@ -804,27 +806,37 @@ func (m *Manager) ListContext(ctx context.Context, directory string) ([]value.Ma
 	return m.ListAdmissionContext(ctx, directory, "")
 }
 
-// ListAdmissionContext applies an optional intent-key filter before the existing
-// newest-20 limit, so an uncertain admission remains discoverable after later runs.
+// ListAdmissionContext retains the original first-page interface.
 func (m *Manager) ListAdmissionContext(ctx context.Context, directory, admissionKey string) ([]value.Map, error) {
+	rows, _, err := m.ListPageContext(ctx, directory, admissionKey, "")
+	return rows, err
+}
+
+// ListPageContext returns at most 20 validated observations. Its cursor names
+// the last observed immutable creation-order boundary, never starts/resumes work,
+// and works for unkeyed requests after the original response/ID was lost.
+func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, before string) ([]value.Map, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	if before != "" && !runID.MatchString(before) {
+		return nil, "", errors.New("invalid workflow listing cursor")
+	}
 	if directory != "" {
 		if !filepath.IsAbs(directory) {
-			return nil, errors.New("directory must be absolute")
+			return nil, "", errors.New("directory must be absolute")
 		}
 		var err error
 		directory, err = filepath.EvalSymlinks(directory)
 		if err != nil {
-			return nil, errors.New("checkout directory is unavailable")
+			return nil, "", errors.New("checkout directory is unavailable")
 		}
 	}
 	entries, err := os.ReadDir(m.root)
-	if errors.Is(err, os.ErrNotExist) {
-		return []value.Map{}, nil
+	if errors.Is(err, os.ErrNotExist) && before == "" {
+		return []value.Map{}, "", nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	rows := []value.Map{}
 	for _, e := range entries {
@@ -841,33 +853,54 @@ func (m *Manager) ListAdmissionContext(ctx context.Context, directory, admission
 				} `json:"input"`
 			}
 			if readErr != nil || json.Unmarshal(raw, &route) != nil || route.Input.Skill == "" || route.Input.Directory == "" {
-				return nil, errors.New("unreadable retained admission scope")
+				return nil, "", errors.New("unreadable retained admission scope")
 			}
 			if route.Input.Skill != config.DevelopSkill || (directory != "" && route.Input.Directory != directory) {
 				continue
 			}
 			if route.Input.Development == nil {
-				return nil, errors.New("damaged development admission scope")
+				return nil, "", errors.New("damaged development admission scope")
 			}
 			if route.Input.Development.AdmissionKey != admissionKey {
 				continue
 			}
 		}
-		r, err := m.StatusContext(ctx, e.Name())
+		row, err := m.StatusContext(ctx, e.Name())
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		if directory != "" && r["directory"] != directory {
+		if directory != "" && row["directory"] != directory {
 			continue
 		}
-		delete(r, "result")
-		rows = append(rows, r)
+		delete(row, "result")
+		rows = append(rows, row)
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i]["created"].(time.Time).After(rows[j]["created"].(time.Time)) })
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i]["created"].(time.Time), rows[j]["created"].(time.Time)
+		if a.Equal(b) {
+			return value.String(rows[i]["id"]) > value.String(rows[j]["id"])
+		}
+		return a.After(b)
+	})
+	if before != "" {
+		found := false
+		for i, row := range rows {
+			if row["id"] == before {
+				rows = rows[i+1:]
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, "", errors.New("workflow listing cursor is unavailable or outside the selected scope")
+		}
+	}
+	next := ""
 	if len(rows) > 20 {
 		rows = rows[:20]
+		next = value.String(rows[len(rows)-1]["id"])
 	}
-	return rows, nil
+	return rows, next, nil
 }
 func (m *Manager) Close(ctx context.Context) error {
 	m.mu.Lock()

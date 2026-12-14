@@ -27,6 +27,8 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 	input := flags.String("input", "", "original plugin request JSON (skill defaults to dk-develop)")
 	id := flags.String("id", "", "retained development request ID")
 	directory := flags.String("directory", "", "absolute checkout filter for list")
+	repository := flags.String("repository", "", "explicit canonical binding for an originless request")
+	before := flags.String("before", "", "previous next_before listing cursor")
 	admissionKey := flags.String("admission-key", "", "caller intent key filter for list")
 	pr := flags.String("pr", "", "actual canonical PR URL for local association")
 	retry := flags.Bool("retry", false, "explicit continuation retry")
@@ -38,7 +40,7 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 		return errors.New("unexpected develop arguments")
 	}
 	allowed := map[string]map[string]bool{
-		"start": {"input": true}, "status": {"id": true}, "wait": {"id": true}, "resume": {"id": true, "retry": true, "recover": true}, "cancel": {"id": true}, "list": {"directory": true, "admission-key": true}, "link": {"id": true, "pr": true},
+		"start": {"input": true}, "status": {"id": true}, "wait": {"id": true}, "resume": {"id": true, "retry": true, "recover": true}, "cancel": {"id": true}, "list": {"directory": true, "admission-key": true, "before": true}, "link": {"id": true, "pr": true, "repository": true},
 	}
 	if allowed[op] == nil {
 		return errors.New("develop [start|status|wait|resume|cancel|list|link]")
@@ -112,16 +114,16 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 	case "cancel":
 		result, err = manager.CancelContext(ctx, *id)
 	case "list":
-		rows, listErr := manager.ListAdmissionContext(ctx, *directory, *admissionKey)
+		rows, next, listErr := manager.ListPageContext(ctx, *directory, *admissionKey, *before)
 		developmentRows := []value.Map{}
 		for _, row := range rows {
 			if row["skill"] == config.DevelopSkill {
 				developmentRows = append(developmentRows, row)
 			}
 		}
-		result, err = value.Map{"runs": developmentRows}, listErr
+		result, err = value.Map{"runs": developmentRows, "next_before": next}, listErr
 	case "link":
-		result, err = manager.LinkDevelopmentPR(ctx, *id, *pr)
+		result, err = manager.LinkDevelopmentPRToRepository(ctx, *id, *pr, *repository)
 	default:
 		return errors.New("develop [start|status|wait|resume|cancel|list|link]")
 	}

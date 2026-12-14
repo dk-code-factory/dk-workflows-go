@@ -903,3 +903,24 @@ continuation observes the linked PR lifecycle again and cannot reuse the link as
 current publication/readiness proof. Offline CLI/MCP process-restart fixtures,
 source/authority failure cases and consumed-retry/interrupted-sibling fixtures
 establish these boundaries without provider spending or live fixture mutations.
+
+Development recovery listing is paged for all accepted forms, including unkeyed
+requests. `list_workflows` / `develop list` returns at most 20 observations plus
+`next_before`; callers pass it as `before` while retaining directory/intent filters.
+The cursor identifies a validated run's immutable creation-time/ID boundary.
+Newer runs do not shift that boundary; missing or out-of-scope cursors fail
+explicitly. Intent-key filtering remains optional and occurs before pagination.
+This is read reconciliation, with no start/resume or replacement admission.
+
+An originally originless development request can bind an actual canonical
+repository only through an explicit `repository` argument on its authorized
+local PR association. The one-time repository reference stays beside the actual
+PR link; original path admission, instructions, task/control identities, selected
+validation and policy subjects remain unchanged. The source checkout must remain
+originless or have exactly the bound origin; upstream changes and replacement
+bindings fail closed. Managed workspace execution resolves that physical source
+scope through its retained controller-owned source reference. Continuation checks
+setup in both original and bound scopes and reobserves the real linked PR. Original
+scoped answers retain their original policy subject after binding. This metadata
+adds no native/edit/publication authority and cannot waive later stage freshness
+or configuration admission.

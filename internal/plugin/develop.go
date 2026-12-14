@@ -47,10 +47,11 @@ type DevelopmentAdmission struct {
 	Digest        string                 `json:"digest"`
 }
 type DevelopmentPR struct {
-	URL      string    `json:"url"`
-	Head     string    `json:"head"`
-	Base     string    `json:"base"`
-	Observed time.Time `json:"observed"`
+	Repository string    `json:"repository,omitempty"`
+	URL        string    `json:"url"`
+	Head       string    `json:"head"`
+	Base       string    `json:"base"`
+	Observed   time.Time `json:"observed"`
 }
 
 var issueURL = regexp.MustCompile(`https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[1-9][0-9]*`)
@@ -184,7 +185,14 @@ func validateDevelopmentRecord(r record) error {
 		if !r.Input.Development.LinkPR || p.Head == "" || p.Base == "" || p.Observed.IsZero() {
 			return errors.New("damaged development PR association")
 		}
-		if _, err := tasks.Identity(a.Repository, p.URL); err != nil {
+		repository := p.Repository
+		if repository == "" {
+			repository = a.Repository
+		}
+		if !strings.HasPrefix(a.Repository, "path:") && repository != a.Repository {
+			return errors.New("development association changed original repository")
+		}
+		if _, err := tasks.Identity(repository, p.URL); err != nil {
 			return err
 		}
 	}
@@ -237,14 +245,59 @@ func (m *Manager) findDevelopment(ctx context.Context, in Input) (value.Map, err
 	}
 	return nil, nil
 }
+
+// developmentRepository permits a one-time, explicit local association from an
+// originally originless checkout. An unrelated current origin/upstream or a
+// changed bound repository cannot acquire that authorization by implication.
+func developmentRepository(a DevelopmentAdmission, p *DevelopmentPR, current, upstream, explicit string) (string, error) {
+	if upstream != a.Upstream {
+		return "", errors.New("development upstream scope changed")
+	}
+	if !strings.HasPrefix(a.Repository, "path:") {
+		if current != a.Repository || (explicit != "" && explicit != a.Repository) || (p != nil && p.Repository != "" && p.Repository != a.Repository) {
+			return "", errors.New("development repository scope changed")
+		}
+		return a.Repository, nil
+	}
+	if p == nil && explicit == "" {
+		if current == a.Repository {
+			return a.Repository, nil
+		}
+		return "", errors.New("originless development request needs an explicit repository binding with its actual PR link")
+	}
+	bound := explicit
+	if p != nil {
+		bound = p.Repository
+		if explicit != "" && explicit != bound {
+			return "", errors.New("development repository is already bound; replacement requires a new authorized request")
+		}
+	}
+	subject, err := tasks.RepositoryIdentity(bound)
+	if err != nil || value.String(subject["repository"]) != bound {
+		return "", errors.New("explicit canonical repository binding required for originless development request")
+	}
+	if current != a.Repository && current != bound {
+		return "", errors.New("current origin disagrees with the authorized development repository binding")
+	}
+	return bound, nil
+}
 func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (value.Map, error) {
 	a := in.SelectedDevelopment
-	repository, upstream, err := github.RepositoryContext(ctx, in.Directory, "", "", "")
+	sourceDirectory := in.Directory
+	if in.WorkspaceSource != "" {
+		sourceDirectory = in.WorkspaceSource
+	}
+	repository, upstream, err := github.RepositoryContext(ctx, sourceDirectory, "", "", "")
 	if err != nil {
 		return nil, err
 	}
-	if repository != a.Repository || upstream != a.Upstream {
-		return nil, errors.New("development repository scope changed; preserve admitted request")
+	var association *DevelopmentPR
+	if in.LinkedPR != "" {
+		association = &DevelopmentPR{URL: in.LinkedPR, Repository: in.LinkedRepository}
+	}
+	repository, err = developmentRepository(*a, association, repository, upstream, "")
+	if err != nil {
+		return nil, err
 	}
 	control, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
 	if err != nil {
@@ -257,20 +310,27 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 	}
 	report := value.Map{"workflow_state": "blocked", "request_id": id, "pr": in.LinkedPR, "prerequisite": "dk-workflows:dk-issue-alternatives", "reason": "development request admitted; issue-alternatives controller is not yet available"}
 	if in.SelectedPolicies != nil {
-		if gateErr := policies.CheckAdmission(ctx, control, in.SelectedPolicies, policies.Resolver{Locations: m.locations, Repository: repository, Upstream: upstream, Directory: in.Directory}, policies.Context{Task: id, Paths: []string{}, ChangeKinds: []string{}}); gateErr != nil {
+		if gateErr := policies.CheckAdmission(ctx, control, in.SelectedPolicies, policies.Resolver{Locations: m.locations, Repository: a.Repository, Upstream: a.Upstream, Directory: in.Directory}, policies.Context{Task: id, Paths: []string{}, ChangeKinds: []string{}}); gateErr != nil {
 			report["reason"] = gateErr.Error()
 			report["prerequisite"] = "decision-policy"
 		}
 	}
 	if report["prerequisite"] == "dk-workflows:dk-issue-alternatives" {
-		setup, setupErr := (config.Loader{Locations: m.locations}).InspectGoverningSetup(ctx, in.Directory, repository, upstream, in.Validation)
-		if setupErr != nil {
-			return nil, setupErr
+		scopes := []string{a.Repository}
+		if repository != a.Repository {
+			scopes = append(scopes, repository)
 		}
-		if !setup.Complete {
-			report["reason"] = "repository setup has unresolved requirements"
-			report["prerequisite"] = "setup"
-			report["unresolved"] = setup.Unresolved
+		for _, scope := range scopes {
+			setup, setupErr := (config.Loader{Locations: m.locations}).InspectGoverningSetup(ctx, in.Directory, scope, a.Upstream, in.Validation)
+			if setupErr != nil {
+				return nil, setupErr
+			}
+			if !setup.Complete {
+				report["reason"] = "repository setup has unresolved requirements"
+				report["prerequisite"] = "setup"
+				report["unresolved"] = setup.Unresolved
+				break
+			}
 		}
 	}
 	if in.LinkedPR != "" && report["prerequisite"] == "dk-workflows:dk-issue-alternatives" {
@@ -288,6 +348,13 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 // used by resume. GitHub is read twice through the existing lifecycle observer.
 // There is no PR creation/mutation and no task manifest relocation.
 func (m *Manager) LinkDevelopmentPR(ctx context.Context, id, pr string) (value.Map, error) {
+	return m.LinkDevelopmentPRToRepository(ctx, id, pr, "")
+}
+
+// LinkDevelopmentPRToRepository requires an explicit canonical binding when the
+// original admission knew only its physical checkout. The original admission,
+// policy/validation subjects and task history are never rewritten.
+func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, explicitRepository string) (value.Map, error) {
 	if !runID.MatchString(id) {
 		return nil, errors.New("invalid workflow run id")
 	}
@@ -328,22 +395,26 @@ func (m *Manager) LinkDevelopmentPR(ctx context.Context, id, pr string) (value.M
 	if r.DevelopmentPR != nil && r.DevelopmentPR.URL != pr {
 		return nil, errors.New("request already linked; replacement requires a new authorized request")
 	}
-	if _, err = tasks.Identity(r.Development.Repository, pr); err != nil {
-		return nil, err
-	}
 	repository, upstream, err := github.RepositoryContext(ctx, r.Input.Directory, "", "", "")
 	if err != nil {
 		return nil, err
 	}
-	if repository != r.Development.Repository || upstream != r.Development.Upstream {
-		return nil, errors.New("development repository scope changed")
+	if strings.HasPrefix(r.Development.Repository, "path:") && r.DevelopmentPR == nil && explicitRepository == "" {
+		return nil, errors.New("explicit canonical repository binding required for originless development request")
+	}
+	repository, err = developmentRepository(*r.Development, r.DevelopmentPR, repository, upstream, explicitRepository)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = tasks.Identity(repository, pr); err != nil {
+		return nil, err
 	}
 	if r.PolicyVersion == 1 {
 		state, policyErr := m.retainedPolicies(ctx, r)
 		if policyErr != nil {
 			return nil, policyErr
 		}
-		if policyErr = policies.CheckAdmission(ctx, control, state.Profile, policies.Resolver{Locations: m.locations, Repository: repository, Upstream: upstream, Directory: r.Input.Directory}, policies.Context{Task: id, Paths: []string{}, ChangeKinds: []string{}}); policyErr != nil {
+		if policyErr = policies.CheckAdmission(ctx, control, state.Profile, policies.Resolver{Locations: m.locations, Repository: r.Development.Repository, Upstream: r.Development.Upstream, Directory: r.Input.Directory}, policies.Context{Task: id, Paths: []string{}, ChangeKinds: []string{}}); policyErr != nil {
 			return nil, policyErr
 		}
 	}
@@ -352,7 +423,7 @@ func (m *Manager) LinkDevelopmentPR(ctx context.Context, id, pr string) (value.M
 		return nil, err
 	}
 	if r.DevelopmentPR == nil {
-		r.DevelopmentPR = &DevelopmentPR{URL: pin.Pull.URL, Head: pin.Pull.Head, Base: pin.Pull.Base, Observed: time.Now().UTC()}
+		r.DevelopmentPR = &DevelopmentPR{Repository: repository, URL: pin.Pull.URL, Head: pin.Pull.Head, Base: pin.Pull.Base, Observed: time.Now().UTC()}
 		r.Updated = time.Now().UTC()
 		if err = storage.Write(filepath.Join(m.root, id, "run.json"), r); err != nil {
 			return nil, err

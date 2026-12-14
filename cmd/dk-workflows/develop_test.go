@@ -103,18 +103,23 @@ esac
 }
 func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"issue", "plain"} {
+	for _, kind := range []string{"issue", "plain", "originless"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			dir := developmentCheckout(t, root)
+			if kind == "originless" {
+				if _, err := tasks.Git(context.Background(), dir, "remote", "remove", "origin"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			request := "Repair parser. Ask before changes to secret.go.\n- [ ] Preserve bytes\n- [ ] Add regression test\n$(original literal)"
 			source := ""
 			if kind == "issue" {
 				source = "https://github.com/o/r/issues/7"
 				request = "Implement " + source + ". Ask before changes to secret.go.\n$(original literal)"
 			}
-			in := plugin.Input{Directory: dir, Request: request, Development: &plugin.DevelopmentOptions{AdmissionKey: kind + "-intent", Issue: source, LinkPR: true}, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{{ID: "secret", Source: policies.Source{Kind: "request", Quote: "Ask before changes to secret.go."}, Instruction: "Ask before changes to secret.go.", Scope: policies.Scope{Paths: []decisions.Selector{{Kind: "file", Path: "secret.go"}}}, Interpretation: "structured"}}}}
+			in := plugin.Input{Directory: dir, Request: request, Development: &plugin.DevelopmentOptions{Issue: source, LinkPR: true}, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{{ID: "secret", Source: policies.Source{Kind: "request", Quote: "Ask before changes to secret.go."}, Instruction: "Ask before changes to secret.go.", Scope: policies.Scope{Paths: []decisions.Selector{{Kind: "file", Path: "secret.go"}}}, Interpretation: "structured"}}}}
 			input := filepath.Join(root, "request.json")
 			if err := storage.Write(input, in); err != nil {
 				t.Fatal(err)
@@ -126,7 +131,18 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			admitted := value.Obj(first["development"])
 			rows := value.List(admitted["criteria"])
-			if admitted["kind"] != map[string]string{"issue": "issue", "plain": "request"}[kind] || len(rows) != 2 || value.Obj(rows[0])["text"] != "Preserve bytes" || value.Int(value.Obj(rows[0])["line"]) != map[string]int{"issue": 2, "plain": 2}[kind] || admitted["repository"] != "github.com/o/r" || admitted["source"] == "" || admitted["source_version"] == "" {
+			expectedKind, expectedRepository := "request", "github.com/o/r"
+			if kind == "issue" {
+				expectedKind = "issue"
+			}
+			if kind == "originless" {
+				physical, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				expectedRepository = "path:" + physical
+			}
+			if admitted["kind"] != expectedKind || len(rows) != 2 || value.Obj(rows[0])["text"] != "Preserve bytes" || value.Int(value.Obj(rows[0])["line"]) != 2 || admitted["repository"] != expectedRepository || admitted["source"] == "" || admitted["source_version"] == "" {
 				t.Fatal(first)
 			}
 			loc := storage.Locations{Home: filepath.Join(root, "private")}
@@ -134,6 +150,36 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			runDir := filepath.Join(stateRoot, "plugin-runs", id)
 			original, _ := os.ReadFile(filepath.Join(runDir, "run.json"))
 			controlBefore, _ := os.ReadFile(filepath.Join(runDir, "control.json"))
+			// Fill the normal page after losing the unkeyed response. Recovery
+			// must be possible from bounded read-only CLI/MCP listing alone.
+			for n := 0; n < 21; n++ {
+				later, decodeErr := value.Object(original)
+				if decodeErr != nil {
+					t.Fatal(decodeErr)
+				}
+				laterID := tasks.ID()
+				later["id"] = laterID
+				later["created"] = time.Now().UTC()
+				later["input"] = value.Map{"skill": "dk-workflows:dk-code-simplify", "directory": dir, "request": "Later unrelated fixture"}
+				delete(later, "development")
+				delete(later, "development_pr")
+				delete(later, "validation_profile")
+				delete(later, "policy_version")
+				delete(later, "policy_digest")
+				later["validation_version"] = 0
+				if err := storage.Write(filepath.Join(stateRoot, "plugin-runs", laterID, "run.json"), later); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cliPage := developmentCLI(t, root, "list", "--directory", dir)
+			if cliPage["next_before"] == "" {
+				t.Fatal("CLI omitted recovery cursor", cliPage)
+			}
+			cliOlder := developmentCLI(t, root, "list", "--directory", dir, "--before", value.String(cliPage["next_before"]))
+			if old := value.List(cliOlder["runs"]); len(old) != 1 || value.Obj(old[0])["id"] != id {
+				t.Fatal("CLI could not recover older unkeyed admission", cliOlder)
+			}
+
 			// Lose the returned admission identity deliberately: a new server lists it.
 			child, cleanup := developmentChild(t, root, "plugin", "serve", "--runtime", filepath.Join(root, "missing-runtime"))
 			defer cleanup()
@@ -152,14 +198,20 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			encoder, decoder := json.NewEncoder(stdin), json.NewDecoder(stdout)
 			decoder.UseNumber()
+			callNumber := 0
 			call := func(method string, params any) value.Map {
 				t.Helper()
-				if err := encoder.Encode(value.Map{"jsonrpc": "2.0", "id": "call", "method": method, "params": params}); err != nil {
+				callNumber++
+				callID := fmt.Sprintf("develop-%d", callNumber)
+				if err := encoder.Encode(value.Map{"jsonrpc": "2.0", "id": callID, "method": method, "params": params}); err != nil {
 					t.Fatal(err)
 				}
 				var reply value.Map
 				if err := decoder.Decode(&reply); err != nil {
 					t.Fatal(err, diag.String())
+				}
+				if reply["jsonrpc"] != "2.0" || reply["id"] != callID || reply["error"] != nil || value.Obj(reply["result"]) == nil {
+					t.Fatal("invalid MCP response", reply)
 				}
 				return value.Obj(reply["result"])
 			}
@@ -170,15 +222,19 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			invoke := func(name string, args any) value.Map {
 				t.Helper()
 				result := call("tools/call", value.Map{"name": name, "arguments": args})
-				if result["isError"] == true {
+				if result["isError"] == true || value.Obj(result["structuredContent"]) == nil {
 					t.Fatal(result)
 				}
 				return value.Obj(result["structuredContent"])
 			}
-			listed := invoke("list_workflows", value.Map{"directory": dir, "admission_key": kind + "-intent"})
-			runs := value.List(listed["runs"])
-			if len(runs) != 1 || value.Obj(runs[0])["id"] != id {
-				t.Fatal("uncertain response created duplicate", listed)
+			listed := invoke("list_workflows", value.Map{"directory": dir})
+			if len(value.List(listed["runs"])) != 20 || listed["next_before"] == "" {
+				t.Fatal("MCP listing omitted bounded recovery cursor", listed)
+			}
+			older := invoke("list_workflows", value.Map{"directory": dir, "before": listed["next_before"]})
+			runs := value.List(older["runs"])
+			if len(runs) != 2 || value.Obj(runs[1])["id"] != id || older["next_before"] != "" {
+				t.Fatal("MCP could not recover older unkeyed admission", older)
 			}
 			status := invoke("workflow_status", value.Map{"id": id})
 			if !value.Equal(status["development"], first["development"]) || !value.Equal(status["original_authorization"], first["original_authorization"]) || !value.Equal(status["decision_policies"], first["decision_policies"]) {
@@ -204,7 +260,11 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			// release, so use status until the ownership lock becomes available.
 			var linked value.Map
 			for n := 0; n < 100; n++ {
-				result := call("tools/call", value.Map{"name": "link_development_pr", "arguments": value.Map{"id": id, "pr": "https://github.com/o/r/pull/9"}})
+				linkArgs := value.Map{"id": id, "pr": "https://github.com/o/r/pull/9"}
+				if kind == "originless" {
+					linkArgs["repository"] = "github.com/o/r"
+				}
+				result := call("tools/call", value.Map{"name": "link_development_pr", "arguments": linkArgs})
 				if result["isError"] != true {
 					linked = value.Obj(result["structuredContent"])
 					break
@@ -213,6 +273,16 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			if value.Obj(linked["development_pr"])["url"] != "https://github.com/o/r/pull/9" || linked["pr"] != "" || linked["id"] != id {
 				t.Fatal(linked)
+			}
+			invoke("resume_workflow", value.Map{"id": id})
+			for n := 0; n < 10; n++ {
+				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 1})
+				if status["state"] != "queued" && status["state"] != "running" {
+					break
+				}
+			}
+			if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["pr"] != "https://github.com/o/r/pull/9" {
+				t.Fatal("linked request did not resume with original identity", status)
 			}
 			if err = stdin.Close(); err != nil {
 				t.Fatal(err)

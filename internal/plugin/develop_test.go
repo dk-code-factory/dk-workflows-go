@@ -42,7 +42,9 @@ func developmentManager(t *testing.T, loc storage.Locations) *Manager {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := m.Close(context.Background()); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := m.Close(ctx); err != nil {
 			t.Error(err)
 		}
 	})
@@ -93,7 +95,8 @@ func developmentGitHub(t *testing.T, state *atomic.Bool) func(string, string) gi
 }
 func TestDevelopmentIntentKeysSerializeAdmissionAcrossHosts(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	loc := storage.Locations{Home: t.TempDir()}
 	m1, m2 := developmentManager(t, loc), developmentManager(t, loc)
 	in := developmentInput(t)
@@ -105,7 +108,13 @@ func TestDevelopmentIntentKeysSerializeAdmissionAcrossHosts(t *testing.T) {
 		wg.Add(1)
 		go func(m *Manager) { defer wg.Done(); r, e := m.Start(ctx, in); results <- r; errs <- e }(m)
 	}
-	wg.Wait()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("cross-host admission exceeded local fixture deadline", ctx.Err())
+	}
 	close(results)
 	close(errs)
 	for e := range errs {
@@ -465,5 +474,247 @@ func TestDevelopmentKeyedListingFindsOlderUncertainAdmission(t *testing.T) {
 	recovered, err := m.ListAdmissionContext(context.Background(), in.Directory, "lost-response")
 	if err != nil || len(recovered) != 1 || recovered[0]["id"] != id {
 		t.Fatal("older uncertain admission hidden", recovered, err)
+	}
+}
+
+func TestDevelopmentOriginlessBindingPreservesOriginalScopeAndRejectsReplacement(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	in := developmentInput(t)
+	pluginGit(t, in.Directory, "remote", "remove", "origin")
+	m.GitHub = developmentGitHub(t, nil)
+	accepted, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(accepted["id"])
+	first := developmentReleased(t, m, id)
+	originalAdmission := first["development"]
+	if !strings.HasPrefix(value.String(value.Obj(originalAdmission)["repository"]), "path:") {
+		t.Fatal(first)
+	}
+	originalRecord, err := storage.Read(filepath.Join(m.root, id, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeControl, _ := os.ReadFile(filepath.Join(m.root, id, "control.json"))
+	if _, err = m.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/9"); err == nil {
+		t.Fatal("originless binding was implicit")
+	}
+	if _, err = m.LinkDevelopmentPRToRepository(ctx, id, "https://github.com/o/r/pull/9", "github.com/other/r"); err == nil {
+		t.Fatal("PR disagreed with explicit scope")
+	}
+	linked, err := m.LinkDevelopmentPRToRepository(ctx, id, "https://github.com/o/r/pull/9", "github.com/o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value.Obj(linked["development_pr"])["repository"] != "github.com/o/r" || !value.Equal(linked["development"], originalAdmission) {
+		t.Fatal("binding rewrote original admission", linked)
+	}
+	afterRecord, err := storage.Read(filepath.Join(m.root, id, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterControl, _ := os.ReadFile(filepath.Join(m.root, id, "control.json"))
+	if !value.Equal(originalRecord["input"], afterRecord["input"]) || !value.Equal(originalRecord["validation_profile"], afterRecord["validation_profile"]) || !bytes.Equal(beforeControl, afterControl) {
+		t.Fatal("binding changed original instructions, authority or control")
+	}
+	if err = m.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m2 := developmentManager(t, loc)
+	m2.GitHub = developmentGitHub(t, nil)
+	for _, origin := range []string{"", "https://github.com/o/r.git"} {
+		if origin != "" {
+			pluginGit(t, in.Directory, "remote", "add", "origin", origin)
+		}
+		if _, err = m2.Resume(ctx, id, tasks.Continuation{}); err != nil {
+			t.Fatal(err)
+		}
+		status := developmentReleased(t, m2, id)
+		if status["state"] != "blocked" || !value.Equal(status["development"], originalAdmission) || value.Obj(value.Obj(status["result"])["report"])["pr"] != "https://github.com/o/r/pull/9" {
+			t.Fatal(status)
+		}
+	}
+	if _, err = m2.LinkDevelopmentPRToRepository(ctx, id, "https://github.com/o/r/pull/9", "github.com/other/r"); err == nil {
+		t.Fatal("binding replacement accepted")
+	}
+	pluginGit(t, in.Directory, "remote", "set-url", "origin", "https://github.com/foreign/r.git")
+	if _, err = m2.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/9"); err == nil {
+		t.Fatal("unrelated origin inherited binding")
+	}
+	if _, err = m2.Resume(ctx, id, tasks.Continuation{}); err != nil {
+		t.Fatal(err)
+	}
+	status := developmentReleased(t, m2, id)
+	if status["state"] != "failed" || !strings.Contains(value.String(status["error"]), "origin disagrees") {
+		t.Fatal(status)
+	}
+}
+
+func TestDevelopmentUnkeyedRecoveryPaginationIsBoundedAndScoped(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	m := developmentManager(t, storage.Locations{Home: t.TempDir()})
+	in := developmentInput(t)
+	accepted, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(accepted["id"])
+	developmentReleased(t, m, id)
+	original, _ := os.ReadFile(filepath.Join(m.root, id, "run.json"))
+	for n := 0; n < 21; n++ {
+		var later record
+		if err = decodeRecord(original, &later); err != nil {
+			t.Fatal(err)
+		}
+		later.ID = tasks.ID()
+		later.Input.Request = string(rune('A'+n)) + " distinct plain request"
+		later.Development.InputDigest = value.MustDigest(later.Input)
+		later.Development.Text = later.Input.Request
+		later.Development.SourceVersion = value.Hash([]byte(later.Input.Request))
+		later.Development.Source = "original-request:" + later.Development.SourceVersion
+		later.Development.Criteria = developmentCriteria(*later.Development)
+		later.Development.Digest = admissionDigest(*later.Development)
+		later.ValidationProfile.UserRequest = value.Hash([]byte(later.Input.Request))
+		later.Created = time.Now().UTC()
+		if err = storage.Write(filepath.Join(m.root, later.ID, "run.json"), later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, next, err := m.ListPageContext(ctx, in.Directory, "", "")
+	if err != nil || len(first) != 20 || next == "" {
+		t.Fatal(first, next, err)
+	}
+	for _, row := range first {
+		if row["id"] == id {
+			t.Fatal("fixture did not hide old admission")
+		}
+	}
+	older, end, err := m.ListPageContext(ctx, in.Directory, "", next)
+	if err != nil || len(older) != 2 || end != "" || older[1]["id"] != id {
+		t.Fatal("unkeyed old request undiscoverable", older, end, err)
+	}
+	// Another newly accepted run cannot shift the immutable before boundary.
+	more := in
+	more.Request = "Accepted after first page"
+	if _, err = m.Start(ctx, more); err != nil {
+		t.Fatal(err)
+	}
+	repeated, end, err := m.ListPageContext(ctx, in.Directory, "", next)
+	if err != nil || end != "" || !value.Equal(older, repeated) {
+		t.Fatal("new run shifted listing cursor", repeated, end, err)
+	}
+	if _, _, err = m.ListPageContext(ctx, t.TempDir(), "", next); err == nil {
+		t.Fatal("cursor crossed directory scope")
+	}
+	if _, _, err = m.ListPageContext(ctx, in.Directory, "different-intent", next); err == nil {
+		t.Fatal("cursor crossed intent scope")
+	}
+	if _, _, err = m.ListPageContext(ctx, in.Directory, "", "invalid"); err == nil {
+		t.Fatal("invalid cursor accepted")
+	}
+	after, _ := os.ReadFile(filepath.Join(m.root, id, "run.json"))
+	if !bytes.Equal(original, after) {
+		t.Fatal("read-only recovery changed original admission")
+	}
+}
+
+func TestDevelopmentOriginlessManagedWorkspaceKeepsSourceIdentity(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	in := developmentInput(t)
+	pluginGit(t, in.Directory, "remote", "remove", "origin")
+	in.ManagedWorkspace = true
+	m.GitHub = developmentGitHub(t, nil)
+	admitted, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(admitted["id"])
+	original := developmentReleased(t, m, id)
+	if original["state"] != "blocked" || original["managed_workspace"] != true {
+		t.Fatal(original)
+	}
+	if _, err = m.LinkDevelopmentPRToRepository(ctx, id, "https://github.com/o/r/pull/9", "github.com/o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	next := developmentManager(t, loc)
+	next.GitHub = developmentGitHub(t, nil)
+	if _, err = next.Resume(ctx, id, tasks.Continuation{}); err != nil {
+		t.Fatal(err)
+	}
+	resumed := developmentReleased(t, next, id)
+	if resumed["state"] != "blocked" || !value.Equal(resumed["development"], original["development"]) || resumed["workspace_branch"] != original["workspace_branch"] {
+		t.Fatal("managed originless identity changed", resumed)
+	}
+}
+
+func TestDevelopmentOriginlessBindingKeepsOriginalQuestionAuthority(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	in := developmentInput(t)
+	base := policyInput(t)
+	in.Request, in.DecisionPolicies = base.Request, base.DecisionPolicies
+	pluginGit(t, in.Directory, "remote", "remove", "origin")
+	m.GitHub = developmentGitHub(t, nil)
+	admitted, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(admitted["id"])
+	status := developmentReleased(t, m, id)
+	originalAuthority := status["original_authorization"]
+	originalScope := value.String(value.Obj(status["development"])["repository"])
+	control, err := tasks.OpenWorkflow(loc, id, in.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := policies.Read(ctx, control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gate := policies.Evaluate(ctx, control, state.Profile, policies.Resolver{Locations: loc, Repository: originalScope, Directory: in.Directory}, policies.Context{Task: id, Paths: []string{}, Evidence: value.Hash([]byte("original semantic evidence"))})
+	if gate == nil {
+		t.Fatal("fixture question was not created")
+	}
+	state, err = policies.Read(ctx, control)
+	if err != nil || len(state.Questions) != 1 {
+		t.Fatal(state, err)
+	}
+	if _, err = m.LinkDevelopmentPRToRepository(ctx, id, "https://github.com/o/r/pull/9", "github.com/o/r"); err != nil {
+		t.Fatal(err)
+	}
+	pluginGit(t, in.Directory, "remote", "add", "origin", "https://github.com/o/r.git")
+	var q policies.Question
+	for _, question := range state.Questions {
+		q = question
+	}
+	statement := "Security behavior includes parsing"
+	answer := policies.Answer{Question: q.ID, Governing: q.Governing, Statement: statement, Interpretation: "includes parsing", Source: value.Hash([]byte(statement))}
+	answered, err := m.Answer(ctx, id, answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answered["state"] != "blocked" || !value.Equal(answered["original_authorization"], originalAuthority) || value.Obj(value.Obj(answered["decision_policies"])["profile"])["repository"] != originalScope {
+		t.Fatal("binding changed original policy authority or resumed implicitly", answered)
+	}
+	pluginGit(t, in.Directory, "remote", "add", "upstream", "https://github.com/foreign/upstream.git")
+	if _, err = m.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/9"); err == nil || !strings.Contains(err.Error(), "upstream") {
+		t.Fatal("binding silently accepted a new upstream", err)
 	}
 }

@@ -72,9 +72,14 @@ dk-workflows develop resume --id REQUEST_ID
 MCP uses `list_workflows`, `workflow_status`, `wait_workflow`, `resume_workflow` and
 `cancel_workflow` with that same ID. Listing shows the newest 20 runs under the
 existing interface. The optional MCP `admission_key` / CLI `--admission-key` filter
-is applied before that limit, so older keyed admissions remain discoverable.
-Narrow it to the checkout and retain the accepted ID. The CLI
-also exposes `develop wait` and `develop cancel`. Resume accepts only the retained
+is applied before pagination. Every page returns `next_before`; when nonempty,
+pass that value as MCP `before` / CLI `--before` with the same directory/key filters
+to read the next page. This also recovers older unkeyed issue or plain requests.
+The CLI returns only development runs from each generic page, so follow a nonempty
+cursor even when that page's `runs` is empty. Creation time plus run ID fixes a
+stable page order; newer admissions do not shift an existing cursor. An unavailable
+or out-of-scope cursor is an error, never an empty success. Narrow the listing to
+the checkout and retain the accepted ID. The CLI also exposes `develop wait` and `develop cancel`. Resume accepts only the retained
 ID and explicit E1 retry/recovery flags; it cannot replace instructions, source,
 permissions or consumed allowances. A fresh process reuses the immutable admission
 instead of fetching a changed issue as a new original. Future semantic stages must
@@ -86,7 +91,27 @@ When an actual PR exists and the original local-link permission was explicit:
 dk-workflows develop link --id REQUEST_ID --pr https://github.com/OWNER/REPO/pull/9
 ```
 
-MCP exposes `link_development_pr` with `id` and `pr`. Wait until the workflow owner
+An originally originless plain request retains its original `path:` repository
+identity. Its first actual-PR association additionally requires an explicit
+canonical repository binding:
+
+```sh
+dk-workflows develop link --id REQUEST_ID --repository github.com/OWNER/REPO --pr https://github.com/OWNER/REPO/pull/9
+```
+
+MCP uses the same explicit `repository` field on `link_development_pr`. The original
+`link_pr` permission is still required. Go verifies the actual PR against that
+repository and requires the checkout to remain originless or to have an origin
+matching the exact chosen binding. An unrelated origin or changed upstream blocks
+association. The binding is retained once beside the actual PR; it changes no
+original request/source/task identity or policy/validation subject. Replacement
+requires a new authorized request. Resume validates both original and newly bound
+setup scopes while preserving original authority; the binding alone grants no
+semantic execution, editing or publication permission. Managed originless requests
+validate repository identity against the immutable source checkout.
+
+MCP exposes `link_development_pr` with `id`, `pr` and the optional binding
+`repository`. Wait until the workflow owner
 releases the run, then link. Go verifies current repository/upstream scope and the
 actual open, unmerged PR and branch through the existing double-read lifecycle
 observer. A whole-workflow stop, missing permission, repository change, unavailable

@@ -42,6 +42,12 @@ func (m *Manager) Answer(ctx context.Context, id string, a policies.Answer) (val
 	if err != nil {
 		return nil, err
 	}
+	if r.Development != nil {
+		if _, err = developmentRepository(*r.Development, r.DevelopmentPR, repository, upstream, ""); err != nil {
+			return nil, err
+		}
+		repository, upstream = r.Development.Repository, r.Development.Upstream
+	}
 	if (policies.Resolver{Repository: repository, Directory: r.Input.Directory}).Identity() != state.Profile.Repository {
 		return nil, errors.New("policy repository context changed")
 	}
