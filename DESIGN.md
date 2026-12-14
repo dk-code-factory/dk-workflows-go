@@ -838,6 +838,13 @@ routes, escape/cycle checks and unchanged sibling isolation. Work-count fixtures
 bound discovery per batch without using a global cache or timing assertions.
 Zero-loader instruction-only SDK preparation resolves normal read-only default
 locations; explicit location failures and malformed/newer settings remain errors.
+Source-policy envelopes require all three exact fields; an absent policy cannot
+be interpreted as the explicit-null legacy reset. Isolated decision investigators
+receive a controller-private checkout context for repository-relative prerequisites,
+separate from their empty native directory and broker-only tool permissions.
+Compact prerequisite observations bind their existing managed capture before
+admission, acceptance and reuse. Changes follow existing cycle/recovery gates;
+source text, full settings snapshots and ambient guidance are not captured there.
 
 New plugin envelopes mark exact JSON-number decoding to retain version identities
 and large original integers across process reopen. Legacy envelopes keep their

@@ -362,3 +362,101 @@ func TestSetupDiscoverySeparatesGuidanceFromDocumentationAssets(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupSourceEnvelopeRequiresExplicitPolicyField(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := "github.com/o/r"
+	for _, raw := range []string{
+		`{"version":1,"repository":"github.com/o/r","polciy":{}}`,
+		`{"version":1,"repository":"github.com/o/r","polciy":null}`,
+		`{"version":1,"repository":"github.com/o/r","policy":null,"extra":true}`,
+		`{"version":1,"repository":"github.com/o/r"}`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			l := loader(t)
+			root := t.TempDir()
+			setupFile(t, root, "CONTRIBUTING.md", "Keep actual contributor instructions")
+			input := fmt.Sprintf(`{"id":"source-envelope","scope":"%s","domain":"instruction-sources","expected":"%s","patch":%s,"request":"Retain the selected instruction sources","source":"user:original","quote":"selected instruction sources"}`, repo, value.MustDigest(value.Map{}), raw)
+			decoded, err := value.Object([]byte(input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			admission, err := DecodeAdmission(decoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writes := 0
+			if _, err := l.admit(ctx, admission, func(string, any) error { writes++; return nil }); err == nil || writes != 0 {
+				t.Fatal("malformed JSON source envelope admitted or wrote history", err, writes)
+			}
+			entries, err := os.ReadDir(l.Locations.Home)
+			if err != nil || len(entries) != 0 {
+				t.Fatal("invalid proposal initialized configuration", entries, err)
+			}
+			path, err := l.admissionPath(repo, "instruction-sources")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := storage.Atomic(path, []byte(raw)); err != nil {
+				t.Fatal(err)
+			}
+			inventory, err := l.InspectSetup(ctx, root, repo, "", nil)
+			if err != nil || inventory.Complete {
+				t.Fatal("malformed persisted selection became all/default", inventory, err)
+			}
+			if _, err := inventory.Governing("example:verify"); err == nil || !strings.Contains(err.Error(), "source-policy") {
+				t.Fatal("malformed source selection did not block consumption", err)
+			}
+			saved, err := os.ReadFile(path)
+			if err != nil || string(saved) != raw {
+				t.Fatal("inspection rewrote malformed selection", string(saved), err)
+			}
+		})
+	}
+	// An explicit JSON null remains a valid legacy reset and is retained as such.
+	l := loader(t)
+	root := t.TempDir()
+	setupFile(t, root, "AGENTS.md", "Automation instructions")
+	setupFile(t, root, "CONTRIBUTING.md", "Contributor instructions")
+	path, err := l.admissionPath(repo, "instruction-sources")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": "human", "include": []any{}, "exclude": []any{}}}
+	if err := storage.Write(path, initial); err != nil {
+		t.Fatal(err)
+	}
+	raw := fmt.Sprintf(`{"id":"explicit-null-reset","scope":"%s","domain":"instruction-sources","expected":"%s","patch":{"version":1,"repository":"%s","policy":null},"request":"Reset source choice","source":"user:original","quote":"Reset source choice"}`, repo, value.MustDigest(initial), repo)
+	decoded, err := value.Object([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission, err := DecodeAdmission(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Admit(ctx, admission); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := storage.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, present := saved["policy"]
+	if !present || policy != nil {
+		t.Fatal("explicit null reset was reinterpreted", saved)
+	}
+	inventory, err := l.InspectSetup(ctx, root, repo, "", nil)
+	if err != nil || !inventory.Complete || inventory.PolicySaved || inventory.Policy.Mode != "all" {
+		t.Fatal("valid reset no longer works", inventory, err)
+	}
+	selected, err := inventory.GoverningDeliveryFor("example:verify", nil)
+	if err != nil || len(value.List(selected["sources"])) != 2 {
+		t.Fatal("reset did not restore actual all-source consumption", selected, err)
+	}
+	history, err := l.AdmissionHistory(repo, "instruction-sources", admission.ID)
+	if err != nil || !value.Equal(value.Obj(history["request"])["patch"], admission.Patch) {
+		t.Fatal("reset history lost exact explicit null request", history, err)
+	}
+}

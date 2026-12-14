@@ -33,13 +33,14 @@ func sourceRelative(s string) bool {
 }
 func decodeSourcePolicy(repository string, raw value.Map) (SourcePolicy, error) {
 	p := SourcePolicy{Mode: "all", Include: []string{}, Exclude: []string{}}
-	if len(raw) != 3 || !value.Equal(raw["version"], 1) || raw["repository"] != sourceIdentity(repository) {
+	policy, hasPolicy := raw["policy"]
+	if len(raw) != 3 || !hasPolicy || !value.Equal(raw["version"], 1) || raw["repository"] != sourceIdentity(repository) {
 		return p, errors.New("malformed/newer repository instruction source policy")
 	}
-	if raw["policy"] == nil {
+	if policy == nil {
 		return p, nil
 	}
-	m := value.Obj(raw["policy"])
+	m := value.Obj(policy)
 	if len(m) != 3 {
 		return p, errors.New("instruction source policy requires mode/include/exclude")
 	}
@@ -212,12 +213,11 @@ func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstrea
 	if err != nil {
 		return i, err
 	}
-	// Resolve the Git root without relying on caller CWD; a non-Git directory is supported.
-	if guidance {
-		command := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-toplevel")
-		if b, e := command.Output(); e == nil {
-			root = strings.TrimSpace(string(b))
-		}
+	// Repository-relative prerequisites and guidance share the actual Git root,
+	// including requirements-only inspection without ambient source discovery.
+	command := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-toplevel")
+	if b, e := command.Output(); e == nil {
+		root = strings.TrimSpace(string(b))
 	}
 	i.Directory = root
 	setup := value.Map{}

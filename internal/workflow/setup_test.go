@@ -831,3 +831,37 @@ func TestSetupRecognizedAndExplicitBadGuidanceStillBlocksSDK(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupPrerequisiteRepositoryContextCannotComeFromInvocation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	if _, err := tasks.Git(ctx, root, "init"); err != nil {
+		t.Fatal(err)
+	}
+	setupWrite(t, root, "repo-tool.conf", "Required checkout configuration")
+	setupWrite(t, root, "pkg/file.go", "task source")
+	setupWrite(t, root, "AGENTS.md", "Normal selected checkout guidance")
+	loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	repo := "github.com/o/r"
+	path, err := loader.ScopePath(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(path, value.Map{"extensions": value.Map{"repository_setup": value.Map{"version": 1, "environment": []any{value.Map{"name": "repo-tool.conf", "kind": "file", "required": true, "skills": []any{"example:verify"}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"file.go"}
+	request := Request{ID: "ordinary", Role: "repository-decision-verify", Invocation: config.Invocation{Skill: "example:verify", Options: value.Map{"bounded_context": true, "prerequisite_directory": root}}, Binding: &StageBinding{Paths: &paths}}
+	sdk := SDKWorker{Config: loader, Directory: filepath.Join(root, "pkg"), Repository: repo, Provider: agents.Claude}
+	_, prompt, err := sdk.Prepare(ctx, request)
+	if err != nil || !strings.Contains(prompt, "Normal selected checkout guidance") {
+		t.Fatal("ordinary Git-subdirectory prerequisite/guidance context changed", prompt, err)
+	}
+	// A role and invocation fields cannot give an ordinary SDK worker another
+	// checkout's prerequisites or the investigator's source-disclosure exception.
+	sdk.Directory = t.TempDir()
+	if _, _, err := sdk.Prepare(ctx, request); err == nil || !strings.Contains(err.Error(), "repo-tool.conf") {
+		t.Fatal("invocation forged controller prerequisite context", err)
+	}
+}

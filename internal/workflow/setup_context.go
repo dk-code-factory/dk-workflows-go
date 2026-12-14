@@ -78,12 +78,25 @@ func (w *SDKWorker) setupContext(ctx context.Context, request Request, delivery 
 		loader.Locations = storage.Default()
 	}
 	inspect := loader.InspectGoverningSetup
+	directory := w.Directory
 	if w.BoundedContext {
 		inspect = loader.InspectSetupRequirements
+		if w.prerequisiteDirectory != "" {
+			directory = w.prerequisiteDirectory
+		}
 	}
-	inventory, err := inspect(ctx, w.Directory, w.Repository, w.Upstream, request.Validation)
+	inventory, err := inspect(ctx, directory, w.Repository, w.Upstream, request.Validation)
 	if err != nil {
 		return nil, err
+	}
+	if w.BoundedContext {
+		// Broker-only investigators consume prerequisite observations, never
+		// checkout source selections resolved against their native scratch dir.
+		skill := request.Invocation.Skill
+		if skill == "" {
+			skill = config.RepoDecisions
+		}
+		return inventory.GoverningForContext(ctx, skill, nil, delivery)
 	}
 	return setupProjection(ctx, inventory, w.Directory, request, sourcePaths(request), delivery)
 }

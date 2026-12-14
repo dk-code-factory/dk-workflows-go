@@ -72,6 +72,8 @@ XDG_CONFIG_HOME/dk-workflows/v2/repositories/<identity-sha256-first24>-instructi
 ```
 
 Its unchanged envelope is `{"version":1,"repository":"HOST/OWNER/REPO","policy":...}`.
+All three exact fields are required. Missing or unknown fields are malformed;
+only an explicitly present `policy: null` is the legacy reset marker.
 `policy` has `mode` (`all`, `human`, `custom`), `include` and `exclude`; exact paths
 are relative to the Git root. `human` selects contributor guidance, `custom` only
 includes explicit paths, includes add to mode selection and exclusions win,
@@ -217,3 +219,11 @@ ambient repository guidance or resolving checkout source selections against the
 isolated work directory. This boundary uses the trusted Go SDK context; a role
 name or invocation option cannot select it. Normal workers still consume and
 revalidate the selected custom guidance.
+
+The investigator controller supplies a separate prerequisite checkout context.
+Repository-relative file prerequisites resolve from its Git root while the native
+session keeps its private empty directory and broker-only tools. Only compact
+required-prerequisite observations enter the existing investigator capture, never
+file text or a settings snapshot. Admission, acceptance and repeat reuse refresh
+those observations under the existing cycle, budget and recovery gates; original
+task identities, results and receipts stay retained.

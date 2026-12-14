@@ -44,8 +44,11 @@ type SDKWorker struct {
 	// BoundedContext is required for repository-decision investigators. Native
 	// sessions must additionally use an isolated directory and broker-only tools.
 	BoundedContext bool
-	once           sync.Once
-	slots          chan struct{}
+	// prerequisiteDirectory is set only by the repository investigator controller.
+	// It never changes the isolated native directory or broker tool permissions.
+	prerequisiteDirectory string
+	once                  sync.Once
+	slots                 chan struct{}
 }
 
 func (w *SDKWorker) selection(request Request) (agents.Provider, string) {

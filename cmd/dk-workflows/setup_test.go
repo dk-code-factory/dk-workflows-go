@@ -297,6 +297,15 @@ func TestConfigurationJSONVersionedAdmissionBoundaries(t *testing.T) {
 			if err != nil || len(entries) != 0 {
 				t.Fatal("invalid JSON source proposal wrote private state", entries, err)
 			}
+			invalid.ID = "json-missing-policy"
+			invalid.Patch = value.Map{"version": 1, "repository": repo, "polciy": value.Map{}}
+			if _, err := call(invalid); err == nil {
+				t.Fatal("JSON missing policy key became an explicit-null reset")
+			}
+			entries, err = os.ReadDir(loc.Home)
+			if err != nil || len(entries) != 0 {
+				t.Fatal("malformed JSON source envelope wrote private state", entries, err)
+			}
 			result, err := call(a)
 			if err != nil {
 				t.Fatal(err)

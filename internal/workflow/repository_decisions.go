@@ -63,7 +63,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	}
 	defer os.RemoveAll(dir)
 	base := w.Base
-	worker := &SDKWorker{Backend: base.Backend, Provider: base.Provider, Model: base.Model, Directory: dir, Concurrency: 1, Config: base.Config, Repository: base.Repository, Upstream: base.Upstream, OnResult: base.OnResult, BoundedContext: true}
+	worker := &SDKWorker{Backend: base.Backend, Provider: base.Provider, Model: base.Model, Directory: dir, Concurrency: 1, Config: base.Config, Repository: base.Repository, Upstream: base.Upstream, OnResult: base.OnResult, BoundedContext: true, prerequisiteDirectory: w.Directory}
 	collector := decisions.Evidence{Store: w.Store, Directory: w.Directory, API: w.API}
 	worker.Tools = func(Request) ([]agents.Tool, error) {
 		if phase == "semantic-search" {
@@ -80,7 +80,15 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		return nil, err
 	}
 	spec := func(ctx context.Context, r Request) (value.Map, error) {
-		data, err := value.Canonical(value.Map{"phase": phase, "input": input, "policy": w.Store.Policy, "agent": worker.ExecutionIdentity(r, "repository-decisions-v1")})
+		setup, err := worker.repositorySetup(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		consumed := value.Map{"phase": phase, "input": input, "policy": w.Store.Policy, "agent": worker.ExecutionIdentity(r, "repository-decisions-v1")}
+		if setup != nil {
+			consumed["repository_setup"] = setup
+		}
+		data, err := value.Canonical(consumed)
 		if err != nil {
 			return nil, err
 		}
