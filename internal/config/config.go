@@ -192,6 +192,23 @@ func mergeOptions(base, layer value.Map) value.Map {
 	return m
 }
 func (l Loader) Effective(skill, repository, upstream string, options value.Map) (Effective, error) {
+	// Resolve each validated scope once for this call. Options, routes and the
+	// validation profile consume the same snapshot; later calls read fresh bytes.
+	type scopeSnapshot struct {
+		raw  value.Map
+		path string
+	}
+	snapshots := map[string]scopeSnapshot{}
+	readScope := func(scope string) (value.Map, string, error) {
+		if snapshot, ok := snapshots[scope]; ok {
+			return snapshot.raw, snapshot.path, nil
+		}
+		raw, path, err := l.ReadScope(scope)
+		if err == nil {
+			snapshots[scope] = scopeSnapshot{raw, path}
+		}
+		return raw, path, err
+	}
 	skill = CanonicalSkill(skill)
 	result := Effective{Skill: skill, Provenance: map[string]string{}, Sources: []string{}, Checked: []string{}}
 	defaults, e := Defaults(skill)
@@ -220,7 +237,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 			routes[strings.TrimPrefix(s, "dk-workflows:dk-")] = value.Map{"skill": s, "options": value.Map{}, "required": true}
 		}
 		for _, scope := range scopes {
-			raw, _, e := l.ReadScope(scope)
+			raw, _, e := readScope(scope)
 			if e != nil {
 				return result, e
 			}
@@ -247,7 +264,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 				result.Provenance[k] = paths[len(paths)-1]
 			}
 		}
-		raw, path, e := l.ReadScope(scope)
+		raw, path, e := readScope(scope)
 		if e != nil {
 			return result, e
 		}
@@ -320,7 +337,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 		return result, e
 	}
 	result.Checked, result.Sources = unique(result.Checked), unique(result.Sources)
-	profile, err := l.Validation(repository, upstream, nil)
+	profile, err := l.validation(repository, upstream, nil, readScope)
 	if err != nil {
 		return result, err
 	}

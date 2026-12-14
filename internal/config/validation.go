@@ -209,6 +209,11 @@ func DecodeValidationProfile(raw any) (*ValidationProfile, error) {
 }
 
 func (l Loader) Validation(repository, upstream string, invocation *ValidationOptions) (ValidationProfile, error) {
+	return l.validation(repository, upstream, invocation, l.ReadScope)
+}
+
+// validation uses the caller's per-resolution scope snapshot, never a cross-call cache.
+func (l Loader) validation(repository, upstream string, invocation *ValidationOptions, readScope func(string) (value.Map, string, error)) (ValidationProfile, error) {
 	p := ValidationProfile{Version: 1, BroadLocation: "ci", Provenance: "default:validation", Constraints: []ValidationConstraint{}, References: []ValidationReference{}, Repository: repository, Upstream: upstream}
 	apply := func(source string, o *ValidationOptions) error {
 		if err := o.Validate(); err != nil {
@@ -242,7 +247,7 @@ func (l Loader) Validation(repository, upstream string, invocation *ValidationOp
 	}
 	visited := map[string]bool{}
 	for _, scope := range scopes {
-		raw, path, err := l.ReadScope(scope)
+		raw, path, err := readScope(scope)
 		if err != nil {
 			return p, err
 		}

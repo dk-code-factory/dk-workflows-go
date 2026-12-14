@@ -104,3 +104,40 @@ func TestValidationCanonicalScopeAliasesShareOneReference(t *testing.T) {
 		t.Fatal("duplicate consumed scope reference", p.References)
 	}
 }
+
+func TestValidationEffectiveScopeSnapshotDoesNotCacheAcrossCalls(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	path, err := l.ScopePath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(location string, parallel int) {
+		t.Helper()
+		if err := storage.Write(path, value.Map{"validation": value.Map{"broad_location": location}, "skill_defaults": value.Map{"dk-workflows:dk-pr-reviewers-run": value.Map{"options": value.Map{"max_parallel": parallel}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("ci", 1)
+	first, err := l.Effective("dk-workflows:dk-pr-reviewers-run", "", "", nil)
+	if err != nil || first.Validation.BroadLocation != "ci" || value.Int(first.Options["max_parallel"]) != 1 {
+		t.Fatal(first, err)
+	}
+	write("local", 2)
+	next, err := l.Effective("dk-workflows:dk-pr-reviewers-run", "", "", nil)
+	if err != nil || next.Validation.BroadLocation != "local" || value.Int(next.Options["max_parallel"]) != 2 {
+		t.Fatal("scope snapshot escaped its resolution call", next, err)
+	}
+	if first.Validation.BroadLocation != "ci" || value.Int(first.Options["max_parallel"]) != 1 {
+		t.Fatal("later call mutated earlier snapshot", first)
+	}
+	if err := l.CheckValidation(first.Validation, nil); err == nil {
+		t.Fatal("changed policy retained old admission")
+	}
+	if err := storage.Write(path, value.Map{"validation": value.Map{"broad_location": "unsupported"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Effective("dk-workflows:dk-pr-reviewers-run", "", "", nil); err == nil {
+		t.Fatal("malformed fresh scope used old snapshot")
+	}
+}

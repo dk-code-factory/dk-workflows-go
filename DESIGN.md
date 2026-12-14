@@ -6,7 +6,7 @@ The executable owns routing, configuration resolution, task graphs, ordered and 
 
 This is a standalone runner built on universal-ai-sdk, explicitly replacing upstream's existing-session execution boundary. Upstream assets under `upstream/` are a pinned compatibility reference, not executable runtime dependencies. Production code does not invoke Python or JavaScript. Native providers keep their own internal agent loops and skills. Unsupported native evidence remains incomplete; prose assertions cannot manufacture independent execution evidence.
 
-Settings retain the upstream XDG locations and precedence. Read defaults, user, upstream repository, repository and invocation options in order; arrays replace and objects merge. Preserve existing domain-specific policy stores. Report malformed/newer configuration without falling back to an empty scope. Inspecting settings never mutates them. Configuration edits use explicit request records and atomic writes.
+Settings retain the upstream XDG locations and precedence. Read defaults, user, upstream repository, repository and invocation options in order; arrays replace and objects merge. Preserve existing domain-specific policy stores. Report malformed/newer configuration without falling back to an empty scope. Inspecting settings never mutates them. One effective resolution reuses its already validated scope snapshots for options, routes and validation policy; later resolutions read fresh scope bytes. Configuration edits use explicit request records and atomic writes.
 
 Retained state keeps the contract-v2 subject/task identities and Python-compatible canonical JSON hashes. Claims, immutable original reports, attempts, input fingerprints, completion checks, publication intent/receipts and bounded allowances avoid repeated paid work and uncertain external effects. Never reset unknown/damaged manifests or discard completed siblings. Changed governing inputs invalidate only affected work; current publication and CI checks remain live. New runner metadata must not overwrite legacy fields. Native execution records carry real SDK task identities and terminal results; historical evidence formats require validation before reuse.
 
@@ -556,7 +556,7 @@ expand worker source scope. External mutations revoke dispatch and retained
 reuse; source hashes still require the original external-input reuse assertion.
 The same snapshotted sanitized environment, including module-cache location,
 serves metadata and execution. Module identity is parsed by Go, including valid
-trailing comments; replacements, nested modules and opaque includes fail explicitly.
+trailing comments and quoted paths. Bounded directive tokenization rejects root-module replacements, including unused `replace(` blocks, independently of whitespace; comments and quoted identities remain valid. Nested modules and opaque includes fail explicitly.
 
 A local toolchain, disabled workspace/user config/ambient Go flags, offline module
 lookup and compilation with cgo disabled bound the supported environment. Metadata has a
@@ -579,12 +579,18 @@ before refresh. Refresh changes no task/request identity, permissions, native
 claims, retries or consumed allowances; it is not authorization for another test
 or scope. Malformed retained authority still fails closed.
 
-Configured task children can invoke deterministic validation with their engine
-predecessor outcomes. The engine binds those exact bytes to private in-process
-provenance after dependency checks. The controller verifies it independently of
-the operation-only model schema, rejects forged/changed predecessor claims and
-rederives provenance from retained children on resume. No new durable authority,
-permission or allowance is created; stage source/input bindings remain in force.
+Configured task children and finalizers can invoke deterministic validation with
+engine-generated predecessor, boundary-review and task-report evidence. The engine
+binds each generated field (`previous`, `run_start`, `tasks`, `review_context` and
+selected `repository_decisions`) to private in-process provenance at its trusted
+production site. Digests cover the normalized bytes actually delivered to the
+child; endorsing one field never endorses other inherited inputs. The controller
+verifies each field independently of the operation-only model schema and rejects
+forged or changed fields. Reconstructed plans rederive provenance from retained
+children on resume without new durable authority, permissions or allowances.
+Stage source/input bindings remain in force. Offline simulated semantic reviewers
+exercise successful start/both boundaries before required native validation and
+required validation finalizers; this does not claim live provider review evidence.
 
 The same recipe/tool setup serves the deterministic plugin→CLI controller and
 ordinary implementation SDK tools, with independent repair and same-authority

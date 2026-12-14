@@ -640,7 +640,7 @@ func (r *Runtime) selectDecisionContext(ctx context.Context, request Request) (R
 	}
 	delete(selected, "snapshot") // reuse follows the projection, not unrelated catalog generations
 	delete(selected, "coverage_complete")
-	request.Inputs = value.Merge(request.Inputs, value.Map{"repository_decisions": selected})
+	request = request.withControllerEvidence("repository_decisions", selected)
 	return request, nil
 }
 

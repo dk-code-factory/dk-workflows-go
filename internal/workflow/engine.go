@@ -18,25 +18,25 @@ import (
 )
 
 type Request struct {
-	ID                string                    `json:"id"`
-	Validation        *config.ValidationOptions `json:"validation,omitempty"`
-	ValidationProfile *config.ValidationProfile `json:"validation_profile,omitempty"`
-	Invocation        config.Invocation         `json:"invocation"`
-	Inputs            value.Map                 `json:"inputs"`
-	Role              string                    `json:"role"`
-	Contract          string                    `json:"contract,omitempty"`
-	BehaviorRole      string                    `json:"behavior_role,omitempty"`
-	ReviewerPhase     string                    `json:"reviewer_phase,omitempty"`
-	Binding           *StageBinding             `json:"binding,omitempty"`
-	Validate          func(value.Map) error     `json:"-"`
-	Checklist         value.Map                 `json:"-"`
-	previousEvidence  string                    // digest of exact predecessor evidence derived by the engine
-	reviewersInPlan   bool
-	seenReviewers     map[string]bool
-	failedReviewers   map[string]Outcome
-	reviewerIDs       map[string]string
-	sourceFiles       map[string]bool
-	lifecycle         *github.LifecyclePin
+	ID                 string                    `json:"id"`
+	Validation         *config.ValidationOptions `json:"validation,omitempty"`
+	ValidationProfile  *config.ValidationProfile `json:"validation_profile,omitempty"`
+	Invocation         config.Invocation         `json:"invocation"`
+	Inputs             value.Map                 `json:"inputs"`
+	Role               string                    `json:"role"`
+	Contract           string                    `json:"contract,omitempty"`
+	BehaviorRole       string                    `json:"behavior_role,omitempty"`
+	ReviewerPhase      string                    `json:"reviewer_phase,omitempty"`
+	Binding            *StageBinding             `json:"binding,omitempty"`
+	Validate           func(value.Map) error     `json:"-"`
+	Checklist          value.Map                 `json:"-"`
+	controllerEvidence map[string]string         // private digests of controller-generated stage fields
+	reviewersInPlan    bool
+	seenReviewers      map[string]bool
+	failedReviewers    map[string]Outcome
+	reviewerIDs        map[string]string
+	sourceFiles        map[string]bool
+	lifecycle          *github.LifecyclePin
 }
 type Outcome struct {
 	ID             string    `json:"id"`
@@ -665,7 +665,7 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	taskRequest := request
 	taskRequest.reviewersInPlan = true
 	if len(started) != 0 {
-		taskRequest.Inputs = value.Merge(request.Inputs, value.Map{"run_start": dependencyOutcomes(started)})
+		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started))
 	}
 	body, err := e.groups(ctx, taskRequest, append(prefix, tasks...), ancestors)
 	outcomes := append(started, body...)
@@ -688,7 +688,7 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	}
 	finalRequest := request
 	finalRequest.ID += "/finalizers"
-	finalRequest.Inputs = value.Merge(request.Inputs, value.Map{"tasks": phaseDependencyReport(value.Map{"tasks": outcomes})["tasks"]})
+	finalRequest = finalRequest.withControllerEvidence("tasks", phaseDependencyReport(value.Map{"tasks": outcomes})["tasks"])
 	ending, err := e.groups(ctx, finalRequest, finals, ancestors)
 	return aggregate(request.ID, append(outcomes, ending...)), err
 }
@@ -734,7 +734,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					failures[n] = ctx.Err()
 					return
 				}
-				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile}
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, controllerEvidence: parent.controllerEvidence}
 				child.ReviewerPhase = parent.ReviewerPhase
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior
@@ -757,8 +757,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				}
 				var o Outcome
 				if err == nil {
-					child.Inputs = value.Merge(parent.Inputs, value.Map{"previous": dependencyOutcomes(selected)})
-					child.previousEvidence = value.MustDigest(child.Inputs["previous"])
+					child = child.withControllerEvidence("previous", dependencyOutcomes(selected))
 					o, err = e.execute(ctx, child, ancestors)
 				}
 				o.ID = id

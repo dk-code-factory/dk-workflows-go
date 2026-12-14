@@ -70,10 +70,12 @@ from native active-package metadata and source, rejects same-named internal/exte
 test ambiguity, and constructs a fixed targeted `go test` command; workers select only
 its registered operation ID, such as `go-test:parser_test.go:TestRegression`.
 Necessary package compilation belongs to that test and never asks for approval
-in either profile. Required validation children can run inside configured task plans. The engine
-verifies exact predecessor evidence privately; user-supplied predecessor claims
-and extra model tool arguments do not gain that provenance. Resumed plans
-rederive it from retained children without replacing original task evidence. Empty selections, regexes, options, unknown or build-excluded
+in either profile. Required validation children and finalizers can run inside
+configured task plans, including plans with start/both boundary reviews. The engine
+privately authenticates generated predecessor, boundary-review, task-report and
+selected decision fields. User-supplied or changed fields and extra model tool
+arguments do not gain that provenance. Reconstructed plans rederive it from
+retained children without replacing original task evidence or allowances. Empty selections, regexes, options, unknown or build-excluded
 functions and ambiguous active names are rejected. Admitted compiler inputs are bounded regular files without symlink traversal,
 inside the project module or a verified versioned module-cache directory. This
 includes active `.go`, `.s`, `.h`, `.syso`, resolved embedded files and recursive

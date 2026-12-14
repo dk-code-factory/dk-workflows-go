@@ -280,7 +280,7 @@ func validationReuseEligible(ctx context.Context, directory, contract string) bo
 }
 
 // The model tool accepts only operation. Engine request metadata is separately
-// verified against private provenance generated after predecessor checks.
+// verified against private provenance generated at each controller evidence boundary.
 func validationControllerRequest(request Request) (Request, error) {
 	request, err := bindStageInputs(request)
 	if err != nil {
@@ -293,9 +293,37 @@ func validationControllerRequest(request Request) (Request, error) {
 		if key == "operation" {
 			continue
 		}
-		if key != "previous" || request.previousEvidence == "" || request.previousEvidence != value.MustDigest(request.Inputs[key]) {
-			return request, errors.New("validation controller accepts only its registered operation and verified controller stage evidence")
+		if !controllerEvidenceField(key) || !request.hasControllerEvidence(key) {
+			return request, fmt.Errorf("validation controller accepts only its registered operation and verified controller stage evidence: %s", key)
 		}
 	}
 	return request, nil
+}
+
+// withControllerEvidence records only the field just produced by trusted controller
+// code. It never endorses other inherited inputs. Clone the private map because
+// sibling stages may derive evidence concurrently from the same parent.
+func (request Request) withControllerEvidence(key string, evidence any) Request {
+	proofs := make(map[string]string, len(request.controllerEvidence)+1)
+	for name, digest := range request.controllerEvidence {
+		proofs[name] = digest
+	}
+	request.Inputs = value.Merge(request.Inputs, value.Map{key: evidence})
+	// Merge normalizes typed aggregate outcomes to delivered JSON maps. Bind
+	// those exact delivered bytes, rather than the pre-normalization structs.
+	proofs[key] = value.MustDigest(request.Inputs[key])
+	request.controllerEvidence = proofs
+	return request
+}
+
+func controllerEvidenceField(key string) bool {
+	switch key {
+	case "previous", "run_start", "tasks", "review_context", "repository_decisions":
+		return true
+	}
+	return false
+}
+
+func (request Request) hasControllerEvidence(key string) bool {
+	return request.controllerEvidence[key] != "" && request.controllerEvidence[key] == value.MustDigest(request.Inputs[key])
 }

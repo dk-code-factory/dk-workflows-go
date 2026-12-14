@@ -93,3 +93,42 @@ func TestValidationGoMalformedTestSignature(t *testing.T) {
 		t.Fatal("malformed signature admitted", err)
 	}
 }
+
+func TestValidationGoReplacementBlocksRejectUnusedDirectives(t *testing.T) {
+	t.Parallel()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	for _, location := range []string{"ci", "local"} {
+		t.Run(location, func(t *testing.T) {
+			t.Parallel()
+			r, request := nativeValidationFixture(t, location, map[string]string{
+				"go.mod":         "module \"example.com/fixture\" // module identity\n\ngo 1.22\n// replace( is only a comment\n",
+				"answer_test.go": "package fixture\nimport(\"testing\";\"os\")\nfunc TestSelected(t *testing.T){if err:=os.WriteFile(\"selected-ran\",[]byte(\"pass\"),0600);err!=nil{t.Fatal(err)}}\n",
+			}, selected)
+			tools, err := r.RepositoryToolsContext(context.Background(), false, request)
+			if err != nil {
+				t.Fatal("quoted module/comment control rejected", err)
+			}
+			if result, err := runValidation(validationTool(t, tools, "run_validation"), GoTestOperationID(selected)); err != nil || value.Obj(result)["selected_test_result"] != "pass" {
+				t.Fatal("quoted module/comment did not execute", result, err)
+			}
+			if err := os.Remove(filepath.Join(r.Directory, "selected-ran")); err != nil {
+				t.Fatal(err)
+			}
+			mod := "module \"example.com/fixture\" // module identity\n\ngo 1.22\nreplace(\n example.com/unused v1.0.0 => example.com/elsewhere v1.0.0\n)\n"
+			if err := os.WriteFile(filepath.Join(r.Directory, "go.mod"), []byte(mod), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// Prove this is a valid, unused directive accepted by the native
+			// parser, rather than an unrelated malformed-module rejection.
+			if packages, err := readGoPackages(context.Background(), r.Directory, selected, goValidationEnvironment()); err != nil || len(packages) == 0 {
+				t.Fatal("no-space unused block is not a valid native module control", err)
+			}
+			if _, err := GoTestOperations(r.Directory, []config.GoTestSelection{selected}); err == nil || !strings.Contains(err.Error(), "module replacements require") {
+				t.Fatal("valid unused no-space replacement block admitted", err)
+			}
+			if _, err := os.Stat(filepath.Join(r.Directory, "selected-ran")); !os.IsNotExist(err) {
+				t.Fatal("rejected replacement executed selected body", err)
+			}
+		})
+	}
+}

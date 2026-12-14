@@ -53,6 +53,7 @@ func nativeAssemblyFixture(t *testing.T) (*Runtime, Request) {
 }
 
 func TestValidationNativeAssemblyHeaderObjectFreshness(t *testing.T) {
+	t.Parallel()
 	r, request := nativeAssemblyFixture(t)
 	tools, err := r.RepositoryTools(false, request)
 	if err != nil {
@@ -115,6 +116,7 @@ func TestValidationNativeAssemblyHeaderObjectFreshness(t *testing.T) {
 }
 
 func TestValidationRetainedNativeSuccessInvalidatesOnlyConsumedResources(t *testing.T) {
+	t.Parallel()
 	r, request := nativeAssemblyFixture(t)
 	ctx := context.Background()
 	if output, err := exec.CommandContext(ctx, "git", "init", r.Directory).CombinedOutput(); err != nil {
@@ -193,6 +195,7 @@ func TestValidationRetainedNativeSuccessInvalidatesOnlyConsumedResources(t *test
 }
 
 func TestValidationHistoricalSuccessRequiresExplicitKnownReuseInputs(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing contract", "unknown checkout", "ignored input"} {
 		t.Run(mode, func(t *testing.T) {
 			r, request := nativeValidationFixture(t, "ci", map[string]string{

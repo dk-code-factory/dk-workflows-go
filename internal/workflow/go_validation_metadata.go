@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"text/scanner"
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -233,12 +234,10 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 		return nil, errors.New("targeted Go validation requires a module-root checkout with regular go.mod")
 	}
 	// Go itself parses module identity (including quoted paths and comments).
-	// Unused replacement directives remain unsupported too.
-	for _, line := range strings.Split(string(mod), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) > 0 && fields[0] == "replace" {
-			return nil, errors.New("module replacements require generalized validation environment support")
-		}
+	// Tokenize directive punctuation independently of whitespace, so even unused
+	// replacement blocks are rejected before metadata admission.
+	if err := rejectGoReplacements(ctx, mod); err != nil {
+		return nil, err
 	}
 	packages, err := readGoPackages(ctx, root, test, environment)
 	if err != nil {
@@ -484,4 +483,34 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 }
 func nilResource(err error, name string) error {
 	return fmt.Errorf("Go compilation resource %s unavailable: %w", name, err)
+}
+
+// Only top-level directives count; comments, quoted identities and module paths
+// inside require/exclude blocks must not be mistaken for replacement directives.
+// Input size is already bounded by regularGoInput; no module command is exposed.
+func rejectGoReplacements(ctx context.Context, mod []byte) error {
+	var lexer scanner.Scanner
+	lexer.Init(bytes.NewReader(mod))
+	lexer.Mode = scanner.ScanIdents | scanner.ScanStrings | scanner.ScanRawStrings | scanner.ScanComments | scanner.SkipComments
+	var syntaxErr error
+	lexer.Error = func(_ *scanner.Scanner, message string) {
+		syntaxErr = errors.New("invalid module declaration: " + message)
+	}
+	depth, previousLine := 0, 0
+	for token := lexer.Scan(); token != scanner.EOF; token = lexer.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if depth == 0 && lexer.Position.Line != previousLine && token == scanner.Ident && lexer.TokenText() == "replace" {
+			return errors.New("module replacements require generalized validation environment support")
+		}
+		previousLine = lexer.Position.Line
+		if token == '(' {
+			depth++
+		}
+		if token == ')' {
+			depth--
+		}
+	}
+	return syntaxErr
 }

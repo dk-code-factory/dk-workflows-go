@@ -10,6 +10,7 @@ import (
 )
 
 func TestValidationRuntimeRefreshKeepsUnrelatedRecipesIndependent(t *testing.T) {
+	t.Parallel()
 	r, request := nativeValidationFixture(t, "local", map[string]string{"answer.go": "package fixture\n", "answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"})
 	calls := 0
 	original := ValidationOperation{ID: "format", Revision: "original", Kind: BroadFormatter, Effect: ValidationReadOnly, Paths: []string{"answer.go"}, Execute: func(context.Context) (value.Map, error) { calls++; return value.Map{"complete": true}, nil }}

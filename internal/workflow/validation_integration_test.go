@@ -100,8 +100,10 @@ func TestValidationSDKPreparationCancellationStopsMetadataAdmission(t *testing.T
 }
 
 func TestValidationRequiredEngineChildPreservesStageEvidenceOnReuse(t *testing.T) {
+	t.Parallel()
 	for _, location := range []string{"ci", "local"} {
 		t.Run(location, func(t *testing.T) {
+			t.Parallel()
 			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
 			r, request := nativeValidationFixture(t, location, map[string]string{"answer.go": "package fixture\n", "answer_test.go": "package fixture\nimport(\"testing\";\"os\")\nfunc TestSelected(t *testing.T){f,e:=os.OpenFile(\"executions\",os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{t.Fatal(e)};defer f.Close();if _,e=f.WriteString(\"run\\n\");e!=nil{t.Fatal(e)}}\nfunc TestExcluded(t *testing.T){t.Fatal(\"broad escape\")}\n"}, selected)
 			ctx := context.Background()
@@ -109,8 +111,13 @@ func TestValidationRequiredEngineChildPreservesStageEvidenceOnReuse(t *testing.T
 				t.Fatal(string(output), err)
 			}
 			request.ID = tasks.ID()
-			request.Inputs = value.Map{"operation": GoTestOperationID(selected)}
-			request.Invocation = config.Invocation{Skill: "dk-workflows:dk-pr-fix", Required: true, Options: value.Map{"tasks": []any{value.Map{"skill": "test:source-evidence", "role": "verifier", "required": true}, value.Map{"skill": config.ValidationSkill, "required": true}}, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}
+			request.Inputs = value.Map{"operation": GoTestOperationID(selected), "unrelated": "outside the selected stage inputs"}
+			selectedInputs := []string{"operation"}
+			request.Binding = &StageBinding{Inputs: &selectedInputs}
+			request.Invocation = config.Invocation{Skill: "dk-workflows:dk-pr-fix", Required: true, Options: value.Map{"tasks": []any{value.Map{"skill": "test:source-evidence", "role": "verifier", "required": true}, value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "required": true, "options": value.Map{"execution": "sequential", "reviewers": []any{
+				value.Map{"skill": "test:start-review", "schedule": "start", "required": true},
+				value.Map{"skill": "test:both-review", "schedule": "both", "required": true},
+			}}}, value.Map{"skill": config.ValidationSkill, "required": true}}, "finalizers": []any{value.Map{"skill": config.ValidationSkill, "required": true}}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}
 			originalRequest := value.MustDigest(request)
 			r.Validation.ReuseContract = "fixture-native-toolchain-external-inputs-v1"
 			control, err := tasks.CreateWorkflow(ctx, r.Locations, request.ID, r.Directory)
@@ -123,15 +130,92 @@ func TestValidationRequiredEngineChildPreservesStageEvidenceOnReuse(t *testing.T
 				bytes, err := os.ReadFile(filepath.Join(r.Directory, "answer.go"))
 				return Outcome{ID: request.ID, Complete: err == nil, Report: value.Map{"source_hash": value.Hash(bytes)}}, err
 			}}}
+			reviewed := map[string]bool{}
+			review := func(_ context.Context, request Request) (Outcome, error) {
+				reviewed[request.Invocation.Skill+":"+request.ReviewerPhase] = true
+				if !request.hasControllerEvidence("review_context") {
+					return Outcome{}, errors.New("review context lost controller provenance")
+				}
+				return Outcome{Complete: true, Report: value.Map{"findings": []any{}}}, nil
+			}
+			// Boundary reviewers remain semantic leaves, with a bounded offline
+			// worker and source/input capture instead of a model/provider call.
+			e.Worker = workerFunc(review)
+			e.Freshness = func(_ context.Context, request Request) (tasks.Capture, error) {
+				bound, err := bindStageInputs(request)
+				if err != nil {
+					return tasks.Capture{}, err
+				}
+				if !bound.hasControllerEvidence("review_context") {
+					return tasks.Capture{}, errors.New("review context provenance lost on capture/reuse")
+				}
+				bytes, err := os.ReadFile(filepath.Join(r.Directory, "answer.go"))
+				// This deterministic reviewer reads only answer.go and checks that
+				// boundary context is authentic; its empty findings do not depend on
+				// execution-only fields in historical aggregate children.
+				return tasks.Capture{Cacheable: true, Fingerprint: value.MustDigest(value.Map{"source": value.Hash(bytes), "operation": bound.Inputs["operation"], "assignment": stageIdentity(bound)})}, err
+			}
+			delivered := make(chan Request, 2)
 			r.Engine = e
 			r.Bind()
+			// This offline reviewer supplies no PR/catalog observations. Its exact
+			// source/input capture above replaces external semantic preparation;
+			// validation still uses Runtime's production handler and capture.
+			e.BeforeLeaf, e.AfterLeaf = nil, nil
+			actualValidation := e.Handlers[config.ValidationSkill]
+			e.Handlers[config.ValidationSkill] = func(ctx context.Context, request Request) (Outcome, error) {
+				bound, err := validationControllerRequest(request)
+				if err != nil {
+					return Outcome{}, err
+				}
+				if _, exists := bound.Inputs["unrelated"]; exists {
+					return Outcome{}, errors.New("stage input scope expanded")
+				}
+				delivered <- bound
+				return actualValidation(ctx, request)
+			}
 			out, err := e.Execute(ctx, request)
 			if err != nil || !out.Complete || calls != 1 {
 				t.Fatal("required native validation child failed", out, err, calls)
 			}
 			children, ok := out.Report["tasks"].([]Outcome)
-			if !ok || len(children) != 2 || !children[1].Complete || value.Obj(children[1].Report["validation"])["selected_test_result"] != "pass" {
-				t.Fatal("validation child never executed", out)
+			assertValidationChildren := func(children []Outcome, reused bool) {
+				t.Helper()
+				found := 0
+				for _, child := range children {
+					if child.ID != request.ID+"/2" && child.ID != request.ID+"/finalizers/0" {
+						continue
+					}
+					found++
+					if !child.Complete || child.Reused != reused || value.Obj(child.Report["validation"])["selected_test_result"] != "pass" {
+						t.Fatal("required body/finalizer validation failed", child)
+					}
+				}
+				if found != 2 {
+					t.Fatal("validation child or finalizer never executed", children)
+				}
+			}
+			if !ok {
+				t.Fatal("missing plan outcomes", out)
+			}
+			assertValidationChildren(children, false)
+			if !reviewed["test:start-review:start"] || !reviewed["test:both-review:start"] || !reviewed["test:both-review:end"] {
+				t.Fatal("required boundary reviews did not succeed", reviewed)
+			}
+			for i := 0; i < 2; i++ {
+				bound := <-delivered
+				key := "run_start"
+				if strings.HasSuffix(bound.ID, "/finalizers/0") {
+					key = "tasks"
+				}
+				if !bound.hasControllerEvidence(key) {
+					t.Fatal("engine envelope lacks provenance", bound)
+				}
+				changed := bound
+				changed.Inputs = value.Merge(bound.Inputs, value.Map{key: []any{value.Map{"complete": true, "report": "changed"}}})
+				if _, err := validationControllerRequest(changed); err == nil {
+					t.Fatal("changed engine envelope accepted", key)
+				}
 			}
 			statePath := filepath.Join(control.Root, "control.json")
 			before, err := storage.Read(statePath)
@@ -143,19 +227,18 @@ func TestValidationRequiredEngineChildPreservesStageEvidenceOnReuse(t *testing.T
 			}
 			// Recreate the controller, as a resumed CLI process does. Engine-generated
 			// predecessor provenance is rederived from validated historical children.
-			next := &Engine{Config: r.Validation.Config, Lifecycle: control, ExecutionIdentity: e.ExecutionIdentity, Handlers: e.Handlers}
+			next := &Engine{Config: r.Validation.Config, Lifecycle: control, ExecutionIdentity: e.ExecutionIdentity, Handlers: e.Handlers, Worker: e.Worker, Freshness: e.Freshness}
 			r.Engine = next
 			r.Bind()
+			next.BeforeLeaf, next.AfterLeaf = nil, nil
 			out, err = next.Execute(ctx, request)
 			if err != nil || !out.Complete || calls != 1 {
 				t.Fatal("retained child evidence failed", out, err, calls)
 			}
 			children = out.Report["tasks"].([]Outcome)
-			if len(children) != 2 || !children[1].Reused {
-				t.Fatal("unchanged validation child did not reuse original evidence", out)
-			}
+			assertValidationChildren(children, true)
 			after, err := storage.Read(statePath)
-			if err != nil || before["identity"] != after["identity"] || !value.Equal(value.Obj(before["tasks"])[request.ID+"/1"], value.Obj(after["tasks"])[request.ID+"/1"]) || value.MustDigest(request) != originalRequest {
+			if err != nil || before["identity"] != after["identity"] || !value.Equal(value.Obj(before["tasks"])[request.ID+"/2"], value.Obj(after["tasks"])[request.ID+"/2"]) || !value.Equal(value.Obj(before["tasks"])[request.ID+"/finalizers/0"], value.Obj(after["tasks"])[request.ID+"/finalizers/0"]) || value.MustDigest(request) != originalRequest {
 				t.Fatal("resume replaced original validation authority or allowances", before, after, err)
 			}
 			forged := request
@@ -164,7 +247,7 @@ func TestValidationRequiredEngineChildPreservesStageEvidenceOnReuse(t *testing.T
 			if _, err = r.runValidation(ctx, forged); err == nil || !strings.Contains(err.Error(), "verified controller stage evidence") {
 				t.Fatal("forged predecessor evidence accepted", err)
 			}
-			forged.previousEvidence = value.MustDigest([]any{})
+			forged.controllerEvidence = map[string]string{"previous": value.MustDigest([]any{})}
 			if _, err = r.runValidation(ctx, forged); err == nil {
 				t.Fatal("changed predecessor bytes kept provenance")
 			}
@@ -172,12 +255,19 @@ func TestValidationRequiredEngineChildPreservesStageEvidenceOnReuse(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			args, _ := json.Marshal(value.Map{"operation": GoTestOperationID(selected), "previous": []any{}})
-			if _, err = validationTool(t, tools, "run_validation").Execute(ctx, args); err == nil {
-				t.Fatal("model-facing schema accepted controller-only evidence")
+			for _, key := range []string{"previous", "run_start", "tasks", "review_context", "repository_decisions"} {
+				forged.Inputs = value.Map{"operation": GoTestOperationID(selected), key: []any{}}
+				forged.controllerEvidence = nil
+				if _, err = r.runValidation(ctx, forged); err == nil {
+					t.Fatal("forged controller field accepted", key)
+				}
+				args, _ := json.Marshal(forged.Inputs)
+				if _, err = validationTool(t, tools, "run_validation").Execute(ctx, args); err == nil {
+					t.Fatal("model-facing schema accepted controller-only evidence", key)
+				}
 			}
 			bytes, err := os.ReadFile(filepath.Join(r.Directory, "executions"))
-			if err != nil || string(bytes) != "run\n" {
+			if err != nil || string(bytes) != "run\nrun\n" {
 				t.Fatal("historical child replayed or forged evidence executed", string(bytes), err)
 			}
 		})

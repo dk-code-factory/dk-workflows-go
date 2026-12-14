@@ -92,7 +92,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		child.seenReviewers = seen
 		child.failedReviewers = failed
 		child.reviewerIDs = ids
-		child.Inputs = value.Merge(request.Inputs, value.Map{"previous": dependencyOutcomes(append(prior[:len(prior):len(prior)], all...))})
+		child = child.withControllerEvidence("previous", dependencyOutcomes(append(prior[:len(prior):len(prior)], all...)))
 		out, err := e.execute(ctx, child, ancestors)
 		out.Optional = !call.Required
 		if err != nil {
@@ -126,7 +126,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 				child.ID += "/" + phase
 			}
 			child.ReviewerPhase = phase
-			child.Inputs = value.Merge(request.Inputs, value.Map{"previous": dependencyOutcomes(all)})
+			child = child.withControllerEvidence("previous", dependencyOutcomes(all))
 			out, err := e.reviewers(ctx, child, ancestors)
 			all = append(all, out)
 			if err != nil {
@@ -199,7 +199,12 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 	if phase == "each_cycle" {
 		request.ReviewerPhase = ""
 	} else {
-		request.Inputs = value.Merge(request.Inputs, value.Map{"review_context": request.Inputs["previous"]})
+		if request.hasControllerEvidence("previous") {
+			request = request.withControllerEvidence("review_context", request.Inputs["previous"])
+		} else {
+			// Preserve legacy reviewer inputs without endorsing unverified input.
+			request.Inputs = value.Merge(request.Inputs, value.Map{"review_context": request.Inputs["previous"]})
+		}
 	}
 	// The stage's global cap also bounds all phases, without changing Engine
 	// state shared with parallel siblings.
