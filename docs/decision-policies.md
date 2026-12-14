@@ -46,7 +46,9 @@ not authorize that exception.
 Trigger dimensions combine with AND; selectors within a dimension combine with
 OR. Supported selectors reuse preference file/directory/glob semantics. Exclusions
 remove matching paths. `scope.tasks` can select exact task IDs or relative direct
-slots such as `0`; descendants share the selected scope. `scope.modes` can select
+slots such as `0`; only that original subtree shares the selected scope.
+Controller routing and hoisted/shared reviewers retain trusted original-stage
+references, so unrelated nested slots with the same number remain independent. `scope.modes` can select
 `implementation` or `review`. Change kinds include `add`, `modify`, `delete`,
 `rename`, `mode`, `refactor`, `behavior`, `dependency`, `configuration`,
 `documentation` and `test`. Missing semantic/change-kind facts remain potentially
@@ -56,10 +58,14 @@ supplies action permission.
 An ambiguous applicable policy pauses its task and dependents. Unrelated eligible
 tasks continue. `workflow_status`/`wait_workflow` return private
 `decision_policies.questions`. One question is retained for unchanged policy,
-source scope and consumed evidence, including across restarts. An applicable
+source scope and consumed semantic evidence, including across restarts. This
+evidence includes effective instructions/options/role/behavior, relevant selected
+repository decisions and substantive dependency reports; incidental controller
+transport/IDs do not distinguish equivalent work. An applicable
 explicit answer is reused for equivalent sibling work. Changed selected bytes,
 source identities or semantic inputs require fresh clarification; unrelated
-catalog revisions leave existing answers valid.
+catalog revisions leave existing answers valid. An older retained answer remains
+intact when a new semantic evidence boundary requires fresh clarification.
 
 Submit the user's explicit excerpt with `answer_workflow`:
 

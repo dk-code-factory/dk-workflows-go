@@ -624,16 +624,31 @@ binding plus an exact-excerpt digest. The original run envelope pins the admitte
 profile digest so shape-valid projection loss cannot remove a gate. Same-scope answers are reused across restart and equivalent sibling
 work; silence, mismatched scope/evidence or changed sources do not answer a
 question. Clarification resolves interpretation only; the gate stays binding.
-Selected source bytes/routes and accepted semantic inputs bound the clarification;
-derived predecessor/status transport is excluded. Source observations use the
+Selected source bytes/routes, effective semantic instructions/options/role/behavior,
+selected repository decisions and substantive predecessor reports bind the
+clarification. Only incidental controller-envelope IDs/status transport are
+excluded. Equivalent semantic assignments can share an answer; changed governing
+semantics require a scoped clarification before native admission. Source observations use the
 existing bounded traversal and readable-cache contract. New scoped questions
 consume no native attempt or retry. Existing native originals, completed sibling
 results, claims and consumed allowances remain under their original ownership.
 An explicit original-request whole-workflow stop prevails over every scope.
 
+Trusted runtime root/origin references preserve original task scopes through
+ownership routing, nesting, reviewer hoisting and shared reviewer assignments.
+Relative direct slots match their original subtree, never another nested slot
+with the same number. Deduplicated reviewers consume every original-stage scope
+without changing native/task IDs or once-per-run identities. Role inference for
+policy matching precedes standalone semantic admission, while serialized retained
+admission identities keep their original role representation. Policy and retained
+aggregate admission use one composite classification.
+
 At leaf admission/reuse and semantic acceptance, missing or changed relevant
 sources pause affected work and its normal dependents. Unrelated eligible tasks
-can continue. Known changed preference applicability is checked as the union of
+can continue. Completed reuse checks governing policy again after preparation
+and the final consumed-evidence capture, before returning success or releasing
+dependents. Fresh semantic acceptance checks policy after callbacks/captures too;
+these finite observations do not claim atomicity with outside source changes. Known changed preference applicability is checked as the union of
 admitted and current scopes, so replacement or deletion cannot remove an admitted
 constraint. Profiles are immutable on continuation and cannot be replaced by
 settings precedence. Invalid/lost retained profiles fail closed; they are never

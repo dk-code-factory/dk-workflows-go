@@ -13,6 +13,8 @@ import (
 )
 
 type Context struct {
+	Root               string   `json:"root,omitempty"`
+	Origins            []string `json:"origins,omitempty"`
 	Mode               string   `json:"mode,omitempty"`
 	Evidence           string   `json:"evidence,omitempty"`
 	Task               string   `json:"task"`
@@ -124,8 +126,23 @@ func Matches(p Policy, c Context) bool {
 	}
 	if len(p.Scope.Tasks) > 0 {
 		match := false
-		for _, t := range p.Scope.Tasks {
-			match = match || t == "." || c.Task == t || strings.HasPrefix(c.Task, t+"/") || strings.HasSuffix(c.Task, "/"+t) || strings.Contains(c.Task, "/"+t+"/")
+		root := c.Root
+		if root == "" {
+			root, _, _ = strings.Cut(c.Task, "/")
+		}
+		origins := append(append([]string{}, c.Origins...), c.Task)
+		for _, selector := range p.Scope.Tasks {
+			target := selector
+			if selector == "." {
+				match = true
+				break
+			}
+			if selector != root && !strings.HasPrefix(selector, root+"/") {
+				target = root + "/" + selector
+			}
+			for _, origin := range origins {
+				match = match || origin == target || strings.HasPrefix(origin, target+"/")
+			}
 		}
 		if !match {
 			return false
@@ -199,6 +216,8 @@ func Evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 			}
 			scope := c
 			scope.Task = strings.Join(b.Policy.Scope.Tasks, ",")
+			scope.Root = ""
+			scope.Origins = nil
 			scope.Mode = strings.Join(b.Policy.Scope.Modes, ",")
 			id := questionID(b.Policy.ID, governing(b), scope)
 			q, ok := s.Questions[id]

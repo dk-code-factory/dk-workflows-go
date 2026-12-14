@@ -50,6 +50,9 @@ func TestDecisionPolicyEngineClarificationScopesAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := lifecyclePlan(id)
+	calls := value.List(request.Invocation.Options["tasks"])
+	calls[0] = value.Map{"skill": "test:equivalent", "role": "reviewer"}
+	calls[1] = value.Map{"skill": "test:equivalent", "role": "reviewer"}
 	request.DecisionPolicies = profile
 	request.Inputs["task_bindings"] = value.Map{"0": value.Map{"paths": []any{"sensitive.go"}}, "1": value.Map{"paths": []any{"sensitive.go"}}, "2": value.Map{"paths": []any{"independent.go"}}}
 	counts := map[string]int{}
@@ -98,6 +101,18 @@ func TestDecisionPolicyEngineClarificationScopesAndRestart(t *testing.T) {
 	}
 	if err = policies.AnswerQuestion(ctx, w, policies.Resolver{Locations: loc, Repository: profile.Repository}, policies.Answer{Question: q.ID, Governing: q.Governing, Statement: "Yes, includes this source", Interpretation: "includes this source"}); err != nil {
 		t.Fatal(err)
+	}
+	if err = w.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run()
+	// The descendant now consumes a substantive predecessor report. Its
+	// applicability needs its own answer; the earlier semantic original stays.
+	if err == nil || out.Complete || counts[id+"/0"] != 1 || counts[id+"/1"] != 0 {
+		t.Fatal(out, err, counts)
+	}
+	if answerPolicyQuestions(t, w, loc, profile.Repository) != 1 {
+		t.Fatal("changed semantic dependency did not receive its scoped clarification")
 	}
 	if err = w.Resume(ctx); err != nil {
 		t.Fatal(err)

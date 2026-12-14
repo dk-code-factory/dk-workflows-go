@@ -352,11 +352,16 @@ func TestDecisionPolicyRelativeTaskScopesSurviveControllerRouting(t *testing.T) 
 	p.Scope.Paths = nil
 	p.Scope.ChangeKinds = nil
 	for _, task := range []string{"run/0", "run/dk-pr-fix/0", "run/dk-pr-fix/0/child"} {
-		if !Matches(p, Context{Task: task}) {
+		if !Matches(p, Context{Task: task, Root: "run", Origins: []string{"run/0/child"}}) {
 			t.Fatal("routing dropped scoped gate", task)
 		}
 	}
-	if Matches(p, Context{Task: "run/dk-pr-fix/1"}) {
+	for _, task := range []string{"run/1/0", "run/1/0/child"} {
+		if Matches(p, Context{Task: task, Root: "run"}) {
+			t.Fatal("direct selector matched an unrelated nested slot", task)
+		}
+	}
+	if Matches(p, Context{Task: "run/dk-pr-fix/1", Root: "run", Origins: []string{"run/1"}}) {
 		t.Fatal("unrelated routed sibling gated")
 	}
 }

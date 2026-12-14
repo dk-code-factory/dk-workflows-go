@@ -571,7 +571,7 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 			if err != nil {
 				return nil, err
 			}
-			if err = policies.CheckWrite(request.DecisionPolicies, policies.Context{Task: request.ID, Mode: "implementation", Paths: []string{filepath.ToSlash(filepath.Clean(args.Path)), filepath.ToSlash(relative)}}); err != nil {
+			if err = policies.CheckWrite(request.DecisionPolicies, policyWriteContext(request, []string{filepath.ToSlash(filepath.Clean(args.Path)), filepath.ToSlash(relative)})); err != nil {
 				return nil, err
 			}
 

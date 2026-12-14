@@ -3,14 +3,16 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
-
-	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 )
 
 func policyContext(request Request) policies.Context {
-	c := policies.Context{Task: request.ID}
+	c := policies.Context{Task: request.ID, Root: request.policyRoot, Origins: append([]string{}, request.policyOrigins...)}
 	if request.Role == "implementation" || request.Role == "coding" {
 		c.Mode = "implementation"
 	} else if request.Role == "reviewer" {
@@ -27,8 +29,7 @@ func (e *Engine) checkDecisionPolicies(ctx context.Context, request Request) err
 	}
 	// Composite envelopes do not consume source scope; scoped policies apply at
 	// their actual leaves. A whole-workflow stop still prevents all new work.
-	skill := request.Invocation.Skill
-	if skill == "dk-workflows:dk-pr-fix" || skill == "dk-workflows:dk-pr-review" || skill == "dk-workflows:dk-pr-reviewers-run" || skill == "dk-workflows:dk-pr-iter" {
+	if isComposite(request.Invocation.Skill) {
 		if err := request.DecisionPolicies.Validate(); err != nil {
 			return err
 		}
@@ -40,8 +41,19 @@ func (e *Engine) checkDecisionPolicies(ctx context.Context, request Request) err
 		return nil
 	}
 
+	if e.Handlers[config.CanonicalSkill(request.Invocation.Skill)] == nil {
+		var err error
+		request, err = ResolveRole(request)
+		if err != nil {
+			return err
+		}
+	}
 	c := policyContext(request)
-	evidence := value.Map{"inputs": request.policyInputs}
+	assignment, err := e.policyAssignment(request)
+	if err != nil {
+		return err
+	}
+	evidence := value.Map{"inputs": request.policyInputs, "assignment": assignment, "semantic_dependencies": policyDependencyEvidence(request)}
 	if e.PolicyDirectory != "" {
 		if paths := sourcePaths(request); paths != nil {
 			selected, err := tasks.CaptureSelectedSources(ctx, e.PolicyDirectory, *paths, nil)
@@ -64,6 +76,100 @@ func (e *Engine) checkDecisionPolicies(ctx context.Context, request Request) err
 		}
 	}
 	c.Evidence = value.MustDigest(evidence)
-	_, err := policies.Evaluate(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Directory: e.PolicyDirectory}, c)
+	_, err = policies.Evaluate(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Directory: e.PolicyDirectory}, c)
 	return err
+}
+
+// Composite admission must share the aggregate-checkpoint classification.
+func isComposite(skill string) bool {
+	switch config.CanonicalSkill(skill) {
+	case "dk-workflows:dk-pr-fix", "dk-workflows:dk-pr-review", "dk-workflows:dk-pr-reviewers-run", "dk-workflows:dk-pr-iter":
+		return true
+	}
+	return false
+}
+func appendPolicyOrigins(origins []string, additional ...string) []string {
+	result := append([]string{}, origins...)
+	for _, origin := range additional {
+		found := false
+		for _, known := range result {
+			found = found || known == origin
+		}
+		if !found {
+			result = append(result, origin)
+		}
+	}
+	return result
+}
+func policyChildOrigins(parent Request, index int) []string {
+	origins := []string{fmt.Sprintf("%s/%d", parent.ID, index)}
+	for _, origin := range parent.policyOrigins {
+		origins = appendPolicyOrigins(origins, fmt.Sprintf("%s/%d", origin, index))
+	}
+	return origins
+}
+func policyWriteContext(request Request, paths []string) policies.Context {
+	c := policyContext(request)
+	c.Mode = "implementation"
+	c.Paths = paths
+	return c
+}
+
+// Semantic equivalence excludes instance IDs, scheduling and derived transport.
+// Effective options/behavior remain governing evidence even for custom workers.
+func (e *Engine) policyAssignment(request Request) (value.Map, error) {
+	options := request.Invocation.Options
+	behavior := value.Map{}
+	if request.Invocation.Skill != "" {
+		selected, err := e.Config.Effective(request.Invocation.Skill, e.Repository, e.Upstream, request.Invocation.Options)
+		if err != nil {
+			return nil, err
+		}
+		options = selected.Options
+		for _, known := range config.Catalog() {
+			if known == config.CanonicalSkill(request.Invocation.Skill) {
+				selectedBehavior, err := e.Config.Behavior(request.Invocation.Skill, request.BehaviorRole, e.Repository, e.Upstream, request.Invocation.Behavior, request.Invocation.Options)
+				if err != nil {
+					return nil, err
+				}
+				behavior = value.Map{"role": selectedBehavior.Role, "fingerprint": selectedBehavior.Fingerprint}
+				break
+			}
+		}
+	}
+	return value.Map{"skill": request.Invocation.Skill, "instructions": request.Invocation.Instructions, "options": options, "role": request.Role, "behavior_role": request.BehaviorRole, "behavior": behavior, "local_behavior": request.Invocation.Behavior, "repository_decisions": request.Inputs["repository_decisions"], "contract": request.Contract}, nil
+}
+
+// Remove only engine envelope transport. Semantic reports remain substantive,
+// including native extension fields that happen to look like task metadata.
+func policyDependencyEvidence(request Request) value.Map {
+	result := value.Map{}
+	for _, key := range []string{"previous", "tasks", "run_start", "review_context"} {
+		raw, exists := request.Inputs[key]
+		if !exists {
+			continue
+		}
+		if !request.hasControllerEvidence(key) {
+			result[key] = raw
+			continue
+		}
+		semantic := []any{}
+		for _, item := range value.List(raw) {
+			entry := value.Obj(item)
+			if entry == nil {
+				semantic = append(semantic, item)
+				continue
+			}
+			report := entry["report"]
+			failure := value.String(entry["error"])
+			if (report == nil || value.Equal(report, value.Map{})) && failure == "" {
+				continue
+			}
+			semantic = append(semantic, value.Map{"report": report, "error": failure})
+		}
+		if len(semantic) > 0 {
+			result[key] = semantic
+		}
+	}
+	return result
 }
