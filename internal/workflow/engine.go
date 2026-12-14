@@ -542,6 +542,9 @@ func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []s
 		}
 	}
 	request.Invocation.Skill = config.CanonicalSkill(skill)
+	if (skill == "dk-workflows:dk-pr-fix" || skill == "dk-workflows:dk-pr-review") && ctx.Value(suggestionPolicyKey{}) == nil {
+		ctx = context.WithValue(ctx, suggestionPolicyKey{}, suggestionPolicy{Owner: skill, Options: request.Invocation.Options})
+	}
 	// Give each invocation its own ancestry before extending the active chain.
 	// Handlers can re-enter Execute, and parallel plans must not share storage.
 	chain := append(append([]string{}, ancestors...), skill)
@@ -561,16 +564,21 @@ func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []s
 	case "dk-workflows:dk-pr-publish", "dk-workflows:dk-pr-review-post", "dk-workflows:dk-ci-approve", "dk-workflows:dk-ci", "dk-workflows:dk-config", "dk-workflows:dk-preferences":
 		return Outcome{ID: request.ID}, fmt.Errorf("deterministic handler required for %s", skill)
 	default:
-		if e.Worker == nil {
-			return Outcome{ID: request.ID}, errors.New("native worker is unavailable")
-		}
-		prepared, err := e.prepareLeaf(ctx, request)
-		if err != nil {
-			return Outcome{ID: request.ID}, err
-		}
-		return e.runLeaf(ctx, prepared)
+		return e.leaf(ctx, request)
 	}
 }
+
+func (e *Engine) leaf(ctx context.Context, request Request) (Outcome, error) {
+	if e.Worker == nil {
+		return Outcome{ID: request.ID}, errors.New("native worker is unavailable")
+	}
+	prepared, err := e.prepareLeaf(ctx, request)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	return e.runLeaf(ctx, prepared)
+}
+
 func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, error) {
 	request, err := bindStageInputs(request)
 	if err != nil {

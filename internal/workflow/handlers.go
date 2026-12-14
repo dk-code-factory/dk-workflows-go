@@ -34,6 +34,7 @@ func (r *Runtime) Bind() {
 	}
 	r.Engine.Handlers["dk-workflows:dk-pr-iter"] = r.route
 	r.Engine.Handlers["dk-workflows:dk-pr-feedback-read"] = r.feedback
+	r.Engine.Handlers["dk-workflows:dk-pr-feedback-address"] = r.addressFeedback
 	r.Engine.Handlers["dk-workflows:dk-config"] = r.configuration
 	r.Engine.Handlers["dk-workflows:dk-preferences"] = r.preference
 	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
@@ -283,6 +284,11 @@ func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error
 		return Outcome{}, errors.New("PR changed while collecting feedback; retry a fresh snapshot")
 	}
 	conversation["threads"], conversation["pr"], conversation["head"], conversation["base"], conversation["target"] = threads, p.URL, p.Head, p.Base, p.BaseTip
+	suggestions, e := github.Suggestions(value.List(conversation["inline_comments"]), p)
+	if e != nil {
+		return Outcome{}, e
+	}
+	conversation["suggestions"] = value.Clone(suggestions)
 	return complete(request, value.Map{"conversation": conversation, "evidence": []any{p.URL}, "fingerprint": value.MustDigest(conversation)}), nil
 }
 func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, error) {

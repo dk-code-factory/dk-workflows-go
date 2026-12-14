@@ -16,6 +16,34 @@ Publication has four states: prepared, pending, verified and not_applied. Persis
 
 No real user state is migrated or modified during development. Tests use isolated XDG directories and offline Git/GitHub/model fixtures. Exact-format fixtures and cross-process reopen tests establish compatibility. Native spending evidence remains separate from fixture correctness; no API dollar savings are claimed without measurement.
 
+Explicit suggestion actions use the existing publication journal, authorization
+resolver and CI observer. The caller supplies a reviewed assessment and message;
+Go captures original comment identity and current PR/branch context, verifies
+original blobs and publishes one conditional `createCommitOnBranch` mutation.
+Native blocks can supply ordinary right-side replacements; prose and ambiguous
+blocks need explicit edits. Only the PR head branch changes; the local checkout
+and index remain untouched. CI then observes the new commit before the action
+can report complete. No automatic reply, thread resolution or review dismissal
+is implied.
+
+The existing journal retains the exact replacement payload, source snapshot,
+original blob identities and commit receipt. Original file bytes remain
+derivable from pinned Git objects and are not duplicated. This avoids another
+paid semantic assessment and duplicate publications after a lost response; no
+new state namespace or result cache is added. Source edits, reviewed file/head,
+branch, target tip, actor, authorization and validation-policy changes invalidate
+an unsent preparation. Uncertain sends reconcile without another mutation,
+including after CI cancellation. Observed commits verify parent, message,
+author, file set, blob contents and modes; later PR changes leave historical
+receipts intact without granting current readiness. Offline fixtures establish
+these recovery properties, not measured native API dollar savings.
+
+GitHub's public Code Quality API does not currently expose suggestion dismissal.
+That request returns the selected source, reason and an explicit unsupported
+outcome, without a write or new persistent disposition. It cannot claim that
+thread resolution or whole-review dismissal performed the requested action.
+See [suggestion interfaces and limits](docs/review-suggestions.md).
+
 Every native launch has a resolved responsibility role. Reviewer controllers set
 `reviewer` for each selected reviewer in every phase. Other tasks resolve their
 own explicit invocation role or known skill responsibility; parent roles are not
