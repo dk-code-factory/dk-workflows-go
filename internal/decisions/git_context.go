@@ -2,6 +2,7 @@ package decisions
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -19,6 +20,22 @@ func (s *Store) PopulateCommitContext(ctx context.Context, directory string, q Q
 		d := h[len(h)-1]
 		if d.MergeCommit != "" {
 			commits[d.MergeCommit] = false
+		}
+	}
+	knowledgeIDs, err := selectedKnowledge(c, q)
+	if err != nil {
+		return q, err
+	}
+	for _, id := range knowledgeIDs {
+		history := c.Knowledge[id]
+		var route struct {
+			MergeCommit string `json:"merge_commit"`
+		}
+		if err := json.Unmarshal(history[len(history)-1], &route); err != nil {
+			return q, err
+		}
+		if route.MergeCommit != "" {
+			commits[route.MergeCommit] = false
 		}
 	}
 	q.CommitContext = commits

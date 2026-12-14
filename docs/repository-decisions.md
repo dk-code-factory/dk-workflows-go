@@ -119,3 +119,114 @@ DK_WORKFLOWS_LIVE_SCYLLA_EVIDENCE=1 \
 ```
 
 Prepare and authenticate a private SDK runtime before a full bootstrap. Completed coverage means all planned sources were assessed; it does not promise exhaustive recovery of historical rationale.
+
+## Typed repository and PR knowledge
+
+The same private catalog also retains four evidence types: `validation-profile`,
+`flaky-test`, `external-documentation` and `integration-capability`. They are
+separate from decisions, governing instructions and action permissions. A flake
+observation cannot waive a required check, a validation observation cannot select
+an execution mode, a documentation page cannot supply instructions, and observed
+connector availability cannot authorize its use. Existing decision confirmation,
+source-authority policies, explicit user gates and validation profiles still own
+those outcomes.
+
+Capture original source bytes with `decisions capture`, then admit a structured
+record with `decisions knowledge-record --repository HOST/OWNER/REPO --directory
+/checkout --input record.json`. For example:
+
+```json
+{
+  "knowledge": {
+    "id": "linux-order-observation",
+    "revision": 1,
+    "kind": "flaky-test",
+    "summary": "Observed intermittent TestOrder timeout",
+    "scope": {
+      "statement": "Ordering tests in internal/parser",
+      "clauses": [{"paths": [{"kind": "directory", "path": "internal/parser"}]}]
+    },
+    "sources": ["captured-run-source"],
+    "freshness": {
+      "observed_at": "2026-12-14T12:00:00Z",
+      "valid_until": "2026-12-21T12:00:00Z",
+      "basis": "Captured test runs; recheck after this observation window"
+    },
+    "flake": {
+      "test": "TestOrder",
+      "environment": "Linux amd64, Go 1.22",
+      "observation": "Timeout occurred in one of the captured runs"
+    }
+  }
+}
+```
+
+Each record requires exactly one payload matching its kind:
+
+| Kind | Payload | Required evidence fields |
+| --- | --- | --- |
+| `validation-profile` | `validation` | `profile`, `profile_digest` (SHA-256), `broad_location` (`ci` or `local`), nonempty `checks` |
+| `flaky-test` | `flake` | `test`, `environment`, `observation` |
+| `external-documentation` | `documentation` | HTTPS `url`, `version`, `content_digest` identifying a retained source's SHA-256 |
+| `integration-capability` | `integration` | `capability`, `provider`, `availability` (`available`, `unavailable` or `unknown`) |
+
+All types retain source identities, immutable append-only revisions, explicit
+scope, observation/expiry times and a freshness basis. The optional top-level
+`snapshot` is a compare-and-swap guard for admission. Revisions cannot change the
+record kind or its overlay identity. `overlay_pr` restricts a record to that exact
+repository PR, including direct proof reads; promotion to repository evidence is
+an explicit new record. An optional `merge_commit` retains integration provenance
+and uses the existing verified ancestry behavior for branch-scoped evidence.
+Scope clauses, areas, exclusions, conditions and versions have the same semantics
+as decisions. Evidence locations do not become selectors.
+
+| MCP / restricted investigator tool | CLI subcommand under `decisions` |
+| --- | --- |
+| `search_knowledge` | `knowledge-search` |
+| `get_knowledge` | `knowledge-get` |
+| `resolve_knowledge_context` | `knowledge-resolve` |
+
+Reads target scope using the same query fields as decision reads; natural-language
+text does not narrow away potentially applicable evidence. Search is a scoped
+index, with uncertainty retained. Follow `continuation` with the same query and PR
+context. Index cursors pin catalog snapshots and queries. `get_knowledge` pages
+revision JSON and original proof bytes as base64, with hashes/offsets, under the
+8 KB response limit. A `knowledge:ID` proof handle is accepted by knowledge-get.
+Search/get can inspect retained historical evidence; consumption additionally
+requires a current observation window, intact original proofs and current source
+provenance. Standalone resolution validates captured evidence; automatic leaf
+admission also performs live revalidation of consumed Git/GitHub sources. Captured
+external documents use their explicit version/digest/window here; automatic remote
+document fetching and version resolution remain E8.3.
+
+Normal implementation/coding/reviewer preparation reads selected records through
+those bounded immutable revision pages in fresh sessions. The authenticated
+`repository_decisions.knowledge` handoff carries typed evidence separately from
+`commitments`. Semantic workers receive that selected evidence and cannot expand
+it through ambient catalog tools. Selection is captured before claim and before
+acceptance. Compact consumed-record references pin revisions, source hashes and
+provenance, applicable area boundaries and evaluated scope, including empty
+selections. Relevant changes invalidate affected work and its dependents; unrelated
+records and foreign PR overlays preserve reuse. Expired, changed or missing proofs
+block affected consumption. Oversized selections require narrower task scope;
+paged index/history reads remain available.
+
+Unknown types, unsupported fields and damaged selected histories fail closed.
+Raw knowledge histories remain in immutable snapshots so a new type is never
+silently dropped, upgraded to a decision or replaced with an empty catalog.
+Unknown unrelated payloads do not prevent consumption in a demonstrably disjoint
+scope. A damaged routing boundary that cannot prove isolation blocks consumption.
+Existing decisions, coverage, catalogs, immutable task originals and consumed
+allowances are neither migrated nor reset.
+
+The only new durable state is the typed record history in the existing catalog.
+Original documents, test-run details and other large observations remain in the
+existing content-addressed proof store. This avoids repeated semantic analysis of
+the same sourced observation across sessions; expected avoided analysis exceeds
+maintaining small typed records and hashes. Freshness ends at record expiry or a
+consumed record/proof/scope change. No conversations or effective-settings
+snapshots are copied, and no measured provider-dollar saving is claimed. Offline
+fixtures cover SDK delivery for both providers, selective managed continuation,
+proof freshness, paging, isolation, strict corruption handling and legacy state.
+Full flake diagnosis (E8.2), external-document resolution (E8.3) and connector
+preflight (E8.4) remain separate work.

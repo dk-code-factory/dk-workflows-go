@@ -12,14 +12,14 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-var ToolNames = []string{"search_decisions", "get_decision", "resolve_decision_context"}
+var ToolNames = []string{"search_decisions", "get_decision", "resolve_decision_context", "search_knowledge", "get_knowledge", "resolve_knowledge_context"}
 
 // ToolSchema is shared verbatim by MCP and restricted worker tools.
 func ToolSchema(name string) value.Map {
 	str := value.Map{"type": "string"}
 	list := value.Map{"type": "array", "items": str, "maxItems": 1000}
 	props := value.Map{"directory": str, "snapshot": str, "pr": str}
-	if name == "get_decision" {
+	if name == "get_decision" || name == "get_knowledge" {
 		props["id"] = str
 		props["continuation"] = str
 	} else {
@@ -100,14 +100,26 @@ func ReadToolInContext(ctx context.Context, loc storage.Locations, name string, 
 	if matcher != nil {
 		s.Semantic = matcher(s)
 	}
-	if name == "get_decision" {
+	if name == "get_decision" || name == "get_knowledge" {
 		var p struct{ ID, Snapshot, Continuation string }
 		if err = json.Unmarshal(raw, &p); err != nil {
 			return nil, err
 		}
+		if name == "get_knowledge" {
+			return s.GetKnowledge(p.ID, p.Snapshot, p.Continuation, scope.PR)
+		}
 		return s.Get(p.ID, p.Snapshot, p.Continuation)
 	}
 	switch name {
+	case "search_knowledge":
+		return s.SearchKnowledge(q)
+	case "resolve_knowledge_context":
+		q, err = s.PopulateCommitContext(ctx, q.Directory, q)
+		if err != nil {
+			return nil, err
+		}
+		result, _, err := s.ConsumeKnowledge(q)
+		return result, err
 	case "search_decisions":
 		return s.SearchContext(ctx, q)
 	case "resolve_decision_context":

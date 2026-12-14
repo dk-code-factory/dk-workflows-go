@@ -310,7 +310,7 @@ func DecisionTools(loc storage.Locations, directory string, scope decisions.Read
 	out := []agents.Tool{}
 	for _, name := range decisions.ToolNames {
 		name := name
-		out = append(out, agents.Tool{Name: name, Description: "Read private repository decision context in pages of at most 8 KB. Search is read-only; area/path hits are candidates, not automatic authority.", InputSchema: decisions.ToolSchema(name), Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+		out = append(out, agents.Tool{Name: name, Description: "Read private repository commitments or typed knowledge evidence in pages of at most 8 KB. Knowledge grants no decision authority or permission; search is read-only.", InputSchema: decisions.ToolSchema(name), Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 			var q decisions.Query
 			if err := json.Unmarshal(b, &q); err != nil {
 				return nil, err
@@ -613,31 +613,41 @@ func (r *Runtime) selectDecisionContext(ctx context.Context, request Request) (R
 	if selected["requires_paging"] == true {
 		return request, errors.New("applicable decision projection exceeds assignment limit; split task scope before native work")
 	}
+	// Normalize service projections once; keep consumed proof checks selective.
 	ids := []string{}
-	for _, raw := range value.List(selected["commitments"]) {
-		for _, rawSource := range value.List(value.Obj(raw)["sources"]) {
-			id := value.String(value.Obj(rawSource)["id"])
-			if id != "" {
-				ids = append(ids, id)
-			}
+	b, _ := json.Marshal(selected["commitments"])
+	var normalized []struct {
+		Sources []decisions.Source `json:"sources"`
+	}
+	if err := json.Unmarshal(b, &normalized); err != nil {
+		return request, err
+	}
+	for _, item := range normalized {
+		for _, src := range item.Sources {
+			ids = append(ids, src.ID)
 		}
 	}
-	// Normalize typed service projections through JSON before extracting proofs.
-	if len(ids) == 0 {
-		b, _ := json.Marshal(selected["commitments"])
-		var normalized []struct {
-			Sources []decisions.Source `json:"sources"`
-		}
-		_ = json.Unmarshal(b, &normalized)
-		for _, item := range normalized {
-			for _, src := range item.Sources {
-				ids = append(ids, src.ID)
-			}
+	q.Snapshot = value.String(selected["snapshot"])
+	knowledge, knowledgeSources, err := s.ConsumeKnowledge(q)
+	if err != nil {
+		return request, err
+	}
+	ids = append(ids, knowledgeSources...)
+	unique := []string{}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if !seen[id] {
+			unique = append(unique, id)
+			seen[id] = true
 		}
 	}
+	ids = unique
 	if err := (decisions.Evidence{Store: s, Directory: r.Directory, API: r.API}).Revalidate(ctx, ids); err != nil {
 		return request, err
 	}
+	// Evidence shares freshness capture, but never the governing commitments list.
+	selected["knowledge"] = knowledge
+	selected["selection_fingerprint"] = value.MustDigest([]any{selected["selection_fingerprint"], knowledge["selection_fingerprint"]})
 	delete(selected, "snapshot") // reuse follows the projection, not unrelated catalog generations
 	delete(selected, "coverage_complete")
 	request = request.withControllerEvidence("repository_decisions", selected)

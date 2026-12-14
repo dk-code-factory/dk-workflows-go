@@ -46,7 +46,7 @@ func tools() []tool {
 		{"list_workflows", "Inspect the newest 20 retained runs, for example after an uncertain start response. Does not start or resume work.", object(value.Map{"directory": str()})},
 	}
 	for _, name := range decisions.ToolNames {
-		result = append(result, tool{name, "Read private repository decisions, applicability and proof handles. Pages are capped at 8 KB. Search never starts bootstrap or changes scope.", decisions.ToolSchema(name)})
+		result = append(result, tool{name, "Read private repository commitments or typed evidence, applicability and proof handles. Pages are capped at 8 KB. Knowledge grants no authority or permission. Search never starts bootstrap or changes scope.", decisions.ToolSchema(name)})
 	}
 	return result
 }
