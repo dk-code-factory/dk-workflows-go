@@ -39,7 +39,7 @@ func (s *Store) validateRefresh(m, entry value.Map, c Capture, cycle string) err
 	if value.MustDigest(old.Components) != old.Fingerprint {
 		return errors.New("damaged original refresh capture")
 	}
-	if problem := savedNativeDiagnostic(old, saved); problem != nil {
+	if problem := s.savedNativeDiagnostic(old, saved); problem != nil {
 		return errors.New("invalid original native refresh evidence")
 	}
 	checks, err := s.completion(entry)

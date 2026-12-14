@@ -307,7 +307,7 @@ func TestStageBindingsDuringExecutionRetainClaimOriginalAndBudget(t *testing.T) 
 		if err := os.WriteFile(path, []byte("after"), 0600); err != nil {
 			return Outcome{}, err
 		}
-		return Outcome{Complete: true, Original: original, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: "native-task", NativeReceipt: value.Map{"taskId": "native-task", "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
+		return recordManagedFixture(t, f.store, r, Outcome{Complete: true, Original: original, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: "native-task", NativeReceipt: value.Map{"taskId": "native-task", "text": string(original), "cost": value.Map{"status": "completed"}}}), nil
 	})}
 	r := Request{ID: "stage", Invocation: config.Invocation{Skill: "dk-workflows:dk-code-simplify", Options: value.Map{}}}
 	out, err := w.Execute(ctx, r)
@@ -330,7 +330,7 @@ func TestStageBindingsDuringExecutionRetainClaimOriginalAndBudget(t *testing.T) 
 			t.Fatal(saved, err)
 		}
 		bytes, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
-		if err != nil || string(bytes) != string(original) || saved["original_sha256"] != value.Hash(original) || value.Obj(saved["native_receipt"])["taskId"] != "native-task" {
+		if err != nil || string(bytes) != string(original) || saved["original_sha256"] != value.Hash(original) || !value.Equal(saved["native_receipt"], out.NativeReceipt) {
 			t.Fatal(saved, err)
 		}
 	}

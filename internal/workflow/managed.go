@@ -222,11 +222,13 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		binding, e := tasks.NativeBinding(fresh.Components, claim)
 		if e == nil {
 			binding["availability"], binding["tool_observations"], binding["passes"] = "available", false, []any{}
+			binding["sdk_result"] = 1
 			state := "failed"
 			if value.Obj(result.NativeReceipt["cost"])["status"] == "completed" {
 				state = "completed"
 			}
-			binding["invocation"] = value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt}
+			reference, _ := w.Store.PrimaryReceiptReference(captureCtx, fresh, result.Original, result.NativeReceipt)
+			binding["invocation"] = value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt, "native_result": reference}
 			observations, e = value.Canonical(binding)
 			if e != nil {
 				return result, errors.Join(workErr, e)

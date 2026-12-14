@@ -241,7 +241,7 @@ func (s *Store) BeginCompletion(ctx context.Context, c Capture) (value.Map, erro
 		if entry["claim"] != nil || saved["status"] != "complete" || saved["fingerprint"] != c.Fingerprint {
 			return errors.New("completion requires unchanged terminal primary evidence")
 		}
-		if problem := savedNativeDiagnostic(c, saved); problem != nil {
+		if problem := s.savedNativeDiagnostic(c, saved); problem != nil {
 			return fmt.Errorf("invalid primary native evidence: %s", problem["code"])
 		}
 		state, err := s.completion(entry)

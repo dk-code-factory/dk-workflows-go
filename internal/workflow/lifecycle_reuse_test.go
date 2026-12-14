@@ -15,6 +15,7 @@ import (
 )
 
 type lifecycleFixture struct {
+	testing                        *testing.T
 	loc                            storage.Locations
 	directory, id, model, contract string
 	runtime                        string
@@ -32,7 +33,7 @@ type lifecycleFixture struct {
 func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	t.Helper()
 	ctx := context.Background()
-	f := &lifecycleFixture{loc: storage.Locations{Home: t.TempDir()}, directory: t.TempDir(), id: tasks.ID(), model: "explicit-model", contract: "fixture-runtime-tools-v1", counts: map[string]int{}}
+	f := &lifecycleFixture{testing: t, loc: storage.Locations{Home: t.TempDir()}, directory: t.TempDir(), id: tasks.ID(), model: "explicit-model", contract: "fixture-runtime-tools-v1", counts: map[string]int{}}
 	f.runtime = filepath.Join(t.TempDir(), "fixture-runtime")
 	if err := storage.Atomic(f.runtime, []byte("in-memory-managed-fixture-runtime-v1\n")); err != nil {
 		t.Fatal(err)
@@ -89,6 +90,7 @@ func (f *lifecycleFixture) run(c tasks.Continuation) (Outcome, error) {
 	if f.configure != nil {
 		f.configure(&e, managed)
 	}
+	managed.Worker = managedFixtureWorker(f.testing, f.store, managed.Worker)
 	request := f.request()
 	if f.requestOverride != nil {
 		request = f.requestOverride(request)
@@ -365,6 +367,7 @@ func TestLifecycleScheduledHistoricalPhaseKeepsOriginal(t *testing.T) {
 		return value.Map{"repository": f.store.Subject["repository"], "pr": f.store.Subject["pr"], "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": "test:phase", "resources": value.Map{"guidance": guidance}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": false, "go_reviewer_identity": value.MustDigest(r.Invocation), "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
 	}
 	managed := &ManagedWorker{Worker: worker, Store: f.store, Spec: spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
+	managed.Worker = managedFixtureWorker(t, f.store, managed.Worker)
 	e := Engine{Config: config.Loader{Locations: f.loc}, Lifecycle: f.control, Worker: managed}
 	r := Request{ID: f.id, Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-reviewers-run", Options: value.Map{"reviewers": []any{value.Map{"instructions": "phase", "schedule": "start"}, value.Map{"instructions": "blocking body"}}}}}
 	if out, err := e.Execute(ctx, r); err == nil || out.Complete || phaseCalls != 1 {

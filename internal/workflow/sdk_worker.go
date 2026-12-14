@@ -148,6 +148,13 @@ func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, erro
 	if b, err := json.Marshal(result); err == nil {
 		outcome.NativeReceipt, _ = value.Object(b)
 	}
+	// Managed acceptance must use authority recorded by the SDK boundary itself,
+	// including custom investigators without an optional result callback.
+	if ctx.Value(managedCompletionKey{}) != nil {
+		if saveErr := w.RecordResult(request, result); saveErr != nil {
+			e = errors.Join(e, saveErr)
+		}
+	}
 	if w.OnResult != nil {
 		if saveErr := w.OnResult(request, result); saveErr != nil {
 			e = errors.Join(e, saveErr)

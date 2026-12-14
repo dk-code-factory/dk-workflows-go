@@ -34,9 +34,9 @@ func TestManagedBoundaryResumeNewRunAndAssignmentChange(t *testing.T) {
 		calls++
 		report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
 		original, _ := value.Canonical(report)
-		return Outcome{ID: r.ID, Complete: true, Evidence: "fixture-task", Original: original,
+		return recordManagedFixture(t, store, r, Outcome{ID: r.ID, Complete: true, Evidence: "fixture-task", Original: original,
 			Report:        report,
-			NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
+			NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}}), nil
 	})
 	managed := ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: "run-1", Cycle: "cycle-1"}}
 	request := Request{ID: "review/start/0", Role: "reviewer", ReviewerPhase: "start", Inputs: value.Map{"head": "old-head", "base": "old-base", "target": "old-target"}, Invocation: config.Invocation{Instructions: "Review architecture", Schedule: "both"}}
@@ -107,8 +107,8 @@ func TestBoundaryFirstDeclarationRetainsLaterStageCompletion(t *testing.T) {
 		report := value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}}
 		original, _ := value.Canonical(report)
 		id := "fixture-" + strconv.Itoa(calls)
-		return Outcome{Complete: complete, Original: original, Report: report, Evidence: id,
-			NativeReceipt: value.Map{"taskId": id, "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
+		return recordManagedFixture(t, store, r, Outcome{Complete: complete, Original: original, Report: report, Evidence: id,
+			NativeReceipt: value.Map{"taskId": id, "text": string(original), "cost": value.Map{"status": "completed"}}}), nil
 	})
 	managed := &ManagedWorker{Store: store, Worker: worker, Start: tasks.StartOptions{Run: "run", Cycle: "cycle-1"}, Spec: func(_ context.Context, r Request) (value.Map, error) {
 		return value.Map{"repository": store.Subject["repository"], "pr": store.Subject["pr"],

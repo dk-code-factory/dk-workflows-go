@@ -324,6 +324,18 @@ the original native output. Missing or unfinished items retain successful primar
 analysis but block task success and dependent admission. Native receipts remain
 separately validated; checklist prose cannot establish external readiness.
 
+Primary SDK observations bind original text, invocation/task/cost identities,
+completed terminal status and provider/agent consistency to the SDK-owned immutable
+native-results authority and captured task assignment. Managed SDK workers record
+that authority independently of optional result callbacks. The store applies the
+same validator at initial recording, original reuse, replacement admission and
+terminal reconciliation. SDK-marked records, SDK-shaped maps and known Go SDK
+contracts cannot fall back to opaque native-host observations. Older SDK records
+without the compact reference must match their entire immutable receipt against
+existing assignment authority without rewriting history; missing authority blocks
+recovery. Explicit generic historical native-host contracts retain their declared
+binding, inventory, pass and driver requirements.
+
 Completion-only continuation reads the existing content-addressed assignment and
 supplies its original instructions, selected inputs/options and role alongside the
 primary report/reference to a bounded native check. It reconstructs the captured

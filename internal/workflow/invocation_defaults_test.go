@@ -85,8 +85,8 @@ func TestManagedPlanResumeKeepsReviewAndFinalizerFingerprints(t *testing.T) {
 				}
 				original := []byte(`{"complete":true,"findings":[],"evidence":[]}`)
 				id := fmt.Sprintf("fixture-%d", calls)
-				return Outcome{Complete: true, Original: original, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: id,
-					NativeReceipt: value.Map{"taskId": id, "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
+				return recordManagedFixture(t, store, r, Outcome{Complete: true, Original: original, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: id,
+					NativeReceipt: value.Map{"taskId": id, "text": string(original), "cost": value.Map{"status": "completed"}}}), nil
 			})
 			managed = &ManagedWorker{Store: store, Worker: worker, Start: tasks.StartOptions{Run: "run", Cycle: "cycle-1"}, Spec: func(_ context.Context, r Request) (value.Map, error) {
 				return value.Map{"repository": store.Subject["repository"], "pr": store.Subject["pr"], "task": value.Map{"id": r.ID, "instructions": "Fixture assignment"},

@@ -311,7 +311,7 @@ func TestManagedDecisionSelectionIsRecheckedBeforeAcceptingResult(t *testing.T) 
 					t.Fatal(err)
 				}
 				text := `{"complete":true,"findings":[],"evidence":[]}`
-				return Outcome{Complete: true, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Original: []byte(text), Evidence: "native-test", NativeReceipt: value.Map{"taskId": "native-test", "text": text, "cost": value.Map{"status": "completed"}}}, nil
+				return recordManagedFixture(t, store, r, Outcome{Complete: true, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Original: []byte(text), Evidence: "native-test", NativeReceipt: value.Map{"taskId": "native-test", "text": text, "cost": value.Map{"status": "completed"}}}), nil
 			})
 			managed := ManagedWorker{Store: store, Worker: worker, Spec: definition.Spec}
 			request := Request{ID: "review", Role: "reviewer", Invocation: config.Invocation{Options: value.Map{}}, Inputs: value.Map{"paths": []any{"source.go"}}}
@@ -586,10 +586,10 @@ func TestSemanticMatcherRecoversMiddleBatchAndContinues(t *testing.T) {
 	var prCalls int
 	prWorker := &ManagedWorker{Store: prStore, Recovery: recovery, Start: resumed.Start, Spec: func(context.Context, Request) (value.Map, error) {
 		return value.Map{"repository": prStore.Subject["repository"], "pr": prStore.Subject["pr"], "task": value.Map{"id": "review", "instructions": "Review after recovered investigation"}, "skill": value.Map{"identity": "test:review", "resources": value.Map{"guidance": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "fixture-v1", "passes": []any{}}}, nil
-	}, Worker: workerFunc(func(context.Context, Request) (Outcome, error) {
+	}, Worker: workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		prCalls++
 		text := `{"complete":true,"findings":[],"evidence":[]}`
-		return Outcome{Complete: true, Original: []byte(text), Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: "pr-native", NativeReceipt: value.Map{"taskId": "pr-native", "text": text, "cost": value.Map{"status": "completed"}}}, nil
+		return recordManagedFixture(t, prStore, r, Outcome{Complete: true, Original: []byte(text), Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: "pr-native", NativeReceipt: value.Map{"taskId": "pr-native", "text": text, "cost": value.Map{"status": "completed"}}}), nil
 	})}
 	if out, err := prWorker.Execute(ctx, Request{ID: "review", Role: "reviewer"}); err != nil || !out.Complete || prCalls != 1 {
 		t.Fatal("consumed investigation recovery leaked into PR worker", out, err, prCalls)

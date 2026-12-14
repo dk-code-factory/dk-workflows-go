@@ -93,6 +93,17 @@ func NativeReceiptReference(ctx context.Context, loc storage.Locations, assignme
 	}
 	return nativeReceiptReferencePath(ctx, path, assignment, id, original, native)
 }
+
+// PrimaryReceiptReference binds a managed primary to its captured assignment and
+// the SDK's immutable authority, independently of caller-built host observations.
+func (s *Store) PrimaryReceiptReference(ctx context.Context, c Capture, original []byte, native value.Map) (value.Map, error) {
+	id := value.String(native["taskId"])
+	path, err := nativeReceiptPathAt(filepath.Dir(s.Root), id)
+	if err != nil {
+		return nil, err
+	}
+	return nativeReceiptReferencePath(ctx, path, value.String(value.Obj(c.Components["task"])["id"]), id, original, native)
+}
 func nativeReceiptReferencePath(ctx context.Context, path, assignment, id string, original []byte, native value.Map) (value.Map, error) {
 	return terminalReceiptReferencePath(ctx, path, assignment, id, original, native, false)
 }

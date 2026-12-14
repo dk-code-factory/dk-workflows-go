@@ -327,7 +327,7 @@ func TestCompletionDirectValidatorAppliesToDerivedFindings(t *testing.T) {
 		out := Outcome{ID: r.ID, Complete: true, Report: report, Original: raw, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}
 		return recordCompletionFixture(t, f.loc, r, out), nil
 	})
-	worker := ManagedWorker{Store: f.store, Worker: sdk, Spec: f.definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
+	worker := ManagedWorker{Store: f.store, Worker: managedFixtureWorker(t, f.store, sdk), Spec: f.definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
 	calls := 0
 	request := Request{ID: "direct", Role: "verifier", Invocation: config.Invocation{Instructions: "Verify and report every material concern", Options: value.Map{}}, Validate: func(report value.Map) error {
 		calls++

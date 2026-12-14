@@ -261,7 +261,7 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 		r["reason"] = "changed_inputs"
 		return r
 	}
-	if problem := savedNativeDiagnostic(c, saved); problem != nil {
+	if problem := s.savedNativeDiagnostic(c, saved); problem != nil {
 		r["reason"] = problem["code"]
 		r["execution_diagnostic"] = problem
 		return r
@@ -341,8 +341,14 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			}
 		}
 		if entry["result"] != nil {
-			if _, err := s.Saved(entry); err != nil {
+			saved, err := s.Saved(entry)
+			if err != nil {
 				return err
+			}
+			if entry["claim"] == nil && saved["status"] == "complete" {
+				if problem := s.savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved); problem != nil {
+					return errors.New("invalid retained native evidence; preserve original claims and allowances")
+				}
 			}
 		}
 		if c.Checklist != nil && entry["claim"] == nil && entry["result"] != nil {
@@ -406,7 +412,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 						return errors.New("damaged scheduled reviewer capture")
 					}
 					originalCapture := Capture{Components: value.Obj(entry["components"])}
-					if problem := savedNativeDiagnostic(originalCapture, saved); problem != nil {
+					if problem := s.savedNativeDiagnostic(originalCapture, saved); problem != nil {
 						return fmt.Errorf("scheduled reviewer evidence invalid: %s", problem["code"])
 					}
 					result = value.Map{"action": "once_complete", "result": filepath.Join(s.Root, "results", value.String(value.Obj(entry["result"])["file"]))}
@@ -689,7 +695,7 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 			return e
 		}
 		if required {
-			problem := AssessNative(c.Components, claim, original, evidence)
+			problem := s.assessNative(c.Components, claim, original, evidence)
 			var encoded any
 			if evidence != nil {
 				encoded = base64.StdEncoding.EncodeToString(evidence)
@@ -817,7 +823,7 @@ func (s *Store) ValidateOriginal(key string, reference value.Map, expected ...st
 	} else if checks != nil && checks["outcome"] != "complete" || len(expected) > 0 && expected[0] != "" && (checks == nil || value.MustDigest(checks["contract"]) != expected[0]) {
 		return errors.New("required completion evidence is not accepted")
 	}
-	if problem := savedNativeDiagnostic(Capture{Components: components}, saved); problem != nil {
+	if problem := s.savedNativeDiagnostic(Capture{Components: components}, saved); problem != nil {
 		return fmt.Errorf("invalid original native evidence: %s", value.String(problem["code"]))
 	}
 	return nil
@@ -859,7 +865,7 @@ func (s *Store) TerminalAttempt(key, claim string) (value.Map, value.Map, error)
 	if saved["claim"] != claim || claim == "" || value.MustDigest(entry["components"]) != saved["fingerprint"] {
 		return nil, nil, errors.New("terminal native ownership or capture changed")
 	}
-	if problem := savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved); problem != nil {
+	if problem := s.savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved); problem != nil {
 		return nil, nil, fmt.Errorf("invalid terminal native evidence: %s", value.String(problem["code"]))
 	}
 	return saved, value.Obj(entry["result"]), nil
