@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -20,9 +21,27 @@ func (w *SDKWorker) ContinuationCapture(ctx context.Context, request Request, co
 	if err != nil {
 		return tasks.Capture{}, err
 	}
-	captured, err := tasks.ContinuationCapture(ctx, w.Directory, w.ExecutionIdentity(request, contract))
-	if err != nil {
-		return captured, err
+	execution := w.ExecutionIdentity(request, contract)
+	captured := tasks.Capture{Cacheable: value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])}
+	if paths := sourcePaths(request); paths == nil {
+		captured, err = tasks.ContinuationCapture(ctx, w.Directory, execution)
+		if err != nil {
+			return captured, err
+		}
+	} else {
+		resources := value.Map{}
+		capturer := tasks.NewContinuationResourceCapturer(ctx)
+		for _, path := range *paths {
+			resource, err := capturer.Capture(filepath.Join(w.Directory, path))
+			if errors.Is(err, os.ErrNotExist) {
+				resource, err = value.Map{"kind": "missing"}, nil
+			}
+			if err != nil {
+				return captured, err
+			}
+			resources[path] = resource
+		}
+		captured.Fingerprint = value.MustDigest(value.Map{"source": resources, "execution": execution})
 	}
 	options := request.Invocation.Options
 	behavior := value.Map{}

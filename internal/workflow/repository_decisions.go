@@ -488,15 +488,21 @@ func (r *Runtime) decisionQuery(ctx context.Context, request Request) (decisions
 	}
 	q.Directory = r.Directory
 	q.PR = r.PR
+	explicitPaths := q.Paths != nil
+	if paths := sourcePaths(request); paths != nil {
+		q.Paths = append([]string{}, (*paths)...)
+		explicitPaths = true
+	}
 	if q.Query == "" {
 		q.Query = request.Invocation.Instructions
 	}
-	if len(q.Paths) == 0 {
+	if !explicitPaths && len(q.Paths) == 0 {
 		for _, p := range value.List(request.Inputs["paths"]) {
 			q.Paths = append(q.Paths, value.String(p))
 		}
+		_, explicitPaths = request.Inputs["paths"]
 	}
-	if len(q.Paths) == 0 {
+	if !explicitPaths && len(q.Paths) == 0 {
 		s, err := r.decisionStore()
 		if err != nil {
 			return q, err

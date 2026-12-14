@@ -121,10 +121,10 @@ receipt through the existing task store. Missing explicit model/runtime contract
 or ignored inputs prevent reuse, even when captured hashes match. The plugin
 accepts the existing caller reuse-contract assertion only with the original request.
 Scheduled reviewer phases retain their separate historical assignment identity and
-validate original evidence without treating it as fresh source coverage. Changed inputs block affected continuation
-rather than overwrite originals or silently renew budgets. This conservative
-freshness boundary does not implement selective current-head invalidation or
-external PR lifecycle reconciliation. Completed outcomes are historical on first
+validate original evidence without treating it as fresh source coverage. Changed consumed inputs invalidate affected stage admission and its dependents
+without overwriting originals or silently renewing budgets. Scoped source/input
+selectors preserve unrelated completed siblings. External PR lifecycle
+reconciliation remains a separate controller obligation. Completed outcomes are historical on first
 and subsequent delivery; live CI/publication obligations retain their separate
 gates. A missing/damaged outcome or control record blocks recovery. Legacy plugin
 records without checkpoints are inspectable without automatic replay.
@@ -222,3 +222,37 @@ references; unknown or damaged history is not coerced. Local retry counts and
 ceilings must be nonnegative integral values, and current configuration cannot
 raise a valid retained lower ceiling. Managed/controller rows legitimately omit
 local ceilings because their native stores/journals own those budgets.
+
+
+Stage freshness uses the existing capture, outcome and task references. Accepted
+root request identity continues to pin instructions, selectors and permissions;
+leaf assignment identity is separate from changing predecessor/live evidence.
+Only the selected stage binding and consumed dependency results reach a leaf.
+Explicit empty path/input selections remain distinct from omitted selectors.
+The same path selection constrains broker reads, listings and writes. Managed
+source captures retain the global ignored-input guard and traversal limits;
+non-PR scopes share the continuation traversal budget. Selected effective policy,
+behavior, model/runtime contract and original/native validation stay mandatory.
+Repository-decision queries honor explicit empty scopes instead of expanding them
+to all changed files. Semantic workers cannot independently expand their selected
+knowledge through ambient catalog search/get tools.
+
+PR pins and explicitly consumed feedback are read before assignment capture and
+again before acceptance; inconsistent feedback/pin snapshots require refresh.
+A change between controller capture and native admission prevents launch even if
+a task claim has already been reserved. Changed completed work returns
+needs-refresh and pauses selected dependents; unrelated siblings keep valid
+originals. Reassessment still needs existing explicit run/cycle authorization.
+Fresh-session continuation of a successful semantic run rechecks these captures;
+live CI and feedback reobserve current evidence. Neither semantic reuse nor a
+historical boundary review grants publication/readiness coverage. Publication
+controllers remain unavailable where complete prerequisite gates are unported.
+
+An input change during managed execution adds one immutable stale-output artifact
+and its hash reference to the existing active claim/attempt. It preserves returned
+bytes and terminal receipt separately from successful-result eligibility, keeps
+claims and budgets intact, and is validated before explicit recovery. This small
+reference avoids reconstructing an already executed semantic attempt after a
+fresh-session restart; expected avoided semantic work justifies the storage and
+hashing cost. No measured API dollar savings are claimed. Missing or damaged
+original/native/stale evidence blocks admission instead of resetting history.

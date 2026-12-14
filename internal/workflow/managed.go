@@ -73,6 +73,10 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if w.Store == nil || w.Worker == nil || w.Spec == nil {
 		return Outcome{}, errors.New("managed leaf requires worker, store and capture definition")
 	}
+	request, e := bindStageInputs(request)
+	if e != nil {
+		return Outcome{ID: request.ID}, e
+	}
 	request, captured, start, e := w.prepare(ctx, request)
 	if e != nil {
 		return Outcome{ID: request.ID}, e
@@ -164,14 +168,14 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	defer captureCancel()
 	current, e := w.Spec(captureCtx, request)
 	if e != nil {
-		return result, errors.Join(workErr, e)
+		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, e))
 	}
 	fresh, e := tasks.CaptureSpec(captureCtx, current)
 	if e != nil {
-		return result, errors.Join(workErr, e)
+		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, e))
 	}
-	if fresh.Fingerprint != captured.Fingerprint {
-		return result, errors.Join(workErr, errors.New("task inputs changed during native execution; original claim retained"))
+	if fresh.Fingerprint != captured.Fingerprint || fresh.Cacheable != captured.Cacheable {
+		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, errors.New("task inputs changed during native execution; original claim retained")))
 	}
 	report := result.Report
 	if report == nil {
@@ -215,6 +219,13 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		}
 	}
 	return result, workErr
+}
+
+func (w *ManagedWorker) stale(ctx context.Context, captured tasks.Capture, claim value.Map, result Outcome, cause error) (Outcome, error) {
+	err := w.Store.RetainStale(ctx, captured, value.String(claim["id"]), result.Original, result.Report, result.NativeReceipt)
+	result.Complete, result.State = false, "blocked"
+	result.Report = value.Merge(result.Report, value.Map{"complete": false, "freshness": "needs-refresh"})
+	return result, errors.Join(cause, err)
 }
 
 // prepare is shared by execution and lifecycle capture so scheduled task IDs
@@ -400,13 +411,18 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	if d.Refresh != nil {
 		expected := value.String(value.Obj(request.Inputs["repository_decisions"])["selection_fingerprint"])
 		var err error
-		request, err = d.Refresh(ctx, request)
+		fresh, refreshErr := d.Refresh(ctx, request)
+		err = refreshErr
 		if err != nil {
 			return nil, err
 		}
-		if expected != "" && expected != value.String(value.Obj(request.Inputs["repository_decisions"])["selection_fingerprint"]) {
+		if expected != "" && expected != value.String(value.Obj(fresh.Inputs["repository_decisions"])["selection_fingerprint"]) {
 			return nil, errors.New("repository decisions changed since assignment selection; preserve current claims and select again")
 		}
+		if !value.Equal(request.Inputs, fresh.Inputs) {
+			return nil, errors.New("consumed evidence changed since assignment preparation; stage needs-refresh")
+		}
+		request = fresh
 	}
 	if !d.ReadOnly {
 		return nil, errors.New("managed editing requires an output-effect receipt; use explicit task recording until that port is verified")
@@ -464,7 +480,38 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	}
 	resources := value.Map{}
 	capturer := tasks.NewResourceCapturer(ctx)
-	for _, name := range strings.Split(string(files), "\x00") {
+	names := strings.Split(string(files), "\x00")
+	if paths := sourcePaths(request); paths != nil {
+		selected := []string{}
+		listed := map[string]bool{}
+		for _, name := range names {
+			if name != "" && sourceSelected(name, paths) {
+				selected = append(selected, name)
+				listed[name] = true
+			}
+		}
+		for _, name := range *paths {
+			if listed[name] {
+				continue
+			}
+			info, err := os.Stat(filepath.Join(d.Directory, name))
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				resources[name] = value.Map{"kind": "missing"}
+			case err != nil:
+				return nil, err
+			case info.IsDir():
+				// Descendant names/bytes come from the Git enumeration above.
+				// Never traverse ignored secret/generated files into snapshots.
+				resources[name] = value.Map{"kind": "directory"}
+			default:
+				resources[name] = value.Map{"kind": "uncaptured"}
+				cacheable = false
+			}
+		}
+		names = selected
+	}
+	for _, name := range names {
 		if name == "" {
 			continue
 		}
@@ -486,6 +533,9 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		invocation["schedule"] = request.Invocation.Schedule
 	}
 	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
+	if request.Binding != nil {
+		value.Obj(payload["request"])["binding"] = request.Binding
+	}
 	b, e := value.Canonical(payload)
 	if e != nil {
 		return nil, e

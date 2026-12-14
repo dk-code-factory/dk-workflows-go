@@ -234,6 +234,9 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			return errors.New("retained checklist needs its evidence validator; preserve original work")
 		}
 		if claim := value.Obj(entry["claim"]); claim != nil {
+			if err := s.validateStale(claim); err != nil {
+				return err
+			}
 			if claim["id"] != o.Recover {
 				result = value.Merge(described, value.Map{"action": "recover_required"})
 				return nil
@@ -409,6 +412,59 @@ func ReviewBudget(state value.Map) (value.Map, error) {
 func (s *Store) Finish(ctx context.Context, c Capture, claimID string, original []byte, report value.Map, status string) (value.Map, error) {
 	return s.FinishNative(ctx, c, claimID, original, report, status, nil)
 }
+
+// RetainStale keeps the returned bytes and terminal receipt for an input change
+// without completing or replacing the claim. Explicit recovery still owns any
+// future attempt; the original capture and consumed budgets remain unchanged.
+func (s *Store) RetainStale(ctx context.Context, c Capture, claimID string, original []byte, report, receipt value.Map) error {
+	return s.transaction(ctx, func(m value.Map) error {
+		entry := value.Obj(value.Obj(m["entries"])[c.Key])
+		claim := value.Obj(entry["claim"])
+		if claim["id"] != claimID || claim["fingerprint"] != c.Fingerprint {
+			return errors.New("stale result claim changed; preserve original evidence")
+		}
+		envelope := value.Map{"key": c.Key, "claim": claimID, "fingerprint": c.Fingerprint, "original": base64.StdEncoding.EncodeToString(original), "original_sha256": value.Hash(original), "normalized": report, "native_receipt": receipt, "freshness": "needs-refresh"}
+		digest := value.MustDigest(envelope)
+		path := filepath.Join(s.Root, "results", digest+".json")
+		if old, err := storage.Read(path); err == nil {
+			if !value.Equal(old, envelope) {
+				return errors.New("immutable stale result collision")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		} else if err = storage.Write(path, envelope); err != nil {
+			return err
+		}
+		claim["stale_result"] = value.Map{"file": digest + ".json", "hash": digest}
+		attempts := value.List(entry["attempts"])
+		if len(attempts) == 0 {
+			return errors.New("damaged retained attempt history")
+		}
+		value.Obj(attempts[len(attempts)-1])["stale_result"] = claim["stale_result"]
+		return nil
+	})
+}
+
+func (s *Store) validateStale(claim value.Map) error {
+	raw, exists := claim["stale_result"]
+	if !exists {
+		return nil
+	}
+	ref := value.Obj(raw)
+	hash := value.String(ref["hash"])
+	if !workflowHash.MatchString(hash) || ref["file"] != hash+".json" {
+		return errors.New("damaged stale result reference; preserve original claim")
+	}
+	saved, err := storage.Read(filepath.Join(s.Root, "results", hash+".json"))
+	if err != nil {
+		return err
+	}
+	original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
+	if err != nil || value.MustDigest(saved) != hash || value.Hash(original) != saved["original_sha256"] || saved["key"] != claim["key"] || saved["claim"] != claim["id"] || saved["fingerprint"] != claim["fingerprint"] || saved["freshness"] != "needs-refresh" {
+		return errors.New("damaged stale original evidence; preserve original claim")
+	}
+	return nil
+}
 func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, original []byte, report value.Map, status string, evidence []byte) (value.Map, error) {
 	if status != "complete" && status != "failed" && status != "incomplete" {
 		return nil, errors.New("unsupported completion status")
@@ -495,6 +551,9 @@ func (s *Store) CheckContinuation(key string, o StartOptions) error {
 	}
 	fingerprint := value.MustDigest(components)
 	if claim := value.Obj(entry["claim"]); claim != nil {
+		if err := s.validateStale(claim); err != nil {
+			return err
+		}
 		if o.Recover == "" || claim["id"] != o.Recover {
 			return errors.New("matching native recovery claim required before prerequisites")
 		}

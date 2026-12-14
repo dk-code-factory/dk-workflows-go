@@ -101,15 +101,20 @@ func Resource(path string) (value.Map, error) { return ResourceContext(context.B
 // ResourceCapturer shares a traversal budget across one command's resources.
 // It is used serially and discarded after the command.
 type ResourceCapturer struct {
-	ctx       context.Context
-	remaining int
+	ctx           context.Context
+	remaining     int
+	includeCaches bool
 }
 
 func NewResourceCapturer(ctx context.Context) *ResourceCapturer {
 	return &ResourceCapturer{ctx: ctx, remaining: resourceNodeLimit}
 }
 func (c *ResourceCapturer) Capture(path string) (value.Map, error) {
-	return resource(c.ctx, path, map[string]bool{}, &c.remaining)
+	return resourcePolicy(c.ctx, path, map[string]bool{}, &c.remaining, c.includeCaches)
+}
+
+func NewContinuationResourceCapturer(ctx context.Context) *ResourceCapturer {
+	return &ResourceCapturer{ctx: ctx, remaining: resourceNodeLimit, includeCaches: true}
 }
 func ResourceContext(ctx context.Context, path string) (value.Map, error) {
 	return NewResourceCapturer(ctx).Capture(path)

@@ -317,6 +317,16 @@ func repositoryEditLock(path string) (string, error) {
 }
 
 func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
+	return repositoryTools(directory, write, nil)
+}
+
+// ScopedRepositoryTools shares the capture selector with the native broker.
+// Empty scopes expose no source files, including through directory listings.
+func ScopedRepositoryTools(directory string, write bool, request Request) ([]agents.Tool, error) {
+	return repositoryTools(directory, write, sourcePaths(request))
+}
+
+func repositoryTools(directory string, write bool, paths *[]string) ([]agents.Tool, error) {
 	root, e := filepath.EvalSymlinks(directory)
 	if e != nil {
 		return nil, e
@@ -368,6 +378,9 @@ func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
 		path, e := resolve(args.Path, true)
 		if e != nil {
 			return nil, e
+		}
+		if !sourceSelected(args.Path, paths) {
+			return nil, errors.New("file is outside the assigned source scope")
 		}
 		info, e := os.Stat(path)
 		if e != nil {
@@ -427,13 +440,16 @@ func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
 				}
 				return nil
 			}
-			if len(files) >= args.Limit {
-				truncated = true
-				return fs.SkipAll
-			}
 			rel, e := filepath.Rel(root, p)
 			if e != nil {
 				return e
+			}
+			if !sourceSelected(filepath.ToSlash(rel), paths) {
+				return nil
+			}
+			if len(files) >= args.Limit {
+				truncated = true
+				return fs.SkipAll
 			}
 			files = append(files, filepath.ToSlash(rel))
 			return nil
@@ -455,6 +471,9 @@ func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
 			path, e := resolve(args.Path, false)
 			if e != nil {
 				return nil, e
+			}
+			if !sourceSelected(args.Path, paths) {
+				return nil, errors.New("file is outside the assigned source scope")
 			}
 			if e = ctx.Err(); e != nil {
 				return nil, e

@@ -23,6 +23,7 @@ type Request struct {
 	Contract        string                `json:"contract,omitempty"`
 	BehaviorRole    string                `json:"behavior_role,omitempty"`
 	ReviewerPhase   string                `json:"reviewer_phase,omitempty"`
+	Binding         *StageBinding         `json:"binding,omitempty"`
 	Validate        func(value.Map) error `json:"-"`
 	reviewersInPlan bool
 	seenReviewers   map[string]bool
@@ -84,6 +85,10 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	}
 	ancestors, _ := ctx.Value(invocationAncestorsKey{}).([]string)
 	if len(ancestors) == 0 {
+		request, err = bindTaskBindings(request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 		request, err = bindTaskDependencies(request)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
@@ -135,6 +140,13 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	if raw, exists := value.Obj(request.Inputs["task_bindings"])[request.ID]; exists {
+		binding, err := parseStageBinding(raw)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		request.Binding = binding
+	}
 	skill := config.CanonicalSkill(request.Invocation.Skill)
 	// Composite progress is derived from its child checkpoints, never copied as
 	// another aggregate result. Controllers retain their own mutation journals.
@@ -153,10 +165,19 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 		governing.Inputs = inputs
 	}
-	identity := value.MustDigest(value.Map{"request": governing, "execution": e.ExecutionIdentity})
+	identity := value.MustDigest(value.Map{"request": stageIdentity(governing), "execution": e.ExecutionIdentity})
 	managed, isManaged := e.Worker.(*ManagedWorker)
 	controller := e.Handlers[skill] != nil
-	liveCheck := controller && skill == "dk-workflows:dk-ci"
+	liveKind := ""
+	if controller {
+		switch skill {
+		case "dk-workflows:dk-ci":
+			liveKind = "ci"
+		case "dk-workflows:dk-pr-feedback-read":
+			liveKind = "feedback"
+		}
+	}
+	liveCheck := liveKind != ""
 	isManaged = isManaged && !controller
 	sdk, isSDK := e.Worker.(*SDKWorker)
 	isSDK = isSDK && !controller
@@ -175,7 +196,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		return Outcome{ID: request.ID}, err
 	}
 	var expectedChecks map[string]bool
-	if liveCheck && prior != nil {
+	if liveKind == "ci" && prior != nil {
 		expectedChecks, err = e.priorCIChecks(prior)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
@@ -234,13 +255,16 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 		if isManaged {
 			if err = managed.validateCheckpoint(prior, &captured, onceIdentity); err != nil {
-				return Outcome{ID: request.ID}, err
+				return needsRefresh(request.ID, err)
 			}
 		}
 	}
 	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if !controller && captured.Fingerprint != "" {
+		consumed["freshness_required"] = true
+	}
 	if liveCheck {
-		consumed["live_check"] = "ci"
+		consumed["live_check"] = liveKind
 	}
 	if isSDK {
 		consumed["native_receipt_required"] = true
@@ -250,6 +274,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	}
 	if isManaged {
 		consumed["managed_key"] = captured.Key
+	}
+	if prior["state"] == "succeeded" && !liveCheck && !value.Equal(prior["consumed"], consumed) {
+		return needsRefresh(request.ID, errors.New("stage inputs changed; original result and allowances retained"))
 	}
 	var out Outcome
 	var workErr error
@@ -297,6 +324,17 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 				if out.ID != request.ID || !outcomeSatisfied(out) {
 					return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
 				}
+				if !controller {
+					var fresh tasks.Capture
+					if isManaged {
+						fresh, _, err = managed.capture(ctx, prepared)
+					} else if e.Freshness != nil {
+						fresh, err = e.Freshness(ctx, prepared)
+					}
+					if err != nil || fresh.Fingerprint != captured.Fingerprint || fresh.Cacheable != captured.Cacheable {
+						return needsRefresh(request.ID, errors.Join(err, errors.New("consumed evidence changed during reuse")))
+					}
+				}
 				out.Reused, out.Historical = true, true
 				return out, nil
 			}
@@ -309,6 +347,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 				if c.Key != captured.Key {
 					return nil
 				}
+				if c.Fingerprint != captured.Fingerprint || c.Cacheable != captured.Cacheable {
+					return errors.New("stage needs-refresh before native admission; original claim retained")
+				}
 				return e.Lifecycle.NativeAdmission(ctx, request.ID, c.Key, claim)
 			})
 		}
@@ -320,7 +361,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	}
 
 	out.ID = request.ID
-	if liveCheck && out.Complete && workErr == nil {
+	if liveKind == "ci" && out.Complete && workErr == nil {
 		workErr = requireCurrentCIChecks(out, expectedChecks)
 	}
 	if !controller && !isManaged && e.Freshness != nil {
@@ -342,7 +383,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	out.Historical = !liveCheck
 	out.LiveCheck = ""
 	if liveCheck {
-		out.LiveCheck = "ci"
+		out.LiveCheck = liveKind
 	}
 	out.State = "blocked"
 	if out.Complete && workErr == nil {
@@ -419,7 +460,11 @@ func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []s
 	}
 }
 func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, error) {
-	request, err := ResolveRole(request)
+	request, err := bindStageInputs(request)
+	if err != nil {
+		return request, err
+	}
+	request, err = ResolveRole(request)
 	if err != nil {
 		return request, err
 	}
@@ -571,7 +616,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					failures[n] = ctx.Err()
 					return
 				}
-				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role}
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding}
 				child.ReviewerPhase = parent.ReviewerPhase
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior

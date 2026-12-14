@@ -201,7 +201,7 @@ func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, co
 	case "succeeded":
 		return row, retryLimit, nil
 	case "running", "interrupted":
-		if !(observe && value.Obj(row["consumed"])["live_check"] == "ci") && (controller || !inspect && Continued(ctx).Recover == "") {
+		if !(observe && liveObservation(row)) && (controller || !inspect && Continued(ctx).Recover == "") {
 			return nil, retryLimit, errors.New("interrupted task requires reconciliation of retained native or external effects")
 		}
 	case "blocked":
@@ -383,11 +383,17 @@ func (w *Workflow) Resume(ctx context.Context) error {
 
 func hasLiveChecks(m value.Map) bool {
 	for _, raw := range value.Obj(m["tasks"]) {
-		if value.Obj(value.Obj(raw)["consumed"])["live_check"] == "ci" {
+		row := value.Obj(raw)
+		if liveObservation(row) || value.Obj(row["consumed"])["freshness_required"] == true {
 			return true
 		}
 	}
 	return false
+}
+
+func liveObservation(row value.Map) bool {
+	kind := value.Obj(row["consumed"])["live_check"]
+	return kind == "ci" || kind == "feedback"
 }
 
 // RequiresLiveChecks prevents transport recovery from treating a historical CI

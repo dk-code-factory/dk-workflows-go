@@ -427,7 +427,7 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 				return nil, err
 			}
 			if live {
-				return nil, errors.New("workflow completion is still being retained; resume again after its owner releases to observe current CI")
+				return nil, errors.New("workflow completion is still being retained; resume again after its owner releases to recheck current evidence")
 			}
 		}
 		return public(j.r, true), nil
