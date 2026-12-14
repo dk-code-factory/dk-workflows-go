@@ -977,3 +977,107 @@ func TestDevelopmentMissingEnvelopeRetainsAdmittedAndDamagedLegacyHistory(t *tes
 		})
 	}
 }
+
+func TestDevelopmentMCPUnknownIDsNeverCreateAdmissionHistory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m := developmentManager(t, storage.Locations{Home: t.TempDir()})
+	c := clientFixture(t, m)
+	c.initialize(t)
+	for _, name := range []string{"link_development_pr", "resume_workflow", "workflow_status", "wait_workflow", "cancel_workflow"} {
+		id := tasks.ID()
+		args := value.Map{"id": id}
+		if name == "link_development_pr" {
+			args["pr"] = "https://github.com/o/r/pull/9"
+		}
+		c.send(t, name, "tools/call", toolParams(name, args))
+		if reply := c.reply(t); value.Obj(reply["result"])["isError"] != true {
+			t.Fatal("unknown ID accepted", name, reply)
+		}
+		if _, err := os.Stat(filepath.Join(m.root, id)); !os.IsNotExist(err) {
+			t.Fatal("unknown MCP operation manufactured history", name, err)
+		}
+	}
+	in := developmentInput(t)
+	c.send(t, "start-after-unknown", "tools/call", toolParams("start_workflow", in))
+	accepted := structured(t, c.reply(t))
+	id := value.String(accepted["id"])
+	if result := developmentReleased(t, m, id); result["state"] != "blocked" {
+		t.Fatal("unknown IDs poisoned subsequent admission", result)
+	}
+	c.send(t, "list-after-unknown", "tools/call", toolParams("list_workflows", value.Map{"directory": in.Directory}))
+	rows := value.List(structured(t, c.reply(t))["runs"])
+	if len(rows) != 1 || value.Obj(rows[0])["id"] != id {
+		t.Fatal("unknown IDs poisoned MCP list", rows)
+	}
+	c.send(t, "status-after-unknown", "tools/call", toolParams("workflow_status", value.Map{"id": id}))
+	if status := structured(t, c.reply(t)); status["id"] != id || status["state"] != "blocked" || status["original_request"] != in.Request {
+		t.Fatal("retained admission unavailable", status)
+	}
+	// Missing real ownership evidence must stay missing, with the original
+	// envelope and control retained. It is not an invitation to reset history.
+	lockPath := filepath.Join(m.root, id, ".lock")
+	envelope, _ := os.ReadFile(filepath.Join(m.root, id, "run.json"))
+	control, _ := os.ReadFile(filepath.Join(m.root, id, "control.json"))
+	unlock, err := storage.TryLockExisting(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"link_development_pr", "resume_workflow"} {
+		args := value.Map{"id": id}
+		if name == "link_development_pr" {
+			args["pr"] = "https://github.com/o/r/pull/9"
+		}
+		c.send(t, "owned-"+name, "tools/call", toolParams(name, args))
+		if reply := c.reply(t); value.Obj(reply["result"])["isError"] != true {
+			t.Fatal("foreign owner bypassed", name, reply)
+		}
+	}
+	unlock()
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/9"); err == nil {
+		t.Fatal("missing retained ownership accepted for link")
+	}
+	if _, err := m.Resume(ctx, id, tasks.Continuation{}); err == nil {
+		t.Fatal("missing retained ownership accepted for resume")
+	}
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatal("missing real ownership evidence recreated", err)
+	}
+	afterEnvelope, _ := os.ReadFile(filepath.Join(m.root, id, "run.json"))
+	afterControl, _ := os.ReadFile(filepath.Join(m.root, id, "control.json"))
+	if !bytes.Equal(envelope, afterEnvelope) || !bytes.Equal(control, afterControl) {
+		t.Fatal("ownership failure rewrote retained originals/history")
+	}
+	// A real preexisting unknown directory is different from an unknown probe:
+	// preserve its evidence and keep the ID-bearing reconciliation blocker.
+	foreignID := tasks.ID()
+	foreignLock := filepath.Join(m.root, foreignID, ".lock")
+	if err := storage.Atomic(foreignLock, []byte("foreign ownership evidence")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"link_development_pr", "resume_workflow"} {
+		args := value.Map{"id": foreignID}
+		if name == "link_development_pr" {
+			args["pr"] = "https://github.com/o/r/pull/9"
+		}
+		c.send(t, "foreign-"+name, "tools/call", toolParams(name, args))
+		if reply := c.reply(t); value.Obj(reply["result"])["isError"] != true {
+			t.Fatal("foreign history accepted", name, reply)
+		}
+	}
+	in.Request = "Distinct request after foreign evidence"
+	if _, err := m.Start(ctx, in); err == nil || !strings.Contains(err.Error(), foreignID) {
+		t.Fatal("real unknown history silently skipped", err)
+	}
+	if _, err := m.ListContext(ctx, ""); err == nil || !strings.Contains(err.Error(), foreignID) {
+		t.Fatal("listing hid unknown retained history", err)
+	}
+	foreignAfter, _ := os.ReadFile(foreignLock)
+	entries, _ := os.ReadDir(filepath.Dir(foreignLock))
+	if string(foreignAfter) != "foreign ownership evidence" || len(entries) != 1 {
+		t.Fatal("foreign history was reset or manufactured", string(foreignAfter), entries)
+	}
+}

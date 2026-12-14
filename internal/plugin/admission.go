@@ -80,7 +80,7 @@ func (m *Manager) partialAdmission(ctx context.Context, id string) (row value.Ma
 	state := "interrupted"
 	ownerPath := filepath.Join(control.Root, ".lock")
 	if _, statErr := os.Stat(ownerPath); statErr == nil {
-		unlock, lockErr := storage.TryLock(ownerPath)
+		unlock, lockErr := storage.TryLockExisting(ownerPath)
 		if lockErr == nil {
 			defer unlock()
 		} else if storage.LockHeld(lockErr) {

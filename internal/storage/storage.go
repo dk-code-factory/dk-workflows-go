@@ -157,7 +157,18 @@ func TryLock(path string) (func(), error) {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return nil, e
 	}
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	return tryLock(path, os.O_CREATE|os.O_RDWR)
+}
+
+// TryLockExisting acquires an existing ownership file without creating either
+// it or its parent. Observation and continuation must not manufacture history
+// for an unknown ID or replace missing ownership evidence.
+func TryLockExisting(path string) (func(), error) {
+	return tryLock(path, os.O_RDWR)
+}
+
+func tryLock(path string, flags int) (func(), error) {
+	f, e := os.OpenFile(path, flags, 0600)
 	if e != nil {
 		return nil, e
 	}

@@ -472,7 +472,7 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 		return nil, errors.New("damaged workflow run; retain state for recovery")
 	}
 	if !terminal(r.State) {
-		if unlock, err := storage.TryLock(filepath.Join(dir, ".lock")); err == nil {
+		if unlock, err := storage.TryLockExisting(filepath.Join(dir, ".lock")); err == nil {
 			defer unlock()
 			// Re-read under the lock: another process might have finished.
 			data, err = os.ReadFile(filepath.Join(dir, "run.json"))
@@ -702,9 +702,12 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		return public(j.r, true), nil
 	}
 	dir := filepath.Join(m.root, id)
-	unlock, err := storage.TryLock(filepath.Join(dir, ".lock"))
+	unlock, err := storage.TryLockExisting(filepath.Join(dir, ".lock"))
 	if err != nil {
-		return nil, errors.New("workflow is owned by another session; inspect its status")
+		if storage.LockHeld(err) {
+			return nil, errors.New("workflow is owned by another session; inspect its status")
+		}
+		return nil, fmt.Errorf("workflow %s ownership unavailable; preserve retained state: %w", id, err)
 	}
 	retained := false
 	defer func() {

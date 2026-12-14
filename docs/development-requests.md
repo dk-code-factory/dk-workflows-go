@@ -90,7 +90,9 @@ metadata in the existing control record before fallible policy/workspace setup.
 `develop list` and `develop status` expose missing-envelope preparations with
 `admission_status` and `resumable: false`. Their original control/workspace/native
 evidence remains in place. A known source/intent blocks its own replay while
-unrelated requests can continue; status probes create no replacement directories.
+unrelated requests can continue. Unknown-ID status, PR-link and resume calls
+create no directories or ownership files. Existing-run operations open only the
+retained ownership lock; missing ownership evidence fails without recreation.
 An accepted envelope that is missing is never reconstructed from routing data.
 
 Legacy records can use an existing fully validated workspace assignment to prove

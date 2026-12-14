@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,8 +57,39 @@ func developmentChild(t *testing.T, root string, args ...string) (*exec.Cmd, fun
 	child.Env = append(os.Environ(), "DK_DEVELOP_FIXTURE="+root, "DK_DEVELOP_ARGS="+string(encoded), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	child.WaitDelay = 250 * time.Millisecond
 	cleanup := isolateLifecycleHelper(child)
-	return child, func() { cancel(); cleanup() }
+	return child, sync.OnceFunc(func() { cancel(); cleanup() })
 }
+
+// startDevelopmentProcess owns the single Wait from successful Start onward.
+// Failure cleanup stops the isolated group and joins that same result; callers
+// may observe it repeatedly without a second os/exec Wait.
+func startDevelopmentProcess(t *testing.T, child *exec.Cmd, stop func()) (func() error, error) {
+	t.Helper()
+	done := make(chan struct{})
+	var waitErr error
+	started := false
+	t.Cleanup(func() {
+		stop()
+		if !started {
+			return
+		}
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("development child did not stop and reap within cleanup bound")
+		}
+	})
+	if err := child.Start(); err != nil {
+		return nil, err
+	}
+	started = true
+	go func() {
+		waitErr = child.Wait()
+		close(done)
+	}()
+	return func() error { <-done; return waitErr }, nil
+}
+
 func developmentCLI(t *testing.T, root string, args ...string) value.Map {
 	t.Helper()
 	child, cleanup := developmentChild(t, root, append([]string{"develop"}, args...)...)
@@ -193,7 +225,8 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			var diag bytes.Buffer
 			child.Stderr = &diag
-			if err = child.Start(); err != nil {
+			waitChild, err := startDevelopmentProcess(t, child, cleanup)
+			if err != nil {
 				t.Fatal(err)
 			}
 			encoder, decoder := json.NewEncoder(stdin), json.NewDecoder(stdout)
@@ -287,7 +320,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			if err = stdin.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if err = child.Wait(); err != nil {
+			if err = waitChild(); err != nil {
 				t.Fatal(err, diag.String())
 			}
 			after := developmentCLI(t, root, "status", "--id", id)
@@ -378,5 +411,69 @@ func TestDevelopmentCLIFailedPreparationRetainsInspectableID(t *testing.T) {
 	after, _ := os.ReadFile(filepath.Join(stateRoot, "plugin-runs", id, "control.json"))
 	if !bytes.Equal(before, after) {
 		t.Fatal("partial was reset during CLI recovery")
+	}
+}
+
+func TestDevelopmentAsyncFailureCleanupStopsAndReaps(t *testing.T) {
+	if root := os.Getenv("DK_DEVELOP_CLEANUP_FAILURE"); root != "" {
+		child, stop := developmentChild(t, root, "plugin", "serve", "--runtime", filepath.Join(root, "missing-runtime"))
+		var wait func() error
+		t.Cleanup(func() {
+			if child.Process == nil || child.ProcessState == nil || wait == nil {
+				t.Error("failure cleanup did not reap the started child")
+				return
+			}
+			// Both observations join the same Wait, including after cleanup.
+			first, second := wait(), wait()
+			if fmt.Sprint(first) != fmt.Sprint(second) {
+				t.Error("cleanup changed the retained Wait result")
+				return
+			}
+			if err := os.WriteFile(filepath.Join(root, "reaped"), []byte("single Wait complete"), 0600); err != nil {
+				t.Error(err)
+			}
+		})
+		stdin, err := child.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stdin.Close() })
+		wait, err = startDevelopmentProcess(t, child, stop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal("intentional protocol assertion failure after Start")
+	}
+	t.Parallel()
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDevelopmentAsyncFailureCleanupStopsAndReaps$", "-test.timeout=9s")
+	child.Env = append(os.Environ(), "DK_DEVELOP_CLEANUP_FAILURE="+root)
+	child.WaitDelay = 250 * time.Millisecond
+	stop := isolateLifecycleHelper(child)
+	defer stop()
+	var diagnostics bytes.Buffer
+	child.Stdout, child.Stderr = &diagnostics, &diagnostics
+	started := time.Now()
+	if err := child.Run(); err == nil || ctx.Err() != nil || !strings.Contains(diagnostics.String(), "intentional protocol assertion failure after Start") {
+		t.Fatal("failure fixture did not take expected assertion path", err, diagnostics.String())
+	}
+	if marker, err := os.ReadFile(filepath.Join(root, "reaped")); err != nil || string(marker) != "single Wait complete" || time.Since(started) > 7*time.Second {
+		t.Fatal("fatal assertion did not boundedly stop and reap", string(marker), err, diagnostics.String())
+	}
+}
+
+func TestDevelopmentAsyncStartFailureCleanupIsSafe(t *testing.T) {
+	stopped := false
+	t.Run("failed-start", func(t *testing.T) {
+		child := exec.Command(filepath.Join(t.TempDir(), "missing-child"))
+		wait, err := startDevelopmentProcess(t, child, func() { stopped = true })
+		if err == nil || wait != nil || child.Process != nil {
+			t.Fatal("fixture did not fail before process ownership", err)
+		}
+	})
+	if !stopped {
+		t.Fatal("failed Start skipped context/pipe cleanup")
 	}
 }

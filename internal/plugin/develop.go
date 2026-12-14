@@ -373,9 +373,12 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 	if !runID.MatchString(id) {
 		return nil, errors.New("invalid workflow run id")
 	}
-	unlock, err := storage.TryLock(filepath.Join(m.root, id, ".lock"))
+	unlock, err := storage.TryLockExisting(filepath.Join(m.root, id, ".lock"))
 	if err != nil {
-		return nil, errors.New("workflow is owned; wait for terminal status before linking")
+		if storage.LockHeld(err) {
+			return nil, errors.New("workflow is owned; wait for terminal status before linking")
+		}
+		return nil, fmt.Errorf("workflow %s ownership unavailable; preserve retained state: %w", id, err)
 	}
 	defer unlock()
 	b, err := os.ReadFile(filepath.Join(m.root, id, "run.json"))
