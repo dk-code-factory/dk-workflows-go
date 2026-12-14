@@ -37,6 +37,11 @@ func TestDevelopmentProcessBoundary(t *testing.T) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	if len(args) == 1 && args[0] == "diagnostic-exit" {
+		fmt.Fprintln(os.Stderr, "retained child diagnostic before stdout EOF")
+		_ = os.Stdout.Close()
+		os.Exit(2)
+	}
 	var err error
 	if len(args) > 0 && args[0] == "plugin" {
 		err = pluginCommand(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, loc)
@@ -88,6 +93,18 @@ func startDevelopmentProcess(t *testing.T, child *exec.Cmd, stop func()) (func()
 		close(done)
 	}()
 	return func() error { <-done; return waitErr }, nil
+}
+
+// A failed decode can precede the stderr copier's completion. Stop and join
+// the existing Wait owner before reading its buffer, including in Fatal args.
+func decodeDevelopmentReply(decoder *json.Decoder, stop func(), wait func() error, diagnostics *bytes.Buffer) (value.Map, error) {
+	var reply value.Map
+	if err := decoder.Decode(&reply); err != nil {
+		stop()
+		waitErr := wait()
+		return nil, fmt.Errorf("decode MCP response: %w; child: %v; stderr: %s", err, waitErr, diagnostics.String())
+	}
+	return reply, nil
 }
 
 func developmentCLI(t *testing.T, root string, args ...string) value.Map {
@@ -239,9 +256,9 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 				if err := encoder.Encode(value.Map{"jsonrpc": "2.0", "id": callID, "method": method, "params": params}); err != nil {
 					t.Fatal(err)
 				}
-				var reply value.Map
-				if err := decoder.Decode(&reply); err != nil {
-					t.Fatal(err, diag.String())
+				reply, err := decodeDevelopmentReply(decoder, cleanup, waitChild, &diag)
+				if err != nil {
+					t.Fatal(err)
 				}
 				if reply["jsonrpc"] != "2.0" || reply["id"] != callID || reply["error"] != nil || value.Obj(reply["result"]) == nil {
 					t.Fatal("invalid MCP response", reply)
@@ -475,5 +492,56 @@ func TestDevelopmentAsyncStartFailureCleanupIsSafe(t *testing.T) {
 	})
 	if !stopped {
 		t.Fatal("failed Start skipped context/pipe cleanup")
+	}
+}
+
+// Hold the real os/exec stderr copier after it receives the child's diagnostic.
+// The child can exit/close stdout while that diagnostic is still pending.
+type developmentDiagnosticGate struct {
+	buffer  *bytes.Buffer
+	started chan struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (g *developmentDiagnosticGate) Write(b []byte) (int, error) {
+	g.once.Do(func() { close(g.started) })
+	<-g.release
+	return g.buffer.Write(b)
+}
+
+func TestDevelopmentAsyncDecodeFailureJoinsDiagnosticWriter(t *testing.T) {
+	t.Parallel()
+	child, cleanup := developmentChild(t, t.TempDir(), "diagnostic-exit")
+	stdout, err := child.StdoutPipe()
+	if err != nil {
+		cleanup()
+		t.Fatal(err)
+	}
+	var diagnostics bytes.Buffer
+	release := make(chan struct{})
+	gate := &developmentDiagnosticGate{buffer: &diagnostics, started: make(chan struct{}), release: release}
+	child.Stderr = gate
+	stop := sync.OnceFunc(func() { close(release); cleanup() })
+	defer stop()
+	wait, err := startDevelopmentProcess(t, child, stop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gate.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("child diagnostic never reached the stderr copier")
+	}
+	started := time.Now()
+	_, decodeErr := decodeDevelopmentReply(json.NewDecoder(stdout), stop, wait, &diagnostics)
+	if decodeErr == nil || !strings.Contains(decodeErr.Error(), "EOF") || !strings.Contains(decodeErr.Error(), "retained child diagnostic before stdout EOF") {
+		t.Fatal("decode failure lost its cause or pending child diagnostic", decodeErr)
+	}
+	if child.ProcessState == nil || time.Since(started) > 5*time.Second {
+		t.Fatal("diagnostic failure did not boundedly join the reaped child")
+	}
+	if first, second := wait(), wait(); fmt.Sprint(first) != fmt.Sprint(second) {
+		t.Fatal("diagnostic observation changed single Wait result", first, second)
 	}
 }
