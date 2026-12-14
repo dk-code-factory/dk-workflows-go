@@ -22,6 +22,9 @@ func TestWorkflowReopenTransitionsOriginalsAndRetryCeiling(t *testing.T) {
 		}
 		return w
 	}
+	if _, err := CreateWorkflow(ctx, loc, id, ""); err != nil {
+		t.Fatal(err)
+	}
 	w := reopen()
 	if err := w.Admit(ctx, "request-and-permissions"); err != nil {
 		t.Fatal(err)
@@ -78,7 +81,7 @@ func TestWorkflowReopenTransitionsOriginalsAndRetryCeiling(t *testing.T) {
 func TestWorkflowInterruptedEffectsAndDurableStop(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	w, err := OpenWorkflow(storage.Locations{Home: t.TempDir()}, ID(), "")
+	w, err := CreateWorkflow(ctx, storage.Locations{Home: t.TempDir()}, ID(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +129,7 @@ func TestWorkflowInterruptedEffectsAndDurableStop(t *testing.T) {
 func TestWorkflowCompletedReferencesAndCorruptionFailClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	w, err := OpenWorkflow(storage.Locations{Home: t.TempDir()}, ID(), "")
+	w, err := CreateWorkflow(ctx, storage.Locations{Home: t.TempDir()}, ID(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,5 +161,52 @@ func TestWorkflowCompletedReferencesAndCorruptionFailClosed(t *testing.T) {
 	}
 	if err = w.Resume(ctx); err == nil {
 		t.Fatal("damaged state reset")
+	}
+}
+
+func TestWorkflowMutatorsNeverRecreateLostHistory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	id := ID()
+	w, err := CreateWorkflow(ctx, loc, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Admit(ctx, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Begin(ctx, "task", "assignment", true, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Finish(ctx, "task", []byte(`{"complete":true}`), true, false); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(w.Root, "control.json")
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func() error{
+		"admit":            func() error { return w.Admit(ctx, "request") },
+		"transition":       func() error { return w.Transition(ctx, "canceled") },
+		"check":            func() error { _, err := w.Check(ctx, "task", "assignment", true, 1); return err },
+		"begin":            func() error { _, err := w.Begin(ctx, "task", "assignment", true, 1); return err },
+		"observe":          func() error { _, err := w.BeginObservation(ctx, "task", "assignment", value.Map{}); return err },
+		"finish":           func() error { return w.Finish(ctx, "task", []byte(`{}`), true, false) },
+		"finish-run":       func() error { return w.FinishRun(ctx, "succeeded", []byte(`{}`)) },
+		"resume":           func() error { return w.Resume(ctx) },
+		"native-admission": func() error { return w.NativeAdmission(ctx, "task", "key", "claim") },
+		"before-admission": func() error { return w.ContinueBeforeAdmission(ctx, "task", value.Map{}) },
+		"live-check":       func() error { _, err := w.RequiresLiveChecks(ctx); return err },
+		"initial-create":   func() error { _, err := CreateWorkflow(ctx, loc, id, ""); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := mutate(); err == nil {
+				t.Fatal("lost history accepted")
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("control recreated", err)
+			}
+		})
 	}
 }

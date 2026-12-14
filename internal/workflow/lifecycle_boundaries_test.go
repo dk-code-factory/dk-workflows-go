@@ -299,7 +299,7 @@ func TestLifecycleNonPRCaptureIncludesReadableCacheDirectories(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := tasks.ID()
-			control, _ := tasks.OpenWorkflow(loc, id, "")
+			control, _ := tasks.CreateWorkflow(context.Background(), loc, id, "")
 			counts := 0
 			e := Engine{Config: config.Loader{Locations: loc}, Lifecycle: control, Freshness: func(ctx context.Context, _ Request) (tasks.Capture, error) {
 				return tasks.ContinuationCapture(ctx, root, execution)

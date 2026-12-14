@@ -23,6 +23,9 @@ func TestLifecycleRestartKeepsCompletedSiblingAndScopedBlocking(t *testing.T) {
 	ctx := context.Background()
 	loc := storage.Locations{Home: t.TempDir()}
 	id := tasks.ID()
+	if _, err := tasks.CreateWorkflow(ctx, loc, id, ""); err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	counts := map[string]int{}
 	worker := workerFunc(func(_ context.Context, r Request) (Outcome, error) {
@@ -79,6 +82,9 @@ func TestLifecycleCancellationPreventsWaitingTasksAndRetainsEffects(t *testing.T
 	defer cancel()
 	loc := storage.Locations{Home: t.TempDir()}
 	id := tasks.ID()
+	if _, err := tasks.CreateWorkflow(ctx, loc, id, ""); err != nil {
+		t.Fatal(err)
+	}
 	w, _ := tasks.OpenWorkflow(loc, id, "")
 	calls := 0
 	e := Engine{Lifecycle: w, Config: config.Loader{Locations: loc}, Concurrency: 1, Worker: workerFunc(func(_ context.Context, r Request) (Outcome, error) {
@@ -133,6 +139,9 @@ func TestLifecycleManagedContinuationPreservesOriginalsAndConsumedBudgets(t *tes
 	ctx := context.Background()
 	loc := storage.Locations{Home: t.TempDir()}
 	id := tasks.ID()
+	if _, err := tasks.CreateWorkflow(ctx, loc, id, ""); err != nil {
+		t.Fatal(err)
+	}
 	store, err := tasks.New(loc, "github.com/o/r", "https://github.com/o/r/pull/1", "")
 	if err != nil {
 		t.Fatal(err)

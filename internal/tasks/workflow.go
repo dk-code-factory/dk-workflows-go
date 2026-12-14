@@ -57,6 +57,33 @@ func OpenWorkflow(loc storage.Locations, id, checkout string) (*Workflow, error)
 	}
 	return &Workflow{Root: root}, nil
 }
+
+// CreateWorkflow is only for a new accepted run. Existing artifacts establish
+// prior ownership/history, even if the control file itself has been lost.
+func CreateWorkflow(ctx context.Context, loc storage.Locations, id, checkout string) (*Workflow, error) {
+	w, err := OpenWorkflow(loc, id, checkout)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	entries, err := os.ReadDir(w.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.Name() != ".lock" && entry.Name() != ".control.lock" {
+			return nil, errors.New("workflow already has retained history; control creation refused")
+		}
+	}
+	if err = storage.Write(filepath.Join(w.Root, "control.json"), value.Map{"schema": 1, "state": "queued", "tasks": value.Map{}}); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
 func (w *Workflow) transaction(ctx context.Context, fn func(value.Map) error) error {
 	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
 	if err != nil {
@@ -65,9 +92,7 @@ func (w *Workflow) transaction(ctx context.Context, fn func(value.Map) error) er
 	defer unlock()
 	path := filepath.Join(w.Root, "control.json")
 	m, err := storage.Read(path)
-	if errors.Is(err, os.ErrNotExist) {
-		m = value.Map{"schema": 1, "state": "queued", "tasks": value.Map{}}
-	} else if err != nil {
+	if err != nil {
 		return err
 	}
 	if !value.Equal(m["schema"], 1) || !WorkflowState(value.String(m["state"])) || value.Obj(m["tasks"]) == nil {
@@ -177,6 +202,15 @@ func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, co
 // Begin atomically rechecks admission after preparation and pins the evidence
 // actually consumed by the leaf. Original outcomes remain immutable references.
 func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bool, retryLimit int, evidence ...value.Map) (json.RawMessage, error) {
+	return w.begin(ctx, id, identity, controller, retryLimit, false, evidence...)
+}
+
+// BeginObservation refreshes a read-only live gate while retaining its previous
+// immutable outcome. It does not replenish native retries or observation time.
+func (w *Workflow) BeginObservation(ctx context.Context, id, identity string, evidence value.Map) (json.RawMessage, error) {
+	return w.begin(ctx, id, identity, true, -1, true, evidence)
+}
+func (w *Workflow) begin(ctx context.Context, id, identity string, controller bool, retryLimit int, observe bool, evidence ...value.Map) (json.RawMessage, error) {
 	var saved json.RawMessage
 	err := w.transaction(ctx, func(m value.Map) error {
 		row, limit, err := checkWorkflowTask(ctx, m, id, identity, controller, retryLimit, false)
@@ -197,8 +231,10 @@ func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bo
 				if err != nil {
 					return err
 				}
-				saved = b
-				return nil
+				if !observe {
+					saved = b
+					return nil
+				}
 			}
 		}
 		attempts := []any{}
@@ -276,12 +312,29 @@ func (w *Workflow) Resume(ctx context.Context) error {
 		if state == "queued" {
 			return nil
 		}
-		if err := WorkflowTransition(state, "queued"); err != nil {
+		if err := WorkflowTransition(state, "queued"); err != nil && !(state == "succeeded" && hasLiveChecks(m)) {
 			return err
 		}
 		m["state"] = "queued"
 		return nil
 	})
+}
+
+func hasLiveChecks(m value.Map) bool {
+	for _, raw := range value.Obj(m["tasks"]) {
+		if value.Obj(value.Obj(raw)["consumed"])["live_check"] == "ci" {
+			return true
+		}
+	}
+	return false
+}
+
+// RequiresLiveChecks prevents transport recovery from treating a historical CI
+// outcome as current readiness. Observation runs inside the ordinary engine.
+func (w *Workflow) RequiresLiveChecks(ctx context.Context) (bool, error) {
+	var live bool
+	err := w.transaction(ctx, func(m value.Map) error { live = hasLiveChecks(m); return nil })
+	return live, err
 }
 
 func IsContinuation(ctx context.Context) bool { return ctx.Value(continuationKey{}) != nil }

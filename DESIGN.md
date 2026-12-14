@@ -91,8 +91,10 @@ retry/fresh allowances. No new durable recovery state is added.
 Retained plugin requests now use the engine's task admission boundary. Workflow
 states are queued, running, blocked, succeeded, failed, canceled and interrupted.
 Only explicit continuation returns a stopped/blocked/interrupted request to the
-queue; success is final. The owner lock serializes continuation across servers.
-Cancellation writes the stop before signaling the runner, and each new task
+queue. Historical success remains retained; an explicit continuation reobserves
+live CI gates before claiming current readiness. The owner lock serializes
+continuation across servers. Cancellation attempts to write the stop before
+signaling the runner and still signals on persistence failure; each new task
 checks the stop under the control lock. Active work may still return receipts;
 its result cannot overwrite the stop. Interrupted deterministic controllers and
 non-PR native work cannot replay without a supported reconciliation path.
@@ -185,3 +187,22 @@ paid semantic work without inferring native evidence from normalized JSON. Missi
 or damaged originals block continuation while preserving current allowances and
 other completed evidence. Deterministic controllers remain governed by their own
 checkpoint/journal evidence, and managed native validation remains unchanged.
+
+A new accepted run explicitly creates its queued control. Every later mutator
+requires the retained control to exist and validate; loss cannot synthesize empty
+tasks or allowances. Owning cancellation signals active work even if persisting
+the stop fails, reports that failure, and leaves missing/damaged history intact
+for reconciliation. Initial creation refuses any existing retained run/artifacts.
+
+The deterministic `dk-ci` handler is a read-only live gate, distinct from
+checkpointed mutation controllers. Continuation re-enters its existing observation
+window and reads current exact-head GitHub checks; previous gate outcomes remain
+immutable attempt references and do not authorize dependent admission. Terminal
+transport recovery and explicit continuation after success also pass through this
+gate. Current success is required, and missing/unavailable, pending, failed,
+canceled, skipped or neutral checks cannot stand in for required successful
+checks without supported policy proof. Other completed work and consumed native
+allowances stay retained; CI observation does not restart CI or reset deadlines.
+Previously successful check identities must remain present and passing; the
+controller validates their original outcome references across failed observations
+so a disappeared check cannot be hidden by unrelated passing checks.

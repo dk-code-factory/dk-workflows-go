@@ -40,7 +40,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.control, err = tasks.OpenWorkflow(f.loc, f.id, "")
+	f.control, err = tasks.CreateWorkflow(context.Background(), f.loc, f.id, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestLifecycleSavedZeroRetryCeilingAndRecoveryOnlyLocalTask(t *testing.T) {
 				setLimit(0)
 			}
 			id := tasks.ID()
-			control, _ := tasks.OpenWorkflow(loc, id, "")
+			control, _ := tasks.CreateWorkflow(context.Background(), loc, id, "")
 			r := lifecyclePlan(id)
 			r.Inputs = nil
 			r.Invocation.Options["tasks"] = []any{value.Map{"skill": "test:blocked", "role": "reviewer"}}

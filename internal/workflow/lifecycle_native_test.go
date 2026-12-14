@@ -34,7 +34,7 @@ func newNativeContinuationFixture(t *testing.T) *nativeContinuationFixture {
 	f := &nativeContinuationFixture{loc: storage.Locations{Home: t.TempDir()}, directory: t.TempDir(), runtime: t.TempDir(), id: tasks.ID(), selection: "selection-original", calls: map[string]int{}, prepared: map[string]int{}, observed: map[string]value.Map{}, guidance: map[string]string{}}
 	f.loader = config.Loader{Locations: f.loc}
 	var err error
-	f.control, err = tasks.OpenWorkflow(f.loc, f.id, "")
+	f.control, err = tasks.CreateWorkflow(context.Background(), f.loc, f.id, "")
 	if err != nil {
 		t.Fatal(err)
 	}

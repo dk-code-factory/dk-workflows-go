@@ -394,6 +394,15 @@ func TestResumeReconcilesTerminalGapAndRejectsMissingCheckpoints(t *testing.T) {
 		t.Fatal("missing checkpoints replayed")
 	}
 	w, _ := tasks.OpenWorkflow(m.locations, id, in.Directory)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.CreateWorkflow(ctx, m.locations, id, in.Directory); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(path, r); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.Admit(ctx, "request"); err != nil {
 		t.Fatal(err)
 	}
@@ -405,4 +414,180 @@ func TestResumeReconcilesTerminalGapAndRejectsMissingCheckpoints(t *testing.T) {
 	if err != nil || result["state"] != "succeeded" || value.Obj(value.Obj(result["result"])["report"])["original"] != "retained" || calls != 0 {
 		t.Fatal(result, err, calls)
 	}
+}
+
+func TestCancelWithLostControlStopsOwnerWithoutRecreatingHistory(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"missing", "damaged"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ready := make(chan string, 1)
+			stopped := make(chan struct{})
+			calls := 0
+			var control *tasks.Workflow
+			m := testManager(t, func(context.Context, string, Input) (value.Map, error) {
+				return nil, errors.New("runner not installed")
+			})
+			// The fixture owns the manager's real locations and lifecycle, as its CLI does.
+			m.runner = func(ctx context.Context, id string, in Input) (value.Map, error) {
+				calls++
+				var err error
+				control, err = tasks.OpenWorkflow(m.locations, id, in.Directory)
+				if err != nil {
+					return nil, err
+				}
+				if err = control.Admit(ctx, "original-request-permissions"); err != nil {
+					return nil, err
+				}
+				if _, err = control.Begin(ctx, id+"/0", "immutable-sibling", true, 1); err != nil {
+					return nil, err
+				}
+				if err = control.Finish(ctx, id+"/0", []byte(`{"complete":false}`), false, false); err != nil {
+					return nil, err
+				}
+				if _, err = control.Begin(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true}), id+"/0", "immutable-sibling", true, 1); err != nil {
+					return nil, err
+				}
+				if err = control.Finish(ctx, id+"/0", []byte(`{"complete":true,"evidence":"original-native-receipt"}`), true, false); err != nil {
+					return nil, err
+				}
+				if _, err = control.Begin(ctx, id+"/1", "active-native", true, 1); err != nil {
+					return nil, err
+				}
+				ready <- id
+				<-ctx.Done()
+				close(stopped)
+				// A late teardown write must also refuse to manufacture replacement history.
+				err = control.FinishRun(context.Background(), "interrupted", []byte(`{"complete":false}`))
+				return value.Map{"complete": false, "unresolved_effect": "active-native"}, errors.Join(ctx.Err(), err)
+			}
+			row, err := m.Start(context.Background(), inputFixture(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(row["id"])
+			select {
+			case <-ready:
+			case <-time.After(5 * time.Second):
+				t.Fatal("retained sibling fixture did not reach active task")
+			}
+			path := filepath.Join(control.Root, "control.json")
+			history, err := storage.Read(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sibling := value.Obj(value.Obj(history["tasks"])[id+"/0"])
+			if sibling["state"] != "succeeded" || value.Int(sibling["retries"]) != 1 || value.Int(sibling["retry_limit"]) != 1 {
+				t.Fatal("fixture lacks consumed retry evidence", sibling)
+			}
+			original := value.Obj(sibling["result"])
+			if mode == "missing" {
+				err = os.Remove(path)
+			} else {
+				err = storage.Atomic(path, []byte(`{"schema":99}`))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = m.Cancel(id); err == nil {
+				t.Fatal("control loss was hidden")
+			}
+			select {
+			case <-stopped:
+			case <-time.After(5 * time.Second):
+				t.Fatal("persistence failure left native work running")
+			}
+			if row = waitTerminal(t, m, id); row["state"] != "canceled" || value.Obj(row["result"])["unresolved_effect"] != "active-native" {
+				t.Fatal(row)
+			}
+			if err = m.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "missing" {
+				if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("cancel/teardown recreated missing control", err)
+				}
+			} else {
+				raw, err := os.ReadFile(path)
+				if err != nil || string(raw) != `{"schema":99}` {
+					t.Fatal("damaged history replaced", string(raw), err)
+				}
+			}
+			if _, err = m.Resume(context.Background(), id, tasks.Continuation{Retry: true}); err == nil {
+				t.Fatal("closed server resumed")
+			}
+			reopened, err := New(context.Background(), m.locations, func(context.Context, string, Input) (value.Map, error) {
+				calls++
+				return value.Map{"complete": true}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				closing, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := reopened.Close(closing); err != nil {
+					t.Error(err)
+				}
+			})
+			if _, err = reopened.Resume(context.Background(), id, tasks.Continuation{Retry: true}); err == nil {
+				t.Fatal("lost task history replayed")
+			}
+			if calls != 1 {
+				t.Fatal("native replay/reset", calls)
+			}
+			raw, err := os.ReadFile(filepath.Join(control.Root, "outcomes", value.String(original["file"])))
+			if err != nil || value.Hash(raw) != original["hash"] {
+				t.Fatal("original sibling evidence lost", err)
+			}
+		})
+	}
+}
+
+func TestResumeActiveTerminalCICannotReturnHistoricalReadiness(t *testing.T) {
+	t.Parallel()
+	ready := make(chan string, 1)
+	m := testManager(t, func(ctx context.Context, id string, _ Input) (value.Map, error) {
+		ready <- id
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	row, err := m.Start(context.Background(), inputFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(row["id"])
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("owner did not start")
+	}
+	w, err := tasks.OpenWorkflow(m.locations, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err = w.Admit(ctx, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.BeginObservation(ctx, "ci", "ci-request", value.Map{"fingerprint": "", "live_check": "ci"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Finish(ctx, "ci", []byte(`{"complete":true}`), true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.FinishRun(ctx, "succeeded", []byte(`{"complete":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	// Pin the interval between the terminal envelope write and owner release.
+	m.mu.Lock()
+	j := m.active[id]
+	j.mu.Lock()
+	j.r.State, j.r.Result = "succeeded", value.Map{"complete": true}
+	j.mu.Unlock()
+	m.mu.Unlock()
+	if _, err = m.Resume(ctx, id, tasks.Continuation{}); err == nil || !strings.Contains(err.Error(), "observe current CI") {
+		t.Fatal("active terminal shortcut granted readiness", err)
+	}
+	j.cancel()
 }

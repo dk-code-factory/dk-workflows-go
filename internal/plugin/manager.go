@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -205,10 +206,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	control, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
-	if err == nil {
-		err = control.Transition(ctx, "queued")
-	}
+	_, err = tasks.CreateWorkflow(ctx, m.locations, id, in.Directory)
 	if err != nil {
 		unlock()
 		return nil, err
@@ -367,25 +365,27 @@ func (m *Manager) Wait(ctx context.Context, id string, duration time.Duration) (
 func (m *Manager) Cancel(id string) (value.Map, error) {
 	m.mu.Lock()
 	if j := m.active[id]; j != nil {
+		stopping, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		control, err := tasks.OpenWorkflow(m.locations, id, j.r.Input.Directory)
 		if err == nil {
-			err = control.Transition(context.Background(), "canceled")
+			err = control.Transition(stopping, "canceled")
 		}
-		if err != nil {
-			m.mu.Unlock()
-			return nil, err
-		}
+		stop()
+		// Loss of persistence must not leave the owning execution running.
 		j.cancel()
 		m.mu.Unlock()
 		j.mu.Lock()
 		if j.r.State == "queued" {
 			j.r.State, j.r.Error = "canceled", "queued workflow canceled before execution"
-			if err := m.save(j); err != nil {
+			if saveErr := m.save(j); saveErr != nil {
 				j.mu.Unlock()
-				return nil, err
+				return nil, errors.Join(err, saveErr)
 			}
 		}
 		j.mu.Unlock()
+		if err != nil {
+			return nil, fmt.Errorf("workflow stopped but cancellation could not be retained; preserve effects for reconciliation: %w", err)
+		}
 		return m.Status(id)
 	}
 	m.mu.Unlock()
@@ -417,6 +417,19 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	if j := m.active[id]; j != nil {
 		j.mu.Lock()
 		defer j.mu.Unlock()
+		if j.r.State == "succeeded" && j.r.Lifecycle == 1 {
+			control, err := tasks.OpenWorkflow(m.locations, id, j.r.Input.Directory)
+			if err != nil {
+				return nil, err
+			}
+			live, err := control.RequiresLiveChecks(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if live {
+				return nil, errors.New("workflow completion is still being retained; resume again after its owner releases to observe current CI")
+			}
+		}
 		return public(j.r, true), nil
 	}
 	dir := filepath.Join(m.root, id)
@@ -438,17 +451,14 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	if decodeRecord(data, &r) != nil || r.Schema != 1 || r.ID != id || !validState(r.State) {
 		return nil, errors.New("damaged workflow run; retain state for recovery")
 	}
-	if r.State == "succeeded" {
-		return public(r, true), nil
-	}
 	if r.Lifecycle != 1 {
+		if r.State == "succeeded" {
+			return public(r, true), nil
+		}
 		return nil, errors.New("legacy workflow has no lifecycle checkpoints; reconcile retained effects before new work")
 	}
 	if !terminal(r.State) {
 		r.State = "interrupted"
-	}
-	if err = tasks.WorkflowTransition(r.State, "queued"); err != nil {
-		return nil, err
 	}
 	if len(m.queue) == cap(m.queue) {
 		return nil, errors.New("workflow queue is full")
@@ -464,11 +474,21 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	if err != nil {
 		return nil, err
 	}
+	live, err := control.RequiresLiveChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r.State == "succeeded" && !live {
+		return public(r, true), nil
+	}
+	if err = tasks.WorkflowTransition(r.State, "queued"); err != nil && !(r.State == "succeeded" && live) {
+		return nil, err
+	}
 	completed, err := control.Completed(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if completed != nil {
+	if completed != nil && !live {
 		if err = control.ValidateLocalOriginals(ctx, m.locations); err != nil {
 			return nil, err
 		}

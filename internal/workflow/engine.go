@@ -155,6 +155,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	identity := value.MustDigest(value.Map{"request": governing, "execution": e.ExecutionIdentity})
 	managed, isManaged := e.Worker.(*ManagedWorker)
 	controller := e.Handlers[skill] != nil
+	liveCheck := controller && skill == "dk-workflows:dk-ci"
 	isManaged = isManaged && !controller
 	sdk, isSDK := e.Worker.(*SDKWorker)
 	isSDK = isSDK && !controller
@@ -165,6 +166,13 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	prior, err := e.Lifecycle.Check(ctx, request.ID, identity, controller || !isManaged, retryLimit)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
+	}
+	var expectedChecks map[string]bool
+	if liveCheck && prior != nil {
+		expectedChecks, err = e.priorCIChecks(prior)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 	}
 	if isSDK && prior["state"] == "succeeded" {
 		raw, err := e.Lifecycle.Outcome(prior)
@@ -224,6 +232,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 	}
 	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if liveCheck {
+		consumed["live_check"] = "ci"
+	}
 	if isSDK {
 		consumed["native_receipt_required"] = true
 	}
@@ -267,7 +278,11 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 				}
 			}
 			var saved json.RawMessage
-			saved, err = e.Lifecycle.Begin(ctx, request.ID, identity, controller || !isManaged, retryLimit, consumed, before)
+			if liveCheck {
+				saved, err = e.Lifecycle.BeginObservation(ctx, request.ID, identity, consumed)
+			} else {
+				saved, err = e.Lifecycle.Begin(ctx, request.ID, identity, controller || !isManaged, retryLimit, consumed, before)
+			}
 			if err == nil && saved != nil {
 				if err = json.Unmarshal(saved, &out); err != nil {
 					return Outcome{ID: request.ID}, err
@@ -298,6 +313,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	}
 
 	out.ID = request.ID
+	if liveCheck && out.Complete && workErr == nil {
+		workErr = requireCurrentCIChecks(out, expectedChecks)
+	}
 	if !controller && !isManaged && e.Freshness != nil {
 		current, err := e.Freshness(ctx, prepared)
 		if err != nil || current.Fingerprint != captured.Fingerprint || current.Cacheable != captured.Cacheable {
@@ -312,9 +330,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		out.Complete = false
 		out.Error = workErr.Error()
 	}
-	// Lifecycle completion is historical even on first delivery, keeping dependent
-	// input identities stable across restart. Live readiness needs fresh evidence.
-	out.Historical = true
+	// Semantic/controller completion is historical even on first delivery. The CI
+	// gate has just observed current evidence and is never delivered from cache.
+	out.Historical = !liveCheck
 	out.State = "blocked"
 	if out.Complete && workErr == nil {
 		out.State = "succeeded"
