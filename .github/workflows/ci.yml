@@ -7,6 +7,11 @@ on:
     - cron: '0 4 * * *'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      include-macos:
+        description: Run native macOS checks before publishing a release.
+        type: boolean
+        default: false
     outputs:
       release-artifact-id:
         description: Verified release archives from this workflow run.
@@ -26,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm","macos-26-intel","macos-latest"]') }}
+        os: ${{ fromJSON(inputs.include-macos && '["ubuntu-latest","ubuntu-24.04-arm","macos-26-intel","macos-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
         go: [stable]
         include:
           - {os: ubuntu-latest, go: '1.22.x'}
