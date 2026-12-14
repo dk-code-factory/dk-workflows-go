@@ -23,6 +23,7 @@ func TestDecisionPolicyFinalizersStayOutsideOriginalBodySlot(t *testing.T) {
 		for _, exact := range []bool{false, true} {
 			for _, ambiguous := range []bool{false, true} {
 				t.Run(fmt.Sprintf("routed=%v/exact=%v/ambiguous=%v", routed, exact, ambiguous), func(t *testing.T) {
+					t.Parallel()
 					ctx := context.Background()
 					loc := storage.Locations{Home: t.TempDir()}
 					id, dir := tasks.ID(), t.TempDir()
@@ -126,6 +127,7 @@ func TestDecisionPolicyPreparedSelectedContextBindsClarification(t *testing.T) {
 	t.Parallel()
 	for _, changed := range []string{"feedback", "head", "base", "target", "policy", "unselected-feedback", "unselected-policy", "equivalent"} {
 		t.Run(changed, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			loc := storage.Locations{Home: t.TempDir()}
 			id := tasks.ID()
@@ -250,6 +252,7 @@ func TestDecisionPolicyEarlyAdmissionStopsBeforeContextPreparation(t *testing.T)
 	t.Parallel()
 	for _, invalid := range []string{"whole-stop", "stale-source", "corrupt-retained-profile"} {
 		t.Run(invalid, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			loc := storage.Locations{Home: t.TempDir()}
 			id := tasks.ID()

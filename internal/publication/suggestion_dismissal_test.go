@@ -38,8 +38,10 @@ func newFinding() *findingFixture {
 	return &findingFixture{state: value.Map{"automated_id": "255328639", "source": "code_quality", "is_dismissed": false, "viewer_can_dismiss": true, "dismissal_reason": nil, "dismissed_by": nil, "dismissal_options": []any{"WONT_FIX", "FALSE_POSITIVE"}, "actor": value.Map{"id": 7, "login": "user7"}}}
 }
 func TestDismissalRecoveryNeverResends(t *testing.T) {
+	t.Parallel()
 	for _, lost := range []bool{false, true} {
 		t.Run(fmt.Sprint(lost), func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			f := newSuggestionFixture()
 			p := f.publisher()
@@ -69,6 +71,7 @@ func TestDismissalRecoveryNeverResends(t *testing.T) {
 	}
 }
 func TestDismissalRequiresOriginalFindingPermissionAndActor(t *testing.T) {
+	t.Parallel()
 	for _, change := range []func(*findingFixture){func(w *findingFixture) { w.state["actor"] = value.Map{"id": 8, "login": "user8"} }, func(w *findingFixture) { w.state["viewer_can_dismiss"] = false }, func(w *findingFixture) { w.state["is_dismissed"] = true }, func(w *findingFixture) { w.state["dismissal_options"] = []any{} }} {
 		f := newSuggestionFixture()
 		p := f.publisher()
@@ -86,6 +89,7 @@ func TestDismissalRequiresOriginalFindingPermissionAndActor(t *testing.T) {
 	}
 }
 func TestDismissalPolicyIsExplicitOptIn(t *testing.T) {
+	t.Parallel()
 	l := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
 	for _, owner := range []string{"dk-workflows:dk-pr-fix", "dk-workflows:dk-pr-review"} {
 		if err := ConfigAuthorization(l, owner, "github.com/o/r", "", nil)(context.Background(), "dismiss-suggestion", nil); err == nil {

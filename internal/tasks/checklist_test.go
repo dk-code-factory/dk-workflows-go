@@ -38,6 +38,7 @@ func pendingCompletion(t *testing.T) (*Store, Capture) {
 	return s, c
 }
 func TestCompletionExhaustionPreservesPrimaryAndBudgets(t *testing.T) {
+	t.Parallel()
 	s, c := pendingCompletion(t)
 	before, _ := s.Read()
 	original := value.Clone(value.Obj(value.Obj(before["entries"])[c.Key])["result"])
@@ -72,8 +73,10 @@ func TestCompletionExhaustionPreservesPrimaryAndBudgets(t *testing.T) {
 	}
 }
 func TestCompletionUnsupportedOrDamagedStateBlocksRecovery(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"schema", "result", "contract", "allowance", "disposition", "native attempt"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			s, c := pendingCompletion(t)
 			m, _ := s.Read()
 			entry := value.Obj(value.Obj(m["entries"])[c.Key])
@@ -107,6 +110,7 @@ func TestCompletionUnsupportedOrDamagedStateBlocksRecovery(t *testing.T) {
 	}
 }
 func TestCompletionRejectsInvalidReceiptAndChangedInputs(t *testing.T) {
+	t.Parallel()
 	s, c := pendingCompletion(t)
 	round, err := s.BeginCompletion(context.Background(), c)
 	if err != nil {
@@ -131,6 +135,7 @@ func TestCompletionRejectsInvalidReceiptAndChangedInputs(t *testing.T) {
 	}
 }
 func TestCompletionContractRefreshDoesNotRepeatPrimary(t *testing.T) {
+	t.Parallel()
 	s, _, c := testStore(t)
 	c.Checklist = CompletionChecklist()
 	started, _ := s.Start(context.Background(), c, StartOptions{})
@@ -175,8 +180,10 @@ func completionNativeFixture(t *testing.T, s *Store, c Capture, round string, or
 }
 
 func TestCompletionContractChangesPreserveEveryUnresolvedSubmission(t *testing.T) {
+	t.Parallel()
 	for _, disposition := range []string{"running", "interrupted", "uncertain"} {
 		t.Run(disposition, func(t *testing.T) {
+			t.Parallel()
 			s, c := pendingCompletion(t)
 			state, err := s.BeginCompletion(context.Background(), c)
 			if err != nil {
@@ -206,8 +213,10 @@ func TestCompletionContractChangesPreserveEveryUnresolvedSubmission(t *testing.T
 	}
 }
 func TestCompletionGeneratedAdmissionPreservesExistingRecoveryGates(t *testing.T) {
+	t.Parallel()
 	for _, gate := range []string{"legacy pending", "legacy unsupported", "invalidated", "once missing", "once changed"} {
 		t.Run(gate, func(t *testing.T) {
+			t.Parallel()
 			s, c := pendingCompletion(t)
 			m, _ := s.Read()
 			entry := value.Obj(value.Obj(m["entries"])[c.Key])
@@ -261,8 +270,10 @@ func acceptedCompletion(t *testing.T) (*Store, Capture) {
 	return s, c
 }
 func TestCompletionRehashedUnsupportedArtifactsAndClaimsBlockRecovery(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"claim", "schema", "round format", "foreign round", "normalized report", "native ref", "native original missing", "native authority foreign", "native cost identity"} {
 		t.Run(damage, func(t *testing.T) {
+			t.Parallel()
 			s, c := acceptedCompletion(t)
 			m, _ := s.Read()
 			entry := value.Obj(value.Obj(m["entries"])[c.Key])
@@ -330,8 +341,10 @@ func TestCompletionRehashedUnsupportedArtifactsAndClaimsBlockRecovery(t *testing
 	}
 }
 func TestCompletionForeignOrMissingNativeAuthorityPreventsAcceptance(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"missing", "foreign assignment", "different round", "different result", "bad cost"} {
 		t.Run(damage, func(t *testing.T) {
+			t.Parallel()
 			s, c := pendingCompletion(t)
 			state, _ := s.BeginCompletion(context.Background(), c)
 			round := value.String(state["round"])
@@ -372,6 +385,7 @@ func TestCompletionForeignOrMissingNativeAuthorityPreventsAcceptance(t *testing.
 }
 
 func TestCompletionReportRetainsFindingsFromEarlierRoundsAndContractRefresh(t *testing.T) {
+	t.Parallel()
 	s, c := pendingCompletion(t)
 	for n := 0; n < 2; n++ {
 		state, err := s.BeginCompletion(context.Background(), c)
@@ -434,6 +448,7 @@ func TestCompletionReportRetainsFindingsFromEarlierRoundsAndContractRefresh(t *t
 }
 
 func TestCompletionActiveReplacementOwnsItsCaptureAndMissingClaimBlocksReuse(t *testing.T) {
+	t.Parallel()
 	s, c := acceptedCompletion(t)
 	changed := c
 	changed.Components = value.Clone(c.Components).(value.Map)
@@ -465,8 +480,10 @@ func TestCompletionActiveReplacementOwnsItsCaptureAndMissingClaimBlocksReuse(t *
 }
 
 func TestFailedCompletionArtifactAndAuthorityRemainValidated(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"missing authority", "foreign authority", "corrupt authority", "unsupported artifact", "changed round", "changed original"} {
 		t.Run(damage, func(t *testing.T) {
+			t.Parallel()
 			s, c := pendingCompletion(t)
 			state, err := s.BeginCompletion(context.Background(), c)
 			if err != nil {

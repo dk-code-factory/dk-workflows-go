@@ -14,6 +14,7 @@ import (
 )
 
 func TestSuggestionCLIInspectionAndMissingSessionDismissal(t *testing.T) {
+	// Keep serial: the CLI fixture changes process-wide PATH and web-session environment.
 	t.Setenv("DK_WORKFLOWS_GITHUB_WEB_COOKIE", "")
 	const pr = "https://github.com/o/r/pull/1"
 	head := strings.Repeat("a", 40)

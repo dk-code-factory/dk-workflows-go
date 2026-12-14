@@ -86,6 +86,7 @@ func TestDecisionPolicyHoistedReviewersRetainEveryOriginalStage(t *testing.T) {
 	for _, schedule := range []string{"start", "both"} {
 		for _, shared := range []bool{false, true} {
 			t.Run(schedule+"/shared="+fmt.Sprint(shared), func(t *testing.T) {
+				t.Parallel()
 				ctx := context.Background()
 				loc := storage.Locations{Home: t.TempDir()}
 				id := tasks.ID()
@@ -164,6 +165,7 @@ func TestDecisionPolicyClarificationRequiresEquivalentSemanticAssignments(t *tes
 	t.Parallel()
 	for _, difference := range []string{"equivalent", "instructions", "options"} {
 		t.Run(difference, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			loc := storage.Locations{Home: t.TempDir()}
 			id := tasks.ID()
@@ -275,6 +277,7 @@ func TestDecisionPolicyCompletedReuseRechecksGoverningSourceAtAcceptance(t *test
 	t.Parallel()
 	for _, when := range []string{"preparation", "capture", "acceptance-capture"} {
 		t.Run(when, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			loc := storage.Locations{Home: t.TempDir()}
 			repository := "remote:github.com/o/r"

@@ -198,6 +198,7 @@ func TestValidationHistoricalSuccessRequiresExplicitKnownReuseInputs(t *testing.
 	t.Parallel()
 	for _, mode := range []string{"missing contract", "unknown checkout", "ignored input"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			r, request := nativeValidationFixture(t, "ci", map[string]string{
 				"answer.go":      "package fixture\n",
 				"answer_test.go": "package fixture\nimport(\"testing\";\"os\")\nfunc TestSelected(t *testing.T){f,e:=os.OpenFile(\"executions\",os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{t.Fatal(e)};defer f.Close();if _,e=f.WriteString(\"run\\n\");e!=nil{t.Fatal(e)}}\n",

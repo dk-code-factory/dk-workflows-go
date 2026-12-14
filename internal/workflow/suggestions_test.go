@@ -46,6 +46,7 @@ func suggestionRuntime(t *testing.T) *Runtime {
 }
 
 func TestStructuredSuggestionActionsUseGoWithoutNativeWorker(t *testing.T) {
+	t.Parallel()
 	r := suggestionRuntime(t)
 	request := Request{ID: "suggestion", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-address"}, Inputs: value.Map{"action": "suggestion-inspect", "comment_id": 4902140698}}
 	out, err := r.Engine.Execute(context.Background(), request)
@@ -60,6 +61,7 @@ func TestStructuredSuggestionActionsUseGoWithoutNativeWorker(t *testing.T) {
 }
 
 func TestSuggestionValidationUsesExactPublishedHead(t *testing.T) {
+	t.Parallel()
 	r := suggestionRuntime(t)
 	for _, head := range []string{strings.Repeat("a", 40), strings.Repeat("c", 40)} {
 		input := value.Map{"operation": "retained", "status": "verified", "receipt": value.Map{"commit": head}}
@@ -78,6 +80,7 @@ func TestSuggestionValidationUsesExactPublishedHead(t *testing.T) {
 }
 
 func TestSuggestionFailedCIKeepsCommitReceiptForResume(t *testing.T) {
+	t.Parallel()
 	r := suggestionRuntime(t)
 	api := r.API
 	failing := true
@@ -101,6 +104,7 @@ func TestSuggestionFailedCIKeepsCommitReceiptForResume(t *testing.T) {
 }
 
 func TestUnstructuredFeedbackRetainsNativeLeafBoundary(t *testing.T) {
+	t.Parallel()
 	r := suggestionRuntime(t)
 	if err := r.Engine.Preflight(Request{ID: "ordinary", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-address"}}); err == nil {
 		t.Fatal("unstructured feedback bypassed native preflight")
@@ -111,8 +115,10 @@ func TestUnstructuredFeedbackRetainsNativeLeafBoundary(t *testing.T) {
 }
 
 func TestSuggestionCommitPreservesOwningInvocationPermissions(t *testing.T) {
+	t.Parallel()
 	for _, owner := range []string{"dk-workflows:dk-pr-fix", "dk-workflows:dk-pr-review"} {
 		t.Run(owner, func(t *testing.T) {
+			t.Parallel()
 			r := suggestionRuntime(t)
 			r.API = decisionAPI(func(context.Context, string, string, value.Map) (any, error) {
 				t.Fatal("denied commit reached GitHub")
@@ -175,6 +181,7 @@ func dismissalWorkflow(t *testing.T) (*Runtime, Request) {
 	return r, request
 }
 func TestStructuredDismissalDoesNotRunCommitCI(t *testing.T) {
+	t.Parallel()
 	r, request := dismissalWorkflow(t)
 	out, err := r.Engine.Execute(context.Background(), request)
 	if err != nil || !out.Complete {
@@ -194,6 +201,7 @@ func TestStructuredDismissalDoesNotRunCommitCI(t *testing.T) {
 }
 
 func TestSuggestionInspectionReentersRetainedController(t *testing.T) {
+	t.Parallel()
 	r := suggestionRuntime(t)
 	ctx := context.Background()
 	control, err := tasks.CreateWorkflow(ctx, r.Locations, tasks.ID(), "")
@@ -226,6 +234,7 @@ func TestSuggestionInspectionReentersRetainedController(t *testing.T) {
 	}
 }
 func TestUnstructuredFeedbackKeepsRetainedNativeFreshness(t *testing.T) {
+	t.Parallel()
 	r := suggestionRuntime(t)
 	ctx := context.Background()
 	control, err := tasks.CreateWorkflow(ctx, r.Locations, tasks.ID(), "")
@@ -258,6 +267,7 @@ func TestUnstructuredFeedbackKeepsRetainedNativeFreshness(t *testing.T) {
 }
 
 func TestRetainedDismissalReconcilesInterruptionAndRechecksPermission(t *testing.T) {
+	t.Parallel()
 	r, request := dismissalWorkflow(t)
 	request.Inputs["action"] = "suggestion-dismiss"
 	ctx, cancel := context.WithCancel(context.Background())

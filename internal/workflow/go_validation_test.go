@@ -88,6 +88,7 @@ func TestValidationGoSelectionsRejectUnknownFunctionsAndEscapes(t *testing.T) {
 }
 
 func TestValidationGoMalformedTestSignature(t *testing.T) {
+	t.Parallel()
 	r, _ := nativeValidationFixture(t, "ci", map[string]string{"test_test.go": "package fixture\nfunc TestFake(){}\n"}, config.GoTestSelection{Path: "test_test.go", Name: "TestFake"})
 	if _, err := GoTestOperations(r.Directory, []config.GoTestSelection{{Path: "test_test.go", Name: "TestFake"}}); err == nil || !strings.Contains(err.Error(), "wrong signature") {
 		t.Fatal("malformed signature admitted", err)

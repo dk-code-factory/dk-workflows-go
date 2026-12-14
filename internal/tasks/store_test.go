@@ -155,8 +155,10 @@ func TestDamagedManifestNeverReset(t *testing.T) {
 }
 
 func TestSnapshotOnlyLegacyHistoryNeverReinitializes(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []string{"snapshot", "empty input directory", "input file", "unreadable input target", "unknown retained file", "damaged marker", "marker directory"} {
 		t.Run(shape, func(t *testing.T) {
+			t.Parallel()
 			s, _, c := testStore(t)
 			input := filepath.Join(s.Root, "inputs")
 			switch shape {
@@ -205,6 +207,7 @@ func TestSnapshotOnlyLegacyHistoryNeverReinitializes(t *testing.T) {
 }
 
 func TestFreshSubjectReadIsReadOnlyAndPreparationInitializationIsDurable(t *testing.T) {
+	t.Parallel()
 	s, _, _ := testStore(t)
 	if _, err := s.Read(); err != nil {
 		t.Fatal(err)

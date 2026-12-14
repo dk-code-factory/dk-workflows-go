@@ -126,6 +126,7 @@ func mustWorkspaceRecord(t *testing.T, w *Workspace) workspaceRecord {
 }
 
 func TestWorkspaceForeignIndexUnstagedUntrackedRenameModeAndIgnored(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"staged", "unstaged", "untracked", "rename", "mode", "ignored", "symlink", "deleted-directory", "assume-unchanged", "skip-worktree"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
@@ -252,6 +253,7 @@ func TestWorkspaceOwnedRenameModeAndUnstagedBytesSurviveRecovery(t *testing.T) {
 	}
 }
 func TestWorkspaceCreationCrashWindowsAndCollision(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"intent", "branch-effect", "branch-receipt", "worktree-effect", "same-head-collision", "path-collision"} {
 		t.Run(phase, func(t *testing.T) {
 			t.Parallel()
@@ -310,6 +312,7 @@ func TestWorkspaceCreationCrashWindowsAndCollision(t *testing.T) {
 	}
 }
 func TestWorkspaceDeletedWorktreeAndMissingLedgerFailClosed(t *testing.T) {
+	t.Parallel()
 	for _, owned := range []bool{false, true} {
 		t.Run(map[bool]string{false: "clean", true: "owned-effects"}[owned], func(t *testing.T) {
 			t.Parallel()
@@ -596,6 +599,7 @@ func TestWorkspaceOwnerExecuteBitChangeIsForeign(t *testing.T) {
 	}
 }
 func TestWorkspaceNewIndexEvidenceMissingOrUnsupportedFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"old-schema", "missing-staged", "null-staged", "invalid-staged"} {
 		t.Run(damage, func(t *testing.T) {
 			t.Parallel()

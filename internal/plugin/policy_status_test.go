@@ -81,6 +81,7 @@ func TestDecisionPolicyStatusWaitBoundsIncludeControlLock(t *testing.T) {
 	}
 	for _, mode := range []string{"wait-deadline", "caller-deadline", "cancelled", "zero-wait", "legacy-status"} {
 		t.Run(mode, func(t *testing.T) {
+			// Keep serial: cases share the parent's held lock and its release/recovery assertions.
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 			defer cancel()
 			if mode == "cancelled" {
@@ -152,6 +153,7 @@ func TestDecisionPolicyMCPStatusCancellationAndShutdownReleaseContendedReads(t *
 	t.Parallel()
 	for _, tool := range []string{"workflow_status", "wait_workflow", "list_workflows", "answer_workflow"} {
 		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
 			m, id, w := policyStatusFixture(t)
 			c := clientFixture(t, m)
 			c.initialize(t)
@@ -180,6 +182,7 @@ func TestDecisionPolicyMCPStatusCancellationAndShutdownReleaseContendedReads(t *
 		})
 	}
 	t.Run("parent-shutdown", func(t *testing.T) {
+		t.Parallel()
 		m, id, w := policyStatusFixture(t)
 		unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
 		if err != nil {
@@ -252,6 +255,7 @@ func TestDecisionPolicyWaitExpiryPreservesOnlyValidatedObservations(t *testing.T
 	}
 	for _, boundary := range []string{"entry-after-expiry", "unavailable-evidence", "caller-cancelled", "no-valid-observation"} {
 		t.Run(boundary, func(t *testing.T) {
+			// Keep serial: cases share a workflow and one case holds its control lock while other cases need readable evidence.
 			parent, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			deadline, expire := context.WithCancelCause(parent)
@@ -309,6 +313,7 @@ func TestDecisionPolicyMCPNormalWaitExpirationReturnsCurrentRunSnapshot(t *testi
 	t.Parallel()
 	for _, policy := range []bool{false, true} {
 		t.Run(map[bool]string{false: "policy-free", true: "policy-profile"}[policy], func(t *testing.T) {
+			t.Parallel()
 			started := make(chan struct{})
 			m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
 				close(started)
