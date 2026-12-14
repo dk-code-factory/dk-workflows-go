@@ -100,6 +100,21 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{}, errors.New("scheduled reviewer capture requires governing assignment identity")
 		}
 	}
+	// Workflow continuation targets only already attempted work. A global retry
+	// or recovery request cannot consume allowances for newly eligible siblings.
+	if tasks.IsContinuation(ctx) {
+		manifest, err := w.Store.Read()
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
+		if len(value.List(entry["attempts"])) == 0 {
+			start.Retry = false
+		}
+		if claim := value.Obj(entry["claim"]); claim["id"] != start.Recover {
+			start.Recover = ""
+		}
+	}
 	var started value.Map
 	if start.Recover != "" {
 		started, e = recoveryState(&w.Recovery).start(ctx, w.Store, captured, start)

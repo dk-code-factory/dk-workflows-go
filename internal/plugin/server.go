@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -37,6 +38,7 @@ func tools() []tool {
 		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}}, "skill", "request", "directory")},
 		{"workflow_status", "Read a retained run and its terminal result. Interrupted work is never replayed.", object(value.Map{"id": id()}, "id")},
 		{"wait_workflow", "Wait up to 20 seconds for the same Go-owned run. A wait cancellation cancels only waiting. Repeat waiting on the same id while queued or running.", object(value.Map{"id": id(), "wait_seconds": value.Map{"type": "integer", "minimum": 0, "maximum": 20}}, "id")},
+		{"resume_workflow", "Continue the same retained request and budgets. Completed work is preserved; interrupted native work requires its recovery claim and blocked work requires explicit retry.", object(value.Map{"id": id(), "retry": value.Map{"type": "boolean"}, "recover": str()}, "id")},
 		{"cancel_workflow", "Cancel a run owned by this plugin server, preserving accepted native receipts and results.", object(value.Map{"id": id()}, "id")},
 		{"list_workflows", "Inspect the newest 20 retained runs, for example after an uncertain start response. Does not start or resume work.", object(value.Map{"directory": str()})},
 	}
@@ -335,6 +337,8 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 		return m.Start(ctx, in)
 	}
 	var p struct {
+		Retry     bool   `json:"retry"`
+		Recover   string `json:"recover"`
 		ID        string `json:"id"`
 		Directory string `json:"directory"`
 		Wait      *int   `json:"wait_seconds"`
@@ -343,6 +347,8 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 		return nil, errors.New("invalid workflow input")
 	}
 	switch name {
+	case "resume_workflow":
+		return m.Resume(ctx, p.ID, tasks.Continuation{Retry: p.Retry, Recover: p.Recover})
 	case "workflow_status":
 		return m.Status(p.ID)
 	case "wait_workflow":

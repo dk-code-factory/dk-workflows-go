@@ -37,14 +37,15 @@ type Input struct {
 
 type Runner func(context.Context, string, Input) (value.Map, error)
 type record struct {
-	Schema  int       `json:"schema"`
-	ID      string    `json:"id"`
-	Input   Input     `json:"input"`
-	State   string    `json:"state"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
-	Result  value.Map `json:"result,omitempty"`
-	Error   string    `json:"error,omitempty"`
+	Schema    int       `json:"schema"`
+	Lifecycle int       `json:"lifecycle,omitempty"`
+	ID        string    `json:"id"`
+	Input     Input     `json:"input"`
+	State     string    `json:"state"`
+	Created   time.Time `json:"created"`
+	Updated   time.Time `json:"updated"`
+	Result    value.Map `json:"result,omitempty"`
+	Error     string    `json:"error,omitempty"`
 }
 type job struct {
 	mu     sync.Mutex
@@ -200,8 +201,16 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	control, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
+	if err == nil {
+		err = control.Transition(ctx, "queued")
+	}
+	if err != nil {
+		unlock()
+		return nil, err
+	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
-	j := &job{r: record{Schema: 1, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	j := &job{r: record{Schema: 1, Lifecycle: 1, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
 	if err = m.save(j); err != nil {
 		cancel()
 		unlock()
@@ -254,7 +263,10 @@ func (m *Manager) loop() {
 			if err != nil {
 				j.r.State, j.r.Error = "failed", err.Error()
 			}
-			if result["complete"] != true && err == nil {
+			if value.Obj(result["report"])["workflow_state"] == "blocked" {
+				j.r.State = "blocked"
+			}
+			if result["complete"] != true && err == nil && j.r.State != "blocked" {
 				j.r.State, j.r.Error = "failed", "workflow is incomplete"
 			}
 		}
@@ -266,9 +278,9 @@ func (m *Manager) loop() {
 		_ = m.save(j)
 		j.mu.Unlock()
 		j.cancel()
-		j.unlock()
 		m.mu.Lock()
 		delete(m.active, j.r.ID)
+		j.unlock()
 		m.mu.Unlock()
 	}
 }
@@ -320,7 +332,7 @@ func decodeRecord(data []byte, r *record) error {
 }
 func validState(s string) bool {
 	switch s {
-	case "queued", "running", "succeeded", "failed", "canceled", "interrupted":
+	case "queued", "running", "succeeded", "failed", "canceled", "interrupted", "blocked":
 		return true
 	}
 	return false
@@ -351,6 +363,14 @@ func (m *Manager) Wait(ctx context.Context, id string, duration time.Duration) (
 func (m *Manager) Cancel(id string) (value.Map, error) {
 	m.mu.Lock()
 	if j := m.active[id]; j != nil {
+		control, err := tasks.OpenWorkflow(m.locations, id, j.r.Input.Directory)
+		if err == nil {
+			err = control.Transition(context.Background(), "canceled")
+		}
+		if err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
 		j.cancel()
 		m.mu.Unlock()
 		j.mu.Lock()
@@ -373,6 +393,104 @@ func (m *Manager) Cancel(id string) (value.Map, error) {
 		return nil, errors.New("run belongs to another plugin server; cancel it through its owning session")
 	}
 	return r, nil
+}
+
+// Resume continues the original immutable request under the same run/cycle and
+// accepted permissions. The ownership lock prevents concurrent or repeated
+// resumes from duplicating execution. Recovery never clears native claims.
+func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Continuation) (value.Map, error) {
+	if !runID.MatchString(id) {
+		return nil, errors.New("invalid workflow run id")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.ctx.Err() != nil {
+		return nil, errors.New("plugin server is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if j := m.active[id]; j != nil {
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		return public(j.r, true), nil
+	}
+	dir := filepath.Join(m.root, id)
+	unlock, err := storage.TryLock(filepath.Join(dir, ".lock"))
+	if err != nil {
+		return nil, errors.New("workflow is owned by another session; inspect its status")
+	}
+	retained := false
+	defer func() {
+		if !retained {
+			unlock()
+		}
+	}()
+	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return nil, errors.New("workflow run not found or unreadable")
+	}
+	var r record
+	if decodeRecord(data, &r) != nil || r.Schema != 1 || r.ID != id || !validState(r.State) {
+		return nil, errors.New("damaged workflow run; retain state for recovery")
+	}
+	if r.State == "succeeded" {
+		return public(r, true), nil
+	}
+	if r.Lifecycle != 1 {
+		return nil, errors.New("legacy workflow has no lifecycle checkpoints; reconcile retained effects before new work")
+	}
+	if !terminal(r.State) {
+		r.State = "interrupted"
+	}
+	if err = tasks.WorkflowTransition(r.State, "queued"); err != nil {
+		return nil, err
+	}
+	if len(m.queue) == cap(m.queue) {
+		return nil, errors.New("workflow queue is full")
+	}
+	if err = storage.Outside(m.root, r.Input.Directory); err != nil {
+		return nil, err
+	}
+	// Revalidate only the accepted parameters; resume accepts no replacements.
+	if _, err = normalize(r.Input); err != nil {
+		return nil, err
+	}
+	control, err := tasks.OpenWorkflow(m.locations, id, r.Input.Directory)
+	if err != nil {
+		return nil, err
+	}
+	completed, err := control.Completed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if completed != nil {
+		result, err := value.Object(completed)
+		if err != nil || result["complete"] != true {
+			return nil, errors.New("invalid terminal workflow result")
+		}
+		r.State, r.Error, r.Result, r.Updated = "succeeded", "", result, time.Now().UTC()
+		if err = storage.Write(filepath.Join(dir, "run.json"), r); err != nil {
+			return nil, err
+		}
+		return public(r, true), nil
+	}
+	// A previous process may have vanished at any transition. Mark that active
+	// envelope interrupted without replaying its in-flight task checkpoints.
+	if err = control.Resume(ctx); err != nil {
+		return nil, err
+	}
+	jobCtx, cancel := context.WithCancel(tasks.WithContinuation(m.ctx, continuation))
+	r.State, r.Error = "queued", ""
+	j := &job{r: r, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	if err = m.save(j); err != nil {
+		cancel()
+		return nil, err
+	}
+	m.active[id] = j
+	retained = true
+	m.queue <- j
+	return public(r, false), nil
 }
 func (m *Manager) List(directory string) ([]value.Map, error) {
 	if directory != "" {

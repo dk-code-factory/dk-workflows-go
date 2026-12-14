@@ -285,3 +285,110 @@ func TestPersistenceFailureRetainsUnknownOutcome(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+func TestResumeSameRequestAcrossServersAndRepeatedCalls(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	ctx := context.Background()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	calls := 0
+	runner := func(ctx context.Context, id string, in Input) (value.Map, error) {
+		calls++
+		if in.Request != "original instruction" || in.Inputs["marker"] != "original" {
+			t.Error("accepted instruction changed")
+		}
+		if calls == 1 {
+			return value.Map{"complete": false}, errors.New("blocked fixture")
+		}
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return value.Map{"complete": true, "original_request_id": id}, nil
+	}
+	first, err := New(ctx, loc, runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := first.Start(ctx, inputFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(row["id"])
+	if result := waitTerminal(t, first, id); result["state"] != "failed" {
+		t.Fatal(result)
+	}
+	if err = first.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second, err := New(ctx, loc, runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close(ctx)
+	row, err = second.Resume(ctx, id, tasks.Continuation{Retry: true})
+	if err != nil || row["id"] != id {
+		t.Fatal(row, err)
+	}
+	<-started
+	foreign, err := New(ctx, loc, runner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer foreign.Close(ctx)
+	if _, err = foreign.Resume(ctx, id, tasks.Continuation{Retry: true}); err == nil {
+		t.Fatal("foreign duplicate resume admitted")
+	}
+	for i := 0; i < 3; i++ {
+		if _, err = second.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(release)
+	if result := waitTerminal(t, second, id); result["state"] != "succeeded" || value.Obj(result["result"])["original_request_id"] != id {
+		t.Fatal(result)
+	}
+	for i := 0; i < 3; i++ {
+		if result, err := second.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil || result["state"] != "succeeded" {
+			t.Fatal(result, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatal("resume duplicated work", calls)
+	}
+}
+
+func TestResumeReconcilesTerminalGapAndRejectsMissingCheckpoints(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	calls := 0
+	m := testManager(t, func(context.Context, string, Input) (value.Map, error) {
+		calls++
+		return value.Map{"complete": true}, nil
+	})
+	id := tasks.ID()
+	in := inputFixture(t)
+	r := record{Schema: 1, Lifecycle: 1, ID: id, Input: in, State: "running", Created: time.Now().UTC()}
+	path := filepath.Join(m.root, id, "run.json")
+	if err := storage.Write(path, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Resume(ctx, id, tasks.Continuation{}); err == nil {
+		t.Fatal("missing checkpoints replayed")
+	}
+	w, _ := tasks.OpenWorkflow(m.locations, id, in.Directory)
+	if err := w.Admit(ctx, "request"); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"id":"original","complete":true,"report":{"original":"retained"}}`)
+	if err := w.FinishRun(ctx, "succeeded", raw); err != nil {
+		t.Fatal(err)
+	}
+	result, err := m.Resume(ctx, id, tasks.Continuation{})
+	if err != nil || result["state"] != "succeeded" || value.Obj(value.Obj(result["result"])["report"])["original"] != "retained" || calls != 0 {
+		t.Fatal(result, err, calls)
+	}
+}

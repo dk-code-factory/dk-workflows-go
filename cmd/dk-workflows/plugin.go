@@ -13,6 +13,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"github.com/dk-code-factory/dk-workflows-go/internal/workflow"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -57,7 +58,7 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 			return nil, err
 		}
 		requestFile := filepath.Join(root, "plugin-runs", id, "request.json")
-		request := value.Map{"id": id, "invocation": value.Map{"skill": in.Skill, "instructions": in.Request, "options": in.Options}, "inputs": in.Inputs}
+		request := value.Map{"id": id, "invocation": value.Map{"skill": in.Skill, "instructions": in.Request, "options": in.Options}, "inputs": in.Inputs, "retained_workflow": true}
 		if len(in.Agent) > 0 {
 			value.Obj(request["invocation"])["agent"] = in.Agent
 		}
@@ -70,6 +71,13 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 		}
 		if *model != "" {
 			argv = append(argv, "--model", *model)
+		}
+		continuation := tasks.Continued(ctx)
+		if continuation.Retry {
+			argv = append(argv, "--retry")
+		}
+		if continuation.Recover != "" {
+			argv = append(argv, "--recover", continuation.Recover)
 		}
 		var result, diag bytes.Buffer
 		err = command(ctx, argv, &result, &diag, loc)

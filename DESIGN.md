@@ -86,3 +86,44 @@ start transition is serialized and shared across contextual investigator copies
 and the following PR worker. Admission is released before native execution.
 Caller options stay immutable; the existing store still owns claims and
 retry/fresh allowances. No new durable recovery state is added.
+
+
+Retained plugin requests now use the engine's task admission boundary. Workflow
+states are queued, running, blocked, succeeded, failed, canceled and interrupted.
+Only explicit continuation returns a stopped/blocked/interrupted request to the
+queue; success is final. The owner lock serializes continuation across servers.
+Cancellation writes the stop before signaling the runner, and each new task
+checks the stop under the control lock. Active work may still return receipts;
+its result cannot overwrite the stop. Interrupted deterministic controllers and
+non-PR native work cannot replay without a supported reconciliation path.
+Managed native recovery still validates the existing claim and consumes its
+original run/cycle allowances. Retry flags apply only to tasks with prior
+attempts; newly eligible descendants remain initial work.
+
+The existing plugin-runs namespace retains one control record with the accepted
+assignment/execution digest, per-task admission digests, consumed local retry
+counts and immutable outcome references. Native originals/claims/budgets stay in
+the original PR manifests. Normalized outcome artifacts supply completed sibling
+results without another native call; the control record contains no transcript,
+rendered status or settings snapshot. Failed-attempt references remain available.
+Expected avoided work is reconstruction of completed semantic assignments and
+uncertain launches after restart. Offline fixtures verify skipped execution and
+preserved bytes, without establishing measured API dollar savings.
+
+Admission digests pin the configured request and permission/runtime controls.
+Before completed semantic outcomes are reused, managed capture (or a non-PR
+checkout resource digest) must match. Changed inputs block affected continuation
+rather than overwrite originals or silently renew budgets. This conservative
+freshness boundary does not implement selective current-head invalidation or
+external PR lifecycle reconciliation. Completed outcomes are historical on first
+and subsequent delivery; live CI/publication obligations retain their separate
+gates. A missing/damaged outcome or control record blocks recovery. Legacy plugin
+records without checkpoints are inspectable without automatic replay.
+
+Configured task_dependencies can select earlier direct task slots. Selection is
+validated before work; execution derives pending descendants from incomplete
+required predecessors and continues independent eligible tasks. Composite
+progress is derived from child results. A final immutable output reference closes
+the gap before the transport envelope is saved, avoiding controller replay if the
+process disappears after success.
+Full managed develop/edit/draft/iteration orchestration remains unavailable.

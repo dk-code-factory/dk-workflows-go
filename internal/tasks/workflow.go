@@ -1,0 +1,301 @@
+package tasks
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// Workflow retains only admission identities and references to immutable outcomes.
+// Native originals, claims and budgets remain in their existing task manifests.
+type Workflow struct{ Root string }
+type Continuation struct {
+	Retry   bool
+	Recover string
+}
+type continuationKey struct{}
+
+func WithContinuation(ctx context.Context, c Continuation) context.Context {
+	return context.WithValue(ctx, continuationKey{}, c)
+}
+func Continued(ctx context.Context) Continuation {
+	c, _ := ctx.Value(continuationKey{}).(Continuation)
+	return c
+}
+
+var workflowID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+
+func OpenWorkflow(loc storage.Locations, id, checkout string) (*Workflow, error) {
+	if !workflowID.MatchString(id) {
+		return nil, errors.New("invalid retained workflow id")
+	}
+	root, err := loc.Path("tasks")
+	if err != nil {
+		return nil, err
+	}
+	root, err = storage.ResolveExisting(filepath.Join(root, "plugin-runs", id))
+	if err != nil {
+		return nil, err
+	}
+	if checkout != "" {
+		if err = storage.Outside(root, checkout); err != nil {
+			return nil, err
+		}
+	}
+	for p := root; filepath.Dir(p) != p; p = filepath.Dir(p) {
+		if _, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			return nil, errors.New("workflow state must remain outside Git checkouts")
+		}
+	}
+	return &Workflow{Root: root}, nil
+}
+func (w *Workflow) transaction(ctx context.Context, fn func(value.Map) error) error {
+	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	path := filepath.Join(w.Root, "control.json")
+	m, err := storage.Read(path)
+	if errors.Is(err, os.ErrNotExist) {
+		m = value.Map{"schema": 1, "state": "queued", "tasks": value.Map{}}
+	} else if err != nil {
+		return err
+	}
+	if !value.Equal(m["schema"], 1) || !WorkflowState(value.String(m["state"])) || value.Obj(m["tasks"]) == nil {
+		return errors.New("damaged workflow control; preserve retained evidence")
+	}
+	if err = fn(m); err != nil {
+		return err
+	}
+	return storage.Write(path, m)
+}
+func WorkflowState(s string) bool {
+	switch s {
+	case "queued", "running", "blocked", "succeeded", "failed", "canceled", "interrupted":
+		return true
+	}
+	return false
+}
+func WorkflowTransition(from, to string) error {
+	legal := map[string][]string{"queued": {"running", "canceled", "interrupted"}, "running": {"succeeded", "blocked", "failed", "canceled", "interrupted"}, "blocked": {"queued", "canceled"}, "failed": {"queued", "canceled"}, "interrupted": {"queued", "canceled"}, "canceled": {"queued"}}
+	if from == to && WorkflowState(from) {
+		return nil
+	}
+	for _, next := range legal[from] {
+		if to == next {
+			return nil
+		}
+	}
+	return fmt.Errorf("illegal workflow transition %s -> %s", from, to)
+}
+func (w *Workflow) Admit(ctx context.Context, identity string) error {
+	return w.transaction(ctx, func(m value.Map) error {
+		if old := value.String(m["identity"]); old != "" && old != identity {
+			return errors.New("retained workflow assignment or permissions changed; preserve original request")
+		}
+		if err := WorkflowTransition(value.String(m["state"]), "running"); err != nil {
+			return err
+		}
+		m["identity"], m["state"] = identity, "running"
+		return nil
+	})
+}
+func (w *Workflow) Transition(ctx context.Context, state string) error {
+	return w.transaction(ctx, func(m value.Map) error {
+		if err := WorkflowTransition(value.String(m["state"]), state); err != nil {
+			return err
+		}
+		m["state"] = state
+		return nil
+	})
+}
+
+// Begin returns an immutable completed outcome. Interrupted execution cannot be
+// replayed without native recovery; controllers must reconcile their own effects.
+func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bool, retryLimit int) (json.RawMessage, error) {
+	var saved json.RawMessage
+	err := w.transaction(ctx, func(m value.Map) error {
+		if m["state"] != "running" {
+			return fmt.Errorf("workflow is %s; no new work admitted", m["state"])
+		}
+		rows := value.Obj(m["tasks"])
+		row := value.Obj(rows[id])
+		if _, exists := rows[id]; exists && row == nil {
+			return errors.New("damaged retained task")
+		}
+		if row != nil {
+			if !value.Equal(row["retries"], value.Int(row["retries"])) || value.Int(row["retries"]) < 0 || row["attempts"] == nil {
+				return errors.New("damaged retained retry history")
+			}
+			if prior, ok := row["retry_limit"]; ok && retryLimit >= 0 && value.Int(prior) < retryLimit {
+				retryLimit = value.Int(prior)
+			}
+			if row["identity"] != identity {
+				return errors.New("retained task inputs changed; original evidence remains available")
+			}
+			switch row["state"] {
+			case "succeeded":
+				ref := value.Obj(row["result"])
+				name := value.String(ref["file"])
+				if name == "" || filepath.Base(name) != name {
+					return errors.New("damaged workflow result reference")
+				}
+				b, err := os.ReadFile(filepath.Join(w.Root, "outcomes", name))
+				if err != nil {
+					return err
+				}
+				if value.Hash(b) != ref["hash"] || !json.Valid(b) {
+					return errors.New("damaged workflow outcome")
+				}
+				saved = b
+				return nil
+			case "running", "interrupted":
+				if controller || Continued(ctx).Recover == "" {
+					return errors.New("interrupted task requires reconciliation of retained native or external effects")
+				}
+			case "blocked":
+				if !Continued(ctx).Retry && Continued(ctx).Recover == "" {
+					return errors.New("blocked task requires explicit retry or recovery")
+				}
+			default:
+				return errors.New("invalid retained task transition")
+			}
+		}
+		attempts := []any{}
+		retries := 0
+		if row != nil {
+			attempts = append(value.List(row["attempts"]), value.Map{"state": row["state"], "result": row["result"]})
+			retries = value.Int(row["retries"])
+			if retryLimit >= 0 {
+				if retries >= retryLimit {
+					return errors.New("task retry allowance exhausted")
+				}
+				retries++
+			}
+		}
+		rows[id] = value.Map{"identity": identity, "state": "running", "retries": retries, "attempts": attempts}
+		if retryLimit >= 0 {
+			value.Obj(rows[id])["retry_limit"] = retryLimit
+		}
+		return nil
+	})
+	return saved, err
+}
+func (w *Workflow) Finish(ctx context.Context, id string, outcome []byte, complete, interrupted bool) error {
+	return w.transaction(ctx, func(m value.Map) error {
+		row := value.Obj(value.Obj(m["tasks"])[id])
+		if row == nil || row["state"] != "running" {
+			return errors.New("task is not running")
+		}
+		// Outcome artifacts contain normalized results, never conversations. The
+		// control row references their bytes; later attempts never overwrite them.
+		name := value.Hash(outcome) + ".json"
+		path := filepath.Join(w.Root, "outcomes", name)
+		if previous, err := os.ReadFile(path); err == nil {
+			if !bytes.Equal(previous, outcome) {
+				return errors.New("immutable workflow outcome collision")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		} else if err = storage.Atomic(path, outcome); err != nil {
+			return err
+		}
+		row["result"] = value.Map{"file": name, "hash": value.Hash(outcome)}
+		row["state"] = "blocked"
+		if complete {
+			row["state"] = "succeeded"
+		} else if interrupted {
+			row["state"] = "interrupted"
+		}
+		return nil
+	})
+}
+
+// Resume is an explicit user continuation, never an automatic stale-lock replay.
+func (w *Workflow) Resume(ctx context.Context) error {
+	if _, err := os.Stat(filepath.Join(w.Root, "control.json")); err != nil {
+		return errors.New("missing workflow checkpoints; retain effects for reconciliation")
+	}
+	return w.transaction(ctx, func(m value.Map) error {
+		state := value.String(m["state"])
+		if state == "running" {
+			m["state"] = "interrupted"
+			state = "interrupted"
+		}
+		if state == "queued" {
+			return nil
+		}
+		if err := WorkflowTransition(state, "queued"); err != nil {
+			return err
+		}
+		m["state"] = "queued"
+		return nil
+	})
+}
+
+func IsContinuation(ctx context.Context) bool { return ctx.Value(continuationKey{}) != nil }
+
+// FinishRun retains a terminal output reference before the transport envelope is
+// written. A crash in that gap can return the original result without executing.
+func (w *Workflow) FinishRun(ctx context.Context, state string, outcome []byte) error {
+	return w.transaction(ctx, func(m value.Map) error {
+		if err := WorkflowTransition(value.String(m["state"]), state); err != nil {
+			return err
+		}
+		if state == "succeeded" {
+			name := value.Hash(outcome) + ".json"
+			path := filepath.Join(w.Root, "outcomes", name)
+			if previous, err := os.ReadFile(path); err == nil {
+				if !bytes.Equal(previous, outcome) {
+					return errors.New("immutable workflow outcome collision")
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			} else if err = storage.Atomic(path, outcome); err != nil {
+				return err
+			}
+			m["result"] = value.Map{"file": name, "hash": value.Hash(outcome)}
+		}
+		m["state"] = state
+		return nil
+	})
+}
+func (w *Workflow) Completed(ctx context.Context) (json.RawMessage, error) {
+	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	m, err := storage.Read(filepath.Join(w.Root, "control.json"))
+	if err != nil {
+		return nil, err
+	}
+	if !value.Equal(m["schema"], 1) || !WorkflowState(value.String(m["state"])) {
+		return nil, errors.New("damaged workflow control")
+	}
+	if m["state"] != "succeeded" {
+		return nil, nil
+	}
+	ref := value.Obj(m["result"])
+	name := value.String(ref["file"])
+	if name == "" || filepath.Base(name) != name {
+		return nil, errors.New("missing terminal workflow result")
+	}
+	b, err := os.ReadFile(filepath.Join(w.Root, "outcomes", name))
+	if err != nil {
+		return nil, err
+	}
+	if value.Hash(b) != ref["hash"] || !json.Valid(b) {
+		return nil, errors.New("damaged terminal workflow result")
+	}
+	return b, nil
+}

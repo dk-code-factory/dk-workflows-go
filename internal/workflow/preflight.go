@@ -70,6 +70,13 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 				groups = append(groups, []config.Invocation{call})
 			}
 		}
+		graphRequest := request
+		if kind == "finalizers" {
+			graphRequest.ID += "/finalizers"
+		}
+		if err := validateTaskDependencies(graphRequest, groups); err != nil {
+			return err
+		}
 		for _, group := range groups {
 			for _, call := range group {
 				if kind == "reviewers" && call.Schedule != "" && call.Schedule != "each_cycle" {

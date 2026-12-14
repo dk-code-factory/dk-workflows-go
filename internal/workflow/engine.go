@@ -3,12 +3,15 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -29,6 +32,7 @@ type Request struct {
 type Outcome struct {
 	ID            string    `json:"id"`
 	Complete      bool      `json:"complete"`
+	State         string    `json:"state,omitempty"`
 	Reused        bool      `json:"reused"`
 	Report        value.Map `json:"report,omitempty"`
 	Evidence      string    `json:"evidence,omitempty"`
@@ -47,6 +51,12 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
+	// Lifecycle is enabled by the plugin for a retained request. ExecutionIdentity
+	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
+	Lifecycle            *tasks.Workflow
+	ExecutionIdentity    string
+	Freshness            func(context.Context, Request) (string, error)
+	lifecycleRetryLimit  int
 	Config               config.Loader
 	Repository, Upstream string
 	Worker               Worker
@@ -70,13 +80,115 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	if configured.Schedule != "" || request.ReviewerPhase != "" {
 		return Outcome{ID: request.ID}, errors.New("schedule and reviewer_phase are only supported inside a reviewer list")
 	}
+	ancestors, _ := ctx.Value(invocationAncestorsKey{}).([]string)
+	if len(ancestors) == 0 {
+		request, err = bindTaskDependencies(request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	if err := e.Preflight(request); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	ancestors, _ := ctx.Value(invocationAncestorsKey{}).([]string)
-	return e.execute(ctx, request, ancestors)
+	if e.Lifecycle == nil || len(ancestors) > 0 {
+		return e.execute(ctx, request, ancestors)
+	}
+	e.lifecycleRetryLimit = 1
+	if limits := value.Obj(configured.Options["limits"]); limits != nil {
+		if n, exists := limits["retries_per_task"]; exists {
+			e.lifecycleRetryLimit = value.Int(n)
+		}
+	}
+	identity := value.MustDigest(value.Map{"request": request, "execution": e.ExecutionIdentity})
+	if err := e.Lifecycle.Admit(ctx, identity); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	out, err := e.execute(ctx, request, ancestors)
+	state := "succeeded"
+	if err != nil || !out.Complete {
+		state = "blocked"
+	}
+	if ctx.Err() != nil {
+		state = "interrupted"
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	// A durable user cancellation prevails over the execution's later return.
+	raw, marshalErr := json.Marshal(out)
+	if marshalErr != nil {
+		return out, errors.Join(err, marshalErr)
+	}
+	finishErr := e.Lifecycle.FinishRun(recordCtx, state, raw)
+	if finishErr != nil && ctx.Err() != nil {
+		return out, errors.Join(err, ctx.Err())
+	}
+	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	skill := config.CanonicalSkill(request.Invocation.Skill)
+	// Composite progress is derived from its child checkpoints, never copied as
+	// another aggregate result. Controllers retain their own mutation journals.
+	composite := skill == "dk-workflows:dk-pr-fix" || skill == "dk-workflows:dk-pr-review" || skill == "dk-workflows:dk-pr-reviewers-run" || skill == "dk-workflows:dk-pr-iter"
+	if e.Lifecycle == nil || composite {
+		return e.executeTask(ctx, request, ancestors)
+	}
+	if err := ctx.Err(); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	fresh := ""
+	if e.Freshness != nil && e.Handlers[skill] == nil {
+		var err error
+		fresh, err = e.Freshness(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
+	identity := value.MustDigest(value.Map{"request": request, "execution": e.ExecutionIdentity, "freshness": fresh})
+	_, managed := e.Worker.(*ManagedWorker)
+	retryLimit := e.lifecycleRetryLimit
+	if managed || e.Handlers[skill] != nil {
+		retryLimit = -1
+	}
+	saved, err := e.Lifecycle.Begin(ctx, request.ID, identity, e.Handlers[skill] != nil || !managed, retryLimit)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	if saved != nil {
+		var out Outcome
+		if err = json.Unmarshal(saved, &out); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if out.ID != request.ID || !out.Complete || out.Error != "" {
+			return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
+		}
+		out.Reused = true
+		out.Historical = true
+		return out, nil
+	}
+	out, workErr := e.executeTask(ctx, request, ancestors)
+	out.ID = request.ID
+	if workErr != nil {
+		out.Error = workErr.Error()
+	}
+	// Lifecycle completion is historical even on first delivery, keeping dependent
+	// input identities stable across restart. Live readiness needs fresh evidence.
+	out.Historical = true
+	out.State = "blocked"
+	if out.Complete && workErr == nil {
+		out.State = "succeeded"
+	} else if ctx.Err() != nil {
+		out.State = "interrupted"
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return out, errors.Join(workErr, err)
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, ctx.Err() != nil)
+	return out, errors.Join(workErr, err)
+}
+func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
@@ -214,6 +326,10 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 
 func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string, role string) ([]Outcome, error) {
 	all := []Outcome{}
+	var groupErrors []error
+	if err := validateTaskDependencies(parent, groups); err != nil {
+		return all, err
+	}
 	index := 0
 	for _, group := range groups {
 		if err := ctx.Err(); err != nil {
@@ -252,8 +368,19 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				// Parent roles describe the parent task, not each child's purpose.
 				// Reviewer lists supply their role explicitly for every phase.
 				child, err := ResolveRole(child)
+				if err == nil {
+					selected, err = selectTaskDependencies(child, prior)
+				}
 				if err == nil && e.Dependencies != nil {
-					selected, err = e.Dependencies(child, prior)
+					selected, err = e.Dependencies(child, selected)
+				}
+				if err == nil {
+					for _, dependency := range selected {
+						if !dependency.Complete && !dependency.Optional {
+							err = fmt.Errorf("blocked by dependency %s", dependency.ID)
+							break
+						}
+					}
 				}
 				var o Outcome
 				if err == nil {
@@ -264,6 +391,9 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				o.Optional = !call.Required
 				if err != nil {
 					o.Error = err.Error()
+					if e.Lifecycle != nil && o.State == "" {
+						o.State = "blocked"
+					}
 				}
 				outcomes[n] = o
 				if call.Required && (err != nil || !o.Complete) {
@@ -283,11 +413,9 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				errs = append(errs, err)
 			}
 		}
-		if len(errs) > 0 {
-			return all, errors.Join(errs...)
-		}
+		groupErrors = append(groupErrors, errs...)
 	}
-	return all, nil
+	return all, errors.Join(groupErrors...)
 }
 
 // Cache inputs represent the outcome, not whether this invocation reused it.

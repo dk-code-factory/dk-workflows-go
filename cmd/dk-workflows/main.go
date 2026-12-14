@@ -522,7 +522,42 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}}
 			engine.Worker = &workflow.ManagedWorker{Recovery: recovery, Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		}
+		if input["retained_workflow"] == true {
+			control, err := tasks.OpenWorkflow(loc, request.ID, *directory)
+			if err != nil {
+				return err
+			}
+			engine.Lifecycle = control
+			engine.ExecutionIdentity = value.MustDigest(value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract})
+			engine.Freshness = func(ctx context.Context, r workflow.Request) (string, error) {
+				if managed, ok := engine.Worker.(*workflow.ManagedWorker); ok {
+					spec, err := managed.Spec(ctx, r)
+					if err != nil {
+						return "", err
+					}
+					captured, err := tasks.CaptureSpec(ctx, spec)
+					if err != nil {
+						return "", err
+					}
+					return captured.Fingerprint, nil
+				}
+				// Non-PR leaves have no managed capture; fail closed on source
+				// changes rather than reusing analysis from another checkout.
+				resource, err := tasks.ResourceContext(ctx, *directory)
+				if err != nil {
+					return "", err
+				}
+				return value.MustDigest(resource), nil
+			}
+			ctx = tasks.WithContinuation(ctx, tasks.Continuation{Retry: *retry, Recover: *recoverID})
+		}
 		result, e := engine.Execute(ctx, request)
+		if engine.Lifecycle != nil && !result.Complete {
+			if result.Report == nil {
+				result.Report = value.Map{}
+			}
+			result.Report["workflow_state"] = "blocked"
+		}
 		if outputErr := emit(out, result); outputErr != nil {
 			return outputErr
 		}
