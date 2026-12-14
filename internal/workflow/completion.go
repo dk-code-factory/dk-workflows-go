@@ -82,6 +82,11 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 		return Outcome{ID: request.ID}, errors.Join(workErr, err, errors.New("completion inputs changed; retain unresolved round"))
 	}
 	if workErr != nil {
+		if terminalErr := w.Store.FailCompletion(captureCtx, captured, round, out.Original, out.NativeReceipt); terminalErr == nil {
+			return Outcome{ID: outcomeID}, workErr
+		} else {
+			workErr = errors.Join(workErr, terminalErr)
+		}
 		stopErr := w.Store.StopCompletion(captureCtx, captured, round, out.Accepted, out.Original, out.NativeReceipt)
 		return Outcome{ID: request.ID}, errors.Join(workErr, stopErr)
 	}

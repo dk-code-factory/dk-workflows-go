@@ -17,6 +17,7 @@ import (
 type lifecycleFixture struct {
 	loc                            storage.Locations
 	directory, id, model, contract string
+	runtime                        string
 	store                          *tasks.Store
 	control                        *tasks.Workflow
 	definition                     LeafDefinition
@@ -32,6 +33,10 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	t.Helper()
 	ctx := context.Background()
 	f := &lifecycleFixture{loc: storage.Locations{Home: t.TempDir()}, directory: t.TempDir(), id: tasks.ID(), model: "explicit-model", contract: "fixture-runtime-tools-v1", counts: map[string]int{}}
+	f.runtime = filepath.Join(t.TempDir(), "fixture-runtime")
+	if err := storage.Atomic(f.runtime, []byte("in-memory-managed-fixture-runtime-v1\n")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tasks.Git(ctx, f.directory, "init"); err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +53,9 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 		return value.Map{"provider": "codex", "model": f.model, "contract": f.contract}, nil
 	}}
 	return f
+}
+func (f *lifecycleFixture) spec(ctx context.Context, request Request) (value.Map, error) {
+	return f.definition.spec(ctx, request, f.runtime)
 }
 func (f *lifecycleFixture) request() Request {
 	r := lifecyclePlan(f.id)
@@ -76,7 +84,7 @@ func (f *lifecycleFixture) run(c tasks.Continuation) (Outcome, error) {
 		}
 		return Outcome{ID: r.ID, Complete: complete, Report: report, Original: raw, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}, err
 	})
-	managed := &ManagedWorker{Worker: native, Store: f.store, Spec: f.definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
+	managed := &ManagedWorker{Worker: native, Store: f.store, Spec: f.spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
 	e := Engine{Config: config.Loader{Locations: f.loc}, Lifecycle: f.control, Worker: managed, BeforeLeaf: f.before}
 	if f.configure != nil {
 		f.configure(&e, managed)

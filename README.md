@@ -48,7 +48,10 @@ completion check, with at most three submitted rounds and no new primary retry o
 review allowance. Check reports remain immutable private artifacts; compact
 references bind the original SDK receipt to that task's exact completion round.
 Interrupted or uncertain rounds retain their IDs and consumed submission even when
-the checklist changes. A failed required check blocks dependents; exhausted checks
+the checklist changes. A proven terminal response that fails report parsing or native execution is retained
+as a failed raw check artifact and consumes a submission. Fresh continuation may
+use only remaining checks; missing or invalid terminal authority cannot authorize
+that continuation. A failed required check blocks dependents; exhausted checks
 require a new authorized assignment rather than a reset. A started check with no verifiable
 terminal record remains interrupted or uncertain and cannot replay automatically.
 After a durable accepted check, a lost workflow response is reconciled from its

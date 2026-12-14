@@ -223,3 +223,95 @@ func TestCompletionSDKBackendFailureReturnsWithinLocalDeadline(t *testing.T) {
 		t.Fatal("backend failure did not propagate before local deadline", out, err, ctx.Err())
 	}
 }
+
+func TestCompletionSDKTerminalFailureUsesRemainingChecksAcrossSessions(t *testing.T) {
+	for _, mode := range []string{"malformed then repaired", "malformed exhausted", "native failed then repaired"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			f := newNativeContinuationFixture(t)
+			if _, err := tasks.Git(ctx, f.directory, "init"); err != nil {
+				t.Fatal(err)
+			}
+			store, err := tasks.New(f.loc, "github.com/o/r", "https://github.com/o/r/pull/1", f.directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			primary, checks := 0, 0
+			run := func() (Outcome, error) {
+				w := f.worker()
+				w.Backend = leafBackend(func(_ context.Context, native agents.Request) (agents.Response, error) {
+					payload, err := value.Object([]byte(native.Prompt[strings.IndexByte(native.Prompt, '{'):]))
+					if err != nil {
+						return agents.Response{}, err
+					}
+					if value.Obj(payload["inputs"])["completion_only"] != true {
+						primary++
+						return agents.Response{Text: `{"complete":true,"findings":[],"evidence":[]}`}, nil
+					}
+					checks++
+					if checks == 1 || mode == "malformed exhausted" {
+						if mode == "native failed then repaired" {
+							return agents.Response{}, fmt.Errorf("terminal offline backend failure")
+						}
+						return agents.Response{Text: `{"complete":true,"checklist":[]}`}, nil
+					}
+					return agents.Response{Text: completionFixtureJSON(`{"complete":true,"findings":[],"evidence":["retained assignment"]}`)}, nil
+				})
+				definition := LeafDefinition{Store: store, Config: f.loader, Directory: f.directory, ReadOnly: true, Execution: func(r Request) (value.Map, error) {
+					return w.ExecutionIdentity(r, "offline-terminal-failure-runtime"), nil
+				}}
+				managed := &ManagedWorker{Store: store, Worker: w, Spec: func(ctx context.Context, r Request) (value.Map, error) {
+					return definition.spec(ctx, r, filepath.Join(f.runtime, ".universal-runtime"))
+				}, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
+				engine := Engine{Config: f.loader, Lifecycle: f.control, Worker: managed}
+				request := Request{ID: f.id, Role: "verifier", Invocation: config.Invocation{Skill: "dk-workflows:dk-commit-message", Required: true, Options: value.Map{}}, Inputs: value.Map{}}
+				return engine.Execute(tasks.WithContinuation(ctx, tasks.Continuation{}), request)
+			}
+			if out, err := run(); out.Complete || primary != 1 || checks != 0 {
+				t.Fatal("primary skipped acceptance", out, err, primary, checks)
+			}
+			rounds := 2
+			if mode == "malformed exhausted" {
+				rounds = 4
+			}
+			for round := 1; round <= rounds; round++ {
+				f.control, err = tasks.OpenWorkflow(f.loc, f.id, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = f.control.Resume(ctx); err != nil {
+					t.Fatal(err)
+				}
+				store = &tasks.Store{Root: store.Root, Subject: store.Subject}
+				out, workErr := run()
+				wantComplete := mode != "malformed exhausted" && round == 2
+				if out.Complete != wantComplete || wantComplete && workErr != nil || !wantComplete && workErr == nil || primary != 1 || checks != min(round, 3) {
+					t.Fatal("known failed terminal response lost remaining allowance or repeated primary", out, workErr, primary, checks)
+				}
+				m, err := store.Read()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for key, raw := range value.Obj(m["entries"]) {
+					state := value.Obj(value.Obj(raw)["go_completion"])
+					refs := value.List(state["checks"])
+					if len(refs) != min(round, 3) || state["outcome"] == "uncertain" || state["outcome"] == "running" {
+						t.Fatal("known failure became unresolved or lost spending", state)
+					}
+					artifact, err := storage.Read(filepath.Join(store.Root, "results", value.String(value.Obj(refs[0])["file"])))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !value.Equal(artifact["schema"], 2) || artifact["disposition"] != "failed" || artifact["report"] != nil {
+						t.Fatal("failed raw response manufactured a normalized report", artifact)
+					}
+					ref := value.Obj(artifact["native_result"])
+					if ref["assignment"] != tasks.CompletionAssignment(key, value.String(artifact["round"])) || ref["original_sha256"] != artifact["original_sha256"] {
+						t.Fatal("failed receipt lost exact provenance", artifact)
+					}
+				}
+			}
+		})
+	}
+}

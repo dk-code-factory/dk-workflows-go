@@ -131,7 +131,7 @@ func TestTargetedRefreshPreservesReservedIdentityAcrossPreAdmissionCrash(t *test
 	if err = storage.Atomic(filepath.Join(f.directory, "a.go"), []byte("changed")); err != nil {
 		t.Fatal(err)
 	}
-	spec, err := f.definition.Spec(context.Background(), request)
+	spec, err := f.spec(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,5 +460,20 @@ func TestTargetedSDKRefreshRuntimeByteMovementBlocksReassessment(t *testing.T) {
 	out, err := f.runContext(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true}))
 	if err == nil || out.Complete || !value.Equal(before, f.calls) {
 		t.Fatal("runtime-byte movement reused evidence or authorized another launch", out, err, before, f.calls)
+	}
+}
+
+func TestTargetedManagedFixtureRuntimeBytesBlockReassessment(t *testing.T) {
+	f := refreshFixture(t)
+	if out, err := f.run(tasks.Continuation{}); err != nil || !out.Complete {
+		t.Fatal(out, err)
+	}
+	if err := storage.Atomic(f.runtime, []byte("changed managed fixture runtime bytes\n")); err != nil {
+		t.Fatal(err)
+	}
+	f.reopen(t)
+	out, err := f.run(tasks.Continuation{Retry: true})
+	if err == nil || out.Complete || f.counts[f.id+"/0"] != 1 || f.counts[f.id+"/1"] != 1 || f.counts[f.id+"/2"] != 1 {
+		t.Fatal("runtime-byte movement reused or reassessed prior evidence", out, err, f.counts)
 	}
 }

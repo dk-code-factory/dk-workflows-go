@@ -379,7 +379,10 @@ func TestCompletionReportRetainsFindingsFromEarlierRoundsAndContractRefresh(t *t
 			t.Fatal(err)
 		}
 		report := checklistReport(n == 1)
-		report["findings"] = []any{value.Map{"summary": "Earlier finding remains unresolved"}}
+		report["findings"] = []any{value.Map{"summary": "Repeated finding remains unresolved"}}
+		if n == 0 {
+			report["findings"] = append(value.List(report["findings"]), value.Map{"summary": "Earlier-round-only finding remains unresolved"})
+		}
 		raw, _ := value.Canonical(report)
 		receipt := completionNativeFixture(t, s, c, value.String(state["round"]), raw)
 		ok, err := s.FinishCompletion(context.Background(), c, value.String(state["round"]), raw, report, receipt)
@@ -410,12 +413,23 @@ func TestCompletionReportRetainsFindingsFromEarlierRoundsAndContractRefresh(t *t
 	}
 	entry := value.Obj(value.Obj(m["entries"])[c.Key])
 	projected, err := s.Report(c.Key, value.Obj(entry["result"]))
-	if err != nil || len(value.List(projected["findings"])) != 1 || len(value.List(projected["completion_evidence"])) != 3 {
+	if err != nil || len(value.List(projected["findings"])) != 2 || len(value.List(projected["completion_evidence"])) != 3 {
 		t.Fatal("lost finding-bearing originals or duplicate normalization", projected, err)
+	}
+	for i, raw := range value.List(projected["completion_evidence"])[:2] {
+		artifact, err := storage.Read(filepath.Join(s.Root, "results", value.String(value.Obj(raw)["file"])))
+		if err != nil || len(value.List(value.Obj(artifact["report"])["findings"])) != 2-i {
+			t.Fatal("original finding-bearing round changed", artifact, err)
+		}
 	}
 	original, err := s.Saved(entry)
 	if err != nil || len(value.List(value.Obj(original["normalized"])["findings"])) != 0 {
 		t.Fatal("rewrote original primary", original, err)
+	}
+	reopened := &Store{Root: s.Root, Subject: s.Subject}
+	reused, err := reopened.Report(c.Key, value.Obj(entry["result"]))
+	if err != nil || !value.Equal(reused, projected) {
+		t.Fatal("fresh reuse lost earlier-only findings or deduplication", reused, err)
 	}
 }
 
@@ -447,5 +461,77 @@ func TestCompletionActiveReplacementOwnsItsCaptureAndMissingClaimBlocksReuse(t *
 	after, _ := os.ReadFile(s.Manifest())
 	if string(before) != string(after) {
 		t.Fatal("missing claim reset history")
+	}
+}
+
+func TestFailedCompletionArtifactAndAuthorityRemainValidated(t *testing.T) {
+	for _, damage := range []string{"missing authority", "foreign authority", "corrupt authority", "unsupported artifact", "changed round", "changed original"} {
+		t.Run(damage, func(t *testing.T) {
+			s, c := pendingCompletion(t)
+			state, err := s.BeginCompletion(context.Background(), c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			round := value.String(state["round"])
+			raw := []byte(`{"complete":true,"checklist":[]}`)
+			receipt := completionNativeFixture(t, s, c, round, raw)
+			authorityPath := filepath.Join(filepath.Dir(s.Root), "native-results", value.String(receipt["taskId"])+".json")
+			if damage == "missing authority" {
+				if err = os.Remove(authorityPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if damage == "foreign authority" || damage == "corrupt authority" {
+				a, _ := storage.Read(authorityPath)
+				if damage == "foreign authority" {
+					a["assignment"] = "foreign"
+				} else {
+					value.Obj(value.Obj(a["result"])["cost"])["taskId"] = "foreign"
+					value.Obj(receipt["cost"])["taskId"] = "foreign"
+				}
+				if err = storage.Write(authorityPath, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = s.FailCompletion(context.Background(), c, round, raw, receipt)
+			if damage == "missing authority" || damage == "foreign authority" || damage == "corrupt authority" {
+				if err == nil {
+					t.Fatal("unproven terminal response granted another check")
+				}
+				state, err = s.Completion(c.Key)
+				if err != nil || state["outcome"] != "running" || len(value.List(state["checks"])) != 0 {
+					t.Fatal(state, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, _ := s.Read()
+			entry := value.Obj(value.Obj(m["entries"])[c.Key])
+			checks := value.List(value.Obj(entry["go_completion"])["checks"])
+			ref := value.Obj(checks[0])
+			artifact, _ := storage.Read(filepath.Join(s.Root, "results", value.String(ref["file"])))
+			switch damage {
+			case "unsupported artifact":
+				artifact["schema"] = 99
+			case "changed round":
+				artifact["round"] = ID()
+			case "changed original":
+				artifact["original"] = "e30="
+				artifact["original_sha256"] = value.Hash([]byte(`{}`))
+			}
+			hash := value.MustDigest(artifact)
+			if err = storage.Write(filepath.Join(s.Root, "results", hash+".json"), artifact); err != nil {
+				t.Fatal(err)
+			}
+			checks[0] = value.Map{"file": hash + ".json", "hash": hash}
+			if err = storage.Write(s.Manifest(), m); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.Read(); err == nil {
+				t.Fatal("damaged failed artifact accepted on reuse")
+			}
+		})
 	}
 }

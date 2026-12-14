@@ -49,6 +49,12 @@ func ValidateChecklistReport(c, report value.Map) error {
 	if err := ValidateChecklistContract(c); err != nil {
 		return err
 	}
+	if _, ok := report["findings"].([]any); !ok {
+		return errors.New("completion report lacks findings array")
+	}
+	if _, ok := report["evidence"].([]any); !ok {
+		return errors.New("completion report lacks evidence array")
+	}
 	items, ok := report["checklist"].([]any)
 	if !ok {
 		return errors.New("required completion checklist missing")
@@ -143,15 +149,16 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 		}
 		original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
 		round := value.String(saved["round"])
-		if err != nil || value.MustDigest(saved) != hash || !value.Equal(saved["schema"], 1) || len(saved) != 8 || !workflowID.MatchString(round) || rounds[round] || saved["primary"] != c["primary"] || saved["claim"] != c["claim"] || saved["original_sha256"] != value.Hash(original) {
+		failed := value.Equal(saved["schema"], 2) && saved["disposition"] == "failed" && saved["report"] == nil
+		if err != nil || value.MustDigest(saved) != hash || !value.Equal(saved["schema"], 1) && !failed || len(saved) != 8 || !workflowID.MatchString(round) || rounds[round] || saved["primary"] != c["primary"] || saved["claim"] != c["claim"] || saved["original_sha256"] != value.Hash(original) {
 			return nil, errors.New("unsupported or damaged original completion evidence")
 		}
 		rounds[round] = true
 		parsed, err := completionObject(original)
-		if err != nil || !value.Equal(parsed, saved["report"]) {
+		if !failed && (err != nil || !value.Equal(parsed, saved["report"])) {
 			return nil, errors.New("completion normalized report differs from original")
 		}
-		native, err := s.validateCompletionReceipt(context.Background(), value.String(entry["key"]), round, value.Obj(saved["native_result"]))
+		native, err := s.validateCompletionTerminal(context.Background(), value.String(entry["key"]), round, value.Obj(saved["native_result"]), failed)
 		if err != nil {
 			return nil, err
 		}
@@ -252,6 +259,16 @@ func (s *Store) BeginCompletion(ctx context.Context, c Capture) (value.Map, erro
 	return result, err
 }
 func (s *Store) FinishCompletion(ctx context.Context, c Capture, round string, original []byte, report, receipt value.Map) (bool, error) {
+	return s.finishCompletion(ctx, c, round, original, report, receipt, false)
+}
+
+// FailCompletion records a proven terminal native response without inventing a
+// normalized semantic report. Its submission remains charged across sessions.
+func (s *Store) FailCompletion(ctx context.Context, c Capture, round string, original []byte, receipt value.Map) error {
+	_, err := s.finishCompletion(ctx, c, round, original, nil, receipt, true)
+	return err
+}
+func (s *Store) finishCompletion(ctx context.Context, c Capture, round string, original []byte, report, receipt value.Map, failed bool) (bool, error) {
 	accepted := false
 	err := s.transaction(ctx, func(m value.Map) error {
 		entry := value.Obj(value.Obj(m["entries"])[c.Key])
@@ -263,14 +280,18 @@ func (s *Store) FinishCompletion(ctx context.Context, c Capture, round string, o
 			return errors.New("completion ownership or applicable evidence changed")
 		}
 		artifact := value.Map{"schema": 1, "primary": state["primary"], "claim": state["claim"], "round": round, "original": base64.StdEncoding.EncodeToString(original), "original_sha256": value.Hash(original), "report": report}
-		reference, err := s.completionReceiptReference(ctx, c.Key, round, original, receipt)
+		if failed {
+			artifact["schema"], artifact["disposition"] = 2, "failed"
+			delete(artifact, "report")
+		}
+		reference, err := s.completionTerminalReference(ctx, c.Key, round, original, receipt, failed)
 		if err != nil {
 			return err
 		}
 		artifact["native_result"] = reference
 		// Normalized evidence must be the native output, never a caller's replacement.
 		parsed, err := completionObject(original)
-		if err != nil || !value.Equal(parsed, report) {
+		if !failed && (err != nil || !value.Equal(parsed, report)) {
 			return errors.New("completion report differs from original native bytes")
 		}
 		hash := value.MustDigest(artifact)
@@ -286,7 +307,7 @@ func (s *Store) FinishCompletion(ctx context.Context, c Capture, round string, o
 		}
 		checks := append(value.List(state["checks"]), value.Map{"hash": hash, "file": hash + ".json"})
 		state["checks"] = checks
-		accepted = ValidateChecklistReport(c.Checklist, report) == nil
+		accepted = !failed && ValidateChecklistReport(c.Checklist, report) == nil
 		state["outcome"] = "complete"
 		delete(state, "round")
 		if !accepted {
@@ -424,7 +445,15 @@ func (s *Store) Report(key string, reference value.Map) (value.Map, error) {
 		if err != nil {
 			return nil, err
 		}
-		appendFindings(value.Obj(check["report"])["findings"])
+		report := value.Obj(check["report"])
+		if value.Equal(check["schema"], 2) {
+			original, err := base64.StdEncoding.Strict().DecodeString(value.String(check["original"]))
+			if err != nil {
+				return nil, err
+			}
+			report, _ = completionObject(original)
+		}
+		appendFindings(report["findings"])
 	}
 	report["findings"], report["completion_evidence"] = findings, value.Clone(state["checks"])
 	return report, nil

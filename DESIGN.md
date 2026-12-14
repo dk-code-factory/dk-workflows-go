@@ -336,7 +336,13 @@ flags cannot replay it. Successful check artifacts retain original bytes and a
 compact reference to the existing native-results receipt. Its assignment binds
 the task key and exact round; reuse verifies the SDK task/cost identities,
 supported artifact schema, round and
-normalized/original equality. Changed contracts cannot reopen unresolved rounds.
+normalized/original equality. Proven terminal parser or native failures use a
+supported failed-artifact schema that retains raw original bytes and terminal
+receipt provenance without inventing normalized success. They consume the same
+submission allowance and permit only its remaining checks. Missing, foreign or
+damaged terminal authority leaves interruption/uncertainty blocked. Successful
+acceptance still requires completed native execution and the full report/checklist
+contract. Changed contracts cannot reopen unresolved rounds.
 Completion acceptance and later workflow-outcome persistence are separately
 reconciled by original primary claim, closing the terminal-write gap without new
 model work. Exhaustion blocks required work. An existence marker prevents

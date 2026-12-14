@@ -303,7 +303,7 @@ func TestStageBindingsDuringExecutionRetainClaimOriginalAndBudget(t *testing.T) 
 		t.Fatal(err)
 	}
 	original := []byte(`{"complete":true,"findings":[],"evidence":[]}`)
-	w := &ManagedWorker{Store: f.store, Spec: f.definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}, Worker: workerFunc(func(_ context.Context, r Request) (Outcome, error) {
+	w := &ManagedWorker{Store: f.store, Spec: f.spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}, Worker: workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		if err := os.WriteFile(path, []byte("after"), 0600); err != nil {
 			return Outcome{}, err
 		}
@@ -423,7 +423,7 @@ func TestStageBindingsRecheckCaptureBeforeNativeAdmission(t *testing.T) {
 					}
 				}
 			}
-			return f.definition.Spec(ctx, r)
+			return f.spec(ctx, r)
 		}
 	}
 	out, err := f.run(tasks.Continuation{})

@@ -226,7 +226,7 @@ func TestCompletionTerminalAcceptanceGapDoesNotReplay(t *testing.T) {
 		}
 		report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
 		original, _ := value.Canonical(report)
-		check := Request{ID: tasks.CompletionAssignment(key, value.String(state["round"])), Inputs: value.Map{"completion_only": true}}
+		check := Request{ID: tasks.CompletionAssignment(key, value.String(state["round"])), Role: "reviewer", Inputs: value.Map{"completion_only": true}}
 		native := recordCompletionFixture(t, f.loc, check, Outcome{Original: original})
 		ok, err := f.store.FinishCompletion(context.Background(), c, value.String(state["round"]), original, report, native.NativeReceipt)
 		if err != nil || !ok {

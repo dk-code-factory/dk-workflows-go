@@ -495,6 +495,16 @@ type LeafDefinition struct {
 }
 
 func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return d.spec(ctx, request, executable)
+}
+
+// In-memory fixtures may supply their explicit runtime resource. Production
+// capture always binds the executable selected by Spec above.
+func (d LeafDefinition) spec(ctx context.Context, request Request, executable string) (value.Map, error) {
 	request, err := ResolveRole(request)
 	if err != nil {
 		return nil, err
@@ -633,10 +643,6 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	} else if e = storage.Atomic(snapshot, b); e != nil {
-		return nil, e
-	}
-	executable, e := os.Executable()
-	if e != nil {
 		return nil, e
 	}
 	identity := request.Invocation.Skill
