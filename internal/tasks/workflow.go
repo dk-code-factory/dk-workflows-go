@@ -160,8 +160,9 @@ func (w *Workflow) Check(ctx context.Context, id, identity string, controller bo
 	return w.check(ctx, id, identity, controller, retryLimit, false)
 }
 
-// CheckObservation permits only an identified read-only CI observation to
-// continue after interruption. Mutating controllers retain generic admission.
+// CheckObservation permits identified live CI/feedback reads and suggestion
+// actions whose own publication journal guards dispatch to continue after
+// interruption. Other mutating controllers retain generic admission.
 func (w *Workflow) CheckObservation(ctx context.Context, id, identity string) (value.Map, error) {
 	return w.check(ctx, id, identity, true, -1, true)
 }
@@ -275,7 +276,7 @@ func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bo
 	return w.begin(ctx, id, identity, controller, retryLimit, false, evidence...)
 }
 
-// BeginObservation refreshes a read-only live gate while retaining its previous
+// BeginObservation refreshes a live gate or journal-guarded action while retaining its previous
 // immutable outcome. It does not replenish native retries or observation time.
 func (w *Workflow) BeginObservation(ctx context.Context, id, identity string, evidence value.Map) (json.RawMessage, error) {
 	return w.begin(ctx, id, identity, true, -1, true, evidence)
@@ -402,7 +403,7 @@ func hasLiveChecks(m value.Map) bool {
 
 func liveObservation(row value.Map) bool {
 	kind := value.Obj(row["consumed"])["live_check"]
-	return kind == "ci" || kind == "feedback"
+	return kind == "ci" || kind == "feedback" || kind == "suggestion"
 }
 
 // RequiresLiveChecks requires engine reentry for live observations and consumed

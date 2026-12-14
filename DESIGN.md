@@ -16,6 +16,40 @@ Publication has four states: prepared, pending, verified and not_applied. Persis
 
 No real user state is migrated or modified during development. Tests use isolated XDG directories and offline Git/GitHub/model fixtures. Exact-format fixtures and cross-process reopen tests establish compatibility. Native spending evidence remains separate from fixture correctness; no API dollar savings are claimed without measurement.
 
+Explicit suggestion actions use the existing publication journal, authorization
+resolver and CI observer. The caller supplies a reviewed assessment and message;
+Go captures original comment identity and current PR/branch context, verifies
+original blobs and publishes one conditional `createCommitOnBranch` mutation.
+Native blocks can supply ordinary right-side replacements; prose and ambiguous
+blocks need explicit edits. Only the PR head branch changes; the local checkout
+and index remain untouched. CI then observes the new commit before the action
+can report complete. No automatic reply, thread resolution or review dismissal
+is implied.
+
+The existing journal retains the exact replacement payload, source snapshot,
+original blob identities and commit receipt. Original file bytes remain
+derivable from pinned Git objects and are not duplicated. This avoids another
+paid semantic assessment and duplicate publications after a lost response; no
+new state namespace or result cache is added. Source edits, reviewed file/head,
+branch, target tip, actor, authorization and validation-policy changes invalidate
+an unsent preparation. Uncertain sends reconcile without another mutation,
+including after CI cancellation. Observed commits verify parent, message,
+author, file set, blob contents and modes; later PR changes leave historical
+receipts intact without granting current readiness. Offline fixtures establish
+these recovery properties, not measured native API dollar savings.
+
+Finding dismissal uses GitHub's internal automated-review-comment web resource
+through an explicitly supplied host-bound session, a fresh fetch nonce and an
+opt-in owning permission. The adapter binds the UI resource to the original REST
+comment and the same gh actor. Cookies and nonces remain transient. The existing
+journal saves approved reason/source/finding identity before PUT and reconciles
+lost responses without resend. Retained structured controllers reenter this journal
+instead of returning cached readiness; unstructured feedback retains its native
+capture and completion boundary. Readback verifies state, enum and actor; exact
+explanation readback is unavailable and is explicitly unverified. Missing UI data,
+permissions or session access fail closed. No-session requests report incomplete
+without writing. See [suggestion interfaces and limits](docs/review-suggestions.md).
+
 Every native launch has a resolved responsibility role. Reviewer controllers set
 `reviewer` for each selected reviewer in every phase. Other tasks resolve their
 own explicit invocation role or known skill responsibility; parent roles are not

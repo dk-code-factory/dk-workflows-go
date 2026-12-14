@@ -86,6 +86,9 @@ func Defaults(skill string) (value.Map, error) {
 		return nil, e
 	}
 	delete(m, "$schema")
+	if skill == "dk-workflows:dk-pr-fix" || skill == "dk-workflows:dk-pr-review" {
+		value.Obj(m["permissions"])["dismiss_suggestions"] = false
+	}
 	return m, ValidateOptions(skill, m)
 }
 func ValidateOptions(skill string, m value.Map) error {

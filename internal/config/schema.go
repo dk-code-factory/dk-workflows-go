@@ -26,6 +26,10 @@ func (l schemaLoader) Load(url string) (any, error) {
 		return nil, e
 	}
 	v, err := value.Decode(b)
+	if err == nil && (url == schemaBase+"codex/skills/dk-pr-fix/config.schema.json" || url == schemaBase+"codex/skills/dk-pr-review/config.schema.json") {
+		permissions := value.Obj(value.Obj(value.Obj(v)["properties"])["permissions"])
+		value.Obj(permissions["properties"])["dismiss_suggestions"] = value.Map{"type": "boolean", "default": false, "description": "Permit explicit automated finding dismissal through the authenticated GitHub web session."}
+	}
 	if err == nil && url == schemaBase+"schemas/invocation.schema.json" {
 		// Go-only extension: keep the pinned upstream reference unchanged.
 		settings := value.Obj(value.Obj(value.Obj(v)["$defs"])["settings"])
@@ -40,7 +44,11 @@ func (l schemaLoader) Load(url string) (any, error) {
 		}
 	}
 	if err == nil && url == schemaBase+"schemas/config.schema.json" {
-		value.Obj(value.Obj(v)["properties"])["validation"] = ValidationSchema()
+		properties := value.Obj(value.Obj(v)["properties"])
+		properties["validation"] = ValidationSchema()
+		process := value.Obj(value.Obj(properties["processes"])["additionalProperties"])
+		permissions := value.Obj(value.Obj(process["properties"])["permissions"])
+		value.Obj(permissions["properties"])["dismiss_suggestions"] = value.Map{"type": "boolean"}
 	}
 	return v, err
 }

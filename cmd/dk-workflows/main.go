@@ -53,12 +53,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|plan|state|task|preferences|decisions|publication|ci|runtime|run|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|plan|state|task|preferences|decisions|publication|suggestion|ci|runtime|run|plugin")
 	}
 	op := args[0]
 	args = args[1:]
 	sub := ""
-	if op == "task" || op == "preferences" || op == "publication" || op == "ci" || op == "runtime" || op == "decisions" {
+	if op == "task" || op == "preferences" || op == "publication" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
 		if len(args) == 0 {
 			return fmt.Errorf("%s subcommand required", op)
 		}
@@ -130,6 +130,22 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		*repo, *upstream = resolvedRepo, resolvedUpstream
 	}
 	switch op {
+	case "suggestion":
+		input, e := read(*inputPath)
+		if e != nil {
+			return e
+		}
+		options, e := read(*optionsPath)
+		if e != nil {
+			return e
+		}
+		owner := "dk-workflows:dk-pr-fix"
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "skill" {
+				owner = *skill
+			}
+		})
+		return suggestionCommand(ctx, sub, owner, *repo, *pr, *directory, *upstream, *operation, input, options, out, loc)
 	case "decisions":
 		input, e := read(*inputPath)
 		if e != nil {
@@ -530,7 +546,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		worker.OnResult = worker.RecordResult
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
-		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
 		controller.Workspace = managedWorkspace
 		controller.Validation = &workflow.ValidationBroker{Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, GoTests: true, ReuseContract: *reuseContract}
 		recovery := &workflow.RecoveryState{}
