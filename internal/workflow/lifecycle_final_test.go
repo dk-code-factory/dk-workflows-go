@@ -245,6 +245,7 @@ func TestCIDependencyProjectionPreservesNativeFieldsAndAuthoritativeProof(t *tes
 	base.LiveCheck = "ci"
 	for name, ci := range map[string]value.Map{"head": {"head": strings.Repeat("b", 40)}, "attempt": {"checks": []any{value.Map{"run_id": 1, "attempt": 2, "conclusion": "success"}}}, "conclusion": {"checks": []any{value.Map{"run_id": 1, "attempt": 1, "conclusion": "failure"}}}, "policy": {"exception_config": value.Map{"fingerprint": "policy2"}}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			other := base
 			other.Report = value.Merge(report, value.Map{"ci": ci})
 			if value.Equal(dependencyOutcomes([]Outcome{base}), dependencyOutcomes([]Outcome{other})) {

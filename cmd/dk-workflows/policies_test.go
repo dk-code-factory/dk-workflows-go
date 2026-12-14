@@ -134,6 +134,7 @@ func TestDecisionPolicyCLITransportUnblocksEarlyFailureAndCancellation(t *testin
 	t.Parallel()
 	for _, failure := range []string{"manager-startup", "flag-diagnostics", "cancellation-before-read"} {
 		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			loc := storage.Locations{Home: t.TempDir()}

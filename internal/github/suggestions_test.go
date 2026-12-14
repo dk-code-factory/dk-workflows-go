@@ -10,6 +10,7 @@ import (
 )
 
 func TestSuggestionFences(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		body, replacement string
 		native, automatic bool
@@ -32,6 +33,7 @@ func TestSuggestionFences(t *testing.T) {
 }
 
 func TestSuggestionSourceIdentity(t *testing.T) {
+	t.Parallel()
 	p := Pull{Host: "github.com", Repository: "scylladb/python-driver", URL: "https://github.com/scylladb/python-driver/pull/1355", Number: 1355}
 	original := value.Map{"id": 4902140698, "html_url": p.URL + "#discussion_r4902140698", "pull_request_url": "https://api.github.com/repos/scylladb/python-driver/pulls/1355", "user": value.Map{"login": "github-code-quality[bot]"}, "body": "Use a consistent return tuple.", "updated_at": "2026-12-13T03:52:06Z", "path": "tests/integration/_schema.py", "commit_id": strings.Repeat("a", 40), "side": "RIGHT", "line": 35}
 	api := suggestionFixtureAPI(func(_ context.Context, method, route string, _ value.Map) (any, error) {
@@ -64,6 +66,7 @@ func (f suggestionFixtureAPI) Call(ctx context.Context, method, path string, bod
 }
 
 func TestSuggestionPathBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"", ".", "..", "../escape", "/absolute", "a/../b", "a//b", "a\\b", ".git/config", "a/.GiT/config", "a\x00b"} {
 		if SafeSuggestionPath(path) {
 			t.Fatal(fmt.Sprintf("accepted %q", path))

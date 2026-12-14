@@ -36,6 +36,7 @@ func workflowWorkspace(t *testing.T) (*gitstate.Workspace, gitstate.WorkspaceInf
 	return w, info, loc
 }
 func TestWorkspaceEngineAdmissionAndAcceptanceCoverSemanticAndControllerTasks(t *testing.T) {
+	t.Parallel()
 	for _, controller := range []bool{false, true} {
 		t.Run(map[bool]string{false: "semantic", true: "controller"}[controller], func(t *testing.T) {
 			t.Parallel()

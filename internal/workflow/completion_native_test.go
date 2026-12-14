@@ -18,8 +18,10 @@ import (
 )
 
 func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *testing.T) {
+	t.Parallel()
 	for _, instructionOnly := range []bool{true, false} {
 		t.Run(map[bool]string{true: "instruction-only", false: "custom skill instructions"}[instructionOnly], func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			f := newNativeContinuationFixture(t)
@@ -146,6 +148,7 @@ func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *
 }
 
 func TestCompletionSDKHistoricalRecoveryRetainsOriginalInputsAndScope(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	f := newNativeContinuationFixture(t)
@@ -213,6 +216,7 @@ func TestCompletionSDKHistoricalRecoveryRetainsOriginalInputsAndScope(t *testing
 }
 
 func TestCompletionSDKBackendFailureReturnsWithinLocalDeadline(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	worker := SDKWorker{Provider: agents.Codex, Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
@@ -225,8 +229,10 @@ func TestCompletionSDKBackendFailureReturnsWithinLocalDeadline(t *testing.T) {
 }
 
 func TestCompletionSDKTerminalFailureUsesRemainingChecksAcrossSessions(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"malformed then repaired", "malformed exhausted", "native failed then repaired"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			f := newNativeContinuationFixture(t)

@@ -97,6 +97,7 @@ func TestWorkspaceAmbientGitRoutingCannotChangeSourceIndex(t *testing.T) {
 	branchesBefore := git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/")
 	for _, override := range []struct{ key, value string }{{"GIT_INDEX_FILE", index}, {"GIT_DIR", filepath.Join(source, ".git")}, {"GIT_WORK_TREE", source}, {"GIT_COMMON_DIR", filepath.Join(source, ".git")}, {"GIT_OBJECT_DIRECTORY", filepath.Join(source, ".git", "objects")}, {"GIT_CONFIG_COUNT", "0"}, {"GIT_NAMESPACE", "foreign"}} {
 		t.Run(override.key, func(t *testing.T) {
+			// Keep serial: cases share one workspace, which the parent recovers after all rejection checks.
 			path := filepath.Join(t.TempDir(), "fixture.json")
 			if err := storage.Write(path, routingFixture{loc.Home, source, w.root, id, identity, override.key}); err != nil {
 				t.Fatal(err)

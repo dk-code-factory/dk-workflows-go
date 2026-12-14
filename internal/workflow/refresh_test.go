@@ -49,6 +49,7 @@ func refreshFixture(t *testing.T) *lifecycleFixture {
 	return f
 }
 func TestTargetedRefreshRechecksChangedWorkAndDependentsOnly(t *testing.T) {
+	t.Parallel()
 	f := refreshFixture(t)
 	out, err := f.run(tasks.Continuation{})
 	if err != nil || !out.Complete {
@@ -108,6 +109,7 @@ func TestTargetedRefreshRechecksChangedWorkAndDependentsOnly(t *testing.T) {
 	}
 }
 func TestTargetedRefreshPreservesReservedIdentityAcrossPreAdmissionCrash(t *testing.T) {
+	t.Parallel()
 	f := refreshFixture(t)
 	if out, err := f.run(tasks.Continuation{}); err != nil || !out.Complete {
 		t.Fatal(out, err)
@@ -187,8 +189,10 @@ func TestTargetedRefreshPreservesReservedIdentityAcrossPreAdmissionCrash(t *test
 	}
 }
 func TestTargetedRefreshCannotResetBudgetsOrChangeRuntime(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"exhausted cycles", "runtime contract"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := refreshFixture(t)
 			configure := f.configure
 			f.configure = func(e *Engine, m *ManagedWorker) {
@@ -221,6 +225,7 @@ func TestTargetedRefreshCannotResetBudgetsOrChangeRuntime(t *testing.T) {
 	}
 }
 func TestTargetedSDKRefreshUsesRetainedLocalRetryAndReusesSibling(t *testing.T) {
+	t.Parallel()
 	f := newNativeContinuationFixture(t)
 	f.completeAll = true
 	for _, name := range []string{"a.go", "b.go"} {
@@ -261,6 +266,7 @@ func TestTargetedSDKRefreshUsesRetainedLocalRetryAndReusesSibling(t *testing.T) 
 }
 
 func TestTargetedRefreshRetiresOnlyUnsubmittedPendingCompletion(t *testing.T) {
+	t.Parallel()
 	f := refreshFixture(t)
 	configure := f.configure
 	missing := true
@@ -305,6 +311,7 @@ func TestTargetedRefreshRetiresOnlyUnsubmittedPendingCompletion(t *testing.T) {
 	}
 }
 func TestTargetedRefreshNeverReplaysUncertainCompletionAfterSourceChange(t *testing.T) {
+	t.Parallel()
 	f := refreshFixture(t)
 	configure := f.configure
 	checks := 0
@@ -347,8 +354,10 @@ func TestTargetedRefreshNeverReplaysUncertainCompletionAfterSourceChange(t *test
 }
 
 func TestTargetedRefreshRetainsCompletionSubmissionAllowance(t *testing.T) {
+	t.Parallel()
 	for _, disposition := range []string{"successful replacement", "failed replacement", "interrupted replacement"} {
 		t.Run(disposition, func(t *testing.T) {
+			t.Parallel()
 			f := refreshFixture(t)
 			configure := f.configure
 			checks := 0
@@ -411,6 +420,7 @@ func TestTargetedRefreshRetainsCompletionSubmissionAllowance(t *testing.T) {
 }
 
 func TestTargetedSDKRefreshBackendFailureHasLocalDeadline(t *testing.T) {
+	t.Parallel()
 	f := newNativeContinuationFixture(t)
 	worker := f.worker()
 	called := make(chan struct{})
@@ -440,6 +450,7 @@ func TestTargetedSDKRefreshBackendFailureHasLocalDeadline(t *testing.T) {
 }
 
 func TestTargetedSDKRefreshRuntimeByteMovementBlocksReassessment(t *testing.T) {
+	t.Parallel()
 	f := newNativeContinuationFixture(t)
 	f.completeAll = true
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -464,6 +475,7 @@ func TestTargetedSDKRefreshRuntimeByteMovementBlocksReassessment(t *testing.T) {
 }
 
 func TestTargetedManagedFixtureRuntimeBytesBlockReassessment(t *testing.T) {
+	t.Parallel()
 	f := refreshFixture(t)
 	if out, err := f.run(tasks.Continuation{}); err != nil || !out.Complete {
 		t.Fatal(out, err)

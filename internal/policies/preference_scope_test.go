@@ -16,6 +16,7 @@ func TestDecisionPolicyPreferenceCannotAddKindOrExceptionRestrictions(t *testing
 	t.Parallel()
 	for _, dimension := range []string{"change-kinds", "decision-exceptions"} {
 		t.Run(dimension, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			r, _ := fixture(t)
 			store, err := r.preferences()

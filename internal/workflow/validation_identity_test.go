@@ -43,6 +43,7 @@ func TestValidationActiveFileIdentityAndSkippedTests(t *testing.T) {
 	t.Parallel()
 	for _, location := range []string{"ci", "local"} {
 		t.Run(location, func(t *testing.T) {
+			t.Parallel()
 			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
 			r, request := nativeValidationFixture(t, location, map[string]string{
 				"answer.go": "package fixture\n",

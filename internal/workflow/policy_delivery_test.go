@@ -20,6 +20,7 @@ func TestDecisionPolicyApplicableMeaningReachesActualSDKPayload(t *testing.T) {
 	t.Parallel()
 	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
 		t.Run(string(provider), func(t *testing.T) {
+			t.Parallel()
 			meanings := []string{"Includes timing races in token validation", "Includes encryption exceptions in token validation"}
 			observed := []string{}
 			for _, meaning := range meanings {

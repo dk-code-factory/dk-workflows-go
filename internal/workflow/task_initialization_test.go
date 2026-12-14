@@ -14,8 +14,10 @@ import (
 )
 
 func TestManagedLegacySnapshotOnlyAttemptNeverReplays(t *testing.T) {
+	t.Parallel()
 	for _, definition := range []string{"leaf", "custom"} {
 		t.Run(definition, func(t *testing.T) {
+			t.Parallel()
 			f := newLifecycleFixture(t)
 			spec := f.definition.Spec
 			snapshots := 0
@@ -87,6 +89,7 @@ func TestManagedLegacySnapshotOnlyAttemptNeverReplays(t *testing.T) {
 }
 
 func TestStandaloneLeafDefinitionInitializesBeforeSnapshot(t *testing.T) {
+	t.Parallel()
 	f := newLifecycleFixture(t)
 	request := Request{ID: "standalone", Role: "reviewer"}
 	if _, err := f.definition.Spec(context.Background(), request); err != nil {

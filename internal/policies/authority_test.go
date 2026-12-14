@@ -17,6 +17,7 @@ func TestDecisionPolicyEffectiveDecisionAuthorityGovernsSourcesAndExceptions(t *
 	t.Parallel()
 	for _, exception := range []bool{false, true} {
 		t.Run(map[bool]string{false: "decision-source", true: "exception-reference"}[exception], func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			r, w := fixture(t)
 			r.Upstream = "remote:github.com/upstream/repository"

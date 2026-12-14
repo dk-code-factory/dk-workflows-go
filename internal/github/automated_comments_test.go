@@ -25,8 +25,10 @@ func webFixture() (Pull, Suggestion, string) {
 const webMeta = `<meta name="octolytics-actor-id" content="7"><meta name="user-login" content="user7"><meta name="fetch-nonce" content="secret-nonce">`
 
 func TestAutomatedFindingUsesWebResourceAndFreshNonce(t *testing.T) {
+	t.Parallel()
 	for _, deferred := range []bool{false, true} {
 		t.Run(fmt.Sprint(deferred), func(t *testing.T) {
+			t.Parallel()
 			p, s, fragment := webFixture()
 			writes := 0
 			reads := 0
@@ -82,6 +84,7 @@ func TestAutomatedFindingUsesWebResourceAndFreshNonce(t *testing.T) {
 	}
 }
 func TestAutomatedFindingFailsClosed(t *testing.T) {
+	t.Parallel()
 	p, s, fragment := webFixture()
 	for _, test := range []struct {
 		name, page string
@@ -91,6 +94,7 @@ func TestAutomatedFindingFailsClosed(t *testing.T) {
 		{"ambiguous", webMeta + fragment + fragment, 200}, {"cross-origin", webMeta + `<review-thread-collapsible data-hidden-comment-ids="4902140698" data-deferred-content-url="https://evil.test/o/r/pull/1/threads/1">`, 200},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			calls := 0
 			w := &WebSession{Host: "github.com", Cookie: "session=secret-cookie", Client: &http.Client{Transport: webTransport(func(r *http.Request) (*http.Response, error) {
 				calls++

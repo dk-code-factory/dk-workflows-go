@@ -252,6 +252,7 @@ func TestWorkflowMutatorsNeverRecreateLostHistory(t *testing.T) {
 		"initial-create":   func() error { _, err := CreateWorkflow(ctx, loc, id, ""); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
+			// Keep serial: cases share missing history and must detect any individual mutator recreating it.
 			if err := mutate(); err == nil {
 				t.Fatal("lost history accepted")
 			}
@@ -332,8 +333,10 @@ func TestWorkflowObservationInterruptionExceptionDoesNotAdmitMutations(t *testin
 }
 
 func TestWorkflowCorruptRefreshAuthorizationBlocksContinuation(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"cycle", "authorization"} {
 		t.Run(field, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			w, err := CreateWorkflow(ctx, storage.Locations{Home: t.TempDir()}, ID(), "")
 			if err != nil {
