@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 func TestStageBindingsDirectoryKnowledgeReachesWorkerAndInvalidatesDependents(t *testing.T) {
@@ -218,5 +220,163 @@ func TestStageBindingsDifferentScopesKeepSeparateBoundaryObligations(t *testing.
 		if calls[key] != 1 {
 			t.Fatal("different scoped obligations shared completion", calls)
 		}
+	}
+}
+
+func TestStageBindingsEmptyInputSelectionRetainsBodyReportsForEndReviewers(t *testing.T) {
+	t.Parallel()
+	for _, schedule := range []string{"end", "both"} {
+		t.Run(schedule, func(t *testing.T) {
+			t.Parallel()
+			f := newLifecycleFixture(t)
+			f.requestOverride = func(r Request) Request {
+				r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}, value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{"reviewers": []any{value.Map{"instructions": "Review the body evidence", "schedule": schedule}}}}}
+				r.Inputs = value.Map{"foreign": "unselected", "task_dependencies": value.Map{"1": []any{"0"}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{}}, "1": value.Map{"paths": []any{}, "inputs": []any{}}}}
+				return r
+			}
+			bodyCalls, endCalls := 0, 0
+			f.configure = func(_ *Engine, m *ManagedWorker) {
+				m.Worker = workerFunc(func(_ context.Context, r Request) (Outcome, error) {
+					report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}
+					if r.ReviewerPhase == "" {
+						bodyCalls++
+						report["body_evidence"] = "body implementation report"
+					} else if r.ReviewerPhase == "end" {
+						endCalls++
+						found := false
+						for _, raw := range value.List(r.Inputs["review_context"]) {
+							dependency := value.Obj(raw)
+							if dependency["id"] == f.id+"/0" && value.Obj(dependency["report"])["body_evidence"] == "body implementation report" {
+								found = true
+							}
+						}
+						if !found || r.Inputs["foreign"] != nil {
+							t.Fatal("empty selection discarded mandatory body reports or retained unselected evidence", r.Inputs)
+						}
+					}
+					raw, _ := value.Canonical(report)
+					return Outcome{Complete: true, Original: raw, Report: report, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}, nil
+				})
+			}
+			if out, err := f.run(tasks.Continuation{}); err != nil || !out.Complete || bodyCalls != 1 || endCalls != 1 {
+				t.Fatal(out, err, bodyCalls, endCalls)
+			}
+			if out, err := f.resume(t, tasks.Continuation{}); err != nil || !out.Complete || bodyCalls != 1 || endCalls != 1 {
+				t.Fatal("restart replayed original body/boundary work", out, err, bodyCalls, endCalls)
+			}
+		})
+	}
+}
+
+func TestStageBindingsNonPRSDKRejectsDanglingDescendantsAtEveryBoundary(t *testing.T) {
+	t.Parallel()
+	for _, boundary := range []string{"admission", "reuse", "acceptance"} {
+		t.Run(boundary, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newNativeContinuationFixture(t)
+			f.completeAll = true
+			file := filepath.Join(f.directory, "selected", "a.go")
+			if err := storage.Atomic(file, []byte("original source")); err != nil {
+				t.Fatal(err)
+			}
+			breakTraversal := func() {
+				t.Helper()
+				if err := os.Symlink("absent-target", filepath.Join(f.directory, "selected", "dangling")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte("edited readable sibling"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := func() (Outcome, error) {
+				w := f.worker()
+				w.Tools = func(r Request) ([]agents.Tool, error) { return ScopedRepositoryTools(f.directory, false, r) }
+				backend := w.Backend
+				w.Backend = leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
+					read := false
+					for _, tool := range r.Agent.Tools {
+						if tool.Name == "read_file" {
+							if _, err := tool.Execute(ctx, json.RawMessage(`{"path":"selected/a.go"}`)); err != nil {
+								return agents.Response{}, err
+							}
+							read = true
+						}
+					}
+					if !read {
+						t.Fatal("native fixture did not consume the readable scoped sibling")
+					}
+					out, err := backend.Run(ctx, r, nil)
+					if boundary == "acceptance" {
+						breakTraversal()
+					}
+					return out, err
+				})
+				e := Engine{Config: f.loader, Lifecycle: f.control, Worker: w, Freshness: func(ctx context.Context, r Request) (tasks.Capture, error) {
+					return w.ContinuationCapture(ctx, r, "fixture-external-runtime-contract")
+				}}
+				r := lifecyclePlan(f.id)
+				r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-commit-message"}}
+				r.Inputs = value.Map{"task_bindings": value.Map{"0": value.Map{"paths": []any{"selected"}, "inputs": []any{}}}}
+				return e.Execute(ctx, r)
+			}
+			if boundary == "admission" {
+				breakTraversal()
+			}
+			out, err := run()
+			if boundary == "reuse" {
+				if err != nil || !out.Complete || f.calls[f.id+"/0"] != 1 {
+					t.Fatal(out, err, f.calls)
+				}
+				original := lifecycleTasks(t, out)[0].NativeEvidence
+				breakTraversal()
+				if err := f.control.Resume(ctx); err != nil {
+					t.Fatal(err)
+				}
+				out, err = run()
+				w := f.worker()
+				if err := w.validateEvidence(ctx, f.id+"/0", original); err != nil {
+					t.Fatal("rejected reuse damaged its immutable native original", err)
+				}
+			}
+			if err == nil || out.Complete || !errors.Is(err, os.ErrNotExist) || lifecycleTasks(t, out)[0].Reused {
+				t.Fatal("partial directory traversal admitted stale native work", out, err)
+			}
+			wantCalls := 1
+			if boundary == "admission" {
+				wantCalls = 0
+			}
+			if f.calls[f.id+"/0"] != wantCalls {
+				t.Fatal("traversal error replayed native execution", f.calls)
+			}
+			if boundary == "acceptance" {
+				leaf := lifecycleTasks(t, out)[0]
+				ref, err := tasks.NativeReceiptReference(ctx, f.loc, leaf.ID, leaf.Evidence, leaf.Original, leaf.NativeReceipt)
+				if err != nil {
+					t.Fatal("stale acceptance lost returned native bytes/receipt", err)
+				}
+				if _, err := tasks.ValidateNativeReceipt(ctx, f.loc, leaf.ID, ref); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestStageBindingsNonPRCaptureDistinguishesMissingRootFromBrokenRoot(t *testing.T) {
+	t.Parallel()
+	f := newNativeContinuationFixture(t)
+	paths := []string{"selected"}
+	r := Request{ID: "missing-source", Role: "verifier", Binding: &StageBinding{Paths: &paths}}
+	w := f.worker()
+	captured, err := w.ContinuationCapture(context.Background(), r, "fixture-external-runtime-contract")
+	if err != nil || !captured.Cacheable || captured.Fingerprint == "" {
+		t.Fatal("genuinely absent selected root was rejected", captured, err)
+	}
+	if err := os.Symlink("absent-target", filepath.Join(f.directory, "selected")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ContinuationCapture(context.Background(), r, "fixture-external-runtime-contract"); err == nil {
+		t.Fatal("existing dangling selected root was treated as absent")
 	}
 }

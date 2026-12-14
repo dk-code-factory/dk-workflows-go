@@ -229,6 +229,9 @@ root request identity continues to pin instructions, selectors and permissions;
 leaf assignment identity is separate from changing predecessor/live evidence.
 Only the selected stage binding and consumed dependency results reach a leaf.
 Explicit empty path/input selections remain distinct from omitted selectors.
+Mandatory dependency evidence includes boundary review_context with body reports.
+A genuinely missing selected source root is captured as missing; a traversal error
+inside an existing root blocks acceptance and reuse.
 The same path selection constrains broker reads, listings and writes. Managed
 source captures retain the global ignored-input guard and traversal limits;
 non-PR scopes share the continuation traversal budget. Selected effective policy,
@@ -239,8 +242,11 @@ knowledge through ambient catalog search/get tools.
 
 PR pins and explicitly consumed feedback are read before assignment capture and
 again before acceptance; inconsistent feedback/pin snapshots require refresh.
-A change between controller capture and native admission prevents launch even if
-a task claim has already been reserved. Changed completed work returns
+Controller and managed captures are compared before native admission; an observed
+mismatch prevents launch even if a task claim has already been reserved. These
+filesystem observations do not atomically cover claim-store lock waits or native
+launch. A later edit can still permit execution; the acceptance capture rejects
+changed evidence and retains the stale output and original claim. Changed completed work returns
 needs-refresh and pauses selected dependents; unrelated siblings keep valid
 originals. Reassessment still needs existing explicit run/cycle authorization.
 Fresh-session continuation of a successful semantic run rechecks these captures;

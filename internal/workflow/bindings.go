@@ -109,7 +109,7 @@ func bindStageInputs(request Request) (Request, error) {
 	delete(inputs, "task_dependencies")
 	if request.Binding != nil && request.Binding.Inputs != nil {
 		selected := value.Map{}
-		for _, key := range append(append([]string{}, *request.Binding.Inputs...), "previous", "tasks", "run_start", "repository_decisions") {
+		for _, key := range append(append([]string{}, *request.Binding.Inputs...), "previous", "tasks", "run_start", "review_context", "repository_decisions") {
 			if v, exists := inputs[key]; exists {
 				selected[key] = v
 			}

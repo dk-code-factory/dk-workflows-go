@@ -300,12 +300,19 @@ func TestDependencyAdmissionRejectsRecordedErrorWithCompleteTrue(t *testing.T) {
 
 func TestNonPRSDKTerminalEnvelopeRecoveryRequiresOriginalReceipt(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"valid original", "deleted original", "corrupt original"} {
+	for _, mode := range []string{"valid original", "valid directory alias", "deleted original", "corrupt original"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			f := newNativeContinuationFixture(t)
 			f.completeAll = true
+			if mode == "valid directory alias" {
+				alias := filepath.Join(t.TempDir(), "checkout")
+				if err := os.Symlink(f.directory, alias); err != nil {
+					t.Fatal(err)
+				}
+				f.directory = alias
+			}
 			finished := make(chan string, 1)
 			runner := func(_ context.Context, id string, in plugin.Input) (value.Map, error) {
 				f.id = id
@@ -409,7 +416,15 @@ func TestNonPRSDKTerminalEnvelopeRecoveryRequiresOriginalReceipt(t *testing.T) {
 			revalidations := 0
 			second, err := plugin.New(ctx, f.loc, func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
 				revalidations++
-				if id != f.id || in.Directory != f.directory {
+				expectedDirectory, err := filepath.EvalSymlinks(f.directory)
+				if err != nil {
+					return nil, err
+				}
+				actualDirectory, err := filepath.EvalSymlinks(in.Directory)
+				if err != nil {
+					return nil, err
+				}
+				if id != f.id || actualDirectory != expectedDirectory {
 					return nil, errors.New("terminal revalidation changed accepted identity")
 				}
 				out, err := f.runContext(ctx)
@@ -427,7 +442,7 @@ func TestNonPRSDKTerminalEnvelopeRecoveryRequiresOriginalReceipt(t *testing.T) {
 			}
 			cleanup(second)
 			result, err := second.Resume(ctx, f.id, tasks.Continuation{})
-			if mode == "valid original" {
+			if strings.HasPrefix(mode, "valid") {
 				if err != nil || result["state"] != "queued" {
 					t.Fatal(result, err)
 				}
