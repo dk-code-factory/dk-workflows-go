@@ -210,3 +210,72 @@ func TestWorkflowMutatorsNeverRecreateLostHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowObservationInterruptionExceptionDoesNotAdmitMutations(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, err := CreateWorkflow(ctx, storage.Locations{Home: t.TempDir()}, ID(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Admit(ctx, "request"); err != nil {
+		t.Fatal(err)
+	}
+	evidence := value.Map{"live_check": "ci"}
+	if _, err = w.BeginObservation(ctx, "ci", "observation", evidence); err != nil {
+		t.Fatal(err)
+	}
+	recovery := WithContinuation(ctx, Continuation{Retry: true, Recover: "arbitrary"})
+	if _, err = w.Check(recovery, "ci", "observation", true, -1); err == nil {
+		t.Fatal("generic controller admitted interruption")
+	}
+	if _, err = w.Begin(recovery, "ci", "observation", true, -1, evidence); err == nil {
+		t.Fatal("generic controller replayed interruption")
+	}
+	if err = w.Transition(ctx, "canceled"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.CheckObservation(ctx, "ci", "observation"); err == nil {
+		t.Fatal("read-only admission bypassed whole-workflow stop")
+	}
+	if err = w.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Admit(ctx, "request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.CheckObservation(ctx, "ci", "observation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.BeginObservation(ctx, "ci", "observation", evidence); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Finish(ctx, "ci", []byte(`{"complete":true}`), true, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"mutation", "managed-native"} {
+		consumed := value.Map{}
+		if id == "managed-native" {
+			consumed["managed_key"] = "retained-original"
+		}
+		if _, err = w.Begin(ctx, id, "assignment", true, -1, consumed); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.CheckObservation(recovery, id, "assignment"); err == nil {
+			t.Fatal("observation exception admitted uncertain work", id)
+		}
+		if _, err = w.BeginObservation(recovery, id, "assignment", evidence); err == nil {
+			t.Fatal("observation replayed uncertain work", id)
+		}
+	}
+	retained, err := storage.Read(filepath.Join(w.Root, "control.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, raw := range value.Obj(retained["tasks"]) {
+		row := value.Obj(raw)
+		if row["retry_limit"] != nil || value.Int(row["retries"]) != 0 {
+			t.Fatal("native/controller omitted budgets changed", id, row)
+		}
+	}
+}

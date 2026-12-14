@@ -43,6 +43,7 @@ type Outcome struct {
 	Accepted       bool      `json:"-"`
 	Optional       bool      `json:"optional,omitempty"`
 	Historical     bool      `json:"historical,omitempty"`
+	LiveCheck      string    `json:"live_check,omitempty"`
 }
 type Worker interface {
 	Execute(context.Context, Request) (Outcome, error)
@@ -163,7 +164,13 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	if isManaged || controller {
 		retryLimit = -1
 	}
-	prior, err := e.Lifecycle.Check(ctx, request.ID, identity, controller || !isManaged, retryLimit)
+	var prior value.Map
+	var err error
+	if liveCheck {
+		prior, err = e.Lifecycle.CheckObservation(ctx, request.ID, identity)
+	} else {
+		prior, err = e.Lifecycle.Check(ctx, request.ID, identity, controller || !isManaged, retryLimit)
+	}
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
@@ -333,6 +340,10 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	// Semantic/controller completion is historical even on first delivery. The CI
 	// gate has just observed current evidence and is never delivered from cache.
 	out.Historical = !liveCheck
+	out.LiveCheck = ""
+	if liveCheck {
+		out.LiveCheck = "ci"
+	}
 	out.State = "blocked"
 	if out.Complete && workErr == nil {
 		out.State = "succeeded"
@@ -625,7 +636,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 func dependencyOutcomes(outcomes []Outcome) []any {
 	result := make([]any, 0, len(outcomes))
 	for _, o := range outcomes {
-		report := phaseDependencyReport(o.Report)
+		report := dependencyReport(o)
 		item := value.Map{"id": o.ID, "complete": o.Complete, "report": report, "evidence": o.Evidence, "error": o.Error}
 		if o.Historical {
 			item["historical"] = true
@@ -645,7 +656,7 @@ func phaseDependencyReport(report value.Map) value.Map {
 	stable := make([]Outcome, len(children))
 	for n, child := range children {
 		child.Reused = false
-		child.Report = phaseDependencyReport(child.Report)
+		child.Report = dependencyReport(child)
 		stable[n] = child
 	}
 	projected := value.Map{}
@@ -653,6 +664,23 @@ func phaseDependencyReport(report value.Map) value.Map {
 		projected[k] = v
 	}
 	projected["tasks"] = stable
+	return projected
+}
+
+func dependencyReport(out Outcome) value.Map {
+	report := phaseDependencyReport(out.Report)
+	if out.LiveCheck != "ci" {
+		return report
+	}
+	// Only the controller-owned CI gate has polling metadata. Native reports,
+	// including fields with the same names, remain substantive evidence.
+	projected := value.Merge(report, value.Map{})
+	if ci := value.Obj(projected["ci"]); ci != nil {
+		if observation := value.Obj(ci["observation"]); observation != nil {
+			delete(observation, "elapsed_seconds")
+			delete(observation, "remaining_seconds")
+		}
+	}
 	return projected
 }
 

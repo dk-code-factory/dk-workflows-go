@@ -32,6 +32,7 @@ func Continued(ctx context.Context) Continuation {
 }
 
 var workflowID = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var workflowHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func OpenWorkflow(loc storage.Locations, id, checkout string) (*Workflow, error) {
 	if !workflowID.MatchString(id) {
@@ -98,6 +99,11 @@ func (w *Workflow) transaction(ctx context.Context, fn func(value.Map) error) er
 	if !value.Equal(m["schema"], 1) || !WorkflowState(value.String(m["state"])) || value.Obj(m["tasks"]) == nil {
 		return errors.New("damaged workflow control; preserve retained evidence")
 	}
+	for _, raw := range value.Obj(m["tasks"]) {
+		if err := validateWorkflowTask(value.Obj(raw)); err != nil {
+			return err
+		}
+	}
 	if err = fn(m); err != nil {
 		return err
 	}
@@ -147,10 +153,19 @@ func (w *Workflow) Transition(ctx context.Context, state string) error {
 // Check validates legal transitions and allowances before prerequisite work can
 // invoke native discovery. It does not reserve an attempt or replace evidence.
 func (w *Workflow) Check(ctx context.Context, id, identity string, controller bool, retryLimit int) (value.Map, error) {
+	return w.check(ctx, id, identity, controller, retryLimit, false)
+}
+
+// CheckObservation permits only an identified read-only CI observation to
+// continue after interruption. Mutating controllers retain generic admission.
+func (w *Workflow) CheckObservation(ctx context.Context, id, identity string) (value.Map, error) {
+	return w.check(ctx, id, identity, true, -1, true)
+}
+func (w *Workflow) check(ctx context.Context, id, identity string, controller bool, retryLimit int, observe bool) (value.Map, error) {
 	var row value.Map
 	err := w.transaction(ctx, func(m value.Map) error {
 		var err error
-		row, _, err = checkWorkflowTask(ctx, m, id, identity, controller, retryLimit, true)
+		row, _, err = checkWorkflowTask(ctx, m, id, identity, controller, retryLimit, true, observe)
 		if row != nil {
 			row = value.Clone(row).(value.Map)
 		}
@@ -158,7 +173,7 @@ func (w *Workflow) Check(ctx context.Context, id, identity string, controller bo
 	})
 	return row, err
 }
-func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, controller bool, retryLimit int, inspect bool) (value.Map, int, error) {
+func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, controller bool, retryLimit int, inspect, observe bool) (value.Map, int, error) {
 	if m["state"] != "running" {
 		return nil, retryLimit, fmt.Errorf("workflow is %s; no new work admitted", m["state"])
 	}
@@ -170,8 +185,11 @@ func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, co
 	if row == nil {
 		return nil, retryLimit, nil
 	}
-	if !value.Equal(row["retries"], value.Int(row["retries"])) || value.Int(row["retries"]) < 0 || row["attempts"] == nil {
-		return nil, retryLimit, errors.New("damaged retained retry history")
+	if err := validateWorkflowTask(row); err != nil {
+		return nil, retryLimit, err
+	}
+	if retryLimit >= 0 && row["retry_limit"] == nil {
+		return nil, retryLimit, errors.New("missing retained local retry ceiling")
 	}
 	if prior, ok := row["retry_limit"]; ok && retryLimit >= 0 && value.Int(prior) < retryLimit {
 		retryLimit = value.Int(prior)
@@ -183,7 +201,7 @@ func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, co
 	case "succeeded":
 		return row, retryLimit, nil
 	case "running", "interrupted":
-		if controller || !inspect && Continued(ctx).Recover == "" {
+		if !(observe && value.Obj(row["consumed"])["live_check"] == "ci") && (controller || !inspect && Continued(ctx).Recover == "") {
 			return nil, retryLimit, errors.New("interrupted task requires reconciliation of retained native or external effects")
 		}
 	case "blocked":
@@ -197,6 +215,49 @@ func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, co
 		return nil, retryLimit, errors.New("task retry allowance exhausted")
 	}
 	return row, retryLimit, nil
+}
+
+func validateWorkflowTask(row value.Map) error {
+	if row == nil || !value.Text(row["identity"]) || value.Obj(row["consumed"]) == nil {
+		return errors.New("damaged retained task identity or consumed evidence")
+	}
+	if !value.Equal(row["retries"], value.Int(row["retries"])) || value.Int(row["retries"]) < 0 {
+		return errors.New("damaged retained retry count")
+	}
+	if limit, exists := row["retry_limit"]; exists {
+		if !value.Equal(limit, value.Int(limit)) || value.Int(limit) < 0 || value.Int(row["retries"]) > value.Int(limit) {
+			return errors.New("damaged retained local retry ceiling")
+		}
+	} else if value.Obj(row["consumed"])["native_receipt_required"] == true {
+		return errors.New("missing retained local retry ceiling")
+	}
+	attempts, ok := row["attempts"].([]any)
+	if !ok || attempts == nil {
+		return errors.New("damaged retained attempt history")
+	}
+	for _, raw := range append([]any{row}, attempts...) {
+		attempt := value.Obj(raw)
+		switch attempt["state"] {
+		case "running", "interrupted":
+		case "blocked", "succeeded":
+			if attempt["result"] == nil {
+				return errors.New("missing retained attempt result")
+			}
+		default:
+			return errors.New("damaged retained attempt state")
+		}
+		if result := attempt["result"]; result != nil {
+			ref := value.Obj(result)
+			hash := value.String(ref["hash"])
+			if !workflowHash.MatchString(hash) || ref["file"] != hash+".json" {
+				return errors.New("damaged retained attempt result reference")
+			}
+		}
+		if native := attempt["native_result"]; native != nil && value.Obj(native) == nil {
+			return errors.New("damaged retained attempt native reference")
+		}
+	}
+	return nil
 }
 
 // Begin atomically rechecks admission after preparation and pins the evidence
@@ -213,7 +274,7 @@ func (w *Workflow) BeginObservation(ctx context.Context, id, identity string, ev
 func (w *Workflow) begin(ctx context.Context, id, identity string, controller bool, retryLimit int, observe bool, evidence ...value.Map) (json.RawMessage, error) {
 	var saved json.RawMessage
 	err := w.transaction(ctx, func(m value.Map) error {
-		row, limit, err := checkWorkflowTask(ctx, m, id, identity, controller, retryLimit, false)
+		row, limit, err := checkWorkflowTask(ctx, m, id, identity, controller, retryLimit, false, observe)
 		if err != nil {
 			return err
 		}

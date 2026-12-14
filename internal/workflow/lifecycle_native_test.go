@@ -98,6 +98,9 @@ func (f *nativeContinuationFixture) worker() *SDKWorker {
 	return w
 }
 func (f *nativeContinuationFixture) run() (Outcome, error) {
+	return f.runContext(context.Background())
+}
+func (f *nativeContinuationFixture) runContext(ctx context.Context) (Outcome, error) {
 	w := f.worker()
 	e := Engine{Config: f.loader, Repository: w.Repository, Lifecycle: f.control, Worker: w, Freshness: func(ctx context.Context, r Request) (tasks.Capture, error) {
 		return w.ContinuationCapture(ctx, r, "fixture-external-runtime-contract")
@@ -106,7 +109,7 @@ func (f *nativeContinuationFixture) run() (Outcome, error) {
 		r.Inputs = value.Merge(r.Inputs, value.Map{"repository_decisions": value.Map{"selection_fingerprint": f.selection}})
 		return r, nil
 	}}
-	return e.Execute(context.Background(), f.request())
+	return e.Execute(ctx, f.request())
 }
 func (f *nativeContinuationFixture) resume(t *testing.T) (Outcome, error) {
 	t.Helper()

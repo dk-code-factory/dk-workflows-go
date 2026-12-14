@@ -96,8 +96,9 @@ live CI gates before claiming current readiness. The owner lock serializes
 continuation across servers. Cancellation attempts to write the stop before
 signaling the runner and still signals on persistence failure; each new task
 checks the stop under the control lock. Active work may still return receipts;
-its result cannot overwrite the stop. Interrupted deterministic controllers and
-non-PR native work cannot replay without a supported reconciliation path.
+its result cannot overwrite the stop. Interrupted mutation controllers and non-PR native work cannot replay without
+a supported reconciliation path. The read-only CI observer can explicitly resume
+its existing window without replaying native work or mutations.
 Managed native recovery still validates the existing claim and consumes its
 original run/cycle allowances. Retry flags apply only to tasks with prior
 attempts; newly eligible descendants remain initial work.
@@ -206,3 +207,18 @@ allowances stay retained; CI observation does not restart CI or reset deadlines.
 Previously successful check identities must remain present and passing; the
 controller validates their original outcome references across failed observations
 so a disappeared check cannot be hidden by unrelated passing checks.
+
+Only controller-owned CI dependency evidence omits elapsed/remaining polling
+counters. The immutable observation output retains them; head, check identity,
+run/attempt, conclusion, policy and other evidence remain in the dependency
+identity. Native reports with identically named fields remain substantive.
+Read-only CI has dedicated interruption admission that requires its retained
+live-check identity and a running workflow, preserves observation history and
+never authorizes mutation controllers or uncertain native attempts.
+
+Every lifecycle transaction validates persisted task and attempt shapes before
+writing. Attempts must remain arrays of known attempt states and valid result
+references; unknown or damaged history is not coerced. Local retry counts and
+ceilings must be nonnegative integral values, and current configuration cannot
+raise a valid retained lower ceiling. Managed/controller rows legitimately omit
+local ceilings because their native stores/journals own those budgets.
