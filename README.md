@@ -283,3 +283,39 @@ go run ./cmd/source-inventory --source /path/to/pinned/upstream \
 ```
 
 Use `--candidate` to inspect another revision without declaring it supported. Source hashes and symbol names are an inventory, not a semantic compatibility certificate. Bundled reference assets retain the upstream MIT license.
+
+## Isolated request workspaces
+
+`start_workflow` accepts `"managed_workspace": true` for a bounded workflow that
+needs an isolated checkout. For example, submit `dk-code-simplify` with its original
+request, checkout `directory`, and this flag. Go keeps the accepted checkout and
+request immutable, pins its committed HEAD, and runs the selected workflow in a
+separate worktree on `dk-workflows/<run-id>`. Status identifies that branch. The
+worktree and private ownership ledger live at
+`XDG_STATE_HOME/dk-workflows/v2/managed-workspaces/<run-id>/checkout` and its sibling
+`workspace.json`. The source checkout's staged, unstaged, untracked and ignored
+files stay in place and are never imported.
+
+Resume the same run with `resume_workflow`; do not submit another start to recover
+it. Recovery reconciles branch/worktree creation and retains the same assignment,
+branch, ownership receipts and existing task allowances. A deleted clean worktree
+can be recreated on its original branch. Missing owned effects, previously
+observed foreign changes, changed history, collisions or damaged/missing ledgers
+block recovery and preserve the remaining evidence. Recovery does not stash,
+reset, clean, force-remove dirty worktrees or discard branches.
+
+Ownership gates compare native Git index entries and all working file hashes,
+including executable bits, symlink targets, rename endpoints and ignored files.
+Controllers check admission and acceptance as well as CI, staging and publication
+boundaries. A directory alone never establishes ownership: only exact controller
+before/after effect receipts can add owned changes. Foreign/concurrent edits block
+these gates and stay untouched. Repeated observations detect changes across the
+reads; they do not lock out unrelated Git processes or writers. Each later effect
+must repeat its checks immediately before and after the operation.
+
+This opt-in admission is available for existing bounded workflows. It does not add
+`develop` intake, managed write-effect execution, commits, push or draft/readiness
+publication. Managed workspace write tools remain blocked until their effect
+controller is available. Submodules, unsupported file types, non-UTF-8 paths and
+files over 64 MiB fail closed. The controller bounds its inventory to 100,000
+files; ordinary fixtures use native temporary Git repositories and no providers.

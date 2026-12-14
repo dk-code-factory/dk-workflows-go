@@ -402,3 +402,47 @@ uncertain accepted work in a fresh session. The expected avoided native analysis
 cost exceeds creating and validating small checklist artifacts; fixture execution
 counts are proxies, with no measured API-dollar savings claimed. Full development,
 managed editing, draft/readiness dispatch and automatic integration remain blocked.
+
+Managed workspace admission is an explicit immutable plugin request option.
+The manager prepares a private intent under the existing XDG task-state root
+before any Git mutation, then derives the runtime-only checkout from the run ID
+and accepted request digest. The accepted directory and request never change.
+The CLI validates this binding and actual runtime directory before attaching the
+same capability to captures, the engine and runtime boundary gates. Semantic and
+deterministic task admission/acceptance, including retained outcome reuse, check
+ownership. CI and future staging/publication gates share the same controller
+check; no mutation capability is granted by these gates.
+
+Native Git creates a zero-lease branch with an exact ownership reflog marker,
+then registers the worktree. Intent, branch and ready checkpoints reconcile the
+creation gaps without duplicate branches or ownership. Physical common-directory
+and worktree identities, exact branch history/marker and registration/path checks
+reject replacements and collisions. Clean deletion recovery retains its original
+snapshot and branch under a durable recreation intent. It removes only its absent
+registration without force, never globally prunes worktrees, and accepts a
+recreated directory only after the original expected state matches. Missing owned
+bytes or known foreign/uncertain observations require reconciliation instead.
+External commits keep their original history and authorship and block admission;
+automatic incorporation belongs to its separate controller.
+
+The compact private ledger stores source/assignment identity, per-file expected
+hashes/modes/index entries, and content-addressed ownership receipt references.
+Receipts bind the exact admitted before state, intended after state, authorized
+paths and preceding receipt; reads validate the chain and owned-path union.
+Tracked deletion, staged/unstaged divergence, renames, modes, symlinks, untracked
+and ignored files all participate in freshness. Foreign observations retain
+compact immutable hashes/path evidence and block clean recreation after deletion.
+These references avoid reconstructing workspace ownership or repeating semantic
+work after restart; they copy neither source bytes nor conversations and do not
+replace native originals or task budget stores. Offline fixtures establish
+recovery and execution counts, without measured provider-dollar savings.
+
+Workspace observations run twice and compare around controller operations, but
+external writers do not share the private ledger lock. These finite reads cannot
+prove absence of a write after the last observation, and native worktree removal
+is not an atomic comparison with outside writers. No-force Git removal preserves
+observed dirty content; failures retain intent for reconciliation. Later edit,
+staging and publication controllers must validate their exact intended effects
+and repeat the gates immediately before and after mutation. The current workspace
+write broker remains disabled pending durable edit effects; development intake,
+commit/push, draft/readiness publication and external integration remain separate.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -61,6 +62,7 @@ type Engine struct {
 	// Lifecycle is enabled by the plugin for a retained request. ExecutionIdentity
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
+	Workspace            *gitstate.Workspace
 	ExecutionIdentity    string
 	Freshness            func(context.Context, Request) (tasks.Capture, error)
 	lifecycleRetryLimit  int
@@ -144,6 +146,22 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	if e.Workspace != nil {
+		if err := e.Workspace.Check(ctx, "admission"); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+	}
+	out, err := e.executeUnchecked(ctx, request, ancestors)
+	if e.Workspace != nil {
+		if checkErr := e.Workspace.Check(ctx, "acceptance"); checkErr != nil {
+			out.Complete = false
+			out.State = "blocked"
+			err = errors.Join(err, checkErr)
+		}
+	}
+	return out, err
+}
+func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
 	if raw, exists := value.Obj(request.Inputs["task_bindings"])[request.ID]; exists {
 		binding, err := parseStageBinding(raw)
 		if err != nil {

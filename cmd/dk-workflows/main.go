@@ -18,6 +18,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -491,6 +492,24 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		if descriptor, exists := input["managed_workspace"]; exists {
+			binding := value.Obj(descriptor)
+			if input["retained_workflow"] != true || *run != request.ID || binding == nil {
+				return errors.New("managed workspace requires its retained request identity")
+			}
+			workspace, err := gitstate.OpenWorkspace(loc, request.ID, value.String(binding["source"]), value.String(binding["identity"]))
+			if err != nil {
+				return err
+			}
+			info, err := workspace.Recover(ctx)
+			if err != nil {
+				return err
+			}
+			if info.Directory != *directory {
+				return errors.New("runtime directory differs from owned workspace")
+			}
+			controller.Workspace = workspace
+		}
 		recovery := &workflow.RecoveryState{}
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()
@@ -516,7 +535,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return err
 			}
 			engine.Lifecycle = control
-			engine.ExecutionIdentity = value.MustDigest(value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract})
+			execution := value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract}
+			if descriptor, exists := input["managed_workspace"]; exists {
+				execution["workspace"] = descriptor
+			}
+			engine.ExecutionIdentity = value.MustDigest(execution)
 			engine.Freshness = func(ctx context.Context, r workflow.Request) (tasks.Capture, error) {
 				current, err := controller.RefreshConsumedContext(ctx, r)
 				if err != nil {

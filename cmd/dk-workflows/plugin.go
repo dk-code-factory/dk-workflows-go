@@ -59,6 +59,9 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 		}
 		requestFile := filepath.Join(root, "plugin-runs", id, "request.json")
 		request := value.Map{"id": id, "invocation": value.Map{"skill": in.Skill, "instructions": in.Request, "options": in.Options}, "inputs": in.Inputs, "retained_workflow": true}
+		if in.ManagedWorkspace {
+			request["managed_workspace"] = value.Map{"source": in.WorkspaceSource, "identity": in.WorkspaceIdentity}
+		}
 		if len(in.Agent) > 0 {
 			value.Obj(request["invocation"])["agent"] = in.Agent
 		}

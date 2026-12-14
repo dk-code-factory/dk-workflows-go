@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -27,14 +28,18 @@ const Version = "0.3.0"
 // Input preserves the user's instruction separately from structured parameters.
 // The plugin namespace maps to the existing configuration namespace in Go.
 type Input struct {
-	Skill         string    `json:"skill"`
-	Request       string    `json:"request"`
-	Directory     string    `json:"directory"`
-	PR            string    `json:"pr,omitempty"`
-	Options       value.Map `json:"options,omitempty"`
-	Agent         value.Map `json:"agent,omitempty"`
-	Inputs        value.Map `json:"inputs,omitempty"`
-	ReuseContract string    `json:"reuse_contract,omitempty"`
+	Skill            string    `json:"skill"`
+	Request          string    `json:"request"`
+	Directory        string    `json:"directory"`
+	PR               string    `json:"pr,omitempty"`
+	Options          value.Map `json:"options,omitempty"`
+	Agent            value.Map `json:"agent,omitempty"`
+	Inputs           value.Map `json:"inputs,omitempty"`
+	ReuseContract    string    `json:"reuse_contract,omitempty"`
+	ManagedWorkspace bool      `json:"managed_workspace,omitempty"`
+	// Runtime workspace fields are supplied by the controller, never accepted JSON.
+	WorkspaceSource   string `json:"-"`
+	WorkspaceIdentity string `json:"-"`
 }
 
 type Runner func(context.Context, string, Input) (value.Map, error)
@@ -211,6 +216,12 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 		unlock()
 		return nil, err
 	}
+	if in.ManagedWorkspace {
+		if _, err = gitstate.PrepareWorkspace(ctx, m.locations, id, in.Directory, value.MustDigest(in)); err != nil {
+			unlock()
+			return nil, err
+		}
+	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
 	j := &job{r: record{Schema: 1, Lifecycle: 1, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
 	if err = m.save(j); err != nil {
@@ -231,6 +242,10 @@ func (m *Manager) save(j *job) error {
 func terminal(s string) bool { return s != "queued" && s != "running" }
 func public(r record, result bool) value.Map {
 	v := value.Map{"id": r.ID, "skill": r.Input.Skill, "directory": r.Input.Directory, "pr": r.Input.PR, "state": r.State, "created": r.Created, "updated": r.Updated}
+	if r.Input.ManagedWorkspace {
+		v["managed_workspace"] = true
+		v["workspace_branch"] = "dk-workflows/" + r.ID
+	}
 	if r.Error != "" {
 		v["error"] = r.Error
 	}
@@ -257,7 +272,19 @@ func (m *Manager) loop() {
 		var result value.Map
 		var err error
 		if canRun {
-			result, err = m.runner(j.ctx, id, in)
+			if in.ManagedWorkspace {
+				in, err = m.workspaceInput(j.ctx, id, in)
+			}
+			if err == nil {
+				result, err = m.runner(j.ctx, id, in)
+			}
+			if in.ManagedWorkspace && in.WorkspaceSource != "" {
+				workspace, openErr := gitstate.OpenWorkspace(m.locations, id, in.WorkspaceSource, in.WorkspaceIdentity)
+				if openErr == nil {
+					openErr = workspace.Check(j.ctx, "acceptance")
+				}
+				err = errors.Join(err, openErr)
+			}
 		}
 		j.mu.Lock()
 		if canRun {
@@ -418,6 +445,11 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		if j.r.State == "succeeded" && j.r.Lifecycle == 1 {
+			if j.r.Input.ManagedWorkspace {
+				if _, err := m.workspaceInput(ctx, id, j.r.Input); err != nil {
+					return nil, err
+				}
+			}
 			control, err := tasks.OpenWorkflow(m.locations, id, j.r.Input.Directory)
 			if err != nil {
 				return nil, err
@@ -469,6 +501,11 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	// Revalidate only the accepted parameters; resume accepts no replacements.
 	if _, err = normalize(r.Input); err != nil {
 		return nil, err
+	}
+	if r.Input.ManagedWorkspace {
+		if _, err = m.workspaceInput(ctx, id, r.Input); err != nil {
+			return nil, err
+		}
 	}
 	control, err := tasks.OpenWorkflow(m.locations, id, r.Input.Directory)
 	if err != nil {
@@ -584,4 +621,24 @@ func (m *Manager) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// Keep the immutable accepted checkout in run.json; only the runtime copy gets
+// the controller-owned worktree. Restart derives the same capability and path.
+func (m *Manager) workspaceInput(ctx context.Context, id string, in Input) (Input, error) {
+	identity := value.MustDigest(in)
+	workspace, err := gitstate.OpenWorkspace(m.locations, id, in.Directory, identity)
+	if err != nil {
+		return in, err
+	}
+	info, err := workspace.Recover(ctx)
+	if err != nil {
+		return in, err
+	}
+	if err = workspace.Check(ctx, "admission"); err != nil {
+		return in, err
+	}
+	in.WorkspaceSource, in.WorkspaceIdentity = in.Directory, identity
+	in.Directory = info.Directory
+	return in, nil
 }

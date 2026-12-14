@@ -14,6 +14,9 @@ import (
 // write. Managed editing still requires its separate output-effect controller.
 // A post-write race preserves the edit and returns its receipt for recovery.
 func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, error) {
+	if write && r.Workspace != nil {
+		return nil, errors.New("managed workspace writes require the output-effect controller")
+	}
 	tools, err := ScopedRepositoryTools(r.Directory, write, request)
 	if err != nil || !write || r.PR == "" {
 		return tools, err

@@ -10,6 +10,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -21,9 +22,11 @@ type Runtime struct {
 	Locations                 storage.Locations
 	Repository, PR, Directory string
 	DecisionWorker            *DecisionInvestigator
+	Workspace                 *gitstate.Workspace
 }
 
 func (r *Runtime) Bind() {
+	r.Engine.Workspace = r.Workspace
 	if r.Engine.Handlers == nil {
 		r.Engine.Handlers = map[string]Handler{}
 	}
@@ -59,6 +62,18 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 // and readiness controllers. Calling it grants no mutation capability. Each
 // effect must use CheckBoundary immediately before and after its own boundary.
 func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string) (github.LifecyclePin, error) {
+	workspaceBoundary := "admission"
+	switch boundary {
+	case "ci":
+		workspaceBoundary = "validation"
+	case "publication", "mark-ready":
+		workspaceBoundary = "publication"
+	case "editing":
+		workspaceBoundary = "editing"
+	}
+	if err := r.CheckWorkspace(ctx, workspaceBoundary); err != nil {
+		return github.LifecyclePin{}, err
+	}
 	switch boundary {
 	case "semantic", "ci", "publication", "editing", "mark-ready":
 	default:
@@ -83,6 +98,9 @@ func (r *Runtime) CheckBoundary(ctx context.Context, boundary string, pin github
 // by default; explicit input selections can omit them for source-local analysis.
 // Feedback selection uses the complete paginated conversation/thread collector.
 func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Request, error) {
+	if err := r.CheckWorkspace(ctx, "admission"); err != nil {
+		return request, err
+	}
 	if r.PR == "" {
 		return request, nil
 	}
@@ -327,4 +345,13 @@ func (r *Runtime) preference(ctx context.Context, request Request) (Outcome, err
 		outcome.Report["complete"] = false
 	}
 	return outcome, nil
+}
+
+// CheckWorkspace is also the gate for later deterministic validation, staging
+// and publication controllers. It grants no effect or publication capability.
+func (r *Runtime) CheckWorkspace(ctx context.Context, boundary string) error {
+	if r.Workspace == nil {
+		return nil
+	}
+	return r.Workspace.Check(ctx, boundary)
 }
