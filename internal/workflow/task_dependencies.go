@@ -127,3 +127,13 @@ func bindTaskDependencies(request Request) (Request, error) {
 	request.Inputs = value.Merge(request.Inputs, value.Map{"task_dependencies": bound})
 	return request, nil
 }
+
+func hasTaskDependencySelection(parent Request) bool {
+	for id := range value.Obj(parent.Inputs["task_dependencies"]) {
+		tail := strings.TrimPrefix(id, parent.ID+"/")
+		if tail != id && !strings.Contains(tail, "/") {
+			return true
+		}
+	}
+	return false
+}

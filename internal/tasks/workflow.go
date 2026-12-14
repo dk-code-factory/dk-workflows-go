@@ -119,31 +119,80 @@ func (w *Workflow) Transition(ctx context.Context, state string) error {
 	})
 }
 
-// Begin returns an immutable completed outcome. Interrupted execution cannot be
-// replayed without native recovery; controllers must reconcile their own effects.
-func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bool, retryLimit int) (json.RawMessage, error) {
+// Check validates legal transitions and allowances before prerequisite work can
+// invoke native discovery. It does not reserve an attempt or replace evidence.
+func (w *Workflow) Check(ctx context.Context, id, identity string, controller bool, retryLimit int) (value.Map, error) {
+	var row value.Map
+	err := w.transaction(ctx, func(m value.Map) error {
+		var err error
+		row, _, err = checkWorkflowTask(ctx, m, id, identity, controller, retryLimit)
+		if row != nil {
+			row = value.Clone(row).(value.Map)
+		}
+		return err
+	})
+	return row, err
+}
+func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, controller bool, retryLimit int) (value.Map, int, error) {
+	if m["state"] != "running" {
+		return nil, retryLimit, fmt.Errorf("workflow is %s; no new work admitted", m["state"])
+	}
+	rows := value.Obj(m["tasks"])
+	row := value.Obj(rows[id])
+	if _, exists := rows[id]; exists && row == nil {
+		return nil, retryLimit, errors.New("damaged retained task")
+	}
+	if row == nil {
+		return nil, retryLimit, nil
+	}
+	if !value.Equal(row["retries"], value.Int(row["retries"])) || value.Int(row["retries"]) < 0 || row["attempts"] == nil {
+		return nil, retryLimit, errors.New("damaged retained retry history")
+	}
+	if prior, ok := row["retry_limit"]; ok && retryLimit >= 0 && value.Int(prior) < retryLimit {
+		retryLimit = value.Int(prior)
+	}
+	if row["identity"] != identity {
+		return nil, retryLimit, errors.New("retained task assignment changed; original evidence remains available")
+	}
+	switch row["state"] {
+	case "succeeded":
+		return row, retryLimit, nil
+	case "running", "interrupted":
+		if controller || Continued(ctx).Recover == "" {
+			return nil, retryLimit, errors.New("interrupted task requires reconciliation of retained native or external effects")
+		}
+	case "blocked":
+		if !Continued(ctx).Retry && (controller || Continued(ctx).Recover == "") {
+			return nil, retryLimit, errors.New("blocked task requires explicit retry or a matching native recovery claim")
+		}
+	default:
+		return nil, retryLimit, errors.New("invalid retained task transition")
+	}
+	if retryLimit >= 0 && value.Int(row["retries"]) >= retryLimit {
+		return nil, retryLimit, errors.New("task retry allowance exhausted")
+	}
+	return row, retryLimit, nil
+}
+
+// Begin atomically rechecks admission after preparation and pins the evidence
+// actually consumed by the leaf. Original outcomes remain immutable references.
+func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bool, retryLimit int, evidence ...value.Map) (json.RawMessage, error) {
 	var saved json.RawMessage
 	err := w.transaction(ctx, func(m value.Map) error {
-		if m["state"] != "running" {
-			return fmt.Errorf("workflow is %s; no new work admitted", m["state"])
+		row, limit, err := checkWorkflowTask(ctx, m, id, identity, controller, retryLimit)
+		if err != nil {
+			return err
 		}
-		rows := value.Obj(m["tasks"])
-		row := value.Obj(rows[id])
-		if _, exists := rows[id]; exists && row == nil {
-			return errors.New("damaged retained task")
+		retryLimit = limit
+		consumed := value.Map{}
+		if len(evidence) > 0 {
+			consumed = evidence[0]
 		}
 		if row != nil {
-			if !value.Equal(row["retries"], value.Int(row["retries"])) || value.Int(row["retries"]) < 0 || row["attempts"] == nil {
-				return errors.New("damaged retained retry history")
-			}
-			if prior, ok := row["retry_limit"]; ok && retryLimit >= 0 && value.Int(prior) < retryLimit {
-				retryLimit = value.Int(prior)
-			}
-			if row["identity"] != identity {
+			if len(evidence) > 0 && !value.Equal(row["consumed"], consumed) {
 				return errors.New("retained task inputs changed; original evidence remains available")
 			}
-			switch row["state"] {
-			case "succeeded":
+			if row["state"] == "succeeded" {
 				ref := value.Obj(row["result"])
 				name := value.String(ref["file"])
 				if name == "" || filepath.Base(name) != name {
@@ -158,39 +207,27 @@ func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bo
 				}
 				saved = b
 				return nil
-			case "running", "interrupted":
-				if controller || Continued(ctx).Recover == "" {
-					return errors.New("interrupted task requires reconciliation of retained native or external effects")
-				}
-			case "blocked":
-				if !Continued(ctx).Retry && Continued(ctx).Recover == "" {
-					return errors.New("blocked task requires explicit retry or recovery")
-				}
-			default:
-				return errors.New("invalid retained task transition")
 			}
 		}
 		attempts := []any{}
 		retries := 0
 		if row != nil {
-			attempts = append(value.List(row["attempts"]), value.Map{"state": row["state"], "result": row["result"]})
+			attempts = append(value.List(row["attempts"]), value.Map{"state": row["state"], "result": row["result"], "native_result": row["native_result"]})
 			retries = value.Int(row["retries"])
 			if retryLimit >= 0 {
-				if retries >= retryLimit {
-					return errors.New("task retry allowance exhausted")
-				}
 				retries++
 			}
 		}
-		rows[id] = value.Map{"identity": identity, "state": "running", "retries": retries, "attempts": attempts}
+		next := value.Map{"identity": identity, "state": "running", "retries": retries, "attempts": attempts, "consumed": consumed}
 		if retryLimit >= 0 {
-			value.Obj(rows[id])["retry_limit"] = retryLimit
+			next["retry_limit"] = retryLimit
 		}
+		value.Obj(m["tasks"])[id] = next
 		return nil
 	})
 	return saved, err
 }
-func (w *Workflow) Finish(ctx context.Context, id string, outcome []byte, complete, interrupted bool) error {
+func (w *Workflow) Finish(ctx context.Context, id string, outcome []byte, complete, interrupted bool, native ...value.Map) error {
 	return w.transaction(ctx, func(m value.Map) error {
 		row := value.Obj(value.Obj(m["tasks"])[id])
 		if row == nil || row["state"] != "running" {
@@ -210,6 +247,9 @@ func (w *Workflow) Finish(ctx context.Context, id string, outcome []byte, comple
 			return err
 		}
 		row["result"] = value.Map{"file": name, "hash": value.Hash(outcome)}
+		if len(native) > 0 && native[0] != nil {
+			row["native_result"] = native[0]
+		}
 		row["state"] = "blocked"
 		if complete {
 			row["state"] = "succeeded"
@@ -298,4 +338,31 @@ func (w *Workflow) Completed(ctx context.Context) (json.RawMessage, error) {
 		return nil, errors.New("damaged terminal workflow result")
 	}
 	return b, nil
+}
+
+func (w *Workflow) ValidateManagedOriginals(ctx context.Context, store *Store) error {
+	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := storage.Read(filepath.Join(w.Root, "control.json"))
+	if err != nil {
+		return err
+	}
+	if !value.Equal(m["schema"], 1) || value.Obj(m["tasks"]) == nil {
+		return errors.New("damaged workflow control")
+	}
+	for _, raw := range value.Obj(m["tasks"]) {
+		row := value.Obj(raw)
+		if row["state"] != "succeeded" {
+			continue
+		}
+		if key := value.String(value.Obj(row["consumed"])["managed_key"]); key != "" {
+			if err := store.ValidateOriginal(key, value.Obj(row["native_result"])); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

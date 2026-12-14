@@ -313,6 +313,16 @@ func TestResumeSameRequestAcrossServersAndRepeatedCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cleanup := func(m *Manager) {
+		t.Cleanup(func() {
+			closing, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := m.Close(closing); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	cleanup(first)
 	row, err := first.Start(ctx, inputFixture(t))
 	if err != nil {
 		t.Fatal(err)
@@ -328,17 +338,21 @@ func TestResumeSameRequestAcrossServersAndRepeatedCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close(ctx)
+	cleanup(second)
 	row, err = second.Resume(ctx, id, tasks.Continuation{Retry: true})
 	if err != nil || row["id"] != id {
 		t.Fatal(row, err)
 	}
-	<-started
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resumed runner did not start within 5 seconds")
+	}
 	foreign, err := New(ctx, loc, runner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer foreign.Close(ctx)
+	cleanup(foreign)
 	if _, err = foreign.Resume(ctx, id, tasks.Continuation{Retry: true}); err == nil {
 		t.Fatal("foreign duplicate resume admitted")
 	}

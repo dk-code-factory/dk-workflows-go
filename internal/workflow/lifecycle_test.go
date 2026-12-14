@@ -40,7 +40,9 @@ func TestLifecycleRestartKeepsCompletedSiblingAndScopedBlocking(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e := Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r", Lifecycle: w, Worker: worker, ExecutionIdentity: "read-only"}
+		e := Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r", Lifecycle: w, Worker: worker, ExecutionIdentity: "read-only", Freshness: func(context.Context, Request) (tasks.Capture, error) {
+			return tasks.Capture{Fingerprint: "fixture-v1", Cacheable: true}, nil
+		}}
 		if allow {
 			e.Worker = workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 				mu.Lock()
@@ -140,7 +142,7 @@ func TestLifecycleManagedContinuationPreservesOriginalsAndConsumedBudgets(t *tes
 		t.Fatal(err)
 	}
 	spec := func(_ context.Context, r Request) (value.Map, error) {
-		return value.Map{"repository": store.Subject["repository"], "pr": store.Subject["pr"], "task": value.Map{"id": r.ID, "instructions": "Assess supplied code"}, "skill": value.Map{"identity": "test:review", "resources": value.Map{"guidance": guidance}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{"previous": r.Inputs["previous"]}, "cacheable": false, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
+		return value.Map{"repository": store.Subject["repository"], "pr": store.Subject["pr"], "task": value.Map{"id": r.ID, "instructions": "Assess supplied code"}, "skill": value.Map{"identity": "test:review", "resources": value.Map{"guidance": guidance}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{"previous": r.Inputs["previous"]}, "cacheable": true, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
 	}
 	counts := map[string]int{}
 	native := workerFunc(func(_ context.Context, r Request) (Outcome, error) {
@@ -157,14 +159,7 @@ func TestLifecycleManagedContinuationPreservesOriginalsAndConsumedBudgets(t *tes
 	run := func(retry bool) (Outcome, error) {
 		w, _ := tasks.OpenWorkflow(loc, id, "")
 		managed := &ManagedWorker{Store: store, Worker: native, Spec: spec, Start: tasks.StartOptions{Run: id, Cycle: id, Retry: retry}}
-		e := Engine{Config: config.Loader{Locations: loc}, Lifecycle: w, Worker: managed, Freshness: func(ctx context.Context, r Request) (string, error) {
-			s, err := spec(ctx, r)
-			if err != nil {
-				return "", err
-			}
-			c, err := tasks.CaptureSpec(ctx, s)
-			return c.Fingerprint, err
-		}}
+		e := Engine{Config: config.Loader{Locations: loc}, Lifecycle: w, Worker: managed}
 		return e.Execute(tasks.WithContinuation(ctx, tasks.Continuation{Retry: retry}), lifecyclePlan(id))
 	}
 	if out, err := run(false); err == nil || out.Complete {

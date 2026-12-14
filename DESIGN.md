@@ -112,7 +112,13 @@ preserved bytes, without establishing measured API dollar savings.
 
 Admission digests pin the configured request and permission/runtime controls.
 Before completed semantic outcomes are reused, managed capture (or a non-PR
-checkout resource digest) must match. Changed inputs block affected continuation
+checkout/execution digest) must match and its original reuse eligibility must hold.
+Managed reuse also validates the original capture, immutable result and native
+receipt through the existing task store. Missing explicit model/runtime contracts
+or ignored inputs prevent reuse, even when captured hashes match. The plugin
+accepts the existing caller reuse-contract assertion only with the original request.
+Scheduled reviewer phases retain their separate historical assignment identity and
+validate original evidence without treating it as fresh source coverage. Changed inputs block affected continuation
 rather than overwrite originals or silently renew budgets. This conservative
 freshness boundary does not implement selective current-head invalidation or
 external PR lifecycle reconciliation. Completed outcomes are historical on first
@@ -127,3 +133,11 @@ progress is derived from child results. A final immutable output reference close
 the gap before the transport envelope is saved, avoiding controller replay if the
 process disappears after success.
 Full managed develop/edit/draft/iteration orchestration remains unavailable.
+
+Task continuation first validates deterministic identity, legal state, authorization
+and retained allowances, including a matching native claim when recovering. These
+checks precede repository-decision discovery or semantic matching. Valid native
+preparation then runs before consumed evidence is captured, so prerequisite changes
+are included in the first assignment rather than invalidating its own checkpoint.
+Configured local retry ceilings resolve through effective scope precedence and
+remain bounded by each task's retained ceiling after restart.

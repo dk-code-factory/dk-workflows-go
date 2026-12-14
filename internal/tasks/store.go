@@ -477,3 +477,60 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 	})
 	return result, e
 }
+
+// CheckContinuation validates an existing task's claim and retained allowances
+// without capture, writes or native prerequisites. Start rechecks after capture.
+func (s *Store) CheckContinuation(key string, o StartOptions) error {
+	m, err := s.Read()
+	if err != nil {
+		return err
+	}
+	entry := value.Obj(value.Obj(m["entries"])[key])
+	if entry == nil || len(value.List(entry["attempts"])) == 0 {
+		return errors.New("missing retained native attempt")
+	}
+	components := value.Obj(entry["components"])
+	if components == nil {
+		return errors.New("missing retained capture")
+	}
+	fingerprint := value.MustDigest(components)
+	if claim := value.Obj(entry["claim"]); claim != nil {
+		if o.Recover == "" || claim["id"] != o.Recover {
+			return errors.New("matching native recovery claim required before prerequisites")
+		}
+		if value.String(claim["run"]) != o.Run || (claim["fingerprint"] == fingerprint && value.String(claim["cycle"]) != o.Cycle) {
+			return errors.New("recovery must retain original run and cycle")
+		}
+	} else if o.Recover != "" {
+		return errors.New("recovery id is not active")
+	}
+	return reserve(m, Capture{Key: key, Fingerprint: fingerprint, Components: components, Subject: s.Subject}, o)
+}
+
+// ValidateOriginal checks historical evidence without claiming current-input
+// coverage. Terminal transport recovery uses it before returning a saved output.
+func (s *Store) ValidateOriginal(key string, reference value.Map) error {
+	m, err := s.Read()
+	if err != nil {
+		return err
+	}
+	entry := value.Obj(value.Obj(m["entries"])[key])
+	if entry == nil || reference == nil || !value.Equal(entry["result"], reference) {
+		return errors.New("original managed result reference changed")
+	}
+	saved, err := s.Saved(entry)
+	if err != nil {
+		return err
+	}
+	components := value.Obj(entry["components"])
+	if components == nil || value.MustDigest(components) != saved["fingerprint"] {
+		return errors.New("damaged original managed capture")
+	}
+	if saved["status"] != "complete" || entry["claim"] != nil {
+		return errors.New("original managed task is not complete")
+	}
+	if problem := savedNativeDiagnostic(Capture{Components: components}, saved); problem != nil {
+		return fmt.Errorf("invalid original native evidence: %s", value.String(problem["code"]))
+	}
+	return nil
+}

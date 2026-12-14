@@ -29,7 +29,7 @@ func TestParallelSiblingFailureStillWaitsAndStopsDependents(t *testing.T) {
 	})}
 	groups := [][]config.Invocation{{{Skill: "test:fail", Role: "reviewer", Required: true}, {Skill: "test:ok", Role: "reviewer", Required: true}}, {{Skill: "test:after", Role: "verifier", Required: true}}}
 	outcomes, err := e.groups(context.Background(), Request{ID: "root"}, groups, nil)
-	if err == nil || completed.Load() != 1 || len(outcomes) != 3 || outcomes[2].Complete || outcomes[2].Error == "" {
+	if err == nil || completed.Load() != 1 || len(outcomes) != 2 {
 		t.Fatal(outcomes, err, completed.Load())
 	}
 }

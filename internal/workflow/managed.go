@@ -73,36 +73,15 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if w.Store == nil || w.Worker == nil || w.Spec == nil {
 		return Outcome{}, errors.New("managed leaf requires worker, store and capture definition")
 	}
-	request, err := ResolveRole(request)
-	if err != nil {
-		return Outcome{ID: request.ID}, err
-	}
-	start := w.Start
-	if request.ReviewerPhase != "" {
-		if start.Run == "" {
-			return Outcome{}, errors.New("scheduled reviewers require --run for retained phase completion")
-		}
-		// Separate entries retain each run's immutable originals and capture. A
-		// later run cannot overwrite the evidence needed to resume this phase.
-		request.ID += "/run/" + value.MustDigest(start.Run)
-	}
-	spec, e := w.Spec(ctx, request)
+	request, captured, start, e := w.prepare(ctx, request)
 	if e != nil {
-		return Outcome{}, e
-	}
-	captured, e := tasks.CaptureSpec(ctx, spec)
-	if e != nil {
-		return Outcome{}, e
-	}
-	if request.ReviewerPhase != "" {
-		start.OnceIdentity = value.String(spec["go_reviewer_identity"])
-		if start.OnceIdentity == "" {
-			return Outcome{}, errors.New("scheduled reviewer capture requires governing assignment identity")
-		}
+		return Outcome{ID: request.ID}, e
 	}
 	// Workflow continuation targets only already attempted work. A global retry
 	// or recovery request cannot consume allowances for newly eligible siblings.
 	if tasks.IsContinuation(ctx) {
+		continuation := tasks.Continued(ctx)
+		start.Retry, start.Recover = continuation.Retry, continuation.Recover
 		manifest, err := w.Store.Read()
 		if err != nil {
 			return Outcome{ID: request.ID}, err
@@ -231,6 +210,102 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		}
 	}
 	return result, workErr
+}
+
+// prepare is shared by execution and lifecycle capture so scheduled task IDs
+// and the consumed assignment are identical at both admission boundaries.
+func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, tasks.Capture, tasks.StartOptions, error) {
+	request, err := ResolveRole(request)
+	start := w.Start
+	if err != nil {
+		return request, tasks.Capture{}, start, err
+	}
+	if request.ReviewerPhase != "" {
+		if start.Run == "" {
+			return request, tasks.Capture{}, start, errors.New("scheduled reviewers require --run for retained phase completion")
+		}
+		request.ID += "/run/" + value.MustDigest(start.Run)
+	}
+	spec, err := w.Spec(ctx, request)
+	if err != nil {
+		return request, tasks.Capture{}, start, err
+	}
+	captured, err := tasks.CaptureSpec(ctx, spec)
+	if err != nil {
+		return request, captured, start, err
+	}
+	if request.ReviewerPhase != "" {
+		start.OnceIdentity = value.String(spec["go_reviewer_identity"])
+		if start.OnceIdentity == "" {
+			return request, captured, start, errors.New("scheduled reviewer capture requires governing assignment identity")
+		}
+	}
+	return request, captured, start, nil
+}
+func (w *ManagedWorker) capture(ctx context.Context, request Request) (tasks.Capture, string, error) {
+	_, c, start, err := w.prepare(ctx, request)
+	return c, start.OnceIdentity, err
+}
+
+// checkCheckpoint is deliberately deterministic: original bytes/receipts and
+// authorization/allowances are validated before decision preparation can launch.
+func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) error {
+	key := value.String(value.Obj(row["consumed"])["managed_key"])
+	if key == "" {
+		return errors.New("missing managed checkpoint identity")
+	}
+	if row["state"] == "succeeded" {
+		return w.validateCheckpoint(row, nil, value.String(value.Obj(row["consumed"])["once_identity"]))
+	}
+	start := w.Start
+	continuation := tasks.Continued(ctx)
+	start.Retry, start.Recover = continuation.Retry, continuation.Recover
+	return w.Store.CheckContinuation(key, start)
+}
+func (w *ManagedWorker) validateCheckpoint(row value.Map, current *tasks.Capture, onceIdentity string) error {
+	key := value.String(value.Obj(row["consumed"])["managed_key"])
+	if err := w.Store.ValidateOriginal(key, value.Obj(row["native_result"])); err != nil {
+		return err
+	}
+	m, err := w.Store.Read()
+	if err != nil {
+		return err
+	}
+	entry := value.Obj(value.Obj(m["entries"])[key])
+	if entry == nil {
+		return errors.New("missing retained managed task")
+	}
+	if !value.Equal(entry["result"], row["native_result"]) {
+		return errors.New("original managed result reference changed")
+	}
+	if onceIdentity != "" {
+		marker := value.Obj(entry["go_reviewer_phase"])
+		if marker["run"] != w.Start.Run || marker["identity"] != onceIdentity || current != nil && current.Key != key {
+			return errors.New("historical reviewer assignment changed")
+		}
+		return nil
+	}
+	components := value.Obj(entry["components"])
+	if components == nil {
+		return errors.New("missing original managed capture")
+	}
+	capture := tasks.Capture{Key: key, Subject: w.Store.Subject, Components: components, Fingerprint: value.MustDigest(components), Cacheable: true}
+	if current != nil {
+		capture = *current
+	}
+	described := w.Store.Describe(capture, entry)
+	if described["reusable"] != true {
+		return fmt.Errorf("completed managed task is not eligible for reuse: %s", value.String(described["reason"]))
+	}
+	return nil
+}
+func (w *ManagedWorker) resultReference(c tasks.Capture) (value.Map, error) {
+	m, err := w.Store.Read()
+	if err != nil {
+		return nil, err
+	}
+	entry := value.Obj(value.Obj(m["entries"])[c.Key])
+	return value.Obj(entry["result"]), nil
 }
 
 // LeafDefinition persists immutable input bytes addressed by their digest. It

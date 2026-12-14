@@ -77,6 +77,7 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		if err := validateTaskDependencies(graphRequest, groups); err != nil {
 			return err
 		}
+		index := 0
 		for _, group := range groups {
 			for _, call := range group {
 				if kind == "reviewers" && call.Schedule != "" && call.Schedule != "each_cycle" {
@@ -95,7 +96,9 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 						return err
 					}
 				}
-				if err = e.preflight(Request{ID: request.ID, Invocation: call, Inputs: request.Inputs, Role: role}, ancestors); err != nil {
+				childID := fmt.Sprintf("%s/%d", graphRequest.ID, index)
+				index++
+				if err = e.preflight(Request{ID: childID, Invocation: call, Inputs: request.Inputs, Role: role}, ancestors); err != nil {
 					return err
 				}
 			}

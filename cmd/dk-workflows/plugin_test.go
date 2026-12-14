@@ -15,6 +15,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/workflow"
 )
 
 func TestPluginUsesExistingConfigurationAndBlocksMissingControllers(t *testing.T) {
@@ -98,7 +99,7 @@ func TestPluginUsesExistingConfigurationAndBlocksMissingControllers(t *testing.T
 		t.Fatal("workflow never finished")
 		return nil
 	}
-	inspect := plugin.Input{Skill: "dk-workflows-go:dk-config", Request: "Show effective CI settings", Directory: checkout, Inputs: value.Map{"action": "inspect", "skill": "dk-workflows:dk-ci"}}
+	inspect := plugin.Input{Skill: "dk-workflows-go:dk-config", Request: "Show effective CI settings", Directory: checkout, ReuseContract: "fixture-external-runtime-contract", Inputs: value.Map{"action": "inspect", "skill": "dk-workflows:dk-ci"}}
 	result := launch(inspect)
 	if result["state"] != "succeeded" {
 		t.Fatal(result)
@@ -122,6 +123,20 @@ func TestPluginUsesExistingConfigurationAndBlocksMissingControllers(t *testing.T
 	request, err := storage.Read(filepath.Join(root, "plugin-runs", value.String(result["id"]), "request.json"))
 	if err != nil || value.Obj(request["invocation"])["instructions"] != inspect.Request {
 		t.Fatal("original request was not retained", request, err)
+	}
+	invocation, err := config.ParseInvocation(request["invocation"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation, err = loader.Configured(invocation, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := value.MustDigest(value.Map{"runtime": runtimeDir, "provider": "codex", "model": "", "write": false, "reuse_contract": inspect.ReuseContract})
+	control, err := storage.Read(filepath.Join(root, "plugin-runs", value.String(result["id"]), "control.json"))
+	expected := value.MustDigest(value.Map{"request": workflow.Request{ID: value.String(result["id"]), Invocation: invocation, Inputs: inspect.Inputs}, "execution": execution})
+	if err != nil || control["identity"] != expected {
+		t.Fatal("original reuse contract did not reach execution admission", control, err)
 	}
 	if _, err = os.Stat(filepath.Join(root, "native-results")); !os.IsNotExist(err) {
 		t.Fatal("blocked controller created native work", err)

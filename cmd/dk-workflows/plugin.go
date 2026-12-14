@@ -69,6 +69,9 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 		if in.PR != "" {
 			argv = append(argv, "--pr", in.PR)
 		}
+		if in.ReuseContract != "" {
+			argv = append(argv, "--reuse-contract", in.ReuseContract)
+		}
 		if *model != "" {
 			argv = append(argv, "--model", *model)
 		}

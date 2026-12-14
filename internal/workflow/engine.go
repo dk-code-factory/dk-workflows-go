@@ -55,7 +55,7 @@ type Engine struct {
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
 	ExecutionIdentity    string
-	Freshness            func(context.Context, Request) (string, error)
+	Freshness            func(context.Context, Request) (tasks.Capture, error)
 	lifecycleRetryLimit  int
 	Config               config.Loader
 	Repository, Upstream string
@@ -94,7 +94,11 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 		return e.execute(ctx, request, ancestors)
 	}
 	e.lifecycleRetryLimit = 1
-	if limits := value.Obj(configured.Options["limits"]); limits != nil {
+	settings, err := e.Config.Effective(configured.Skill, e.Repository, e.Upstream, configured.Options)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	if limits := value.Obj(settings.Options["limits"]); limits != nil {
 		if n, exists := limits["retries_per_task"]; exists {
 			e.lifecycleRetryLimit = value.Int(n)
 		}
@@ -135,21 +139,67 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	if err := ctx.Err(); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	fresh := ""
-	if e.Freshness != nil && e.Handlers[skill] == nil {
-		var err error
-		fresh, err = e.Freshness(ctx, request)
+	governing := request
+	if request.ReviewerPhase != "" {
+		inputs := value.Merge(request.Inputs, value.Map{})
+		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "head", "base", "target"} {
+			delete(inputs, key)
+		}
+		governing.Inputs = inputs
+	}
+	identity := value.MustDigest(value.Map{"request": governing, "execution": e.ExecutionIdentity})
+	managed, isManaged := e.Worker.(*ManagedWorker)
+	controller := e.Handlers[skill] != nil
+	retryLimit := e.lifecycleRetryLimit
+	if isManaged || controller {
+		retryLimit = -1
+	}
+	prior, err := e.Lifecycle.Check(ctx, request.ID, identity, controller || !isManaged, retryLimit)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	if isManaged && prior != nil {
+		if err = managed.checkCheckpoint(ctx, prior); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
+	prepared := request
+	if !controller {
+		prepared, err = e.prepareLeaf(ctx, request)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
 	}
-	identity := value.MustDigest(value.Map{"request": request, "execution": e.ExecutionIdentity, "freshness": fresh})
-	_, managed := e.Worker.(*ManagedWorker)
-	retryLimit := e.lifecycleRetryLimit
-	if managed || e.Handlers[skill] != nil {
-		retryLimit = -1
+	captured := tasks.Capture{Cacheable: controller}
+	onceIdentity := ""
+	if !controller {
+		if isManaged {
+			captured, onceIdentity, err = managed.capture(ctx, prepared)
+		} else if e.Freshness != nil {
+			captured, err = e.Freshness(ctx, prepared)
+		}
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 	}
-	saved, err := e.Lifecycle.Begin(ctx, request.ID, identity, e.Handlers[skill] != nil || !managed, retryLimit)
+	if prior["state"] == "succeeded" {
+		if !captured.Cacheable && onceIdentity == "" {
+			return Outcome{ID: request.ID}, errors.New("completed task is not eligible for reuse with uncaptured inputs or implicit execution controls")
+		}
+		if isManaged {
+			if err = managed.validateCheckpoint(prior, &captured, onceIdentity); err != nil {
+				return Outcome{ID: request.ID}, err
+			}
+		}
+	}
+	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if onceIdentity != "" {
+		consumed["fingerprint"], consumed["once_identity"] = onceIdentity, onceIdentity
+	}
+	if isManaged {
+		consumed["managed_key"] = captured.Key
+	}
+	saved, err := e.Lifecycle.Begin(ctx, request.ID, identity, controller || !isManaged, retryLimit, consumed)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
@@ -161,11 +211,17 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		if out.ID != request.ID || !out.Complete || out.Error != "" {
 			return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
 		}
-		out.Reused = true
-		out.Historical = true
+		out.Reused, out.Historical = true, true
 		return out, nil
 	}
-	out, workErr := e.executeTask(ctx, request, ancestors)
+	var out Outcome
+	var workErr error
+	if controller {
+		out, workErr = e.executeTask(ctx, prepared, ancestors)
+	} else {
+		out, workErr = e.runLeaf(ctx, prepared)
+	}
+
 	out.ID = request.ID
 	if workErr != nil {
 		out.Error = workErr.Error()
@@ -185,7 +241,15 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, ctx.Err() != nil)
+	var native value.Map
+	if isManaged {
+		var referenceErr error
+		native, referenceErr = managed.resultReference(captured)
+		if referenceErr != nil {
+			return out, errors.Join(workErr, referenceErr)
+		}
+	}
+	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, ctx.Err() != nil, native)
 	return out, errors.Join(workErr, err)
 }
 func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
@@ -221,25 +285,31 @@ func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []s
 		if e.Worker == nil {
 			return Outcome{ID: request.ID}, errors.New("native worker is unavailable")
 		}
-		var err error
-		request, err = ResolveRole(request)
+		prepared, err := e.prepareLeaf(ctx, request)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
-		if e.BeforeLeaf != nil {
-			var err error
-			request, err = e.BeforeLeaf(ctx, request)
-			if err != nil {
-				return Outcome{ID: request.ID}, err
-			}
-		}
-		out, err := e.Worker.Execute(ctx, request)
-		if err == nil && e.AfterLeaf != nil {
-			return e.AfterLeaf(ctx, request, out)
-		}
-		return out, err
+		return e.runLeaf(ctx, prepared)
 	}
 }
+func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, error) {
+	request, err := ResolveRole(request)
+	if err != nil {
+		return request, err
+	}
+	if e.BeforeLeaf != nil {
+		return e.BeforeLeaf(ctx, request)
+	}
+	return request, nil
+}
+func (e *Engine) runLeaf(ctx context.Context, request Request) (Outcome, error) {
+	out, err := e.Worker.Execute(ctx, request)
+	if err == nil && e.AfterLeaf != nil {
+		return e.AfterLeaf(ctx, request, out)
+	}
+	return out, err
+}
+
 func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
 	tasks, settings, err := e.Config.Plan(request.Invocation.Skill, "tasks", e.Repository, e.Upstream, request.Invocation.Options)
 	if err != nil {
@@ -326,6 +396,7 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 
 func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string, role string) ([]Outcome, error) {
 	all := []Outcome{}
+	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent)
 	var groupErrors []error
 	if err := validateTaskDependencies(parent, groups); err != nil {
 		return all, err
@@ -414,6 +485,9 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 			}
 		}
 		groupErrors = append(groupErrors, errs...)
+		if len(errs) > 0 && !scoped {
+			return all, errors.Join(groupErrors...)
+		}
 	}
 	return all, errors.Join(groupErrors...)
 }

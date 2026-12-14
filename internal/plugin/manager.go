@@ -26,13 +26,14 @@ const Version = "0.3.0"
 // Input preserves the user's instruction separately from structured parameters.
 // The plugin namespace maps to the existing configuration namespace in Go.
 type Input struct {
-	Skill     string    `json:"skill"`
-	Request   string    `json:"request"`
-	Directory string    `json:"directory"`
-	PR        string    `json:"pr,omitempty"`
-	Options   value.Map `json:"options,omitempty"`
-	Agent     value.Map `json:"agent,omitempty"`
-	Inputs    value.Map `json:"inputs,omitempty"`
+	Skill         string    `json:"skill"`
+	Request       string    `json:"request"`
+	Directory     string    `json:"directory"`
+	PR            string    `json:"pr,omitempty"`
+	Options       value.Map `json:"options,omitempty"`
+	Agent         value.Map `json:"agent,omitempty"`
+	Inputs        value.Map `json:"inputs,omitempty"`
+	ReuseContract string    `json:"reuse_contract,omitempty"`
 }
 
 type Runner func(context.Context, string, Input) (value.Map, error)
@@ -107,6 +108,9 @@ func normalize(in Input) (Input, error) {
 	}
 	if !found {
 		return in, errors.New("unknown bundled workflow skill")
+	}
+	if len(in.ReuseContract) > 4096 || strings.ContainsRune(in.ReuseContract, 0) {
+		return in, errors.New("reuse_contract must be at most 4096 bytes without NUL")
 	}
 	if len(in.Request) > 1<<20 || strings.ContainsRune(in.Request, 0) {
 		return in, errors.New("request must be at most 1 MiB without NUL")
@@ -465,6 +469,16 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		return nil, err
 	}
 	if completed != nil {
+		if r.Input.PR != "" {
+			repository := strings.SplitN(strings.TrimPrefix(r.Input.PR, "https://"), "/pull/", 2)[0]
+			store, err := tasks.New(m.locations, repository, r.Input.PR, r.Input.Directory)
+			if err != nil {
+				return nil, err
+			}
+			if err = control.ValidateManagedOriginals(ctx, store); err != nil {
+				return nil, err
+			}
+		}
 		result, err := value.Object(completed)
 		if err != nil || result["complete"] != true {
 			return nil, errors.New("invalid terminal workflow result")
