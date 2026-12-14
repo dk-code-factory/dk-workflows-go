@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -25,6 +27,8 @@ func suggestionRuntime(t *testing.T) *Runtime {
 			p := handlerPull(head)
 			p["state"] = "open"
 			return p, nil
+		case path == "repos/o/r/git/ref/heads/topic":
+			return value.Map{"object": value.Map{"sha": head}}, nil
 		case path == "repos/o/r/git/ref/heads/main":
 			return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
 		case path == "repos/o/r/pulls/comments/4902140698":
@@ -49,7 +53,7 @@ func TestStructuredSuggestionActionsUseGoWithoutNativeWorker(t *testing.T) {
 	}
 	request.Inputs = value.Map{"action": "suggestion-dismiss", "comment_id": 4902140698, "source_hash": value.Obj(out.Report["suggestion"])["source_hash"], "reason": "The existing API intentionally accepts both tuple arities."}
 	out, err = r.Engine.Execute(context.Background(), request)
-	if err != nil || out.Complete || out.Report["complete"] != false || value.Obj(out.Report["suggestion"])["dismissed"] != false || value.Obj(out.Report["suggestion"])["status"] != "unsupported" {
+	if err != nil || out.Complete || out.Report["complete"] != false || value.Obj(out.Report["suggestion"])["dismissed"] != false || value.Obj(out.Report["suggestion"])["status"] != "web_session_required" {
 		t.Fatal(out, err)
 	}
 }
@@ -115,5 +119,62 @@ func TestSuggestionCommitPreservesOwningInvocationPermissions(t *testing.T) {
 				t.Fatal("owner permission override was lost", err)
 			}
 		})
+	}
+}
+
+type workflowFinding struct {
+	state  value.Map
+	writes int
+}
+
+func (w *workflowFinding) Inspect(context.Context, github.Pull, github.Suggestion) (value.Map, error) {
+	return value.Clone(w.state).(value.Map), nil
+}
+func (w *workflowFinding) Dismiss(_ context.Context, _ github.Pull, _ github.Suggestion, _ value.Map, reason, note string) error {
+	w.writes++
+	w.state["is_dismissed"] = true
+	w.state["dismissal_reason"] = reason
+	w.state["dismissed_by"] = "user7"
+	return nil
+}
+func TestStructuredDismissalDoesNotRunCommitCI(t *testing.T) {
+	r := suggestionRuntime(t)
+	api := r.API
+	r.API = decisionAPI(func(ctx context.Context, method, path string, input value.Map) (any, error) {
+		if path == "user" {
+			return value.Map{"id": 7, "login": "user7"}, nil
+		}
+		if strings.Contains(path, "check-runs") {
+			t.Fatal("dismissal ran CI")
+		}
+		return api.Call(ctx, method, path, input)
+	})
+	r.Web = &workflowFinding{state: value.Map{"automated_id": "255328639", "source": "code_quality", "is_dismissed": false, "viewer_can_dismiss": true, "dismissal_options": []any{"WONT_FIX"}, "actor": value.Map{"id": 7, "login": "user7"}}}
+	path, err := r.Engine.Config.ScopePath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Write(path, value.Map{"processes": value.Map{"pr-fix": value.Map{"permissions": value.Map{"dismiss_suggestions": true}}}}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := (publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: r.API}}).InspectSuggestion(context.Background(), r.PR, 4902140698)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := Request{ID: "dismiss", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-address"}, Inputs: value.Map{"action": "suggestion-prepare-dismiss", "comment_id": 4902140698, "source_hash": snapshot["source_hash"], "reason": "Current contract is intentional."}}
+	out, err := r.Engine.Execute(context.Background(), request)
+	if err != nil || !out.Complete {
+		t.Fatal(out, err)
+	}
+	operation := value.Obj(out.Report["suggestion"])["operation"]
+	for _, action := range []string{"suggestion-dismiss", "suggestion-reconcile"} {
+		request.Inputs = value.Map{"action": action, "operation": operation}
+		out, err = r.Engine.Execute(context.Background(), request)
+		if err != nil || !out.Complete || value.Obj(value.Obj(out.Report["suggestion"])["receipt"])["dismissed"] != true {
+			t.Fatal(out, err)
+		}
+	}
+	if r.Web.(*workflowFinding).writes != 1 {
+		t.Fatal("dismissal resent")
 	}
 }

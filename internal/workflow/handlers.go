@@ -19,6 +19,7 @@ import (
 type Runtime struct {
 	Engine                    *Engine
 	API                       github.API
+	Web                       github.AutomatedComments
 	Locations                 storage.Locations
 	Repository, PR, Directory string
 	DecisionWorker            *DecisionInvestigator

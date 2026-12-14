@@ -13,16 +13,18 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-func TestSuggestionCLIInspectionAndUnsupportedDismissal(t *testing.T) {
+func TestSuggestionCLIInspectionAndMissingSessionDismissal(t *testing.T) {
+	t.Setenv("DK_WORKFLOWS_GITHUB_WEB_COOKIE", "")
 	const pr = "https://github.com/o/r/pull/1"
 	head := strings.Repeat("a", 40)
 	base := strings.Repeat("b", 40)
 	responses := map[string]value.Map{
-		"repos/o/r/pulls/1":                   {"number": 1, "html_url": pr, "state": "open", "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": base, "ref": "main", "repo": value.Map{"full_name": "o/r"}}},
+		"repos/o/r/pulls/1":                   {"number": 1, "html_url": pr, "state": "open", "draft": false, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": base, "ref": "main", "repo": value.Map{"full_name": "o/r"}}},
+		"repos/o/r/git/ref/heads/topic":       {"object": value.Map{"sha": head}},
 		"repos/o/r/git/ref/heads/main":        {"object": value.Map{"sha": base}},
 		"repos/o/r/pulls/comments/4902140698": {"id": 4902140698, "html_url": pr + "#discussion_r4902140698", "pull_request_url": "https://api.github.com/repos/o/r/pulls/1", "user": value.Map{"login": "github-code-quality[bot]"}, "body": "Return a consistent tuple.", "updated_at": "2026-12-13T03:52:06Z", "path": "tests/integration/_schema.py", "commit_id": head, "side": "RIGHT", "line": 35},
 	}
-	// This shim accepts only the three fixture reads. It cannot fall through to
+	// This shim accepts only the fixture reads. It cannot fall through to
 	// the user's gh installation or perform authenticated external operations.
 	var script strings.Builder
 	script.WriteString("#!/bin/sh\nset -eu\n[ \"$1\" = api ] && [ \"$4\" = --method ] && [ \"$5\" = GET ] || exit 91\ncase \"$6\" in\n")
@@ -63,7 +65,7 @@ func TestSuggestionCLIInspectionAndUnsupportedDismissal(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := value.Object(out.Bytes())
-	if err != nil || result["status"] != "unsupported" || result["dismissed"] != false {
+	if err != nil || result["status"] != "web_session_required" || result["dismissed"] != false {
 		t.Fatal(result, err)
 	}
 	entries, err := os.ReadDir(loc.Home)

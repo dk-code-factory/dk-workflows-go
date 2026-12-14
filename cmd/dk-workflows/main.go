@@ -546,7 +546,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		worker.OnResult = worker.RecordResult
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
-		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
 		controller.Workspace = managedWorkspace
 		controller.Validation = &workflow.ValidationBroker{Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, GoTests: true, ReuseContract: *reuseContract}
 		recovery := &workflow.RecoveryState{}

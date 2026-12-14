@@ -33,16 +33,16 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 	if policy, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy); ok {
 		owner, ownerOptions = policy.Owner, policy.Options
 	}
-	p := publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: r.API, Authorize: publication.ConfigAuthorization(r.Engine.Config, owner, r.Repository, r.Engine.Upstream, ownerOptions)}, Validate: publication.SuggestionCIValidation(r.Engine.Config, r.Repository, r.Engine.Upstream, request.Invocation.Options)}
+	p := publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: r.API, Authorize: publication.ConfigAuthorization(r.Engine.Config, owner, r.Repository, r.Engine.Upstream, ownerOptions)}, Web: r.Web, Validate: publication.SuggestionCIValidation(r.Engine.Config, r.Repository, r.Engine.Upstream, request.Invocation.Options, request.Validation)}
 	result, err := (publication.SuggestionActions{Publisher: p, Journal: j}).Execute(ctx, strings.TrimPrefix(action, "suggestion-"), r.PR, request.Inputs)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	if action == "suggestion-commit" || action == "suggestion-reconcile" {
+	if (action == "suggestion-commit" || action == "suggestion-reconcile") && value.Text(value.Obj(result["receipt"])["commit"]) {
 		result, err = r.ValidateSuggestion(ctx, result)
 	}
 	out := complete(request, value.Map{"suggestion": result})
-	if result["status"] == "unsupported" || result["complete"] == false || err != nil {
+	if result["status"] == "web_session_required" || result["complete"] == false || err != nil {
 		out.Complete, out.Report["complete"] = false, false
 	}
 	return out, err

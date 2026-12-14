@@ -38,11 +38,15 @@ author, file set, blob contents and modes; later PR changes leave historical
 receipts intact without granting current readiness. Offline fixtures establish
 these recovery properties, not measured native API dollar savings.
 
-GitHub's public Code Quality API does not currently expose suggestion dismissal.
-That request returns the selected source, reason and an explicit unsupported
-outcome, without a write or new persistent disposition. It cannot claim that
-thread resolution or whole-review dismissal performed the requested action.
-See [suggestion interfaces and limits](docs/review-suggestions.md).
+Finding dismissal uses GitHub's internal automated-review-comment web resource
+through an explicitly supplied host-bound session, a fresh fetch nonce and an
+opt-in owning permission. The adapter binds the UI resource to the original REST
+comment and the same gh actor. Cookies and nonces remain transient. The existing
+journal saves approved reason/source/finding identity before PUT and reconciles
+lost responses without resend. Readback verifies state, enum and actor; exact
+explanation readback is unavailable and is explicitly unverified. Missing UI data,
+permissions or session access fail closed. No-session requests report incomplete
+without writing. See [suggestion interfaces and limits](docs/review-suggestions.md).
 
 Every native launch has a resolved responsibility role. Reviewer controllers set
 `reviewer` for each selected reviewer in every phase. Other tasks resolve their

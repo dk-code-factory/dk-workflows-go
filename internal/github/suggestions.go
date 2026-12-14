@@ -24,6 +24,7 @@ type Suggestion struct {
 	Path        string  `json:"path"`
 	Commit      string  `json:"commit"`
 	Side        string  `json:"side"`
+	StartSide   string  `json:"start_side,omitempty"`
 	Line        int     `json:"line"`
 	StartLine   int     `json:"start_line"`
 	Replacement *string `json:"replacement,omitempty"`
@@ -32,7 +33,7 @@ type Suggestion struct {
 var suggestionCommit = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func suggestion(raw value.Map, p Pull) (Suggestion, error) {
-	s := Suggestion{ID: value.Int(raw["id"]), URL: value.String(raw["html_url"]), Author: value.String(value.Obj(raw["user"])["login"]), Body: value.String(raw["body"]), Updated: value.String(raw["updated_at"]), Path: value.String(raw["path"]), Commit: value.String(raw["commit_id"]), Side: value.String(raw["side"]), Line: value.Int(raw["line"]), StartLine: value.Int(raw["start_line"])}
+	s := Suggestion{ID: value.Int(raw["id"]), URL: value.String(raw["html_url"]), Author: value.String(value.Obj(raw["user"])["login"]), Body: value.String(raw["body"]), Updated: value.String(raw["updated_at"]), Path: value.String(raw["path"]), Commit: value.String(raw["commit_id"]), Side: value.String(raw["side"]), Line: value.Int(raw["line"]), StartLine: value.Int(raw["start_line"]), StartSide: value.String(raw["start_side"])}
 	u, err := url.Parse(s.URL)
 	parent := "https://" + p.Host + "/api/v3/repos/" + p.Repository + "/pulls/" + strconv.Itoa(p.Number)
 	if p.Host == "github.com" {
@@ -48,6 +49,9 @@ func suggestion(raw value.Map, p Pull) (Suggestion, error) {
 		s.StartLine = s.Line
 	}
 	s.Replacement, _ = SuggestionReplacement(s.Body)
+	if raw["start_line"] != nil && s.StartSide != "RIGHT" {
+		s.Replacement = nil
+	}
 	return s, nil
 }
 

@@ -19,12 +19,13 @@ func suggestionCommand(ctx context.Context, sub, owner, repository, pr, director
 	if err != nil {
 		return err
 	}
-	if sub == "commit" || sub == "reconcile" {
+	if sub == "commit" || sub == "reconcile" || ((sub == "dismiss" || sub == "prepare-dismiss") && operation != "") {
 		retained, err := j.Load(operation)
 		if err != nil {
 			return err
 		}
-		if value.Obj(retained["request"])["kind"] != "commit-suggestion" {
+		kind := value.Obj(retained["request"])["kind"]
+		if kind != "commit-suggestion" && kind != "dismiss-suggestion" {
 			return errors.New("operation is not a suggestion commit")
 		}
 		retainedPR := value.String(value.Obj(retained["request"])["target"])
@@ -42,7 +43,7 @@ func suggestionCommand(ctx context.Context, sub, owner, repository, pr, director
 		return errors.New("canonical PR URL required")
 	}
 	loader := config.Loader{Locations: loc}
-	p := publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: github.CLI{Host: u.Host, Directory: directory}, Authorize: publication.ConfigAuthorization(loader, owner, repository, upstream, nil)}, Validate: publication.SuggestionCIValidation(loader, repository, upstream, options)}
+	p := publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: github.CLI{Host: u.Host, Directory: directory}, Authorize: publication.ConfigAuthorization(loader, owner, repository, upstream, nil)}, Web: github.WebSessionFromEnvironment(), Validate: publication.SuggestionCIValidation(loader, repository, upstream, options)}
 	if operation != "" {
 		input = value.Merge(input, value.Map{"operation": operation})
 	}
@@ -50,7 +51,7 @@ func suggestionCommand(ctx context.Context, sub, owner, repository, pr, director
 	if err != nil {
 		return err
 	}
-	if sub == "commit" || sub == "reconcile" {
+	if (sub == "commit" || sub == "reconcile") && value.Text(value.Obj(result["receipt"])["commit"]) {
 		r := workflow.Runtime{Engine: &workflow.Engine{Config: loader, Repository: repository, Upstream: upstream}, API: p.API, Locations: loc, Repository: repository, PR: pr, Directory: directory}
 		result, err = r.ValidateSuggestion(ctx, result)
 	}

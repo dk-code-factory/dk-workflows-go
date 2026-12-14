@@ -78,7 +78,9 @@ func (f *suggestionFixture) call(_ context.Context, method, path string, request
 	}
 	switch {
 	case path == "repos/o/r/pulls/1":
-		return value.Map{"number": 1, "html_url": suggestionPR, "state": f.state, "user": value.Map{"id": 7}, "head": value.Map{"sha": f.head, "ref": f.branch, "repo": value.Map{"full_name": f.headRepo}}, "base": value.Map{"sha": strings.Repeat("b", 40), "ref": "main", "repo": value.Map{"full_name": "o/r"}}}, nil
+		return value.Map{"number": 1, "html_url": suggestionPR, "state": f.state, "merged": false, "draft": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": f.head, "ref": f.branch, "repo": value.Map{"full_name": f.headRepo}}, "base": value.Map{"sha": strings.Repeat("b", 40), "ref": "main", "repo": value.Map{"full_name": "o/r"}}}, nil
+	case path == "repos/"+f.headRepo+"/git/ref/heads/"+f.branch:
+		return value.Map{"object": value.Map{"sha": f.head}}, nil
 	case path == "repos/o/r/git/ref/heads/main":
 		return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
 	case path == "repos/o/r/pulls/comments/4902140698":
@@ -266,7 +268,7 @@ func TestSuggestionReceiptCannotSubstituteAnotherCommit(t *testing.T) {
 	}
 }
 
-func TestSuggestionDismissalIsExplicitlyUnsupported(t *testing.T) {
+func TestSuggestionDismissalRequiresWebSession(t *testing.T) {
 	f := newSuggestionFixture()
 	for _, native := range []bool{false, true} {
 		if native {
@@ -278,7 +280,7 @@ func TestSuggestionDismissalIsExplicitlyUnsupported(t *testing.T) {
 			t.Fatal(err)
 		}
 		result, err := p.DismissSuggestion(context.Background(), suggestionPR, 4902140698, value.String(snapshot["source_hash"]), "The existing return contract is intentional.")
-		if err != nil || result["status"] != "unsupported" || result["dismissed"] != false || !value.Text(result["reason"]) || f.writes != 0 {
+		if err != nil || result["status"] != "web_session_required" || result["dismissed"] != false || !value.Text(result["reason"]) || f.writes != 0 {
 			t.Fatal(result, err)
 		}
 		if _, err := p.DismissSuggestion(context.Background(), suggestionPR, 4902140698, "old hash", "Not relevant."); err == nil {
@@ -329,5 +331,21 @@ func TestSuggestionValidationAndUnsupportedModes(t *testing.T) {
 		if _, err := f.publisher().textFile(context.Background(), "o/fork", f.head, suggestionPath); err == nil {
 			t.Fatal("unsupported file mode accepted", mode)
 		}
+	}
+}
+
+func TestSuggestionChangedProseKeepsHistoricalReceipt(t *testing.T) {
+	f, j := newSuggestionFixture(), journal(t)
+	p, operation := prepareSuggestion(t, f, j, false)
+	if _, err := j.Execute(context.Background(), operation, p, false); err != nil {
+		t.Fatal(err)
+	}
+	f.body += " edited"
+	if _, err := j.Execute(context.Background(), operation, p, true); err == nil || f.writes != 1 {
+		t.Fatal("edited source accepted", err)
+	}
+	retained, err := j.Load(operation)
+	if err != nil || retained["status"] != "verified" || retained["receipt"] == nil {
+		t.Fatal("lost historical receipt", retained, err)
 	}
 }

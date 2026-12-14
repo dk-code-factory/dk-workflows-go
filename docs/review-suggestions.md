@@ -82,9 +82,9 @@ The CLI and structured feedback controller then wait for CI on that exact new
 commit through the existing CI observer and retained deadlines. A successful
 commit receipt alone does not establish successful validation. Failed, missing,
 cancelled or changed-head observation returns an incomplete result and preserves
-the commit receipt. Local validation mode and configured additional validation
-commands currently block publication because their controlled executor is not
-available. This entry does not run arbitrary shell commands.
+the commit receipt. Local validation mode, selected local tests and configured additional validation
+commands currently block this remote-only publication entry. The existing local
+validation broker does not attest changes that have not been applied locally. This entry does not run arbitrary shell commands.
 
 Use `suggestion reconcile --operation /absolute/private/operation.json` after an
 interrupted or uncertain commit. It reads GitHub, verifies the commit's parent,
@@ -101,30 +101,73 @@ Replies, thread resolution and review dismissal remain separate operations.
 
 ## Dismissal
 
-Submit `comment_id`, `source_hash` and a concrete `reason` with
-`suggestion dismiss --pr PR_URL --input dismissal.json`.
+GitHub's **Dismiss finding** UI uses the automated review comment resource:
+`PUT /OWNER/REPO/pull/NUMBER/automated_review_comments/ID/dismiss`, with JSON
+`reason` and `resolution_note`. This is an internal web endpoint, not the public
+REST API. Its automated finding ID differs from the REST review comment ID.
+The adapter discovers that ID from the selected comment's embedded UI data,
+including deferred threads, and checks the original source and account identity.
 
-GitHub's [Code Quality UI](https://docs.github.com/en/code-security/how-tos/maintain-quality-code/fix-findings-on-a-pr)
-offers **Dismiss finding**, but the documented [public Code Quality API](https://docs.github.com/en/rest/code-quality/code-quality)
-does not expose a dismissal operation. The result therefore reports
-`status: "unsupported"`, `dismissed: false`, the supplied reason and the source
-identity. No comment, finding, thread or review is changed. A resolved thread or
-a dismissed review is never used as a substitute. Inspection/dismissal outcomes
-need no additional persistent store because no paid assessment or uncertain
-external mutation is performed.
+Enable `permissions.dismiss_suggestions: true` on the owning `dk-pr-fix` or
+`dk-pr-review` policy. Both default to false. Supply an authenticated GitHub web
+session explicitly to the runner using `DK_WORKFLOWS_GITHUB_WEB_COOKIE` (a Cookie
+header value) and optionally `DK_WORKFLOWS_GITHUB_WEB_HOST` (default `github.com`).
+Use a private environment or secret manager; never put the cookie in request JSON,
+CLI arguments, configuration, issues or operation files. The adapter never extracts
+browser credentials. A gh OAuth token alone does not authenticate this endpoint.
+Requests stay on the configured HTTPS host; redirects are rejected. Cookie and
+fresh fetch nonce stay in memory and are excluded from receipts and errors.
+
+Save a reviewed dismissal request:
+
+```json
+{
+  "comment_id": 4902140698,
+  "source_hash": "HASH_FROM_INSPECTION",
+  "head": "FULL_HEAD_FROM_INSPECTION",
+  "dismissal_reason": "WONT_FIX",
+  "reason": "Checked the contract and callers; the existing behavior is intentional."
+}
+```
+
+`dismissal_reason` defaults to `WONT_FIX`. The chosen enum must be available in
+the finding's current UI options (for example `FALSE_POSITIVE`, `USED_IN_TESTS`
+or `WONT_FIX`). The explanation is sent as `resolution_note`.
+
+```sh
+dk-workflows suggestion prepare-dismiss --pr PR_URL --input dismissal.json
+# Review the returned operation, then explicitly publish it:
+dk-workflows suggestion dismiss --operation /absolute/private/operation.json
+```
+
+Alternatively, `suggestion dismiss --pr PR_URL --input dismissal.json` prepares
+and publishes that explicitly requested dismissal. Without a configured web
+session it reports `status: "web_session_required"`, `dismissed: false`, the
+reason and source identity, with no write. Native suggestions without an automated
+finding resource cannot be dismissed through this endpoint.
+
+Dismissals use the same durable publication journal as commits. Repeated requests
+and `suggestion reconcile --operation FILE` observe the original operation without
+resending uncertain writes. Verification checks the original finding, dismissed
+state, selected reason and dismissing actor; the web UI does not expose the saved
+explanation for exact readback, so receipts report `resolution_note_verified: false`.
+Expired sessions require restoring access before reconciliation. Changed PRs,
+permissions or unobservable outcomes remain incomplete. Dismissal does not run CI,
+resolve a thread, dismiss a review or apply a code change. The internal UI contract
+can change; missing or ambiguous data fails closed.
 
 ## Plugin requests
 
 Call the existing `dk-workflows:dk-pr-feedback-address` entry with explicit
 `inputs.action`: `suggestion-inspect`, `suggestion-dismiss`,
-`suggestion-prepare`, `suggestion-commit` or `suggestion-reconcile`. Other inputs
+`suggestion-prepare-dismiss`, `suggestion-prepare`, `suggestion-commit` or `suggestion-reconcile`. Other inputs
 match the CLI request above; commit/reconcile use `inputs.operation`. The
 existing thin skill forwards these inputs to Go. Owning fix/review invocation
-permission overrides remain binding. An unsupported dismissal returns an
+permission overrides remain binding. A missing-session dismissal returns an
 incomplete outcome. Ordinary unstructured feedback keeps its existing semantic
 leaf behavior; this feature does not complete the entire fix workflow.
 
-Offline fixtures cover native/prose acceptance, unsupported dismissal, changed
+Offline fixtures cover native/prose acceptance, web dismissal, session/actor checks, changed
 source/head/files, permission withdrawal, fork routing, conditional branch
 updates, lost responses, exact commit receipts, current-head CI and recovery.
 They perform no authenticated GitHub mutations or model calls; live mutation

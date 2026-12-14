@@ -23,6 +23,7 @@ const maxSuggestionBytes = 8 * 1024 * 1024
 // GitHub atomically compares expectedHeadOid when advancing the PR head branch.
 type SuggestionPublisher struct {
 	GitHubPublisher
+	Web      github.AutomatedComments
 	Validate func(context.Context, value.Map) error
 }
 
@@ -32,7 +33,8 @@ func suggestionPull(ctx context.Context, api github.API, pr string) (github.Pull
 		return github.Pull{}, err
 	}
 	u, _ := url.Parse(pr)
-	p, err := github.FetchPull(ctx, api, u.Host+"/"+strings.TrimPrefix(root, "repos/"), pr)
+	pin, err := github.ObserveLifecycle(ctx, api, u.Host+"/"+strings.TrimPrefix(root, "repos/"), pr)
+	p := pin.Pull
 	if err != nil {
 		return p, err
 	}
@@ -64,13 +66,11 @@ func (p SuggestionPublisher) InspectSuggestion(ctx context.Context, pr string, i
 		return nil, errors.New("PR changed while inspecting suggestion")
 	}
 	canonicalSource := value.Clone(source)
-	return value.Map{"source": canonicalSource, "source_hash": value.MustDigest(canonicalSource), "head": pull.Head, "target": pull.BaseTip, "head_repository": pull.HeadRepository, "head_ref": pull.HeadRef}, nil
+	return value.Map{"source": canonicalSource, "source_hash": value.MustDigest(canonicalSource), "head": pull.Head, "target": pull.BaseTip, "head_repository": pull.HeadRepository, "head_ref": pull.HeadRef, "base": pull.Base, "base_ref": pull.BaseRef, "draft": pull.Draft}, nil
 }
 
-// DismissSuggestion is deliberately not a review dismissal or thread resolution.
-// GitHub's public Code Quality API currently exposes finding reads, not dismissal.
-// Keeping the reason in the result is sufficient: no uncertain remote action or
-// paid analysis is created, so a second persistent disposition store is needless.
+// DismissSuggestion reports the unavailable transport without a remote action.
+// Configured web-session dismissals go through Prepare and the journal instead.
 func (p SuggestionPublisher) DismissSuggestion(ctx context.Context, pr string, id int, sourceHash, reason string) (value.Map, error) {
 	if !value.Text(reason) {
 		return nil, errors.New("suggestion dismissal requires a concrete reason")
@@ -82,10 +82,13 @@ func (p SuggestionPublisher) DismissSuggestion(ctx context.Context, pr string, i
 	if snapshot["source_hash"] != sourceHash {
 		return nil, errors.New("suggestion changed; reassess dismissal")
 	}
-	return value.Merge(snapshot, value.Map{"status": "unsupported", "dismissed": false, "reason": reason, "limitation": "GitHub exposes no supported suggestion dismissal API; the finding, thread and review remain unchanged"}), nil
+	return value.Merge(snapshot, value.Map{"status": "web_session_required", "dismissed": false, "reason": reason, "limitation": "GitHub finding dismissal requires an explicitly configured authenticated web session"}), nil
 }
 
 func (p SuggestionPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map, value.Map, error) {
+	if raw["kind"] == "dismiss-suggestion" {
+		return p.prepareDismissal(ctx, raw)
+	}
 	if raw == nil {
 		return nil, nil, errors.New("reviewed suggestion request required")
 	}
@@ -262,6 +265,9 @@ func suggestionRecord(operation value.Map) (value.Map, value.Map, error) {
 }
 
 func (p SuggestionPublisher) Check(ctx context.Context, operation value.Map, verified bool) error {
+	if value.Obj(operation["request"])["kind"] == "dismiss-suggestion" {
+		return p.checkDismissal(ctx, operation, verified)
+	}
 	request, expected, err := suggestionRecord(operation)
 	if err != nil {
 		return err
@@ -293,13 +299,19 @@ func (p SuggestionPublisher) Check(ctx context.Context, operation value.Map, ver
 	if err != nil {
 		return err
 	}
-	if pull.HeadRepository != expected["head_repository"] || pull.HeadRef != expected["head_ref"] || pull.Head != value.Obj(operation["receipt"])["commit"] || pull.BaseTip != expected["target"] {
+	if err := p.checkSuggestionSource(ctx, pull, expected); err != nil {
+		return err
+	}
+	if pull.HeadRepository != expected["head_repository"] || pull.HeadRef != expected["head_ref"] || pull.Head != value.Obj(operation["receipt"])["commit"] || pull.BaseTip != expected["target"] || pull.Base != expected["base"] || pull.BaseRef != expected["base_ref"] || pull.Draft != expected["draft"] {
 		return errors.New("suggestion commit receipt is historical; PR changed")
 	}
 	return nil
 }
 
 func (p SuggestionPublisher) Send(ctx context.Context, operation value.Map) (any, error) {
+	if value.Obj(operation["request"])["kind"] == "dismiss-suggestion" {
+		return p.sendDismissal(ctx, operation)
+	}
 	request, expected, err := suggestionRecord(operation)
 	if err != nil {
 		return nil, err
@@ -338,6 +350,9 @@ func (p SuggestionPublisher) Send(ctx context.Context, operation value.Map) (any
 // trigger another mutation. Every candidate must match parent, actor, message
 // and the complete changed-file set and physical blob contents.
 func (p SuggestionPublisher) Observe(ctx context.Context, operation value.Map) (any, error) {
+	if value.Obj(operation["request"])["kind"] == "dismiss-suggestion" {
+		return p.observeDismissal(ctx, operation)
+	}
 	request, expected, err := suggestionRecord(operation)
 	if err != nil {
 		return nil, err
@@ -411,7 +426,7 @@ func (p SuggestionPublisher) Observe(ctx context.Context, operation value.Map) (
 // NativeSuggestionChange constructs a reviewed candidate for an ordinary native
 // suggestion. Prose suggestions and offsets require caller-supplied before/after.
 func NativeSuggestionChange(source github.Suggestion, before string) (value.Map, error) {
-	if source.Replacement == nil || source.Side != "RIGHT" || source.Line < 1 || source.StartLine < 1 || source.StartLine > source.Line {
+	if source.Replacement == nil || source.Side != "RIGHT" || (source.StartSide != "" && source.StartSide != "RIGHT") || source.Line < 1 || source.StartLine < 1 || source.StartLine > source.Line {
 		return nil, errors.New("suggestion needs explicit reviewed file changes")
 	}
 	lines := strings.SplitAfter(before, "\n")
@@ -440,4 +455,18 @@ func SuggestionCommentID(v any) (int, error) {
 		return 0, errors.New("positive original suggestion comment ID required")
 	}
 	return value.Int(v), nil
+}
+
+// Readiness consumes the original prose, while allowing GitHub to update diff
+// positions after the accepted commit makes the original anchor outdated.
+func (p SuggestionPublisher) checkSuggestionSource(ctx context.Context, pull github.Pull, expected value.Map) error {
+	original := value.Obj(expected["source"])
+	source, err := github.FetchSuggestion(ctx, p.API, pull, value.Int(original["id"]))
+	if err != nil {
+		return err
+	}
+	if !value.Equal(projection(value.Obj(value.Clone(source)), "url", "author", "body", "updated_at", "path"), projection(original, "url", "author", "body", "updated_at", "path")) {
+		return errors.New("original suggestion changed; receipt remains historical")
+	}
+	return nil
 }
