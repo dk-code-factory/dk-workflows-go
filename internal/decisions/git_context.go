@@ -11,6 +11,9 @@ import (
 // PopulateCommitContext evaluates branch integrations against the actual task
 // revision. Its effect on applicability participates in the selection hash.
 func (s *Store) PopulateCommitContext(ctx context.Context, directory string, q Query) (Query, error) {
+	// Prior observations cannot select their own replacements. In particular a
+	// previously excluded integration must be reconsidered at a new revision.
+	q.CommitContext = nil
 	c, err := s.Read(q.Snapshot)
 	if err != nil {
 		return q, err

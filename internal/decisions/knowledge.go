@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -101,6 +102,14 @@ func knowledgeOverlay(repository, pr string) error {
 	return nil
 }
 
+func documentationURL(raw string) bool {
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	return err == nil && strings.EqualFold(parsed.Scheme, "https") && parsed.Opaque == "" && parsed.Hostname() != ""
+}
+
 func validateKnowledge(k Knowledge, c Catalog) error {
 	if !identifier.MatchString(k.ID) || k.Revision < 1 || strings.TrimSpace(k.Summary) == "" || len(k.Sources) == 0 {
 		return errors.New("knowledge needs identity, revision, summary and original proof")
@@ -155,7 +164,7 @@ func validateKnowledge(k Knowledge, c Catalog) error {
 		}
 	case "external-documentation":
 		p := k.Documentation
-		if p == nil || !strings.HasPrefix(p.URL, "https://") || strings.TrimSpace(p.Version) == "" || !digest.MatchString(p.ContentDigest) {
+		if p == nil || !documentationURL(p.URL) || strings.TrimSpace(p.Version) == "" || !digest.MatchString(p.ContentDigest) {
 			return errors.New("invalid external-documentation evidence")
 		}
 		found := false
@@ -449,7 +458,7 @@ func (s *Store) SearchKnowledge(q Query) (value.Map, error) {
 		}
 		k := h[len(h)-1]
 		app, u, _ := knowledgeApplicability(knowledgeDecision(k), q, c)
-		m := value.Map{"id": id, "revision": k.Revision, "kind": k.Kind, "summary": clip(k.Summary, 250), "applicability": app, "uncertain": concise(u), "proof": "knowledge:" + id}
+		m := value.Map{"id": id, "revision": k.Revision, "kind": k.Kind, "summary": clip(k.Summary, 250), "applicability": app, "uncertain": conciseWithGetter(u, "get_knowledge"), "proof": "knowledge:" + id}
 		old := r["matches"].([]any)
 		r["matches"] = append(old, m)
 		b, _ := value.Canonical(r)
@@ -540,6 +549,11 @@ func (s *Store) ConsumeKnowledge(q Query) (value.Map, []string, error) {
 		}
 		areas := map[string]string{}
 		for _, cl := range k.Scope.Clauses {
+			one := knowledgeDecision(k)
+			one.Scope.Clauses = []Clause{cl}
+			if applicability, _, _ := knowledgeApplicability(one, q, c); applicability == "excluded" {
+				continue
+			}
 			for _, a := range cl.Areas {
 				areas[a.ID] = value.MustDigest(c.Areas[a.ID])
 			}

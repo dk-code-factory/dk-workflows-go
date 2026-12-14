@@ -407,20 +407,32 @@ func TestKnowledgeIntegrationAncestryIsSelective(t *testing.T) {
 	k.Scope.Clauses[0].Branches = []string{"main"}
 	putKnowledge(t, s, k)
 	q := Query{Paths: []string{"src/a.go"}, Branch: "topic", Revision: before}
-	q, err := s.PopulateCommitContext(context.Background(), dir, q)
-	if err != nil {
-		t.Fatal(err)
+	check := func(want bool) {
+		t.Helper()
+		inherited, exists := q.CommitContext[integrated]
+		if !exists || inherited != want {
+			t.Fatalf("expected freshly verified ancestry exists=true inherited=%v; got %v", want, q.CommitContext)
+		}
+		got := consume(t, s, q)
+		entries := value.List(got["entries"])
+		if !want {
+			if len(entries) != 0 {
+				t.Fatal("evidence escaped verified exclusion", got)
+			}
+			return
+		}
+		if len(entries) != 1 || value.Obj(entries[0])["applicability"] != "applicable" || len(value.List(value.Obj(entries[0])["uncertain"])) != 0 {
+			t.Fatal("integration was not verified applicable", got)
+		}
 	}
-	if got := consume(t, s, q); len(value.List(got["entries"])) != 0 {
-		t.Fatal("evidence escaped integration ancestry", got)
-	}
-	q.Revision = integrated
-	q, err = s.PopulateCommitContext(context.Background(), dir, q)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := consume(t, s, q); len(value.List(got["entries"])) != 1 {
-		t.Fatal("integrated evidence did not follow descendant", got)
+	var err error
+	for _, revision := range []string{before, before, integrated, integrated, before, integrated} {
+		q.Revision = revision
+		q, err = s.PopulateCommitContext(context.Background(), dir, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(revision == integrated)
 	}
 	// A disjoint/foreign record must not require history inspection for another task.
 	q = Query{Paths: []string{"other/a.go"}}
@@ -528,5 +540,98 @@ func TestKnowledgeDirectoryQueriesKeepOnlyConservativeOverlaps(t *testing.T) {
 	}
 	if after := consume(t, s, q); after["selection_fingerprint"] != got["selection_fingerprint"] {
 		t.Fatal("disjoint unknown type changed selection", after)
+	}
+}
+
+func TestKnowledgeUncertaintyGuidanceUsesKnowledgeGetter(t *testing.T) {
+	t.Parallel()
+	s, loc := fixture(t)
+	src := proof(t, s, "proof", "comment", "observed evidence")
+	k := knowledge("knowledge-only", "flaky-test", "src", src)
+	k.Scope.Clauses[0].Conditions = []string{"one", "two", "three", "four", "five", "six"}
+	putKnowledge(t, s, k)
+	page, err := s.SearchKnowledge(Query{Paths: []string{"src/a.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page = normalize(t, page)
+	match := value.Obj(value.List(page["matches"])[0])
+	uncertain := value.List(match["uncertain"])
+	if len(uncertain) != 5 || value.String(uncertain[4]) != "additional detail in get_knowledge" {
+		t.Fatal("knowledge uncertainty directed caller to a different catalog", match)
+	}
+	directory := t.TempDir()
+	git(t, directory, "init")
+	input, _ := json.Marshal(value.Map{"directory": directory, "id": match["proof"], "snapshot": page["snapshot"]})
+	detail, err := ReadToolInContext(context.Background(), loc, "get_knowledge", input, ReadContext{Repository: s.Repository}, nil)
+	if err != nil {
+		t.Fatal("advertised knowledge detail cannot be read", err)
+	}
+	data, err := base64.StdEncoding.DecodeString(value.String(detail["data"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := DecodeKnowledge(data)
+	if err != nil || len(original.Scope.Clauses[0].Conditions) != 6 {
+		t.Fatal("detail lost full uncertainty context", original, err)
+	}
+	// The longstanding decision helper must still direct its callers to decisions.
+	d := decision("decision-only", k.Scope)
+	put(t, s, d)
+	decisions, err := s.Search(Query{Paths: []string{"src/a.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := decisions["matches"].([]Match)
+	if len(matches) != 1 || matches[0].Uncertain[4] != "additional detail in get_decision" {
+		t.Fatal("decision diagnostic changed", decisions)
+	}
+}
+
+func TestKnowledgeDocumentationURLRequiresValidHTTPSIdentity(t *testing.T) {
+	t.Parallel()
+	s, _ := fixture(t)
+	src := proof(t, s, "proof", "comment", "captured documentation")
+	k := knowledge("documentation", "external-documentation", "src", src)
+	before, err := s.Read("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := Snapshot(before)
+	for n, raw := range []string{"https://", "https:///missing-host", "https://:443/reference", "https://docs.example.test/reference\nchapter", "https://docs.example.test/reference\tchapter", "https://bad host/reference", "https://docs.example.test/%zz", "http://docs.example.test/reference", "/relative/reference"} {
+		k.ID = fmt.Sprintf("invalid-doc-%d", n)
+		k.Documentation.URL = raw
+		if _, err := s.PutKnowledge(context.Background(), "", k); err == nil {
+			t.Errorf("admitted malformed required HTTPS URL %q", raw)
+		}
+	}
+	unchanged, err := s.Read("")
+	if err != nil || Snapshot(unchanged) != snapshot {
+		t.Fatal("rejected URL admission changed catalog/history", err)
+	}
+	for n, raw := range []string{"https://docs.example.test/v1#overview", "https://docs.example.test:443/reference?version=1"} {
+		k.ID = fmt.Sprintf("valid-doc-%d", n)
+		k.Documentation.URL = raw
+		putKnowledge(t, s, k)
+	}
+	// Retained corrupt payloads block affected consumption without resetting history.
+	k.ID = "retained"
+	k.Documentation.URL = "https://docs.example.test/v1"
+	putKnowledge(t, s, k)
+	if _, err = s.Update(context.Background(), "", func(c *Catalog) error {
+		m, _ := value.Object(c.Knowledge[k.ID][0])
+		value.Obj(m["documentation"])["url"] = "https://"
+		raw, _ := value.Canonical(m)
+		c.Knowledge[k.ID][0] = raw
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.ConsumeKnowledge(Query{Paths: []string{"src/a.go"}}); err == nil {
+		t.Fatal("consumed malformed retained documentation URL")
+	}
+	c, err := s.Read("")
+	if err != nil || len(c.Knowledge[k.ID]) != 1 || len(c.Knowledge) != 3 {
+		t.Fatal("damaged URL reset existing records", c, err)
 	}
 }

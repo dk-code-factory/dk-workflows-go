@@ -766,6 +766,12 @@ exclusions before history, proof or expiry checks. The controller-authenticated
 repository-context carrier keeps typed knowledge separate from governing
 commitments. Record/revision/hash, source provenance, relevant area boundaries and
 scope evaluation enter the same before-claim/before-acceptance freshness capture.
+Only potentially applicable clauses contribute current area-boundary hashes;
+disjoint alternative clauses retain their original record scope without tracking
+unrelated area updates. Selective ancestry observation discards prior query maps
+before collecting relevant commits, then recomputes against the requested revision.
+Required documentation URLs have parsed HTTPS/host identity and reject raw
+whitespace/control bytes without fetching remote content.
 Unrelated catalog generations and foreign overlays stay outside it. Evidence
 cannot configure validation, waive required CI, become SourceDecision authority,
 resolve a human gate or grant connector/write/publication permission. No existing

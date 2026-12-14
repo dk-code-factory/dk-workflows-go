@@ -170,6 +170,9 @@ Each record requires exactly one payload matching its kind:
 | `external-documentation` | `documentation` | HTTPS `url`, `version`, `content_digest` identifying a retained source's SHA-256 |
 | `integration-capability` | `integration` | `capability`, `provider`, `availability` (`available`, `unavailable` or `unknown`) |
 
+Documentation URLs must parse as absolute HTTPS URLs with a nonempty host and
+no raw whitespace/control bytes. This admission check performs no remote fetch.
+
 All types retain source identities, immutable append-only revisions, explicit
 scope, observation/expiry times and a freshness basis. The optional top-level
 `snapshot` is a compare-and-swap guard for admission. Revisions cannot change the
@@ -179,8 +182,13 @@ an explicit new record. An optional `merge_commit` retains integration provenanc
 and uses the existing verified ancestry behavior for branch-scoped evidence.
 Scope clauses, areas, exclusions, conditions and versions have the same semantics
 as decisions. Directory queries keep conservative ancestor/descendant/glob overlap
-without reviving false conditions or out-of-scope branches/versions; disjoint
-clauses do not contribute consumed evidence. Evidence locations do not become selectors.
+without reviving false conditions or out-of-scope branches/versions. Only
+non-excluded clauses contribute live area-boundary hashes; updates to areas in
+definitively disjoint clauses preserve consumed freshness. Full immutable record
+revisions and their original scopes remain retained. Evidence locations do not
+become selectors. Verified integration ancestry is recomputed for each requested
+revision, including repeated queries; an earlier ancestry observation cannot
+remove the commit from its own refresh.
 
 | MCP / restricted investigator tool | CLI subcommand under `decisions` |
 | --- | --- |

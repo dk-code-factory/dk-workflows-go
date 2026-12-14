@@ -403,11 +403,13 @@ func effectiveStatus(c Catalog, d Decision, policy Policy) string {
 	}
 	return status
 }
-func concise(xs []string) []string {
+func concise(xs []string) []string { return conciseWithGetter(xs, "get_decision") }
+
+func conciseWithGetter(xs []string, getter string) []string {
 	out := []string{}
 	for i, x := range xs {
 		if i == 4 {
-			out = append(out, "additional detail in get_decision")
+			out = append(out, "additional detail in "+getter)
 			break
 		}
 		out = append(out, clip(x, 180))

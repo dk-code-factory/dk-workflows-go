@@ -409,3 +409,74 @@ func TestTypedKnowledgeDocumentationKeepsGitAndGitHubLiveChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestTypedKnowledgeMixedClauseAreaUpdatesAreSelectiveAtAcceptance(t *testing.T) {
+	t.Parallel()
+	for _, directoryQuery := range []bool{false, true} {
+		t.Run(fmt.Sprintf("directories=%v", directoryQuery), func(t *testing.T) {
+			ctx := context.Background()
+			f := newLifecycleFixture(t)
+			runtime := Runtime{Engine: &Engine{Config: f.definition.Config}, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}
+			s, err := runtime.decisionStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			area := func(id string) decisions.Area {
+				return decisions.Area{ID: id, Revision: 1, Name: id, Description: "Original " + id + " boundary", Includes: []string{"behavior"}, ConfusedWith: []string{}}
+			}
+			a, b := area("selected-area"), area("disjoint-area")
+			for _, item := range []decisions.Area{a, b} {
+				if _, err = s.PutArea(ctx, "", item); err != nil {
+					t.Fatal(err)
+				}
+			}
+			k := workflowKnowledge(t, s, "mixed", "src.go")
+			k.Scope.Clauses[0].Areas = []decisions.AreaRef{{ID: a.ID, Revision: 1}}
+			k.Scope.Clauses = append(k.Scope.Clauses, decisions.Clause{Paths: []decisions.Selector{{Kind: "directory", Path: "other"}}, Areas: []decisions.AreaRef{{ID: b.ID, Revision: 1}}})
+			saveWorkflowKnowledge(t, s, k)
+			scope := value.Map{"area_assertions": []any{a.ID}}
+			paths := []any{"src.go"}
+			if directoryQuery {
+				paths = []any{}
+				scope["directories"] = []any{"src.go"}
+			}
+			request := Request{ID: "review", Role: "reviewer", Inputs: value.Map{"paths": paths, "decision_scope": scope}}
+			prepared, err := runtime.selectDecisionContext(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			knowledge := value.Obj(value.Obj(prepared.Inputs["repository_decisions"])["knowledge"])
+			refs := value.List(knowledge["consumed_records"])
+			if len(refs) != 1 {
+				t.Fatal(refs)
+			}
+			areas := value.Obj(value.Obj(refs[0])["areas"])
+			if len(areas) != 1 || areas[a.ID] == nil || areas[b.ID] != nil {
+				t.Fatal("disjoint clause entered consumed live area evidence", areas)
+			}
+			b.Revision++
+			b.Description = "Changed disjoint boundary"
+			if _, err = s.PutArea(ctx, "", b); err != nil {
+				t.Fatal(err)
+			}
+			fresh, err := runtime.selectDecisionContext(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if value.Obj(prepared.Inputs["repository_decisions"])["selection_fingerprint"] != value.Obj(fresh.Inputs["repository_decisions"])["selection_fingerprint"] {
+				t.Fatal("unrelated alternative-clause area invalidated consumed context")
+			}
+			if out, err := runtime.afterDecisionLeaf(ctx, prepared, Outcome{Complete: true}); err != nil || !out.Complete {
+				t.Fatal("unrelated alternative-clause area blocked actual acceptance", out, err)
+			}
+			a.Revision++
+			a.Description = "Changed selected boundary"
+			if _, err = s.PutArea(ctx, "", a); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := runtime.afterDecisionLeaf(ctx, prepared, Outcome{Complete: true}); err == nil || out.Complete {
+				t.Fatal("relevant clause area change escaped acceptance freshness", out, err)
+			}
+		})
+	}
+}
