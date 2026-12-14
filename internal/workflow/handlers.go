@@ -86,24 +86,30 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 	if r.PR == "" {
 		return request, nil
 	}
-	pin, err := r.ObserveBoundary(ctx, "semantic")
+	inputs := value.Merge(request.Inputs, value.Map{})
+	_, hadFeedback := inputs["feedback"]
+	feedbackSelected := hadFeedback || request.Binding != nil && request.Binding.Inputs != nil && inputSelected(request, "feedback")
+	head, base, target := inputSelected(request, "head"), inputSelected(request, "base"), inputSelected(request, "target")
+	// Consumed conversation snapshots carry all three pins. Their consistency
+	// remains strict even if individual pin fields were omitted from the binding.
+	if feedbackSelected {
+		head, base, target = true, true, true
+	}
+	pin, err := github.ObserveSelectedLifecycle(ctx, r.API, r.Repository, r.PR, head, base, target)
 	if err != nil {
 		return request, err
 	}
 	if request.lifecycle != nil {
-		if err := request.lifecycle.Check(pin, inputSelected(request, "head"), inputSelected(request, "base"), inputSelected(request, "target")); err != nil {
+		if err := request.lifecycle.Check(pin, head, base, target); err != nil {
 			return request, err
 		}
 	} else {
 		request.lifecycle = &pin
 	}
-	inputs := value.Merge(request.Inputs, value.Map{})
 	needsPR := false
 	for _, key := range []string{"head", "base", "target"} {
 		needsPR = needsPR || inputSelected(request, key)
 	}
-	_, hadFeedback := inputs["feedback"]
-	feedbackSelected := hadFeedback || request.Binding != nil && request.Binding.Inputs != nil && inputSelected(request, "feedback")
 	if feedbackSelected {
 		out, err := r.feedback(ctx, request)
 		if err != nil {

@@ -15,7 +15,13 @@ type LifecycleError struct {
 	Err            error
 }
 
-func (e *LifecycleError) Error() string { return e.Code + ": " + e.Recovery }
+func (e *LifecycleError) Error() string {
+	diagnostic := e.Code + ": " + e.Recovery
+	if e.Err != nil {
+		diagnostic += ": " + e.Err.Error()
+	}
+	return diagnostic
+}
 func (e *LifecycleError) Unwrap() error { return e.Err }
 
 func lifecycleError(code, recovery string, err error) error {
@@ -44,6 +50,13 @@ func active(p Pull) error {
 // A failed ref read (including a hidden resource) stays unknown, never absent
 // success. A null head repository explicitly establishes branch deletion.
 func ObserveLifecycle(ctx context.Context, api API, repository, pr string) (LifecyclePin, error) {
+	return ObserveSelectedLifecycle(ctx, api, repository, pr, true, true, true)
+}
+
+// ObserveSelectedLifecycle scopes version consistency to consumed PR pins at
+// every read, including the head-ref/PR comparison. Ref availability and PR
+// identity, state and draft safety remain mandatory for source-local work too.
+func ObserveSelectedLifecycle(ctx context.Context, api API, repository, pr string, head, base, target bool) (LifecyclePin, error) {
 	var pin LifecyclePin
 	if api == nil {
 		return pin, lifecycleError("lifecycle_unavailable", "restore GitHub access and retry observation", nil)
@@ -62,7 +75,11 @@ func ObserveLifecycle(ctx context.Context, api API, repository, pr string) (Life
 	if err != nil {
 		return pin, lifecycleError("branch_unavailable", "restore branch/access and reobserve; never recreate implicitly", err)
 	}
-	if value.String(value.Obj(value.Obj(raw)["object"])["sha"]) != p.Head {
+	headTip := value.String(value.Obj(value.Obj(raw)["object"])["sha"])
+	if headTip == "" {
+		return pin, lifecycleError("branch_unavailable", "obtain a complete live branch read; never recreate implicitly", nil)
+	}
+	if head && headTip != p.Head {
 		return pin, lifecycleError("head_changed", "refresh affected evidence; external-push integration requires its controller", nil)
 	}
 	fresh, err := FetchPull(ctx, api, repository, pr)
@@ -73,7 +90,7 @@ func ObserveLifecycle(ctx context.Context, api API, repository, pr string) (Life
 		return pin, err
 	}
 	pin.Pull = p
-	if err = pin.Check(LifecyclePin{Pull: fresh}, true, true, true); err != nil {
+	if err = pin.Check(LifecyclePin{Pull: fresh}, head, base, target); err != nil {
 		return LifecyclePin{}, err
 	}
 	return pin, nil

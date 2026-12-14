@@ -55,7 +55,10 @@ or merge stops PR work; deleted/inaccessible branches and unavailable APIs block
 dependent operations. Head/base movement invalidates consumed pins while unrelated
 source-local analysis can keep its original evidence. The historical PR base SHA
 (`base`) and live target-branch tip (`target`) are independently selectable inputs;
-moving an unselected pin preserves otherwise valid semantic evidence. GitHub can hide a missing ref
+moving an unselected pin preserves otherwise valid semantic evidence, including
+movement between reads within one observation. Lifecycle availability and PR
+identity/state/draft checks remain mandatory. Errors retain the underlying failure
+alongside their controller disposition and recovery instruction. GitHub can hide a missing ref
 behind the same error as denied access, so `branch_unavailable` preserves both
 possibilities. Restore access and explicitly continue the accepted request; inspect
 retained stale results/claims before recovery. No controller recreates a branch or

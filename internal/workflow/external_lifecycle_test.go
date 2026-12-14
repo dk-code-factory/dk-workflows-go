@@ -233,91 +233,122 @@ func TestExternalLifecycleNativeResultAndClaimsSurviveFreshSession(t *testing.T)
 
 func TestExternalLifecycleBaseAndTargetBindingsRemainIndependent(t *testing.T) {
 	t.Parallel()
-	for _, selected := range []string{"base", "target"} {
-		for _, changed := range []string{"base", "target"} {
+	for _, selected := range []string{"head", "base", "target", "none"} {
+		for _, changed := range []string{"head", "base", "target"} {
 			for _, timing := range []string{"native", "resume"} {
-				t.Run(selected+"/"+changed+"/"+timing, func(t *testing.T) {
-					t.Parallel()
-					f := newLifecycleFixture(t)
-					f.finishBlocked = true
-					live := &externalFixture{}
-					bindRuntime := func() {
-						r := externalRuntime(t, live)
-						f.before, f.definition.Refresh = r.RefreshStageContext, r.RefreshStageContext
-					}
-					bindRuntime()
-					f.requestOverride = func(request Request) Request {
-						request.Invocation.Options["tasks"] = []any{
-							value.Map{"skill": "dk-workflows:dk-code-simplify", "role": "reviewer"},
-							value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"},
-							value.Map{"skill": "dk-workflows:dk-asd-ste100", "role": "verifier"},
-						}
-						request.Inputs = value.Map{
-							"task_dependencies": value.Map{"0": []any{}, "1": []any{}, "2": []any{"0"}},
-							"task_bindings": value.Map{
-								"0": value.Map{"paths": []any{}, "inputs": []any{selected}},
-								"1": value.Map{"paths": []any{}, "inputs": []any{}},
-								"2": value.Map{"paths": []any{}, "inputs": []any{}},
-							},
-						}
-						return request
-					}
-					f.configure = func(_ *Engine, managed *ManagedWorker) {
-						native := managed.Worker
-						managed.Worker = workerFunc(func(ctx context.Context, request Request) (Outcome, error) {
-							out, err := native.Execute(ctx, request)
-							if timing == "native" && strings.HasSuffix(request.ID, "/0") {
+				for _, phase := range []string{"before", "first-pr", "head-ref", "second-pr"} {
+					t.Run(selected+"/"+changed+"/"+timing+"/"+phase, func(t *testing.T) {
+						t.Parallel()
+						f := newLifecycleFixture(t)
+						f.finishBlocked = true
+						live := &externalFixture{}
+						armed := false
+						arm := func() {
+							if phase == "before" {
 								live.event = changed
+							} else {
+								armed = true
 							}
-							return out, err
-						})
-					}
-					assertOutcome := func(out Outcome, err error, invalid bool, reused bool) {
-						t.Helper()
-						rows := lifecycleTasks(t, out)
-						if invalid {
-							if err == nil || out.Complete || rows[0].Complete || rows[2].Complete || !strings.Contains(rows[2].Error, "blocked by dependency") {
-								t.Fatal("selected change released affected work", out, err)
+						}
+						bindRuntime := func() {
+							r := externalRuntime(t, live)
+							pullReads := 0
+							r.API = decisionAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+								isPull := path == "repos/o/r/pulls/1"
+								if armed && isPull {
+									pullReads++
+								}
+								if armed && (phase == "head-ref" && strings.HasSuffix(path, "/heads/topic") || phase == "second-pr" && isPull && pullReads == 2) {
+									live.event, armed = changed, false
+								}
+								result, err := live.api(ctx, method, path, body)
+								if armed && phase == "first-pr" && isPull {
+									live.event, armed = changed, false
+								}
+								return result, err
+							})
+							f.before, f.definition.Refresh = r.RefreshStageContext, r.RefreshStageContext
+						}
+						bindRuntime()
+						f.requestOverride = func(request Request) Request {
+							request.Invocation.Options["tasks"] = []any{
+								value.Map{"skill": "dk-workflows:dk-code-simplify", "role": "reviewer"},
+								value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"},
+								value.Map{"skill": "dk-workflows:dk-asd-ste100", "role": "verifier"},
 							}
-						} else if err != nil || !out.Complete || !rows[0].Complete || !rows[2].Complete || reused && (!rows[0].Reused || !rows[2].Reused) {
-							t.Fatal("unselected change invalidated completed work", out, err)
+							selectedInputs := []any{}
+							if selected != "none" {
+								selectedInputs = append(selectedInputs, selected)
+							}
+							request.Inputs = value.Map{
+								"task_dependencies": value.Map{"0": []any{}, "1": []any{}, "2": []any{"0"}},
+								"task_bindings": value.Map{
+									"0": value.Map{"paths": []any{}, "inputs": selectedInputs},
+									"1": value.Map{"paths": []any{}, "inputs": []any{}},
+									"2": value.Map{"paths": []any{}, "inputs": []any{}},
+								},
+							}
+							return request
 						}
-						if !rows[1].Complete || reused && !rows[1].Reused {
-							t.Fatal("independent sibling lost reuse", out, err)
+						f.configure = func(_ *Engine, managed *ManagedWorker) {
+							native := managed.Worker
+							managed.Worker = workerFunc(func(ctx context.Context, request Request) (Outcome, error) {
+								out, err := native.Execute(ctx, request)
+								if timing == "native" && strings.HasSuffix(request.ID, "/0") {
+									arm()
+								}
+								return out, err
+							})
 						}
-					}
-					out, err := f.run(tasks.Continuation{})
-					assertOutcome(out, err, timing == "native" && selected == changed, false)
-					before, err := f.store.Read()
-					if err != nil {
-						t.Fatal(err)
-					}
-					// This is the real manifest containing successful originals/native
-					// receipts, or the retained stale claim when a selected pin moved.
-					for _, raw := range value.Obj(before["entries"]) {
-						entry := value.Obj(raw)
-						if len(value.List(entry["attempts"])) != 1 || entry["result"] == nil && value.Obj(entry["claim"])["stale_result"] == nil {
-							t.Fatal("original native evidence missing", entry)
+						assertOutcome := func(out Outcome, err error, invalid bool, reused bool) {
+							t.Helper()
+							rows := lifecycleTasks(t, out)
+							if invalid {
+								if err == nil || out.Complete || rows[0].Complete || rows[2].Complete || !strings.Contains(rows[2].Error, "blocked by dependency") {
+									t.Fatal("selected change released affected work", out, err)
+								}
+							} else if err != nil || !out.Complete || !rows[0].Complete || !rows[2].Complete || reused && (!rows[0].Reused || !rows[2].Reused) {
+								t.Fatal("unselected change invalidated completed work", out, err)
+							}
+							if !rows[1].Complete || reused && !rows[1].Reused {
+								t.Fatal("independent sibling lost reuse", out, err)
+							}
 						}
-					}
-					live.event = changed
-					f.store, err = tasks.New(f.loc, "github.com/o/r", "https://github.com/o/r/pull/1", f.directory)
-					if err != nil {
-						t.Fatal(err)
-					}
-					f.definition.Store = f.store
-					f.control, err = tasks.OpenWorkflow(f.loc, f.id, f.directory)
-					if err != nil {
-						t.Fatal(err)
-					}
-					bindRuntime()
-					out, err = f.resume(t, tasks.Continuation{})
-					assertOutcome(out, err, selected == changed, true)
-					after, err := f.store.Read()
-					if err != nil || !value.Equal(before, after) || f.counts[f.id+"/0"] != 1 || f.counts[f.id+"/1"] != 1 {
-						t.Fatal("fresh-session reuse changed originals/receipts/claims/budgets or replayed work", err, f.counts)
-					}
-				})
+						out, err := f.run(tasks.Continuation{})
+						assertOutcome(out, err, timing == "native" && selected == changed, false)
+						before, err := f.store.Read()
+						if err != nil {
+							t.Fatal(err)
+						}
+						// This is the real manifest containing successful originals/native
+						// receipts, or the retained stale claim when a selected pin moved.
+						for _, raw := range value.Obj(before["entries"]) {
+							entry := value.Obj(raw)
+							if len(value.List(entry["attempts"])) != 1 || entry["result"] == nil && value.Obj(entry["claim"])["stale_result"] == nil {
+								t.Fatal("original native evidence missing", entry)
+							}
+						}
+						if timing == "resume" {
+							arm()
+						}
+						f.store, err = tasks.New(f.loc, "github.com/o/r", "https://github.com/o/r/pull/1", f.directory)
+						if err != nil {
+							t.Fatal(err)
+						}
+						f.definition.Store = f.store
+						f.control, err = tasks.OpenWorkflow(f.loc, f.id, f.directory)
+						if err != nil {
+							t.Fatal(err)
+						}
+						bindRuntime()
+						out, err = f.resume(t, tasks.Continuation{})
+						assertOutcome(out, err, selected == changed, true)
+						after, err := f.store.Read()
+						if err != nil || !value.Equal(before, after) || f.counts[f.id+"/0"] != 1 || f.counts[f.id+"/1"] != 1 {
+							t.Fatal("fresh-session reuse changed originals/receipts/claims/budgets or replayed work", err, f.counts)
+						}
+					})
+				}
 			}
 		}
 	}

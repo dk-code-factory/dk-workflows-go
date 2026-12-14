@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,58 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
+
+func TestCLILifecycleDiagnosticPreservesCause(t *testing.T) {
+	t.Parallel()
+	const marker = "DK_WORKFLOWS_TEST_LIFECYCLE_DIAGNOSTIC"
+	if root := os.Getenv(marker); root != "" {
+		// Run the real CLI command boundary in an isolated process so a fake gh
+		// cannot affect parallel tests or contact GitHub/native model providers.
+		err := command(context.Background(), []string{"run", "--repository", "github.com/o/r", "--pr", "https://github.com/o/r/pull/1", "--directory", filepath.Join(root, "checkout"), "--runtime", root, "--input", filepath.Join(root, "input.json")}, os.Stdout, os.Stderr, storage.Locations{Home: filepath.Join(root, "private")})
+		if err == nil {
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "checkout"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' '{\"number\":999}'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	input := value.Map{"invocation": value.Map{"skill": "dk-workflows:dk-pr-fix", "options": value.Map{"tasks": []any{value.Map{"skill": "dk-workflows:dk-ci"}}, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}}
+	if err := storage.Write(filepath.Join(root, "input.json"), input); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestCLILifecycleDiagnosticPreservesCause$")
+	child.Env = append(os.Environ(), marker+"="+root, "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var output, diagnostics bytes.Buffer
+	child.Stdout, child.Stderr = &output, &diagnostics
+	if err := child.Run(); err != nil {
+		t.Fatal(err, output.String(), diagnostics.String())
+	}
+	const cause = "GitHub PR identity disagrees with requested subject"
+	if !strings.Contains(diagnostics.String(), "lifecycle_unavailable") || !strings.Contains(diagnostics.String(), cause) {
+		t.Fatal("CLI hid lifecycle cause", diagnostics.String())
+	}
+	// The JSON outcome is the boundary consumed by plugin/native callers.
+	// The helper test adds its PASS line after the command's complete JSON.
+	text := output.String()
+	end := strings.LastIndex(text, "}\n")
+	if end < 0 {
+		t.Fatal(text)
+	}
+	out, err := value.Object([]byte(text[:end+2]))
+	if err != nil {
+		t.Fatal(text, err)
+	}
+	rows := value.List(value.Obj(out["report"])["tasks"])
+	if len(rows) != 1 || !strings.Contains(value.String(value.Obj(rows[0])["error"]), cause) || value.Obj(rows[0])["complete"] != false {
+		t.Fatal("outcome hid lifecycle cause", out)
+	}
+}
 
 func TestCLIRejectsUncanonicalizableNumbersBeforeProcessingInput(t *testing.T) {
 	t.Parallel()
