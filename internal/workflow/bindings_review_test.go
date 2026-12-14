@@ -356,7 +356,9 @@ func TestStageBindingsSDKFixtureFailuresReturnBeforeCallerDeadline(t *testing.T)
 			case "role assertion":
 				role, want = "reviewer", "must bypass decision-query"
 			case "symlink fault":
-				if err := os.Symlink("absent-target", filepath.Join(f.directory, "selected/dangling")); err != nil {
+				// Keep the admitted scope readable; only the backend callback's
+				// attempt to create a symlink at this occupied path must fail.
+				if err := storage.Atomic(filepath.Join(f.directory, "selected/dangling"), []byte("occupied destination")); err != nil {
 					t.Fatal(err)
 				}
 				want = "file exists"
