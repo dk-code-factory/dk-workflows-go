@@ -199,8 +199,9 @@ func (w *selectedSources) visit(logical string, ancestors map[string]bool) error
 		if err != nil {
 			return err
 		}
-		// Physical destinations were already resolved and bounded. A newly
-		// introduced symlink during capture cannot become an admitted snapshot.
+		// Reject an observed final-component type/link change. Parent-directory
+		// replacement can race the earlier resolution/bounds check; these
+		// filesystem observations do not provide an atomic snapshot.
 		if resource["kind"] != "file" || resource["link"] != nil {
 			return errors.New("selected source changed during capture")
 		}

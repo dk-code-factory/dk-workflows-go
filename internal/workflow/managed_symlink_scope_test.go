@@ -3,12 +3,12 @@ package workflow
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -22,7 +22,8 @@ func TestStageBindingsManagedSDKRejectsIncompleteSelectedSymlinkTraversal(t *tes
 	for _, boundary := range []string{"admission", "reuse", "acceptance"} {
 		t.Run(boundary, func(t *testing.T) {
 			t.Parallel()
-			ctx := context.Background()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
 			f := newNativeContinuationFixture(t)
 			f.completeAll = true
 			if _, err := tasks.Git(ctx, f.directory, "init"); err != nil {
@@ -49,47 +50,17 @@ func TestStageBindingsManagedSDKRejectsIncompleteSelectedSymlinkTraversal(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			breakTraversal := func() {
-				t.Helper()
-				if err := os.Symlink("absent-target", filepath.Join(f.directory, "actual", "dangling")); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(file, []byte("edited readable sibling"), 0600); err != nil {
-					t.Fatal(err)
-				}
+			breakTraversal := func() error {
+				return breakScopedTraversal(filepath.Join(f.directory, "actual"), file)
 			}
 			run := func() (Outcome, error) {
 				w := f.worker()
 				w.Tools = func(r Request) ([]agents.Tool, error) { return ScopedRepositoryTools(f.directory, false, r) }
-				backend := w.Backend
-				w.Backend = leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
-					payload, err := value.Object([]byte(r.Prompt[strings.IndexByte(r.Prompt, '{'):]))
-					if err != nil {
-						return agents.Response{}, err
-					}
-					if payload["assignment"] == f.id+"/0" {
-						if payload["role"] != "verifier" {
-							t.Fatal("fixture must bypass decision-query traversal", payload)
-						}
-						read := false
-						for _, tool := range r.Agent.Tools {
-							if tool.Name == "read_file" {
-								if _, err := tool.Execute(ctx, json.RawMessage(`{"path":"selected/a.go"}`)); err != nil {
-									return agents.Response{}, err
-								}
-								read = true
-							}
-						}
-						if !read {
-							return agents.Response{}, errors.New("native assignment did not read selected symlink content")
-						}
-					}
-					out, err := backend.Run(ctx, r, nil)
-					if boundary == "acceptance" && payload["assignment"] == f.id+"/0" {
-						breakTraversal()
-					}
-					return out, err
-				})
+				var after func() error
+				if boundary == "acceptance" {
+					after = breakTraversal
+				}
+				w.Backend = scopedFixtureBackend(w.Backend, "selected/a.go", "verifier", func(payload value.Map) bool { return payload["assignment"] == f.id+"/0" }, after)
 				definition := LeafDefinition{Store: store, Config: f.loader, Repository: "github.com/o/r", Directory: f.directory, ReadOnly: true, Execution: func(r Request) (value.Map, error) {
 					return w.ExecutionIdentity(r, "fixture-external-runtime-contract"), nil
 				}}
@@ -101,7 +72,9 @@ func TestStageBindingsManagedSDKRejectsIncompleteSelectedSymlinkTraversal(t *tes
 				return e.Execute(ctx, r)
 			}
 			if boundary == "admission" {
-				breakTraversal()
+				if err := breakTraversal(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			out, err := run()
 			var before value.Map
@@ -113,7 +86,9 @@ func TestStageBindingsManagedSDKRejectsIncompleteSelectedSymlinkTraversal(t *tes
 				if err != nil {
 					t.Fatal(err)
 				}
-				breakTraversal()
+				if err := breakTraversal(); err != nil {
+					t.Fatal(err)
+				}
 				if err := f.control.Resume(ctx); err != nil {
 					t.Fatal(err)
 				}

@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -281,50 +283,125 @@ func TestStageBindingsEmptyInputSelectionRetainsBodyReportsForEndReviewers(t *te
 	}
 }
 
+// SDK backends run in controller goroutines. Return fixture failures to the
+// caller so the orchestrator can finish its handle and retain terminal evidence.
+func scopedFixtureBackend(next agents.Backend, path, requiredRole string, selected func(value.Map) bool, after func() error) leafBackend {
+	return leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
+		index := strings.IndexByte(r.Prompt, '{')
+		if index < 0 {
+			return agents.Response{}, errors.New("fixture prompt missing")
+		}
+		payload, err := value.Object([]byte(r.Prompt[index:]))
+		if err != nil {
+			return agents.Response{}, err
+		}
+		if selected(payload) {
+			if requiredRole != "" && payload["role"] != requiredRole {
+				return agents.Response{}, errors.New("fixture must bypass decision-query traversal")
+			}
+			read := false
+			for _, tool := range r.Agent.Tools {
+				if tool.Name == "read_file" {
+					args, err := json.Marshal(value.Map{"path": path})
+					if err != nil {
+						return agents.Response{}, err
+					}
+					if _, err := tool.Execute(ctx, args); err != nil {
+						return agents.Response{}, err
+					}
+					read = true
+				}
+			}
+			if !read {
+				return agents.Response{}, errors.New("native fixture did not consume the readable scoped source")
+			}
+		}
+		out, err := next.Run(ctx, r, nil)
+		if err == nil && selected(payload) && after != nil {
+			err = after()
+		}
+		return out, err
+	})
+}
+
+func breakScopedTraversal(directory, file string) error {
+	if err := os.Symlink("absent-target", filepath.Join(directory, "dangling")); err != nil {
+		return err
+	}
+	return os.WriteFile(file, []byte("edited readable sibling"), 0600)
+}
+
+func TestStageBindingsSDKFixtureFailuresReturnBeforeCallerDeadline(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []string{"missing read assertion", "role assertion", "symlink fault", "write fault"} {
+		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			f := newNativeContinuationFixture(t)
+			file := filepath.Join(f.directory, "selected/a.go")
+			if err := storage.Atomic(file, []byte("original source")); err != nil {
+				t.Fatal(err)
+			}
+			w := f.worker()
+			w.Tools = func(r Request) ([]agents.Tool, error) {
+				if failure == "missing read assertion" {
+					return nil, nil
+				}
+				return ScopedRepositoryTools(f.directory, false, r)
+			}
+			role, want := "verifier", "did not consume"
+			var after func() error
+			switch failure {
+			case "role assertion":
+				role, want = "reviewer", "must bypass decision-query"
+			case "symlink fault":
+				if err := os.Symlink("absent-target", filepath.Join(f.directory, "selected/dangling")); err != nil {
+					t.Fatal(err)
+				}
+				want = "file exists"
+				after = func() error { return breakScopedTraversal(filepath.Dir(file), file) }
+			case "write fault":
+				want = "no such file or directory"
+				after = func() error {
+					return breakScopedTraversal(filepath.Dir(file), filepath.Join(f.directory, "absent/a.go"))
+				}
+			}
+			w.Backend = scopedFixtureBackend(w.Backend, "selected/a.go", role, func(value.Map) bool { return true }, after)
+			paths := []string{"selected"}
+			r := Request{ID: f.id + "/0", Role: "verifier", Invocation: config.Invocation{Skill: "dk-workflows:dk-commit-message", Options: value.Map{}}, Binding: &StageBinding{Paths: &paths}}
+			out, err := w.Execute(ctx, r)
+			if err == nil || !strings.Contains(err.Error(), want) || ctx.Err() != nil || out.Complete || !value.Text(out.NativeReceipt["taskId"]) {
+				t.Fatal("fixture failure did not complete SDK producer normally before its local deadline", out, err, ctx.Err())
+			}
+		})
+	}
+}
+
 func TestStageBindingsNonPRSDKRejectsDanglingDescendantsAtEveryBoundary(t *testing.T) {
 	t.Parallel()
 	for _, boundary := range []string{"admission", "reuse", "acceptance"} {
 		t.Run(boundary, func(t *testing.T) {
 			t.Parallel()
-			ctx := context.Background()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
 			f := newNativeContinuationFixture(t)
 			f.completeAll = true
 			file := filepath.Join(f.directory, "selected", "a.go")
 			if err := storage.Atomic(file, []byte("original source")); err != nil {
 				t.Fatal(err)
 			}
-			breakTraversal := func() {
-				t.Helper()
-				if err := os.Symlink("absent-target", filepath.Join(f.directory, "selected", "dangling")); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(file, []byte("edited readable sibling"), 0600); err != nil {
-					t.Fatal(err)
-				}
+			breakTraversal := func() error {
+				return breakScopedTraversal(filepath.Join(f.directory, "selected"), file)
 			}
 			run := func() (Outcome, error) {
 				w := f.worker()
 				w.Tools = func(r Request) ([]agents.Tool, error) { return ScopedRepositoryTools(f.directory, false, r) }
-				backend := w.Backend
-				w.Backend = leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
-					read := false
-					for _, tool := range r.Agent.Tools {
-						if tool.Name == "read_file" {
-							if _, err := tool.Execute(ctx, json.RawMessage(`{"path":"selected/a.go"}`)); err != nil {
-								return agents.Response{}, err
-							}
-							read = true
-						}
-					}
-					if !read {
-						t.Fatal("native fixture did not consume the readable scoped sibling")
-					}
-					out, err := backend.Run(ctx, r, nil)
-					if boundary == "acceptance" {
-						breakTraversal()
-					}
-					return out, err
-				})
+				var after func() error
+				if boundary == "acceptance" {
+					after = breakTraversal
+				}
+				w.Backend = scopedFixtureBackend(w.Backend, "selected/a.go", "", func(value.Map) bool { return true }, after)
 				e := Engine{Config: f.loader, Lifecycle: f.control, Worker: w, Freshness: func(ctx context.Context, r Request) (tasks.Capture, error) {
 					return w.ContinuationCapture(ctx, r, "fixture-external-runtime-contract")
 				}}
@@ -334,7 +411,9 @@ func TestStageBindingsNonPRSDKRejectsDanglingDescendantsAtEveryBoundary(t *testi
 				return e.Execute(ctx, r)
 			}
 			if boundary == "admission" {
-				breakTraversal()
+				if err := breakTraversal(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			out, err := run()
 			if boundary == "reuse" {
@@ -342,7 +421,9 @@ func TestStageBindingsNonPRSDKRejectsDanglingDescendantsAtEveryBoundary(t *testi
 					t.Fatal(out, err, f.calls)
 				}
 				original := lifecycleTasks(t, out)[0].NativeEvidence
-				breakTraversal()
+				if err := breakTraversal(); err != nil {
+					t.Fatal(err)
+				}
 				if err := f.control.Resume(ctx); err != nil {
 					t.Fatal(err)
 				}
