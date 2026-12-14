@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -490,7 +491,38 @@ func (r *Runtime) decisionQuery(ctx context.Context, request Request) (decisions
 	q.PR = r.PR
 	explicitPaths := q.Paths != nil
 	if paths := sourcePaths(request); paths != nil {
-		q.Paths = append([]string{}, (*paths)...)
+		q.Paths = []string{}
+		capturer := tasks.NewContinuationResourceCapturer(ctx)
+		var collect func(string, value.Map)
+		collect = func(path string, resource value.Map) {
+			if resource["kind"] != "directory" {
+				q.Paths = append(q.Paths, path)
+				return
+			}
+			children := value.Obj(resource["children"])
+			names := make([]string, 0, len(children))
+			for name := range children {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				collect(filepath.ToSlash(filepath.Join(path, name)), value.Obj(children[name]))
+			}
+		}
+		for _, path := range *paths {
+			full := filepath.Join(r.Directory, path)
+			resource, err := capturer.Capture(full)
+			if errors.Is(err, os.ErrNotExist) {
+				if _, pathErr := os.Lstat(full); errors.Is(pathErr, os.ErrNotExist) {
+					q.Paths = append(q.Paths, path)
+					continue
+				}
+			}
+			if err != nil {
+				return q, err
+			}
+			collect(path, resource)
+		}
 		explicitPaths = true
 	}
 	if q.Query == "" {

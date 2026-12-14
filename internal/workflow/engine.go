@@ -539,7 +539,10 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	if err := validateTaskDependencies(request, append(prefix, tasks...)); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	stages := e.reviewerStages(tasks)
+	stages, err := e.reviewerStages(request, append(prefix, tasks...))
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
 	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
 	if err != nil {
 		return aggregate(request.ID, started), err
@@ -603,7 +606,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 		for n, call := range group {
 			n, call := n, call
 			id := fmt.Sprintf("%s/%d", parent.ID, index+n)
-			if stable := parent.reviewerIDs[value.MustDigest(call)]; parent.ReviewerPhase != "" && stable != "" {
+			if stable := parent.reviewerIDs[reviewerAssignmentKey(call, parent.Binding)]; parent.ReviewerPhase != "" && stable != "" {
 				id = stable
 			}
 			wg.Add(1)

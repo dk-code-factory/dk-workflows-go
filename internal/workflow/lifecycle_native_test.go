@@ -406,9 +406,21 @@ func TestNonPRSDKTerminalEnvelopeRecoveryRequiresOriginalReceipt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			second, err := plugin.New(ctx, f.loc, func(context.Context, string, plugin.Input) (value.Map, error) {
-				t.Error("terminal recovery replayed native runner")
-				return nil, errors.New("unexpected replay")
+			revalidations := 0
+			second, err := plugin.New(ctx, f.loc, func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
+				revalidations++
+				if id != f.id || in.Directory != f.directory {
+					return nil, errors.New("terminal revalidation changed accepted identity")
+				}
+				out, err := f.runContext(ctx)
+				if err != nil {
+					return nil, err
+				}
+				raw, err := json.Marshal(out)
+				if err != nil {
+					return nil, err
+				}
+				return value.Object(raw)
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -416,8 +428,15 @@ func TestNonPRSDKTerminalEnvelopeRecoveryRequiresOriginalReceipt(t *testing.T) {
 			cleanup(second)
 			result, err := second.Resume(ctx, f.id, tasks.Continuation{})
 			if mode == "valid original" {
+				if err != nil || result["state"] != "queued" {
+					t.Fatal(result, err)
+				}
+				result, err = second.Wait(ctx, f.id, 5*time.Second)
 				if err != nil || result["state"] != "succeeded" || value.Obj(result["result"])["complete"] != true {
 					t.Fatal(result, err)
+				}
+				if revalidations != 1 {
+					t.Fatal("successful terminal recovery skipped freshness checks", revalidations)
 				}
 			} else if err == nil {
 				t.Fatal("terminal transport accepted damaged native evidence", result)

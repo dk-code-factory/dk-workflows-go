@@ -396,8 +396,8 @@ func liveObservation(row value.Map) bool {
 	return kind == "ci" || kind == "feedback"
 }
 
-// RequiresLiveChecks prevents transport recovery from treating a historical CI
-// outcome as current readiness. Observation runs inside the ordinary engine.
+// RequiresLiveChecks requires engine reentry for live observations and consumed
+// semantic evidence. Historical output alone cannot establish current readiness.
 func (w *Workflow) RequiresLiveChecks(ctx context.Context) (bool, error) {
 	var live bool
 	err := w.transaction(ctx, func(m value.Map) error { live = hasLiveChecks(m); return nil })

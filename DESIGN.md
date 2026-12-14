@@ -256,3 +256,15 @@ reference avoids reconstructing an already executed semantic attempt after a
 fresh-session restart; expected avoided semantic work justifies the storage and
 hashing cost. No measured API dollar savings are claimed. Missing or damaged
 original/native/stale evidence blocks admission instead of resetting history.
+
+
+Hoisted reviewer stages retain their original direct-slot binding, including an
+explicit empty scope and prefix-adjusted task numbering. Reviewer deduplication
+and first-declared boundary identities include a nonempty binding record;
+unbound assignments keep their legacy identity. Directory bindings expand through
+the bounded resource traversal into actual file paths before decision matching,
+so file, directory and glob commitments governing descendants remain selected.
+Initial managed decision enrichment is delivered to the worker before its claim;
+subsequent capture compares that exact prepared handoff. Terminal recovery validates
+original/native references before queueing freshness reentry, which can reuse the
+paid semantic outcome while rechecking its current consumed evidence.

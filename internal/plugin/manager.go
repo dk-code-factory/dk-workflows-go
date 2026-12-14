@@ -427,7 +427,7 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 				return nil, err
 			}
 			if live {
-				return nil, errors.New("workflow completion is still being retained; resume again after its owner releases to recheck current evidence")
+				return nil, errors.New("workflow completion is still being retained; resume again after its owner releases to observe current CI and recheck consumed evidence")
 			}
 		}
 		return public(j.r, true), nil
@@ -488,7 +488,7 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	if err != nil {
 		return nil, err
 	}
-	if completed != nil && !live {
+	if completed != nil {
 		if err = control.ValidateLocalOriginals(ctx, m.locations); err != nil {
 			return nil, err
 		}
@@ -502,6 +502,8 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 				return nil, err
 			}
 		}
+	}
+	if completed != nil && !live {
 		result, err := value.Object(completed)
 		if err != nil || result["complete"] != true {
 			return nil, errors.New("invalid terminal workflow result")
