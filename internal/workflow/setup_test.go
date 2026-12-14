@@ -79,7 +79,7 @@ func TestSetupNativeDeliveryAndAcceptanceFreshness(t *testing.T) {
 		})
 	}
 }
-func TestSetupFailedRefreshAndAffectedCapabilitiesBlockBeforeNative(t *testing.T) {
+func TestSetupFailedRefreshBlocksBeforeNative(t *testing.T) {
 	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	directory := t.TempDir()
@@ -108,16 +108,22 @@ func TestSetupManagedRestartPreservesSiblingsAndOriginals(t *testing.T) {
 	t.Parallel()
 	f := newLifecycleFixture(t)
 	f.finishBlocked = true
-	setupWrite(t, f.directory, "src/AGENTS.md", "Preserve callbacks")
+	setupWrite(t, f.directory, "src/AGENTS.md", "Preserve callbacks SETUP_GUIDANCE_TEXT_NOT_RETAINED")
 	setupWrite(t, f.directory, "other/AGENTS.md", "Preserve sibling")
 	setupWrite(t, f.directory, "src/input.go", "source")
 	setupWrite(t, f.directory, "other/input.go", "other")
+	if err := os.Symlink("src", filepath.Join(f.directory, "selected_alias")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.Git(context.Background(), f.directory, "add", "selected_alias"); err != nil {
+		t.Fatal(err)
+	}
 	runtime := Runtime{Engine: &Engine{Config: f.definition.Config}, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}
 	f.definition.Refresh = runtime.RefreshSetupContext
 	f.before = runtime.RefreshSetupContext
 	f.requestOverride = func(r Request) Request {
 		r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}, value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}}
-		r.Inputs = value.Map{"task_dependencies": value.Map{"1": []any{}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{"src/input.go"}, "inputs": []any{}}, "1": value.Map{"paths": []any{"other/input.go"}, "inputs": []any{}}}}
+		r.Inputs = value.Map{"task_dependencies": value.Map{"1": []any{}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{"selected_alias/input.go"}, "inputs": []any{}}, "1": value.Map{"paths": []any{"other/input.go"}, "inputs": []any{}}}}
 		return r
 	}
 	f.configure = func(_ *Engine, m *ManagedWorker) {
@@ -136,6 +142,24 @@ func TestSetupManagedRestartPreservesSiblingsAndOriginals(t *testing.T) {
 	}
 	if out, err := f.run(tasks.Continuation{}); err != nil || !out.Complete {
 		t.Fatal(out, err)
+	}
+	if err := filepath.WalkDir(filepath.Join(f.store.Root, "inputs"), func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(b), "SETUP_GUIDANCE_TEXT_NOT_RETAINED") {
+			return fmt.Errorf("guidance text persisted in managed snapshot %s", path)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	before, err := f.store.Read()
 	if err != nil {
@@ -202,5 +226,285 @@ func TestSetupValidationRechecksGuidanceAndRequiredCapabilities(t *testing.T) {
 				t.Fatal("stale/missing setup reached executor", err, *calls)
 			}
 		})
+	}
+}
+
+func TestSetupUnavailableCapabilityBlocksOnlyAffectedSDKSkills(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	directory := t.TempDir()
+	loader := config.Loader{Locations: loc}
+	repo := "github.com/o/r"
+	p, _ := loader.ScopePath(repo)
+	if err := storage.Write(p, value.Map{"extensions": value.Map{"repository_setup": value.Map{"version": 1, "integrations": []any{value.Map{"name": "unimplemented-service", "kind": "capability", "required": true, "skills": []any{"example:affected"}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, skill := range []string{"example:affected", "example:unrelated"} {
+		t.Run(skill, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			calls := 0
+			sdk := &SDKWorker{Config: loader, Directory: directory, Repository: repo, Provider: agents.Claude, Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
+				calls++
+				if skill == "example:affected" {
+					return agents.Response{}, fmt.Errorf("blocked capability reached provider")
+				}
+				return agents.Response{Text: `{"complete":true,"findings":[],"evidence":["offline"],"summary":"unrelated task"}`}, nil
+			})}
+			out, err := sdk.Execute(ctx, Request{ID: skill, Role: "verifier", Invocation: config.Invocation{Skill: skill, Options: value.Map{}}})
+			if skill == "example:affected" {
+				if err == nil || calls != 0 || out.Accepted || out.Evidence != "" || len(out.Original) != 0 {
+					t.Fatal("capability blocker invented/started native work", out, err, calls)
+				}
+			} else if err != nil || !out.Complete || calls != 1 {
+				t.Fatal("unaffected skill blocked", out, err, calls)
+			}
+		})
+	}
+}
+
+func TestSetupValidationDiscoveryWorkIsPerBatch(t *testing.T) {
+	t.Parallel()
+	b, request, _ := validationFixture(t, "ci")
+	for n := 0; n < 128; n++ {
+		setupWrite(t, b.Directory, fmt.Sprintf("dependencies/pkg%d/package.json", n), `{"description":"`+strings.Repeat("unused manifest ", 256)+`"}`)
+	}
+	prototype := b.Operations[0]
+	many := []ValidationOperation{}
+	for n := 0; n < 32; n++ {
+		op := prototype
+		op.ID = fmt.Sprintf("recipe-%d", n)
+		many = append(many, op)
+	}
+	measure := func(ops []ValidationOperation, refresh bool) (config.SetupWork, error) {
+		t.Helper()
+		b.Operations = ops
+		var work config.SetupWork
+		ctx := config.WithSetupWorkObserver(context.Background(), func(w config.SetupWork) {
+			work.Discoveries += w.Discoveries
+			work.Entries += w.Entries
+			work.ManifestReads += w.ManifestReads
+		})
+		if !refresh {
+			_, err := b.Tools(ctx, request)
+			return work, err
+		}
+		b.GoTests = true
+		r := Runtime{Directory: b.Directory, Validation: b}
+		tools, _, err := r.validationTools(ctx, request)
+		if err != nil {
+			return work, err
+		}
+		if work.Discoveries != 1 || work.ManifestReads != 0 {
+			t.Fatalf("initial refresh admission multiplied setup discovery: %+v", work)
+		}
+		work = config.SetupWork{}
+		_, err = validationTool(t, tools, "refresh_validation").Execute(ctx, []byte(`{}`))
+		return work, err
+	}
+	single, err := measure(many[:1], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := measure(many, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := measure(many, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, work := range []config.SetupWork{single, batch, refreshed} {
+		if work.Discoveries != 1 || work.ManifestReads != 0 || work.Entries != single.Entries {
+			t.Fatalf("recipe count multiplied discovery or read unused manifest bytes: single=%+v batch=%+v refresh=%+v", single, batch, refreshed)
+		}
+	}
+}
+
+func TestSetupPhysicalAliasGuidanceDeliveryAndAcceptance(t *testing.T) {
+	t.Parallel()
+	for _, binding := range []string{"file-alias", "directory-alias", "directory-alias-file"} {
+		for _, change := range []string{"changed", "unreadable"} {
+			t.Run(binding+"/"+change, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				directory := t.TempDir()
+				loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+				setupWrite(t, directory, "actual/sub/input.go", "source")
+				setupWrite(t, directory, "actual/sub/AGENTS.md", "Physical destination guidance")
+				setupWrite(t, directory, "other/input.go", "sibling")
+				setupWrite(t, directory, "other/AGENTS.md", "Sibling guidance")
+				scope := "alias"
+				if binding == "file-alias" {
+					scope = "alias.go"
+					if err := os.Symlink("actual/sub/input.go", filepath.Join(directory, scope)); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if err := os.Symlink("actual", filepath.Join(directory, "alias")); err != nil {
+						t.Fatal(err)
+					}
+					if binding == "directory-alias-file" {
+						scope = "alias/sub/input.go"
+					}
+				}
+				calls := 0
+				sdk := &SDKWorker{Config: loader, Directory: directory, Repository: "github.com/o/r", Provider: agents.Claude, Backend: leafBackend(func(_ context.Context, n agents.Request) (agents.Response, error) {
+					calls++
+					payload, err := value.Object([]byte(n.Prompt[strings.IndexByte(n.Prompt, '{'):]))
+					if err != nil {
+						return agents.Response{}, err
+					}
+					rows := value.List(value.Obj(payload["repository_setup"])["sources"])
+					expected := "actual/sub/AGENTS.md"
+					if payload["assignment"] == "sibling" {
+						expected = "other/AGENTS.md"
+					}
+					if len(rows) != 1 || value.Obj(rows[0])["path"] != expected || value.String(value.Obj(rows[0])["text"]) == "" {
+						return agents.Response{}, fmt.Errorf("logical alias did not consume physical guidance: %v", payload)
+					}
+					if payload["assignment"] != "sibling" {
+						text := "Changed physical guidance"
+						if change == "unreadable" {
+							text = "\x00invalid guidance"
+						}
+						if err := storage.Atomic(filepath.Join(directory, "actual/sub/AGENTS.md"), []byte(text)); err != nil {
+							return agents.Response{}, err
+						}
+					}
+					return agents.Response{Text: `{"complete":true,"findings":[],"evidence":["offline"],"summary":"physical guidance fixture"}`}, nil
+				})}
+				paths := []string{scope}
+				request := Request{ID: "affected", Role: "verifier", Invocation: config.Invocation{Skill: "example:verify", Options: value.Map{}}, Binding: &StageBinding{Paths: &paths}}
+				out, err := sdk.Execute(ctx, request)
+				if err == nil || out.Complete || out.Evidence == "" || len(out.Original) == 0 || calls != 1 {
+					t.Fatal("changed/unreadable physical guidance accepted or evidence lost", out, err, calls)
+				}
+				if change == "unreadable" {
+					again, err := sdk.Execute(ctx, request)
+					if err == nil || again.Accepted || calls != 1 {
+						t.Fatal("unreadable physical guidance reached provider", again, err, calls)
+					}
+				}
+				other := []string{"other/input.go"}
+				request.ID = "sibling"
+				request.Binding = &StageBinding{Paths: &other}
+				sibling, err := sdk.Execute(ctx, request)
+				if err != nil || !sibling.Complete || calls != 2 {
+					t.Fatal("unrelated sibling consumed physical blocker", sibling, err, calls)
+				}
+			})
+		}
+	}
+}
+
+func TestSetupAliasSelectionPreservesConfiguredExclusion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	directory := t.TempDir()
+	loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	repo := "github.com/o/r"
+	setupWrite(t, directory, "actual/sub/input.go", "source")
+	setupWrite(t, directory, "actual/sub/AGENTS.md", "\x00excluded invalid source")
+	if err := os.Symlink("actual", filepath.Join(directory, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	a := config.Admission{ID: "exclude", Scope: repo, Domain: "instruction-sources", Expected: value.MustDigest(value.Map{}), Patch: value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": "all", "include": []any{}, "exclude": []any{"actual/sub/AGENTS.md"}}}, Request: "Exclude this repository source", Source: "user:original", Quote: "Exclude this repository source"}
+	if _, err := loader.Admit(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"alias/sub/input.go"}
+	sdk := &SDKWorker{Config: loader, Directory: directory, Repository: repo, Provider: agents.Claude}
+	_, prompt, err := sdk.Prepare(ctx, Request{ID: "excluded", Role: "verifier", Invocation: config.Invocation{Skill: "example:verify", Options: value.Map{}}, Binding: &StageBinding{Paths: &paths}})
+	if err != nil || strings.Contains(prompt, "excluded invalid source") {
+		t.Fatal("excluded source became physical-alias guidance", prompt, err)
+	}
+}
+
+func TestSetupDefaultSDKLoaderPreservesReadOnlyPreparationAndExplicitErrors(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	directory := t.TempDir()
+	sdk := &SDKWorker{Directory: directory, Provider: agents.Claude}
+	request := Request{ID: "default", Role: "verifier", Invocation: config.Invocation{Instructions: "Verify", Options: value.Map{}}}
+	if _, _, err := sdk.Prepare(context.Background(), request); err != nil {
+		t.Fatal("zero-loader preparation rejected defaults", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "dk-workflows", "v2")); !os.IsNotExist(err) {
+		t.Fatal("default preparation wrote private state", err)
+	}
+	if err := storage.Write(filepath.Join(root, "dk-workflows", "v2", "user.json"), value.Map{"schema_version": 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := sdk.Prepare(context.Background(), request); err == nil {
+		t.Fatal("default loader hid newer actual private settings")
+	}
+	sdk.Config = config.Loader{Locations: storage.Locations{Home: t.TempDir(), Env: func(key string) string {
+		if key == "XDG_CONFIG_HOME" {
+			return "relative-invalid"
+		}
+		return ""
+	}}}
+	if _, _, err := sdk.Prepare(context.Background(), request); err == nil || !strings.Contains(err.Error(), "must be absolute") {
+		t.Fatal("explicit malformed locations replaced by defaults", err)
+	}
+}
+
+func TestSetupValidationChangeDuringExecutionRetainsResultAndRevokesCompletion(t *testing.T) {
+	t.Parallel()
+	b, request, calls := validationFixture(t, "ci")
+	op := b.Operations[0]
+	b.Operations = []ValidationOperation{op}
+	setupWrite(t, b.Directory, "AGENTS.md", "Original validation guidance")
+	execute := b.Operations[0].Execute
+	b.Operations[0].Execute = func(ctx context.Context) (value.Map, error) {
+		result, err := execute(ctx)
+		if err != nil {
+			return result, err
+		}
+		if err = storage.Atomic(filepath.Join(b.Directory, "AGENTS.md"), []byte("Changed during executor")); err != nil {
+			return result, err
+		}
+		return result, nil
+	}
+	tools, err := b.Tools(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runValidation(validationTool(t, tools, "run_validation"), op.ID)
+	if err == nil || *calls != 1 || value.Obj(result)["selected_test_and_necessary_compilation"] != true {
+		t.Fatal("post-execution setup change accepted or original executor result lost", result, err, *calls)
+	}
+}
+
+func TestSetupInvestigatorBoundaryRequiresTrustedSDKContext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	directory := t.TempDir()
+	repo := "github.com/o/r"
+	setupWrite(t, directory, "AGENTS.md", "CUSTOM_REPOSITORY_GUIDANCE_FOR_NORMAL_WORK")
+	admission := config.Admission{ID: "trusted-boundary", Scope: repo, Domain: "instruction-sources", Expected: value.MustDigest(value.Map{}), Patch: value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": "custom", "include": []any{"AGENTS.md"}, "exclude": []any{}}}, Request: "Select this repository guidance", Source: "user:original", Quote: "Select this repository guidance"}
+	if _, err := loader.Admit(ctx, admission); err != nil {
+		t.Fatal(err)
+	}
+	request := Request{ID: "boundary", Role: "repository-decision-verify", Invocation: config.Invocation{Skill: "example:verify", Options: value.Map{"bounded_context": true}}}
+	sdk := &SDKWorker{Config: loader, Directory: directory, Repository: repo, Provider: agents.Claude}
+	_, prompt, err := sdk.Prepare(ctx, request)
+	if err != nil || !strings.Contains(prompt, "CUSTOM_REPOSITORY_GUIDANCE_FOR_NORMAL_WORK") {
+		t.Fatal("role/options bypassed normal selected guidance", prompt, err)
+	}
+	sdk.BoundedContext = true
+	sdk.Directory = t.TempDir()
+	_, prompt, err = sdk.Prepare(ctx, request)
+	if err != nil || strings.Contains(prompt, "CUSTOM_REPOSITORY_GUIDANCE_FOR_NORMAL_WORK") {
+		t.Fatal("trusted isolated worker adopted/misresolved repository guidance", prompt, err)
+	}
+	path, _ := loader.ScopePath(repo)
+	if err := storage.Write(path, value.Map{"extensions": value.Map{"repository_setup": value.Map{"version": 1, "integrations": []any{value.Map{"name": "unavailable-broker-service", "kind": "capability", "required": true}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = sdk.Prepare(ctx, request); err == nil {
+		t.Fatal("trusted isolation bypassed required capability gate")
 	}
 }

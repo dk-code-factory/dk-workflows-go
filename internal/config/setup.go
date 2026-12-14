@@ -143,6 +143,44 @@ func (i *SetupInventory) unresolved(kind, source, reason string, skills []string
 // InspectSetup is read-only, including on clean or damaged private state. It
 // never converts unavailable settings/evidence to an effective empty scope.
 func (l Loader) InspectSetup(ctx context.Context, directory, repository, upstream string, invocation *ValidationOptions) (SetupInventory, error) {
+	return l.inspectSetup(ctx, directory, repository, upstream, invocation, true, true)
+}
+
+// InspectGoverningSetup omits manifest expansion and effective-settings reports.
+// The snapshot is command-local; callers may share it across one admission batch.
+func (l Loader) InspectGoverningSetup(ctx context.Context, directory, repository, upstream string, invocation *ValidationOptions) (SetupInventory, error) {
+	return l.inspectSetup(ctx, directory, repository, upstream, invocation, false, true)
+}
+
+// InspectSetupRequirements serves broker-only isolated workers. They consume
+// required capabilities/configuration, never ambient repository guidance.
+func (l Loader) InspectSetupRequirements(ctx context.Context, directory, repository, upstream string, invocation *ValidationOptions) (SetupInventory, error) {
+	return l.inspectSetup(ctx, directory, repository, upstream, invocation, false, false)
+}
+
+type SetupWork struct {
+	Discoveries   int
+	Entries       int
+	ManifestReads int
+}
+type setupWorkObserver struct{}
+
+// WithSetupWorkObserver exposes deterministic work counts to trusted Go callers.
+// It neither changes discovery nor retains telemetry.
+func WithSetupWorkObserver(ctx context.Context, observe func(SetupWork)) context.Context {
+	return context.WithValue(ctx, setupWorkObserver{}, observe)
+}
+
+func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstream string, invocation *ValidationOptions, full, guidance bool) (SetupInventory, error) {
+	work := SetupWork{}
+	if guidance {
+		work.Discoveries = 1
+	}
+	defer func() {
+		if observe, ok := ctx.Value(setupWorkObserver{}).(func(SetupWork)); ok {
+			observe(work)
+		}
+	}()
 	i := SetupInventory{Repository: repository, Upstream: upstream, Complete: true, Policy: SourcePolicy{"all", []string{}, []string{}}, Sources: []SetupSource{}, Ancestors: []SetupSource{}, Settings: []Effective{}, DomainSettings: []value.Map{}, Scopes: []value.Map{}, Recipes: []value.Map{}, Environment: []SetupRequirement{}, Integrations: []SetupRequirement{}, Unresolved: []value.Map{}, HostLimitations: "Host instructions cannot be unloaded; ancestor inventory covers AGENTS.md only. Source choice grants no permissions. Text retains its documented scope and conditions."}
 	root, err := filepath.Abs(directory)
 	if err != nil {
@@ -153,9 +191,11 @@ func (l Loader) InspectSetup(ctx context.Context, directory, repository, upstrea
 		return i, err
 	}
 	// Resolve the Git root without relying on caller CWD; a non-Git directory is supported.
-	command := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-toplevel")
-	if b, e := command.Output(); e == nil {
-		root = strings.TrimSpace(string(b))
+	if guidance {
+		command := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-toplevel")
+		if b, e := command.Output(); e == nil {
+			root = strings.TrimSpace(string(b))
+		}
 	}
 	i.Directory = root
 	setup := value.Map{}
@@ -199,19 +239,21 @@ func (l Loader) InspectSetup(ctx context.Context, directory, repository, upstrea
 				}
 			}
 		}
-		for _, skill := range []string{"dk-workflows:dk-pr-split", "dk-workflows:dk-commit-split", "dk-workflows:dk-pr-fix"} {
-			settings, paths, domainErr := l.domain(skill, scope)
-			if domainErr != nil {
-				i.DomainSettings = append(i.DomainSettings, value.Map{"scope": scope, "skill": skill, "status": "unavailable", "error": domainErr.Error()})
-				i.unresolved("domain-settings", skill+":"+scope, domainErr.Error(), []string{skill})
-			} else if len(settings) > 0 {
-				i.DomainSettings = append(i.DomainSettings, value.Map{"scope": scope, "skill": skill, "paths": paths, "options": settings, "status": "available"})
-				configuredSkills[skill] = true
+		if full {
+			for _, skill := range []string{"dk-workflows:dk-pr-split", "dk-workflows:dk-commit-split", "dk-workflows:dk-pr-fix"} {
+				settings, paths, domainErr := l.domain(skill, scope)
+				if domainErr != nil {
+					i.DomainSettings = append(i.DomainSettings, value.Map{"scope": scope, "skill": skill, "status": "unavailable", "error": domainErr.Error()})
+					i.unresolved("domain-settings", skill+":"+scope, domainErr.Error(), []string{skill})
+				} else if len(settings) > 0 {
+					i.DomainSettings = append(i.DomainSettings, value.Map{"scope": scope, "skill": skill, "paths": paths, "options": settings, "status": "available"})
+					configuredSkills[skill] = true
+				}
 			}
 		}
 		i.Scopes = append(i.Scopes, entry)
 	}
-	if repository != "" {
+	if guidance && repository != "" {
 		policyPath, e := l.admissionPath(repository, "instruction-sources")
 		if e != nil {
 			return i, e
@@ -233,149 +275,161 @@ func (l Loader) InspectSetup(ctx context.Context, directory, repository, upstrea
 		skills = append(skills, skill)
 	}
 	sort.Strings(skills)
-	for _, skill := range skills {
-		settings, e := l.Effective(skill, repository, upstream, nil)
-		if e != nil {
-			i.unresolved("effective-settings", skill, e.Error(), []string{skill})
-		} else {
-			i.Settings = append(i.Settings, settings)
+	if full {
+		for _, skill := range skills {
+			settings, e := l.Effective(skill, repository, upstream, nil)
+			if e != nil {
+				i.unresolved("effective-settings", skill, e.Error(), []string{skill})
+			} else {
+				i.Settings = append(i.Settings, settings)
+			}
 		}
 	}
-	names := map[string]bool{}
-	count := 0
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-		if e := ctx.Err(); e != nil {
-			return e
-		}
-		count++
-		if count > 100000 {
-			return errors.New("setup traversal exceeds 100000 entries")
-		}
-		if walkErr != nil {
-			i.unresolved("discovery", path, walkErr.Error(), nil)
-			if d != nil && d.IsDir() {
-				return filepath.SkipDir
+	if guidance {
+		names := map[string]bool{}
+		count := 0
+		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+			if e := ctx.Err(); e != nil {
+				return e
 			}
-			return nil
-		}
-		rel, e := filepath.Rel(root, path)
-		if e != nil {
-			return e
-		}
-		rel = filepath.ToSlash(rel)
-		if !utf8.ValidString(rel) {
-			i.unresolved("discovery", root, "invalid UTF-8 source path", nil)
-			if d.IsDir() {
-				return filepath.SkipDir
+			count++
+			work.Entries++
+			if count > 100000 {
+				return errors.New("setup traversal exceeds 100000 entries")
 			}
-			return nil
-		}
-		if d.IsDir() {
-			if d.Name() == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if sourceKind(rel) != "" {
-			names[rel] = true
-		}
-		if strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) {
-			source := readSetupSource(root, rel, "validation", false)
-			i.Recipes = append(i.Recipes, value.Map{"path": rel, "kind": "ci-workflow", "status": source.Status, "fingerprint": source.Fingerprint, "text": source.Text, "authority": "evidence only; no CI success or execution permission"})
-			if source.Status != "inspected" {
-				i.unresolved("validation-discovery", rel, source.Error, []string{ValidationSkill})
-			}
-		}
-		switch strings.ToLower(d.Name()) {
-		case "go.mod", "go.work", "package.json", "pyproject.toml", "requirements.txt", "cargo.toml", ".tool-versions", ".nvmrc", "dockerfile", "makefile", "justfile":
-			source := readSetupSource(root, rel, "environment", false)
-			i.Recipes = append(i.Recipes, value.Map{"path": rel, "kind": "discovered-manifest", "status": source.Status, "fingerprint": source.Fingerprint, "text": source.Text, "authority": "evidence only; no execution permission"})
-			if source.Status != "inspected" {
-				i.unresolved("validation-discovery", rel, source.Error, []string{ValidationSkill})
-			}
-			executable := ""
-			switch strings.ToLower(d.Name()) {
-			case "go.mod", "go.work":
-				executable = "go"
-			case "package.json":
-				executable = "node"
-			case "pyproject.toml", "requirements.txt":
-				executable = "python3"
-			case "cargo.toml":
-				executable = "cargo"
-			case "dockerfile":
-				executable = "docker"
-			case "makefile":
-				executable = "make"
-			case "justfile":
-				executable = "just"
-			}
-			if executable != "" {
-				r := SetupRequirement{Name: executable, Kind: "executable", Source: rel, Status: "unavailable"}
-				if _, e := exec.LookPath(executable); e == nil {
-					r.Status = "available"
-				} else {
-					r.Error = e.Error()
+			if walkErr != nil {
+				i.unresolved("discovery", path, walkErr.Error(), nil)
+				if d != nil && d.IsDir() {
+					return filepath.SkipDir
 				}
-				i.Environment = append(i.Environment, r)
+				return nil
+			}
+			rel, e := filepath.Rel(root, path)
+			if e != nil {
+				return e
+			}
+			rel = filepath.ToSlash(rel)
+			if !utf8.ValidString(rel) {
+				i.unresolved("discovery", root, "invalid UTF-8 source path", nil)
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				if d.Name() == ".git" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if sourceKind(rel) != "" {
+				names[rel] = true
+			}
+			if full && strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) {
+				work.ManifestReads++
+				source := readSetupSource(root, rel, "validation", false)
+				i.Recipes = append(i.Recipes, value.Map{"path": rel, "kind": "ci-workflow", "status": source.Status, "fingerprint": source.Fingerprint, "text": source.Text, "authority": "evidence only; no CI success or execution permission"})
+				if source.Status != "inspected" {
+					i.unresolved("validation-discovery", rel, source.Error, []string{ValidationSkill})
+				}
+			}
+			if full {
+				switch strings.ToLower(d.Name()) {
+				case "go.mod", "go.work", "package.json", "pyproject.toml", "requirements.txt", "cargo.toml", ".tool-versions", ".nvmrc", "dockerfile", "makefile", "justfile":
+					work.ManifestReads++
+					source := readSetupSource(root, rel, "environment", false)
+					i.Recipes = append(i.Recipes, value.Map{"path": rel, "kind": "discovered-manifest", "status": source.Status, "fingerprint": source.Fingerprint, "text": source.Text, "authority": "evidence only; no execution permission"})
+					if source.Status != "inspected" {
+						i.unresolved("validation-discovery", rel, source.Error, []string{ValidationSkill})
+					}
+					executable := ""
+					switch strings.ToLower(d.Name()) {
+					case "go.mod", "go.work":
+						executable = "go"
+					case "package.json":
+						executable = "node"
+					case "pyproject.toml", "requirements.txt":
+						executable = "python3"
+					case "cargo.toml":
+						executable = "cargo"
+					case "dockerfile":
+						executable = "docker"
+					case "makefile":
+						executable = "make"
+					case "justfile":
+						executable = "just"
+					}
+					if executable != "" {
+						r := SetupRequirement{Name: executable, Kind: "executable", Source: rel, Status: "unavailable"}
+						if _, e := exec.LookPath(executable); e == nil {
+							r.Status = "available"
+						} else {
+							r.Error = e.Error()
+						}
+						i.Environment = append(i.Environment, r)
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return i, err
+			}
+			i.unresolved("discovery", root, err.Error(), nil)
+		}
+		include, exclude := map[string]bool{}, map[string]bool{}
+		excludedTargets := map[string]bool{}
+		for _, p := range i.Policy.Include {
+			names[p] = true
+			include[p] = true
+		}
+		for _, p := range i.Policy.Exclude {
+			names[p] = true
+			exclude[p] = true
+			if target, e := filepath.EvalSymlinks(filepath.Join(root, p)); e == nil {
+				excludedTargets[target] = true
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		if ctx.Err() != nil {
-			return i, err
+		ordered := []string{}
+		for name := range names {
+			ordered = append(ordered, name)
 		}
-		i.unresolved("discovery", root, err.Error(), nil)
-	}
-	include, exclude := map[string]bool{}, map[string]bool{}
-	excludedTargets := map[string]bool{}
-	for _, p := range i.Policy.Include {
-		names[p] = true
-		include[p] = true
-	}
-	for _, p := range i.Policy.Exclude {
-		names[p] = true
-		exclude[p] = true
-		if target, e := filepath.EvalSymlinks(filepath.Join(root, p)); e == nil {
-			excludedTargets[target] = true
-		}
-	}
-	ordered := []string{}
-	for name := range names {
-		ordered = append(ordered, name)
-	}
-	sort.Strings(ordered)
-	for _, name := range ordered {
-		kind := sourceKind(name)
-		if kind == "" {
-			kind = "custom"
-		}
-		selected := !exclude[name] && (include[name] || i.Policy.Mode == "all" || i.Policy.Mode == "human" && kind == "human")
-		if target, e := filepath.EvalSymlinks(filepath.Join(root, name)); e == nil && excludedTargets[target] {
-			selected = false
-		}
-		source := readSetupSource(root, name, kind, selected)
-		if source.Status != "inspected" && selected {
-			i.unresolved("guidance", name, source.Error, nil)
-		}
-		i.Sources = append(i.Sources, source)
-	}
-	for parent, n := filepath.Dir(root), 0; parent != root && n < 256; n++ {
-		path := filepath.Join(parent, "AGENTS.md")
-		if _, e := os.Lstat(path); e == nil {
-			source := readSetupSource(parent, "AGENTS.md", "host-ancestor", false)
-			source.Path = path
-			i.Ancestors = append(i.Ancestors, source)
-			if source.Status != "inspected" {
-				i.unresolved("ancestor-guidance", path, source.Error, nil)
+		sort.Strings(ordered)
+		for _, name := range ordered {
+			kind := sourceKind(name)
+			if kind == "" {
+				kind = "custom"
 			}
+			selected := !exclude[name] && (include[name] || i.Policy.Mode == "all" || i.Policy.Mode == "human" && kind == "human")
+			if target, e := filepath.EvalSymlinks(filepath.Join(root, name)); e == nil && excludedTargets[target] {
+				selected = false
+			}
+			source := SetupSource{Path: name, Kind: kind, Selected: selected, Status: "unselected"}
+			if full || selected {
+				source = readSetupSource(root, name, kind, selected)
+			}
+			if source.Status != "inspected" && selected {
+				i.unresolved("guidance", name, source.Error, nil)
+			}
+			i.Sources = append(i.Sources, source)
 		}
-		next := filepath.Dir(parent)
-		if next == parent {
-			break
+		for parent, n := filepath.Dir(root), 0; parent != root && n < 256; n++ {
+			path := filepath.Join(parent, "AGENTS.md")
+			if _, e := os.Lstat(path); e == nil {
+				source := readSetupSource(parent, "AGENTS.md", "host-ancestor", false)
+				source.Path = path
+				i.Ancestors = append(i.Ancestors, source)
+				if source.Status != "inspected" {
+					i.unresolved("ancestor-guidance", path, source.Error, nil)
+				}
+			}
+			next := filepath.Dir(parent)
+			if next == parent {
+				break
+			}
+			parent = next
 		}
-		parent = next
 	}
 	if profile, e := l.Validation(repository, upstream, invocation); e != nil {
 		i.unresolved("validation", "effective validation", e.Error(), nil)
@@ -426,7 +480,7 @@ func (l Loader) InspectSetup(ctx context.Context, directory, repository, upstrea
 			}
 		}
 	}
-	if refresh := value.Obj(setup["guidance_refresh"]); refresh != nil && refresh["status"] == "failed" {
+	if refresh := value.Obj(setup["guidance_refresh"]); guidance && refresh != nil && refresh["status"] == "failed" {
 		i.unresolved("guidance-refresh", value.String(refresh["source"]), value.String(refresh["error"]), nil)
 	}
 	return i, nil
@@ -546,6 +600,12 @@ func validateSetupExtension(v any) error {
 // this skill. Excluded evidence and unrelated optional capabilities are omitted.
 func (i SetupInventory) Governing(skill string) (value.Map, error) { return i.GoverningFor(skill, nil) }
 func (i SetupInventory) GoverningFor(skill string, paths *[]string) (value.Map, error) {
+	return i.governingFor(skill, paths, false)
+}
+func (i SetupInventory) GoverningDeliveryFor(skill string, paths *[]string) (value.Map, error) {
+	return i.governingFor(skill, paths, true)
+}
+func (i SetupInventory) governingFor(skill string, paths *[]string, delivery bool) (value.Map, error) {
 	selected := []SetupSource{}
 	replyBoundary := skill == "dk-workflows:dk-pr-feedback-reply"
 	for _, s := range i.Sources {
@@ -565,6 +625,9 @@ func (i SetupInventory) GoverningFor(skill string, paths *[]string) (value.Map, 
 				}
 			}
 			if applies {
+				if !delivery {
+					s.Text = ""
+				}
 				selected = append(selected, s)
 			}
 		}
@@ -629,9 +692,37 @@ func (i SetupInventory) GoverningFor(skill string, paths *[]string) (value.Map, 
 	if len(selected) == 0 && len(i.Ancestors) == 0 && len(requirements) == 0 && !i.PolicySaved {
 		return nil, nil
 	}
-	raw, err := value.Canonical(value.Map{"policy": i.Policy, "sources": selected, "host_ancestors": i.Ancestors, "requirements": requirements})
+	ancestors := append([]SetupSource{}, i.Ancestors...)
+	if !delivery {
+		for index := range ancestors {
+			ancestors[index].Text = ""
+		}
+	}
+	raw, err := value.Canonical(value.Map{"policy": i.Policy, "sources": selected, "host_ancestors": ancestors, "requirements": requirements})
 	if err != nil {
 		return nil, err
 	}
 	return value.Object(raw)
+}
+
+// Reference is the retained onboarding outcome: source/policy/manifest/scoped
+// revision references and requirement observations, without rendered text or
+// effective settings copies. Full expansion stays available via live inspection.
+func (i SetupInventory) Reference() SetupInventory {
+	i.Sources = append([]SetupSource{}, i.Sources...)
+	for n := range i.Sources {
+		i.Sources[n].Text = ""
+	}
+	i.Ancestors = append([]SetupSource{}, i.Ancestors...)
+	for n := range i.Ancestors {
+		i.Ancestors[n].Text = ""
+	}
+	i.Settings = nil
+	i.DomainSettings = nil
+	i.Recipes = append([]value.Map{}, i.Recipes...)
+	for n, r := range i.Recipes {
+		i.Recipes[n] = value.Merge(r, value.Map{})
+		delete(i.Recipes[n], "text")
+	}
+	return i
 }

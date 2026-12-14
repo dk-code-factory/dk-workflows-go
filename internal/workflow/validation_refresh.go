@@ -99,7 +99,7 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	var mu sync.Mutex
 	runs := map[string]agents.Tool{}
 	diagnostics := map[string]string{}
-	rebuildOne := func(ctx context.Context, id string) error {
+	rebuildOne := func(ctx context.Context, id string, shared *config.SetupInventory) error {
 		delete(runs, id)
 		if err := recipeFresh(id); err != nil {
 			return err
@@ -115,7 +115,7 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 		} else {
 			b.Operations = []ValidationOperation{original[id]}
 		}
-		tools, err := b.Tools(ctx, request)
+		tools, err := b.toolsWithSetup(ctx, request, shared)
 		if err != nil {
 			return err
 		}
@@ -129,11 +129,23 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	}
 	rebuild := func(ctx context.Context) error {
 		var failures []error
+		var shared *config.SetupInventory
+		if len(ids) > 0 && r.Validation.Directory != "" {
+			inventory, err := r.Validation.setupInventory(ctx, request)
+			if err != nil {
+				for _, id := range ids {
+					delete(runs, id)
+					diagnostics[id] = err.Error()
+				}
+				return err
+			}
+			shared = &inventory
+		}
 		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := rebuildOne(ctx, id); err != nil {
+			if err := rebuildOne(ctx, id, shared); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}

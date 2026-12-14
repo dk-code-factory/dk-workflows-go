@@ -192,9 +192,17 @@ func TestDecisionInvestigatorIsolationReceiptsAndReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	loader := config.Loader{Locations: loc}
+	admission := config.Admission{ID: "investigator-selection", Scope: "github.com/o/r", Domain: "instruction-sources", Expected: value.MustDigest(value.Map{}), Patch: value.Map{"version": 1, "repository": "github.com/o/r", "policy": value.Map{"mode": "custom", "include": []any{"AGENTS.md"}, "exclude": []any{}}}, Request: "Use repository guidance for repository work", Source: "user:original", Quote: "Use repository guidance"}
+	if _, err := loader.Admit(ctx, admission); err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
-	base := &SDKWorker{Provider: agents.Codex, Model: "fixture-model", Config: config.Loader{Locations: loc}, Backend: leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
+	base := &SDKWorker{Provider: agents.Codex, Model: "fixture-model", Config: config.Loader{Locations: loc}, Repository: "github.com/o/r", Backend: leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
 		calls.Add(1)
+		if strings.Contains(r.Prompt, "ambient instructions must not load") {
+			return agents.Response{}, fmt.Errorf("investigator adopted ambient repository guidance")
+		}
 		payload, err := value.Object([]byte(r.Prompt))
 		if err != nil || payload["role"] != "repository-decision-verify" {
 			return agents.Response{}, fmt.Errorf("investigator lost its phase role: %v: %v", payload, err)

@@ -799,8 +799,12 @@ Sourced admission retains one immutable exact request/patch with changed-value
 preimages and original/result revision hashes under existing configuration-history.
 A compact applied receipt follows verified readback. These references avoid repeating
 configuration interpretation and duplicate replacements after a lost response;
-unrelated settings, whole effective-settings snapshots and inventory reports are
-not copied. Freshness is the original request/source/target, exact revision and
+unrelated settings and whole effective-settings snapshots are not copied.
+Onboarding keeps only the existing outcome envelope's source/scope/manifest revision
+references and requirement observations. Full inventory expansion is a live direct
+CLI/MCP read. Managed input snapshots keep source references; SDK delivery reloads
+and validates original text transiently. Native originals retain their existing
+separate evidence contract. Freshness is the original request/source/target, exact revision and
 current authority. Pending operations reconcile exact original/result revisions;
 divergent outside writes and damaged history block without reset. Applied receipts
 cannot replay historical intent over later settings. Locks serialize Go writers;
@@ -817,3 +821,27 @@ capabilities block affected work; unaffected scoped leaves can continue. Empty
 default guidance preserves legacy inputs. Host priority and feedback-reply source
 boundaries remain unchanged. Admission never supplies task identity, permission,
 SourceDecision authority, flake waivers or new native budgets.
+
+
+Governing setup discovery omits full inventory/settings/manifest expansion. A
+validation preparation or refresh shares one command-local fresh snapshot across
+its selected recipes; execution independently rechecks the applicable source and
+requirement projection before and after the callback. The physical scope resolver
+is the existing bounded task-selection resolver, preserving logical paths, physical
+routes, escape/cycle checks and unchanged sibling isolation. Work-count fixtures
+bound discovery per batch without using a global cache or timing assertions.
+Zero-loader instruction-only SDK preparation resolves normal read-only default
+locations; explicit location failures and malformed/newer settings remain errors.
+
+New plugin envelopes mark exact JSON-number decoding to retain version identities
+and large original integers across process reopen. Legacy envelopes keep their
+original numeric contract and bytes; no history migration or permission change is
+implied. The small marker prevents numeric reinterpretation from changing retained
+assignment identity and repeating previously accepted work after restart.
+
+Broker-only investigators retain their existing trusted bounded SDK context and
+isolated directory. Their setup projection checks configuration/required
+capabilities without loading repository guidance in that directory. Role text and
+invocation options cannot select this boundary; ordinary workers continue to
+consume custom source selections. Original broker, proof, authority and context
+limits remain unchanged.

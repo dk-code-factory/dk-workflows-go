@@ -38,6 +38,7 @@ func DecodeAdmission(raw any) (Admission, error) {
 		return a, err
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
 	d.DisallowUnknownFields()
 	if err = d.Decode(&a); err != nil {
 		return a, err
@@ -113,6 +114,11 @@ func (l Loader) admit(ctx context.Context, a Admission, write func(string, any) 
 	if !admissionID.MatchString(a.ID) || !validationDigest.MatchString(a.Expected) || a.Patch == nil || !value.Text(a.Source) || !value.Text(a.Quote) || !strings.Contains(a.Request, a.Quote) {
 		return nil, errors.New("admission requires stable id, expected raw digest, patch and original sourced request/quote")
 	}
+	if a.Domain == "instruction-sources" {
+		if _, err := decodeSourcePolicy(a.Scope, a.Patch); err != nil {
+			return nil, err
+		}
+	}
 	requestRawBytes, err := value.Canonical(a)
 	if err != nil {
 		return nil, err
@@ -151,8 +157,11 @@ func (l Loader) admit(ctx context.Context, a Admission, write func(string, any) 
 		if value.MustDigest(raw) != a.Expected {
 			return nil, errors.New("configuration changed since admission was prepared")
 		}
-		if err = l.validateAdmission(a.Scope, a.Domain, raw); err != nil {
-			return nil, err
+		_, statErr := os.Stat(path)
+		if a.Domain == "settings" || !errors.Is(statErr, os.ErrNotExist) {
+			if err = l.validateAdmission(a.Scope, a.Domain, raw); err != nil {
+				return nil, err
+			}
 		}
 		next := admissionNext(a, raw)
 		if err = l.validateAdmission(a.Scope, a.Domain, next); err != nil {
@@ -224,9 +233,6 @@ func (l Loader) admit(ctx context.Context, a Admission, write func(string, any) 
 func (l Loader) validateAdmission(scope, domain string, raw value.Map) error {
 	if domain == "settings" {
 		return validateScope(raw)
-	}
-	if len(raw) == 0 {
-		return nil
 	}
 	_, err := decodeSourcePolicy(scope, raw)
 	return err

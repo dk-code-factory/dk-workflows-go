@@ -408,7 +408,7 @@ func (r *Runtime) setup(ctx context.Context, request Request) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	out := complete(request, value.Map{"setup": inventory})
+	out := complete(request, value.Map{"setup": inventory.Reference(), "setup_expansion": "Read current full evidence with CLI setup or MCP inspect_setup; retained outcome contains original references only."})
 	out.Complete = inventory.Complete
 	out.Report["complete"] = inventory.Complete
 	if !out.Complete {
@@ -420,11 +420,11 @@ func (r *Runtime) RefreshSetupContext(ctx context.Context, request Request) (Req
 	if r.Directory == "" {
 		return request, nil
 	}
-	inventory, err := r.Engine.Config.InspectSetup(ctx, r.Directory, r.Repository, r.Engine.Upstream, request.Validation)
+	inventory, err := r.Engine.Config.InspectGoverningSetup(ctx, r.Directory, r.Repository, r.Engine.Upstream, request.Validation)
 	if err != nil {
 		return request, err
 	}
-	selected, err := inventory.GoverningFor(request.Invocation.Skill, sourcePaths(request))
+	selected, err := setupProjection(ctx, inventory, request, sourcePaths(request), false)
 	if err != nil {
 		return request, err
 	}

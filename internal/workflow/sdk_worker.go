@@ -224,7 +224,7 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 			return agents.AgentConfig{}, "", e
 		}
 	}
-	setup, setupErr := w.repositorySetup(ctx, request)
+	setup, setupErr := w.setupContext(ctx, request, true)
 	if setupErr != nil {
 		return agents.AgentConfig{}, "", setupErr
 	}
@@ -663,12 +663,5 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 }
 
 func (w *SDKWorker) repositorySetup(ctx context.Context, request Request) (value.Map, error) {
-	if w.Directory == "" {
-		return nil, nil
-	}
-	inventory, err := w.Config.InspectSetup(ctx, w.Directory, w.Repository, w.Upstream, request.Validation)
-	if err != nil {
-		return nil, err
-	}
-	return inventory.GoverningFor(request.Invocation.Skill, sourcePaths(request))
+	return w.setupContext(ctx, request, false)
 }

@@ -365,7 +365,9 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 	}
 	if name == "start_workflow" {
 		var in Input
-		if json.Unmarshal(args, &in) != nil {
+		decoder := json.NewDecoder(bytes.NewReader(args))
+		decoder.UseNumber()
+		if decoder.Decode(&in) != nil {
 			return nil, errors.New("invalid workflow input")
 		}
 		return m.Start(ctx, in)

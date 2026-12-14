@@ -287,7 +287,8 @@ Pass `--pr` to use the contract-v2 per-PR managed task store for read-only leave
 `dk-workflows setup --directory CHECKOUT` and MCP `inspect_setup` return a read-only
 inventory of selected live guidance, scoped configuration availability/provenance,
 validation location/recipes, environment requirements and integration gaps.
-`dk-repo-onboard` uses the same Go controller. Structured `dk-config`/CLI admissions
+`dk-repo-onboard` retains a compact reference inventory; live CLI/MCP inspection
+expands current source text and effective settings. Structured `dk-config`/CLI admissions
 preserve existing scope precedence and source-linked revision history, and reconcile
 interrupted writes using exact intent and applied receipts. Native assignments
 consume selected guidance and reject affected missing/failed-refresh evidence.

@@ -3,7 +3,9 @@
 `dk-workflows setup --directory CHECKOUT` and MCP `inspect_setup` read a live
 inventory without creating or repairing private state. Repository and upstream
 identities resolve as for `config`; explicit `--repository`/`--upstream` remain
-available. `dk-repo-onboard` returns the same inventory through `start_workflow`.
+available. `dk-repo-onboard` returns a reference inventory through `start_workflow`,
+with original source/scope revision references and observed requirement status.
+Use `setup`/`inspect_setup` to expand current text and effective values.
 For damaged settings, use `setup`/`inspect_setup` directly: workflow acceptance
 itself correctly refuses an invalid validation profile.
 
@@ -29,7 +31,19 @@ Missing, malformed, newer or unreadable evidence is reported explicitly. An inva
 scope has no effective empty replacement. Other readable scopes and guidance stay
 inspectable. Inventory completion means the described deterministic reads succeeded;
 it grants no readiness, write permission, CI waiver or semantic conflict resolution.
-Environment values are never included. Reports and source text remain in memory.
+Environment values are never included. Direct CLI `setup` and MCP `inspect_setup`
+expand evidence transiently and do not save a report. The onboarding workflow's
+compact reference outcome is retained under
+`XDG_STATE_HOME/dk-workflows/v2/plugin-runs/<id>/run.json` and the same run's
+`outcomes/<digest>.json`, with control references in `control.json`. It contains
+no guidance text, manifest text or effective-settings copies.
+Managed task input snapshots under
+`XDG_STATE_HOME/dk-workflows/v2/<subject-digest>/inputs/<digest>.json` retain consumed
+source/path/hash references. The SDK
+reloads and verifies live selected text for its actual assignment; that text is
+not copied into Go-owned setup/input records. Original model results/native receipts
+retain their existing contract and may contain the model's own quoted evidence.
+Provider-internal storage is outside this Go-owned retention boundary.
 
 ## Guidance selection and freshness
 
@@ -57,8 +71,9 @@ Unsafe source symlinks and missing explicit sources cannot become governing text
 Host instructions retain their priority. Ancestor AGENTS.md files are reported
 separately with live content hashes; this is not exhaustive host discovery and
 cannot unload already-loaded host context. Selected original text reaches actual
-SDK assignments. Capture and acceptance re-read selected inputs. Source bindings
-exclude unrelated nested directory guidance, and excluded sources do not affect
+SDK assignments. Capture and acceptance re-read selected inputs. Source bindings retain logical paths and use the existing bounded physical-route
+resolver, including supported file/directory aliases. They exclude unrelated nested
+directory guidance, and excluded sources do not affect
 governing fingerprints. Empty default guidance preserves legacy capture inputs.
 Feedback replies retain their separate repository-instruction boundary.
 
@@ -87,7 +102,10 @@ can grant itself this configuration operation.
 
 An empty scope selects user settings; other scopes must match the selected
 repository/upstream context. `settings` uses existing scope files and schemas.
-Objects merge by key and arrays replace. Null is a value, not a generic delete.
+JSON decoding preserves integer precision and strict version identities. Newly
+accepted plugin envelopes mark their exact-number representation; existing
+envelopes retain their original decoding contract and are never silently migrated. Objects
+merge by key and arrays replace. Null is a value, not a generic delete.
 Unmentioned fields remain byte-value equivalent, including legacy aliases and
 foreign extensions; the JSON file itself is canonically serialized by the existing
 atomic writer. Effective precedence remains defaults → user → upstream → repository
@@ -160,3 +178,20 @@ sourced admission can set `guidance_refresh` to null after the external refresh 
 resolved. Go does not execute arbitrary refresh commands, synthesize a success
 receipt, or treat an index as a permission source. This inventory and admission do
 not complete general development/iteration controllers or phase-3 integrations.
+
+
+Native admission and validation use a guidance/required-requirement projection,
+without expanding dependency manifests or effective settings. One preparation or
+refresh batch shares one fresh discovery snapshot across its accepted recipes;
+there is no cross-command discovery cache. Each execution rechecks selected
+sources, physical routes and affected prerequisites before and after its callback.
+This bounds repository discovery by the batch rather than multiplying it by the
+number of validation recipes. Deterministic work-count fixtures cover that bound,
+not a timing or provider-cost claim.
+
+Broker-only repository investigators keep their controller-selected isolated SDK
+context. They check configuration and required capabilities without adopting
+ambient repository guidance or resolving checkout source selections against the
+isolated work directory. This boundary uses the trusted Go SDK context; a role
+name or invocation option cannot select it. Normal workers still consume and
+revalidate the selected custom guidance.

@@ -187,6 +187,9 @@ func (b *ValidationBroker) checkProfile(request Request, broad bool) error {
 // Both policy and source freshness are checked again immediately before invoking
 // an executor. No approval callback or model assertion grants this capability.
 func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents.Tool, error) {
+	return b.toolsWithSetup(ctx, request, nil)
+}
+func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, shared *config.SetupInventory) ([]agents.Tool, error) {
 	var freezeErr error
 	request.DecisionPolicies, freezeErr = policies.Freeze(request.DecisionPolicies)
 	if freezeErr != nil {
@@ -208,6 +211,13 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 	}
 	if err := b.checkProfile(request, false); err != nil {
 		return nil, err
+	}
+	if shared == nil && len(b.Operations) > 0 && b.Directory != "" {
+		inventory, err := b.setupInventory(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		shared = &inventory
 	}
 	type admitted struct {
 		operation   ValidationOperation
@@ -241,7 +251,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 				return nil, errors.New("selected test is not captured source evidence")
 			}
 		}
-		setup, err := b.operationSetup(ctx, request, op)
+		setup, err := b.operationSetupFrom(ctx, request, op, shared)
 		if err != nil {
 			return nil, err
 		}
@@ -331,22 +341,42 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 				return nil, err
 			}
 		}
-		return op.Execute(ctx)
+		result, executeErr := op.Execute(ctx)
+		if executeErr != nil {
+			return result, executeErr
+		}
+		after, err := b.operationSetup(ctx, request, op)
+		if err != nil {
+			return result, err
+		}
+		if !value.Equal(after, selected.setup) {
+			return result, errors.New("selected setup changed during validation execution; needs-refresh")
+		}
+		return result, nil
 	}})
 	return tools, nil
 }
 
+func (b *ValidationBroker) setupInventory(ctx context.Context, request Request) (config.SetupInventory, error) {
+	return b.Config.InspectGoverningSetup(ctx, b.Directory, b.Repository, b.Upstream, request.Validation)
+}
 func (b *ValidationBroker) operationSetup(ctx context.Context, request Request, op ValidationOperation) (value.Map, error) {
+	return b.operationSetupFrom(ctx, request, op, nil)
+}
+func (b *ValidationBroker) operationSetupFrom(ctx context.Context, request Request, op ValidationOperation, shared *config.SetupInventory) (value.Map, error) {
 	if b.Directory == "" {
 		return nil, nil
 	}
-	inventory, err := b.Config.InspectSetup(ctx, b.Directory, b.Repository, b.Upstream, request.Validation)
-	if err != nil {
-		return nil, err
+	if shared == nil {
+		inventory, err := b.setupInventory(ctx, request)
+		if err != nil {
+			return nil, err
+		}
+		shared = &inventory
 	}
 	paths := sourcePaths(request)
 	if len(op.Paths) > 0 {
 		paths = &op.Paths
 	}
-	return inventory.GoverningFor(request.Invocation.Skill, paths)
+	return setupProjection(ctx, *shared, request, paths, false)
 }

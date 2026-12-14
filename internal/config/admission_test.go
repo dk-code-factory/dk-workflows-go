@@ -216,3 +216,30 @@ func TestConfigurationAdmissionUnknownFieldsAndCompactHistory(t *testing.T) {
 		t.Fatal("unknown admission field ignored")
 	}
 }
+
+func TestConfigurationAdmissionRejectsEmptySourceProposalWithoutWrites(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	a := testAdmission("empty-source", "github.com/o/r", value.Map{}, value.Map{})
+	a.Domain = "instruction-sources"
+	writes := 0
+	if _, err := l.admit(context.Background(), a, func(string, any) error { writes++; return nil }); err == nil || writes != 0 {
+		t.Fatal("empty source envelope admitted", err, writes)
+	}
+	entries, err := os.ReadDir(l.Locations.Home)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("invalid proposal initialized private store", entries, err)
+	}
+	path, _ := l.admissionPath(a.Scope, a.Domain)
+	if err := storage.Write(path, value.Map{}); err != nil {
+		t.Fatal(err)
+	}
+	a.Patch = value.Map{"version": 1, "repository": a.Scope, "policy": nil}
+	if _, err := l.Admit(context.Background(), a); err == nil {
+		t.Fatal("persisted empty source record was treated as absence")
+	}
+	saved, _ := storage.Read(path)
+	if len(saved) != 0 {
+		t.Fatal("invalid existing source record replaced")
+	}
+}

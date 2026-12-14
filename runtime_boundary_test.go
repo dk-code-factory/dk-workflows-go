@@ -13,7 +13,8 @@ import (
 
 // Workflow logic must stay in Go. Native model processes belong to the SDK;
 // this module may invoke git/gh and the single fixed Go metadata/test constructor,
-// with argument arrays and no shell.
+// with argument arrays and no shell. Setup may inspect PATH with LookPath,
+// which does not start a subprocess. All process constructors keep the same gate.
 func TestProductionProcessBoundary(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
@@ -65,6 +66,9 @@ func TestProductionProcessBoundary(t *testing.T) {
 			if execAlias == "" || id.Name != execAlias {
 				return true
 			}
+			if s.Sel.Name == "LookPath" && filepath.ToSlash(path) == "internal/config/setup.go" {
+				return true
+			}
 			if s.Sel.Name != "CommandContext" {
 				t.Errorf("%s: only explicit CommandContext allowed", fset.Position(s.Pos()))
 				return true
@@ -95,6 +99,12 @@ func TestProductionProcessBoundary(t *testing.T) {
 			}
 			id, ok := sel.X.(*ast.Ident)
 			if !ok || id.Name != execAlias || execAlias == "" {
+				return true
+			}
+			if sel.Sel.Name == "LookPath" && filepath.ToSlash(path) == "internal/config/setup.go" {
+				if len(call.Args) != 1 {
+					t.Errorf("%s: setup lookup requires one PATH name", path)
+				}
 				return true
 			}
 			if len(call.Args) < 2 {

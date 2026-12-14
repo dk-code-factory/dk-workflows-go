@@ -50,6 +50,7 @@ type Input struct {
 
 type Runner func(context.Context, string, Input) (value.Map, error)
 type record struct {
+	JSONNumbers       int                       `json:"json_numbers,omitempty"`
 	Schema            int                       `json:"schema"`
 	ValidationVersion int                       `json:"validation_version,omitempty"`
 	ValidationProfile *config.ValidationProfile `json:"validation_profile,omitempty"`
@@ -197,7 +198,9 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 		return nil, errors.New("workflow input exceeds 2 MiB")
 	}
 	var acceptedInput Input
-	if err = json.Unmarshal(b, &acceptedInput); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	if err = decoder.Decode(&acceptedInput); err != nil {
 		return nil, err
 	}
 	in = acceptedInput
@@ -264,7 +267,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 		}
 	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
-	j := &job{r: record{Schema: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	j := &job{r: record{Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
 	if policyProfile != nil {
 		j.r.PolicyVersion = 1
 		j.r.PolicyDigest = value.MustDigest(policyProfile)
@@ -440,7 +443,21 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 	return result, nil
 }
 func decodeRecord(data []byte, r *record) error {
+	var encoding struct {
+		JSONNumbers int `json:"json_numbers"`
+	}
+	if err := json.Unmarshal(data, &encoding); err != nil {
+		return err
+	}
+	if encoding.JSONNumbers != 0 && encoding.JSONNumbers != 1 {
+		return errors.New("unsupported retained JSON number encoding")
+	}
 	d := json.NewDecoder(bytes.NewReader(data))
+	// Existing envelopes keep their original float decoding contract. Only newly
+	// accepted exact-number records opt into the precise map representation.
+	if encoding.JSONNumbers == 1 {
+		d.UseNumber()
+	}
 	d.DisallowUnknownFields()
 	if err := d.Decode(r); err != nil {
 		return err
