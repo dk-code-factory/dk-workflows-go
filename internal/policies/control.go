@@ -134,6 +134,13 @@ func anyOverlap(a, b []string) bool {
 	return false
 }
 func Matches(p Policy, c Context) bool {
+	// Preference records do not define these dimensions. New admission rejects
+	// them; old retained bindings keep their bytes/proofs but cannot use caller-
+	// added kinds or exceptions to narrow the original preference's scope.
+	if p.Source.Kind == "preference" {
+		p.Scope.ChangeKinds = nil
+		p.Scope.DecisionExceptions = nil
+	}
 	if p.StopWorkflow {
 		return true
 	}

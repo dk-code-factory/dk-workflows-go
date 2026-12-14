@@ -85,7 +85,7 @@ func (r Resolver) preservePreferenceScope(p Policy) (Policy, error) {
 		return p, err
 	}
 	derived := preferenceScope(p, rec)
-	if len(p.Scope.Tasks) > 0 || len(p.Scope.Paths) > 0 && !value.Equal(p.Scope.Paths, derived.Scope.Paths) || len(p.Scope.Exclusions) > 0 && !value.Equal(p.Scope.Exclusions, derived.Scope.Exclusions) || len(p.Scope.Modes) > 0 && !value.Equal(p.Scope.Modes, derived.Scope.Modes) {
+	if len(p.Scope.Tasks) > 0 || len(p.Scope.ChangeKinds) > 0 || len(p.Scope.DecisionExceptions) > 0 || len(p.Scope.Paths) > 0 && !value.Equal(p.Scope.Paths, derived.Scope.Paths) || len(p.Scope.Exclusions) > 0 && !value.Equal(p.Scope.Exclusions, derived.Scope.Exclusions) || len(p.Scope.Modes) > 0 && !value.Equal(p.Scope.Modes, derived.Scope.Modes) {
 		return p, errors.New("interpretation cannot narrow or replace the source preference's applicability")
 	}
 	return derived, nil

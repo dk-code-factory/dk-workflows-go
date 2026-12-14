@@ -643,6 +643,15 @@ and the compatible context-free Status entry point use a validated nonblocking
 control read. Unavailable evidence returns an explicit error. Blocking and
 nonblocking reads share control/profile validation and never omit a policy.
 Cancellation reaches status workers before the server waits for their exit.
+Normal positive wait expiry preserves its last fully validated nonterminal
+observation even if status entry races the internal deadline. A typed policy
+projection failure still fails explicitly, and caller cancellation always wins;
+no missing or unobserved evidence is synthesized at the wait boundary.
+Preference source admission rejects added task/kind/exception narrowing. Old
+retained profiles remain readable with unchanged bytes/proofs; matching ignores
+unsupported caller-added kind/exception restrictions for preference sources in
+both admitted and current scope. Source paths, exclusions, modes, conditions and
+provenance continue to govern, while unrelated scopes remain independent.
 
 Trusted runtime root/origin references preserve original task scopes through
 ownership routing, nesting, reviewer hoisting and shared reviewer assignments.

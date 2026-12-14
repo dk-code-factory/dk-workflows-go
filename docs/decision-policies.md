@@ -37,8 +37,12 @@ A source can instead be `{"kind":"preference","id":"PREF_ID","quote":"..."}`
 or `{"kind":"decision","id":"DECISION_ID","quote":"..."}`. Existing stores
 remain authoritative and unchanged. Preference include/exclude selectors,
 implementation/review modes and conditions are preserved; interpretation cannot
-narrow them. A conditional preference opens a clarification when applicability
-is unresolved. Decision sources require confirmed commitments, valid independent
+narrow them. Caller-added task, change-kind and decision-exception restrictions
+are rejected for preference sources. Older retained bindings keep their original
+bytes and proofs; unsupported kind/exception restrictions cannot narrow their
+preference applicability or waive a gate. These dimensions remain available for
+original-request and decision policies. A conditional preference opens a
+clarification when applicability is unresolved. Decision sources require confirmed commitments, valid independent
 authority and intact original proofs. `scope.decision_exceptions` names existing
 confirmed decision IDs; a reference requests a gate around an exception and does
 not authorize that exception.
@@ -76,7 +80,10 @@ native admission, so an unprepared snapshot cannot answer for refreshed inputs.
 
 Status reads honor MCP call cancellation. A positive `wait_seconds` includes time
 spent waiting for retained policy evidence; contention that exhausts that bound
-returns an explicit error. With `wait_seconds:0`, evidence is read without waiting
+returns an explicit error. Ordinary wait expiry returns the last fully validated
+nonterminal observation, including when a poll reaches status entry at expiry;
+caller cancellation and actual policy-evidence failure remain errors. With
+`wait_seconds:0`, evidence is read without waiting
 for its control lock. Unavailable or corrupt evidence never becomes an omitted
 or empty policy set.
 

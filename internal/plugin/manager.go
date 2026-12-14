@@ -387,6 +387,14 @@ func (m *Manager) StatusContext(ctx context.Context, id string) (value.Map, erro
 	defer cancel()
 	return m.status(ctx, id, false)
 }
+
+type policyStatusUnavailable struct{ cause error }
+
+func (e *policyStatusUnavailable) Error() string {
+	return "retained decision-policy status unavailable: " + e.cause.Error()
+}
+func (e *policyStatusUnavailable) Unwrap() error { return e.cause }
+
 func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.Map, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -425,7 +433,7 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 	if r.PolicyVersion == 1 {
 		state, err := m.readRetainedPolicies(ctx, r, immediate)
 		if err != nil {
-			return nil, fmt.Errorf("retained decision-policy status unavailable: %w", err)
+			return nil, &policyStatusUnavailable{cause: err}
 		}
 		result["decision_policies"] = value.Clone(state)
 	}
@@ -480,15 +488,45 @@ func (m *Manager) Wait(ctx context.Context, id string, duration time.Duration) (
 	if duration == 0 {
 		return m.status(ctx, id, true)
 	}
+	return waitWorkflow(ctx, duration, func(ctx context.Context) (value.Map, error) {
+		return m.StatusContext(ctx, id)
+	})
+}
+
+// waitWorkflow preserves the last validated observation on normal poll expiry.
+// An actual policy evidence read failure remains distinct from a status call
+// entered after its internal wait deadline; caller cancellation always wins.
+func waitWorkflow(ctx context.Context, duration time.Duration, observe func(context.Context) (value.Map, error)) (value.Map, error) {
 	waiting, cancel := context.WithTimeout(ctx, duration)
 	defer cancel()
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
+	var last value.Map
 	for {
-		r, err := m.StatusContext(waiting, id)
-		if err != nil || terminal(value.String(r["state"])) {
-			return r, err
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		if err := waiting.Err(); err != nil {
+			if last != nil {
+				return last, nil
+			}
+			return nil, err
+		}
+		r, err := observe(waiting)
+		if cause := ctx.Err(); cause != nil {
+			return nil, cause
+		}
+		if err != nil {
+			var unavailable *policyStatusUnavailable
+			if last != nil && waiting.Err() != nil && errors.Is(err, context.DeadlineExceeded) && !errors.As(err, &unavailable) {
+				return last, nil
+			}
+			return nil, err
+		}
+		if terminal(value.String(r["state"])) {
+			return r, nil
+		}
+		last = r
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -496,7 +534,7 @@ func (m *Manager) Wait(ctx context.Context, id string, duration time.Duration) (
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			return r, nil
+			return last, nil
 		case <-tick.C:
 		}
 	}

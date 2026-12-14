@@ -116,6 +116,9 @@ func TestDecisionPolicyPreferenceFreshnessAndUnrelatedRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := requestPolicy()
+	// The preference record owns applicability; request-only kind restrictions
+	// cannot narrow the broad sourced preference at admission.
+	policy.Scope.ChangeKinds = nil
 	policy.Source = Source{Kind: "preference", ID: "auth-gate", Quote: policy.Instruction}
 	p := admit(t, r, w, policy)
 	before, _ := os.ReadFile(store.Path)

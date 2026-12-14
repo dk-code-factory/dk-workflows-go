@@ -215,3 +215,110 @@ func TestDecisionPolicyMCPStatusCancellationAndShutdownReleaseContendedReads(t *
 		}
 	})
 }
+
+func TestDecisionPolicyWaitExpiryPreservesOnlyValidatedObservations(t *testing.T) {
+	t.Parallel()
+	m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	in := policyInput(t)
+	in.DecisionPolicies.Policies[0].Ambiguity = ""
+	accepted, err := m.Start(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(accepted["id"])
+	w, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, boundary := range []string{"entry-after-expiry", "unavailable-evidence", "caller-cancelled", "no-valid-observation"} {
+		t.Run(boundary, func(t *testing.T) {
+			parent, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			calls := 0
+			var original value.Map
+			result, err := waitWorkflow(parent, 300*time.Millisecond, func(ctx context.Context) (value.Map, error) {
+				calls++
+				if calls == 1 && boundary != "no-valid-observation" {
+					r, err := m.StatusContext(ctx, id)
+					original = r
+					return r, err
+				}
+				// Force the race after the wait loop's pre-poll check, through the
+				// actual status entry/lock read, without relying on timer scheduling.
+				switch boundary {
+				case "entry-after-expiry", "no-valid-observation":
+					<-ctx.Done()
+				case "unavailable-evidence":
+					unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer unlock()
+				case "caller-cancelled":
+					cancel()
+				}
+				return m.StatusContext(ctx, id)
+			})
+			if boundary == "entry-after-expiry" {
+				if err != nil || result == nil || !value.Equal(result, original) || result["decision_policies"] == nil || terminal(value.String(result["state"])) || calls != 2 {
+					t.Fatal("internal poll expiry discarded a validated nonterminal observation", result, err, calls)
+				}
+			} else {
+				if result != nil || err == nil {
+					t.Fatal("unavailable/unobserved/cancelled evidence became success", boundary, result, err)
+				}
+				if boundary == "caller-cancelled" && !errors.Is(err, context.Canceled) || boundary != "caller-cancelled" && !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatal("wrong wait disposition", boundary, err)
+				}
+			}
+		})
+	}
+}
+
+func TestDecisionPolicyMCPNormalWaitExpirationReturnsCurrentRunSnapshot(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "policy-free", true: "policy-profile"}[policy], func(t *testing.T) {
+			started := make(chan struct{})
+			m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
+				close(started)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			in := policyInput(t)
+			if policy {
+				in.DecisionPolicies.Policies[0].Ambiguity = ""
+			} else {
+				in.DecisionPolicies = nil
+			}
+			accepted, err := m.Start(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(accepted["id"])
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("accepted run did not start")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if r, err := m.Wait(ctx, id, 210*time.Millisecond); err != nil || r["state"] != "running" || (r["decision_policies"] != nil) != policy {
+				t.Fatal("normal Manager.Wait expiry became an error", r, err)
+			}
+			c := clientFixture(t, m)
+			c.initialize(t)
+			c.send(t, "poll", "tools/call", toolParams("wait_workflow", value.Map{"id": id, "wait_seconds": 1}))
+			r := structured(t, c.reply(t))
+			if r["id"] != id || r["state"] != "running" || (r["decision_policies"] != nil) != policy {
+				t.Fatal("normal MCP wait expiration lost validated state", r)
+			}
+			if current, err := m.StatusContext(ctx, id); err != nil || current["state"] != "running" {
+				t.Fatal("waiting expired or canceled accepted work", current, err)
+			}
+		})
+	}
+}
