@@ -38,6 +38,7 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers["dk-workflows:dk-pr-feedback-read"] = r.feedback
 	r.Engine.Handlers["dk-workflows:dk-pr-feedback-address"] = r.addressFeedback
 	r.Engine.Handlers["dk-workflows:dk-config"] = r.configuration
+	r.Engine.Handlers["dk-workflows:dk-repo-onboard"] = r.setup
 	r.Engine.Handlers["dk-workflows:dk-preferences"] = r.preference
 	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
 	r.Engine.Handlers[config.ValidationSkill] = r.runValidation
@@ -52,6 +53,10 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 	if err != nil {
 		return request, err
 	}
+	request, err = r.RefreshSetupContext(ctx, request)
+	if err != nil {
+		return request, err
+	}
 	return r.beforeDecisionLeaf(ctx, request)
 }
 
@@ -60,6 +65,12 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 		out.Complete, out.State = false, "blocked"
 		out.Report = value.Merge(out.Report, value.Map{"complete": false, "freshness": "needs-refresh", "lifecycle": github.LifecycleDisposition(err)})
 		return out, err
+	}
+	fresh, err := r.RefreshSetupContext(ctx, request)
+	if err != nil || !value.Equal(fresh.Inputs["repository_setup"], request.Inputs["repository_setup"]) {
+		out.Complete = false
+		out.State = "blocked"
+		return out, errors.Join(err, errors.New("selected repository setup changed before acceptance; needs-refresh"))
 	}
 	return r.afterDecisionLeaf(ctx, request, out)
 }
@@ -165,6 +176,10 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 
 func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (Request, error) {
 	request, err := r.RefreshStageContext(ctx, request)
+	if err != nil {
+		return request, err
+	}
+	request, err = r.RefreshSetupContext(ctx, request)
 	if err != nil {
 		return request, err
 	}
@@ -295,6 +310,27 @@ func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error
 }
 func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, error) {
 	action := value.String(request.Inputs["action"])
+	if action == "admit" || action == "history" {
+		a, err := config.DecodeAdmission(request.Inputs["admission"])
+		if err != nil {
+			return Outcome{}, err
+		}
+		if a.Scope != "" && a.Scope != r.Repository && a.Scope != r.Engine.Upstream {
+			return Outcome{}, errors.New("configuration scope outside selected context")
+		}
+		if action == "history" {
+			result, err := r.Engine.Config.AdmissionHistory(a.Scope, a.Domain, a.ID)
+			return complete(request, value.Map{"configuration_history": result}), err
+		}
+		if a.Request != request.Invocation.Instructions {
+			return Outcome{}, errors.New("configuration admission must retain exact original invocation request")
+		}
+		if err := r.Engine.checkDecisionPolicies(ctx, request); err != nil {
+			return Outcome{}, err
+		}
+		result, err := r.Engine.Config.Admit(ctx, a)
+		return complete(request, value.Map{"configuration": result}), err
+	}
 	if action == "set" && request.Inputs["skill"] == config.RepoDecisions {
 		scope := r.Repository
 		if request.Inputs["scope"] == "user" {
@@ -365,4 +401,38 @@ func (r *Runtime) CheckWorkspace(ctx context.Context, boundary string) error {
 		return nil
 	}
 	return r.Workspace.Check(ctx, boundary)
+}
+
+func (r *Runtime) setup(ctx context.Context, request Request) (Outcome, error) {
+	inventory, err := r.Engine.Config.InspectSetup(ctx, r.Directory, r.Repository, r.Engine.Upstream, request.Validation)
+	if err != nil {
+		return Outcome{}, err
+	}
+	out := complete(request, value.Map{"setup": inventory})
+	out.Complete = inventory.Complete
+	out.Report["complete"] = inventory.Complete
+	if !out.Complete {
+		out.State = "blocked"
+	}
+	return out, nil
+}
+func (r *Runtime) RefreshSetupContext(ctx context.Context, request Request) (Request, error) {
+	if r.Directory == "" {
+		return request, nil
+	}
+	inventory, err := r.Engine.Config.InspectSetup(ctx, r.Directory, r.Repository, r.Engine.Upstream, request.Validation)
+	if err != nil {
+		return request, err
+	}
+	selected, err := inventory.GoverningFor(request.Invocation.Skill, sourcePaths(request))
+	if err != nil {
+		return request, err
+	}
+	request.Inputs = value.Merge(request.Inputs, value.Map{})
+	if selected == nil {
+		delete(request.Inputs, "repository_setup")
+	} else {
+		request.Inputs["repository_setup"] = selected
+	}
+	return request, nil
 }

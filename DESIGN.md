@@ -785,3 +785,35 @@ analysis cost exceeds record/hash maintenance; expiry and consumed record, proof
 or scope changes are the freshness boundary. Offline fixtures establish behavior,
 not measured API-dollar savings. Full flake diagnosis, versioned remote-document
 resolution and connector preflight remain E8.2/E8.3/E8.4.
+
+
+Repository setup and configuration admission are Go-owned. The existing scoped
+settings and repository instruction-policy files retain their paths, formats and
+precedence. Live read-only inventory preserves available scopes alongside explicit
+malformed/newer/unavailable blockers. It includes selected original guidance,
+validation location/exact Go recipes and discovered manifest/CI evidence,
+environment presence and represented capability gaps. Discovery does not interpret
+prose as permission, execute discovered commands or claim phase-3 adapters exist.
+
+Sourced admission retains one immutable exact request/patch with changed-value
+preimages and original/result revision hashes under existing configuration-history.
+A compact applied receipt follows verified readback. These references avoid repeating
+configuration interpretation and duplicate replacements after a lost response;
+unrelated settings, whole effective-settings snapshots and inventory reports are
+not copied. Freshness is the original request/source/target, exact revision and
+current authority. Pending operations reconcile exact original/result revisions;
+divergent outside writes and damaged history block without reset. Applied receipts
+cannot replay historical intent over later settings. Locks serialize Go writers;
+finite pre/post reads cannot eliminate races with arbitrary outside editors.
+No measured native API dollar savings are claimed.
+
+Runtime preparation, managed capture/acceptance and direct SDK/continuation paths
+consume current selected guidance and affected required prerequisites. Source
+choice uses the compatible repository-only override; default/reset requires no
+writes. Original source bytes and scoped hashes reach the SDK, while excluded
+sources and unrelated nested guidance stay outside its governing projection.
+Failed selected reads, explicit failed-refresh evidence and unavailable required
+capabilities block affected work; unaffected scoped leaves can continue. Empty
+default guidance preserves legacy inputs. Host priority and feedback-reply source
+boundaries remain unchanged. Admission never supplies task identity, permission,
+SourceDecision authority, flake waivers or new native budgets.

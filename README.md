@@ -31,7 +31,7 @@ Invoke a skill such as `$dk-workflows-go:dk-pr-iter`. A local checkout or extrac
 
 Both manifests start `dk-workflows plugin serve` directly through stdio, with no shell bootstrap, Python or JavaScript helper. Restart the host after installing/updating the executable so the MCP server uses the new binary. Plugin files and the binary must come from the same release. macOS supports deterministic controllers; native model leaves still require the SDK's Linux bindings.
 
-The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow`, `answer_workflow` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `validation`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`. Explicit [suggestion actions](docs/review-suggestions.md) support reviewed commits with CI observation and explicit finding dismissal; general publication and managed-edit workflows remain incomplete.
+The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow`, `answer_workflow`, `inspect_setup` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `validation`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`. Explicit [suggestion actions](docs/review-suggestions.md) support reviewed commits with CI observation and explicit finding dismissal; general publication and managed-edit workflows remain incomplete.
 
 The Go server owns a FIFO queue with one workflow active at a time and the normal leaf concurrency within that workflow. Waiting cancels only waiting; use `cancel_workflow` to cancel accepted work. Closing the host cancels queued/running work cooperatively and preserves native receipts. Jobs are retained privately under `XDG_STATE_HOME/dk-workflows/v2/plugin-runs`, alongside the existing task namespace. Another session can inspect them; an active record whose owning server has disappeared becomes `interrupted`, never replayed automatically. After an uncertain start response, inspect `list_workflows` before submitting another request. Existing configuration, budgets and original results are not moved or reset.
 
@@ -281,6 +281,18 @@ leaf they dispatch is assigned one. File editing still requires `--write` and an
 `implementation` role.
 
 Pass `--pr` to use the contract-v2 per-PR managed task store for read-only leaves. State reuse requires captured inputs, an explicit `--model` (or invocation agent model), validated original bytes and real terminal SDK receipts. CLI reuse also requires `--reuse-contract VERSION_OR_DIGEST`: the caller's assertion pinning all external runtime configuration, profiles, presets, plugins, backend, tool and callback inputs. The default empty contract records results without authorizing reuse; the runner cannot verify that caller assertion. The resolved provider, model, reasoning effort and contract participate in the fingerprint. Implicit model defaults or any ignored checkout entries disable reuse. Use `--fresh` to request new work even when an exact completed result exists. This flag preserves active claims and cycle/retry budgets; same-cycle fresh work still requires `--retry` or a new cycle. Unfinished claims need explicit `--recover`; work is never silently replayed. Cancellation records terminal accounting when available and retains unresolved claims. Managed edits are currently blocked pending output-effect receipts. Local runs without a PR persist native receipts but do not claim restart/cache parity.
+
+## Repository setup and configuration admission
+
+`dk-workflows setup --directory CHECKOUT` and MCP `inspect_setup` return a read-only
+inventory of selected live guidance, scoped configuration availability/provenance,
+validation location/recipes, environment requirements and integration gaps.
+`dk-repo-onboard` uses the same Go controller. Structured `dk-config`/CLI admissions
+preserve existing scope precedence and source-linked revision history, and reconcile
+interrupted writes using exact intent and applied receipts. Native assignments
+consume selected guidance and reject affected missing/failed-refresh evidence.
+See [setup and admission](docs/setup.md) for payloads, source selection, recovery,
+partial inventories and the limits of represented capabilities.
 
 ## Existing configuration and state
 

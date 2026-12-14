@@ -1,0 +1,162 @@
+# Repository setup and configuration admission
+
+`dk-workflows setup --directory CHECKOUT` and MCP `inspect_setup` read a live
+inventory without creating or repairing private state. Repository and upstream
+identities resolve as for `config`; explicit `--repository`/`--upstream` remain
+available. `dk-repo-onboard` returns the same inventory through `start_workflow`.
+For damaged settings, use `setup`/`inspect_setup` directly: workflow acceptance
+itself correctly refuses an invalid validation profile.
+
+The inventory contains:
+
+- User, upstream and repository scope paths, availability, raw revision hashes,
+  selected configured skills and effective values/provenance; existing domain
+  commit, size and completion settings retain their original paths.
+- The current repository source policy, discovered guidance, selection, original
+  text, path, documented-directory boundary, content hash and read failures.
+  Nested AGENTS/CLAUDE guidance is scoped to its directory. Other source text keeps
+  its documented conditions; deterministic discovery does not interpret prose or
+  claim that every sentence is a binding rule.
+- Effective validation location and constraints, explicitly selected Go tests,
+  and discovered manifests, Make/Just files and GitHub CI workflow text. Discovered
+  commands are evidence; only the existing validation broker admits execution.
+- Manifest-indicated executable prerequisites, explicitly configured environment
+  requirements and integrations, and unresolved requirements with affected skills.
+  PATH presence does not prove a suitable version, authentication or connector
+  health. Original manifests retain version and command evidence for inspection.
+
+Missing, malformed, newer or unreadable evidence is reported explicitly. An invalid
+scope has no effective empty replacement. Other readable scopes and guidance stay
+inspectable. Inventory completion means the described deterministic reads succeeded;
+it grants no readiness, write permission, CI waiver or semantic conflict resolution.
+Environment values are never included. Reports and source text remain in memory.
+
+## Guidance selection and freshness
+
+Default selection is `{"mode":"all","include":[],"exclude":[]}`; inspection
+never saves a default. Automation and contributor guidance is discovered throughout
+the checkout, including ignored files. Discovery is bounded to 100,000 entries;
+individual text sources are limited to 1 MiB. Exceeded/unreadable traversal is an
+explicit gap. Git administrative directories are excluded.
+
+Explicit source overrides reuse the existing private file:
+
+```
+XDG_CONFIG_HOME/dk-workflows/v2/repositories/<identity-sha256-first24>-instructions.json
+```
+
+Its unchanged envelope is `{"version":1,"repository":"HOST/OWNER/REPO","policy":...}`.
+`policy` has `mode` (`all`, `human`, `custom`), `include` and `exclude`; exact paths
+are relative to the Git root. `human` selects contributor guidance, `custom` only
+includes explicit paths, includes add to mode selection and exclusions win,
+including resolved aliases. Lists must be disjoint and unique. A legacy null
+policy restores the default without migration. This choice is repository-specific;
+user/upstream settings cannot inherit it into another repository.
+
+Unsafe source symlinks and missing explicit sources cannot become governing text.
+Host instructions retain their priority. Ancestor AGENTS.md files are reported
+separately with live content hashes; this is not exhaustive host discovery and
+cannot unload already-loaded host context. Selected original text reaches actual
+SDK assignments. Capture and acceptance re-read selected inputs. Source bindings
+exclude unrelated nested directory guidance, and excluded sources do not affect
+governing fingerprints. Empty default guidance preserves legacy capture inputs.
+Feedback replies retain their separate repository-instruction boundary.
+
+## Sourced admission
+
+Use `config --input REQUEST.json` with `action: "admit"`, or invoke `dk-config`
+through `start_workflow` with the same structured `inputs`. For workflows,
+`admission.request` must equal the exact original workflow request. No model tool
+can grant itself this configuration operation.
+
+```json
+{
+  "action": "admit",
+  "admission": {
+    "id": "ci-profile-1",
+    "domain": "settings",
+    "scope": "github.com/owner/repo",
+    "expected": "<current raw scope SHA-256 from setup>",
+    "request": "Save CI validation for this repository",
+    "source": "user:original-request",
+    "quote": "Save CI validation",
+    "patch": {"validation": {"broad_location": "ci"}}
+  }
+}
+```
+
+An empty scope selects user settings; other scopes must match the selected
+repository/upstream context. `settings` uses existing scope files and schemas.
+Objects merge by key and arrays replace. Null is a value, not a generic delete.
+Unmentioned fields remain byte-value equivalent, including legacy aliases and
+foreign extensions; the JSON file itself is canonically serialized by the existing
+atomic writer. Effective precedence remains defaults → user → upstream → repository
+→ invocation. Existing validation restrictions accumulate and accepted request
+constraints/permissions remain binding through continuation.
+
+`instruction-sources` selects the repository-only source-policy file. Its patch is
+the complete original envelope above, with a null `policy` for explicit reset.
+Unknown admission fields, invalid current records and unsupported versions fail
+before replacement; no automatic migration or reset is performed.
+
+The stable admission ID binds the exact request, source/quote, target, expected raw
+revision and patch. A per-target lock serializes Go writers. Before replacement,
+Go writes an immutable intent under the existing `configuration-history/admissions`
+area. It retains the patch once, changed-value preimages and before/after hashes;
+unrelated settings and full scope snapshots are not copied. A small applied receipt
+binds the intent to its exact observed result. Existing legacy histories stay intact.
+`action: "history"` with admission `id`, `scope` and `domain` reads that intent.
+
+After interruption, repeat the exact admitted operation. An exact result hash is
+recognized without another settings write; an exact original revision can complete
+the pending replacement. Other current revisions remain untouched and require
+reconciliation. An applied receipt never authorizes replay over subsequently changed
+settings, even if they were restored to the original revision. Changed identities,
+damaged intent/receipts and uncertain readback block recovery. External editors do
+not share this lock: pre/post reads expose observed conflicts but cannot make writes
+atomic with arbitrary outside writers. Do not automatically retry with a new ID.
+
+This compact intent/history avoids repeated configuration interpretation and
+uncertain replacement after restart. Its freshness boundary is the exact request,
+original/result revisions and current authorization; it does not replace task
+claims, immutable model results or budgets. Offline fixtures establish behavior;
+no native API cost savings have been measured.
+
+## Environment and integration requirements
+
+Structured requirements use the existing extensible settings field:
+
+```json
+{
+  "extensions": {
+    "repository_setup": {
+      "version": 1,
+      "environment": [
+        {"kind":"environment","name":"PROJECT_SDK_HOME","required":true,
+         "skills":["example:integration-test"]}
+      ],
+      "integrations": [
+        {"kind":"capability","name":"issue-tracker","required":true,
+         "skills":["example:integration-test"]}
+      ]
+    }
+  }
+}
+```
+
+Kinds are `executable` (PATH name), `environment` (presence only), `file` (safe
+repository-relative text), and `capability`. Omitted/empty `skills` applies to every
+semantic leaf. Required unavailable entries block only affected skills. Manifest
+prerequisites are observations; explicit required entries supply admission gates.
+Capability records deliberately report an unavailable phase-3 adapter/preflight;
+configuration and typed knowledge cannot assert that an integration is implemented.
+User/upstream/repository setup objects use existing merge/list replacement rules.
+
+An externally reported failed guidance refresh can be retained as
+`guidance_refresh: {"status":"failed","source":"original hook/index reference","error":"observed failure"}`
+inside `repository_setup`. Native work stays blocked while this failure is retained;
+missing/unreadable live selected sources also block independently. An explicit
+sourced admission can set `guidance_refresh` to null after the external refresh is
+resolved. Go does not execute arbitrary refresh commands, synthesize a success
+receipt, or treat an index as a permission source. This inventory and admission do
+not complete general development/iteration controllers or phase-3 integrations.

@@ -149,7 +149,7 @@ func TestCanceledLeafCollectsTerminalAccounting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var recorded atomic.Int32
-	w := SDKWorker{Provider: agents.Claude, Directory: t.TempDir(), Backend: leafBackend(func(ctx context.Context, _ agents.Request) (agents.Response, error) {
+	w := SDKWorker{Provider: agents.Claude, Directory: t.TempDir(), Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, Backend: leafBackend(func(ctx context.Context, _ agents.Request) (agents.Response, error) {
 		close(started)
 		<-ctx.Done()
 		time.Sleep(10 * time.Millisecond)

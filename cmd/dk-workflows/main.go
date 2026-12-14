@@ -54,7 +54,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|plan|state|task|preferences|decisions|publication|suggestion|ci|runtime|run|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|ci|runtime|run|plugin")
 	}
 	op := args[0]
 	args = args[1:]
@@ -123,7 +123,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 	}
 	switch op {
-	case "config", "plan", "state", "preferences", "run", "decisions":
+	case "setup", "config", "plan", "state", "preferences", "run", "decisions":
 		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, contextDirectory, *repo, *pr, *upstream)
 		if e != nil {
 			return e
@@ -296,7 +296,42 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return e
 		}
 		return emit(out, v)
+	case "setup":
+		inventory, err := loader.InspectSetup(ctx, *directory, *repo, *upstream, nil)
+		if err != nil {
+			return err
+		}
+		return emit(out, inventory)
 	case "config":
+		if *inputPath != "" {
+			raw, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			admission, err := config.DecodeAdmission(raw["admission"])
+			if err != nil {
+				return err
+			}
+			if admission.Scope != "" && admission.Scope != *repo && admission.Scope != *upstream {
+				return errors.New("configuration admission scope is outside selected user/repository/upstream context")
+			}
+			switch raw["action"] {
+			case "admit":
+				result, err := loader.Admit(ctx, admission)
+				if err != nil {
+					return err
+				}
+				return emit(out, result)
+			case "history":
+				result, err := loader.AdmissionHistory(admission.Scope, admission.Domain, admission.ID)
+				if err != nil {
+					return err
+				}
+				return emit(out, result)
+			default:
+				return errors.New("config --input requires admit or history action")
+			}
+		}
 		options, e := read(*optionsPath)
 		if e != nil {
 			return e

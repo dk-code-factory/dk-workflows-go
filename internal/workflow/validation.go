@@ -213,6 +213,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 		operation   ValidationOperation
 		fingerprint string
 		recipe      string
+		setup       value.Map
 	}
 	operations := map[string]admitted{}
 	for _, op := range b.Operations {
@@ -240,7 +241,11 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 				return nil, errors.New("selected test is not captured source evidence")
 			}
 		}
-		operations[op.ID] = admitted{op, value.MustDigest(capture), validationRecipe(op)}
+		setup, err := b.operationSetup(ctx, request, op)
+		if err != nil {
+			return nil, err
+		}
+		operations[op.ID] = admitted{op, value.MustDigest(capture), validationRecipe(op), setup}
 	}
 	ids := make([]string, 0, len(operations))
 	for id := range operations {
@@ -302,6 +307,13 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		setup, err := b.operationSetup(ctx, request, op)
+		if err != nil {
+			return nil, err
+		}
+		if !value.Equal(setup, selected.setup) {
+			return nil, errors.New("selected setup requirements or guidance changed; validation permission needs-refresh")
+		}
 		if op.Effect == ValidationSourceWrite {
 			paths := append([]string{}, current.Files...)
 			for _, route := range current.Routes {
@@ -322,4 +334,19 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 		return op.Execute(ctx)
 	}})
 	return tools, nil
+}
+
+func (b *ValidationBroker) operationSetup(ctx context.Context, request Request, op ValidationOperation) (value.Map, error) {
+	if b.Directory == "" {
+		return nil, nil
+	}
+	inventory, err := b.Config.InspectSetup(ctx, b.Directory, b.Repository, b.Upstream, request.Validation)
+	if err != nil {
+		return nil, err
+	}
+	paths := sourcePaths(request)
+	if len(op.Paths) > 0 {
+		paths = &op.Paths
+	}
+	return inventory.GoverningFor(request.Invocation.Skill, paths)
 }
