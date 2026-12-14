@@ -488,15 +488,37 @@ func (r *Runtime) decisionQuery(ctx context.Context, request Request) (decisions
 	}
 	q.Directory = r.Directory
 	q.PR = r.PR
+	explicitPaths := q.Paths != nil
+	if paths := sourcePaths(request); paths != nil {
+		selected, err := tasks.SelectSourcePaths(ctx, r.Directory, *paths)
+		if err != nil {
+			return q, err
+		}
+		q.Paths = append(append([]string{}, selected.Files...), selected.Missing...)
+		// Commitments may govern the physical source behind a logical alias.
+		seen := map[string]bool{}
+		for _, path := range q.Paths {
+			seen[path] = true
+		}
+		for _, path := range append(append([]string{}, selected.Files...), selected.Missing...) {
+			physical := value.String(selected.Routes[path])
+			if physical != "" && !seen[physical] {
+				q.Paths = append(q.Paths, physical)
+				seen[physical] = true
+			}
+		}
+		explicitPaths = true
+	}
 	if q.Query == "" {
 		q.Query = request.Invocation.Instructions
 	}
-	if len(q.Paths) == 0 {
+	if !explicitPaths && len(q.Paths) == 0 {
 		for _, p := range value.List(request.Inputs["paths"]) {
 			q.Paths = append(q.Paths, value.String(p))
 		}
+		_, explicitPaths = request.Inputs["paths"]
 	}
-	if len(q.Paths) == 0 {
+	if !explicitPaths && len(q.Paths) == 0 {
 		s, err := r.decisionStore()
 		if err != nil {
 			return q, err

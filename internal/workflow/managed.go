@@ -73,6 +73,10 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if w.Store == nil || w.Worker == nil || w.Spec == nil {
 		return Outcome{}, errors.New("managed leaf requires worker, store and capture definition")
 	}
+	request, e := bindStageInputs(request)
+	if e != nil {
+		return Outcome{ID: request.ID}, e
+	}
 	request, captured, start, e := w.prepare(ctx, request)
 	if e != nil {
 		return Outcome{ID: request.ID}, e
@@ -164,14 +168,14 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	defer captureCancel()
 	current, e := w.Spec(captureCtx, request)
 	if e != nil {
-		return result, errors.Join(workErr, e)
+		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, e))
 	}
 	fresh, e := tasks.CaptureSpec(captureCtx, current)
 	if e != nil {
-		return result, errors.Join(workErr, e)
+		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, e))
 	}
-	if fresh.Fingerprint != captured.Fingerprint {
-		return result, errors.Join(workErr, errors.New("task inputs changed during native execution; original claim retained"))
+	if fresh.Fingerprint != captured.Fingerprint || fresh.Cacheable != captured.Cacheable {
+		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, errors.New("task inputs changed during native execution; original claim retained")))
 	}
 	report := result.Report
 	if report == nil {
@@ -217,6 +221,13 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	return result, workErr
 }
 
+func (w *ManagedWorker) stale(ctx context.Context, captured tasks.Capture, claim value.Map, result Outcome, cause error) (Outcome, error) {
+	err := w.Store.RetainStale(ctx, captured, value.String(claim["id"]), result.Original, result.Report, result.NativeReceipt)
+	result.Complete, result.State = false, "blocked"
+	result.Report = value.Merge(result.Report, value.Map{"complete": false, "freshness": "needs-refresh"})
+	return result, errors.Join(cause, err)
+}
+
 // prepare is shared by execution and lifecycle capture so scheduled task IDs
 // and the consumed assignment are identical at both admission boundaries.
 func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, tasks.Capture, tasks.StartOptions, error) {
@@ -234,6 +245,25 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 	spec, err := w.Spec(ctx, request)
 	if err != nil {
 		return request, tasks.Capture{}, start, err
+	}
+	if inputs, exists := spec["go_prepared_inputs"]; exists {
+		prepared := value.Obj(inputs)
+		if prepared == nil {
+			return request, tasks.Capture{}, start, errors.New("managed preparation requires an input object")
+		}
+		// Definition enrichment must reach the actual worker, not only its
+		// capture. Subsequent acceptance compares this prepared assignment.
+		request.Inputs = prepared
+	}
+	if raw, exists := spec["go_source_paths"]; exists {
+		paths, err := stringSelection(raw)
+		if err != nil {
+			return request, tasks.Capture{}, start, err
+		}
+		request.sourceFiles = map[string]bool{}
+		for _, path := range *paths {
+			request.sourceFiles[path] = true
+		}
 	}
 	captured, err := tasks.CaptureSpec(ctx, spec)
 	if err != nil {
@@ -397,16 +427,28 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	if err != nil {
 		return nil, err
 	}
+	request.Inputs = value.Merge(request.Inputs, value.Map{})
 	if d.Refresh != nil {
 		expected := value.String(value.Obj(request.Inputs["repository_decisions"])["selection_fingerprint"])
 		var err error
-		request, err = d.Refresh(ctx, request)
+		fresh, refreshErr := d.Refresh(ctx, request)
+		err = refreshErr
 		if err != nil {
 			return nil, err
 		}
-		if expected != "" && expected != value.String(value.Obj(request.Inputs["repository_decisions"])["selection_fingerprint"]) {
+		if expected != "" && expected != value.String(value.Obj(fresh.Inputs["repository_decisions"])["selection_fingerprint"]) {
 			return nil, errors.New("repository decisions changed since assignment selection; preserve current claims and select again")
 		}
+		before, after := value.Merge(request.Inputs, value.Map{}), value.Merge(fresh.Inputs, value.Map{})
+		if _, selected := before["repository_decisions"]; !selected {
+			// Direct managed callers can receive their initial decision handoff
+			// during preparation. Once selected, even an empty handoff is pinned.
+			delete(after, "repository_decisions")
+		}
+		if !value.Equal(before, after) {
+			return nil, errors.New("consumed evidence changed since assignment preparation; stage needs-refresh")
+		}
+		request = fresh
 	}
 	if !d.ReadOnly {
 		return nil, errors.New("managed editing requires an output-effect receipt; use explicit task recording until that port is verified")
@@ -463,16 +505,28 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		}
 	}
 	resources := value.Map{}
+	routes := value.Map{}
+	var scopedFiles []string
 	capturer := tasks.NewResourceCapturer(ctx)
-	for _, name := range strings.Split(string(files), "\x00") {
+	names := strings.Split(string(files), "\x00")
+	if paths := sourcePaths(request); paths != nil {
+		selected, err := tasks.CaptureSelectedSources(ctx, d.Directory, *paths, names)
+		if err != nil {
+			return nil, err
+		}
+		resources, routes, scopedFiles = selected.Resources, selected.Routes, selected.Files
+		names = nil
+	}
+	for _, name := range names {
 		if name == "" {
 			continue
 		}
 		if !utf8.ValidString(name) {
 			return nil, errors.New("source filename must be valid UTF-8")
 		}
-		resource, e := capturer.Capture(filepath.Join(d.Directory, name))
-		if errors.Is(e, os.ErrNotExist) {
+		full := filepath.Join(d.Directory, name)
+		resource, e := capturer.Capture(full)
+		if tasks.IsMissingResourceRoot(full, e) {
 			resource = value.Map{"kind": "missing"}
 			e = nil
 		}
@@ -486,6 +540,12 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		invocation["schedule"] = request.Invocation.Schedule
 	}
 	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
+	if request.Binding != nil {
+		value.Obj(payload["request"])["binding"] = request.Binding
+	}
+	if sourcePaths(request) != nil {
+		payload["source_routes"] = routes
+	}
 	b, e := value.Canonical(payload)
 	if e != nil {
 		return nil, e
@@ -513,6 +573,14 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		instructions = "Perform the assigned semantic leaf using the captured options and source evidence"
 	}
 	spec := value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
+	spec["go_prepared_inputs"] = request.Inputs
+	if sourcePaths(request) != nil {
+		paths := make([]any, 0, len(scopedFiles))
+		for _, path := range scopedFiles {
+			paths = append(paths, path)
+		}
+		spec["go_source_paths"] = paths
+	}
 	if request.ReviewerPhase != "" {
 		runtime, err := tasks.Resource(executable)
 		if err != nil {
@@ -524,7 +592,11 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "head", "base", "target"} {
 			delete(inputs, key)
 		}
-		spec["go_reviewer_identity"] = value.MustDigest(value.Map{"invocation": invocation, "configured": settings, "behavior": behavior, "execution": execution, "runtime": runtime, "inputs": inputs, "phase": request.ReviewerPhase, "role": request.Role, "contract": request.Contract})
+		assignment := value.Map{"invocation": invocation, "configured": settings, "behavior": behavior, "execution": execution, "runtime": runtime, "inputs": inputs, "phase": request.ReviewerPhase, "role": request.Role, "contract": request.Contract}
+		if request.Binding != nil {
+			assignment["binding"] = request.Binding
+		}
+		spec["go_reviewer_identity"] = value.MustDigest(assignment)
 	}
 	return spec, nil
 }

@@ -34,8 +34,67 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
 	r.Engine.Handlers[config.RepoDecisions] = r.decisions
 	r.Engine.Handlers["dk-workflows:dk-pr-decisions"] = r.decisions
-	r.Engine.BeforeLeaf = r.beforeDecisionLeaf
+	r.Engine.BeforeLeaf = r.beforeStageLeaf
 	r.Engine.AfterLeaf = r.afterDecisionLeaf
+}
+
+func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request, error) {
+	request, err := r.RefreshStageContext(ctx, request)
+	if err != nil {
+		return request, err
+	}
+	return r.beforeDecisionLeaf(ctx, request)
+}
+
+// RefreshStageContext reads only consumed live PR fields. Head/base are included
+// by default; explicit input selections can omit them for source-local analysis.
+// Feedback selection uses the complete paginated conversation/thread collector.
+func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Request, error) {
+	if r.PR == "" {
+		return request, nil
+	}
+	inputs := value.Merge(request.Inputs, value.Map{})
+	needsPR := false
+	for _, key := range []string{"head", "base", "target"} {
+		needsPR = needsPR || inputSelected(request, key)
+	}
+	_, hadFeedback := inputs["feedback"]
+	feedbackSelected := hadFeedback || request.Binding != nil && request.Binding.Inputs != nil && inputSelected(request, "feedback")
+	if feedbackSelected {
+		out, err := r.feedback(ctx, request)
+		if err != nil {
+			return request, err
+		}
+		inputs["feedback"] = out.Report["conversation"]
+	}
+	if needsPR {
+		p, err := r.pull(ctx)
+		if err != nil {
+			return request, err
+		}
+		pins := value.Map{"head": p.Head, "base": p.Base, "target": p.BaseTip}
+		if feedbackSelected {
+			feedback := value.Obj(inputs["feedback"])
+			if feedback["head"] != p.Head || feedback["base"] != p.Base || feedback["target"] != p.BaseTip {
+				return request, errors.New("PR changed between feedback and stage capture; stage needs-refresh")
+			}
+		}
+		for key, v := range pins {
+			if inputSelected(request, key) {
+				inputs[key] = v
+			}
+		}
+	}
+	request.Inputs = inputs
+	return request, nil
+}
+
+func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (Request, error) {
+	request, err := r.RefreshStageContext(ctx, request)
+	if err != nil {
+		return request, err
+	}
+	return r.RefreshDecisionContext(ctx, request)
 }
 func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) {
 	p, e := r.pull(ctx)

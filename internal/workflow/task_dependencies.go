@@ -13,6 +13,23 @@ import (
 // task_dependencies narrows the normal all-prior-groups contract. Only prior
 // tasks can be selected, so the configured execution order remains acyclic.
 func validateTaskDependencies(parent Request, groups [][]config.Invocation) error {
+	bindings := value.Obj(parent.Inputs["task_bindings"])
+	if len(bindings) != 0 {
+		count := 0
+		for _, group := range groups {
+			count += len(group)
+		}
+		for id := range bindings {
+			tail := strings.TrimPrefix(id, parent.ID+"/")
+			if tail == id || strings.Contains(tail, "/") {
+				continue
+			}
+			n, err := strconv.Atoi(tail)
+			if err != nil || n < 0 || n >= count {
+				return fmt.Errorf("unknown stage binding task %s", id)
+			}
+		}
+	}
 	raw, exists := parent.Inputs["task_dependencies"]
 	if !exists {
 		return nil

@@ -10,25 +10,48 @@ import (
 
 // reviewerStages selects each distinct configured reviewer stage once. Repeated
 // calls remain in the body, where only each_cycle reviewers are selected.
-func (e *Engine) reviewerStages(tasks [][]config.Invocation) []config.Invocation {
-	var stages []config.Invocation
+type reviewerStage struct {
+	Invocation config.Invocation
+	Binding    *StageBinding
+}
+
+func reviewerAssignmentKey(call config.Invocation, binding *StageBinding) string {
+	if binding == nil {
+		return value.MustDigest(call)
+	}
+	return value.MustDigest(value.Map{"invocation": call, "binding": binding})
+}
+
+func (e *Engine) reviewerStages(request Request, tasks [][]config.Invocation) ([]reviewerStage, error) {
+	var stages []reviewerStage
 	seen := map[string]bool{}
+	index := 0
 	for _, group := range tasks {
 		for _, call := range group {
+			slot := fmt.Sprintf("%s/%d", request.ID, index)
+			index++
 			if call.Skill != "dk-workflows:dk-pr-reviewers-run" {
 				continue
 			}
-			key := value.MustDigest(call)
+			binding := request.Binding
+			if raw, exists := value.Obj(request.Inputs["task_bindings"])[slot]; exists {
+				var err error
+				binding, err = parseStageBinding(raw)
+				if err != nil {
+					return nil, err
+				}
+			}
+			key := reviewerAssignmentKey(call, binding)
 			if !seen[key] {
-				stages = append(stages, call)
+				stages = append(stages, reviewerStage{Invocation: call, Binding: binding})
 				seen[key] = true
 			}
 		}
 	}
-	return stages
+	return stages, nil
 }
 
-func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages []config.Invocation, phase string, prior []Outcome, ancestors []string) ([]Outcome, error) {
+func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages []reviewerStage, phase string, prior []Outcome, ancestors []string) ([]Outcome, error) {
 	var all []Outcome
 	seen := map[string]bool{}
 	failed := map[string]Outcome{}
@@ -37,7 +60,8 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 	// stage must still claim the same retained task, including on next resume.
 	ids := map[string]string{}
 	plans := make([][][]config.Invocation, len(stages))
-	for n, call := range stages {
+	for n, stage := range stages {
+		call := stage.Invocation
 		groups, _, err := e.Config.Plan(call.Skill, "reviewers", e.Repository, e.Upstream, call.Options)
 		if err != nil {
 			return all, err
@@ -46,7 +70,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		index := 0
 		for _, group := range groups {
 			for _, reviewer := range group {
-				key := value.MustDigest(reviewer)
+				key := reviewerAssignmentKey(reviewer, stage.Binding)
 				if (reviewer.Schedule == phase || reviewer.Schedule == "both") && ids[key] == "" {
 					ids[key] = fmt.Sprintf("%s/reviewer-stages/%d/%s/%d", request.ID, n, phase, index)
 				}
@@ -54,7 +78,8 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 			}
 		}
 	}
-	for n, call := range stages {
+	for n, stage := range stages {
+		call := stage.Invocation
 		groups := plans[n]
 		if !hasReviewerPhase(groups, phase) {
 			continue
@@ -62,6 +87,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		child := request
 		child.ID = fmt.Sprintf("%s/reviewer-stages/%d/%s", request.ID, n, phase)
 		child.Invocation = call
+		child.Binding = stage.Binding
 		child.ReviewerPhase = phase
 		child.seenReviewers = seen
 		child.failedReviewers = failed
@@ -132,7 +158,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			}
 			if schedule == phase || schedule == "both" && (phase == "start" || phase == "end") {
 				if phase != "each_cycle" {
-					key := value.MustDigest(call)
+					key := reviewerAssignmentKey(call, request.Binding)
 					if prior, exists := failed[key]; exists {
 						if call.Required {
 							prior.Optional = false
@@ -192,7 +218,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 		for _, group := range selected {
 			for _, call := range group {
 				if index < len(outcomes) {
-					key := value.MustDigest(call)
+					key := reviewerAssignmentKey(call, request.Binding)
 					if outcomes[index].Complete && outcomes[index].Error == "" {
 						seen[key] = true
 					} else {

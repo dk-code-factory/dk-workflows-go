@@ -20,9 +20,19 @@ func (w *SDKWorker) ContinuationCapture(ctx context.Context, request Request, co
 	if err != nil {
 		return tasks.Capture{}, err
 	}
-	captured, err := tasks.ContinuationCapture(ctx, w.Directory, w.ExecutionIdentity(request, contract))
-	if err != nil {
-		return captured, err
+	execution := w.ExecutionIdentity(request, contract)
+	captured := tasks.Capture{Cacheable: value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])}
+	if paths := sourcePaths(request); paths == nil {
+		captured, err = tasks.ContinuationCapture(ctx, w.Directory, execution)
+		if err != nil {
+			return captured, err
+		}
+	} else {
+		selected, err := tasks.CaptureSelectedSources(ctx, w.Directory, *paths, nil)
+		if err != nil {
+			return captured, err
+		}
+		captured.Fingerprint = value.MustDigest(value.Map{"source": selected.Resources, "routes": selected.Routes, "execution": execution})
 	}
 	options := request.Invocation.Options
 	behavior := value.Map{}

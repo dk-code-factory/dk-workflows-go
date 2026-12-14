@@ -489,11 +489,14 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		worker.AssignmentReader = func(name string) (agents.Tool, error) { return workflow.AssignmentReader(*runtimeDir, name) }
 		worker.Tools = func(r workflow.Request) ([]agents.Tool, error) {
 			editable := *write && r.Role == "implementation"
-			tools, err := workflow.RepositoryTools(*directory, editable)
+			tools, err := workflow.ScopedRepositoryTools(*directory, editable, r)
 			if err != nil {
 				return nil, err
 			}
-			return append(tools, workflow.DecisionTools(loc, *directory, decisions.ReadContext{Repository: *repo, Upstream: *upstream, PR: *pr})...), nil
+			// Semantic assignments consume only the controller-selected decision
+			// projection in their handoff. Catalog search/get tools remain available
+			// to decision controllers and host reads, not as uncaptured leaf inputs.
+			return tools, nil
 		}
 		worker.OnResult = worker.RecordResult
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
@@ -510,7 +513,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e != nil {
 				return e
 			}
-			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write, Refresh: controller.RefreshDecisionContext, Execution: func(r workflow.Request) (value.Map, error) {
+			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write, Refresh: controller.RefreshConsumedContext, Execution: func(r workflow.Request) (value.Map, error) {
 				return worker.ExecutionIdentity(r, *reuseContract), nil
 			}}
 			engine.Worker = &workflow.ManagedWorker{Recovery: recovery, Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
@@ -523,6 +526,13 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			engine.Lifecycle = control
 			engine.ExecutionIdentity = value.MustDigest(value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract})
 			engine.Freshness = func(ctx context.Context, r workflow.Request) (tasks.Capture, error) {
+				current, err := controller.RefreshConsumedContext(ctx, r)
+				if err != nil {
+					return tasks.Capture{}, err
+				}
+				if !value.Equal(current.Inputs, r.Inputs) {
+					return tasks.Capture{}, errors.New("stage inputs changed since assignment preparation; needs-refresh")
+				}
 				return worker.ContinuationCapture(ctx, r, *reuseContract)
 			}
 

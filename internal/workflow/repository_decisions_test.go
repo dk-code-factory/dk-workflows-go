@@ -299,6 +299,9 @@ func TestManagedDecisionSelectionIsRecheckedBeforeAcceptingResult(t *testing.T) 
 				return value.Map{"provider": "codex", "model": "fixture", "contract": "selection-test"}, nil
 			}}
 			worker := workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
+				if !value.Text(value.Obj(r.Inputs["repository_decisions"])["selection_fingerprint"]) {
+					t.Fatal("initial managed decision enrichment never reached the worker", r.Inputs)
+				}
 				path := "elsewhere"
 				if relevant {
 					path = "source.go"

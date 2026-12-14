@@ -121,10 +121,10 @@ receipt through the existing task store. Missing explicit model/runtime contract
 or ignored inputs prevent reuse, even when captured hashes match. The plugin
 accepts the existing caller reuse-contract assertion only with the original request.
 Scheduled reviewer phases retain their separate historical assignment identity and
-validate original evidence without treating it as fresh source coverage. Changed inputs block affected continuation
-rather than overwrite originals or silently renew budgets. This conservative
-freshness boundary does not implement selective current-head invalidation or
-external PR lifecycle reconciliation. Completed outcomes are historical on first
+validate original evidence without treating it as fresh source coverage. Changed consumed inputs invalidate affected stage admission and its dependents
+without overwriting originals or silently renewing budgets. Scoped source/input
+selectors preserve unrelated completed siblings. External PR lifecycle
+reconciliation remains a separate controller obligation. Completed outcomes are historical on first
 and subsequent delivery; live CI/publication obligations retain their separate
 gates. A missing/damaged outcome or control record blocks recovery. Legacy plugin
 records without checkpoints are inspectable without automatic replay.
@@ -222,3 +222,70 @@ references; unknown or damaged history is not coerced. Local retry counts and
 ceilings must be nonnegative integral values, and current configuration cannot
 raise a valid retained lower ceiling. Managed/controller rows legitimately omit
 local ceilings because their native stores/journals own those budgets.
+
+
+Stage freshness uses the existing capture, outcome and task references. Accepted
+root request identity continues to pin instructions, selectors and permissions;
+leaf assignment identity is separate from changing predecessor/live evidence.
+Only the selected stage binding and consumed dependency results reach a leaf.
+Explicit empty path/input selections remain distinct from omitted selectors.
+Mandatory dependency evidence includes boundary review_context with body reports.
+A genuinely missing selected source root is captured as missing; a traversal error
+inside an existing root blocks acceptance and reuse. Managed Git-resource capture,
+selected-path admission, non-PR capture and decision-path expansion share the same
+root-entry test. An existing tracked or unlisted symlink with an unavailable target
+is not an absent selection, and a failed descendant traversal cannot collapse a
+readable subtree into a missing marker. Existing file-resource fields and unscoped
+resource fingerprints are unchanged. Scoped captures traverse logical broker paths
+and retain their checkout-relative physical destinations, including paths beneath
+directory aliases. File bytes, executable modes, directory membership and alias
+repointing therefore govern admission, acceptance and reuse. Physical destinations
+must remain within the checkout and outside Git administrative paths. Managed
+captures require every selected physical file to be independently enumerated as a
+regular Git source; an ignored selected target blocks admission before byte capture.
+Unrelated ignored entries retain the global no-reuse guard. The prepared managed
+broker admits exactly the captured logical file names; later file creation requires
+refresh before it can be read. Listings return these same logical names for reads.
+Non-PR capture and knowledge-path expansion share the logical traversal and bounded
+node/depth policy. Compact path routes avoid repeated semantic work against
+unobserved alias targets without copying source bytes into workflow state.
+Selected effective policy,
+behavior, model/runtime contract and original/native validation stay mandatory.
+Repository-decision queries honor explicit empty scopes instead of expanding them
+to all changed files. Semantic workers cannot independently expand their selected
+knowledge through ambient catalog search/get tools.
+
+PR pins and explicitly consumed feedback are read before assignment capture and
+again before acceptance; inconsistent feedback/pin snapshots require refresh.
+Controller and managed captures are compared before native admission; an observed
+mismatch prevents launch even if a task claim has already been reserved. These
+filesystem observations do not atomically cover claim-store lock waits or native
+launch. A later edit can still permit execution; the acceptance capture rejects
+changed evidence and retains the stale output and original claim. Changed completed work returns
+needs-refresh and pauses selected dependents; unrelated siblings keep valid
+originals. Reassessment still needs existing explicit run/cycle authorization.
+Fresh-session continuation of a successful semantic run rechecks these captures;
+live CI and feedback reobserve current evidence. Neither semantic reuse nor a
+historical boundary review grants publication/readiness coverage. Publication
+controllers remain unavailable where complete prerequisite gates are unported.
+
+An input change during managed execution adds one immutable stale-output artifact
+and its hash reference to the existing active claim/attempt. It preserves returned
+bytes and terminal receipt separately from successful-result eligibility, keeps
+claims and budgets intact, and is validated before explicit recovery. This small
+reference avoids reconstructing an already executed semantic attempt after a
+fresh-session restart; expected avoided semantic work justifies the storage and
+hashing cost. No measured API dollar savings are claimed. Missing or damaged
+original/native/stale evidence blocks admission instead of resetting history.
+
+
+Hoisted reviewer stages retain their original direct-slot binding, including an
+explicit empty scope and prefix-adjusted task numbering. Reviewer deduplication
+and first-declared boundary identities include a nonempty binding record;
+unbound assignments keep their legacy identity. Directory bindings expand through
+the bounded resource traversal into actual file paths before decision matching,
+so file, directory and glob commitments governing descendants remain selected.
+Initial managed decision enrichment is delivered to the worker before its claim;
+subsequent capture compares that exact prepared handoff. Terminal recovery validates
+original/native references before queueing freshness reentry, which can reuse the
+paid semantic outcome while rechecking its current consumed evidence.
