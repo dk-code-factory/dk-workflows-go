@@ -366,7 +366,7 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 	case "resume_workflow":
 		return m.Resume(ctx, p.ID, tasks.Continuation{Retry: p.Retry, Recover: p.Recover})
 	case "workflow_status":
-		return m.Status(p.ID)
+		return m.StatusContext(ctx, p.ID)
 	case "wait_workflow":
 		seconds := 20
 		if p.Wait != nil {
@@ -374,9 +374,9 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 		}
 		return m.Wait(ctx, p.ID, time.Duration(seconds)*time.Second)
 	case "cancel_workflow":
-		return m.Cancel(p.ID)
+		return m.CancelContext(ctx, p.ID)
 	case "list_workflows":
-		rows, err := m.List(p.Directory)
+		rows, err := m.ListContext(ctx, p.Directory)
 		return value.Map{"runs": rows}, err
 	}
 	return nil, errors.New("unknown workflow tool")

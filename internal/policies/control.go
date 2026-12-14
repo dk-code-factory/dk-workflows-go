@@ -99,8 +99,21 @@ func Bind(ctx context.Context, w *tasks.Workflow, p *Profile) error {
 	})
 }
 func Read(ctx context.Context, w *tasks.Workflow) (*State, error) {
+	return read(ctx, w, false)
+}
+
+// TryRead preserves the same retained-state validation without waiting for an
+// unavailable control lock, for an immediate status observation.
+func TryRead(ctx context.Context, w *tasks.Workflow) (*State, error) {
+	return read(ctx, w, true)
+}
+func read(ctx context.Context, w *tasks.Workflow, immediate bool) (*State, error) {
+	inspect := w.InspectPolicies
+	if immediate {
+		inspect = w.TryInspectPolicies
+	}
 	var s *State
-	err := w.InspectPolicies(ctx, func(m value.Map) error { var err error; s, err = Load(m); return err })
+	err := inspect(ctx, func(m value.Map) error { var err error; s, err = Load(m); return err })
 	return s, err
 }
 func governing(b Binding) string { return value.MustDigest(b) }

@@ -377,6 +377,20 @@ func (m *Manager) loop() {
 }
 
 func (m *Manager) Status(id string) (value.Map, error) {
+	return m.status(context.Background(), id, true)
+}
+
+// StatusContext bounds evidence-lock contention and honors caller cancellation.
+// The compatibility Status method performs a validated nonblocking observation.
+func (m *Manager) StatusContext(ctx context.Context, id string) (value.Map, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return m.status(ctx, id, false)
+}
+func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.Map, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !runID.MatchString(id) {
 		return nil, errors.New("invalid workflow run id")
 	}
@@ -409,9 +423,9 @@ func (m *Manager) Status(id string) (value.Map, error) {
 	}
 	result := public(r, true)
 	if r.PolicyVersion == 1 {
-		state, err := m.retainedPolicies(context.Background(), r)
+		state, err := m.readRetainedPolicies(ctx, r, immediate)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("retained decision-policy status unavailable: %w", err)
 		}
 		result["decision_policies"] = value.Clone(state)
 	}
@@ -463,28 +477,39 @@ func (m *Manager) Wait(ctx context.Context, id string, duration time.Duration) (
 	if duration < 0 || duration > 20*time.Second {
 		return nil, errors.New("wait_seconds must be between 0 and 20")
 	}
-	deadline := time.NewTimer(duration)
-	defer deadline.Stop()
+	if duration == 0 {
+		return m.status(ctx, id, true)
+	}
+	waiting, cancel := context.WithTimeout(ctx, duration)
+	defer cancel()
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		r, err := m.Status(id)
+		r, err := m.StatusContext(waiting, id)
 		if err != nil || terminal(value.String(r["state"])) {
 			return r, err
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-deadline.C:
+		case <-waiting.Done():
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			return r, nil
 		case <-tick.C:
 		}
 	}
 }
 func (m *Manager) Cancel(id string) (value.Map, error) {
+	return m.CancelContext(context.Background(), id)
+}
+func (m *Manager) CancelContext(ctx context.Context, id string) (value.Map, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	m.mu.Lock()
 	if j := m.active[id]; j != nil {
-		stopping, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		stopping, stop := context.WithTimeout(ctx, 5*time.Second)
 		control, err := tasks.OpenWorkflow(m.locations, id, j.r.Input.Directory)
 		if err == nil {
 			err = control.Transition(stopping, "canceled")
@@ -505,10 +530,10 @@ func (m *Manager) Cancel(id string) (value.Map, error) {
 		if err != nil {
 			return nil, fmt.Errorf("workflow stopped but cancellation could not be retained; preserve effects for reconciliation: %w", err)
 		}
-		return m.Status(id)
+		return m.StatusContext(ctx, id)
 	}
 	m.mu.Unlock()
-	r, err := m.Status(id)
+	r, err := m.StatusContext(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -671,6 +696,11 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	return public(r, false), nil
 }
 func (m *Manager) List(directory string) ([]value.Map, error) {
+	return m.ListContext(context.Background(), directory)
+}
+func (m *Manager) ListContext(ctx context.Context, directory string) ([]value.Map, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	if directory != "" {
 		if !filepath.IsAbs(directory) {
 			return nil, errors.New("directory must be absolute")
@@ -693,7 +723,7 @@ func (m *Manager) List(directory string) ([]value.Map, error) {
 		if !e.IsDir() || !runID.MatchString(e.Name()) {
 			continue
 		}
-		r, err := m.Status(e.Name())
+		r, err := m.StatusContext(ctx, e.Name())
 		if err != nil {
 			return nil, err
 		}

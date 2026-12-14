@@ -637,6 +637,12 @@ existing bounded traversal and readable-cache contract. New scoped questions
 consume no native attempt or retry. Existing native originals, completed sibling
 results, claims and consumed allowances remain under their original ownership.
 An explicit original-request whole-workflow stop prevails over every scope.
+Policy status reads use the MCP caller context, with a 20-second status/list cap;
+positive waits include lock contention in their requested duration. Zero waits
+and the compatible context-free Status entry point use a validated nonblocking
+control read. Unavailable evidence returns an explicit error. Blocking and
+nonblocking reads share control/profile validation and never omit a policy.
+Cancellation reaches status workers before the server waits for their exit.
 
 Trusted runtime root/origin references preserve original task scopes through
 ownership routing, nesting, reviewer hoisting and shared reviewer assignments.

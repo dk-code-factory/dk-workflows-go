@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -70,35 +72,136 @@ func TestDecisionPolicyCLIStructuredAdmissionAndUnknownEvidence(t *testing.T) {
 		t.Fatal("deterministic admission launched native work", err)
 	}
 }
+
+type policyCLIExit struct {
+	err         error
+	diagnostics string
+}
+type policyCLITransport struct {
+	input  *io.PipeWriter
+	output *io.PipeReader
+	cancel context.CancelFunc
+	done   chan struct{}
+	exit   policyCLIExit // read only after done closes
+}
+
+func policyCLIStart(parent context.Context, run func(context.Context, io.Reader, io.Writer, io.Writer) error) *policyCLITransport {
+	ctx, cancel := context.WithCancel(parent)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	c := &policyCLITransport{input: inW, output: outR, cancel: cancel, done: make(chan struct{})}
+	// io.Pipe writes do not observe context. These unblockers also cover exits
+	// before plugin.New/Serve install their normal scanner and close defers.
+	stopClose := context.AfterFunc(ctx, func() {
+		_ = inR.CloseWithError(ctx.Err())
+		_ = outW.CloseWithError(ctx.Err())
+	})
+	go func() {
+		defer stopClose()
+		var diagnostics bytes.Buffer
+		err := run(ctx, inR, outW, &diagnostics)
+		c.exit = policyCLIExit{err: err, diagnostics: diagnostics.String()}
+		transportErr := err
+		if c.exit.diagnostics != "" {
+			transportErr = errors.Join(err, fmt.Errorf("plugin diagnostics: %s", c.exit.diagnostics))
+		}
+		_ = inR.CloseWithError(transportErr)
+		_ = outW.CloseWithError(transportErr)
+		close(c.done)
+	}()
+	return c
+}
+func (c *policyCLITransport) close() policyCLIExit {
+	_ = c.input.Close()
+	// Let normal EOF drain first; cancellation remains an independent unblocker
+	// for a server that cannot finish its normal input/shutdown path.
+	stopCancel := time.AfterFunc(100*time.Millisecond, func() {
+		c.cancel()
+		_ = c.output.Close()
+	})
+	defer stopCancel.Stop()
+	defer c.cancel()
+	defer c.output.Close()
+	select {
+	case <-c.done:
+		return c.exit
+	case <-time.After(10 * time.Second):
+		return policyCLIExit{err: errors.New("server did not stop within fixture shutdown bound")}
+	}
+}
+
+func TestDecisionPolicyCLITransportUnblocksEarlyFailureAndCancellation(t *testing.T) {
+	t.Parallel()
+	for _, failure := range []string{"manager-startup", "flag-diagnostics", "cancellation-before-read"} {
+		t.Run(failure, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			args := []string{"serve", "--runtime", filepath.Join(t.TempDir(), "uninstalled")}
+			if failure == "manager-startup" {
+				loc.Env = func(key string) string {
+					if key == "XDG_STATE_HOME" {
+						return "invalid-relative-path"
+					}
+					return ""
+				}
+			} else if failure == "flag-diagnostics" {
+				args = append(args, "--unknown-policy-fixture-flag")
+			}
+			c := policyCLIStart(ctx, func(ctx context.Context, input io.Reader, output, diagnostics io.Writer) error {
+				if failure == "cancellation-before-read" {
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				return pluginCommand(ctx, args, input, output, diagnostics, loc)
+			})
+			defer c.close()
+			entered, written := make(chan struct{}), make(chan error, 1)
+			go func() {
+				close(entered)
+				written <- json.NewEncoder(c.input).Encode(value.Map{"jsonrpc": "2.0", "id": "init", "method": "initialize"})
+			}()
+			<-entered
+			if failure == "cancellation-before-read" {
+				cancel()
+			}
+			select {
+			case err := <-written:
+				if err == nil {
+					t.Fatal("unread initial frame was accepted")
+				}
+				if failure == "flag-diagnostics" && !strings.Contains(err.Error(), "unknown-policy-fixture-flag") {
+					t.Fatal("initial write hid startup diagnostics", err)
+				}
+			case <-time.After(2 * time.Second):
+				// Cleanup can release even a broken helper before reporting failure.
+				_ = c.input.Close()
+				t.Fatal("initial synchronous pipe write outlived local failure/cancellation bound")
+			}
+			exit := c.close()
+			if exit.err == nil || failure == "manager-startup" && !strings.Contains(exit.err.Error(), "XDG_STATE_HOME must be absolute") || failure == "flag-diagnostics" && !strings.Contains(exit.diagnostics, "unknown-policy-fixture-flag") || failure == "cancellation-before-read" && !errors.Is(exit.err, context.Canceled) {
+				t.Fatal("startup/cancellation cause or diagnostics lost", exit)
+			}
+		})
+	}
+}
+
 func TestDecisionPolicyPluginForwardsRetainedProfileToCLIAndAnswers(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	t.Cleanup(cancel) // close the transport before canceling its parent (LIFO)
 	loc := storage.Locations{Home: t.TempDir()}
 	checkout := t.TempDir()
 	runtime := filepath.Join(t.TempDir(), "not-installed")
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		var diagnostics bytes.Buffer
-		err := pluginCommand(ctx, []string{"serve", "--runtime", runtime}, inR, outW, &diagnostics, loc)
-		_ = outW.Close()
-		done <- err
-	}()
-	t.Cleanup(func() {
-		_ = inW.Close()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Error("server did not stop")
-		}
-		_ = outR.Close()
+	transport := policyCLIStart(ctx, func(ctx context.Context, input io.Reader, output, diagnostics io.Writer) error {
+		return pluginCommand(ctx, []string{"serve", "--runtime", runtime}, input, output, diagnostics, loc)
 	})
-	encoder, decoder := json.NewEncoder(inW), json.NewDecoder(outR)
+	t.Cleanup(func() {
+		if exit := transport.close(); exit.err != nil {
+			t.Error(exit.err, exit.diagnostics)
+		}
+	})
+	encoder, decoder := json.NewEncoder(transport.input), json.NewDecoder(transport.output)
 	counter := 0
 	rpc := func(method string, params any) value.Map {
 		t.Helper()

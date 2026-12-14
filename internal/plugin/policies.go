@@ -18,7 +18,7 @@ func (m *Manager) Answer(ctx context.Context, id string, a policies.Answer) (val
 	if !runID.MatchString(id) {
 		return nil, errors.New("invalid workflow run id")
 	}
-	status, err := m.Status(id)
+	status, err := m.StatusContext(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func (m *Manager) Answer(ctx context.Context, id string, a policies.Answer) (val
 	if err = policies.AnswerQuestion(ctx, control, policies.Resolver{Locations: m.locations, Repository: repository, Directory: r.Input.Directory}, a); err != nil {
 		return nil, err
 	}
-	return m.Status(id)
+	return m.StatusContext(ctx, id)
 }
 
 func (m *Manager) policyRecord(id string) (record, error) {
@@ -67,11 +67,18 @@ func (m *Manager) policyRecord(id string) (record, error) {
 }
 
 func (m *Manager) retainedPolicies(ctx context.Context, r record) (*policies.State, error) {
+	return m.readRetainedPolicies(ctx, r, false)
+}
+func (m *Manager) readRetainedPolicies(ctx context.Context, r record, immediate bool) (*policies.State, error) {
 	control, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
 	if err != nil {
 		return nil, err
 	}
-	state, err := policies.Read(ctx, control)
+	read := policies.Read
+	if immediate {
+		read = policies.TryRead
+	}
+	state, err := read(ctx, control)
 	if err != nil {
 		return nil, err
 	}

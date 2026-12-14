@@ -1,0 +1,217 @@
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func policyStatusFixture(t *testing.T) (*Manager, string, *tasks.Workflow) {
+	t.Helper()
+	var m *Manager
+	m = testManager(t, func(ctx context.Context, id string, in Input) (value.Map, error) {
+		w, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
+		if err != nil {
+			return nil, err
+		}
+		if err = w.Admit(ctx, "same-original-authority"); err != nil {
+			return nil, err
+		}
+		_, gate := policies.Evaluate(ctx, w, in.SelectedPolicies, policies.Resolver{Locations: m.locations, Repository: in.SelectedPolicies.Repository}, policies.Context{Task: id, Evidence: value.Hash([]byte("same-selection"))})
+		state := "succeeded"
+		if gate != nil {
+			state = "blocked"
+		}
+		out := value.Map{"complete": gate == nil, "report": value.Map{"workflow_state": state}}
+		raw, _ := json.Marshal(out)
+		return out, w.FinishRun(ctx, state, raw)
+	})
+	in := policyInput(t)
+	accepted, err := m.Start(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(accepted["id"])
+	if result := waitTerminal(t, m, id); result["state"] != "blocked" {
+		t.Fatal(result)
+	}
+	w, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := policies.Read(context.Background(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range state.Questions {
+		if err = policies.AnswerQuestion(context.Background(), w, policies.Resolver{Locations: m.locations, Repository: state.Profile.Repository}, policies.Answer{Question: q.ID, Governing: q.Governing, Statement: "Yes, includes this source", Interpretation: "includes this source"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m, id, w
+}
+
+func TestDecisionPolicyStatusWaitBoundsIncludeControlLock(t *testing.T) {
+	t.Parallel()
+	m, id, w := policyStatusFixture(t)
+	before, err := os.ReadFile(filepath.Join(w.Root, "control.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { unlock() }()
+	type result struct {
+		status value.Map
+		err    error
+	}
+	for _, mode := range []string{"wait-deadline", "caller-deadline", "cancelled", "zero-wait", "legacy-status"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+			defer cancel()
+			if mode == "cancelled" {
+				cancel()
+			}
+			done := make(chan result, 1)
+			go func() {
+				var r value.Map
+				var err error
+				switch mode {
+				case "zero-wait":
+					r, err = m.Wait(context.Background(), id, 0)
+				case "legacy-status":
+					r, err = m.Status(id)
+				case "wait-deadline":
+					r, err = m.Wait(context.Background(), id, 40*time.Millisecond)
+				default:
+					r, err = m.Wait(ctx, id, 20*time.Second)
+				}
+				done <- result{r, err}
+			}()
+			select {
+			case r := <-done:
+				if r.status != nil || r.err == nil {
+					t.Fatal("unavailable policy evidence silently omitted", r)
+				}
+				if (mode == "wait-deadline" || mode == "caller-deadline") && !errors.Is(r.err, context.DeadlineExceeded) || mode == "cancelled" && !errors.Is(r.err, context.Canceled) {
+					t.Fatal("caller/wait bound lost", mode, r.err)
+				}
+			case <-time.After(time.Second):
+				// Release the held lock before failing, to reap a regressed reader.
+				unlock()
+				unlock = func() {}
+				<-done
+				t.Fatal("status policy read ignored local wait/cancellation bound", mode)
+			}
+		})
+	}
+	// A current read may wait normally and then return the complete retained
+	// profile/question/answer after the owner releases its transaction.
+	done := make(chan result, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	go func() { r, err := m.Wait(ctx, id, time.Second); done <- result{r, err} }()
+	unlock()
+	unlock = func() {}
+	select {
+	case r := <-done:
+		if r.err != nil || r.status["state"] != "blocked" || len(value.Obj(value.Obj(r.status["decision_policies"])["questions"])) != 1 {
+			t.Fatal("released lock did not restore complete policy evidence", r)
+		}
+	case <-ctx.Done():
+		t.Fatal("released status read did not complete", ctx.Err())
+	}
+	if r, err := m.Wait(context.Background(), id, 0); err != nil || r["decision_policies"] == nil {
+		t.Fatal("zero wait could not read available validated policy", r, err)
+	}
+	after, err := os.ReadFile(filepath.Join(w.Root, "control.json"))
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("status changed original authority/questions/answers/allowances", err)
+	}
+}
+
+func TestDecisionPolicyMCPStatusCancellationAndShutdownReleaseContendedReads(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"workflow_status", "wait_workflow", "list_workflows", "answer_workflow"} {
+		t.Run(tool, func(t *testing.T) {
+			m, id, w := policyStatusFixture(t)
+			c := clientFixture(t, m)
+			c.initialize(t)
+			unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			args := value.Map{"id": id}
+			if tool == "list_workflows" {
+				args = value.Map{}
+			} else if tool == "answer_workflow" {
+				args = value.Map{"id": id, "question": "retained-question", "governing": "retained-governing", "statement": "explicit answer", "interpretation": "explicit answer"}
+			}
+			c.send(t, "blocked", "tools/call", toolParams(tool, args))
+			c.send(t, "", "notifications/cancelled", value.Map{"requestId": "blocked"})
+			select {
+			case reply := <-c.replies:
+				result := value.Obj(reply["result"])
+				if reply["id"] != "blocked" || result["isError"] != true || result["structuredContent"] != nil || !strings.Contains(value.String(value.Obj(value.List(result["content"])[0])["text"]), "context canceled") {
+					t.Fatal("MCP policy read ignored cancellation or hid evidence loss", reply)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("actual MCP dispatch discarded status-read cancellation")
+			}
+		})
+	}
+	t.Run("parent-shutdown", func(t *testing.T) {
+		m, id, w := policyStatusFixture(t)
+		unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		input, writer := io.Pipe()
+		defer writer.Close()
+		stopInput := context.AfterFunc(ctx, func() { _ = input.Close() })
+		defer stopInput()
+		var output bytes.Buffer
+		done := make(chan error, 1)
+		go func() { done <- Serve(ctx, input, &output, m) }()
+		encoder := json.NewEncoder(writer)
+		for _, message := range []value.Map{
+			{"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": value.Map{"protocolVersion": "2025-06-18"}},
+			{"jsonrpc": "2.0", "method": "notifications/initialized"},
+			{"jsonrpc": "2.0", "id": "blocked", "method": "tools/call", "params": toolParams("workflow_status", value.Map{"id": id})},
+		} {
+			if err := encoder.Encode(message); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Successful frame delivery proves Serve installed its normal scanner
+		// shutdown path; the early-startup fixture unblocker is no longer needed.
+		stopInput()
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("server workers.Wait outlived parent cancellation under policy lock")
+		}
+	})
+}

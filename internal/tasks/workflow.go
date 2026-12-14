@@ -95,6 +95,12 @@ func (w *Workflow) controlTransaction(ctx context.Context, write bool, fn func(v
 		return err
 	}
 	defer unlock()
+	return w.lockedControl(write, fn)
+}
+
+// lockedControl shares validation for blocking transactions and nonblocking
+// policy status reads. The caller owns the control lock for the whole read.
+func (w *Workflow) lockedControl(write bool, fn func(value.Map) error) error {
 	path := filepath.Join(w.Root, "control.json")
 	m, err := storage.Read(path)
 	if err != nil {
@@ -595,4 +601,18 @@ func (w *Workflow) PolicyControl(ctx context.Context, fn func(value.Map) error) 
 // InspectPolicies validates and reads the existing control without rewriting it.
 func (w *Workflow) InspectPolicies(ctx context.Context, fn func(value.Map) error) error {
 	return w.controlTransaction(ctx, false, fn)
+}
+
+// TryInspectPolicies reads a fully validated control snapshot without waiting
+// for another transaction. Unavailable evidence is an error, never an empty set.
+func (w *Workflow) TryInspectPolicies(ctx context.Context, fn func(value.Map) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return w.lockedControl(false, fn)
 }

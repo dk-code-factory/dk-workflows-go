@@ -74,6 +74,12 @@ Policy authority, current governing sources and whole-workflow stops are checked
 before preparation. Ambiguity questions are retained after preparation and before
 native admission, so an unprepared snapshot cannot answer for refreshed inputs.
 
+Status reads honor MCP call cancellation. A positive `wait_seconds` includes time
+spent waiting for retained policy evidence; contention that exhausts that bound
+returns an explicit error. With `wait_seconds:0`, evidence is read without waiting
+for its control lock. Unavailable or corrupt evidence never becomes an omitted
+or empty policy set.
+
 Submit the user's explicit excerpt with `answer_workflow`:
 
 ```json
