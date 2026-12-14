@@ -35,7 +35,9 @@ func TestExcluded(t *testing.T){t.Fatal("broad suite escaped")}
 	}
 	request := Request{ID: "implementation", Role: "implementation", Validation: options, ValidationProfile: &profile}
 	runtime := Runtime{Directory: directory, Validation: &ValidationBroker{Config: loader, Directory: directory, GoTests: true}}
-	worker := SDKWorker{Config: loader, Directory: directory, Tools: func(r Request) ([]agents.Tool, error) { return runtime.RepositoryTools(false, r) }}
+	worker := SDKWorker{Config: loader, Directory: directory, ToolsContext: func(ctx context.Context, r Request) ([]agents.Tool, error) {
+		return runtime.RepositoryToolsContext(ctx, false, r)
+	}}
 	cfg, _, err := worker.Prepare(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)

@@ -130,7 +130,9 @@ func TestValidationSyntaxRepairRefreshKeepsOriginalSDKAuthority(t *testing.T) {
 	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
 	r, request := nativeValidationFixture(t, "local", map[string]string{"answer.go": "package fixture\nfunc Answer() int{return 1\n", "answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){if Answer()!=1{t.Fatal(\"wrong answer\")}}\n"}, selected)
 	original := value.MustDigest(request)
-	worker := SDKWorker{Config: r.Validation.Config, Directory: r.Directory, Tools: func(request Request) ([]agents.Tool, error) { return r.RepositoryTools(true, request) }}
+	worker := SDKWorker{Config: r.Validation.Config, Directory: r.Directory, ToolsContext: func(ctx context.Context, request Request) ([]agents.Tool, error) {
+		return r.RepositoryToolsContext(ctx, true, request)
+	}}
 	cfg, _, err := worker.Prepare(context.Background(), request)
 	if err != nil {
 		t.Fatal("syntax failure withheld independently authorized SDK source tools", err)

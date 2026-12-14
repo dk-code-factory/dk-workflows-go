@@ -547,7 +547,9 @@ original outcomes and consumed allowances. Standard-library resources and known
 Go-generated/toolchain assembly headers remain trusted toolchain inputs, not a
 claim of full environment receipts. Ordinary cached third-party dependencies
 use native module identity/version and the fixed canonical module-cache root to
-verify extracted directory and cached declaration locations. Their active
+verify extracted directory and cached declaration locations. Legacy archives may lack an extracted `go.mod`;
+the canonical cached declaration remains required, and explicit extracted-file
+absence is captured so its creation revokes old admission. Their active
 compiler resources and module declarations are bounded physical regular files
 with no symlink traversal; compact hashes stay controller-private and never
 expand worker source scope. External mutations revoke dispatch and retained
@@ -559,7 +561,12 @@ trailing comments; replacements, nested modules and opaque includes fail explici
 A local toolchain, disabled workspace/user config/ambient Go flags, offline module
 lookup and compilation with cgo disabled bound the supported environment. Metadata has a
 30-second context and 4 MB output bound; tests retain a two-minute context,
-90-second test timeout, bounded pipe wait and 64 KB output. These commands provide
+90-second test timeout, bounded pipe wait and 64 KB output. Production SDK
+`ToolsContext`, Runtime `RepositoryToolsContext` and deterministic CLI calls pass
+the active workflow context through initial metadata preparation. Cancellation
+propagates as cancellation and prevents later per-selection launches instead of
+becoming an availability diagnostic. Context-free compatibility helpers remain
+for trusted callers; production metadata does not use them. These commands provide
 neither OS isolation for selected test code nor complete descendant-process
 recovery. The process-policy AST fixture permits literal `go` only in that single
 fixed-command constructor, without a generic command or model argument escape.
@@ -571,6 +578,13 @@ authority and source scope after authorized repair. Delivered stale evidence can
 before refresh. Refresh changes no task/request identity, permissions, native
 claims, retries or consumed allowances; it is not authorization for another test
 or scope. Malformed retained authority still fails closed.
+
+Configured task children can invoke deterministic validation with their engine
+predecessor outcomes. The engine binds those exact bytes to private in-process
+provenance after dependency checks. The controller verifies it independently of
+the operation-only model schema, rejects forged/changed predecessor claims and
+rederives provenance from retained children on resume. No new durable authority,
+permission or allowance is created; stage source/input bindings remain in force.
 
 The same recipe/tool setup serves the deterministic plugin→CLI controller and
 ordinary implementation SDK tools, with independent repair and same-authority

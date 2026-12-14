@@ -29,9 +29,12 @@ type SDKWorker struct {
 	Repository, Upstream string
 	AssignmentSetup      func(context.Context, agents.Provider, Request) (map[string]any, string, error)
 	AssignmentReader     func(string) (agents.Tool, error)
-	Tools                func(Request) ([]agents.Tool, error)
-	OnInput              func(context.Context, string) (string, error)
-	OnResult             func(Request, agents.Result) error
+	// Tools is the legacy context-free setup factory. Production native
+	// validation admission uses ToolsContext to retain workflow cancellation.
+	Tools        func(Request) ([]agents.Tool, error)
+	ToolsContext func(context.Context, Request) ([]agents.Tool, error)
+	OnInput      func(context.Context, string) (string, error)
+	OnResult     func(Request, agents.Result) error
 	// OnEvent observes SDK events, including tool attempts rejected before a
 	// handler runs. It may run concurrently; keep it quick and concurrency-safe.
 	OnEvent func(Request, agents.Event)
@@ -198,6 +201,9 @@ func (w *SDKWorker) Prepare(ctx context.Context, request Request) (agents.AgentC
 	return w.prepare(ctx, request, nil)
 }
 func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context.CancelFunc) (agents.AgentConfig, string, error) {
+	if err := ctx.Err(); err != nil {
+		return agents.AgentConfig{}, "", err
+	}
 	selected := config.Effective{Options: request.Invocation.Options}
 	var e error
 	if request.Invocation.Skill != "" {
@@ -240,11 +246,19 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 		}
 	}
 	var tools []agents.Tool
-	if w.Tools != nil {
+	if w.ToolsContext != nil {
+		tools, e = w.ToolsContext(ctx, request)
+		if e != nil {
+			return agents.AgentConfig{}, "", e
+		}
+	} else if w.Tools != nil {
 		tools, e = w.Tools(request)
 		if e != nil {
 			return agents.AgentConfig{}, "", e
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return agents.AgentConfig{}, "", err
 	}
 	if nativeSkill != "" && w.AssignmentReader != nil {
 		reader, err := w.AssignmentReader(nativeSkill)

@@ -130,7 +130,13 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	rebuild := func(ctx context.Context) error {
 		var failures []error
 		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err := rebuildOne(ctx, id); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				diagnostics[id] = err.Error()
 				failures = append(failures, err)
 			} else {
@@ -142,7 +148,9 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 		}
 		return nil
 	}
-	_ = rebuild(ctx)
+	if err := rebuild(ctx); err != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
 	emptySchema := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
 	status := func() value.Map {
 		available := make([]string, 0, len(runs))

@@ -150,13 +150,23 @@ func TestValidationCachedThirdPartyInputsStayPrivateAndFresh(t *testing.T) {
 // offline module download to establish the real cache layout and go.sum entries.
 // It never writes a shared module cache or accesses the network.
 func seedCachedGoDependency(t *testing.T, checkout string) string {
+	return seedCachedGoDependencyKind(t, checkout, false)
+}
+
+func seedCachedGoDependencyKind(t *testing.T, checkout string, legacy bool) string {
 	t.Helper()
 	cache, proxy := t.TempDir(), t.TempDir()
 	t.Setenv("GOMODCACHE", cache)
 	const module = "example.com/dependency"
 	const version = "v1.0.0"
 	mod := "module " + module + "\n\ngo 1.22\n"
+	if legacy {
+		mod = "module " + module + "\n"
+	}
 	files := map[string]string{"go.mod": mod, "answer.go": "package dependency\nimport _ \"embed\"\n//go:embed answer.txt\nvar answer string\nfunc Answer()string{return answer}\n", "answer.txt": "one", "unused_test.go": "package dependency\nimport(_ \"missing.example/unused-tests\";\"testing\")\nfunc TestUnused(t *testing.T){t.Fatal(\"must not run\")}\n"}
+	if legacy {
+		delete(files, "go.mod")
+	}
 	versionDir := filepath.Join(proxy, module, "@v")
 	if err := os.MkdirAll(versionDir, 0700); err != nil {
 		t.Fatal(err)
@@ -229,5 +239,109 @@ func TestValidationRepositoryCachedDependenciesExecuteThroughRuntimeTools(t *tes
 	result, err := runValidation(validationTool(t, tools, "run_validation"), GoTestOperationID(selected))
 	if err != nil || value.Obj(result)["selected_test_result"] != "pass" {
 		t.Fatal("repository SDK/jsonschema compilation not supported", result, err)
+	}
+}
+
+func TestValidationLegacyCachedModuleWithoutExtractedDeclaration(t *testing.T) {
+	for _, location := range []string{"ci", "local"} {
+		t.Run(location, func(t *testing.T) {
+			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+			r, request := nativeValidationFixture(t, location, map[string]string{"answer.go": "package fixture\n", "answer_test.go": "package fixture\nimport(\"testing\";\"os\";\"example.com/dependency\")\nfunc TestSelected(t *testing.T){if dependency.Answer()!=\"one\"{t.Fatal(\"legacy dependency changed\")};if e:=os.WriteFile(\"legacy-ran\",[]byte(\"native compiled legacy cache\"),0600);e!=nil{t.Fatal(e)}}\n"}, selected)
+			module := seedCachedGoDependencyKind(t, r.Directory, true)
+			if _, err := os.Lstat(filepath.Join(module, "go.mod")); !os.IsNotExist(err) {
+				t.Fatal("legacy archive contains extracted declaration", err)
+			}
+			ctx := context.Background()
+			tools, err := r.RepositoryToolsContext(ctx, false, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := validationTool(t, tools, "run_validation")
+			id := GoTestOperationID(selected)
+			result, err := runValidation(run, id)
+			if err != nil || value.Obj(result)["selected_test_result"] != "pass" {
+				t.Fatal("legacy cached module not compiled", result, err)
+			}
+			if bytes, err := os.ReadFile(filepath.Join(r.Directory, "legacy-ran")); err != nil || string(bytes) != "native compiled legacy cache" {
+				t.Fatal("no actual legacy native execution", string(bytes), err)
+			}
+			if output, err := tasks.Git(ctx, r.Directory, "init"); err != nil {
+				t.Fatal(string(output), err)
+			}
+			r.Validation.ReuseContract = "fixture-legacy-native-toolchain-and-external-inputs-v1"
+			request.ID = tasks.ID()
+			request.Invocation = config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}, Required: true}
+			request.Inputs = value.Map{"operation": id}
+			control, err := tasks.CreateWorkflow(ctx, r.Locations, request.ID, r.Directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := &Engine{Config: r.Validation.Config, Lifecycle: control, ExecutionIdentity: "immutable-original-legacy-validation-controls"}
+			r.Engine = e
+			r.Bind()
+			if out, err := e.Execute(ctx, request); err != nil || !out.Complete {
+				t.Fatal(out, err)
+			}
+			statePath := filepath.Join(control.Root, "control.json")
+			original, err := storage.Read(statePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, kind := range []string{"source", "cached declaration", "created extracted declaration"} {
+				path := filepath.Join(module, "answer.go")
+				if kind == "cached declaration" {
+					path = filepath.Join(os.Getenv("GOMODCACHE"), "cache", "download", "example.com", "dependency", "@v", "v1.0.0.mod")
+				}
+				if kind == "created extracted declaration" {
+					path = filepath.Join(module, "go.mod")
+					if err = os.Chmod(module, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				bytes, readErr := os.ReadFile(path)
+				if kind != "created extracted declaration" && readErr != nil {
+					t.Fatal(readErr)
+				}
+				if kind != "created extracted declaration" {
+					if err = os.Chmod(path, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				changed := append(append([]byte{}, bytes...), '\n')
+				if kind == "created extracted declaration" {
+					changed = []byte("module example.com/dependency\n")
+				}
+				if err = os.WriteFile(path, changed, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = runValidation(run, id); err == nil {
+					t.Fatal("legacy input mutation retained delivered admission", kind)
+				}
+				if err = control.Resume(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if out, err := e.Execute(ctx, request); err == nil || out.Reused {
+					t.Fatal("legacy changed input reused retained success", kind, out, err)
+				}
+				after, err := storage.Read(statePath)
+				if err != nil || original["identity"] != after["identity"] || !value.Equal(value.Obj(original["tasks"])[request.ID], value.Obj(after["tasks"])[request.ID]) {
+					t.Fatal("legacy invalidation replaced original identity/evidence/allowances", after, err)
+				}
+				if kind == "created extracted declaration" {
+					err = os.Remove(path)
+				} else {
+					err = os.WriteFile(path, bytes, 0600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = control.Resume(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if out, err := e.Execute(ctx, request); err != nil || !out.Complete || !out.Reused {
+					t.Fatal("restored legacy evidence not reusable", kind, out, err)
+				}
+			}
+		})
 	}
 }

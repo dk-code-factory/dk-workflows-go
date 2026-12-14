@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"net/url"
@@ -206,4 +207,78 @@ func seedCachedGoDependency(t *testing.T, checkout string) string {
 		})
 	})
 	return filepath.Join(cache, module+"@"+version)
+}
+
+func TestValidationCLIInitialAdmissionHonorsCancellation(t *testing.T) {
+	checkout := t.TempDir()
+	for name, body := range map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.22\n", "answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"} {
+		if err := os.WriteFile(filepath.Join(checkout, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	selection := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	input := filepath.Join(t.TempDir(), "request.json")
+	requestBytes, err := json.Marshal(workflow.Request{ID: "cancel-initial-validation", Invocation: config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}, Required: true}, Inputs: value.Map{"operation": workflow.GoTestOperationID(selection)}, Validation: &config.ValidationOptions{BroadLocation: "ci", TargetedTests: []config.GoTestSelection{selection}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(input, requestBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "metadata-starts")
+	stop := filepath.Join(t.TempDir(), "stop")
+	toolDir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'started\\n' >> '" + strings.ReplaceAll(marker, "'", "'\"'\"'") + "'\nwhile [ ! -f '" + strings.ReplaceAll(stop, "'", "'\"'\"'") + "' ]; do :; done\nexit 1\n"
+	if err = os.WriteFile(filepath.Join(toolDir, "go"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", toolDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out, diagnostics bytes.Buffer
+	done := make(chan error, 1)
+	completed := false
+	runtimeDirectory := filepath.Join(t.TempDir(), "unused-runtime")
+	loc := storage.Locations{Home: t.TempDir()}
+	go func() {
+		done <- command(ctx, []string{"run", "--runtime", runtimeDirectory, "--input", input, "--repository", "github.com/o/r", "--directory", checkout}, &out, &diagnostics, loc)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := os.WriteFile(stop, []byte("stop"), 0600); err != nil {
+			t.Error(err)
+		}
+		if completed {
+			return
+		}
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("simulated metadata preparation did not shut down")
+		}
+	})
+	deadline := time.NewTimer(4 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	started := false
+	for !started {
+		select {
+		case <-deadline.C:
+			t.Fatal("CLI metadata never started")
+		case <-tick.C:
+			bytes, _ := os.ReadFile(marker)
+			started = len(bytes) > 0
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		completed = true
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal("CLI cancellation was suppressed", err, out.String(), diagnostics.String())
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("CLI initial native admission ignored cancellation")
+	}
 }

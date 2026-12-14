@@ -47,13 +47,16 @@ func GoTestOperations(directory string, selected []config.GoTestSelection) ([]Va
 func goTestOperations(ctx context.Context, directory string, selected []config.GoTestSelection) ([]ValidationOperation, error) {
 	result := []ValidationOperation{}
 	for _, test := range selected {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		environment := goValidationEnvironment()
 		evidence, err := inspectGoTestEvidence(ctx, directory, test, environment)
 		if err != nil {
 			return nil, err
 		}
 		selection := test
-		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v3", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: evidence.Paths, goEvidence: evidence, Execute: func(ctx context.Context) (value.Map, error) {
+		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v4", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: evidence.Paths, goEvidence: evidence, Execute: func(ctx context.Context) (value.Map, error) {
 			// Reparse current AST/import scope immediately before the native dispatch.
 			fresh, err := inspectGoTestEvidence(ctx, directory, selection, environment)
 			if err != nil {
@@ -179,8 +182,9 @@ func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, 
 		return out, err
 	}
 	request.Role = "validation-controller"
-	if len(request.Inputs) != 1 || !value.Text(request.Inputs["operation"]) {
-		return out, errors.New("validation controller requires only inputs.operation with one registered selection")
+	request, err := validationControllerRequest(request)
+	if err != nil {
+		return out, err
 	}
 	if len(request.ValidationProfile.TargetedTests) == 0 {
 		return out, errors.New("validation controller requires nonempty accepted targeted_tests")
@@ -192,7 +196,7 @@ func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, 
 			return out, err
 		}
 	}
-	tools, err := r.RepositoryTools(false, request)
+	tools, err := r.RepositoryToolsContext(ctx, false, request)
 	if err != nil {
 		return out, err
 	}
@@ -209,6 +213,10 @@ func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, 
 	return out, errors.New("selected validation operation unavailable")
 }
 func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks.Capture, error) {
+	request, err := validationControllerRequest(request)
+	if err != nil {
+		return tasks.Capture{}, err
+	}
 	if r.PR != "" {
 		if _, err := r.RefreshStageContext(ctx, request); err != nil {
 			return tasks.Capture{}, err
@@ -269,4 +277,25 @@ func validationReuseEligible(ctx context.Context, directory, contract string) bo
 		return nil
 	})
 	return err == nil
+}
+
+// The model tool accepts only operation. Engine request metadata is separately
+// verified against private provenance generated after predecessor checks.
+func validationControllerRequest(request Request) (Request, error) {
+	request, err := bindStageInputs(request)
+	if err != nil {
+		return request, err
+	}
+	if !value.Text(request.Inputs["operation"]) {
+		return request, errors.New("validation controller requires inputs.operation with one registered selection")
+	}
+	for key := range request.Inputs {
+		if key == "operation" {
+			continue
+		}
+		if key != "previous" || request.previousEvidence == "" || request.previousEvidence != value.MustDigest(request.Inputs[key]) {
+			return request, errors.New("validation controller accepts only its registered operation and verified controller stage evidence")
+		}
+	}
+	return request, nil
 }

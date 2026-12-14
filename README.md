@@ -70,7 +70,10 @@ from native active-package metadata and source, rejects same-named internal/exte
 test ambiguity, and constructs a fixed targeted `go test` command; workers select only
 its registered operation ID, such as `go-test:parser_test.go:TestRegression`.
 Necessary package compilation belongs to that test and never asks for approval
-in either profile. Empty selections, regexes, options, unknown or build-excluded
+in either profile. Required validation children can run inside configured task plans. The engine
+verifies exact predecessor evidence privately; user-supplied predecessor claims
+and extra model tool arguments do not gain that provenance. Resumed plans
+rederive it from retained children without replacing original task evidence. Empty selections, regexes, options, unknown or build-excluded
 functions and ambiguous active names are rejected. Admitted compiler inputs are bounded regular files without symlink traversal,
 inside the project module or a verified versioned module-cache directory. This
 includes active `.go`, `.s`, `.h`, `.syso`, resolved embedded files and recursive
@@ -113,13 +116,21 @@ Go workspace/user config/ambient flags, offline module lookup, compilation with 
 a two-minute context limit, a 90-second Go test timeout and 64 KB of retained output.
 Read-only metadata uses fixed `go list -e -json -deps -test` for that same package,
 with a 30-second limit and 4 MB output bound; partial, erroneous or truncated
-metadata cannot admit a test. Repeated, failed or skipped selected events cannot
+metadata cannot admit a test. Production SDK preparation and deterministic CLI
+admission carry the workflow context into metadata. Cancellation returns its
+error and stops later selected metadata launches; genuine source errors still
+leave independently authorized repair tools available. Trusted Go callers
+should use `Runtime.RepositoryToolsContext`; `RepositoryTools` and the legacy
+SDK `Tools` factory remain context-free compatibility entries. Repeated, failed or skipped selected events cannot
 be overwritten by a later pass.
 It requires a module-root checkout. Ordinary cached third-party modules and
 native-resolved embedded resources are supported; module replacements, nested
 modules and opaque assembly includes remain unsupported. The fixed module-cache
 location is resolved once for metadata and execution, without enabling network
-lookup or worker cache-read tools. Standard-library inputs and
+lookup or worker cache-read tools. Cached legacy archives may omit an extracted
+`go.mod` when Go supplies the canonical synthesized cached declaration. Both
+that declaration and the extracted file's presence or absence participate in
+freshness. Standard-library inputs and
 recognized Go-generated/toolchain assembly headers remain toolchain inputs, not
 claimed complete environment receipts. Selected project test code is executed, so this is not an operating
 system sandbox for arbitrary test effects. Native worker shell tools remain disabled.

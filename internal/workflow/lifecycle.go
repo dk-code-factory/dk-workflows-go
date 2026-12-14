@@ -10,10 +10,19 @@ import (
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
-// RepositoryTools attaches controller-owned lifecycle checks to each local
-// write. Managed editing still requires its separate output-effect controller.
-// A post-write race preserves the edit and returns its receipt for recovery.
+// RepositoryTools is the context-free compatibility entry. Production callers
+// use RepositoryToolsContext so cancellation also stops initial admission.
+// Both attach lifecycle checks to local writes and preserve effect receipts.
 func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, error) {
+	return r.RepositoryToolsContext(context.Background(), write, request)
+}
+
+// RepositoryToolsContext carries workflow cancellation through initial native
+// metadata admission. Production SDK and deterministic controllers use it.
+func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, request Request) ([]agents.Tool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if write && r.Workspace != nil {
 		return nil, errors.New("managed workspace writes require the output-effect controller")
 	}
@@ -22,7 +31,7 @@ func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, e
 		return nil, err
 	}
 	if r.Validation != nil {
-		validation, effects, err := r.validationTools(context.Background(), request)
+		validation, effects, err := r.validationTools(ctx, request)
 		if err != nil {
 			return nil, err
 		}

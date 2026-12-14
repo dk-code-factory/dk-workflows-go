@@ -536,8 +536,8 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		recovery := &workflow.RecoveryState{}
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()
-		worker.Tools = func(r workflow.Request) ([]agents.Tool, error) {
-			return controller.RepositoryTools(*write && r.Role == "implementation", r)
+		worker.ToolsContext = func(ctx context.Context, r workflow.Request) ([]agents.Tool, error) {
+			return controller.RepositoryToolsContext(ctx, *write && r.Role == "implementation", r)
 		}
 		if e = engine.Preflight(request); e != nil {
 			return e

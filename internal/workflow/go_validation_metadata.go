@@ -34,6 +34,9 @@ func goValidationCommand(ctx context.Context, directory string, test config.GoTe
 	if metadata {
 		args = []string{"list", "-e", "-json", "-deps", "-test", "-mod=readonly", packagePath}
 	}
+	if err := ctx.Err(); err != nil {
+		return args, -1, err
+	}
 	command := exec.CommandContext(ctx, "go", args...)
 	command.Dir = directory
 	command.Env = append([]string{}, environment...)
@@ -77,6 +80,7 @@ func goValidationEnvironment() []string {
 type goModuleResources struct {
 	Directory, Path, Version, GoMod, GoModHash string
 	Files                                      map[string]string
+	MissingGoMod                               bool
 }
 type goTestEvidence struct {
 	Paths       []string
@@ -163,6 +167,9 @@ func readGoPackages(parent context.Context, directory string, test config.GoTest
 	output := &metadataOutput{}
 	stderr := &metadataOutput{}
 	if _, _, err := goValidationCommand(ctx, directory, test, true, environment, output, stderr); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("Go package metadata unavailable: %w: %.1024s", err, stderr.String())
 	}
 	if output.truncated || stderr.truncated {
@@ -171,6 +178,9 @@ func readGoPackages(parent context.Context, directory string, test config.GoTest
 	decoder := json.NewDecoder(bytes.NewReader(output.Bytes()))
 	packages := []goPackage{}
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var p goPackage
 		err := decoder.Decode(&p)
 		if err == io.EOF {
@@ -204,6 +214,9 @@ func readGoPackages(parent context.Context, directory string, test config.GoTest
 }
 
 func inspectGoTestEvidence(ctx context.Context, directory string, test config.GoTestSelection, environment []string) (*goTestEvidence, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := test.Validate(); err != nil {
 		return nil, err
 	}
@@ -317,6 +330,9 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 	includeDirective := regexp.MustCompile(`^\s*#\s*include\b`)
 	include := regexp.MustCompile(`^\s*#\s*include\s+"([^"\r\n]+)"\s*(?://.*)?$`)
 	addResource = func(resourceRoot, name string, includeBase string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		clean := filepath.ToSlash(filepath.Clean(name))
 		if clean != name || filepath.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, "../") {
 			return errors.New("Go compilation resource leaves the root module")
@@ -410,7 +426,14 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 			resourceRoot = expected
 			if _, ok := modules[resourceRoot]; !ok {
 				modules[resourceRoot] = &goModuleResources{Directory: resourceRoot, Path: p.Module.Path, Version: p.Module.Version, GoMod: p.Module.GoMod, Files: map[string]string{}}
-				if err := addResource(resourceRoot, "go.mod", "."); err != nil {
+				if _, err := os.Lstat(filepath.Join(resourceRoot, "go.mod")); errors.Is(err, os.ErrNotExist) {
+					// Go synthesizes the cached declaration for legacy archives.
+					// Preserve absence too, so creating an extracted declaration
+					// cannot silently keep old delivered admission.
+					modules[resourceRoot].MissingGoMod = true
+				} else if err != nil {
+					return nil, err
+				} else if err := addResource(resourceRoot, "go.mod", "."); err != nil {
 					return nil, err
 				}
 				// Go reads the cached module declaration outside the extracted tree too.

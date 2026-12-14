@@ -30,6 +30,7 @@ type Request struct {
 	Binding           *StageBinding             `json:"binding,omitempty"`
 	Validate          func(value.Map) error     `json:"-"`
 	Checklist         value.Map                 `json:"-"`
+	previousEvidence  string                    // digest of exact predecessor evidence derived by the engine
 	reviewersInPlan   bool
 	seenReviewers     map[string]bool
 	failedReviewers   map[string]Outcome
@@ -757,6 +758,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				var o Outcome
 				if err == nil {
 					child.Inputs = value.Merge(parent.Inputs, value.Map{"previous": dependencyOutcomes(selected)})
+					child.previousEvidence = value.MustDigest(child.Inputs["previous"])
 					o, err = e.execute(ctx, child, ancestors)
 				}
 				o.ID = id
