@@ -221,7 +221,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	profile.UserRequest = value.Hash([]byte(in.Request))
 	var policyProfile *policies.Profile
 	if in.DecisionPolicies != nil {
-		policyProfile, err = (policies.Resolver{Locations: m.locations, Repository: repository, Directory: in.Directory}).Admit(in.Request, *in.DecisionPolicies)
+		policyProfile, err = (policies.Resolver{Locations: m.locations, Repository: repository, Upstream: upstream, Directory: in.Directory}).Admit(in.Request, *in.DecisionPolicies)
 		if err != nil {
 			return nil, err
 		}
@@ -501,6 +501,9 @@ func waitWorkflow(ctx context.Context, duration time.Duration, observe func(cont
 	defer cancel()
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
+	return waitWorkflowPoll(ctx, waiting, tick.C, observe)
+}
+func waitWorkflowPoll(ctx, waiting context.Context, polls <-chan time.Time, observe func(context.Context) (value.Map, error)) (value.Map, error) {
 	var last value.Map
 	for {
 		if err := ctx.Err(); err != nil {
@@ -535,7 +538,7 @@ func waitWorkflow(ctx context.Context, duration time.Duration, observe func(cont
 				return nil, err
 			}
 			return last, nil
-		case <-tick.C:
+		case <-polls:
 		}
 	}
 }

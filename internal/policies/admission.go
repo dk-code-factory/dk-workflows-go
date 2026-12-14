@@ -1,10 +1,12 @@
 package policies
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -12,8 +14,8 @@ import (
 )
 
 type Resolver struct {
-	Locations             storage.Locations
-	Repository, Directory string
+	Locations                       storage.Locations
+	Repository, Upstream, Directory string
 }
 
 func (r Resolver) Identity() string {
@@ -106,6 +108,28 @@ func (r Resolver) Relevant(b Binding, c Context) (bool, error) {
 	} // retained scope remains binding; unrelated work has not consumed this source
 	return Matches(preferenceScope(b.Policy, rec), c), nil
 }
+
+// decisionStore uses only controller-resolved scope and effective configuration;
+// policy interpretation never supplies an authority override or discovers remotes.
+func (r Resolver) decisionStore() (*decisions.Store, error) {
+	s, err := decisions.New(r.Locations, r.Repository, r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := (config.Loader{Locations: r.Locations}).Effective(config.RepoDecisions, s.Repository, r.Upstream, nil)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(settings.Options["authority"])
+	if err != nil {
+		return nil, err
+	}
+	if err = json.Unmarshal(raw, &s.Policy); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
 func (r Resolver) source(p Policy, request string) (string, string, error) {
 	var projection any
 	var text, authority string
@@ -133,7 +157,7 @@ func (r Resolver) source(p Policy, request string) (string, string, error) {
 			}
 		}
 	case "decision":
-		s, err := decisions.New(r.Locations, r.Repository, r.Directory)
+		s, err := r.decisionStore()
 		if err != nil {
 			return "", "", err
 		}
@@ -148,7 +172,7 @@ func (r Resolver) source(p Policy, request string) (string, string, error) {
 			}
 		}
 
-		projection = value.Map{"decision": decisions.AssessmentSubject(d), "status": d.Status, "proofs": proofs}
+		projection = value.Map{"decision": decisions.AssessmentSubject(d), "status": d.Status, "proofs": proofs, "authority_policy": value.Map{"repository": s.Repository, "upstream": r.Upstream, "policy": s.Policy}}
 		text = d.Constraint
 	}
 	if projection == nil || !strings.Contains(text, p.Source.Quote) {
@@ -188,7 +212,7 @@ func (r Resolver) exceptions(p Policy, governing string) (string, error) {
 	if len(p.Scope.DecisionExceptions) == 0 {
 		return governing, nil
 	}
-	s, err := decisions.New(r.Locations, r.Repository, r.Directory)
+	s, err := r.decisionStore()
 	if err != nil {
 		return "", err
 	}
@@ -198,7 +222,7 @@ func (r Resolver) exceptions(p Policy, governing string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		refs[id] = value.Map{"decision": decisions.AssessmentSubject(d), "proofs": proofs}
+		refs[id] = value.Map{"decision": decisions.AssessmentSubject(d), "proofs": proofs, "authority_policy": value.Map{"repository": s.Repository, "upstream": r.Upstream, "policy": s.Policy}}
 	}
 	return value.MustDigest(value.Map{"source": governing, "exceptions": refs}), nil
 }

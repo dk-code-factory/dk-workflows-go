@@ -616,6 +616,10 @@ never an approval or an exception to an explicit user gate. Source-backed
 preference paths, exclusions, modes and conditions cannot be narrowed by an
 interpretation. Decision exceptions reference existing verified commitments;
 proof loss, stale/unknown status and missing authority cannot establish permission.
+Decision sources and exception references resolve effective RepoDecisions
+authority using the explicit repository/upstream context. Its author/kind policy
+is included in the governing projection; changes invalidate relevant reuse and
+write checks without replacing admitted evidence or affecting unrelated scopes.
 
 The existing workflow control transaction retains the admitted profile and one
 question per unresolved policy, source scope and consumed evidence. Clarification
@@ -624,6 +628,12 @@ binding plus an exact-excerpt digest. The original run envelope pins the admitte
 profile digest so shape-valid projection loss cannot remove a gate. Same-scope answers are reused across restart and equivalent sibling
 work; silence, mismatched scope/evidence or changed sources do not answer a
 question. Clarification resolves interpretation only; the gate stays binding.
+The validated transaction selects a compact source-bound interpretation for the
+prepared assignment. A private controller handoff delivers that selection to
+the SDK prompt and native consumed snapshot without adding it to its own
+applicability hash or changing the original request identity. The SDK rejects
+serialized/direct-call forgeries or a changed prepared assignment. Siblings
+receive only their applicable selection, never the complete answer history.
 Selected source bytes/routes, effective semantic instructions/options/role/behavior,
 selected repository decisions and substantive predecessor reports bind the
 clarification. All selected named inputs are bound after preparation, including

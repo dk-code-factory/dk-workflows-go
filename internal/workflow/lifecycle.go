@@ -58,7 +58,7 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 				for _, route := range selection.Routes {
 					paths = append(paths, value.String(route))
 				}
-				if err := policies.CheckWriteSources(request.DecisionPolicies, policies.Resolver{Locations: r.Locations, Repository: r.Repository, Directory: r.Directory}, policyWriteContext(request, paths)); err != nil {
+				if err := policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, paths)); err != nil {
 					return nil, err
 				}
 				return execute(ctx, args)

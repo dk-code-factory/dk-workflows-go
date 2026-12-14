@@ -24,12 +24,12 @@ func policyContext(request Request) policies.Context {
 	return c
 }
 func (e *Engine) checkDecisionPolicies(ctx context.Context, request Request) error {
-	return e.checkPolicies(ctx, request, true)
+	return e.checkPolicies(ctx, request, true, nil)
 }
 func (e *Engine) checkDecisionPolicyAdmission(ctx context.Context, request Request) error {
-	return e.checkPolicies(ctx, request, false)
+	return e.checkPolicies(ctx, request, false, nil)
 }
-func (e *Engine) checkPolicies(ctx context.Context, request Request, clarify bool) error {
+func (e *Engine) checkPolicies(ctx context.Context, request Request, clarify bool, selected *[]policies.Clarification) error {
 	if request.DecisionPolicies == nil {
 		return nil
 	}
@@ -94,9 +94,12 @@ func (e *Engine) checkPolicies(ctx context.Context, request Request, clarify boo
 	}
 	c.Evidence = value.MustDigest(evidence)
 	if !clarify {
-		return policies.CheckAdmission(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Directory: e.PolicyDirectory}, c)
+		return policies.CheckAdmission(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Upstream: e.Upstream, Directory: e.PolicyDirectory}, c)
 	}
-	_, err := policies.Evaluate(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Directory: e.PolicyDirectory}, c)
+	clarifications, err := policies.ResolveClarifications(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Upstream: e.Upstream, Directory: e.PolicyDirectory}, c)
+	if err == nil && selected != nil {
+		*selected = clarifications
+	}
 	return err
 }
 
@@ -192,4 +195,19 @@ func policyDependencyEvidence(request Request) value.Map {
 		}
 	}
 	return result
+}
+
+// Private delivery proof binds the controller's selected meaning to the exact
+// prepared assignment. It is neither serialized nor part of its own question
+// evidence; transport IDs and native completion checklists do not alter scope.
+func policyDeliveryDigest(request Request) string {
+	return value.MustDigest(value.Map{"profile": request.DecisionPolicies, "clarifications": request.policyClarifications, "invocation": request.Invocation, "inputs": request.Inputs, "role": request.Role, "behavior_role": request.BehaviorRole, "contract": request.Contract, "binding": request.Binding})
+}
+
+func (r *Runtime) policyResolver() policies.Resolver {
+	upstream := ""
+	if r.Engine != nil {
+		upstream = r.Engine.Upstream
+	}
+	return policies.Resolver{Locations: r.Locations, Repository: r.Repository, Upstream: upstream, Directory: r.Directory}
 }

@@ -30,6 +30,18 @@ type Question struct {
 	Text      string  `json:"text"`
 	Answer    *Answer `json:"answer,omitempty"`
 }
+
+// Clarification is a compact controller projection for one currently applicable
+// answer. Original statement/history remain in the retained control record.
+type Clarification struct {
+	Policy         string `json:"policy"`
+	Question       string `json:"question"`
+	Governing      string `json:"governing"`
+	Scope          string `json:"scope"`
+	Source         string `json:"source"`
+	Interpretation string `json:"interpretation"`
+}
+
 type Answer struct {
 	Source         string `json:"source,omitempty"`
 	Question       string `json:"question"`
@@ -199,18 +211,28 @@ func Matches(p Policy, c Context) bool {
 // Evaluate admits interpretation only. A clear or clarified gate stays in the
 // profile and cannot authorize any action. No attempt or retry is reserved here.
 func Evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context) ([]Binding, error) {
-	return evaluate(ctx, w, p, r, c, true)
+	return evaluate(ctx, w, p, r, c, true, nil)
 }
 
 // CheckAdmission checks retained authority, current applicable sources and stops
 // before preparation. Clarifications require the selected prepared evidence and
 // are created only by Evaluate, before semantic/native admission.
 func CheckAdmission(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context) error {
-	_, err := evaluate(ctx, w, p, r, c, false)
+	_, err := evaluate(ctx, w, p, r, c, false, nil)
 	return err
 }
 
-func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, clarify bool) ([]Binding, error) {
+// ResolveClarifications selects meaning only after exact scope/source/answer
+// validation. It never grants an action permission or delivers other history.
+func ResolveClarifications(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context) ([]Clarification, error) {
+	selected := []Clarification{}
+	_, err := evaluate(ctx, w, p, r, c, true, &selected)
+	if err != nil {
+		return nil, err
+	}
+	return selected, nil
+}
+func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, clarify bool, selected *[]Clarification) ([]Binding, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -259,6 +281,8 @@ func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 			}
 			if q.Answer == nil {
 				blocked = append(blocked, "scoped policy clarification required: "+id)
+			} else if selected != nil {
+				*selected = append(*selected, Clarification{Policy: q.Policy, Question: q.ID, Governing: q.Governing, Scope: value.MustDigest(q.Scope), Source: q.Answer.Source, Interpretation: q.Answer.Interpretation})
 			}
 		}
 		return nil

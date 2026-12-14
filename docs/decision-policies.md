@@ -46,6 +46,10 @@ clarification when applicability is unresolved. Decision sources require confirm
 authority and intact original proofs. `scope.decision_exceptions` names existing
 confirmed decision IDs; a reference requests a gate around an exception and does
 not authorize that exception.
+Decision sources and exception references use the effective repository-decision
+authority for the explicit repository and upstream. Author/kind exclusions and
+changes to that authority require reassessment at admission, reuse and write
+checks; unrelated scoped work retains its original evidence.
 
 Trigger dimensions combine with AND; selectors within a dimension combine with
 OR. Supported selectors reuse preference file/directory/glob semantics. Exclusions
@@ -77,6 +81,12 @@ intact when a new semantic evidence boundary requires fresh clarification.
 Policy authority, current governing sources and whole-workflow stops are checked
 before preparation. Ambiguity questions are retained after preparation and before
 native admission, so an unprepared snapshot cannot answer for refreshed inputs.
+After validation, the controller delivers only the applicable interpretation and
+compact question/source evidence to the actual worker prompt. Original profile
+and answer bytes stay retained. This private handoff binds the prepared semantic
+assignment; serialized requests and input lookalikes cannot supply it. A changed
+prepared assignment cannot use that delivery, and unrelated siblings receive no
+answer history. The interpretation does not grant action permission.
 
 Status reads honor MCP call cancellation. A positive `wait_seconds` includes time
 spent waiting for retained policy evidence; contention that exhausts that bound

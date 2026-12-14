@@ -513,7 +513,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e = policies.Decode(raw, &admission); e != nil {
 				return e
 			}
-			request.DecisionPolicies, e = (policies.Resolver{Locations: loc, Repository: *repo, Directory: contextDirectory}).Admit(request.Invocation.Instructions, admission)
+			request.DecisionPolicies, e = (policies.Resolver{Locations: loc, Repository: *repo, Upstream: *upstream, Directory: contextDirectory}).Admit(request.Invocation.Instructions, admission)
 			if e != nil {
 				return e
 			}

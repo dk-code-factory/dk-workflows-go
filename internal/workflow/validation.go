@@ -315,7 +315,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 					break
 				}
 			}
-			if err := policies.CheckWriteSources(request.DecisionPolicies, policies.Resolver{Locations: b.Config.Locations, Repository: b.Repository, Directory: b.Directory}, policyWriteContext(request, paths)); err != nil {
+			if err := policies.CheckWriteSources(request.DecisionPolicies, policies.Resolver{Locations: b.Config.Locations, Repository: b.Repository, Upstream: b.Upstream, Directory: b.Directory}, policyWriteContext(request, paths)); err != nil {
 				return nil, err
 			}
 		}

@@ -39,6 +39,8 @@ type Request struct {
 	reviewerIDs           map[string]string
 	sourceFiles           map[string]bool
 	lifecycle             *github.LifecyclePin
+	policyClarifications  []policies.Clarification
+	policyDelivery        string
 	policyRoot            string
 	policyOrigins         []string
 	policyReviewerOrigins map[string][]string
@@ -621,8 +623,11 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 			return request, err
 		}
 	}
-	if err = e.checkDecisionPolicies(ctx, request); err != nil {
+	if err = e.checkPolicies(ctx, request, true, &request.policyClarifications); err != nil {
 		return request, err
+	}
+	if request.DecisionPolicies != nil {
+		request.policyDelivery = policyDeliveryDigest(request)
 	}
 	return request, nil
 }

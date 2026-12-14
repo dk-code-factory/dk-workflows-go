@@ -90,17 +90,20 @@ func (w *Workflow) transaction(ctx context.Context, fn func(value.Map) error) er
 	return w.controlTransaction(ctx, true, fn)
 }
 func (w *Workflow) controlTransaction(ctx context.Context, write bool, fn func(value.Map) error) error {
+	return w.controlTransactionChanged(ctx, write, false, fn)
+}
+func (w *Workflow) controlTransactionChanged(ctx context.Context, write, changedOnly bool, fn func(value.Map) error) error {
 	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	return w.lockedControl(write, fn)
+	return w.lockedControl(write, changedOnly, fn)
 }
 
 // lockedControl shares validation for blocking transactions and nonblocking
 // policy status reads. The caller owns the control lock for the whole read.
-func (w *Workflow) lockedControl(write bool, fn func(value.Map) error) error {
+func (w *Workflow) lockedControl(write, changedOnly bool, fn func(value.Map) error) error {
 	path := filepath.Join(w.Root, "control.json")
 	m, err := storage.Read(path)
 	if err != nil {
@@ -117,10 +120,14 @@ func (w *Workflow) lockedControl(write bool, fn func(value.Map) error) error {
 			return err
 		}
 	}
+	var before any
+	if changedOnly {
+		before = value.Clone(m)
+	}
 	if err = fn(m); err != nil {
 		return err
 	}
-	if !write {
+	if !write || changedOnly && value.Equal(before, m) {
 		return nil
 	}
 	return storage.Write(path, m)
@@ -595,7 +602,10 @@ func (w *Workflow) ValidateLocalOriginals(ctx context.Context, loc storage.Locat
 // PolicyControl extends the existing transaction; policies own their typed
 // validation. Returning an error preserves the complete prior record.
 func (w *Workflow) PolicyControl(ctx context.Context, fn func(value.Map) error) error {
-	return w.transaction(ctx, fn)
+	// Repeated admission/acceptance commonly observes an unchanged policy or
+	// answer. Keep the lock/validation but avoid rewriting and syncing all
+	// ancestors when no retained evidence changed. New evidence is still durable.
+	return w.controlTransactionChanged(ctx, true, true, fn)
 }
 
 // InspectPolicies validates and reads the existing control without rewriting it.
@@ -614,5 +624,5 @@ func (w *Workflow) TryInspectPolicies(ctx context.Context, fn func(value.Map) er
 		return err
 	}
 	defer unlock()
-	return w.lockedControl(false, fn)
+	return w.lockedControl(false, false, fn)
 }

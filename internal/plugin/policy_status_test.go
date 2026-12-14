@@ -114,8 +114,12 @@ func TestDecisionPolicyStatusWaitBoundsIncludeControlLock(t *testing.T) {
 				// Release the held lock before failing, to reap a regressed reader.
 				unlock()
 				unlock = func() {}
-				<-done
-				t.Fatal("status policy read ignored local wait/cancellation bound", mode)
+				select {
+				case late := <-done:
+					t.Fatal("status policy read ignored local wait/cancellation bound", mode, late.err)
+				case <-time.After(time.Second):
+					t.Fatal("status reader remained stalled after lock release", mode)
+				}
 			}
 		})
 	}
@@ -216,6 +220,19 @@ func TestDecisionPolicyMCPStatusCancellationAndShutdownReleaseContendedReads(t *
 	})
 }
 
+type policyDeadlineContext struct{ context.Context }
+
+func (c policyDeadlineContext) Err() error {
+	if context.Cause(c.Context) == context.DeadlineExceeded {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
+// Force child contexts to observe this controlled Err rather than the wrapped
+// cancellation node. The fixture carries no request values or capabilities.
+func (c policyDeadlineContext) Value(any) any { return nil }
+
 func TestDecisionPolicyWaitExpiryPreservesOnlyValidatedObservations(t *testing.T) {
 	t.Parallel()
 	m := testManager(t, func(ctx context.Context, _ string, _ Input) (value.Map, error) {
@@ -237,26 +254,36 @@ func TestDecisionPolicyWaitExpiryPreservesOnlyValidatedObservations(t *testing.T
 		t.Run(boundary, func(t *testing.T) {
 			parent, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
+			deadline, expire := context.WithCancelCause(parent)
+			defer expire(context.Canceled)
+			waiting := policyDeadlineContext{deadline}
+			polls := make(chan time.Time, 1)
 			calls := 0
 			var original value.Map
-			result, err := waitWorkflow(parent, 300*time.Millisecond, func(ctx context.Context) (value.Map, error) {
+			result, err := waitWorkflowPoll(parent, waiting, polls, func(ctx context.Context) (value.Map, error) {
 				calls++
 				if calls == 1 && boundary != "no-valid-observation" {
 					r, err := m.StatusContext(ctx, id)
 					original = r
+					polls <- time.Now()
 					return r, err
 				}
 				// Force the race after the wait loop's pre-poll check, through the
 				// actual status entry/lock read, without relying on timer scheduling.
 				switch boundary {
 				case "entry-after-expiry", "no-valid-observation":
-					<-ctx.Done()
+					expire(context.DeadlineExceeded)
 				case "unavailable-evidence":
 					unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
 					if err != nil {
 						t.Fatal(err)
 					}
 					defer unlock()
+					reading, stop := context.WithTimeout(parent, 40*time.Millisecond)
+					defer stop()
+					r, err := m.StatusContext(reading, id)
+					expire(context.DeadlineExceeded)
+					return r, err
 				case "caller-cancelled":
 					cancel()
 				}
