@@ -16,6 +16,16 @@ import (
 // the selected native skill. Only the selected policy/role participates; source
 // file locations, unrelated settings and rendered prompts are not retained.
 func (w *SDKWorker) ContinuationCapture(ctx context.Context, request Request, contract string) (tasks.Capture, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return tasks.Capture{}, err
+	}
+	return w.continuationCapture(ctx, request, contract, executable)
+}
+
+// Production always supplies its executable above. Offline SDK fixtures supply
+// their explicit runtime resource here, retaining the same byte-level checks.
+func (w *SDKWorker) continuationCapture(ctx context.Context, request Request, contract, runtimePath string) (tasks.Capture, error) {
 	request, err := ResolveRole(request)
 	if err != nil {
 		return tasks.Capture{}, err
@@ -48,15 +58,12 @@ func (w *SDKWorker) ContinuationCapture(ctx context.Context, request Request, co
 		}
 		behavior = value.Map{"role": selected.Role, "fingerprint": selected.Fingerprint}
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		return captured, err
-	}
-	runtime, err := tasks.ResourceContext(ctx, executable)
+	runtime, err := tasks.ResourceContext(ctx, runtimePath)
 	if err != nil {
 		return captured, err
 	}
 	captured.Fingerprint = value.MustDigest(value.Map{"source_execution": captured.Fingerprint, "request": request, "options": options, "behavior": behavior, "runtime": runtime})
+	captured.Components = value.Map{"refresh_identity": value.MustDigest(value.Map{"assignment": stageIdentity(request), "execution": execution, "options": options, "behavior": behavior, "runtime": runtime})}
 	return captured, nil
 }
 
@@ -95,5 +102,5 @@ func (w *SDKWorker) validateEvidence(ctx context.Context, assignment string, ref
 	if report["complete"] != true {
 		return errors.New("original native result is incomplete")
 	}
-	return nil
+	return tasks.ValidateChecklistReport(tasks.CompletionChecklist(), report)
 }

@@ -163,7 +163,7 @@ func TestLifecycleManagedContinuationPreservesOriginalsAndConsumedBudgets(t *tes
 			raw = []byte(`{"complete":false,"findings":[],"evidence":[]}`)
 			workErr = errors.New("fixture failure")
 		}
-		return Outcome{ID: r.ID, Complete: complete, Evidence: r.ID, Original: raw, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}, Report: value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}}}, workErr
+		return recordManagedFixture(t, store, r, Outcome{ID: r.ID, Complete: complete, Evidence: r.ID, Original: raw, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}, Report: value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}}}), workErr
 	})
 	run := func(retry bool) (Outcome, error) {
 		w, _ := tasks.OpenWorkflow(loc, id, "")

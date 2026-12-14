@@ -263,7 +263,7 @@ filesystem observations do not atomically cover claim-store lock waits or native
 launch. A later edit can still permit execution; the acceptance capture rejects
 changed evidence and retains the stale output and original claim. Changed completed work returns
 needs-refresh and pauses selected dependents; unrelated siblings keep valid
-originals. Reassessment still needs existing explicit run/cycle authorization.
+originals. Explicit retry can authorize the bounded semantic reassessment below.
 Fresh-session continuation of a successful semantic run rechecks these captures;
 live CI and feedback reobserve current evidence. Neither semantic reuse nor a
 historical boundary review grants publication/readiness coverage. Publication
@@ -312,3 +312,93 @@ residual-race disposition and only read reconciliation may follow. Effect receip
 can survive closure while readiness stays blocked. Pre/post reads cannot exclude
 changes after the final observation. Automatic push integration, reopening,
 branch/PR creation and managed readiness remain separate authorized controllers.
+
+
+Managed semantic completion now has a separate acceptance boundary. The generated
+schema-1 contract requires scope, evidence, validation and deliverables. It is
+excluded from compatible primary fingerprints; its digest is separately consumed
+by lifecycle admission. The contract, original primary hash/claim/fingerprint,
+bounded round IDs and immutable response references live in `go_completion` on the
+existing contract-v2 entry. Initial complete checklist evidence is validated against
+the original native output. Missing or unfinished items retain successful primary
+analysis but block task success and dependent admission. Native receipts remain
+separately validated; checklist prose cannot establish external readiness.
+
+Primary SDK observations bind original text, invocation/task/cost identities,
+completed terminal status and provider/agent consistency to the SDK-owned immutable
+native-results authority and captured task assignment. Managed SDK workers record
+that authority independently of optional result callbacks. The store applies the
+same validator at initial recording, original reuse, replacement admission and
+terminal reconciliation. SDK-marked records, SDK-shaped maps and known Go SDK
+contracts cannot fall back to opaque native-host observations. Older SDK records
+without the compact reference must match their entire immutable receipt against
+existing assignment authority without rewriting history; missing authority blocks
+recovery. Explicit generic historical native-host contracts retain their declared
+binding, inventory, pass and driver requirements.
+
+Completion-only continuation reads the existing content-addressed assignment and
+supplies its original instructions, selected inputs/options and role alongside the
+primary report/reference to a bounded native check. It reconstructs the captured
+logical file allowlist before installing tools, including on fresh-session recovery;
+historical checks retain their original input values and admitted names. It never
+reserves a primary attempt, retry or review cycle. Each check is admitted durably
+before submission. Unknown terminal effects leave a running/interrupted/uncertain
+round blocked; explicit retry/recovery
+flags cannot replay it. Successful check artifacts retain original bytes and a
+compact reference to the existing native-results receipt. Its assignment binds
+the task key and exact round; reuse verifies the SDK task/cost identities,
+supported artifact schema, round and
+normalized/original equality. Proven terminal parser or native failures use a
+supported failed-artifact schema that retains raw original bytes and terminal
+receipt provenance without inventing normalized success. They consume the same
+submission allowance and permit only its remaining checks. Missing, foreign or
+damaged terminal authority leaves interruption/uncertainty blocked. Successful
+acceptance still requires completed native execution and the full report/checklist
+contract. Changed contracts cannot reopen unresolved rounds.
+Completion acceptance and later workflow-outcome persistence are separately
+reconciled by original primary claim, closing the terminal-write gap without new
+model work. Exhaustion blocks required work. An existence marker prevents
+a lost native manifest from renewing consumed allowances or hiding an uncertain
+claim. Fresh subject initialization persists the empty manifest before a managed
+definition can retain input snapshots, including custom investigator definitions
+and standalone LeafDefinition capture. Read-only inspection does not initialize
+state. Any non-lock retained content, including legacy snapshot-only first attempts,
+blocks recreation of a missing manifest; malformed or unreadable state also fails
+closed.
+
+The saved primary capture defines applicability. Without explicit retry, relevant
+semantic changes block the affected work and its descendants while unchanged
+siblings remain reusable. Explicit retry admits a fresh primary only for changed
+selected sources or consumed semantic inputs under the same accepted assignment,
+permissions, options, behavior and runtime controls. A durable controller refresh
+identity lets affected managed tasks share one retained review-cycle charge across
+sessions; another movement of an already assigned task requires another cycle.
+SDK leaves instead consume their retained local retry allowance. Reservation and
+authorization precede native admission, so a crash before a native claim cannot
+mint another cycle or retry. A newly affected task still requires explicit retry;
+resuming an already admitted task uses its saved authorization. Unknown primary
+effects and interrupted/uncertain completion rounds block refresh. Unsubmitted
+obsolete checks may be retired. Immutable capture and acceptance references retain
+prior originals, check artifacts and spending history without copying conversations.
+Submitted checks against old primaries remain charged to the task allowance after
+successful, failed or interrupted replacement; their findings cannot certify the
+new semantic inputs.
+Scheduled historical completion checks validate the retained run/phase assignment
+and original result, without claiming current-source coverage. A task-store
+checklist-contract refresh uses only remaining checks against the same primary;
+it does not replace analysis. Accepted reports project findings from the primary
+and all contributing check artifacts for that primary, including earlier failed
+rounds and retained contract-refresh checks. Their compact source references are
+validated on reuse; primary original bytes remain unchanged. Completion and
+dependent/finalizer validators use this derived report. Full legacy checklist
+formats and reassessment beyond bounded task continuation remain unavailable.
+Non-PR SDK leaves admitted through Engine require an initial checklist and retain
+their lifecycle/native-receipt retry rules. Repository-decision investigators and
+custom managed definitions keep their own captured contracts; definitions without
+`go_checklist` do not implicitly require this generated checklist.
+
+These compact references avoid paying for repeated primary analysis or reconstructing
+uncertain accepted work in a fresh session. The expected avoided native analysis
+cost exceeds creating and validating small checklist artifacts; fixture execution
+counts are proxies, with no measured API-dollar savings claimed. Full development,
+managed editing, draft/readiness dispatch and automatic integration remain blocked.

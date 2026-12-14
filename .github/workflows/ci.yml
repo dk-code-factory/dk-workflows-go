@@ -52,7 +52,7 @@ jobs:
         run: |
           args=(-count=1 -timeout 120s)
           if [ "$RUN_RACE" = true ]; then
-            args+=(-race)
+            args=(-count=1 -timeout 180s -race)
           fi
           go test "${args[@]}" ./...
       - run: go vet ./...

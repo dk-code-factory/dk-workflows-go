@@ -148,6 +148,13 @@ func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, erro
 	if b, err := json.Marshal(result); err == nil {
 		outcome.NativeReceipt, _ = value.Object(b)
 	}
+	// Managed acceptance must use authority recorded by the SDK boundary itself,
+	// including custom investigators without an optional result callback.
+	if ctx.Value(managedCompletionKey{}) != nil {
+		if saveErr := w.RecordResult(request, result); saveErr != nil {
+			e = errors.Join(e, saveErr)
+		}
+	}
 	if w.OnResult != nil {
 		if saveErr := w.OnResult(request, result); saveErr != nil {
 			e = errors.Join(e, saveErr)
@@ -166,6 +173,12 @@ func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, erro
 	}
 	outcome.Report = report
 	outcome.Complete = value.Bool(report["complete"])
+	if outcome.Complete && request.Checklist != nil && ctx.Value(managedCompletionKey{}) == nil {
+		if err := tasks.ValidateChecklistReport(request.Checklist, report); err != nil {
+			outcome.Complete = false
+			return outcome, err
+		}
+	}
 	if outcome.Complete && request.Validate != nil {
 		if err := request.Validate(report); err != nil {
 			outcome.Complete = false
@@ -252,6 +265,10 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 		return agents.Deny, nil
 	}}
 	payload := value.Map{"assignment": request.ID, "role": request.Role, "skill": request.Invocation.Skill, "options": selected.Options, "inputs": request.Inputs}
+	if request.Checklist != nil {
+		payload["completion_checklist"] = request.Checklist
+		cfg.Instructions += " Include checklist as an array covering every completion_checklist item exactly once. Each completed item needs status completed and a nonempty evidence array of source/result references; unfinished items need status unfinished and a reason. complete must agree with every item. Checklist evidence never substitutes for native receipts, current CI, authorization or publication journals."
+	}
 	prompt, e := value.Canonical(payload)
 	if e != nil {
 		return agents.AgentConfig{}, "", e

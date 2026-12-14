@@ -13,12 +13,15 @@ import (
 )
 
 func nativeReceiptPath(loc storage.Locations, id string) (string, error) {
-	if id == "" || filepath.Base(id) != id || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") {
-		return "", errors.New("invalid native receipt identity")
-	}
 	root, err := loc.Path("tasks")
 	if err != nil {
 		return "", err
+	}
+	return nativeReceiptPathAt(root, id)
+}
+func nativeReceiptPathAt(root, id string) (string, error) {
+	if id == "" || filepath.Base(id) != id || id == "." || id == ".." || strings.ContainsAny(id, "/\\\x00") {
+		return "", errors.New("invalid native receipt identity")
 	}
 	return filepath.Join(root, "native-results", id+".json"), nil
 }
@@ -46,12 +49,11 @@ func SaveNativeReceipt(ctx context.Context, loc storage.Locations, assignment st
 	}
 	return storage.Write(path, envelope)
 }
-func readNativeReceipt(ctx context.Context, loc storage.Locations, assignment, id string) ([]byte, value.Map, error) {
+func readNativeReceiptPath(ctx context.Context, path, assignment, id string) ([]byte, value.Map, error) {
+	return readTerminalReceiptPath(ctx, path, assignment, id, false)
+}
+func readTerminalReceiptPath(ctx context.Context, path, assignment, id string, failed bool) ([]byte, value.Map, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	path, err := nativeReceiptPath(loc, id)
-	if err != nil {
 		return nil, nil, err
 	}
 	resolved, err := filepath.EvalSymlinks(path)
@@ -74,7 +76,9 @@ func readNativeReceipt(ctx context.Context, loc storage.Locations, assignment, i
 		return nil, nil, err
 	}
 	result := value.Obj(envelope["result"])
-	if len(envelope) != 2 || envelope["assignment"] != assignment || result["taskId"] != id || value.Obj(result["cost"])["status"] != "completed" {
+	status := value.Obj(result["cost"])["status"]
+	terminal := status == "completed" || failed && (status == "failed" || status == "cancelled")
+	if len(envelope) != 2 || envelope["assignment"] != assignment || result["taskId"] != id || !terminal {
 		return nil, nil, errors.New("native receipt does not establish terminal assignment evidence")
 	}
 	if _, ok := result["text"].(string); !ok {
@@ -83,7 +87,28 @@ func readNativeReceipt(ctx context.Context, loc storage.Locations, assignment, i
 	return raw, result, nil
 }
 func NativeReceiptReference(ctx context.Context, loc storage.Locations, assignment, id string, original []byte, native value.Map) (value.Map, error) {
-	raw, result, err := readNativeReceipt(ctx, loc, assignment, id)
+	path, err := nativeReceiptPath(loc, id)
+	if err != nil {
+		return nil, err
+	}
+	return nativeReceiptReferencePath(ctx, path, assignment, id, original, native)
+}
+
+// PrimaryReceiptReference binds a managed primary to its captured assignment and
+// the SDK's immutable authority, independently of caller-built host observations.
+func (s *Store) PrimaryReceiptReference(ctx context.Context, c Capture, original []byte, native value.Map) (value.Map, error) {
+	id := value.String(native["taskId"])
+	path, err := nativeReceiptPathAt(filepath.Dir(s.Root), id)
+	if err != nil {
+		return nil, err
+	}
+	return nativeReceiptReferencePath(ctx, path, value.String(value.Obj(c.Components["task"])["id"]), id, original, native)
+}
+func nativeReceiptReferencePath(ctx context.Context, path, assignment, id string, original []byte, native value.Map) (value.Map, error) {
+	return terminalReceiptReferencePath(ctx, path, assignment, id, original, native, false)
+}
+func terminalReceiptReferencePath(ctx context.Context, path, assignment, id string, original []byte, native value.Map, failed bool) (value.Map, error) {
+	raw, result, err := readTerminalReceiptPath(ctx, path, assignment, id, failed)
 	if err != nil {
 		return nil, err
 	}
@@ -94,10 +119,21 @@ func NativeReceiptReference(ctx context.Context, loc storage.Locations, assignme
 }
 func ValidateNativeReceipt(ctx context.Context, loc storage.Locations, assignment string, reference value.Map) (value.Map, error) {
 	id := value.String(reference["task_id"])
+	path, err := nativeReceiptPath(loc, id)
+	if err != nil {
+		return nil, err
+	}
+	return validateNativeReceiptPath(ctx, path, assignment, reference)
+}
+func validateNativeReceiptPath(ctx context.Context, path, assignment string, reference value.Map) (value.Map, error) {
+	return validateTerminalReceiptPath(ctx, path, assignment, reference, false)
+}
+func validateTerminalReceiptPath(ctx context.Context, path, assignment string, reference value.Map, failed bool) (value.Map, error) {
+	id := value.String(reference["task_id"])
 	if len(reference) != 5 || reference["file"] != id+".json" || reference["assignment"] != assignment {
 		return nil, errors.New("missing or damaged original native receipt reference")
 	}
-	raw, result, err := readNativeReceipt(ctx, loc, assignment, id)
+	raw, result, err := readTerminalReceiptPath(ctx, path, assignment, id, failed)
 	if err != nil {
 		return nil, err
 	}
@@ -105,4 +141,44 @@ func ValidateNativeReceipt(ctx context.Context, loc storage.Locations, assignmen
 		return nil, errors.New("original native receipt changed")
 	}
 	return result, nil
+}
+
+// CompletionAssignment binds one durably admitted round to its native-results
+// assignment. It is independent of transport/session IDs and cannot be reused
+// by another task or another round.
+func CompletionAssignment(key, round string) string { return key + "/completion/" + round }
+func (s *Store) completionReceiptReference(ctx context.Context, key, round string, original []byte, native value.Map) (value.Map, error) {
+	return s.completionTerminalReference(ctx, key, round, original, native, false)
+}
+func (s *Store) completionTerminalReference(ctx context.Context, key, round string, original []byte, native value.Map, failed bool) (value.Map, error) {
+	id := value.String(native["taskId"])
+	path, err := nativeReceiptPathAt(filepath.Dir(s.Root), id)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := terminalReceiptReferencePath(ctx, path, CompletionAssignment(key, round), id, original, native, failed)
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.validateCompletionTerminal(ctx, key, round, ref, failed)
+	return ref, err
+}
+func (s *Store) validateCompletionReceipt(ctx context.Context, key, round string, ref value.Map) (value.Map, error) {
+	return s.validateCompletionTerminal(ctx, key, round, ref, false)
+}
+func (s *Store) validateCompletionTerminal(ctx context.Context, key, round string, ref value.Map, failed bool) (value.Map, error) {
+	id := value.String(ref["task_id"])
+	path, err := nativeReceiptPathAt(filepath.Dir(s.Root), id)
+	if err != nil {
+		return nil, err
+	}
+	native, err := validateTerminalReceiptPath(ctx, path, CompletionAssignment(key, round), ref, failed)
+	if err != nil {
+		return nil, err
+	}
+	cost := value.Obj(native["cost"])
+	if cost["taskId"] != id || !value.Text(native["provider"]) || !value.Text(native["agent"]) || native["provider"] != cost["provider"] || native["agent"] != cost["agent"] {
+		return nil, errors.New("completion SDK result and cost identities disagree")
+	}
+	return native, nil
 }

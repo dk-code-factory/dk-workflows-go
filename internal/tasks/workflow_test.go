@@ -279,3 +279,41 @@ func TestWorkflowObservationInterruptionExceptionDoesNotAdmitMutations(t *testin
 		}
 	}
 }
+
+func TestWorkflowCorruptRefreshAuthorizationBlocksContinuation(t *testing.T) {
+	for _, field := range []string{"cycle", "authorization"} {
+		t.Run(field, func(t *testing.T) {
+			ctx := context.Background()
+			w, err := CreateWorkflow(ctx, storage.Locations{Home: t.TempDir()}, ID(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = w.Admit(ctx, "request"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.Begin(ctx, "task", "assignment", true, 1); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(w.Root, "control.json")
+			control, err := storage.Read(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if field == "cycle" {
+				control["refresh_cycle"] = 7
+			} else {
+				value.Obj(value.Obj(control["tasks"])["task"])["authorization"] = value.Map{"refresh_cycle": "unsupported"}
+			}
+			if err = storage.Write(path, control); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.Check(ctx, "task", "assignment", true, 1); err == nil {
+				t.Fatal("damaged refresh identity admitted continuation")
+			}
+			retained, err := storage.Read(path)
+			if err != nil || !value.Equal(control, retained) {
+				t.Fatal("damaged evidence was rewritten", retained, err)
+			}
+		})
+	}
+}

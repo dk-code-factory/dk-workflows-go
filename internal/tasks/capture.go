@@ -272,6 +272,7 @@ type Capture struct {
 	Provenance  value.Map
 	Subject     value.Map
 	Cacheable   bool
+	Checklist   value.Map // Completion contract; excluded from the primary fingerprint.
 }
 
 func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
@@ -369,6 +370,12 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 		components["native_review"] = review
 	}
 	c = Capture{Key: Key(subject, value.String(task["id"]), value.String(skill["identity"]), options), Fingerprint: value.MustDigest(components), Components: components, Provenance: provenance, Subject: subject, Cacheable: cacheable}
+	if raw, ok := spec["go_checklist"]; ok {
+		c.Checklist = value.Obj(raw)
+		if err := ValidateChecklistContract(c.Checklist); err != nil {
+			return Capture{}, err
+		}
+	}
 	return c, nil
 }
 

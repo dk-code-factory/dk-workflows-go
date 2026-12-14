@@ -26,11 +26,16 @@ func retainedFixture(t *testing.T) (*ManagedWorker, *int) {
 	}
 	spec := value.Map{"repository": store.Subject["repository"], "pr": store.Subject["pr"], "task": value.Map{"id": "review", "instructions": "Assess supplied code"}, "skill": value.Map{"identity": "dk-workflows-go:review", "resources": value.Map{"guidance": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
 	calls := new(int)
-	w := &ManagedWorker{Store: store, Spec: func(context.Context, Request) (value.Map, error) { return spec, nil }}
+	w := &ManagedWorker{Store: store, Spec: func(_ context.Context, r Request) (value.Map, error) {
+		captured := value.Clone(spec).(value.Map)
+		value.Obj(captured["task"])["id"] = r.ID
+		return captured, nil
+	}}
 	w.Worker = workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		*calls++
-		original := []byte(`{"complete":true,"findings":[],"evidence":["source"]}`)
-		return Outcome{ID: r.ID, Complete: true, Accepted: true, Evidence: "fixture-task", Original: original, NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{"source"}}}, nil
+		report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{"source"}})
+		original, _ := value.Canonical(report)
+		return recordManagedFixture(t, store, r, Outcome{ID: r.ID, Complete: true, Accepted: true, Evidence: "fixture-task", Original: original, NativeReceipt: value.Map{"taskId": "fixture-task", "text": string(original), "cost": value.Map{"status": "completed"}}, Report: report}), nil
 	})
 	return w, calls
 }
@@ -124,6 +129,9 @@ func TestRetainedReceiptReplay(t *testing.T) {
 				calls := 0
 				w.Worker = workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 					calls++
+					if err := storage.Write(filepath.Join(filepath.Dir(w.Store.Root), "native-results", value.String(receipt["taskId"])+".json"), value.Map{"assignment": r.ID, "result": receipt}); err != nil {
+						t.Fatal(err)
+					}
 					return Outcome{ID: r.ID, Complete: true, Evidence: value.String(receipt["taskId"]), Original: original, NativeReceipt: receipt, Report: report}, nil
 				})
 				priorSpec := w.Spec

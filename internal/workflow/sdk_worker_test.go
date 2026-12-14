@@ -82,7 +82,7 @@ func TestLeafConcurrencySharedAcrossPlans(t *testing.T) {
 		}
 		defer active.Add(-1)
 		time.Sleep(5 * time.Millisecond)
-		return agents.Response{Text: `{"complete":true,"findings":[],"evidence":[]}`}, nil
+		return agents.Response{Text: completionFixtureJSON(`{"complete":true,"findings":[],"evidence":[]}`)}, nil
 	})}
 	e := Engine{Worker: &w, Concurrency: 20}
 	group := []config.Invocation{}

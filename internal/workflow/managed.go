@@ -98,6 +98,28 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			start.Recover = ""
 		}
 	}
+	manifest, err := w.Store.Read()
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
+	attempts := value.List(entry["attempts"])
+	if tasks.IsContinuation(ctx) && len(attempts) > 0 {
+		last := value.Obj(attempts[len(attempts)-1])
+		if last["run"] == start.Run && last["fingerprint"] == captured.Fingerprint {
+			start.Cycle = value.String(last["cycle"])
+		}
+	}
+	if start.Retry && start.OnceIdentity == "" && entry["claim"] == nil && entry["result"] != nil && value.Obj(entry["result"])["fingerprint"] != captured.Fingerprint {
+		cycle := tasks.Continued(ctx).RefreshCycle
+		if cycle == "" {
+			cycle = tasks.ID()
+		}
+		if err := w.Store.ValidateRefresh(captured, cycle); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		start.Cycle, start.Retry, start.Refresh = cycle, false, true
+	}
 	var started value.Map
 	if start.Recover != "" {
 		started, e = recoveryState(&w.Recovery).start(ctx, w.Store, captured, start)
@@ -106,6 +128,9 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	}
 	if e != nil {
 		return Outcome{}, e
+	}
+	if started["action"] == "recheck" {
+		return w.checkCompletion(ctx, request, captured)
 	}
 	if started["action"] == "reuse" || started["action"] == "once_complete" {
 		manifest, e := w.Store.Read()
@@ -124,7 +149,11 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		if err != nil {
 			return Outcome{}, err
 		}
-		out := Outcome{ID: request.ID, Complete: true, Reused: true, Report: value.Obj(saved["normalized"]), Evidence: value.String(started["result"]), Original: original}
+		report, err := w.Store.Report(captured.Key, value.Obj(entry["result"]))
+		if err != nil {
+			return Outcome{}, err
+		}
+		out := Outcome{ID: request.ID, Complete: true, Reused: true, Report: report, Evidence: value.String(started["result"]), Original: original}
 		out.Historical = started["action"] == "once_complete"
 		if raw := value.String(value.Obj(saved["native_execution"])["evidence"]); raw != "" {
 			b, err := base64.StdEncoding.Strict().DecodeString(raw)
@@ -154,7 +183,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{ID: request.ID}, err
 		}
 	}
-	result, workErr := w.Worker.Execute(ctx, request)
+	result, workErr := w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), request)
 	result.Historical = request.ReviewerPhase != ""
 	if workErr == nil && result.Complete && request.Validate != nil {
 		workErr = request.Validate(result.Report)
@@ -193,11 +222,13 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		binding, e := tasks.NativeBinding(fresh.Components, claim)
 		if e == nil {
 			binding["availability"], binding["tool_observations"], binding["passes"] = "available", false, []any{}
+			binding["sdk_result"] = 1
 			state := "failed"
 			if value.Obj(result.NativeReceipt["cost"])["status"] == "completed" {
 				state = "completed"
 			}
-			binding["invocation"] = value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt}
+			reference, _ := w.Store.PrimaryReceiptReference(captureCtx, fresh, result.Original, result.NativeReceipt)
+			binding["invocation"] = value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt, "native_result": reference}
 			observations, e = value.Canonical(binding)
 			if e != nil {
 				return result, errors.Join(workErr, e)
@@ -240,7 +271,13 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		if start.Run == "" {
 			return request, tasks.Capture{}, start, errors.New("scheduled reviewers require --run for retained phase completion")
 		}
-		request.ID += "/run/" + value.MustDigest(start.Run)
+		suffix := "/run/" + value.MustDigest(start.Run)
+		if !strings.HasSuffix(request.ID, suffix) {
+			request.ID += suffix
+		}
+	}
+	if err := w.Store.Initialize(ctx); err != nil {
+		return request, tasks.Capture{}, start, err
 	}
 	spec, err := w.Spec(ctx, request)
 	if err != nil {
@@ -265,6 +302,7 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 			request.sourceFiles[path] = true
 		}
 	}
+	request.Checklist = value.Obj(spec["go_checklist"])
 	captured, err := tasks.CaptureSpec(ctx, spec)
 	if err != nil {
 		return request, captured, start, err
@@ -293,6 +331,31 @@ func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (val
 	}
 	if row["state"] == "succeeded" {
 		return nil, w.validateCheckpoint(row, nil, value.String(value.Obj(row["consumed"])["once_identity"]))
+	}
+	if row["state"] == "blocked" && row["native_claim"] == nil && row["native_before"] != nil {
+		reference, err := w.Store.AdmissionReference(key)
+		if err != nil {
+			return nil, err
+		}
+		if value.Equal(reference, row["native_before"]) {
+			return value.Map{"kind": "unstarted", "authorization": row["authorization"]}, nil
+		}
+	}
+	if row["state"] == "blocked" {
+		checks, err := w.Store.Completion(key)
+		if err != nil {
+			return nil, err
+		}
+		if checks != nil {
+			if checks["outcome"] != "pending" && checks["outcome"] != "complete" {
+				return nil, errors.New("completion check requires reconciliation or exhausted its allowance")
+			}
+			saved, result, err := w.Store.TerminalAttempt(key, value.String(row["native_claim"]))
+			if err != nil {
+				return nil, err
+			}
+			return value.Map{"kind": "terminal", "saved": saved, "reference": result, "claim": row["native_claim"], "completion": true}, nil
+		}
 	}
 	if row["state"] == "running" || row["state"] == "interrupted" {
 		marker := value.String(row["native_claim"])
@@ -323,7 +386,7 @@ func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (val
 				if recover := tasks.Continued(ctx).Recover; recover != "" && recover != marker {
 					return nil, errors.New("recovery id is not active")
 				}
-				return value.Map{"kind": "terminal", "saved": saved, "reference": result, "claim": marker}, nil
+				return value.Map{"kind": "terminal", "saved": saved, "reference": result, "claim": marker, "completion": true}, nil
 			}
 			// If the owned claim remains active, only its explicit recovery can
 			// proceed. A missing entry/result never proves that work did not start.
@@ -340,6 +403,17 @@ func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (val
 	start := w.Start
 	c := tasks.Continued(ctx)
 	start.Retry, start.Recover = c.Retry, c.Recover
+	manifest, err := w.Store.Read()
+	if err != nil {
+		return nil, err
+	}
+	attempts := value.List(value.Obj(value.Obj(manifest["entries"])[key])["attempts"])
+	if len(attempts) > 0 {
+		last := value.Obj(attempts[len(attempts)-1])
+		if last["run"] == start.Run {
+			start.Cycle = value.String(last["cycle"])
+		}
+	}
 	return nil, w.Store.CheckContinuation(key, start)
 }
 func restoredTerminal(saved value.Map, id string) (Outcome, error) {
@@ -364,7 +438,7 @@ func restoredTerminal(saved value.Map, id string) (Outcome, error) {
 }
 func (w *ManagedWorker) validateCheckpoint(row value.Map, current *tasks.Capture, onceIdentity string) error {
 	key := value.String(value.Obj(row["consumed"])["managed_key"])
-	if err := w.Store.ValidateOriginal(key, value.Obj(row["native_result"])); err != nil {
+	if err := w.Store.ValidateOriginal(key, value.Obj(row["native_result"]), value.String(value.Obj(row["consumed"])["completion_contract"])); err != nil {
 		return err
 	}
 	m, err := w.Store.Read()
@@ -423,6 +497,16 @@ type LeafDefinition struct {
 }
 
 func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return d.spec(ctx, request, executable)
+}
+
+// In-memory fixtures may supply their explicit runtime resource. Production
+// capture always binds the executable selected by Spec above.
+func (d LeafDefinition) spec(ctx context.Context, request Request, executable string) (value.Map, error) {
 	request, err := ResolveRole(request)
 	if err != nil {
 		return nil, err
@@ -551,6 +635,9 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		return nil, e
 	}
 	snapshot := filepath.Join(d.Store.Root, "inputs", value.Hash(b)+".json")
+	if e = d.Store.Initialize(ctx); e != nil {
+		return nil, e
+	}
 	if previous, e := os.ReadFile(snapshot); e == nil {
 		if string(previous) != string(b) {
 			return nil, errors.New("immutable input snapshot collision")
@@ -558,10 +645,6 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	} else if e = storage.Atomic(snapshot, b); e != nil {
-		return nil, e
-	}
-	executable, e := os.Executable()
-	if e != nil {
 		return nil, e
 	}
 	identity := request.Invocation.Skill
@@ -574,6 +657,7 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	}
 	spec := value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
 	spec["go_prepared_inputs"] = request.Inputs
+	spec["go_checklist"] = tasks.CompletionChecklist()
 	if sourcePaths(request) != nil {
 		paths := make([]any, 0, len(scopedFiles))
 		for _, path := range scopedFiles {

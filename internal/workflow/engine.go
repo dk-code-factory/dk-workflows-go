@@ -26,6 +26,7 @@ type Request struct {
 	ReviewerPhase   string                `json:"reviewer_phase,omitempty"`
 	Binding         *StageBinding         `json:"binding,omitempty"`
 	Validate        func(value.Map) error `json:"-"`
+	Checklist       value.Map             `json:"-"`
 	reviewersInPlan bool
 	seenReviewers   map[string]bool
 	failedReviewers map[string]Outcome
@@ -230,7 +231,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		if reconciliation["kind"] == "unstarted" {
 			auth := value.Obj(reconciliation["authorization"])
 			retry, _ := auth["retry"].(bool)
-			ctx = tasks.WithContinuation(ctx, tasks.Continuation{Retry: retry, Recover: value.String(auth["recover"])})
+			ctx = tasks.WithContinuation(ctx, tasks.Continuation{Retry: retry, Recover: value.String(auth["recover"]), RefreshCycle: value.String(auth["refresh_cycle"])})
 		}
 	}
 	prepared := request
@@ -256,13 +257,22 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		if !captured.Cacheable && onceIdentity == "" {
 			return Outcome{ID: request.ID}, errors.New("completed task is not eligible for reuse with uncaptured inputs or implicit execution controls")
 		}
-		if isManaged {
+		if isManaged && (!tasks.Continued(ctx).Retry || onceIdentity != "" || value.Obj(prior["consumed"])["fingerprint"] == captured.Fingerprint) {
 			if err = managed.validateCheckpoint(prior, &captured, onceIdentity); err != nil {
 				return needsRefresh(request.ID, err)
 			}
 		}
 	}
 	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if isSDK {
+		consumed["refresh_identity"] = value.Obj(captured.Components)["refresh_identity"]
+	}
+	if prepared.Checklist != nil {
+		consumed["completion_contract"] = value.MustDigest(prepared.Checklist)
+	}
+	if captured.Checklist != nil {
+		consumed["completion_contract"] = value.MustDigest(captured.Checklist)
+	}
 	if !controller && captured.Fingerprint != "" {
 		consumed["freshness_required"] = true
 	}
@@ -278,7 +288,52 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	if isManaged {
 		consumed["managed_key"] = captured.Key
 	}
-	if prior["state"] == "succeeded" && !liveCheck && !value.Equal(prior["consumed"], consumed) {
+	refreshAdmitted := false
+	if prior != nil && !controller && onceIdentity == "" && !value.Equal(prior["consumed"], consumed) && tasks.Continued(ctx).Retry {
+		if !captured.Cacheable {
+			return needsRefresh(request.ID, errors.New("uncaptured inputs or execution controls cannot be reassessed"))
+		}
+		var before value.Map
+		cycle := ""
+		if isManaged {
+			cycle = tasks.Continued(ctx).RefreshCycle
+			if cycle == "" {
+				cycle, err = e.Lifecycle.RefreshCycle(ctx, "")
+				if err != nil {
+					return Outcome{ID: request.ID}, err
+				}
+			}
+			err = managed.Store.ValidateRefresh(captured, cycle)
+			if errors.Is(err, tasks.ErrRefreshCycle) {
+				cycle, err = e.Lifecycle.RefreshCycle(ctx, cycle)
+				if err == nil {
+					err = managed.Store.ValidateRefresh(captured, cycle)
+				}
+			}
+			if err != nil {
+				return needsRefresh(request.ID, err)
+			}
+			before, err = managed.Store.AdmissionReference(captured.Key)
+			if err != nil {
+				return Outcome{ID: request.ID}, err
+			}
+		} else if isSDK {
+			if prior["state"] != "succeeded" || value.Obj(prior["consumed"])["refresh_identity"] == nil || value.Obj(prior["consumed"])["refresh_identity"] != consumed["refresh_identity"] {
+				return needsRefresh(request.ID, errors.New("refresh requires terminal native evidence and unchanged governing execution controls"))
+			}
+		} else {
+			return needsRefresh(request.ID, errors.New("worker has no supported semantic refresh contract"))
+		}
+		if err = e.Lifecycle.BeginRefresh(ctx, request.ID, identity, prior, consumed, before, cycle, retryLimit); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		authorization := tasks.Continued(ctx)
+		authorization.RefreshCycle = cycle
+		ctx = tasks.WithContinuation(ctx, authorization)
+		reconciliation = nil
+		refreshAdmitted = true
+	}
+	if !refreshAdmitted && prior["state"] == "succeeded" && !liveCheck && !value.Equal(prior["consumed"], consumed) {
 		return needsRefresh(request.ID, errors.New("stage inputs changed; original result and allowances retained"))
 	}
 	var out Outcome
@@ -292,7 +347,18 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		if saved["status"] == "complete" && !captured.Cacheable && onceIdentity == "" {
 			return Outcome{ID: request.ID}, errors.New("terminal task is not eligible for current-input reuse")
 		}
-		out, workErr = restoredTerminal(saved, request.ID)
+		checks, checkErr := managed.Store.Completion(captured.Key)
+		if checkErr != nil {
+			return Outcome{ID: request.ID}, checkErr
+		}
+		if checks != nil && checks["outcome"] != "complete" {
+			out, workErr = managed.checkCompletion(ctx, prepared, captured)
+		} else {
+			out, workErr = restoredTerminal(saved, request.ID)
+			if workErr == nil {
+				out.Report, workErr = managed.Store.Report(captured.Key, value.Obj(reconciliation["reference"]))
+			}
+		}
 		if workErr == nil && out.Complete && request.Validate != nil {
 			workErr = request.Validate(out.Report)
 		}
@@ -304,7 +370,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 		terminalReference = value.Obj(reconciliation["reference"])
 	} else {
-		if reconciliation["kind"] == "unstarted" {
+		if refreshAdmitted {
+			// Admission/history already committed above; native reservation follows.
+		} else if reconciliation["kind"] == "unstarted" {
 			err = e.Lifecycle.ContinueBeforeAdmission(ctx, request.ID, consumed)
 		} else {
 			var before value.Map
@@ -470,6 +538,9 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	request, err = ResolveRole(request)
 	if err != nil {
 		return request, err
+	}
+	if _, ok := e.Worker.(*SDKWorker); ok {
+		request.Checklist = tasks.CompletionChecklist()
 	}
 	if e.BeforeLeaf != nil {
 		return e.BeforeLeaf(ctx, request)

@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -173,6 +175,23 @@ func AssessNative(components, claim value.Map, original, evidence []byte) value.
 	if root["state"] != "completed" || root["output_sha256"] != value.Hash(original) {
 		return diagnostic("incomplete_invocation")
 	}
+	if marker, exists := observed["sdk_result"]; exists && !value.Equal(marker, 1) {
+		return diagnostic("malformed_provenance")
+	}
+	if sdkInvocation(components, observed) {
+		receipt := value.Obj(root["receipt"])
+		cost := value.Obj(receipt["cost"])
+		ref := value.Obj(root["native_result"])
+		assignment := value.String(value.Obj(components["task"])["id"])
+		if receipt["taskId"] != rootHandle || receipt["text"] != string(original) || cost["status"] != "completed" || cost["taskId"] != rootHandle || !value.Text(receipt["provider"]) || !value.Text(receipt["agent"]) || cost["provider"] != receipt["provider"] || cost["agent"] != receipt["agent"] {
+			return diagnostic("sdk_receipt_mismatch")
+		}
+		_, marked := observed["sdk_result"]
+		_, referenced := root["native_result"]
+		if !value.Text(assignment) || (marked || referenced) && (len(ref) != 5 || ref["assignment"] != assignment || ref["task_id"] != rootHandle || ref["file"] != rootHandle+".json" || !workflowHash.MatchString(value.String(ref["hash"])) || ref["original_sha256"] != value.Hash(original)) {
+			return diagnostic("sdk_authority_mismatch")
+		}
+	}
 	toolObservations := true
 	if v, ok := observed["tool_observations"]; ok {
 		b, valid := v.(bool)
@@ -248,7 +267,58 @@ func AssessNative(components, claim value.Map, original, evidence []byte) value.
 	}
 	return nil
 }
-func savedNativeDiagnostic(c Capture, saved value.Map) value.Map {
+func sdkInvocation(components, observed value.Map) bool {
+	if _, exists := observed["sdk_result"]; exists {
+		return true
+	}
+	if _, exists := value.Obj(observed["invocation"])["native_result"]; exists {
+		return true
+	}
+	version := value.Obj(components["native_review"])["skill_version"]
+	if version == "go-leaf-0.1.0" || version == "repository-decisions-v1" {
+		return true
+	}
+	receipt := value.Obj(value.Obj(observed["invocation"])["receipt"])
+	for _, field := range []string{"taskId", "text", "cost", "provider", "agent"} {
+		if _, exists := receipt[field]; exists {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) assessNative(components, claim value.Map, original, evidence []byte) value.Map {
+	if problem := AssessNative(components, claim, original, evidence); problem != nil {
+		return problem
+	}
+	observed, _ := value.Object(evidence)
+	if !sdkInvocation(components, observed) {
+		return nil // Explicit historical native-host protocol remains supported.
+	}
+	root := value.Obj(observed["invocation"])
+	ref := value.Obj(root["native_result"])
+	id := value.String(value.Obj(root["receipt"])["taskId"])
+	path, err := nativeReceiptPathAt(filepath.Dir(s.Root), id)
+	if err != nil {
+		return diagnostic("sdk_authority_mismatch")
+	}
+	assignment := value.String(value.Obj(components["task"])["id"])
+	var native value.Map
+	if _, marked := observed["sdk_result"]; !marked && ref == nil {
+		// Older SDK host records retain the entire receipt in their immutable
+		// original. Validate that exact value against authority; never reinterpret
+		// an incomplete SDK map as an opaque historical host receipt.
+		_, native, err = readNativeReceiptPath(context.Background(), path, assignment, id)
+	} else {
+		native, err = validateNativeReceiptPath(context.Background(), path, assignment, ref)
+	}
+	if err != nil || !value.Equal(native, root["receipt"]) {
+		return diagnostic("sdk_authority_mismatch")
+	}
+	return nil
+}
+
+func (s *Store) savedNativeDiagnostic(c Capture, saved value.Map) value.Map {
 	required, e := NativeRequired(c.Components)
 	if e != nil {
 		return diagnostic("malformed_provenance")
@@ -268,5 +338,5 @@ func savedNativeDiagnostic(c Capture, saved value.Map) value.Map {
 	if e != nil {
 		return diagnostic("malformed_provenance")
 	}
-	return AssessNative(c.Components, value.Map{"id": saved["claim"], "fingerprint": saved["fingerprint"], "provenance": saved["provenance"]}, original, evidence)
+	return s.assessNative(c.Components, value.Map{"id": saved["claim"], "fingerprint": saved["fingerprint"], "provenance": saved["provenance"]}, original, evidence)
 }

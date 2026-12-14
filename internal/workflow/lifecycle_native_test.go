@@ -92,7 +92,7 @@ func (f *nativeContinuationFixture) worker() *SDKWorker {
 				f.guidance[id] = value.String(value.Obj(read)["content"])
 			}
 		}
-		raw, err := value.Canonical(value.Map{"complete": id == f.id+"/0" || f.completeAll, "findings": []any{}, "evidence": []any{"fixture source"}, "summary": "offline native fixture"})
+		raw, err := value.Canonical(completionFixtureReport(value.Map{"complete": id == f.id+"/0" || f.completeAll, "findings": []any{}, "evidence": []any{"fixture source"}, "summary": "offline native fixture"}))
 		return agents.Response{Text: string(raw)}, err
 	})
 	return w
@@ -103,7 +103,7 @@ func (f *nativeContinuationFixture) run() (Outcome, error) {
 func (f *nativeContinuationFixture) runContext(ctx context.Context) (Outcome, error) {
 	w := f.worker()
 	e := Engine{Config: f.loader, Repository: w.Repository, Lifecycle: f.control, Worker: w, Freshness: func(ctx context.Context, r Request) (tasks.Capture, error) {
-		return w.ContinuationCapture(ctx, r, "fixture-external-runtime-contract")
+		return w.continuationCapture(ctx, r, "fixture-external-runtime-contract", filepath.Join(f.runtime, ".universal-runtime"))
 	}, BeforeLeaf: func(_ context.Context, r Request) (Request, error) {
 		f.prepared[r.ID]++
 		r.Inputs = value.Merge(r.Inputs, value.Map{"repository_decisions": value.Map{"selection_fingerprint": f.selection}})

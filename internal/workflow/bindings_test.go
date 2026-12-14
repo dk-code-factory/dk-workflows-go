@@ -303,11 +303,11 @@ func TestStageBindingsDuringExecutionRetainClaimOriginalAndBudget(t *testing.T) 
 		t.Fatal(err)
 	}
 	original := []byte(`{"complete":true,"findings":[],"evidence":[]}`)
-	w := &ManagedWorker{Store: f.store, Spec: f.definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}, Worker: workerFunc(func(_ context.Context, r Request) (Outcome, error) {
+	w := &ManagedWorker{Store: f.store, Spec: f.spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}, Worker: workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		if err := os.WriteFile(path, []byte("after"), 0600); err != nil {
 			return Outcome{}, err
 		}
-		return Outcome{Complete: true, Original: original, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: "native-task", NativeReceipt: value.Map{"taskId": "native-task", "text": string(original), "cost": value.Map{"status": "completed"}}}, nil
+		return recordManagedFixture(t, f.store, r, Outcome{Complete: true, Original: original, Report: value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}, Evidence: "native-task", NativeReceipt: value.Map{"taskId": "native-task", "text": string(original), "cost": value.Map{"status": "completed"}}}), nil
 	})}
 	r := Request{ID: "stage", Invocation: config.Invocation{Skill: "dk-workflows:dk-code-simplify", Options: value.Map{}}}
 	out, err := w.Execute(ctx, r)
@@ -330,7 +330,7 @@ func TestStageBindingsDuringExecutionRetainClaimOriginalAndBudget(t *testing.T) 
 			t.Fatal(saved, err)
 		}
 		bytes, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
-		if err != nil || string(bytes) != string(original) || saved["original_sha256"] != value.Hash(original) || value.Obj(saved["native_receipt"])["taskId"] != "native-task" {
+		if err != nil || string(bytes) != string(original) || saved["original_sha256"] != value.Hash(original) || !value.Equal(saved["native_receipt"], out.NativeReceipt) {
 			t.Fatal(saved, err)
 		}
 	}
@@ -423,7 +423,7 @@ func TestStageBindingsRecheckCaptureBeforeNativeAdmission(t *testing.T) {
 					}
 				}
 			}
-			return f.definition.Spec(ctx, r)
+			return f.spec(ctx, r)
 		}
 	}
 	out, err := f.run(tasks.Continuation{})

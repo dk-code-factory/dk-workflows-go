@@ -15,8 +15,10 @@ import (
 )
 
 type lifecycleFixture struct {
+	testing                        *testing.T
 	loc                            storage.Locations
 	directory, id, model, contract string
+	runtime                        string
 	store                          *tasks.Store
 	control                        *tasks.Workflow
 	definition                     LeafDefinition
@@ -31,7 +33,11 @@ type lifecycleFixture struct {
 func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	t.Helper()
 	ctx := context.Background()
-	f := &lifecycleFixture{loc: storage.Locations{Home: t.TempDir()}, directory: t.TempDir(), id: tasks.ID(), model: "explicit-model", contract: "fixture-runtime-tools-v1", counts: map[string]int{}}
+	f := &lifecycleFixture{testing: t, loc: storage.Locations{Home: t.TempDir()}, directory: t.TempDir(), id: tasks.ID(), model: "explicit-model", contract: "fixture-runtime-tools-v1", counts: map[string]int{}}
+	f.runtime = filepath.Join(t.TempDir(), "fixture-runtime")
+	if err := storage.Atomic(f.runtime, []byte("in-memory-managed-fixture-runtime-v1\n")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tasks.Git(ctx, f.directory, "init"); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +55,9 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 	}}
 	return f
 }
+func (f *lifecycleFixture) spec(ctx context.Context, request Request) (value.Map, error) {
+	return f.definition.spec(ctx, request, f.runtime)
+}
 func (f *lifecycleFixture) request() Request {
 	r := lifecyclePlan(f.id)
 	r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-code-simplify", "role": "reviewer"}, value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}}
@@ -65,7 +74,7 @@ func (f *lifecycleFixture) run(c tasks.Continuation) (Outcome, error) {
 		if !complete && f.uncertain {
 			return Outcome{ID: r.ID, Accepted: true, Report: value.Map{"complete": false}}, errors.New("uncertain fixture launch")
 		}
-		report := value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}}
+		report := completionFixtureReport(value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}})
 		if b, err := os.ReadFile(filepath.Join(f.directory, "ignored", "input")); err == nil {
 			report["observed"] = string(b)
 		}
@@ -76,11 +85,12 @@ func (f *lifecycleFixture) run(c tasks.Continuation) (Outcome, error) {
 		}
 		return Outcome{ID: r.ID, Complete: complete, Report: report, Original: raw, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}, err
 	})
-	managed := &ManagedWorker{Worker: native, Store: f.store, Spec: f.definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
+	managed := &ManagedWorker{Worker: native, Store: f.store, Spec: f.spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
 	e := Engine{Config: config.Loader{Locations: f.loc}, Lifecycle: f.control, Worker: managed, BeforeLeaf: f.before}
 	if f.configure != nil {
 		f.configure(&e, managed)
 	}
+	managed.Worker = managedFixtureWorker(f.testing, f.store, managed.Worker)
 	request := f.request()
 	if f.requestOverride != nil {
 		request = f.requestOverride(request)
@@ -349,7 +359,7 @@ func TestLifecycleScheduledHistoricalPhaseKeepsOriginal(t *testing.T) {
 		if complete {
 			phaseCalls++
 		}
-		report := value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}}
+		report := completionFixtureReport(value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}})
 		raw, _ := value.Canonical(report)
 		return Outcome{Complete: complete, Report: report, Original: raw, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}, nil
 	})
@@ -357,6 +367,7 @@ func TestLifecycleScheduledHistoricalPhaseKeepsOriginal(t *testing.T) {
 		return value.Map{"repository": f.store.Subject["repository"], "pr": f.store.Subject["pr"], "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": "test:phase", "resources": value.Map{"guidance": guidance}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": false, "go_reviewer_identity": value.MustDigest(r.Invocation), "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}, nil
 	}
 	managed := &ManagedWorker{Worker: worker, Store: f.store, Spec: spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
+	managed.Worker = managedFixtureWorker(t, f.store, managed.Worker)
 	e := Engine{Config: config.Loader{Locations: f.loc}, Lifecycle: f.control, Worker: managed}
 	r := Request{ID: f.id, Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-reviewers-run", Options: value.Map{"reviewers": []any{value.Map{"instructions": "phase", "schedule": "start"}, value.Map{"instructions": "blocking body"}}}}}
 	if out, err := e.Execute(ctx, r); err == nil || out.Complete || phaseCalls != 1 {
