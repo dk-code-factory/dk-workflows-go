@@ -26,6 +26,10 @@ func ConfigAuthorization(loader config.Loader, owner, repository, upstream strin
 		permissions := value.Obj(settings.Options["permissions"])
 		key := ""
 		switch kind {
+		case "dismiss-suggestion":
+			key = "dismiss_suggestions"
+		case "commit-suggestion":
+			key = "push_commits"
 		case "edit-pr":
 			key = "edit_pr"
 		case "reply-inline", "reply-comment":

@@ -87,6 +87,10 @@ and answer bytes stay retained. This private handoff binds the prepared semantic
 assignment; serialized requests and input lookalikes cannot supply it. A changed
 prepared assignment cannot use that delivery, and unrelated siblings receive no
 answer history. The interpretation does not grant action permission.
+Structured suggestion commits and finding dismissals also recheck this binding
+at their existing publication authorization boundary. Reviewed change paths or
+the current suggestion source determine scope; affected effects are withheld,
+while unrelated authorized actions and read-only inspection remain available.
 
 Status reads honor MCP call cancellation. A positive `wait_seconds` includes time
 spent waiting for retained policy evidence; contention that exhausts that bound

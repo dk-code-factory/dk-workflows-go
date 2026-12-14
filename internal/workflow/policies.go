@@ -47,7 +47,7 @@ func (e *Engine) checkPolicies(ctx context.Context, request Request, clarify boo
 		return nil
 	}
 
-	if e.Handlers[config.CanonicalSkill(request.Invocation.Skill)] == nil {
+	if !e.isController(request) {
 		var err error
 		request, err = ResolveRole(request)
 		if err != nil {

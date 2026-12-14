@@ -50,9 +50,16 @@ jobs:
         env:
           RUN_RACE: ${{ github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable') }}
         run: |
-          args=(-count=1 -timeout 120s)
+          test_timeout=120s
+          race_timeout=180s
+          # Native Git/Go integration fixtures take longer on macOS runners.
+          if [ "$RUNNER_OS" = macOS ]; then
+            test_timeout=300s
+            race_timeout=600s
+          fi
+          args=(-count=1 -timeout "$test_timeout")
           if [ "$RUN_RACE" = true ]; then
-            args=(-count=1 -timeout 180s -race)
+            args=(-count=1 -timeout "$race_timeout" -race)
           fi
           go test "${args[@]}" ./...
       - run: go vet ./...

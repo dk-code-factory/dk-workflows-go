@@ -173,6 +173,9 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 	}
 	path := filepath.Join(directory, kind+"-"+tasks.ID()+".json")
 	m := value.Map{"schema_version": 1, "operation_id": tasks.ID(), "request": request, "request_hash": digest, "status": "prepared", "reconcile_argv": []any{"dk-workflows", "publication", "reconcile", "--operation", path}}
+	if kind == "commit-suggestion" || kind == "dismiss-suggestion" {
+		m["reconcile_argv"] = []any{"dk-workflows", "suggestion", "reconcile", "--operation", path}
+	}
 	if kind == "request-review" {
 		m["created_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		m["origin"] = value.Map{}
