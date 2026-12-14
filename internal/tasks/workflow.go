@@ -87,6 +87,9 @@ func CreateWorkflow(ctx context.Context, loc storage.Locations, id, checkout str
 	return w, nil
 }
 func (w *Workflow) transaction(ctx context.Context, fn func(value.Map) error) error {
+	return w.controlTransaction(ctx, true, fn)
+}
+func (w *Workflow) controlTransaction(ctx context.Context, write bool, fn func(value.Map) error) error {
 	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
 	if err != nil {
 		return err
@@ -110,6 +113,9 @@ func (w *Workflow) transaction(ctx context.Context, fn func(value.Map) error) er
 	}
 	if err = fn(m); err != nil {
 		return err
+	}
+	if !write {
+		return nil
 	}
 	return storage.Write(path, m)
 }
@@ -578,4 +584,15 @@ func (w *Workflow) ValidateLocalOriginals(ctx context.Context, loc storage.Locat
 		}
 	}
 	return nil
+}
+
+// PolicyControl extends the existing transaction; policies own their typed
+// validation. Returning an error preserves the complete prior record.
+func (w *Workflow) PolicyControl(ctx context.Context, fn func(value.Map) error) error {
+	return w.transaction(ctx, fn)
+}
+
+// InspectPolicies validates and reads the existing control without rewriting it.
+func (w *Workflow) InspectPolicies(ctx context.Context, fn func(value.Map) error) error {
+	return w.controlTransaction(ctx, false, fn)
 }

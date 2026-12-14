@@ -13,11 +13,13 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 type Request struct {
+	DecisionPolicies   *policies.Profile         `json:"decision_policy_profile,omitempty"`
 	ID                 string                    `json:"id"`
 	Validation         *config.ValidationOptions `json:"validation,omitempty"`
 	ValidationProfile  *config.ValidationProfile `json:"validation_profile,omitempty"`
@@ -37,6 +39,7 @@ type Request struct {
 	reviewerIDs        map[string]string
 	sourceFiles        map[string]bool
 	lifecycle          *github.LifecyclePin
+	policyInputs       string
 }
 type Outcome struct {
 	ID             string    `json:"id"`
@@ -66,6 +69,7 @@ type Engine struct {
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
 	Workspace            *gitstate.Workspace
+	PolicyDirectory      string
 	ExecutionIdentity    string
 	Freshness            func(context.Context, Request) (tasks.Capture, error)
 	ValidationCapture    func(context.Context, Request) (tasks.Capture, error)
@@ -172,6 +176,20 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			return Outcome{ID: request.ID}, err
 		}
 		request.Binding = binding
+	}
+	if request.DecisionPolicies != nil && request.policyInputs == "" {
+		bound, err := bindStageInputs(request)
+		if err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+		inputs := value.Merge(bound.Inputs, value.Map{})
+		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "repository_decisions"} {
+			delete(inputs, key)
+		}
+		request.policyInputs = value.MustDigest(inputs)
+	}
+	if err := e.checkDecisionPolicies(ctx, request); err != nil {
+		return Outcome{ID: request.ID, State: "blocked"}, err
 	}
 	skill := config.CanonicalSkill(request.Invocation.Skill)
 	// Composite progress is derived from its child checkpoints, never copied as
@@ -394,6 +412,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		if workErr == nil && out.Complete && request.Validate != nil {
 			workErr = request.Validate(out.Report)
 		}
+		if workErr == nil && out.Complete {
+			workErr = e.checkDecisionPolicies(ctx, prepared)
+		}
 		if workErr == nil && out.Complete && e.AfterLeaf != nil {
 			out, workErr = e.AfterLeaf(ctx, prepared, out)
 		}
@@ -590,6 +611,9 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 }
 func (e *Engine) runLeaf(ctx context.Context, request Request) (Outcome, error) {
 	out, err := e.Worker.Execute(ctx, request)
+	if err == nil {
+		err = e.checkDecisionPolicies(ctx, request)
+	}
 	if err == nil && e.AfterLeaf != nil {
 		return e.AfterLeaf(ctx, request, out)
 	}
@@ -734,7 +758,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					failures[n] = ctx.Err()
 					return
 				}
-				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, controllerEvidence: parent.controllerEvidence}
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, controllerEvidence: parent.controllerEvidence}
 				child.ReviewerPhase = parent.ReviewerPhase
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior

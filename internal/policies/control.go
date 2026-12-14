@@ -1,0 +1,337 @@
+package policies
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+type Context struct {
+	Mode               string   `json:"mode,omitempty"`
+	Evidence           string   `json:"evidence,omitempty"`
+	Task               string   `json:"task"`
+	Paths              []string `json:"paths"` // nil means unknown, empty means no source paths
+	ChangeKinds        []string `json:"change_kinds"`
+	DecisionExceptions []string `json:"decision_exceptions"`
+}
+type Question struct {
+	ID        string  `json:"id"`
+	Policy    string  `json:"policy"`
+	Governing string  `json:"governing"`
+	Scope     Context `json:"scope"`
+	Text      string  `json:"text"`
+	Answer    *Answer `json:"answer,omitempty"`
+}
+type Answer struct {
+	Source         string `json:"source,omitempty"`
+	Question       string `json:"question"`
+	Governing      string `json:"governing"`
+	Statement      string `json:"statement"`
+	Interpretation string `json:"interpretation"`
+}
+type State struct {
+	Profile   *Profile            `json:"profile"`
+	Questions map[string]Question `json:"questions"`
+}
+
+func (s *State) validate() error {
+	if err := s.Profile.Validate(); err != nil {
+		return err
+	}
+	if s.Questions == nil {
+		return errors.New("missing retained policy questions")
+	}
+	for id, q := range s.Questions {
+		if id != q.ID || !digest.MatchString(q.Governing) || q.Text == "" || q.ID != questionID(q.Policy, q.Governing, q.Scope) {
+			return errors.New("damaged scoped policy question")
+		}
+		found := false
+		for _, b := range s.Profile.Bindings {
+			found = found || b.Policy.ID == q.Policy && governing(b) == q.Governing && b.Policy.Ambiguity == q.Text
+		}
+		if !found {
+			return errors.New("question lost governing policy")
+		}
+		if q.Answer != nil {
+			if err := validateAnswer(q, *q.Answer); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func Load(m value.Map) (*State, error) {
+	raw, ok := m["go_decision_policies"]
+	if !ok {
+		return nil, errors.New("missing retained decision policies")
+	}
+	var state State
+	if err := Decode(raw, &state); err != nil {
+		return nil, err
+	}
+	return &state, state.validate()
+}
+func Bind(ctx context.Context, w *tasks.Workflow, p *Profile) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	return w.PolicyControl(ctx, func(m value.Map) error {
+		if _, exists := m["go_decision_policies"]; exists {
+			s, err := Load(m)
+			if err != nil {
+				return err
+			}
+			if !value.Equal(s.Profile, p) {
+				return errors.New("accepted decision policies cannot be replaced")
+			}
+			return nil
+		}
+		m["go_decision_policies"] = value.Clone(State{Profile: p, Questions: map[string]Question{}})
+		return nil
+	})
+}
+func Read(ctx context.Context, w *tasks.Workflow) (*State, error) {
+	var s *State
+	err := w.InspectPolicies(ctx, func(m value.Map) error { var err error; s, err = Load(m); return err })
+	return s, err
+}
+func governing(b Binding) string { return value.MustDigest(b) }
+func questionID(policy, governing string, c Context) string {
+	return "policy-" + value.MustDigest(value.Map{"policy": policy, "governing": governing, "scope": c})[:32]
+}
+func anyOverlap(a, b []string) bool {
+	if a == nil || b == nil {
+		return true
+	}
+	for _, x := range a {
+		for _, y := range b {
+			if x == y {
+				return true
+			}
+		}
+	}
+	return false
+}
+func Matches(p Policy, c Context) bool {
+	if p.StopWorkflow {
+		return true
+	}
+	if len(p.Scope.Tasks) > 0 {
+		match := false
+		for _, t := range p.Scope.Tasks {
+			match = match || t == "." || c.Task == t || strings.HasPrefix(c.Task, t+"/") || strings.HasSuffix(c.Task, "/"+t) || strings.Contains(c.Task, "/"+t+"/")
+		}
+		if !match {
+			return false
+		}
+	}
+	if len(p.Scope.Modes) > 0 && c.Mode != "" && !anyOverlap(p.Scope.Modes, []string{c.Mode}) {
+		return false
+	}
+	if (len(p.Scope.Paths) > 0 || len(p.Scope.Exclusions) > 0) && c.Paths != nil {
+		match := false
+		for _, path := range c.Paths {
+			included := len(p.Scope.Paths) == 0
+			for _, sel := range p.Scope.Paths {
+				included = included || preferences.Matches(value.Map{"type": sel.Kind, "path": sel.Path}, path)
+			}
+			for _, sel := range p.Scope.Exclusions {
+				if preferences.Matches(value.Map{"type": sel.Kind, "path": sel.Path}, path) {
+					included = false
+					break
+				}
+			}
+			match = match || included
+		}
+		if !match {
+			return false
+		}
+	}
+	if len(p.Scope.ChangeKinds) > 0 && !anyOverlap(p.Scope.ChangeKinds, c.ChangeKinds) {
+		return false
+	}
+	return len(p.Scope.DecisionExceptions) == 0 || anyOverlap(p.Scope.DecisionExceptions, c.DecisionExceptions)
+}
+
+// Evaluate admits interpretation only. A clear or clarified gate stays in the
+// profile and cannot authorize any action. No attempt or retry is reserved here.
+func Evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context) ([]Binding, error) {
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	if p.Repository != r.Identity() {
+		return nil, errors.New("decision-policy request/context changed")
+	}
+	c.Paths = canonicalStrings(c.Paths)
+	c.ChangeKinds = canonicalStrings(c.ChangeKinds)
+	c.DecisionExceptions = canonicalStrings(c.DecisionExceptions)
+	applicable := []Binding{}
+	var blocked []string
+	evaluate := func(s *State) error {
+		if !value.Equal(s.Profile, p) {
+			return errors.New("decision-policy admission differs from retained original")
+		}
+		for _, b := range p.Bindings {
+			relevant, err := r.Relevant(b, c)
+			if err != nil {
+				return err
+			}
+			if !relevant {
+				continue
+			}
+			applicable = append(applicable, b)
+			if err := r.Current(p.Request, b); err != nil {
+				blocked = append(blocked, fmt.Sprintf("policy %s needs-refresh: %v", b.Policy.ID, err))
+				continue
+			}
+			if b.Policy.StopWorkflow {
+				blocked = append(blocked, "explicit whole-workflow stop: "+b.Policy.ID)
+				continue
+			}
+			if b.Policy.Ambiguity == "" {
+				continue
+			}
+			scope := c
+			scope.Task = strings.Join(b.Policy.Scope.Tasks, ",")
+			scope.Mode = strings.Join(b.Policy.Scope.Modes, ",")
+			id := questionID(b.Policy.ID, governing(b), scope)
+			q, ok := s.Questions[id]
+			if !ok {
+				q = Question{ID: id, Policy: b.Policy.ID, Governing: governing(b), Scope: scope, Text: b.Policy.Ambiguity}
+				s.Questions[id] = q
+			}
+			if q.Answer == nil {
+				blocked = append(blocked, "scoped policy clarification required: "+id)
+			}
+		}
+		return nil
+	}
+	if w == nil {
+		s := &State{Profile: p, Questions: map[string]Question{}}
+		if err := evaluate(s); err != nil {
+			return nil, err
+		}
+	} else {
+		err := w.PolicyControl(ctx, func(m value.Map) error {
+			s, err := Load(m)
+			if err != nil {
+				return err
+			}
+			if err = evaluate(s); err != nil {
+				return err
+			}
+			m["go_decision_policies"] = value.Clone(s)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(blocked) > 0 {
+		return applicable, errors.New(strings.Join(blocked, "; "))
+	}
+	return applicable, nil
+}
+func validateAnswer(q Question, a Answer) error {
+	if len(a.Statement) > 4096 || a.Source != value.Hash([]byte(a.Statement)) || a.Question != q.ID || a.Governing != q.Governing || strings.TrimSpace(a.Statement) == "" || strings.TrimSpace(a.Interpretation) == "" || !strings.Contains(a.Statement, a.Interpretation) {
+		return errors.New("explicit sourced clarification must match the exact question and governing scope")
+	}
+	return nil
+}
+func AnswerQuestion(ctx context.Context, w *tasks.Workflow, r Resolver, a Answer) error {
+	if a.Source == "" {
+		a.Source = value.Hash([]byte(a.Statement))
+	}
+	return w.PolicyControl(ctx, func(m value.Map) error {
+		s, err := Load(m)
+		if err != nil {
+			return err
+		}
+		q, ok := s.Questions[a.Question]
+		if !ok {
+			return errors.New("unknown scoped clarification")
+		}
+		if err = validateAnswer(q, a); err != nil {
+			return err
+		}
+		for _, b := range s.Profile.Bindings {
+			if b.Policy.ID == q.Policy {
+				if err = r.Current(s.Profile.Request, b); err != nil {
+					return err
+				}
+			}
+		}
+		if q.Answer != nil {
+			if !value.Equal(q.Answer, a) {
+				return errors.New("clarification already answered; original answer is immutable")
+			}
+			return nil
+		}
+		q.Answer = &a
+		s.Questions[q.ID] = q
+		m["go_decision_policies"] = value.Clone(s)
+		return nil
+	})
+}
+
+// CheckWrite conservatively withholds affected source mutation until the full
+// action-gate controller exists. Clarification does not waive a human gate.
+func CheckWrite(p *Profile, c Context) error {
+	if p == nil {
+		return nil
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	for _, b := range p.Bindings {
+		if Matches(b.Policy, c) {
+			return fmt.Errorf("binding human gate %s: affected source writes require supported action-gate enforcement", b.Policy.ID)
+		}
+	}
+	return nil
+}
+
+// CheckWriteSources also observes current applicability before an enabled effect.
+// Unknown evidence cannot remove the accepted restriction.
+func CheckWriteSources(p *Profile, r Resolver, c Context) error {
+	if p == nil {
+		return nil
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	for _, b := range p.Bindings {
+		relevant, err := r.Relevant(b, c)
+		if err != nil {
+			return err
+		}
+		if relevant {
+			if err = r.Current(p.Request, b); err != nil {
+				return err
+			}
+			return fmt.Errorf("binding human gate %s: affected source writes require supported action-gate enforcement", b.Policy.ID)
+		}
+	}
+	return nil
+}
+
+func canonicalStrings(items []string) []string {
+	if items == nil {
+		return nil
+	}
+	out := append([]string{}, items...)
+	sort.Strings(out)
+	unique := []string{}
+	for _, item := range out {
+		if len(unique) == 0 || unique[len(unique)-1] != item {
+			unique = append(unique, item)
+		}
+	}
+	return unique
+}

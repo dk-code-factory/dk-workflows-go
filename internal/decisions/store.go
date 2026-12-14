@@ -380,3 +380,40 @@ func decodeCursor(s string, v any) error {
 	}
 	return nil
 }
+
+// PolicyEvidence validates an existing commitment for human-gate admission.
+// Proof handles alone do not establish current authoritative intent.
+func (s *Store) PolicyEvidence(id string) (Decision, value.Map, error) {
+	c, err := s.Read("")
+	if err != nil {
+		return Decision{}, nil, err
+	}
+	history := c.Decisions[id]
+	if len(history) == 0 {
+		return Decision{}, nil, errors.New("missing policy decision")
+	}
+	d := history[len(history)-1]
+	if d.Status != "confirmed" {
+		return d, nil, errors.New("policy decision is not confirmed")
+	}
+	c.Decisions[id] = history[:len(history)-1]
+	if err = ValidateDecision(d, c, s.Policy); err != nil {
+		return d, nil, err
+	}
+	proofs := value.Map{}
+	for _, sid := range proofIDs(d) {
+		src, ok := c.Sources[sid]
+		if !ok || src.Stale || src.ReplacedBy != "" {
+			return d, nil, errors.New("policy proof unavailable or stale")
+		}
+		if err = s.checkQuote(src, ""); err != nil {
+			return d, nil, err
+		}
+		proofs[sid] = value.Map{"sha256": src.SHA256, "kind": src.Kind, "author": src.Author}
+	}
+	a := c.Assessments[d.Verification]
+	if err = s.checkQuote(c.Sources[a.AuthoritySource], a.AuthorityQuote); err != nil {
+		return d, nil, err
+	}
+	return d, proofs, nil
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -29,6 +30,8 @@ const Version = "0.3.0"
 // Input preserves the user's instruction separately from structured parameters.
 // The plugin namespace maps to the existing configuration namespace in Go.
 type Input struct {
+	DecisionPolicies   *policies.Admission       `json:"decision_policies,omitempty"`
+	SelectedPolicies   *policies.Profile         `json:"-"`
 	Skill              string                    `json:"skill"`
 	Request            string                    `json:"request"`
 	Directory          string                    `json:"directory"`
@@ -51,6 +54,8 @@ type record struct {
 	ValidationVersion int                       `json:"validation_version,omitempty"`
 	ValidationProfile *config.ValidationProfile `json:"validation_profile,omitempty"`
 	Lifecycle         int                       `json:"lifecycle,omitempty"`
+	PolicyVersion     int                       `json:"policy_version,omitempty"`
+	PolicyDigest      string                    `json:"policy_digest,omitempty"`
 	ID                string                    `json:"id"`
 	Input             Input                     `json:"input"`
 	State             string                    `json:"state"`
@@ -105,6 +110,7 @@ func New(ctx context.Context, loc storage.Locations, runner Runner) (*Manager, e
 	return m, nil
 }
 
+var policyDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var runID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var prURL = regexp.MustCompile(`https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*`)
 
@@ -213,6 +219,13 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 		return nil, err
 	}
 	profile.UserRequest = value.Hash([]byte(in.Request))
+	var policyProfile *policies.Profile
+	if in.DecisionPolicies != nil {
+		policyProfile, err = (policies.Resolver{Locations: m.locations, Repository: repository, Directory: in.Directory}).Admit(in.Request, *in.DecisionPolicies)
+		if err != nil {
+			return nil, err
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed || m.ctx.Err() != nil {
@@ -233,10 +246,16 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = tasks.CreateWorkflow(ctx, m.locations, id, in.Directory)
+	control, err := tasks.CreateWorkflow(ctx, m.locations, id, in.Directory)
 	if err != nil {
 		unlock()
 		return nil, err
+	}
+	if policyProfile != nil {
+		if err = policies.Bind(ctx, control, policyProfile); err != nil {
+			unlock()
+			return nil, err
+		}
 	}
 	if in.ManagedWorkspace {
 		if _, err = gitstate.PrepareWorkspace(ctx, m.locations, id, in.Directory, value.MustDigest(in)); err != nil {
@@ -246,6 +265,10 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
 	j := &job{r: record{Schema: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	if policyProfile != nil {
+		j.r.PolicyVersion = 1
+		j.r.PolicyDigest = value.MustDigest(policyProfile)
+	}
 	if err = m.save(j); err != nil {
 		cancel()
 		unlock()
@@ -304,7 +327,14 @@ func (m *Manager) loop() {
 		var result value.Map
 		var err error
 		if canRun {
-			if in.ManagedWorkspace {
+			if j.r.PolicyVersion == 1 {
+				var state *policies.State
+				state, err = m.retainedPolicies(j.ctx, j.r)
+				if err == nil {
+					in.SelectedPolicies = state.Profile
+				}
+			}
+			if err == nil && in.ManagedWorkspace {
 				in, err = m.workspaceInput(j.ctx, id, in)
 			}
 			if err == nil {
@@ -377,7 +407,15 @@ func (m *Manager) Status(id string) (value.Map, error) {
 			return nil, err
 		}
 	}
-	return public(r, true), nil
+	result := public(r, true)
+	if r.PolicyVersion == 1 {
+		state, err := m.retainedPolicies(context.Background(), r)
+		if err != nil {
+			return nil, err
+		}
+		result["decision_policies"] = value.Clone(state)
+	}
+	return result, nil
 }
 func decodeRecord(data []byte, r *record) error {
 	d := json.NewDecoder(bytes.NewReader(data))
@@ -388,6 +426,15 @@ func decodeRecord(data []byte, r *record) error {
 	var extra any
 	if d.Decode(&extra) != io.EOF {
 		return errors.New("extra record data")
+	}
+	if r.PolicyVersion != 0 && r.PolicyVersion != 1 {
+		return errors.New("unsupported decision-policy version")
+	}
+	if (r.PolicyVersion == 1 && !policyDigest.MatchString(r.PolicyDigest)) || (r.PolicyVersion == 0 && r.PolicyDigest != "") {
+		return errors.New("missing or damaged decision-policy digest")
+	}
+	if (r.PolicyVersion == 1) != (r.Input.DecisionPolicies != nil) {
+		return errors.New("decision policies lost their admission version")
 	}
 	if r.ValidationVersion != 0 && r.ValidationVersion != 1 {
 		return errors.New("unsupported validation profile version")
@@ -489,6 +536,11 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	if j := m.active[id]; j != nil {
 		j.mu.Lock()
 		defer j.mu.Unlock()
+		if j.r.PolicyVersion == 1 {
+			if _, err := m.retainedPolicies(ctx, j.r); err != nil {
+				return nil, err
+			}
+		}
 		if j.r.State == "succeeded" && j.r.Lifecycle == 1 {
 			if j.r.Input.ManagedWorkspace {
 				if _, err := m.workspaceInput(ctx, id, j.r.Input); err != nil {
@@ -555,6 +607,11 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	control, err := tasks.OpenWorkflow(m.locations, id, r.Input.Directory)
 	if err != nil {
 		return nil, err
+	}
+	if r.PolicyVersion == 1 {
+		if _, err := m.retainedPolicies(ctx, r); err != nil {
+			return nil, err
+		}
 	}
 	live, err := control.RequiresLiveChecks(ctx)
 	if err != nil {

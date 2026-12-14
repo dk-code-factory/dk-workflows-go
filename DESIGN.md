@@ -604,3 +604,59 @@ full environment/input-tree execution receipts owned by E4.2. Offline native
 fixtures prove exact selected pass/failure, compile failure, excluded tests and
 local repair in both profiles without provider calls. Generalized commands,
 durable execution receipts/recovery and full local/CI rounds remain separate.
+
+Scoped human-decision admission is an additive Go policy contract, separate from
+configuration precedence. `start_workflow.decision_policies` and direct `run`
+requests accept typed gates and sourced semantic proposals. Each binding keeps an
+exact source quotation, authority, typed applicability and a digest of its
+consumed original request, normalized preference record or confirmed repository
+decision/proofs. The existing accepted request envelope owns original user text;
+child assignments carry its digest reference. Semantic interpretation is evidence,
+never an approval or an exception to an explicit user gate. Source-backed
+preference paths, exclusions, modes and conditions cannot be narrowed by an
+interpretation. Decision exceptions reference existing verified commitments;
+proof loss, stale/unknown status and missing authority cannot establish permission.
+
+The existing workflow control transaction retains the admitted profile and one
+question per unresolved policy, source scope and consumed evidence. Clarification
+answers contain only the explicit user excerpt and exact question/governing
+binding plus an exact-excerpt digest. The original run envelope pins the admitted
+profile digest so shape-valid projection loss cannot remove a gate. Same-scope answers are reused across restart and equivalent sibling
+work; silence, mismatched scope/evidence or changed sources do not answer a
+question. Clarification resolves interpretation only; the gate stays binding.
+Selected source bytes/routes and accepted semantic inputs bound the clarification;
+derived predecessor/status transport is excluded. Source observations use the
+existing bounded traversal and readable-cache contract. New scoped questions
+consume no native attempt or retry. Existing native originals, completed sibling
+results, claims and consumed allowances remain under their original ownership.
+An explicit original-request whole-workflow stop prevails over every scope.
+
+At leaf admission/reuse and semantic acceptance, missing or changed relevant
+sources pause affected work and its normal dependents. Unrelated eligible tasks
+can continue. Known changed preference applicability is checked as the union of
+admitted and current scopes, so replacement or deletion cannot remove an admitted
+constraint. Profiles are immutable on continuation and cannot be replaced by
+settings precedence. Invalid/lost retained profiles fail closed; they are never
+recreated as an empty set. Private status exposes retained questions and the
+minimal `answer_workflow` transport records an explicit clarification without
+resuming or changing accepted options, permissions or original instructions.
+
+Enabled unmanaged SDK file writes and source-writing validation callbacks
+withhold affected effects while full action-gate enforcement is unavailable.
+These checks use immutable delivered policy authority, logical/physical path
+scope and current governing evidence before effect; unrelated writes, reads and
+read-only validation retain their existing authorization. Unknown semantic/change
+kind applicability remains potentially relevant. This does not implement E5.2's
+edit/commit/push/readiness approval machinery or E5.3's complete reporting and
+answer/resume experience. Semantic proposals are admitted through explicit
+structured transport; automatic extraction of policies from arbitrary requests
+remains unavailable.
+
+The compact profile/question/answer extension avoids repeating semantic policy
+interpretation and reconstructing unresolved decisions in a fresh session. Its
+expected avoided API cost exceeds hashing and reading these small references;
+whole conversations, catalogs and effective-settings snapshots are not copied.
+Freshness follows consumed source projections and scoped source/input evidence,
+not unrelated catalog generations or routine verification dates. Offline tests
+show retained reuse and before-effect denial, without a measured provider-dollar
+savings claim or live provider/GitHub execution.
