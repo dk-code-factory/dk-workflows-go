@@ -370,3 +370,82 @@ func TestCompletionForeignOrMissingNativeAuthorityPreventsAcceptance(t *testing.
 		})
 	}
 }
+
+func TestCompletionReportRetainsFindingsFromEarlierRoundsAndContractRefresh(t *testing.T) {
+	s, c := pendingCompletion(t)
+	for n := 0; n < 2; n++ {
+		state, err := s.BeginCompletion(context.Background(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := checklistReport(n == 1)
+		report["findings"] = []any{value.Map{"summary": "Earlier finding remains unresolved"}}
+		raw, _ := value.Canonical(report)
+		receipt := completionNativeFixture(t, s, c, value.String(state["round"]), raw)
+		ok, err := s.FinishCompletion(context.Background(), c, value.String(state["round"]), raw, report, receipt)
+		if err != nil || ok != (n == 1) {
+			t.Fatal(ok, err)
+		}
+	}
+	changed := c
+	changed.Checklist = value.Clone(c.Checklist).(value.Map)
+	changed.Checklist["items"] = append(value.List(changed.Checklist["items"]), value.Map{"id": "extra", "text": "Verify an added deliverable"})
+	if result, err := s.Start(context.Background(), changed, StartOptions{}); err != nil || result["action"] != "recheck" {
+		t.Fatal(result, err)
+	}
+	state, err := s.BeginCompletion(context.Background(), changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := checklistReport(true)
+	report["checklist"] = append(value.List(report["checklist"]), value.Map{"id": "extra", "status": "completed", "evidence": []any{"original source"}})
+	raw, _ := value.Canonical(report)
+	receipt := completionNativeFixture(t, s, changed, value.String(state["round"]), raw)
+	if ok, err := s.FinishCompletion(context.Background(), changed, value.String(state["round"]), raw, report, receipt); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	m, err := s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := value.Obj(value.Obj(m["entries"])[c.Key])
+	projected, err := s.Report(c.Key, value.Obj(entry["result"]))
+	if err != nil || len(value.List(projected["findings"])) != 1 || len(value.List(projected["completion_evidence"])) != 3 {
+		t.Fatal("lost finding-bearing originals or duplicate normalization", projected, err)
+	}
+	original, err := s.Saved(entry)
+	if err != nil || len(value.List(value.Obj(original["normalized"])["findings"])) != 0 {
+		t.Fatal("rewrote original primary", original, err)
+	}
+}
+
+func TestCompletionActiveReplacementOwnsItsCaptureAndMissingClaimBlocksReuse(t *testing.T) {
+	s, c := acceptedCompletion(t)
+	changed := c
+	changed.Components = value.Clone(c.Components).(value.Map)
+	value.Obj(changed.Components["task"])["instructions"] = "new explicitly assigned work"
+	changed.Fingerprint = value.MustDigest(changed.Components)
+	// Ordinary explicit new work uses a new cycle. Old accepted evidence remains
+	// immutable history while the active claim owns the replacement capture.
+	result, err := s.Start(context.Background(), changed, StartOptions{Run: "run", Cycle: "another-cycle"})
+	if err != nil || result["action"] != "invoke" {
+		t.Fatal(result, err)
+	}
+	m, err := s.Read()
+	if err != nil {
+		t.Fatal("legitimate active replacement rejected", err)
+	}
+	entry := value.Obj(value.Obj(m["entries"])[c.Key])
+	delete(entry, "claim")
+	if err = storage.Write(s.Manifest(), m); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(s.Manifest())
+	if _, err = s.Start(context.Background(), changed, StartOptions{Run: "run", Cycle: "another-cycle"}); err == nil {
+		t.Fatal("lost claim hid unfinished replacement attempt")
+	}
+	after, _ := os.ReadFile(s.Manifest())
+	if string(before) != string(after) {
+		t.Fatal("missing claim reset history")
+	}
+}

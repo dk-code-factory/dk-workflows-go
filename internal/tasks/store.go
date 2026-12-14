@@ -109,6 +109,9 @@ func (s *Store) Read() (value.Map, error) {
 		}
 		for _, rawAttempt := range value.List(entry["attempts"]) {
 			attempt := value.Obj(rawAttempt)
+			if err := s.validateAttemptHistory(entry, attempt); err != nil {
+				return nil, err
+			}
 			switch attempt["status"] {
 			case "started", "complete", "failed", "incomplete", "interrupted":
 			default:
@@ -117,6 +120,19 @@ func (s *Store) Read() (value.Map, error) {
 		}
 		if claim, exists := entry["claim"]; exists && value.Obj(claim) == nil {
 			return nil, errors.New("damaged native claim")
+		}
+		attempts := value.List(entry["attempts"])
+		if len(attempts) > 0 {
+			last := value.Obj(attempts[len(attempts)-1])
+			claim := value.Obj(entry["claim"])
+			if last["status"] == "started" && claim == nil {
+				return nil, errors.New("unfinished native attempt lost its claim; preserve uncertain effects")
+			}
+			if claim != nil && (last["status"] != "started" || last["id"] != claim["id"] || last["fingerprint"] != claim["fingerprint"] || claim["key"] != key || value.MustDigest(entry["components"]) != claim["fingerprint"]) {
+				return nil, errors.New("active native ownership or capture history changed")
+			}
+		} else if entry["claim"] != nil {
+			return nil, errors.New("active native claim has no attempt history")
 		}
 		if _, err := s.completion(entry); err != nil {
 			return nil, err
@@ -232,8 +248,9 @@ type StartOptions struct {
 	Retry, CIRepair, CIRerun  bool
 	// Fresh bypasses a completed result. It never bypasses active claims,
 	// recovery checks or retained cycle/retry budgets.
-	Fresh  bool
-	Limits value.Map
+	Fresh   bool
+	Refresh bool // Explicit controller reassessment; consumes a new retained cycle.
+	Limits  value.Map
 	// OnceIdentity binds a scheduled reviewer phase to its governing assignment.
 	// The caller namespaces its task ID by run and phase. Source changes do not
 	// repeat completed work; returned results are historical, not fresh coverage.
@@ -298,14 +315,26 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 					checks = value.Map{"schema": 1, "contract": c.Checklist, "fingerprint": c.Fingerprint, "primary": value.Obj(entry["result"])["hash"], "claim": saved["claim"], "checks": []any{}, "outcome": "pending", "round": ID()}
 					entry["go_completion"] = checks
 				} else if !value.Equal(checks["contract"], c.Checklist) {
-					if checks["outcome"] != "complete" && checks["outcome"] != "pending" || len(value.List(checks["checks"])) >= value.Int(c.Checklist["max_checks"]) {
+					used, err := s.completionUsage(entry, value.List(checks["checks"]))
+					if err != nil {
+						return err
+					}
+					if checks["outcome"] != "complete" && checks["outcome"] != "pending" || used >= value.Int(c.Checklist["max_checks"]) {
 						return errors.New("completion contract changed with unresolved or exhausted checks")
 					}
 					checks["contract"], checks["outcome"], checks["round"] = c.Checklist, "pending", ID()
 				}
 			}
 		}
-		if entry["go_completion"] != nil {
+		if o.Refresh {
+			if o.Run == "" || o.Cycle == "" || o.Retry || o.Recover != "" {
+				return errors.New("refresh requires an existing run and new cycle authorization")
+			}
+			if err := s.validateRefresh(m, entry, c, o.Cycle); err != nil {
+				return err
+			}
+		}
+		if entry["go_completion"] != nil && !o.Refresh {
 			checks, err := s.completion(entry)
 			if err != nil {
 				return err
@@ -346,6 +375,11 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			result = value.Merge(described, value.Map{"action": "reuse"})
 			return nil
 		}
+		if entry["claim"] == nil && entry["result"] != nil {
+			if err := s.retainAcceptance(entry); err != nil {
+				return err
+			}
+		}
 		if claim := value.Obj(entry["claim"]); claim != nil {
 			if err := s.validateStale(claim); err != nil {
 				return err
@@ -376,7 +410,11 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		if o.Cycle != "" {
 			cycle = o.Cycle
 		}
-		claim := value.Map{"id": ID(), "key": c.Key, "fingerprint": c.Fingerprint, "cacheable": c.Cacheable, "started": float64(time.Now().UnixNano()) / 1e9, "run": run, "cycle": cycle, "provenance": c.Provenance}
+		captureRef, err := s.retainCapture(c)
+		if err != nil {
+			return err
+		}
+		claim := value.Map{"capture": captureRef, "id": ID(), "key": c.Key, "fingerprint": c.Fingerprint, "cacheable": c.Cacheable, "started": float64(time.Now().UnixNano()) / 1e9, "run": run, "cycle": cycle, "provenance": c.Provenance}
 		if o.OnceIdentity != "" {
 			entry["go_reviewer_phase"] = value.Map{"run": o.Run, "identity": o.OnceIdentity}
 		}
@@ -643,8 +681,14 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 			accepted = parseErr == nil && value.Equal(parsed["checklist"], report["checklist"]) && ValidateChecklistReport(c.Checklist, report) == nil
 			checks := value.Map{"schema": 1, "contract": c.Checklist, "fingerprint": c.Fingerprint, "primary": digest, "claim": claimID, "checks": []any{}, "outcome": "complete"}
 			if !accepted {
-				checks["outcome"] = "pending"
-				checks["round"] = ID()
+				used, err := s.completionUsage(entry, nil)
+				if err != nil {
+					return err
+				}
+				checks["outcome"] = "failed"
+				if used < value.Int(c.Checklist["max_checks"]) {
+					checks["outcome"], checks["round"] = "pending", ID()
+				}
 			}
 			entry["go_completion"] = checks
 		}

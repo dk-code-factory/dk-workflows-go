@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -251,4 +252,98 @@ func recordCompletionFixture(t *testing.T, loc storage.Locations, r Request, out
 		t.Fatal(err)
 	}
 	return out
+}
+
+func TestCompletionEndReviewFindingsBlockFinalizersAcrossSessions(t *testing.T) {
+	f := newLifecycleFixture(t)
+	f.finishBlocked = true
+	primary, checks, finals := 0, 0, 0
+	f.requestOverride = func(r Request) Request {
+		r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{"reviewers": []any{value.Map{"skill": "dk-workflows:dk-code-simplify", "schedule": "end"}}}}}
+		r.Invocation.Options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}}
+		r.Inputs = nil
+		return r
+	}
+	f.configure = func(e *Engine, m *ManagedWorker) {
+		base := m.Worker
+		m.Worker = workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
+			out, err := base.Execute(ctx, r)
+			if strings.Contains(r.ID, "/finalizers/") {
+				finals++
+			}
+			if r.ReviewerPhase == "end" {
+				if r.Inputs["completion_only"] == true {
+					checks++
+					out.Report["findings"] = []any{value.Map{"id": "followup-finding", "summary": "Required boundary invariant is violated"}}
+				} else {
+					primary++
+					delete(out.Report, "checklist")
+				}
+				out.Original, _ = value.Canonical(out.Report)
+				out.NativeReceipt["text"] = string(out.Original)
+			}
+			return recordCompletionFixture(t, f.loc, r, out), err
+		})
+	}
+	if out, err := f.run(tasks.Continuation{}); err == nil || out.Complete || primary != 1 || finals != 0 {
+		t.Fatal("unchecked end review released finalizer", out, err, primary, finals)
+	}
+	for n := 0; n < 2; n++ {
+		f.reopen(t)
+		out, err := f.run(tasks.Continuation{})
+		if err == nil || out.Complete || !strings.Contains(err.Error(), "end reviewers reported findings") || primary != 1 || checks != 1 || finals != 0 || len(value.List(out.Report["findings"])) != 1 {
+			t.Fatal("completion lost end findings or replayed work", out, err, primary, checks, finals)
+		}
+	}
+	m, err := f.store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, raw := range value.Obj(m["entries"]) {
+		entry := value.Obj(raw)
+		saved, err := f.store.Saved(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(value.List(value.Obj(saved["normalized"])["findings"])) != 0 {
+			t.Fatal("primary original was rewritten")
+		}
+		report, err := f.store.Report(key, value.Obj(entry["result"]))
+		if err != nil || len(value.List(report["findings"])) != 1 || len(value.List(report["completion_evidence"])) != 1 {
+			t.Fatal("contributing check sources missing", report, err)
+		}
+	}
+}
+func TestCompletionDirectValidatorAppliesToDerivedFindings(t *testing.T) {
+	f := newLifecycleFixture(t)
+	sdk := workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
+		report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})
+		if r.Inputs["completion_only"] == true {
+			report["findings"] = []any{value.Map{"summary": "New check finding needs verification"}}
+		} else {
+			delete(report, "checklist")
+		}
+		raw, _ := value.Canonical(report)
+		out := Outcome{ID: r.ID, Complete: true, Report: report, Original: raw, Evidence: r.ID, NativeReceipt: value.Map{"taskId": r.ID, "text": string(raw), "cost": value.Map{"status": "completed"}}}
+		return recordCompletionFixture(t, f.loc, r, out), nil
+	})
+	worker := ManagedWorker{Store: f.store, Worker: sdk, Spec: f.definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
+	calls := 0
+	request := Request{ID: "direct", Role: "verifier", Invocation: config.Invocation{Instructions: "Verify and report every material concern", Options: value.Map{}}, Validate: func(report value.Map) error {
+		calls++
+		if len(value.List(report["findings"])) != 0 {
+			return errors.New("finding verification is required")
+		}
+		return nil
+	}}
+	if out, err := worker.Execute(context.Background(), request); err != nil || out.Complete {
+		t.Fatal(out, err)
+	}
+	out, err := worker.Execute(context.Background(), request)
+	if err == nil || out.Complete || out.Report["complete"] != false || len(value.List(out.Report["findings"])) != 1 || calls < 2 {
+		t.Fatal("direct completion bypassed current validator", out, err, calls)
+	}
+	if out, err = worker.Execute(context.Background(), request); err == nil || out.Complete {
+		t.Fatal("reuse bypassed validator after accepted evidence", out, err)
+	}
 }

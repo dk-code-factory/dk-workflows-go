@@ -115,11 +115,19 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c["claim"] != primary["claim"] || value.MustDigest(entry["components"]) != primary["fingerprint"] {
+	captureFingerprint := primary["fingerprint"]
+	if active := value.Obj(entry["claim"]); active != nil {
+		captureFingerprint = active["fingerprint"]
+	}
+	if c["claim"] != primary["claim"] || value.MustDigest(entry["components"]) != captureFingerprint {
 		return nil, errors.New("completion claim or original capture changed")
 	}
 	checks, ok := c["checks"].([]any)
-	if !ok || len(checks) > value.Int(value.Obj(c["contract"])["max_checks"]) {
+	used, err := s.completionUsage(entry, checks)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || used > value.Int(value.Obj(c["contract"])["max_checks"]) {
 		return nil, errors.New("damaged completion allowance")
 	}
 	rounds := map[string]bool{}
@@ -194,10 +202,10 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 			return nil, err
 		}
 	case "pending", "running", "failed", "interrupted", "uncertain":
-		if c["outcome"] == "failed" && len(checks) != value.Int(value.Obj(c["contract"])["max_checks"]) {
+		if c["outcome"] == "failed" && used != value.Int(value.Obj(c["contract"])["max_checks"]) {
 			return nil, errors.New("damaged exhausted completion allowance")
 		}
-		if c["outcome"] != "failed" && (!workflowID.MatchString(value.String(c["round"])) || rounds[value.String(c["round"])] || len(checks) >= value.Int(value.Obj(c["contract"])["max_checks"])) {
+		if c["outcome"] != "failed" && (!workflowID.MatchString(value.String(c["round"])) || rounds[value.String(c["round"])] || used >= value.Int(value.Obj(c["contract"])["max_checks"])) {
 			return nil, errors.New("damaged pending completion round")
 		}
 	default:
@@ -283,7 +291,11 @@ func (s *Store) FinishCompletion(ctx context.Context, c Capture, round string, o
 		delete(state, "round")
 		if !accepted {
 			state["outcome"] = "failed"
-			if len(checks) < value.Int(c.Checklist["max_checks"]) {
+			used, err := s.completionUsage(entry, checks)
+			if err != nil {
+				return err
+			}
+			if used < value.Int(c.Checklist["max_checks"]) {
 				state["outcome"] = "pending"
 				state["round"] = ID()
 			}
@@ -368,4 +380,52 @@ func (s *Store) CapturedAssignment(c Capture) (value.Map, error) {
 		return nil, errors.New("damaged captured assignment fields")
 	}
 	return snapshot, nil
+}
+
+// Report projects every immutable contributing check without changing the
+// primary original. Failed earlier rounds can carry findings that remain relevant
+// after later acceptance or a completion-contract refresh.
+func (s *Store) Report(key string, reference value.Map) (value.Map, error) {
+	m, err := s.Read()
+	if err != nil {
+		return nil, err
+	}
+	entry := value.Obj(value.Obj(m["entries"])[key])
+	if !value.Equal(entry["result"], reference) {
+		return nil, errors.New("primary result changed during report projection")
+	}
+	saved, err := s.Saved(entry)
+	if err != nil {
+		return nil, err
+	}
+	report := value.Clone(value.Obj(saved["normalized"])).(value.Map)
+	state, err := s.completion(entry)
+	if err != nil {
+		return nil, err
+	}
+	if state == nil || len(value.List(state["checks"])) == 0 {
+		return report, nil
+	}
+	findings := []any{}
+	seen := map[string]bool{}
+	appendFindings := func(raw any) {
+		for _, finding := range value.List(raw) {
+			hash := value.MustDigest(finding)
+			if !seen[hash] {
+				findings = append(findings, finding)
+				seen[hash] = true
+			}
+		}
+	}
+	appendFindings(report["findings"])
+	for _, raw := range value.List(state["checks"]) {
+		ref := value.Obj(raw)
+		check, err := storage.Read(filepath.Join(s.Root, "results", value.String(ref["file"])))
+		if err != nil {
+			return nil, err
+		}
+		appendFindings(value.Obj(check["report"])["findings"])
+	}
+	report["findings"], report["completion_evidence"] = findings, value.Clone(state["checks"])
+	return report, nil
 }

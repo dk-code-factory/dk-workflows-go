@@ -3,10 +3,12 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -18,6 +20,8 @@ import (
 func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *testing.T) {
 	for _, instructionOnly := range []bool{true, false} {
 		t.Run(map[bool]string{true: "instruction-only", false: "custom skill instructions"}[instructionOnly], func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
 			f := newNativeContinuationFixture(t)
 			if _, err := tasks.Git(context.Background(), f.directory, "init"); err != nil {
 				t.Fatal(err)
@@ -37,7 +41,7 @@ func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *
 				worker.Backend = leafBackend(func(ctx context.Context, native agents.Request) (agents.Response, error) {
 					payload, err := value.Object([]byte(native.Prompt[strings.IndexByte(native.Prompt, '{'):]))
 					if err != nil {
-						t.Fatal(err)
+						return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint(err))
 					}
 					inputs := value.Obj(payload["inputs"])
 					if inputs["completion_only"] != true {
@@ -48,16 +52,16 @@ func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *
 					original := value.Obj(value.Obj(inputs["primary_assignment"])["request"])
 					invocation := value.Obj(original["invocation"])
 					if invocation["instructions"] != "Assess the selected parser and explicitly provide the omitted compatibility table" || original["role"] != "verifier" || value.Obj(original["inputs"])["required_input"] != "original selected requirement" {
-						t.Fatal("fresh SDK check lost original semantic assignment", inputs)
+						return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint("fresh SDK check lost original semantic assignment", inputs))
 					}
 					if instructionOnly && invocation["skill"] != "" || !instructionOnly && invocation["skill"] != "dk-workflows:dk-commit-message" {
-						t.Fatal("original skill assignment changed", invocation)
+						return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint("original skill assignment changed", invocation))
 					}
 					// A transient new name must be denied even if it disappears before the
 					// post-check capture. Checking freshness afterward cannot undo a read.
 					novel := filepath.Join(f.directory, "src", "new.go")
 					if err := storage.Atomic(novel, []byte("unadmitted source")); err != nil {
-						t.Fatal(err)
+						return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint(err))
 					}
 					checked := false
 					for _, tool := range native.Agent.Tools {
@@ -66,17 +70,17 @@ func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *
 						}
 						checked = true
 						if _, err := tool.Execute(ctx, json.RawMessage(`{"path":"src/new.go"}`)); err == nil {
-							t.Fatal("completion read a newly created name absent from capture")
+							return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint("completion read a newly created name absent from capture"))
 						}
 						if _, err := tool.Execute(ctx, json.RawMessage(`{"path":"src/original.go"}`)); err != nil {
-							t.Fatal("completion lost admitted source", err)
+							return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint("completion lost admitted source", err))
 						}
 					}
 					if !checked {
-						t.Fatal("completion source broker missing")
+						return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint("completion source broker missing"))
 					}
 					if err := os.Remove(novel); err != nil {
-						t.Fatal(err)
+						return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint(err))
 					}
 					return agents.Response{Text: completionFixtureJSON(`{"complete":true,"findings":[],"evidence":["src/original.go"],"summary":"verified omitted table obligation"}`)}, nil
 				})
@@ -98,7 +102,7 @@ func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *
 				}
 				return engine.Execute(ctx, request)
 			}
-			out, firstErr := run(context.Background())
+			out, firstErr := run(ctx)
 			if out.Complete || primaryCalls != 1 || checkCalls != 0 {
 				t.Fatal("missing primary checklist bypassed admission", out, firstErr, primaryCalls, checkCalls)
 			}
@@ -112,7 +116,7 @@ func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *
 					t.Fatal(err)
 				}
 			}
-			out, err = run(tasks.WithContinuation(context.Background(), tasks.Continuation{}))
+			out, err = run(tasks.WithContinuation(ctx, tasks.Continuation{}))
 			if err != nil || !out.Complete || primaryCalls != 1 || checkCalls != 1 {
 				t.Fatal("completion-only SDK recovery failed or repeated primary", out, err, primaryCalls, checkCalls)
 			}
@@ -142,6 +146,8 @@ func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *
 }
 
 func TestCompletionSDKHistoricalRecoveryRetainsOriginalInputsAndScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	f := newNativeContinuationFixture(t)
 	if _, err := tasks.Git(context.Background(), f.directory, "init"); err != nil {
 		t.Fatal(err)
@@ -160,7 +166,7 @@ func TestCompletionSDKHistoricalRecoveryRetainsOriginalInputsAndScope(t *testing
 		sdk.Backend = leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
 			payload, err := value.Object([]byte(r.Prompt[strings.IndexByte(r.Prompt, '{'):]))
 			if err != nil {
-				t.Fatal(err)
+				return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint(err))
 			}
 			inputs := value.Obj(payload["inputs"])
 			if inputs["completion_only"] != true {
@@ -170,15 +176,15 @@ func TestCompletionSDKHistoricalRecoveryRetainsOriginalInputsAndScope(t *testing
 			checks++
 			original := value.Obj(value.Obj(inputs["primary_assignment"])["request"])
 			if inputs["historical_completion_only"] != true || value.Obj(original["inputs"])["head"] != "original-head" || value.Obj(original["invocation"])["instructions"] != "Verify the original historical compatibility table" {
-				t.Fatal("historical check substituted current assignment", inputs)
+				return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint("historical check substituted current assignment", inputs))
 			}
 			for _, tool := range r.Agent.Tools {
 				if tool.Name == "read_file" {
 					if _, err := tool.Execute(ctx, json.RawMessage(`{"path":"src/new.go"}`)); err == nil {
-						t.Fatal("historical completion read name outside its original capture")
+						return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint("historical completion read name outside its original capture"))
 					}
 					if _, err := tool.Execute(ctx, json.RawMessage(`{"path":"src/original.go"}`)); err != nil {
-						t.Fatal("historical completion lost original admitted name", err)
+						return agents.Response{}, fmt.Errorf("completion backend assertion: %s", fmt.Sprint("historical completion lost original admitted name", err))
 					}
 				}
 			}
@@ -189,7 +195,7 @@ func TestCompletionSDKHistoricalRecoveryRetainsOriginalInputsAndScope(t *testing
 	}
 	paths := []string{"src"}
 	request := Request{ID: "phase", Role: "verifier", ReviewerPhase: "start", Invocation: config.Invocation{Instructions: "Verify the original historical compatibility table", Options: value.Map{}, Required: true}, Inputs: value.Map{"head": "original-head", "required_input": "original requirement"}, Binding: &StageBinding{Paths: &paths}}
-	if out, err := makeWorker().Execute(context.Background(), request); err != nil || out.Complete || calls != 1 {
+	if out, err := makeWorker().Execute(ctx, request); err != nil || out.Complete || calls != 1 {
 		t.Fatal(out, err, calls)
 	}
 	if err := storage.Atomic(filepath.Join(f.directory, "src", "new.go"), []byte("new current source")); err != nil {
@@ -200,8 +206,20 @@ func TestCompletionSDKHistoricalRecoveryRetainsOriginalInputsAndScope(t *testing
 	}
 	request.Inputs["head"] = "current-head"
 	store = &tasks.Store{Root: store.Root, Subject: store.Subject}
-	out, err := makeWorker().Execute(context.Background(), request)
+	out, err := makeWorker().Execute(ctx, request)
 	if err != nil || !out.Complete || !out.Historical || calls != 1 || checks != 1 {
 		t.Fatal("historical completion lost original obligation or repeated analysis", out, err, calls, checks)
+	}
+}
+
+func TestCompletionSDKBackendFailureReturnsWithinLocalDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	worker := SDKWorker{Provider: agents.Codex, Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
+		return agents.Response{}, fmt.Errorf("intentional offline backend failure")
+	})}
+	out, err := worker.Execute(ctx, Request{ID: "bounded-failure", Role: "verifier", Invocation: config.Invocation{Instructions: "Verify the fixture", Options: value.Map{}}})
+	if err == nil || out.Complete || ctx.Err() != nil {
+		t.Fatal("backend failure did not propagate before local deadline", out, err, ctx.Err())
 	}
 }

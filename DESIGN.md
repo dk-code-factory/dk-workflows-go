@@ -263,7 +263,7 @@ filesystem observations do not atomically cover claim-store lock waits or native
 launch. A later edit can still permit execution; the acceptance capture rejects
 changed evidence and retains the stale output and original claim. Changed completed work returns
 needs-refresh and pauses selected dependents; unrelated siblings keep valid
-originals. Reassessment still needs existing explicit run/cycle authorization.
+originals. Explicit retry can authorize the bounded semantic reassessment below.
 Fresh-session continuation of a successful semantic run rechecks these captures;
 live CI and feedback reobserve current evidence. Neither semantic reuse nor a
 historical boundary review grants publication/readiness coverage. Publication
@@ -343,14 +343,36 @@ model work. Exhaustion blocks required work. An existence marker prevents
 a lost native manifest from renewing consumed allowances or hiding an uncertain
 claim; legacy result directories also establish retained history.
 
-The saved primary capture defines applicability. Relevant semantic changes block
-a pending check and its descendants while unchanged siblings remain reusable.
+The saved primary capture defines applicability. Without explicit retry, relevant
+semantic changes block the affected work and its descendants while unchanged
+siblings remain reusable. Explicit retry admits a fresh primary only for changed
+selected sources or consumed semantic inputs under the same accepted assignment,
+permissions, options, behavior and runtime controls. A durable controller refresh
+identity lets affected managed tasks share one retained review-cycle charge across
+sessions; another movement of an already assigned task requires another cycle.
+SDK leaves instead consume their retained local retry allowance. Reservation and
+authorization precede native admission, so a crash before a native claim cannot
+mint another cycle or retry. A newly affected task still requires explicit retry;
+resuming an already admitted task uses its saved authorization. Unknown primary
+effects and interrupted/uncertain completion rounds block refresh. Unsubmitted
+obsolete checks may be retired. Immutable capture and acceptance references retain
+prior originals, check artifacts and spending history without copying conversations.
+Submitted checks against old primaries remain charged to the task allowance after
+successful, failed or interrupted replacement; their findings cannot certify the
+new semantic inputs.
 Scheduled historical completion checks validate the retained run/phase assignment
 and original result, without claiming current-source coverage. A task-store
 checklist-contract refresh uses only remaining checks against the same primary;
-it does not replace analysis. Full legacy checklist formats and automatic
-reassessment orchestration remain unavailable. Non-PR native output requires its
-initial checklist; its existing lifecycle/native-receipt retry rules still apply.
+it does not replace analysis. Accepted reports project findings from the primary
+and all contributing check artifacts for that primary, including earlier failed
+rounds and retained contract-refresh checks. Their compact source references are
+validated on reuse; primary original bytes remain unchanged. Completion and
+dependent/finalizer validators use this derived report. Full legacy checklist
+formats and reassessment beyond bounded task continuation remain unavailable.
+Non-PR SDK leaves admitted through Engine require an initial checklist and retain
+their lifecycle/native-receipt retry rules. Repository-decision investigators and
+custom managed definitions keep their own captured contracts; definitions without
+`go_checklist` do not implicitly require this generated checklist.
 
 These compact references avoid paying for repeated primary analysis or reconstructing
 uncertain accepted work in a fresh session. The expected avoided native analysis

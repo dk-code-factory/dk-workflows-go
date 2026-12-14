@@ -18,8 +18,9 @@ import (
 // Native originals, claims and budgets remain in their existing task manifests.
 type Workflow struct{ Root string }
 type Continuation struct {
-	Retry   bool
-	Recover string
+	Retry        bool
+	Recover      string
+	RefreshCycle string // Retained controller authorization for targeted reassessment.
 }
 type continuationKey struct{}
 
@@ -98,6 +99,9 @@ func (w *Workflow) transaction(ctx context.Context, fn func(value.Map) error) er
 	}
 	if !value.Equal(m["schema"], 1) || !WorkflowState(value.String(m["state"])) || value.Obj(m["tasks"]) == nil {
 		return errors.New("damaged workflow control; preserve retained evidence")
+	}
+	if cycle, exists := m["refresh_cycle"]; exists && !workflowID.MatchString(value.String(cycle)) {
+		return errors.New("damaged retained refresh identity")
 	}
 	for _, raw := range value.Obj(m["tasks"]) {
 		if err := validateWorkflowTask(value.Obj(raw)); err != nil {
@@ -237,6 +241,11 @@ func validateWorkflowTask(row value.Map) error {
 	}
 	for _, raw := range append([]any{row}, attempts...) {
 		attempt := value.Obj(raw)
+		if auth := value.Obj(attempt["authorization"]); auth != nil {
+			if cycle, exists := auth["refresh_cycle"]; exists && cycle != "" && !workflowID.MatchString(value.String(cycle)) {
+				return errors.New("damaged retained refresh authorization")
+			}
+		}
 		switch attempt["state"] {
 		case "running", "interrupted":
 		case "blocked", "succeeded":
@@ -504,7 +513,7 @@ func (w *Workflow) NativeAdmission(ctx context.Context, id, key, claim string) e
 func (w *Workflow) ContinueBeforeAdmission(ctx context.Context, id string, consumed value.Map) error {
 	return w.transaction(ctx, func(m value.Map) error {
 		row := value.Obj(value.Obj(m["tasks"])[id])
-		if m["state"] != "running" || (row["state"] != "running" && row["state"] != "interrupted") || row["native_claim"] != nil || !value.Equal(row["consumed"], consumed) || row["native_before"] == nil {
+		if m["state"] != "running" || (row["state"] != "running" && row["state"] != "interrupted" && row["state"] != "blocked") || row["native_claim"] != nil || !value.Equal(row["consumed"], consumed) || row["native_before"] == nil {
 			return errors.New("pre-admission checkpoint changed")
 		}
 		row["state"] = "running"

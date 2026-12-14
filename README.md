@@ -52,12 +52,15 @@ the checklist changes. A failed required check blocks dependents; exhausted chec
 require a new authorized assignment rather than a reset. A started check with no verifiable
 terminal record remains interrupted or uncertain and cannot replay automatically.
 After a durable accepted check, a lost workflow response is reconciled from its
-original references. Non-PR native leaves currently require the complete checklist
-in their initial output; their existing explicit retry ceiling still applies.
+original references. Non-PR leaves admitted through Engine's SDK worker require
+the complete checklist in their initial output and retain their explicit retry
+ceiling. Repository-decision investigators and custom managed definitions use their
+own captured semantic/native contracts; a custom definition without `go_checklist`
+does not acquire the generated completion contract implicitly.
 
 Checklist evidence applies to its captured primary result and assignment. Relevant
-semantic input changes block continuation with the original evidence retained;
-unchanged independent siblings reuse their accepted originals. Historical scheduled
+semantic input changes require explicit targeted reassessment with the original
+evidence retained; unchanged independent siblings reuse their accepted originals. Historical scheduled
 review completion establishes its original run/phase obligation only. It cannot
 establish current-source coverage, CI or publication readiness. Checklist-only
 contract changes at the task-store boundary request completion-only checking and
@@ -73,7 +76,7 @@ Managed PR stages refresh consumed head/base/target fields from GitHub before cl
 
 Source selections use logical checkout paths, including a symlink root or files and directories beneath it. Captures bind their resolved physical destinations, bytes and membership; listings return logical paths accepted by `read_file`. Targets outside the checkout or inside `.git` are blocked. Managed selected files must also appear independently as regular Git sources: a selected ignored target blocks admission without snapshotting its bytes. Unrelated ignored entries still disable managed reuse. Managed brokers expose only the captured file names; new files require refresh before reads. An absent selected root remains meaningful and admits no readable files.
 
-Changed completed work returns `needs-refresh` without replacing its successful original or reserving another native attempt. Dependents remain blocked; independent siblings continue. Reassessment requires an explicitly authorized new run/cycle under existing budget rules; continuation does not silently grant it. Changes during native execution retain the active claim, original capture, returned bytes/receipt and consumed budget. Inspect the claim's `stale_result` reference before explicit recovery. Missing/damaged stale originals block recovery. Historical run-boundary reviews remain historical obligations and cannot establish current-head coverage. Publication still checks current authorization and action-specific metadata through its journal; reusable analysis cannot supply those checks.
+Changed completed work returns `needs-refresh` without replacing its successful original or reserving another native attempt. Explicit `resume_workflow` with `retry: true` can reassess changed selected sources or consumed semantic inputs and their affected dependents; unchanged siblings reuse their accepted evidence. Governing assignments, permissions, options, behavior and runtime controls must remain unchanged. Managed reassessment shares a durable refresh-cycle identity across affected tasks and sessions and consumes the retained review-cycle allowance. SDK leaves consume their retained local retry allowance. Neither path renews limits; submitted completion checks remain charged across primary replacements, including failed or interrupted refreshes. A reservation survives interruption before native admission; its admitted task can continue from retained authorization, while a newly affected task still needs explicit retry. Unresolved primary claims or interrupted/uncertain completion rounds block reassessment, including after source changes. Obsolete checks that were never submitted can be retired with their original evidence; checklist-only changes use remaining completion checks against the same primary. Changes during native execution retain the active claim, original capture, returned bytes/receipt and consumed budget. Inspect the claim's `stale_result` reference before explicit recovery. Missing/damaged stale originals block recovery. Historical run-boundary reviews remain historical obligations and cannot establish current-head coverage. Publication still checks current authorization and action-specific metadata through its journal; reusable analysis cannot supply those checks.
 
 PR semantic admission and acceptance now observe open/merged state and live head
 and target refs, including source-local assignments that omit head inputs. Closure

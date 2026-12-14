@@ -94,8 +94,22 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 		return Outcome{ID: request.ID}, err
 	}
 	result, err := restoredTerminal(saved, outcomeID)
+	if err != nil {
+		return Outcome{ID: outcomeID}, err
+	}
 	result.Complete = accepted
-	result.Report = value.Merge(result.Report, value.Map{"complete": accepted, "completion_evidence": reference})
+	result.Report, err = w.Store.Report(captured.Key, reference)
+	if err != nil {
+		return Outcome{ID: outcomeID}, err
+	}
+	result.Report = value.Merge(result.Report, value.Map{"complete": accepted})
+	if accepted && request.Validate != nil {
+		if err := request.Validate(result.Report); err != nil {
+			result.Complete = false
+			result.Report = value.Merge(result.Report, value.Map{"complete": false})
+			return result, err
+		}
+	}
 	if !accepted {
 		return result, errors.New("required completion checks remain unfinished")
 	}

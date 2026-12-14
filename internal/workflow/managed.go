@@ -98,6 +98,28 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			start.Recover = ""
 		}
 	}
+	manifest, err := w.Store.Read()
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
+	attempts := value.List(entry["attempts"])
+	if len(attempts) > 0 {
+		last := value.Obj(attempts[len(attempts)-1])
+		if last["run"] == start.Run && last["fingerprint"] == captured.Fingerprint {
+			start.Cycle = value.String(last["cycle"])
+		}
+	}
+	if start.Retry && start.OnceIdentity == "" && entry["claim"] == nil && entry["result"] != nil && value.Obj(entry["result"])["fingerprint"] != captured.Fingerprint {
+		cycle := tasks.Continued(ctx).RefreshCycle
+		if cycle == "" {
+			cycle = tasks.ID()
+		}
+		if err := w.Store.ValidateRefresh(captured, cycle); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		start.Cycle, start.Retry, start.Refresh = cycle, false, true
+	}
 	var started value.Map
 	if start.Recover != "" {
 		started, e = recoveryState(&w.Recovery).start(ctx, w.Store, captured, start)
@@ -127,7 +149,11 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		if err != nil {
 			return Outcome{}, err
 		}
-		out := Outcome{ID: request.ID, Complete: true, Reused: true, Report: value.Obj(saved["normalized"]), Evidence: value.String(started["result"]), Original: original}
+		report, err := w.Store.Report(captured.Key, value.Obj(entry["result"]))
+		if err != nil {
+			return Outcome{}, err
+		}
+		out := Outcome{ID: request.ID, Complete: true, Reused: true, Report: report, Evidence: value.String(started["result"]), Original: original}
 		out.Historical = started["action"] == "once_complete"
 		if raw := value.String(value.Obj(saved["native_execution"])["evidence"]); raw != "" {
 			b, err := base64.StdEncoding.Strict().DecodeString(raw)
@@ -301,6 +327,15 @@ func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (val
 	if row["state"] == "succeeded" {
 		return nil, w.validateCheckpoint(row, nil, value.String(value.Obj(row["consumed"])["once_identity"]))
 	}
+	if row["state"] == "blocked" && row["native_claim"] == nil && row["native_before"] != nil {
+		reference, err := w.Store.AdmissionReference(key)
+		if err != nil {
+			return nil, err
+		}
+		if value.Equal(reference, row["native_before"]) {
+			return value.Map{"kind": "unstarted", "authorization": row["authorization"]}, nil
+		}
+	}
 	if row["state"] == "blocked" {
 		checks, err := w.Store.Completion(key)
 		if err != nil {
@@ -363,6 +398,17 @@ func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (val
 	start := w.Start
 	c := tasks.Continued(ctx)
 	start.Retry, start.Recover = c.Retry, c.Recover
+	manifest, err := w.Store.Read()
+	if err != nil {
+		return nil, err
+	}
+	attempts := value.List(value.Obj(value.Obj(manifest["entries"])[key])["attempts"])
+	if len(attempts) > 0 {
+		last := value.Obj(attempts[len(attempts)-1])
+		if last["run"] == start.Run {
+			start.Cycle = value.String(last["cycle"])
+		}
+	}
 	return nil, w.Store.CheckContinuation(key, start)
 }
 func restoredTerminal(saved value.Map, id string) (Outcome, error) {

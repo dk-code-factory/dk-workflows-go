@@ -57,6 +57,7 @@ func (w *SDKWorker) ContinuationCapture(ctx context.Context, request Request, co
 		return captured, err
 	}
 	captured.Fingerprint = value.MustDigest(value.Map{"source_execution": captured.Fingerprint, "request": request, "options": options, "behavior": behavior, "runtime": runtime})
+	captured.Components = value.Map{"refresh_identity": value.MustDigest(value.Map{"assignment": stageIdentity(request), "execution": execution, "options": options, "behavior": behavior, "runtime": runtime})}
 	return captured, nil
 }
 
