@@ -426,7 +426,12 @@ External commits keep their original history and authorship and block admission;
 automatic incorporation belongs to its separate controller.
 
 The compact private ledger stores source/assignment identity, per-file expected
-hashes/modes/index entries, and content-addressed ownership receipt references.
+hashes/modes/index entries, per-path effective cached-diff semantics, and
+content-addressed ownership receipt references. The cached diff distinguishes
+intent-to-add flags that mode/object/stage/tag listings omit. Owner execute bit
+0100 supplies Git's executable-mode evidence. Ledger schema 2 requires the staged
+map, including an explicit empty map for a clean index; older schemas and missing
+or unsupported semantic evidence block recovery without replacing owned history.
 Receipts bind the exact admitted before state, intended after state, authorized
 paths and preceding receipt; reads validate the chain and owned-path union.
 Tracked deletion, staged/unstaged divergence, renames, modes, symlinks, untracked

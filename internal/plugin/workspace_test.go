@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -43,13 +45,13 @@ func TestManagedWorkspaceAdmissionRestartAndImmutableRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var firstInput Input
-	calls := 0
+	var calls atomic.Int32
 	runner := func(ctx context.Context, id string, in Input) (value.Map, error) {
-		calls++
+		call := calls.Add(1)
 		if in.Directory == source || in.WorkspaceSource != source || in.WorkspaceIdentity == "" {
 			return nil, errors.New("workspace not installed at runtime boundary")
 		}
-		if calls == 1 {
+		if call == 1 {
 			firstInput = in
 		} else if in.Directory != firstInput.Directory || in.WorkspaceIdentity != firstInput.WorkspaceIdentity || in.Request != firstInput.Request {
 			return nil, errors.New("restart changed workspace/assignment")
@@ -64,7 +66,7 @@ func TestManagedWorkspaceAdmissionRestartAndImmutableRequest(t *testing.T) {
 		if err = control.Admit(ctx, "immutable-permissions"); err != nil {
 			return nil, err
 		}
-		if calls == 1 {
+		if call == 1 {
 			w, err := gitstate.OpenWorkspace(loc, id, source, in.WorkspaceIdentity)
 			if err != nil {
 				return nil, err
@@ -89,10 +91,21 @@ func TestManagedWorkspaceAdmissionRestartAndImmutableRequest(t *testing.T) {
 		}
 		return value.Map{"complete": false, "report": value.Map{"workflow_state": "blocked"}}, nil
 	}
-	m, err := New(ctx, loc, runner)
-	if err != nil {
-		t.Fatal(err)
+	newManager := func() *Manager {
+		manager, err := New(ctx, loc, runner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := manager.Close(cleanupCtx); err != nil {
+				t.Error(err)
+			}
+		})
+		return manager
 	}
+	m := newManager()
 	in := Input{Skill: "dk-workflows:dk-code-simplify", Request: "accepted request", Directory: source, ManagedWorkspace: true}
 	row, err := m.Start(ctx, in)
 	if err != nil {
@@ -116,16 +129,12 @@ func TestManagedWorkspaceAdmissionRestartAndImmutableRequest(t *testing.T) {
 	if accepted["directory"] != source || accepted["request"] != in.Request || accepted["managed_workspace"] != true {
 		t.Fatal("accepted input replaced", accepted)
 	}
-	m, err = New(ctx, loc, runner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close(ctx)
+	m = newManager()
 	if _, err = m.Resume(ctx, id, tasks.Continuation{}); err != nil {
 		t.Fatal(err)
 	}
-	if result := waitTerminal(t, m, id); result["state"] != "blocked" || calls != 2 {
-		t.Fatal(result, calls)
+	if result := waitTerminal(t, m, id); result["state"] != "blocked" || calls.Load() != 2 {
+		t.Fatal(result, calls.Load())
 	}
 	w, err := gitstate.OpenWorkspace(loc, id, source, firstInput.WorkspaceIdentity)
 	if err != nil {
@@ -142,15 +151,11 @@ func TestManagedWorkspaceAdmissionRestartAndImmutableRequest(t *testing.T) {
 	if err = m.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	m, err = New(ctx, loc, runner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close(ctx)
+	m = newManager()
 	if _, err = m.Resume(ctx, id, tasks.Continuation{}); err == nil {
 		t.Fatal("foreign work was admitted")
 	}
-	if calls != 2 {
+	if calls.Load() != 2 {
 		t.Fatal("runner executed against foreign content")
 	}
 	if b, _ := os.ReadFile(filepath.Join(source, "foreign")); string(b) != "original user bytes" {

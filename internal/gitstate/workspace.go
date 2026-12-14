@@ -38,6 +38,9 @@ type WorkspaceSnapshot struct {
 	Head  string               `json:"head"`
 	Ref   string               `json:"ref"`
 	Files map[string]FileState `json:"files"`
+	// Staged retains Git's effective cached diff, including intent-to-add semantics
+	// that ls-files' mode/object/stage/tag listing does not expose.
+	Staged map[string]string `json:"staged"`
 }
 type workspaceRecord struct {
 	Schema            int                `json:"schema"`
@@ -62,6 +65,8 @@ type workspaceRecord struct {
 	Foreign           string             `json:"foreign,omitempty"`
 	ForeignPending    bool               `json:"foreign_pending,omitempty"`
 }
+
+const workspaceSchema = 2
 
 var workspaceID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var workspaceDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -148,7 +153,7 @@ func PrepareWorkspace(ctx context.Context, loc storage.Locations, id, source, id
 	if err != nil {
 		return nil, err
 	}
-	r := workspaceRecord{Schema: 1, ID: id, Identity: identity, Source: source, Common: common, CommonIdentity: commonIdentity, Directory: filepath.Join(w.root, "checkout"), Branch: "refs/heads/dk-workflows/" + id, Base: snap.Head, SourceFingerprint: value.MustDigest(snap), SourceChanges: changes, State: "prepared", Owned: []string{}}
+	r := workspaceRecord{Schema: workspaceSchema, ID: id, Identity: identity, Source: source, Common: common, CommonIdentity: commonIdentity, Directory: filepath.Join(w.root, "checkout"), Branch: "refs/heads/dk-workflows/" + id, Base: snap.Head, SourceFingerprint: value.MustDigest(snap), SourceChanges: changes, State: "prepared", Owned: []string{}}
 	if err = storage.Write(filepath.Join(w.root, "workspace.json"), r); err != nil {
 		return nil, err
 	}
@@ -194,13 +199,13 @@ func (w *Workspace) load() (workspaceRecord, error) {
 	if err = dec.Decode(&trailing); err != io.EOF {
 		return r, errors.New("damaged workspace ledger suffix")
 	}
-	if r.Schema != 1 || r.ID != w.id || r.Identity != w.identity || r.Source != w.source || r.Directory != filepath.Join(w.root, "checkout") || r.Branch != "refs/heads/dk-workflows/"+w.id || !oid.MatchString(r.Base) || !filepath.IsAbs(r.Common) || r.CommonIdentity == "" || !workspaceDigest.MatchString(r.SourceFingerprint) || r.Owned == nil || r.SourceChanges == nil {
+	if r.Schema != workspaceSchema || r.ID != w.id || r.Identity != w.identity || r.Source != w.source || r.Directory != filepath.Join(w.root, "checkout") || r.Branch != "refs/heads/dk-workflows/"+w.id || !oid.MatchString(r.Base) || !filepath.IsAbs(r.Common) || r.CommonIdentity == "" || !workspaceDigest.MatchString(r.SourceFingerprint) || r.Owned == nil || r.SourceChanges == nil {
 		return r, errors.New("damaged workspace ownership ledger")
 	}
 	if r.State != "prepared" && r.State != "branch" && r.State != "ready" {
 		return r, errors.New("unsupported workspace state")
 	}
-	if r.State == "ready" && (r.Expected == nil || r.Expected.Head != r.Base || r.Expected.Ref != r.Branch || r.Expected.Files == nil) {
+	if r.State == "ready" && (r.Expected == nil || r.Expected.Head != r.Base || r.Expected.Ref != r.Branch || r.Expected.Files == nil || r.Expected.Staged == nil) {
 		return r, errors.New("damaged workspace expected state")
 	}
 	if r.Recreating && (r.State != "ready" || len(r.Owned) != 0) {
@@ -527,11 +532,17 @@ func changedWorkspacePaths(a, b WorkspaceSnapshot) []string {
 	for p := range b.Files {
 		all[p] = true
 	}
+	for p := range a.Staged {
+		all[p] = true
+	}
+	for p := range b.Staged {
+		all[p] = true
+	}
 	result := []string{}
 	for p := range all {
 		x, xok := a.Files[p]
 		y, yok := b.Files[p]
-		if xok != yok || !value.Equal(x, y) {
+		if xok != yok || !value.Equal(x, y) || a.Staged[p] != b.Staged[p] {
 			result = append(result, p)
 		}
 	}
@@ -566,7 +577,7 @@ func InspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 	return b, nil
 }
 func inspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error) {
-	s := WorkspaceSnapshot{Files: map[string]FileState{}}
+	s := WorkspaceSnapshot{Files: map[string]FileState{}, Staged: map[string]string{}}
 	var err error
 	s.Head, err = Resolve(ctx, dir, "HEAD", "commit")
 	if err != nil {
@@ -597,6 +608,14 @@ func inspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 		state.Index = append(state.Index, string(header))
 		s.Files[p] = state
 	}
+	raw, err = workspaceGit(ctx, dir, "diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames", "--ita-invisible-in-index", s.Head, "--")
+	if err != nil {
+		return s, err
+	}
+	s.Staged, err = parseStagedWorkspace(raw)
+	if err != nil {
+		return s, err
+	}
 	for _, args := range [][]string{{"ls-files", "--others", "--exclude-standard", "-z"}, {"ls-files", "--others", "--ignored", "--exclude-standard", "-z"}} {
 		raw, err = workspaceGit(ctx, dir, args...)
 		if err != nil {
@@ -615,7 +634,13 @@ func inspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 			}
 		}
 	}
-	if len(s.Files) > 100000 {
+	inventory := len(s.Files)
+	for p := range s.Staged {
+		if _, ok := s.Files[p]; !ok {
+			inventory++
+		}
+	}
+	if inventory > 100000 {
 		return s, errors.New("workspace file limit exceeded")
 	}
 	for p, state := range s.Files {
@@ -648,7 +673,7 @@ func inspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 			}
 			state.Kind = "file"
 			state.Hash = value.Hash(data)
-			state.Executable = mode&0111 != 0
+			state.Executable = mode&0100 != 0
 		case info.Mode()&os.ModeSymlink != 0:
 			target, err := os.Readlink(path)
 			if err != nil {
@@ -724,6 +749,11 @@ func (w *Workspace) validateHistory(r workspaceRecord) error {
 	if !workspaceDigest.MatchString(r.Initial) {
 		return errors.New("missing initial workspace evidence")
 	}
+	for p, header := range r.Expected.Staged {
+		if !safeWorkspacePath(p) || !validStagedWorkspace(header) {
+			return errors.New("invalid expected staged semantics")
+		}
+	}
 	for p, state := range r.Expected.Files {
 		if !safeWorkspacePath(p) {
 			return errors.New("invalid expected workspace path")
@@ -779,4 +809,35 @@ func (w *Workspace) rememberUncertain(r *workspaceRecord, observationErr error) 
 	r.Foreign = id
 	r.ForeignPending = true
 	return storage.Write(filepath.Join(w.root, "workspace.json"), r)
+}
+
+var stagedMode = regexp.MustCompile(`^(?:000000|100644|100755|120000)$`)
+
+func validStagedWorkspace(header string) bool {
+	fields := strings.Fields(header)
+	return len(fields) == 5 && strings.HasPrefix(fields[0], ":") && stagedMode.MatchString(strings.TrimPrefix(fields[0], ":")) && stagedMode.MatchString(fields[1]) && oid.MatchString(fields[2]) && oid.MatchString(fields[3]) && len(fields[4]) == 1 && strings.Contains("ADMTU", fields[4])
+}
+func parseStagedWorkspace(raw []byte) (map[string]string, error) {
+	result := map[string]string{}
+	if len(raw) == 0 {
+		return result, nil
+	}
+	if raw[len(raw)-1] != 0 {
+		return nil, errors.New("truncated cached Git diff")
+	}
+	records := bytes.Split(raw, []byte{0})
+	for i := 0; i < len(records)-1; i += 2 {
+		if i+1 >= len(records)-1 {
+			return nil, errors.New("truncated cached Git path")
+		}
+		header, path := string(records[i]), string(records[i+1])
+		if !safeWorkspacePath(path) || !validStagedWorkspace(header) {
+			return nil, errors.New("unsupported cached Git diff entry")
+		}
+		if _, exists := result[path]; exists {
+			return nil, errors.New("duplicate cached Git path")
+		}
+		result[path] = header
+	}
+	return result, nil
 }

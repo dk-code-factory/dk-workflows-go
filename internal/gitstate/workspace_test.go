@@ -16,7 +16,8 @@ func workspaceFixture(t *testing.T) (*Workspace, WorkspaceInfo, func(...string) 
 	t.Helper()
 	dir, git := seriesFixture(t)
 	writeWorkspace(t, filepath.Join(dir, "source.txt"), "baseline\n")
-	git("add", "--", "source.txt")
+	writeWorkspace(t, filepath.Join(dir, ".gitignore"), "ignored\n")
+	git("add", "--", "source.txt", ".gitignore")
 	git("commit", "--quiet", "-m", "Source baseline")
 	loc := storage.Locations{Home: t.TempDir()}
 	w, err := PrepareWorkspace(context.Background(), loc, strings.Repeat("a", 32), dir, value.Hash([]byte("request")))
@@ -150,9 +151,10 @@ func TestWorkspaceForeignIndexUnstagedUntrackedRenameModeAndIgnored(t *testing.T
 					t.Fatal(err)
 				}
 			case "ignored":
-				gitWorkspace(t, info.Directory, "config", "core.excludesFile", filepath.Join(t.TempDir(), "ignore"))
-				writeWorkspace(t, filepath.Join(info.Directory, ".gitignore"), "ignored\n")
 				writeWorkspace(t, filepath.Join(info.Directory, "ignored"), "foreign ignored")
+				if got := gitWorkspace(t, info.Directory, "check-ignore", "--", "ignored"); got != "ignored" {
+					t.Fatal("fixture ignore rule inactive", got)
+				}
 			case "symlink":
 				if err := os.Symlink("/foreign/target", filepath.Join(info.Directory, "link")); err != nil {
 					t.Fatal(err)
@@ -168,6 +170,17 @@ func TestWorkspaceForeignIndexUnstagedUntrackedRenameModeAndIgnored(t *testing.T
 				}
 			}
 			observed := snapWorkspace(t, info.Directory)
+			if kind == "ignored" {
+				if changed := changedWorkspacePaths(before, observed); !value.Equal(changed, []string{"ignored"}) {
+					t.Fatal("ignored payload is not the sole transition", changed)
+				}
+				if file, ok := observed.Files["ignored"]; !ok || file.Hash != value.Hash([]byte("foreign ignored")) {
+					t.Fatal("ignored payload was not captured", file)
+				}
+				if got := gitWorkspace(t, info.Directory, "ls-files", "--others", "--exclude-standard"); got != "" {
+					t.Fatal("fixture also has ordinary untracked content", got)
+				}
+			}
 			for _, boundary := range []string{"admission", "acceptance", "validation", "staging", "publication"} {
 				if err := w.Check(ctx, boundary); err == nil {
 					t.Fatalf("%s accepted %s", boundary, kind)
@@ -469,5 +482,162 @@ func TestWorkspaceBranchReplacementIsNotOwned(t *testing.T) {
 	}
 	if _, err := w.Recover(ctx); err == nil {
 		t.Fatal("foreign replacement branch recovered")
+	}
+}
+
+func workspaceSemanticFixture(t *testing.T) (*Workspace, WorkspaceInfo) {
+	t.Helper()
+	ctx := context.Background()
+	dir, git := seriesFixture(t)
+	writeWorkspace(t, filepath.Join(dir, "empty.txt"), "")
+	writeWorkspace(t, filepath.Join(dir, "executable"), "executable bytes\n")
+	if err := os.Chmod(filepath.Join(dir, "executable"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "--", "empty.txt", "executable")
+	git("commit", "--quiet", "-m", "Index and executable baseline")
+	loc := storage.Locations{Home: t.TempDir()}
+	w, err := PrepareWorkspace(ctx, loc, strings.Repeat("a", 32), dir, value.Hash([]byte("semantic request")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := w.Recover(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, info
+}
+func TestWorkspaceIntentToAddChangesEffectiveIndexAndPreservesHistory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, info := workspaceSemanticFixture(t)
+	before := snapWorkspace(t, info.Directory)
+	writeWorkspace(t, filepath.Join(info.Directory, "owned"), "prior authorized effect")
+	if err := w.AcceptOwned(ctx, before, snapWorkspace(t, info.Directory), []string{"owned"}); err != nil {
+		t.Fatal(err)
+	}
+	before = snapWorkspace(t, info.Directory)
+	prior := mustWorkspaceRecord(t, w)
+	listing := gitWorkspace(t, info.Directory, "ls-files", "--stage", "-v", "-z")
+	gitWorkspace(t, info.Directory, "rm", "--cached", "--", "empty.txt")
+	gitWorkspace(t, info.Directory, "add", "-N", "--", "empty.txt")
+	after := snapWorkspace(t, info.Directory)
+	if got := gitWorkspace(t, info.Directory, "ls-files", "--stage", "-v", "-z"); got != listing {
+		t.Fatal("fixture did not preserve the previously captured index listing")
+	}
+	if !value.Equal(before.Files, after.Files) {
+		t.Fatal("fixture changed ordinary file/index evidence")
+	}
+	if value.Equal(before.Staged, after.Staged) || value.Equal(before, after) {
+		t.Fatal("intent-to-add semantics were not captured")
+	}
+	if got := gitWorkspace(t, info.Directory, "diff", "--cached", "--name-status"); got != "D\tempty.txt" {
+		t.Fatal("fixture did not change staged semantics", got)
+	}
+	if paths := changedWorkspacePaths(before, after); !value.Equal(paths, []string{"empty.txt"}) {
+		t.Fatal("semantic index delta not attributed to exact path", paths)
+	}
+	for _, boundary := range []string{"admission", "acceptance", "validation", "staging", "publication", "editing"} {
+		if err := w.Check(ctx, boundary); err == nil {
+			t.Fatal("intent-to-add accepted at", boundary)
+		}
+	}
+	if _, err := w.Recover(ctx); err == nil {
+		t.Fatal("foreign effective index adopted on recovery")
+	}
+	if !value.Equal(after, snapWorkspace(t, info.Directory)) {
+		t.Fatal("gates changed foreign staged semantics")
+	}
+	current := mustWorkspaceRecord(t, w)
+	if current.Receipt != prior.Receipt || !value.Equal(current.Expected, prior.Expected) || !value.Equal(current.Owned, prior.Owned) {
+		t.Fatal("foreign index change rewrote ownership history")
+	}
+	// Restore the exact expected index without resetting the retained receipt chain.
+	gitWorkspace(t, info.Directory, "add", "--", "empty.txt")
+	if _, err := w.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Check(ctx, "publication"); err != nil {
+		t.Fatal(err)
+	}
+	if current = mustWorkspaceRecord(t, w); current.Receipt != prior.Receipt || !value.Equal(current.Owned, prior.Owned) {
+		t.Fatal("index restoration reset ownership")
+	}
+}
+func TestWorkspaceOwnerExecuteBitChangeIsForeign(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, info := workspaceSemanticFixture(t)
+	before := snapWorkspace(t, info.Directory)
+	path := filepath.Join(info.Directory, "executable")
+	if err := os.Chmod(path, 0655); err != nil {
+		t.Fatal(err)
+	}
+	after := snapWorkspace(t, info.Directory)
+	if !before.Files["executable"].Executable || after.Files["executable"].Executable {
+		t.Fatal("owner execute evidence did not change")
+	}
+	if a, b := before.Files["executable"], after.Files["executable"]; a.Hash != b.Hash || !value.Equal(a.Index, b.Index) {
+		t.Fatal("fixture also changed bytes/index")
+	}
+	if stat, err := os.Stat(path); err != nil || stat.Mode()&0111 == 0 {
+		t.Fatal("fixture did not retain other execute bits", stat, err)
+	}
+	for _, boundary := range []string{"admission", "acceptance", "validation", "staging", "publication", "editing"} {
+		if err := w.Check(ctx, boundary); err == nil {
+			t.Fatal("owner execute change accepted at", boundary)
+		}
+	}
+	if _, err := w.Recover(ctx); err == nil {
+		t.Fatal("owner execute change adopted")
+	}
+	if !value.Equal(after, snapWorkspace(t, info.Directory)) {
+		t.Fatal("foreign executable mode changed by gates")
+	}
+}
+func TestWorkspaceNewIndexEvidenceMissingOrUnsupportedFailsClosed(t *testing.T) {
+	for _, damage := range []string{"old-schema", "missing-staged", "null-staged", "invalid-staged"} {
+		t.Run(damage, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			w, info := workspaceSemanticFixture(t)
+			before := snapWorkspace(t, info.Directory)
+			writeWorkspace(t, filepath.Join(info.Directory, "owned"), "prior authorized effect")
+			if err := w.AcceptOwned(ctx, before, snapWorkspace(t, info.Directory), []string{"owned"}); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(w.root, "workspace.json")
+			record, err := storage.Read(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := value.Obj(record["expected"])
+			switch damage {
+			case "old-schema":
+				record["schema"] = 1
+			case "missing-staged":
+				delete(expected, "staged")
+			case "null-staged":
+				expected["staged"] = nil
+			case "invalid-staged":
+				expected["staged"] = value.Map{"empty.txt": "unsupported index semantics"}
+			}
+			if err = storage.Write(path, record); err != nil {
+				t.Fatal(err)
+			}
+			damaged, _ := os.ReadFile(path)
+			if _, err = w.Recover(ctx); err == nil {
+				t.Fatal("damaged index evidence recovered")
+			}
+			if err = w.Check(ctx, "publication"); err == nil {
+				t.Fatal("damaged index evidence authorized publication")
+			}
+			if current, _ := os.ReadFile(path); string(current) != string(damaged) {
+				t.Fatal("damaged ownership history was replaced")
+			}
+			if current := snapWorkspace(t, info.Directory); !value.Equal(current.Files["owned"].Hash, value.Hash([]byte("prior authorized effect"))) {
+				t.Fatal("owned content changed")
+			}
+		})
 	}
 }

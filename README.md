@@ -305,7 +305,11 @@ block recovery and preserve the remaining evidence. Recovery does not stash,
 reset, clean, force-remove dirty worktrees or discard branches.
 
 Ownership gates compare native Git index entries and all working file hashes,
-including executable bits, symlink targets, rename endpoints and ignored files.
+including Git's owner-execute bit, symlink targets, rename endpoints and ignored
+files. Effective staged-diff evidence detects intent-to-add changes even when the
+index's object/mode/stage listing stays equal. Workspace ledger schema 2 requires
+this evidence; older ledgers or missing staged evidence block recovery while
+preserving existing owned history.
 Controllers check admission and acceptance as well as CI, staging and publication
 boundaries. A directory alone never establishes ownership: only exact controller
 before/after effect receipts can add owned changes. Foreign/concurrent edits block
