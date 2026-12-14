@@ -402,7 +402,9 @@ func TestDecisionPolicyRelativeSlotSurvivesActualOwnershipRouting(t *testing.T) 
 			return nil, fmt.Errorf("unexpected fixture path %s", path)
 		}
 	})}
-	runtime.Bind()
+	// This fixture owns routing only; repository-decision preparation has its own
+	// controller fixtures. Policy clarification now follows prepared inputs.
+	e.Handlers = map[string]Handler{"dk-workflows:dk-pr-iter": runtime.route}
 	route := repairPlan("", []any{value.Map{"skill": "test:semantic", "role": "reviewer"}}).Invocation
 	request := Request{ID: id, DecisionPolicies: p, Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-iter", Options: value.Map{"routes": value.Map{"own_pr": route}}}}
 	if out, err := e.Execute(ctx, request); err == nil || out.Complete || !strings.Contains(err.Error(), "scoped policy clarification") || calls != 0 {

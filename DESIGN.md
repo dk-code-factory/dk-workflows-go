@@ -626,8 +626,12 @@ work; silence, mismatched scope/evidence or changed sources do not answer a
 question. Clarification resolves interpretation only; the gate stays binding.
 Selected source bytes/routes, effective semantic instructions/options/role/behavior,
 selected repository decisions and substantive predecessor reports bind the
-clarification. Only incidental controller-envelope IDs/status transport are
-excluded. Equivalent semantic assignments can share an answer; changed governing
+clarification. All selected named inputs are bound after preparation, including
+production-refreshed feedback and selected head/base/target pins. Early policy
+admission checks authority, current governing sources and whole-workflow stops
+without retaining provisional ambiguity questions; prepared clarification must
+pass before native admission. Unselected facts do not change applicability. Only
+incidental controller-envelope IDs/status transport are excluded. Equivalent semantic assignments can share an answer; changed governing
 semantics require a scoped clarification before native admission. Source observations use the
 existing bounded traversal and readable-cache contract. New scoped questions
 consume no native attempt or retry. Existing native originals, completed sibling
@@ -637,7 +641,9 @@ An explicit original-request whole-workflow stop prevails over every scope.
 Trusted runtime root/origin references preserve original task scopes through
 ownership routing, nesting, reviewer hoisting and shared reviewer assignments.
 Relative direct slots match their original subtree, never another nested slot
-with the same number. Deduplicated reviewers consume every original-stage scope
+with the same number. Synthetic finalizers extend each trusted origin with
+`/finalizers`, so a body slot cannot select its sibling finalizer slot or nested
+finalizer reviewers. Deduplicated reviewers consume every original-stage scope
 without changing native/task IDs or once-per-run identities. Role inference for
 policy matching precedes standalone semantic admission, while serialized retained
 admission identities keep their original role representation. Policy and retained

@@ -131,16 +131,19 @@ func TestDecisionPolicyPluginForwardsRetainedProfileToCLIAndAnswers(t *testing.T
 	policy := cliPolicy()
 	accepted := invoke("start_workflow", plugin.Input{Skill: "dk-workflows:dk-config", Request: policy.Source.Quote, Directory: checkout, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}, Inputs: value.Map{"action": "inspect", "skill": "dk-workflows:dk-ci"}})
 	id := value.String(accepted["id"])
-	wait := func() value.Map {
+	wait := func(waitCtx context.Context) value.Map {
 		t.Helper()
 		for {
+			if err := waitCtx.Err(); err != nil {
+				t.Fatal("workflow status wait exceeded its deadline", err)
+			}
 			result := invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 1})
 			if result["state"] != "queued" && result["state"] != "running" {
 				return result
 			}
 		}
 	}
-	result := wait()
+	result := wait(ctx)
 	if result["state"] != "blocked" {
 		t.Fatal("real retained CLI did not pause ambiguity", result)
 	}
@@ -156,13 +159,28 @@ func TestDecisionPolicyPluginForwardsRetainedProfileToCLIAndAnswers(t *testing.T
 	}
 	invoke("answer_workflow", value.Map{"id": id, "question": question.ID, "governing": question.Governing, "statement": "Yes, includes this task", "interpretation": "includes this task"})
 	// Repeated explicit continuation is idempotent even across owner release.
-	for i := 0; i < 20; i++ {
+	continuation, stopContinuation := context.WithTimeout(ctx, 10*time.Second)
+	defer stopContinuation()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		invoke("resume_workflow", value.Map{"id": id})
-		result = wait()
+		result = wait(continuation)
 		if result["state"] == "succeeded" {
 			break
 		}
-		time.Sleep(time.Millisecond)
+		if result["state"] != "blocked" {
+			t.Fatal("unexpected continuation state", result)
+		}
+		select {
+		case <-continuation.Done():
+			t.Fatal("continuation did not complete before deadline", result, continuation.Err())
+		case <-tick.C:
+		}
+	}
+	// Repeating continuation after success returns the same retained result.
+	if repeated := invoke("resume_workflow", value.Map{"id": id}); repeated["state"] != "succeeded" || repeated["id"] != id || !value.Equal(repeated["result"], result["result"]) {
+		t.Fatal("completed continuation changed result", repeated, result)
 	}
 	if result["state"] != "succeeded" {
 		t.Fatal("real CLI did not reuse applicable explicit clarification", result)

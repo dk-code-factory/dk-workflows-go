@@ -59,7 +59,16 @@ func TestDecisionPolicyPluginRestartAdmissionAnswerAndImmutableOriginal(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer first.Close(ctx)
+	closeManager := func(m *Manager) error {
+		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return m.Close(shutdown)
+	}
+	defer func() {
+		if err := closeManager(first); err != nil {
+			t.Error(err)
+		}
+	}()
 	in := policyInput(t)
 	originalRequest := in.Request
 	accepted, err := first.Start(ctx, in)
@@ -72,7 +81,7 @@ func TestDecisionPolicyPluginRestartAdmissionAnswerAndImmutableOriginal(t *testi
 	if result := waitTerminal(t, first, id); result["state"] != "blocked" {
 		t.Fatal(result)
 	}
-	if err = first.Close(ctx); err != nil {
+	if err = closeManager(first); err != nil {
 		t.Fatal(err)
 	}
 	// Configuration precedence cannot replace the independently admitted user gate.
@@ -84,7 +93,11 @@ func TestDecisionPolicyPluginRestartAdmissionAnswerAndImmutableOriginal(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close(ctx)
+	defer func() {
+		if err := closeManager(second); err != nil {
+			t.Error(err)
+		}
+	}()
 	if _, err = second.Resume(ctx, id, tasks.Continuation{}); err != nil {
 		t.Fatal(err)
 	}

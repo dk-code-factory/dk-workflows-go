@@ -39,7 +39,6 @@ type Request struct {
 	reviewerIDs           map[string]string
 	sourceFiles           map[string]bool
 	lifecycle             *github.LifecyclePin
-	policyInputs          string
 	policyRoot            string
 	policyOrigins         []string
 	policyReviewerOrigins map[string][]string
@@ -184,18 +183,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 		request.Binding = binding
 	}
-	if request.DecisionPolicies != nil && request.policyInputs == "" {
-		bound, err := bindStageInputs(request)
-		if err != nil {
-			return Outcome{ID: request.ID, State: "blocked"}, err
-		}
-		inputs := value.Merge(bound.Inputs, value.Map{})
-		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "repository_decisions"} {
-			delete(inputs, key)
-		}
-		request.policyInputs = value.MustDigest(inputs)
-	}
-	if err := e.checkDecisionPolicies(ctx, request); err != nil {
+	// Authority and current sources precede preparation; clarification evidence
+	// is bound only after the selected live context has been prepared.
+	if err := e.checkDecisionPolicyAdmission(ctx, request); err != nil {
 		return Outcome{ID: request.ID, State: "blocked"}, err
 	}
 	skill := config.CanonicalSkill(request.Invocation.Skill)
@@ -219,6 +209,11 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	identity := value.MustDigest(value.Map{"request": stageIdentity(governing), "execution": e.ExecutionIdentity})
 	managed, isManaged := e.Worker.(*ManagedWorker)
 	controller := e.Handlers[skill] != nil
+	if controller {
+		if err := e.checkDecisionPolicies(ctx, request); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+	}
 	liveKind := ""
 	if controller {
 		switch skill {
@@ -580,6 +575,9 @@ func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []s
 	// Handlers can re-enter Execute, and parallel plans must not share storage.
 	chain := append(append([]string{}, ancestors...), skill)
 	if handler := e.Handlers[skill]; handler != nil {
+		if err := e.checkDecisionPolicies(ctx, request); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
 		return handler(context.WithValue(ctx, invocationAncestorsKey{}, chain), request)
 	}
 	if controlled[skill] {
@@ -731,6 +729,10 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	}
 	finalRequest := request
 	finalRequest.ID += "/finalizers"
+	finalRequest.policyOrigins = nil
+	for _, origin := range request.policyOrigins {
+		finalRequest.policyOrigins = appendPolicyOrigins(finalRequest.policyOrigins, origin+"/finalizers")
+	}
 	finalRequest = finalRequest.withControllerEvidence("tasks", phaseDependencyReport(value.Map{"tasks": outcomes})["tasks"])
 	ending, err := e.groups(ctx, finalRequest, finals, ancestors)
 	return aggregate(request.ID, append(outcomes, ending...)), err

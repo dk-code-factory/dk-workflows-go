@@ -24,6 +24,12 @@ func policyContext(request Request) policies.Context {
 	return c
 }
 func (e *Engine) checkDecisionPolicies(ctx context.Context, request Request) error {
+	return e.checkPolicies(ctx, request, true)
+}
+func (e *Engine) checkDecisionPolicyAdmission(ctx context.Context, request Request) error {
+	return e.checkPolicies(ctx, request, false)
+}
+func (e *Engine) checkPolicies(ctx context.Context, request Request, clarify bool) error {
 	if request.DecisionPolicies == nil {
 		return nil
 	}
@@ -49,11 +55,22 @@ func (e *Engine) checkDecisionPolicies(ctx context.Context, request Request) err
 		}
 	}
 	c := policyContext(request)
-	assignment, err := e.policyAssignment(request)
-	if err != nil {
-		return err
+	evidence := value.Map{}
+	if clarify {
+		bound, err := bindStageInputs(request)
+		if err != nil {
+			return err
+		}
+		assignment, err := e.policyAssignment(bound)
+		if err != nil {
+			return err
+		}
+		inputs := value.Merge(bound.Inputs, value.Map{})
+		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "repository_decisions"} {
+			delete(inputs, key)
+		}
+		evidence = value.Map{"inputs": inputs, "assignment": assignment, "semantic_dependencies": policyDependencyEvidence(bound)}
 	}
-	evidence := value.Map{"inputs": request.policyInputs, "assignment": assignment, "semantic_dependencies": policyDependencyEvidence(request)}
 	if e.PolicyDirectory != "" {
 		if paths := sourcePaths(request); paths != nil {
 			selected, err := tasks.CaptureSelectedSources(ctx, e.PolicyDirectory, *paths, nil)
@@ -76,7 +93,10 @@ func (e *Engine) checkDecisionPolicies(ctx context.Context, request Request) err
 		}
 	}
 	c.Evidence = value.MustDigest(evidence)
-	_, err = policies.Evaluate(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Directory: e.PolicyDirectory}, c)
+	if !clarify {
+		return policies.CheckAdmission(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Directory: e.PolicyDirectory}, c)
+	}
+	_, err := policies.Evaluate(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Directory: e.PolicyDirectory}, c)
 	return err
 }
 

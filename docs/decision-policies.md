@@ -48,7 +48,9 @@ OR. Supported selectors reuse preference file/directory/glob semantics. Exclusio
 remove matching paths. `scope.tasks` can select exact task IDs or relative direct
 slots such as `0`; only that original subtree shares the selected scope.
 Controller routing and hoisted/shared reviewers retain trusted original-stage
-references, so unrelated nested slots with the same number remain independent. `scope.modes` can select
+references, so unrelated nested slots with the same number remain independent.
+Finalizers have their own `/finalizers` subtree; body slot `0` does not select
+finalizer slot `0` or its nested reviewers. `scope.modes` can select
 `implementation` or `review`. Change kinds include `add`, `modify`, `delete`,
 `rename`, `mode`, `refactor`, `behavior`, `dependency`, `configuration`,
 `documentation` and `test`. Missing semantic/change-kind facts remain potentially
@@ -59,13 +61,18 @@ An ambiguous applicable policy pauses its task and dependents. Unrelated eligibl
 tasks continue. `workflow_status`/`wait_workflow` return private
 `decision_policies.questions`. One question is retained for unchanged policy,
 source scope and consumed semantic evidence, including across restarts. This
-evidence includes effective instructions/options/role/behavior, relevant selected
+evidence uses the selected inputs after stage preparation, including refreshed
+feedback, selected head/base/target pins and other selected named facts. It also
+includes effective instructions/options/role/behavior, relevant selected
 repository decisions and substantive dependency reports; incidental controller
 transport/IDs do not distinguish equivalent work. An applicable
 explicit answer is reused for equivalent sibling work. Changed selected bytes,
 source identities or semantic inputs require fresh clarification; unrelated
 catalog revisions leave existing answers valid. An older retained answer remains
 intact when a new semantic evidence boundary requires fresh clarification.
+Policy authority, current governing sources and whole-workflow stops are checked
+before preparation. Ambiguity questions are retained after preparation and before
+native admission, so an unprepared snapshot cannot answer for refreshed inputs.
 
 Submit the user's explicit excerpt with `answer_workflow`:
 

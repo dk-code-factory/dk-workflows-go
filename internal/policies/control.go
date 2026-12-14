@@ -179,6 +179,18 @@ func Matches(p Policy, c Context) bool {
 // Evaluate admits interpretation only. A clear or clarified gate stays in the
 // profile and cannot authorize any action. No attempt or retry is reserved here.
 func Evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context) ([]Binding, error) {
+	return evaluate(ctx, w, p, r, c, true)
+}
+
+// CheckAdmission checks retained authority, current applicable sources and stops
+// before preparation. Clarifications require the selected prepared evidence and
+// are created only by Evaluate, before semantic/native admission.
+func CheckAdmission(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context) error {
+	_, err := evaluate(ctx, w, p, r, c, false)
+	return err
+}
+
+func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, clarify bool) ([]Binding, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -211,7 +223,7 @@ func Evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 				blocked = append(blocked, "explicit whole-workflow stop: "+b.Policy.ID)
 				continue
 			}
-			if b.Policy.Ambiguity == "" {
+			if !clarify || b.Policy.Ambiguity == "" {
 				continue
 			}
 			scope := c
@@ -234,6 +246,16 @@ func Evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 	if w == nil {
 		s := &State{Profile: p, Questions: map[string]Question{}}
 		if err := evaluate(s); err != nil {
+			return nil, err
+		}
+	} else if !clarify {
+		if err := w.InspectPolicies(ctx, func(m value.Map) error {
+			s, err := Load(m)
+			if err != nil {
+				return err
+			}
+			return evaluate(s)
+		}); err != nil {
 			return nil, err
 		}
 	} else {
