@@ -29,6 +29,7 @@ type Request struct {
 	seenReviewers   map[string]bool
 	failedReviewers map[string]Outcome
 	reviewerIDs     map[string]string
+	sourceFiles     map[string]bool
 }
 type Outcome struct {
 	ID             string    `json:"id"`

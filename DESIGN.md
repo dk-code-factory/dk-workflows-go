@@ -235,10 +235,21 @@ inside an existing root blocks acceptance and reuse. Managed Git-resource captur
 selected-path admission, non-PR capture and decision-path expansion share the same
 root-entry test. An existing tracked or unlisted symlink with an unavailable target
 is not an absent selection, and a failed descendant traversal cannot collapse a
-readable subtree into a missing marker. Valid resource fingerprints are unchanged.
-The same path selection constrains broker reads, listings and writes. Managed
-source captures retain the global ignored-input guard and traversal limits;
-non-PR scopes share the continuation traversal budget. Selected effective policy,
+readable subtree into a missing marker. Existing file-resource fields and unscoped
+resource fingerprints are unchanged. Scoped captures traverse logical broker paths
+and retain their checkout-relative physical destinations, including paths beneath
+directory aliases. File bytes, executable modes, directory membership and alias
+repointing therefore govern admission, acceptance and reuse. Physical destinations
+must remain within the checkout and outside Git administrative paths. Managed
+captures require every selected physical file to be independently enumerated as a
+regular Git source; an ignored selected target blocks admission before byte capture.
+Unrelated ignored entries retain the global no-reuse guard. The prepared managed
+broker admits exactly the captured logical file names; later file creation requires
+refresh before it can be read. Listings return these same logical names for reads.
+Non-PR capture and knowledge-path expansion share the logical traversal and bounded
+node/depth policy. Compact path routes avoid repeated semantic work against
+unobserved alias targets without copying source bytes into workflow state.
+Selected effective policy,
 behavior, model/runtime contract and original/native validation stay mandatory.
 Repository-decision queries honor explicit empty scopes instead of expanding them
 to all changed files. Semantic workers cannot independently expand their selected

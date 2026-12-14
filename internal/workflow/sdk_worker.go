@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -317,19 +319,23 @@ func repositoryEditLock(path string) (string, error) {
 }
 
 func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
-	return repositoryTools(directory, write, nil)
+	return repositoryTools(directory, write, nil, nil)
 }
 
 // ScopedRepositoryTools shares the capture selector with the native broker.
 // Empty scopes expose no source files, including through directory listings.
 func ScopedRepositoryTools(directory string, write bool, request Request) ([]agents.Tool, error) {
-	return repositoryTools(directory, write, sourcePaths(request))
+	return repositoryTools(directory, write, sourcePaths(request), request.sourceFiles)
 }
 
-func repositoryTools(directory string, write bool, paths *[]string) ([]agents.Tool, error) {
+func repositoryTools(directory string, write bool, paths *[]string, admitted map[string]bool) ([]agents.Tool, error) {
 	root, e := filepath.EvalSymlinks(directory)
 	if e != nil {
 		return nil, e
+	}
+	allowed := func(name string) bool {
+		logical := filepath.ToSlash(filepath.Clean(name))
+		return sourceSelected(logical, paths) && (admitted == nil || admitted[logical])
 	}
 	root, e = filepath.Abs(root)
 	if e != nil {
@@ -379,7 +385,7 @@ func repositoryTools(directory string, write bool, paths *[]string) ([]agents.To
 		if e != nil {
 			return nil, e
 		}
-		if !sourceSelected(args.Path, paths) {
+		if !allowed(args.Path) {
 			return nil, errors.New("file is outside the assigned source scope")
 		}
 		info, e := os.Stat(path)
@@ -406,7 +412,7 @@ func repositoryTools(directory string, write bool, paths *[]string) ([]agents.To
 		}
 		return value.Map{"path": args.Path, "sha256": value.Hash(data), "offset": args.Offset, "total_lines": len(lines), "lines": lines[args.Offset:end]}, ctx.Err()
 	}}}
-	tools = append(tools, agents.Tool{Name: "list_files", Description: "List bounded source paths relative to repository (without following directory symlinks)", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+	tools = append(tools, agents.Tool{Name: "list_files", Description: "List bounded logical repository source paths within the assigned selection", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 		var args struct {
 			Path  string
 			Limit int
@@ -426,6 +432,47 @@ func repositoryTools(directory string, write bool, paths *[]string) ([]agents.To
 		}
 		files := []any{}
 		truncated := false
+		if paths != nil || admitted != nil {
+			logicalRoot := filepath.ToSlash(filepath.Clean(args.Path))
+			candidates := []string{}
+			if admitted != nil {
+				for name := range admitted {
+					candidates = append(candidates, name)
+				}
+			} else {
+				roots := []string{}
+				for _, selected := range *paths {
+					if logicalRoot == "." || selected == logicalRoot || strings.HasPrefix(selected, logicalRoot+"/") {
+						roots = append(roots, selected)
+					} else if strings.HasPrefix(logicalRoot, selected+"/") {
+						roots = append(roots, logicalRoot)
+					}
+				}
+				selection, err := tasks.SelectSourcePaths(ctx, root, roots)
+				if err != nil {
+					return nil, err
+				}
+				candidates = selection.Files
+			}
+			sort.Strings(candidates)
+			for _, name := range candidates {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if !allowed(name) || logicalRoot != "." && name != logicalRoot && !strings.HasPrefix(name, logicalRoot+"/") {
+					continue
+				}
+				if _, err := resolve(name, true); err != nil {
+					return nil, err
+				}
+				if len(files) >= args.Limit {
+					truncated = true
+					break
+				}
+				files = append(files, name)
+			}
+			return value.Map{"files": files, "truncated": truncated}, nil
+		}
 		e = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -440,18 +487,19 @@ func repositoryTools(directory string, write bool, paths *[]string) ([]agents.To
 				}
 				return nil
 			}
-			rel, e := filepath.Rel(root, p)
+			rel, e := filepath.Rel(path, p)
 			if e != nil {
 				return e
 			}
-			if !sourceSelected(filepath.ToSlash(rel), paths) {
+			logical := filepath.ToSlash(filepath.Clean(filepath.Join(args.Path, rel)))
+			if !allowed(logical) {
 				return nil
 			}
 			if len(files) >= args.Limit {
 				truncated = true
 				return fs.SkipAll
 			}
-			files = append(files, filepath.ToSlash(rel))
+			files = append(files, logical)
 			return nil
 		})
 		if e != nil {
@@ -472,7 +520,7 @@ func repositoryTools(directory string, write bool, paths *[]string) ([]agents.To
 			if e != nil {
 				return nil, e
 			}
-			if !sourceSelected(args.Path, paths) {
+			if !allowed(args.Path) {
 				return nil, errors.New("file is outside the assigned source scope")
 			}
 			if e = ctx.Err(); e != nil {

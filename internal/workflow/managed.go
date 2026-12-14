@@ -255,6 +255,16 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		// capture. Subsequent acceptance compares this prepared assignment.
 		request.Inputs = prepared
 	}
+	if raw, exists := spec["go_source_paths"]; exists {
+		paths, err := stringSelection(raw)
+		if err != nil {
+			return request, tasks.Capture{}, start, err
+		}
+		request.sourceFiles = map[string]bool{}
+		for _, path := range *paths {
+			request.sourceFiles[path] = true
+		}
+	}
 	captured, err := tasks.CaptureSpec(ctx, spec)
 	if err != nil {
 		return request, captured, start, err
@@ -495,38 +505,17 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		}
 	}
 	resources := value.Map{}
+	routes := value.Map{}
+	var scopedFiles []string
 	capturer := tasks.NewResourceCapturer(ctx)
 	names := strings.Split(string(files), "\x00")
 	if paths := sourcePaths(request); paths != nil {
-		selected := []string{}
-		listed := map[string]bool{}
-		for _, name := range names {
-			if name != "" && sourceSelected(name, paths) {
-				selected = append(selected, name)
-				listed[name] = true
-			}
+		selected, err := tasks.CaptureSelectedSources(ctx, d.Directory, *paths, names)
+		if err != nil {
+			return nil, err
 		}
-		for _, name := range *paths {
-			if listed[name] {
-				continue
-			}
-			full := filepath.Join(d.Directory, name)
-			info, err := os.Stat(full)
-			switch {
-			case tasks.IsMissingResourceRoot(full, err):
-				resources[name] = value.Map{"kind": "missing"}
-			case err != nil:
-				return nil, err
-			case info.IsDir():
-				// Descendant names/bytes come from the Git enumeration above.
-				// Never traverse ignored secret/generated files into snapshots.
-				resources[name] = value.Map{"kind": "directory"}
-			default:
-				resources[name] = value.Map{"kind": "uncaptured"}
-				cacheable = false
-			}
-		}
-		names = selected
+		resources, routes, scopedFiles = selected.Resources, selected.Routes, selected.Files
+		names = nil
 	}
 	for _, name := range names {
 		if name == "" {
@@ -553,6 +542,9 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
 	if request.Binding != nil {
 		value.Obj(payload["request"])["binding"] = request.Binding
+	}
+	if sourcePaths(request) != nil {
+		payload["source_routes"] = routes
 	}
 	b, e := value.Canonical(payload)
 	if e != nil {
@@ -582,6 +574,13 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 	}
 	spec := value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
 	spec["go_prepared_inputs"] = request.Inputs
+	if sourcePaths(request) != nil {
+		paths := make([]any, 0, len(scopedFiles))
+		for _, path := range scopedFiles {
+			paths = append(paths, path)
+		}
+		spec["go_source_paths"] = paths
+	}
 	if request.ReviewerPhase != "" {
 		runtime, err := tasks.Resource(executable)
 		if err != nil {

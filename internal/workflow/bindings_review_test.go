@@ -18,6 +18,16 @@ import (
 
 func TestStageBindingsDirectoryKnowledgeReachesWorkerAndInvalidatesDependents(t *testing.T) {
 	t.Parallel()
+	for _, selectedPath := range []string{"src", "alias", "alias/parser.go"} {
+		t.Run(selectedPath, func(t *testing.T) {
+			t.Parallel()
+			testStageBindingsDirectoryKnowledge(t, selectedPath)
+		})
+	}
+}
+
+func testStageBindingsDirectoryKnowledge(t *testing.T, selectedPath string) {
+	t.Helper()
 	ctx := context.Background()
 	f := newLifecycleFixture(t)
 	f.finishBlocked = true
@@ -25,6 +35,9 @@ func TestStageBindingsDirectoryKnowledgeReachesWorkerAndInvalidatesDependents(t 
 		if err := storage.Atomic(filepath.Join(f.directory, name), []byte("source")); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Symlink("src", filepath.Join(f.directory, "alias")); err != nil {
+		t.Fatal(err)
 	}
 	runtime := Runtime{Engine: &Engine{Config: f.definition.Config}, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}
 	s, err := runtime.decisionStore()
@@ -57,7 +70,7 @@ func TestStageBindingsDirectoryKnowledgeReachesWorkerAndInvalidatesDependents(t 
 	}
 	f.requestOverride = func(r Request) Request {
 		r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-code-simplify", "role": "reviewer"}, value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}, value.Map{"skill": "dk-workflows:dk-asd-ste100", "role": "verifier"}}
-		r.Inputs = value.Map{"task_dependencies": value.Map{"1": []any{"0"}, "2": []any{}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{"src"}}, "1": value.Map{"paths": []any{}}, "2": value.Map{"paths": []any{"unrelated"}}}}
+		r.Inputs = value.Map{"task_dependencies": value.Map{"1": []any{"0"}, "2": []any{}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{selectedPath}}, "1": value.Map{"paths": []any{}}, "2": value.Map{"paths": []any{"unrelated"}}}}
 		return r
 	}
 	f.configure = func(_ *Engine, managed *ManagedWorker) {

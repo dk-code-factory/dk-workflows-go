@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -491,35 +490,22 @@ func (r *Runtime) decisionQuery(ctx context.Context, request Request) (decisions
 	q.PR = r.PR
 	explicitPaths := q.Paths != nil
 	if paths := sourcePaths(request); paths != nil {
-		q.Paths = []string{}
-		capturer := tasks.NewContinuationResourceCapturer(ctx)
-		var collect func(string, value.Map)
-		collect = func(path string, resource value.Map) {
-			if resource["kind"] != "directory" {
-				q.Paths = append(q.Paths, path)
-				return
-			}
-			children := value.Obj(resource["children"])
-			names := make([]string, 0, len(children))
-			for name := range children {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				collect(filepath.ToSlash(filepath.Join(path, name)), value.Obj(children[name]))
-			}
+		selected, err := tasks.SelectSourcePaths(ctx, r.Directory, *paths)
+		if err != nil {
+			return q, err
 		}
-		for _, path := range *paths {
-			full := filepath.Join(r.Directory, path)
-			resource, err := capturer.Capture(full)
-			if tasks.IsMissingResourceRoot(full, err) {
-				q.Paths = append(q.Paths, path)
-				continue
+		q.Paths = append(append([]string{}, selected.Files...), selected.Missing...)
+		// Commitments may govern the physical source behind a logical alias.
+		seen := map[string]bool{}
+		for _, path := range q.Paths {
+			seen[path] = true
+		}
+		for _, path := range append(append([]string{}, selected.Files...), selected.Missing...) {
+			physical := value.String(selected.Routes[path])
+			if physical != "" && !seen[physical] {
+				q.Paths = append(q.Paths, physical)
+				seen[physical] = true
 			}
-			if err != nil {
-				return q, err
-			}
-			collect(path, resource)
 		}
 		explicitPaths = true
 	}
