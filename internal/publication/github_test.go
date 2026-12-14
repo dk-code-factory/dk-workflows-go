@@ -15,6 +15,9 @@ type gitHubAPI func(context.Context, string, string, value.Map) (any, error)
 func (f gitHubAPI) Call(ctx context.Context, method, path string, body value.Map) (any, error) {
 	return f(ctx, method, path, body)
 }
+func publicationPull(head, title, body string) value.Map {
+	return value.Map{"state": "open", "draft": true, "merged": false, "number": 1, "html_url": "https://github.com/o/r/pull/1", "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": strings.Repeat("b", 40), "ref": "main", "repo": value.Map{"full_name": "o/r"}}, "title": title, "body": body}
+}
 func TestEditPublicationRechecksInputsAndNeverResends(t *testing.T) {
 	t.Parallel()
 	const pr = "https://github.com/o/r/pull/1"
@@ -28,6 +31,13 @@ func TestEditPublicationRechecksInputsAndNeverResends(t *testing.T) {
 		}
 		return nil
 	}, API: gitHubAPI(func(_ context.Context, method, path string, fields value.Map) (any, error) {
+		if strings.Contains(path, "/git/ref/heads/") {
+			sha := head
+			if strings.HasSuffix(path, "/main") {
+				sha = strings.Repeat("b", 40)
+			}
+			return value.Map{"object": value.Map{"sha": sha}}, nil
+		}
 		if path != "repos/o/r/pulls/1" {
 			t.Errorf("unexpected path %s", path)
 		}
@@ -40,7 +50,7 @@ func TestEditPublicationRechecksInputsAndNeverResends(t *testing.T) {
 				body = value.String(v)
 			}
 		}
-		return value.Map{"html_url": "https://github.com/O/R/pull/1", "head": value.Map{"sha": head}, "title": title, "body": body}, nil
+		return publicationPull(head, title, body), nil
 	})}
 	expected, request, e := p.Prepare(context.Background(), value.Map{"kind": "edit-pr", "pr": pr, "head": head, "fields": value.Map{"title": "after"}})
 	if e != nil {
@@ -109,7 +119,14 @@ func TestReviewRecipientsUseCaseInsensitiveIdentity(t *testing.T) {
 		if strings.HasSuffix(path, "/requested_reviewers") {
 			return value.Map{"users": []any{value.Map{"login": "Alice"}}, "teams": []any{value.Map{"slug": "Core"}}}, nil
 		}
-		return value.Map{"html_url": pr, "head": value.Map{"sha": head}, "title": "title", "body": ""}, nil
+		if strings.Contains(path, "/git/ref/heads/") {
+			sha := head
+			if strings.HasSuffix(path, "/main") {
+				sha = strings.Repeat("b", 40)
+			}
+			return value.Map{"object": value.Map{"sha": sha}}, nil
+		}
+		return publicationPull(head, "title", ""), nil
 	})}
 	ctx := context.Background()
 	for _, key := range []string{"reviewers", "team_reviewers"} {

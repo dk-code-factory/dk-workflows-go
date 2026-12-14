@@ -14,7 +14,7 @@ import (
 )
 
 func handlerPull(head string) value.Map {
-	return value.Map{"number": 1, "html_url": "https://github.com/o/r/pull/1", "user": value.Map{"id": 1}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": strings.Repeat("b", 40), "ref": "main", "repo": value.Map{"full_name": "o/r"}}}
+	return value.Map{"state": "open", "draft": true, "merged": false, "number": 1, "html_url": "https://github.com/o/r/pull/1", "user": value.Map{"id": 1}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": strings.Repeat("b", 40), "ref": "main", "repo": value.Map{"full_name": "o/r"}}}
 }
 
 func TestOwnershipRoutingPreservesWorkflowAncestors(t *testing.T) {
@@ -28,6 +28,8 @@ func TestOwnershipRoutingPreservesWorkflowAncestors(t *testing.T) {
 			return handlerPull(strings.Repeat("a", 40)), nil
 		case "repos/o/r/git/ref/heads/main":
 			return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
+		case "repos/o/r/git/ref/heads/topic":
+			return value.Map{"object": value.Map{"sha": strings.Repeat("a", 40)}}, nil
 		case "user":
 			accounts++
 			if accounts > 1 {
@@ -65,6 +67,8 @@ func TestWaitCIReportsExpiredRetainedObservationAsTimeout(t *testing.T) {
 			return handlerPull(head), nil
 		case path == "repos/o/r/git/ref/heads/main":
 			return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
+		case path == "repos/o/r/git/ref/heads/topic":
+			return value.Map{"object": value.Map{"sha": head}}, nil
 		case strings.Contains(path, "/check-runs?"):
 			return value.Map{"total_count": 1, "check_runs": []any{value.Map{"id": 1, "head_sha": head, "name": "test", "status": "in_progress"}}}, nil
 		case strings.Contains(path, "/status?"):

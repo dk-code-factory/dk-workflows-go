@@ -487,17 +487,6 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return workflow.InstallAssignment(ctx, *runtimeDir, p, r, loader, *repo, *upstream)
 		}
 		worker.AssignmentReader = func(name string) (agents.Tool, error) { return workflow.AssignmentReader(*runtimeDir, name) }
-		worker.Tools = func(r workflow.Request) ([]agents.Tool, error) {
-			editable := *write && r.Role == "implementation"
-			tools, err := workflow.ScopedRepositoryTools(*directory, editable, r)
-			if err != nil {
-				return nil, err
-			}
-			// Semantic assignments consume only the controller-selected decision
-			// projection in their handoff. Catalog search/get tools remain available
-			// to decision controllers and host reads, not as uncaptured leaf inputs.
-			return tools, nil
-		}
 		worker.OnResult = worker.RecordResult
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
@@ -505,6 +494,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		recovery := &workflow.RecoveryState{}
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()
+		worker.Tools = func(r workflow.Request) ([]agents.Tool, error) {
+			return controller.RepositoryTools(*write && r.Role == "implementation", r)
+		}
 		if e = engine.Preflight(request); e != nil {
 			return e
 		}

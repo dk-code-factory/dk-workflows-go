@@ -53,6 +53,8 @@ type Pull struct {
 	Number, AuthorID                                                                          int
 	State                                                                                     string
 	Draft                                                                                     bool
+	Merged                                                                                    bool
+	lifecycleComplete                                                                         bool
 }
 
 func FetchPull(ctx context.Context, api API, repository, pr string) (Pull, error) {
@@ -82,6 +84,10 @@ func FetchPull(ctx context.Context, api API, repository, pr string) (Pull, error
 	p.AuthorID = value.Int(value.Obj(m["user"])["id"])
 	p.State = value.String(m["state"])
 	p.Draft = value.Bool(m["draft"])
+	p.Merged = value.Bool(m["merged"])
+	_, draftKnown := m["draft"].(bool)
+	_, mergedKnown := m["merged"].(bool)
+	p.lifecycleComplete = draftKnown && mergedKnown && (p.State == "open" || p.State == "closed")
 	head := value.Obj(m["head"])
 	base := value.Obj(m["base"])
 	p.Head = value.String(head["sha"])

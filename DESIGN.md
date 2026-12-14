@@ -124,7 +124,7 @@ Scheduled reviewer phases retain their separate historical assignment identity a
 validate original evidence without treating it as fresh source coverage. Changed consumed inputs invalidate affected stage admission and its dependents
 without overwriting originals or silently renewing budgets. Scoped source/input
 selectors preserve unrelated completed siblings. External PR lifecycle
-reconciliation remains a separate controller obligation. Completed outcomes are historical on first
+reconciliation is a live controller obligation, separate from semantic reuse. Completed outcomes are historical on first
 and subsequent delivery; live CI/publication obligations retain their separate
 gates. A missing/damaged outcome or control record blocks recovery. Legacy plugin
 records without checkpoints are inspectable without automatic replay.
@@ -289,3 +289,23 @@ Initial managed decision enrichment is delivered to the worker before its claim;
 subsequent capture compares that exact prepared handoff. Terminal recovery validates
 original/native references before queueing freshness reentry, which can reuse the
 paid semantic outcome while rechecking its current consumed evidence.
+
+PR lifecycle observations bracket live ref reads with PR reads and run at semantic
+admission/acceptance, each CI snapshot and publication dispatch/readiness. Closure
+and merge stop PR work; inaccessible refs preserve deletion/access uncertainty.
+Source-local bindings still omit unrelated head/base freshness, but cannot omit
+mandatory lifecycle availability. The observation pin is transient: existing
+captures, stale-output artifacts and claim/budget records retain semantic evidence.
+Only prepared publication expectations add compact base/ref/state pins to their
+existing journal record. They avoid repeating semantic preparation against stale
+publication inputs; they grant neither permission nor fresh readiness.
+
+The repository write broker checks editing lifecycle and live write access around
+each local effect. A post-write race preserves its result for reconciliation.
+Future readiness/edit controllers share exercisable boundary gates without gaining
+mutation capabilities. Existing GitHub comment/edit/review endpoints lack atomic
+head/base guards; review commit IDs remain explicit. Post-send drift returns a
+residual-race disposition and only read reconciliation may follow. Effect receipts
+can survive closure while readiness stays blocked. Pre/post reads cannot exclude
+changes after the final observation. Automatic push integration, reopening,
+branch/PR creation and managed readiness remain separate authorized controllers.

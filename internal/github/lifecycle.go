@@ -1,0 +1,137 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"net/url"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// LifecycleError is a controller disposition, not semantic work or permission
+// to recreate a deleted branch, reopen a PR, or replay an uncertain mutation.
+type LifecycleError struct {
+	Code, Recovery string
+	Err            error
+}
+
+func (e *LifecycleError) Error() string { return e.Code + ": " + e.Recovery }
+func (e *LifecycleError) Unwrap() error { return e.Err }
+
+func lifecycleError(code, recovery string, err error) error {
+	return &LifecycleError{Code: code, Recovery: recovery, Err: err}
+}
+
+// LifecyclePin is transient controller evidence. It does not replace consumed
+// source captures, original reports, native receipts or retained allowances.
+type LifecyclePin struct{ Pull Pull }
+
+func active(p Pull) error {
+	if !p.lifecycleComplete {
+		return lifecycleError("lifecycle_unavailable", "retry a complete live lifecycle read; success is unknown", nil)
+	}
+	if p.Merged {
+		return lifecycleError("pr_merged", "stop development/publication; replacement requires a new authorized action", nil)
+	}
+	if p.State == "closed" {
+		return lifecycleError("pr_closed", "stop development/publication; reopening requires a new authorized action", nil)
+	}
+	return nil
+}
+
+// ObserveLifecycle brackets live ref reads with PR reads. GitHub offers no
+// atomic PR+ref snapshot; callers must also reobserve at acceptance/dispatch.
+// A failed ref read (including a hidden resource) stays unknown, never absent
+// success. A null head repository explicitly establishes branch deletion.
+func ObserveLifecycle(ctx context.Context, api API, repository, pr string) (LifecyclePin, error) {
+	var pin LifecyclePin
+	if api == nil {
+		return pin, lifecycleError("lifecycle_unavailable", "restore GitHub access and retry observation", nil)
+	}
+	p, err := FetchPull(ctx, api, repository, pr)
+	if err != nil {
+		return pin, lifecycleError("lifecycle_unavailable", "restore GitHub access and retry observation; do not infer success", err)
+	}
+	if err = active(p); err != nil {
+		return pin, err
+	}
+	if p.HeadRepository == "" || p.HeadRef == "" {
+		return pin, lifecycleError("branch_deleted", "block dependent work; branch recreation requires a new authorized action", nil)
+	}
+	raw, err := api.Call(ctx, "GET", "repos/"+p.HeadRepository+"/git/ref/heads/"+url.PathEscape(p.HeadRef), nil)
+	if err != nil {
+		return pin, lifecycleError("branch_unavailable", "restore branch/access and reobserve; never recreate implicitly", err)
+	}
+	if value.String(value.Obj(value.Obj(raw)["object"])["sha"]) != p.Head {
+		return pin, lifecycleError("head_changed", "refresh affected evidence; external-push integration requires its controller", nil)
+	}
+	fresh, err := FetchPull(ctx, api, repository, pr)
+	if err != nil {
+		return pin, lifecycleError("lifecycle_unavailable", "retry observation; lifecycle changed or access is unavailable", err)
+	}
+	if err = active(fresh); err != nil {
+		return pin, err
+	}
+	pin.Pull = p
+	if err = pin.Check(LifecyclePin{Pull: fresh}, true, true); err != nil {
+		return LifecyclePin{}, err
+	}
+	return pin, nil
+}
+
+// Check scopes head/base freshness separately from mandatory lifecycle safety.
+// Local-only semantic evidence need not be invalidated by unrelated pushes.
+func (p LifecyclePin) Check(current LifecyclePin, head, base bool) error {
+	a, b := p.Pull, current.Pull
+	if err := active(b); err != nil {
+		return err
+	}
+	if a.URL != b.URL || a.HeadRef != b.HeadRef || a.HeadRepository != b.HeadRepository || a.BaseRef != b.BaseRef {
+		return lifecycleError("pr_identity_changed", "block dependent work and reconcile the original PR identity", nil)
+	}
+	if head && a.Head != b.Head {
+		return lifecycleError("head_changed", "refresh affected evidence; external-push integration requires its controller", nil)
+	}
+	if base && (a.Base != b.Base || a.BaseTip != b.BaseTip) {
+		return lifecycleError("base_changed", "refresh affected evidence against the current target", nil)
+	}
+	if a.Draft != b.Draft {
+		return lifecycleError("draft_changed", "reconcile readiness obligations before continuing", nil)
+	}
+	return nil
+}
+
+// RequireWriteAccess is for controller-owned editing/readiness boundaries.
+// Comments/reviews can use lower GitHub privileges and retain their own policy
+// authorizer plus actual API errors. Missing permissions remain uncertainty.
+func RequireWriteAccess(ctx context.Context, api API, p Pull) error {
+	if api == nil {
+		return lifecycleError("permission_unavailable", "restore GitHub access and reobserve", nil)
+	}
+	raw, err := api.Call(ctx, "GET", "repos/"+p.Repository, nil)
+	if err != nil {
+		return lifecycleError("permission_unavailable", "restore GitHub access and reobserve", err)
+	}
+	allowed, known := value.Obj(value.Obj(raw)["permissions"])["push"].(bool)
+	if !known {
+		return lifecycleError("permission_unavailable", "obtain current repository permission evidence", nil)
+	}
+	if !allowed {
+		return lifecycleError("permission_lost", "block dependent writes until current access and authorization are restored", nil)
+	}
+	return nil
+}
+
+// ResidualRace preserves a possible effect when an unguarded GitHub mutation
+// races a lifecycle change. It never authorizes replay or asserts rollback.
+func ResidualRace(err error) error {
+	return lifecycleError("publication_residual_race", "mutation may have applied; reconcile read-only and refresh affected evidence; do not resend", err)
+}
+
+func LifecycleDisposition(err error) value.Map {
+	var e *LifecycleError
+	if errors.As(err, &e) {
+		return value.Map{"code": e.Code, "recovery": e.Recovery}
+	}
+	return value.Map{"code": "lifecycle_unavailable", "recovery": "retry observation; success remains unknown"}
+}

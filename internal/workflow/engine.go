@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -30,6 +31,7 @@ type Request struct {
 	failedReviewers map[string]Outcome
 	reviewerIDs     map[string]string
 	sourceFiles     map[string]bool
+	lifecycle       *github.LifecyclePin
 }
 type Outcome struct {
 	ID             string    `json:"id"`
