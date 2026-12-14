@@ -141,3 +141,24 @@ preparation then runs before consumed evidence is captured, so prerequisite chan
 are included in the first assignment rather than invalidating its own checkpoint.
 Configured local retry ceilings resolve through effective scope precedence and
 remain bounded by each task's retained ceiling after restart.
+
+
+Each managed lifecycle admission now retains a compact hash of its prior native
+entry and its original retry/recovery authorization. After the native store
+reserves a claim, the lifecycle commits that claim ID before model execution.
+Together these references distinguish a verifiable pre-admission gap from
+missing evidence after a possible launch. Pre-admission continuation retains the
+already authorized attempt; terminal original/native evidence is reconciled by
+its exact claim without reserving another retry or cycle. Missing/damaged
+post-admission evidence remains blocked. Failed terminal outcomes are retained
+before a separately authorized retry. These markers avoid repeating completed
+native work or reconstructing an uncertain launch and do not replace native
+claims, original results or budget ownership.
+
+Deterministic controllers in a managed PR plan keep controller checkpoint and
+journal semantics; they do not receive a native task key merely because the
+plan has a managed worker. Preflight and execution share the same task graph
+transformation for alternatives and simplification. Dependency/group validation
+therefore precedes scheduled boundary work. Non-PR continuation uses an explicit
+resource policy including readable __pycache__ and .pytest_cache directories.
+The original resource/hash policy stays unchanged for compatible task captures.

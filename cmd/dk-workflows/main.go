@@ -530,14 +530,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			engine.Lifecycle = control
 			engine.ExecutionIdentity = value.MustDigest(value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract})
 			engine.Freshness = func(ctx context.Context, r workflow.Request) (tasks.Capture, error) {
-				resource, err := tasks.ResourceContext(ctx, *directory)
-				if err != nil {
-					return tasks.Capture{}, err
-				}
-				execution := worker.ExecutionIdentity(r, *reuseContract)
-				cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
-				return tasks.Capture{Fingerprint: value.MustDigest(value.Map{"source": resource, "execution": execution}), Cacheable: cacheable}, nil
+				return tasks.ContinuationCapture(ctx, *directory, worker.ExecutionIdentity(r, *reuseContract))
 			}
+
 			ctx = tasks.WithContinuation(ctx, tasks.Continuation{Retry: *retry, Recover: *recoverID})
 		}
 		result, e := engine.Execute(ctx, request)

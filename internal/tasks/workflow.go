@@ -125,7 +125,7 @@ func (w *Workflow) Check(ctx context.Context, id, identity string, controller bo
 	var row value.Map
 	err := w.transaction(ctx, func(m value.Map) error {
 		var err error
-		row, _, err = checkWorkflowTask(ctx, m, id, identity, controller, retryLimit)
+		row, _, err = checkWorkflowTask(ctx, m, id, identity, controller, retryLimit, true)
 		if row != nil {
 			row = value.Clone(row).(value.Map)
 		}
@@ -133,7 +133,7 @@ func (w *Workflow) Check(ctx context.Context, id, identity string, controller bo
 	})
 	return row, err
 }
-func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, controller bool, retryLimit int) (value.Map, int, error) {
+func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, controller bool, retryLimit int, inspect bool) (value.Map, int, error) {
 	if m["state"] != "running" {
 		return nil, retryLimit, fmt.Errorf("workflow is %s; no new work admitted", m["state"])
 	}
@@ -158,7 +158,7 @@ func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, co
 	case "succeeded":
 		return row, retryLimit, nil
 	case "running", "interrupted":
-		if controller || Continued(ctx).Recover == "" {
+		if controller || !inspect && Continued(ctx).Recover == "" {
 			return nil, retryLimit, errors.New("interrupted task requires reconciliation of retained native or external effects")
 		}
 	case "blocked":
@@ -179,7 +179,7 @@ func checkWorkflowTask(ctx context.Context, m value.Map, id, identity string, co
 func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bool, retryLimit int, evidence ...value.Map) (json.RawMessage, error) {
 	var saved json.RawMessage
 	err := w.transaction(ctx, func(m value.Map) error {
-		row, limit, err := checkWorkflowTask(ctx, m, id, identity, controller, retryLimit)
+		row, limit, err := checkWorkflowTask(ctx, m, id, identity, controller, retryLimit, false)
 		if err != nil {
 			return err
 		}
@@ -219,6 +219,10 @@ func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bo
 			}
 		}
 		next := value.Map{"identity": identity, "state": "running", "retries": retries, "attempts": attempts, "consumed": consumed}
+		if len(evidence) > 1 {
+			next["native_before"] = evidence[1]
+			next["authorization"] = value.Map{"retry": Continued(ctx).Retry, "recover": Continued(ctx).Recover}
+		}
 		if retryLimit >= 0 {
 			next["retry_limit"] = retryLimit
 		}
@@ -230,8 +234,14 @@ func (w *Workflow) Begin(ctx context.Context, id, identity string, controller bo
 func (w *Workflow) Finish(ctx context.Context, id string, outcome []byte, complete, interrupted bool, native ...value.Map) error {
 	return w.transaction(ctx, func(m value.Map) error {
 		row := value.Obj(value.Obj(m["tasks"])[id])
-		if row == nil || row["state"] != "running" {
+		if row == nil || row["state"] != "running" && !(len(native) > 1 && row["state"] == "interrupted") {
 			return errors.New("task is not running")
+		}
+		if len(native) > 1 {
+			claim := value.String(native[1]["claim"])
+			if claim == "" || row["native_claim"] != claim {
+				return errors.New("terminal native ownership changed")
+			}
 		}
 		// Outcome artifacts contain normalized results, never conversations. The
 		// control row references their bytes; later attempts never overwrite them.
@@ -365,4 +375,36 @@ func (w *Workflow) ValidateManagedOriginals(ctx context.Context, store *Store) e
 		}
 	}
 	return nil
+}
+
+// NativeAdmission must commit before the managed worker may launch a model.
+// Its absence can prove pre-admission only together with the saved entry hash.
+func (w *Workflow) NativeAdmission(ctx context.Context, id, key, claim string) error {
+	return w.transaction(ctx, func(m value.Map) error {
+		row := value.Obj(value.Obj(m["tasks"])[id])
+		if m["state"] != "running" || row["state"] != "running" || value.Obj(row["consumed"])["managed_key"] != key || claim == "" {
+			return errors.New("native admission is no longer authorized")
+		}
+		row["native_claim"] = claim
+		return nil
+	})
+}
+func (w *Workflow) ContinueBeforeAdmission(ctx context.Context, id string, consumed value.Map) error {
+	return w.transaction(ctx, func(m value.Map) error {
+		row := value.Obj(value.Obj(m["tasks"])[id])
+		if m["state"] != "running" || (row["state"] != "running" && row["state"] != "interrupted") || row["native_claim"] != nil || !value.Equal(row["consumed"], consumed) || row["native_before"] == nil {
+			return errors.New("pre-admission checkpoint changed")
+		}
+		row["state"] = "running"
+		return nil
+	})
+}
+
+func ContinuationCapture(ctx context.Context, directory string, execution value.Map) (Capture, error) {
+	source, err := ContinuationResourceContext(ctx, directory)
+	if err != nil {
+		return Capture{}, err
+	}
+	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
+	return Capture{Fingerprint: value.MustDigest(value.Map{"source": source, "execution": execution}), Cacheable: cacheable}, nil
 }

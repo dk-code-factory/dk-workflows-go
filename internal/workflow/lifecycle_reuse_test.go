@@ -22,6 +22,9 @@ type lifecycleFixture struct {
 	definition                     LeafDefinition
 	counts                         map[string]int
 	finishBlocked, uncertain       bool
+	firstFailure                   bool
+	configure                      func(*Engine, *ManagedWorker)
+	requestOverride                func(Request) Request
 	before                         func(context.Context, Request) (Request, error)
 }
 
@@ -56,6 +59,9 @@ func (f *lifecycleFixture) run(c tasks.Continuation) (Outcome, error) {
 	native := workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 		f.counts[r.ID]++
 		complete := r.ID != f.id+"/1" || f.finishBlocked
+		if r.ID == f.id+"/0" && f.firstFailure {
+			complete = false
+		}
 		if !complete && f.uncertain {
 			return Outcome{ID: r.ID, Accepted: true, Report: value.Map{"complete": false}}, errors.New("uncertain fixture launch")
 		}
@@ -72,7 +78,14 @@ func (f *lifecycleFixture) run(c tasks.Continuation) (Outcome, error) {
 	})
 	managed := &ManagedWorker{Worker: native, Store: f.store, Spec: f.definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
 	e := Engine{Config: config.Loader{Locations: f.loc}, Lifecycle: f.control, Worker: managed, BeforeLeaf: f.before}
-	return e.Execute(tasks.WithContinuation(context.Background(), c), f.request())
+	if f.configure != nil {
+		f.configure(&e, managed)
+	}
+	request := f.request()
+	if f.requestOverride != nil {
+		request = f.requestOverride(request)
+	}
+	return e.Execute(tasks.WithContinuation(context.Background(), c), request)
 }
 func (f *lifecycleFixture) resume(t *testing.T, c tasks.Continuation) (Outcome, error) {
 	t.Helper()

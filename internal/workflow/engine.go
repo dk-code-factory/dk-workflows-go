@@ -150,6 +150,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	identity := value.MustDigest(value.Map{"request": governing, "execution": e.ExecutionIdentity})
 	managed, isManaged := e.Worker.(*ManagedWorker)
 	controller := e.Handlers[skill] != nil
+	isManaged = isManaged && !controller
 	retryLimit := e.lifecycleRetryLimit
 	if isManaged || controller {
 		retryLimit = -1
@@ -158,9 +159,16 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
+	var reconciliation value.Map
 	if isManaged && prior != nil {
-		if err = managed.checkCheckpoint(ctx, prior); err != nil {
+		reconciliation, err = managed.checkCheckpoint(ctx, prior)
+		if err != nil {
 			return Outcome{ID: request.ID}, err
+		}
+		if reconciliation["kind"] == "unstarted" {
+			auth := value.Obj(reconciliation["authorization"])
+			retry, _ := auth["retry"].(bool)
+			ctx = tasks.WithContinuation(ctx, tasks.Continuation{Retry: retry, Recover: value.String(auth["recover"])})
 		}
 	}
 	prepared := request
@@ -199,27 +207,68 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	if isManaged {
 		consumed["managed_key"] = captured.Key
 	}
-	saved, err := e.Lifecycle.Begin(ctx, request.ID, identity, controller || !isManaged, retryLimit, consumed)
-	if err != nil {
-		return Outcome{ID: request.ID}, err
-	}
-	if saved != nil {
-		var out Outcome
-		if err = json.Unmarshal(saved, &out); err != nil {
-			return Outcome{ID: request.ID}, err
-		}
-		if out.ID != request.ID || !out.Complete || out.Error != "" {
-			return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
-		}
-		out.Reused, out.Historical = true, true
-		return out, nil
-	}
 	var out Outcome
 	var workErr error
-	if controller {
-		out, workErr = e.executeTask(ctx, prepared, ancestors)
+	var terminalReference value.Map
+	if reconciliation["kind"] == "terminal" {
+		saved := value.Obj(reconciliation["saved"])
+		if !value.Equal(prior["consumed"], consumed) || onceIdentity == "" && saved["fingerprint"] != captured.Fingerprint {
+			return Outcome{ID: request.ID}, errors.New("terminal native inputs changed; original evidence retained")
+		}
+		if saved["status"] == "complete" && !captured.Cacheable && onceIdentity == "" {
+			return Outcome{ID: request.ID}, errors.New("terminal task is not eligible for current-input reuse")
+		}
+		out, workErr = restoredTerminal(saved, request.ID)
+		if workErr == nil && out.Complete && request.Validate != nil {
+			workErr = request.Validate(out.Report)
+		}
+		if workErr == nil && out.Complete && e.AfterLeaf != nil {
+			out, workErr = e.AfterLeaf(ctx, prepared, out)
+		}
+		if workErr == nil && !out.Complete {
+			workErr = fmt.Errorf("retained native attempt is %s; explicit retry required", saved["status"])
+		}
+		terminalReference = value.Obj(reconciliation["reference"])
 	} else {
-		out, workErr = e.runLeaf(ctx, prepared)
+		if reconciliation["kind"] == "unstarted" {
+			err = e.Lifecycle.ContinueBeforeAdmission(ctx, request.ID, consumed)
+		} else {
+			var before value.Map
+			if isManaged {
+				before, err = managed.Store.AdmissionReference(captured.Key)
+				if err != nil {
+					return Outcome{ID: request.ID}, err
+				}
+			}
+			var saved json.RawMessage
+			saved, err = e.Lifecycle.Begin(ctx, request.ID, identity, controller || !isManaged, retryLimit, consumed, before)
+			if err == nil && saved != nil {
+				if err = json.Unmarshal(saved, &out); err != nil {
+					return Outcome{ID: request.ID}, err
+				}
+				if out.ID != request.ID || !out.Complete || out.Error != "" {
+					return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
+				}
+				out.Reused, out.Historical = true, true
+				return out, nil
+			}
+		}
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if isManaged {
+			ctx = context.WithValue(ctx, nativeAdmissionKey{}, func(ctx context.Context, c tasks.Capture, claim string) error {
+				if c.Key != captured.Key {
+					return nil
+				}
+				return e.Lifecycle.NativeAdmission(ctx, request.ID, c.Key, claim)
+			})
+		}
+		if controller {
+			out, workErr = e.executeTask(ctx, prepared, ancestors)
+		} else {
+			out, workErr = e.runLeaf(ctx, prepared)
+		}
 	}
 
 	out.ID = request.ID
@@ -242,14 +291,20 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	var native value.Map
-	if isManaged {
+	if terminalReference != nil {
+		native = terminalReference
+	} else if isManaged {
 		var referenceErr error
 		native, referenceErr = managed.resultReference(captured)
 		if referenceErr != nil {
 			return out, errors.Join(workErr, referenceErr)
 		}
 	}
-	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, ctx.Err() != nil, native)
+	nativeRefs := []value.Map{native}
+	if terminalReference != nil {
+		nativeRefs = append(nativeRefs, value.Map{"claim": reconciliation["claim"]})
+	}
+	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, ctx.Err() != nil, nativeRefs...)
 	return out, errors.Join(workErr, err)
 }
 func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
@@ -310,10 +365,12 @@ func (e *Engine) runLeaf(ctx context.Context, request Request) (Outcome, error) 
 	return out, err
 }
 
-func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+// planGroups is the single source of task slots/group boundaries for both
+// preflight and execution, including alternatives and simplification overlays.
+func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.Invocation, error) {
 	tasks, settings, err := e.Config.Plan(request.Invocation.Skill, "tasks", e.Repository, e.Upstream, request.Invocation.Options)
 	if err != nil {
-		return Outcome{}, err
+		return nil, nil, err
 	}
 	// Alternatives and simplification are explicit Go-controlled stages, never a
 	// second agent deciding whether to invoke the selected workflow plan.
@@ -321,22 +378,22 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	if alternatives := value.Obj(settings.Options["alternatives"]); value.Bool(alternatives["enabled"]) {
 		skill := value.String(alternatives["review_skill"])
 		if skill == "" {
-			return Outcome{}, errors.New("enabled alternatives need a configured skill")
+			return nil, nil, errors.New("enabled alternatives need a configured skill")
 		}
 		prefix = append(prefix, []config.Invocation{{Skill: skill, Role: "reviewer", Options: value.Map{}, Required: true}})
 	}
 	if simplification := value.Obj(settings.Options["simplification"]); value.Bool(simplification["enabled"]) {
 		i, err := config.ParseInvocation(simplification["reviewer"])
 		if err != nil {
-			return Outcome{}, err
+			return nil, nil, err
 		}
 		i, err = e.Config.Configured(i, e.Repository, e.Upstream)
 		if err != nil {
-			return Outcome{}, err
+			return nil, nil, err
 		}
 		i, err = reviewerInvocation(i)
 		if err != nil {
-			return Outcome{}, err
+			return nil, nil, err
 		}
 		inserted := false
 		for n, g := range tasks {
@@ -352,8 +409,19 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 			}
 		}
 		if !inserted {
-			return Outcome{}, errors.New("simplification is enabled but selected plan has no reviewer stage")
+			return nil, nil, errors.New("simplification is enabled but selected plan has no reviewer stage")
 		}
+	}
+	return prefix, tasks, nil
+}
+
+func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	prefix, tasks, err := e.planGroups(request)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	if err := validateTaskDependencies(request, append(prefix, tasks...)); err != nil {
+		return Outcome{ID: request.ID}, err
 	}
 	stages := e.reviewerStages(tasks)
 	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)

@@ -145,6 +145,11 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		return Outcome{ID: request.ID}, fmt.Errorf("retained work requires explicit recovery: %s", w.Store.Manifest())
 	}
 	claim := value.Obj(started["claim"])
+	if admitted, ok := ctx.Value(nativeAdmissionKey{}).(func(context.Context, tasks.Capture, string) error); ok {
+		if err := admitted(ctx, captured, value.String(claim["id"])); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	result, workErr := w.Worker.Execute(ctx, request)
 	result.Historical = request.ReviewerPhase != ""
 	if workErr == nil && result.Complete && request.Validate != nil {
@@ -249,18 +254,83 @@ func (w *ManagedWorker) capture(ctx context.Context, request Request) (tasks.Cap
 
 // checkCheckpoint is deliberately deterministic: original bytes/receipts and
 // authorization/allowances are validated before decision preparation can launch.
-func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) error {
+type nativeAdmissionKey struct{}
+
+func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (value.Map, error) {
 	key := value.String(value.Obj(row["consumed"])["managed_key"])
 	if key == "" {
-		return errors.New("missing managed checkpoint identity")
+		return nil, errors.New("missing managed checkpoint identity")
 	}
 	if row["state"] == "succeeded" {
-		return w.validateCheckpoint(row, nil, value.String(value.Obj(row["consumed"])["once_identity"]))
+		return nil, w.validateCheckpoint(row, nil, value.String(value.Obj(row["consumed"])["once_identity"]))
+	}
+	if row["state"] == "running" || row["state"] == "interrupted" {
+		marker := value.String(row["native_claim"])
+		reference, err := w.Store.AdmissionReference(key)
+		if err != nil {
+			return nil, err
+		}
+		if marker == "" && row["native_before"] != nil && value.Equal(reference, row["native_before"]) {
+			authorization := value.Obj(row["authorization"])
+			if recover := tasks.Continued(ctx).Recover; recover != "" && recover != authorization["recover"] {
+				return nil, errors.New("recovery id is not active")
+			}
+			return value.Map{"kind": "unstarted", "authorization": authorization}, nil
+		}
+		if marker == "" {
+			m, err := w.Store.Read()
+			if err != nil {
+				return nil, err
+			}
+			entry := value.Obj(value.Obj(m["entries"])[key])
+			if value.Obj(entry["claim"]) == nil {
+				return nil, errors.New("native admission evidence changed; reconcile retained state")
+			}
+		}
+		if marker != "" {
+			saved, result, err := w.Store.TerminalAttempt(key, marker)
+			if err == nil {
+				if recover := tasks.Continued(ctx).Recover; recover != "" && recover != marker {
+					return nil, errors.New("recovery id is not active")
+				}
+				return value.Map{"kind": "terminal", "saved": saved, "reference": result, "claim": marker}, nil
+			}
+			// If the owned claim remains active, only its explicit recovery can
+			// proceed. A missing entry/result never proves that work did not start.
+			m, readErr := w.Store.Read()
+			if readErr != nil {
+				return nil, readErr
+			}
+			entry := value.Obj(value.Obj(m["entries"])[key])
+			if value.Obj(entry["claim"])["id"] != marker {
+				return nil, err
+			}
+		}
 	}
 	start := w.Start
-	continuation := tasks.Continued(ctx)
-	start.Retry, start.Recover = continuation.Retry, continuation.Recover
-	return w.Store.CheckContinuation(key, start)
+	c := tasks.Continued(ctx)
+	start.Retry, start.Recover = c.Retry, c.Recover
+	return nil, w.Store.CheckContinuation(key, start)
+}
+func restoredTerminal(saved value.Map, id string) (Outcome, error) {
+	original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
+	if err != nil {
+		return Outcome{ID: id}, err
+	}
+	out := Outcome{ID: id, Complete: saved["status"] == "complete", Report: value.Obj(saved["normalized"]), Original: original, Reused: true, Historical: true}
+	if encoded := value.String(value.Obj(saved["native_execution"])["evidence"]); encoded != "" {
+		raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+		if err != nil {
+			return out, err
+		}
+		native, err := value.Object(raw)
+		if err != nil {
+			return out, err
+		}
+		out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
+		out.Evidence = value.String(out.NativeReceipt["taskId"])
+	}
+	return out, nil
 }
 func (w *ManagedWorker) validateCheckpoint(row value.Map, current *tasks.Capture, onceIdentity string) error {
 	key := value.String(value.Obj(row["consumed"])["managed_key"])

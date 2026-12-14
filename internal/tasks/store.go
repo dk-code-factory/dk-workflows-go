@@ -534,3 +534,42 @@ func (s *Store) ValidateOriginal(key string, reference value.Map) error {
 	}
 	return nil
 }
+
+func (s *Store) AdmissionReference(key string) (value.Map, error) {
+	m, err := s.Read()
+	if err != nil {
+		return nil, err
+	}
+	entry, exists := value.Obj(m["entries"])[key]
+	if !exists {
+		return value.Map{"absent": true}, nil
+	}
+	if value.Obj(entry) == nil {
+		return nil, errors.New("damaged native entry")
+	}
+	return value.Map{"hash": value.MustDigest(entry)}, nil
+}
+
+// TerminalAttempt validates the original attempt independently of reuse or new
+// work. A terminal write can be reconciled without reserving another attempt.
+func (s *Store) TerminalAttempt(key, claim string) (value.Map, value.Map, error) {
+	m, err := s.Read()
+	if err != nil {
+		return nil, nil, err
+	}
+	entry := value.Obj(value.Obj(m["entries"])[key])
+	if entry == nil || entry["claim"] != nil {
+		return nil, nil, errors.New("native attempt is not terminal")
+	}
+	saved, err := s.Saved(entry)
+	if err != nil {
+		return nil, nil, err
+	}
+	if saved["claim"] != claim || claim == "" || value.MustDigest(entry["components"]) != saved["fingerprint"] {
+		return nil, nil, errors.New("terminal native ownership or capture changed")
+	}
+	if problem := savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved); problem != nil {
+		return nil, nil, fmt.Errorf("invalid terminal native evidence: %s", value.String(problem["code"]))
+	}
+	return saved, value.Obj(entry["result"]), nil
+}
