@@ -22,23 +22,15 @@ func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, e
 		return nil, err
 	}
 	if r.Validation != nil {
-		broker, err := r.validationBroker(request)
-		if err != nil {
-			return nil, err
-		}
-		validation, err := broker.Tools(context.Background(), request)
+		validation, effects, err := r.validationTools(context.Background(), request)
 		if err != nil {
 			return nil, err
 		}
 		for i := range validation {
-			if validation[i].Name != "run_validation" {
+			if validation[i].Name != "run_validation" && validation[i].Name != "refresh_validation" {
 				continue
 			}
 			execute := validation[i].Execute
-			effects := map[string]ValidationEffect{}
-			for _, op := range broker.Operations {
-				effects[op.ID] = op.Effect
-			}
 			validation[i].Execute = func(ctx context.Context, args json.RawMessage) (any, error) {
 				decoded, err := value.Object(args)
 				if err != nil {

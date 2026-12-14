@@ -199,6 +199,11 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	if in.ManagedWorkspace {
+		if err := gitstate.ValidateWorkspaceEnvironment(); err != nil {
+			return nil, err
+		}
+	}
 	repository, upstream, err := github.RepositoryContext(ctx, in.Directory, "", in.PR, "")
 	if err != nil {
 		return nil, err

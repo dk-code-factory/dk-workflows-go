@@ -4,7 +4,7 @@ A standalone Go workflow runner built on [universal-ai-sdk](https://github.com/d
 
 **This is a partial port of dk-workflows, not yet a complete replacement.** The default full fix/review workflows fail preflight where a required controller is unavailable. An unavailable controller is never handed to a model to improvise. [FEATURES.md](FEATURES.md), [upstream/coverage.json](upstream/coverage.json) and the generated [source inventory](upstream/inventory.json) distinguish implemented portions from remaining work.
 
-Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus a single controller-owned `go test` path for exact accepted test selections; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
+Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus fixed controller-owned `go list` metadata and `go test` paths for exact accepted test selections; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
 
 ## Codex and Claude Code plugin
 
@@ -63,12 +63,16 @@ The CLI wires controller-owned `validation_policy` and selected `run_validation`
 tools into ordinary implementation workers. Supply exact accepted Go selections,
 for example `"validation": {"targeted_tests": [{"path": "parser_test.go",
 "name": "TestRegression"}]}`. Go verifies the named `func TestName(*testing.T)`
-from source and constructs a fixed targeted `go test` command; workers select only
+from native active-package metadata and source, rejects same-named internal/external
+test ambiguity, and constructs a fixed targeted `go test` command; workers select only
 its registered operation ID, such as `go-test:parser_test.go:TestRegression`.
 Necessary package compilation belongs to that test and never asks for approval
-in either profile. Empty selections, regexes, options, unknown functions and
-symlink inputs are rejected. Package/local-import/module sources participate in
-freshness checks. Broad local builds, suites, formatters and linters remain denied
+in either profile. Empty selections, regexes, options, unknown or build-excluded
+functions and ambiguous active names are rejected. Every admitted active project
+compilation resource must be a bounded regular file within the module with no
+symlink traversal. This includes `.go`, `.s`, `.h`, `.syso` and recursively resolved
+local assembly headers; inactive files are not claimed as compilation inputs.
+Package/local-import/module resources participate in freshness checks. Retained selected-test success is eligible for reuse only with the original explicit `reuse_contract` assertion covering toolchain/runtime and other external test inputs, and known Git checkout visibility without ignored entries. Empty assertions, unknown visibility or ignored inputs preserve historical results but disable warm reuse; they do not prevent fresh targeted execution. Source hashes alone are not complete environment receipts. Broad local builds, suites, formatters and linters remain denied
 in CI mode. Registered Go integration recipes must declare read-only, selected-test
 or source-write effects; source writes require explicit write authorization,
 implementation responsibility and editing permission checks before and after the
@@ -86,12 +90,24 @@ execution cannot establish success. Implementation, selected validation and repa
 stay local in both profiles; broad routing still selects CI or local as configured.
 Completed deterministic results are historical checkpoints, checked against their
 consumed source/selection before reuse; uncertain launches cannot replay on resume.
+Unavailable metadata or syntax evidence disables validation execution with an
+actionable diagnostic while leaving independently authorized source read/write
+tools available. After source repair, call `refresh_validation` with `{}` to
+re-admit only the original accepted selection, policy, catalog and source scope.
+Old fingerprints never silently accept repaired bytes. Refresh preserves the
+request, permissions, native claims and consumed task allowances.
 
 The narrow Go executor uses a local toolchain, no shell, fixed arguments, disabled
 Go workspace/user config/ambient flags, offline module lookup, pure Go compilation,
 a two-minute context limit, a 90-second Go test timeout and 64 KB of retained output.
-It requires a module-root checkout; local replacements, nested modules and embedded resource directives are not
-supported. Selected project test code is executed, so this is not an operating
+Read-only metadata uses fixed `go list -e -json -deps -test` for that same package,
+with a 30-second limit and 4 MB output bound; partial, erroneous or truncated
+metadata cannot admit a test. Repeated, failed or skipped selected events cannot
+be overwritten by a later pass.
+It requires a module-root checkout; local replacements, nested modules, nonlocal non-standard dependencies and
+embedded resource directives are not supported. Standard-library inputs and
+recognized Go-generated/toolchain assembly headers remain toolchain inputs, not
+claimed complete environment receipts. Selected project test code is executed, so this is not an operating
 system sandbox for arbitrary test effects. Native worker shell tools remain disabled.
 Generalized project execution, full environment/input-tree receipts, process-tree
 cancellation and durable validation recovery remain E4.2 work. Automatic

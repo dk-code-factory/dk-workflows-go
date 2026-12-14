@@ -511,23 +511,58 @@ editing/PR permissions before and after execution. Post-write races retain the
 returned effect receipt and bytes for reconciliation. Read-only validation never
 grants source-write authority.
 
-The sole project subprocess exception is `executeGoTest`: literal executable
-`go`, controller-built `test -json` arguments, one exact accepted test name and
-one package. AST inspection rejects unrecognized functions, wildcard/regex/option
-selectors and symlink inputs. Compilation scopes capture package files, local
-imports and module files before tools are delivered and before dispatch. Current
-AST/import evidence is rechecked and selected execution must emit an actual
-run/pass event; compiler failure, skipped/missing tests and unavailable dependencies
-cannot report success. A local toolchain, disabled workspace/user config/ambient
-Go flags, offline module lookup and pure Go compilation bound the supported
-environment. Module-root checkouts are required; replacements, nested modules and embedded
-resource directives remain unsupported. The fixed executor uses a two-minute context, 90-second Go
-test timeout, bounded pipe wait and 64 KB retained output with streaming selected
-event observation. It does not provide OS isolation for selected project test
-code or complete descendant-process recovery.
+Retained selected-test reuse binds the original caller-asserted `reuse_contract`
+from the immutable accepted execution identity. Captured project resources do not
+pin the toolchain, standard library or arbitrary external test inputs. An empty
+contract, failed checkout inspection, ignored entries or incomplete bounded
+traversal disables authoritative warm reuse while retaining historical outcomes
+and allowances; a completed test is not replayed to replace missing evidence.
+Fresh targeted execution does not require a reuse assertion.
+
+The sole Go project process boundary is `goValidationCommand`: literal executable
+`go` and two fixed controller-owned argument forms. Read-only
+`list -e -json -deps -test` inspects exactly the accepted package under the same
+sanitized environment as `test -json` with one exact accepted function name.
+Native package metadata establishes active test membership, including platform
+filenames and build constraints; AST inspection then requires one unique selected
+file/function across active internal and external test packages. Metadata errors,
+incomplete/partial/truncated records and ambiguous or excluded selections fail
+before a test body runs. Streaming selected-event observation rejects repeated
+runs or terminal events and preserves skip/fail rather than allowing a later pass.
+
+Admitted active project compilation resources are bounded regular files physically
+inside the module without symlink traversal. The scope includes Go sources,
+assembly, headers, system objects, transitive local assembly includes, local
+imported packages and module files. Inactive files are not claimed as compiled
+inputs. The active `.s` symlink escape regression is rejected before dispatch;
+local `.s`/`.h`/`.syso` packages execute natively. Metadata and resource scopes are
+rechecked before dispatch, retained reuse and acceptance; resource changes retain
+original outcomes and consumed allowances. Standard-library resources and known
+Go-generated/toolchain assembly headers remain trusted toolchain inputs, not a
+claim of full environment receipts. Unsupported nonlocal non-standard dependency
+resources and opaque includes fail explicitly. Module identity is parsed by Go,
+including valid trailing comments; replacements, nested modules and embedded
+resource directives remain unsupported.
+
+A local toolchain, disabled workspace/user config/ambient Go flags, offline module
+lookup and pure Go compilation bound the supported environment. Metadata has a
+30-second context and 4 MB output bound; tests retain a two-minute context,
+90-second test timeout, bounded pipe wait and 64 KB output. These commands provide
+neither OS isolation for selected test code nor complete descendant-process
+recovery. The process-policy AST fixture permits literal `go` only in that single
+fixed-command constructor, without a generic command or model argument escape.
+
+Validation unavailability does not withhold independent source read/write
+capabilities. An explicit `refresh_validation` re-inspects and captures only the
+same immutable profile, exact accepted selections, original recipe catalog and
+source scope after authorized repair. Delivered stale evidence cannot execute
+before refresh. Refresh changes no task/request identity, permissions, native
+claims, retries or consumed allowances; it is not authorization for another test
+or scope. Malformed retained authority still fails closed.
 
 The same recipe/tool setup serves the deterministic plugin→CLI controller and
-ordinary implementation SDK tools. Plugin records keep exact selected tests and
+ordinary implementation SDK tools, with independent repair and same-authority
+refresh. Plugin records keep exact selected tests and
 winning provenance beside existing compact profile references. Its retained
 controller checkpoint captures consumed sources/recipe/selection, rechecks before
 reuse and acceptance, and preserves historical originals on changes or uncertain

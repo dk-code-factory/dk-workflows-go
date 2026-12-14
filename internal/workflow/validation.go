@@ -57,6 +57,7 @@ type ValidationBroker struct {
 	Repository, Upstream, Directory string
 	Operations                      []ValidationOperation
 	GoTests                         bool
+	ReuseContract                   string // immutable caller assertion covering uncaptured execution inputs
 }
 
 // ValidationRoute keeps implementation and repair local. A CI profile sends

@@ -15,6 +15,10 @@ import (
 // ambient routing/config injection instead of changing the process environment
 // or silently giving inspection and mutation different meanings. Legacy Git
 // capture callers retain their existing contracts.
+// ValidateWorkspaceEnvironment must precede even read-only context discovery
+// for a managed request. Legacy capture helpers keep their existing semantics.
+func ValidateWorkspaceEnvironment() error { return workspaceEnvironment() }
+
 func workspaceEnvironment() error {
 	routing := map[string]bool{
 		"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_COMMON_DIR": true, "GIT_INDEX_FILE": true,

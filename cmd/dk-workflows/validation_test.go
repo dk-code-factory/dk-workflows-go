@@ -30,7 +30,7 @@ func TestValidationProductionPluginRunsExactGoTestsInBothProfiles(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			write("go.mod", "module fixture\n\ngo 1.22\n")
+			write("go.mod", "module example.com/fixture // module identity\n\ngo 1.22\n")
 			write("answer.go", "package fixture\nfunc Answer() int { return 1 }\n")
 			write("answer_test.go", `package fixture
 import("testing";"os")

@@ -5,15 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -46,182 +40,21 @@ func regularGoInput(root, name string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// goTestInputs verifies the selected function and scopes compilation to its
-// package, local imported packages and module files. Go's own compiler remains
-// authoritative for build constraints and compile errors.
-func goTestInputs(directory string, test config.GoTestSelection) ([]string, error) {
-	if err := test.Validate(); err != nil {
-		return nil, err
-	}
-	root, err := filepath.EvalSymlinks(directory)
-	if err != nil {
-		return nil, err
-	}
-	root, err = filepath.Abs(root)
-	if err != nil {
-		return nil, err
-	}
-	mod, err := regularGoInput(root, "go.mod")
-	if err != nil {
-		return nil, errors.New("targeted Go validation requires a module-root checkout with go.mod")
-	}
-	module := ""
-	for _, line := range strings.Split(string(mod), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		if fields[0] == "replace" {
-			return nil, errors.New("local module replacements require generalized validation environment support")
-		}
-		if fields[0] == "module" && len(fields) == 2 {
-			module = strings.Trim(fields[1], `"`)
-		}
-	}
-	if module == "" {
-		return nil, errors.New("cannot establish Go module identity")
-	}
-	data, err := regularGoInput(root, test.Path)
-	if err != nil {
-		return nil, err
-	}
-	parsed, err := parser.ParseFile(token.NewFileSet(), test.Path, data, 0)
-	if err != nil {
-		return nil, err
-	}
-	testingAlias := ""
-	for _, item := range parsed.Imports {
-		name, _ := strconv.Unquote(item.Path.Value)
-		if name == "testing" {
-			testingAlias = "testing"
-			if item.Name != nil {
-				testingAlias = item.Name.Name
-			}
-		}
-	}
-	recognized := false
-	for _, decl := range parsed.Decls {
-		f, ok := decl.(*ast.FuncDecl)
-		if !ok || f.Name.Name != test.Name || f.Recv != nil || f.Type.TypeParams != nil || f.Type.Results != nil || f.Type.Params == nil || len(f.Type.Params.List) != 1 {
-			continue
-		}
-		param := f.Type.Params.List[0]
-		if len(param.Names) > 1 {
-			continue
-		}
-		pointer, ok := param.Type.(*ast.StarExpr)
-		if !ok {
-			continue
-		}
-		sel, ok := pointer.X.(*ast.SelectorExpr)
-		if !ok {
-			continue
-		}
-		id, ok := sel.X.(*ast.Ident)
-		recognized = ok && id.Name == testingAlias && testingAlias != "" && sel.Sel.Name == "T"
-	}
-	if !recognized {
-		return nil, errors.New("selected Go test is not a recognized func TestName(*testing.T)")
-	}
-	paths := map[string]bool{"go.mod": true}
-	if _, err := os.Lstat(filepath.Join(root, "go.sum")); err == nil {
-		if _, err = regularGoInput(root, "go.sum"); err != nil {
-			return nil, err
-		}
-		paths["go.sum"] = true
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	visited := map[string]bool{}
-	var visit func(string, bool) error
-	visit = func(dir string, includeTests bool) error {
-		if visited[dir] {
-			return nil
-		}
-		visited[dir] = true
-		if len(visited) > 256 {
-			return errors.New("Go compilation dependency scope exceeds admission limit")
-		}
-		if dir != "." {
-			if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(dir), "go.mod")); err == nil {
-				return errors.New("nested modules require generalized validation environment support")
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-		}
-		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || !includeTests && strings.HasSuffix(entry.Name(), "_test.go") {
-				continue
-			}
-			name := filepath.ToSlash(filepath.Join(dir, entry.Name()))
-			data, err := regularGoInput(root, name)
-			if err != nil {
-				return err
-			}
-			paths[name] = true
-			if len(paths) > 4096 {
-				return errors.New("Go compilation source scope exceeds admission limit")
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), name, data, parser.ParseComments)
-			if err != nil {
-				return err
-			}
-			for _, group := range file.Comments {
-				for _, comment := range group.List {
-					if strings.HasPrefix(comment.Text, "//go:embed") {
-						return errors.New("embedded Go compilation inputs require generalized validation resource support")
-					}
-				}
-			}
-			for _, item := range file.Imports {
-				dependency, err := strconv.Unquote(item.Path.Value)
-				if err != nil {
-					return err
-				}
-				if dependency == module {
-					if err = visit(".", false); err != nil {
-						return err
-					}
-				} else if strings.HasPrefix(dependency, module+"/") {
-					relative := strings.TrimPrefix(dependency, module+"/")
-					if filepath.ToSlash(filepath.Clean(relative)) != relative || strings.HasPrefix(relative, "../") {
-						return errors.New("unsupported local Go import")
-					}
-					if err = visit(relative, false); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		return nil
-	}
-	dir := filepath.ToSlash(filepath.Dir(test.Path))
-	if err = visit(dir, true); err != nil {
-		return nil, err
-	}
-	result := make([]string, 0, len(paths))
-	for path := range paths {
-		result = append(result, path)
-	}
-	sort.Strings(result)
-	return result, nil
+func GoTestOperations(directory string, selected []config.GoTestSelection) ([]ValidationOperation, error) {
+	return goTestOperations(context.Background(), directory, selected)
 }
 
-func GoTestOperations(directory string, selected []config.GoTestSelection) ([]ValidationOperation, error) {
+func goTestOperations(ctx context.Context, directory string, selected []config.GoTestSelection) ([]ValidationOperation, error) {
 	result := []ValidationOperation{}
 	for _, test := range selected {
-		paths, err := goTestInputs(directory, test)
+		paths, err := inspectGoTestInputs(ctx, directory, test)
 		if err != nil {
 			return nil, err
 		}
 		selection := test
-		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v1", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: paths, Execute: func(ctx context.Context) (value.Map, error) {
+		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v2", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: paths, Execute: func(ctx context.Context) (value.Map, error) {
 			// Reparse current AST/import scope immediately before the native dispatch.
-			fresh, err := goTestInputs(directory, selection)
+			fresh, err := inspectGoTestInputs(ctx, directory, selection)
 			if err != nil {
 				return nil, err
 			}
@@ -240,6 +73,8 @@ type testOutput struct {
 	mu                       sync.Mutex
 	bytes, line              []byte
 	dropping, truncated, ran bool
+	runs                     int
+	invalid                  bool
 	terminal, name           string
 }
 
@@ -259,10 +94,19 @@ func (w *testOutput) Write(p []byte) (int, error) {
 				var event struct{ Action, Test string }
 				if json.Unmarshal(w.line, &event) == nil && event.Test == w.name {
 					if event.Action == "run" {
+						w.runs++
 						w.ran = true
+						if w.runs != 1 {
+							w.invalid = true
+						}
 					}
 					if event.Action == "pass" || event.Action == "fail" || event.Action == "skip" {
-						w.terminal = event.Action
+						if w.terminal != "" || w.runs != 1 {
+							w.invalid = true
+						}
+						if w.terminal != "fail" && w.terminal != "skip" {
+							w.terminal = event.Action
+						}
 					}
 				}
 			}
@@ -277,33 +121,13 @@ func (w *testOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// executeGoTest is the sole project executable exception. No executable,
+// executeGoTest executes only an admitted selected test. No executable,
 // command arguments, selector regex or environment can be supplied by a model.
 func executeGoTest(parent context.Context, directory string, test config.GoTestSelection) (value.Map, error) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
-	packagePath := "./" + filepath.ToSlash(filepath.Dir(test.Path))
-	if packagePath == "./." {
-		packagePath = "."
-	}
-	args := []string{"test", "-json", "-count=1", "-vet=off", "-mod=readonly", "-p=1", "-timeout=90s", "-run", "^" + test.Name + "$", packagePath}
-	command := exec.CommandContext(ctx, "go", args...)
-	command.Dir = directory
-	for _, key := range []string{"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP"} {
-		if v, ok := os.LookupEnv(key); ok {
-			command.Env = append(command.Env, key+"="+v)
-		}
-	}
-	command.Env = append(command.Env, "GOENV=off", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
-	command.WaitDelay = 2 * time.Second
 	output := &testOutput{name: test.Name}
-	command.Stdout = output
-	command.Stderr = output
-	err := command.Run()
-	exit := -1
-	if command.ProcessState != nil {
-		exit = command.ProcessState.ExitCode()
-	}
+	args, exit, err := goValidationCommand(ctx, directory, test, false, output, output)
 	result := value.Map{"command": "go", "arguments": args, "selected_test": test, "exit_status": exit, "output": string(output.bytes), "output_truncated": output.truncated, "selected_test_ran": output.ran, "selected_test_result": output.terminal, "necessary_compilation": true, "route": "local"}
 	if ctx.Err() != nil {
 		result["interrupted"] = true
@@ -312,13 +136,13 @@ func executeGoTest(parent context.Context, directory string, test config.GoTestS
 	if err != nil {
 		return result, fmt.Errorf("selected Go test failed: %w", err)
 	}
-	if !output.ran || output.terminal != "pass" {
+	if !output.ran || output.runs != 1 || output.invalid || output.terminal != "pass" {
 		return result, errors.New("selected Go test did not run and pass")
 	}
 	return result, nil
 }
 
-func (r *Runtime) validationBroker(request Request) (*ValidationBroker, error) {
+func (r *Runtime) validationBrokerContext(ctx context.Context, request Request) (*ValidationBroker, error) {
 	if r.Validation == nil {
 		return nil, errors.New("validation broker unavailable")
 	}
@@ -327,7 +151,7 @@ func (r *Runtime) validationBroker(request Request) (*ValidationBroker, error) {
 		if err := request.ValidationProfile.Validate(); err != nil {
 			return nil, err
 		}
-		ops, err := GoTestOperations(r.Directory, request.ValidationProfile.TargetedTests)
+		ops, err := goTestOperations(ctx, r.Directory, request.ValidationProfile.TargetedTests)
 		if err != nil {
 			return nil, err
 		}
@@ -376,7 +200,7 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 			return tasks.Capture{}, err
 		}
 	}
-	b, err := r.validationBroker(request)
+	b, err := r.validationBrokerContext(ctx, request)
 	if err != nil {
 		return tasks.Capture{}, err
 	}
@@ -392,8 +216,43 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 			if err != nil {
 				return tasks.Capture{}, err
 			}
-			return tasks.Capture{Cacheable: true, Fingerprint: value.MustDigest(value.Map{"source": source, "recipe": validationRecipe(op), "selection": request.ValidationProfile.TargetedTests})}, nil
+			cacheable := validationReuseEligible(ctx, b.Directory, b.ReuseContract)
+			if err := ctx.Err(); err != nil {
+				return tasks.Capture{}, err
+			}
+			return tasks.Capture{Cacheable: cacheable, Fingerprint: value.MustDigest(value.Map{"source": source, "recipe": validationRecipe(op), "selection": request.ValidationProfile.TargetedTests, "reuse_contract": b.ReuseContract})}, nil
 		}
 	}
 	return tasks.Capture{}, errors.New("unrecognized selected validation operation")
+}
+
+// Selected source hashes are not complete environment receipts. Reuse requires
+// the existing caller assertion for toolchain/runtime/test external inputs and
+// known checkout visibility; ignored contents are never copied into evidence.
+func validationReuseEligible(ctx context.Context, directory, contract string) bool {
+	if !value.Text(contract) {
+		return false
+	}
+	ignored, err := tasks.Git(ctx, directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil || len(ignored) != 0 {
+		return false
+	}
+	remaining := 100000
+	err = filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		remaining--
+		if remaining < 0 {
+			return errors.New("validation reuse traversal bound exceeded")
+		}
+		if entry.Name() == ".git" && entry.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return err == nil
 }
