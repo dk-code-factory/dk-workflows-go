@@ -341,7 +341,12 @@ Completion acceptance and later workflow-outcome persistence are separately
 reconciled by original primary claim, closing the terminal-write gap without new
 model work. Exhaustion blocks required work. An existence marker prevents
 a lost native manifest from renewing consumed allowances or hiding an uncertain
-claim; legacy result directories also establish retained history.
+claim. Fresh subject initialization persists the empty manifest before a managed
+definition can retain input snapshots, including custom investigator definitions
+and standalone LeafDefinition capture. Read-only inspection does not initialize
+state. Any non-lock retained content, including legacy snapshot-only first attempts,
+blocks recreation of a missing manifest; malformed or unreadable state also fails
+closed.
 
 The saved primary capture defines applicability. Without explicit retry, relevant
 semantic changes block the affected work and its descendants while unchanged

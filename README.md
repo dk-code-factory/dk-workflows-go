@@ -65,8 +65,10 @@ review completion establishes its original run/phase obligation only. It cannot
 establish current-source coverage, CI or publication readiness. Checklist-only
 contract changes at the task-store boundary request completion-only checking and
 retain all prior check usage; unsupported legacy checklist formats remain blocked.
-Missing manifests with retained history, damaged reports/receipts and unsupported
-state are recovery errors. No controller infers completion from model success alone.
+Subject initialization persists a manifest before preparation writes input snapshots.
+Missing manifests with retained history, including legacy snapshot-only first attempts,
+and damaged reports/receipts or unsupported state are recovery errors. Read-only
+inspection never initializes or replaces retained state. No controller infers completion from model success alone.
 
 Managed semantic checkpoint reuse retains the existing cacheability requirements: an explicit model, an original `reuse_contract` assertion covering external runtime/profile/plugin/tool/callback inputs, and no uncaptured ignored checkout entries. Supply `reuse_contract` to `start_workflow` along with explicit model/agent settings; the plugin forwards it to the same `run --reuse-contract` boundary. The accepted assertion is immutable on resume. Non-PR SDK continuation captures the selected effective options, behavior role/guidance digest and prepared inputs as well as executable/source/runtime identity. Unrelated settings do not invalidate that selected work. Its compact receipt references bind the assignment, native task, receipt bytes and original-output hash to the existing immutable `native-results` envelope; missing or damaged evidence blocks reuse and terminal transport recovery. Non-PR continuation capture includes readable cache directories; legacy resource hashes retain their existing exclusions. Missing execution controls, uncaptured inputs or damaged original artifacts block checkpoint reuse and preserve completed evidence rather than rerun a completed task. Scheduled once-per-run reviewer phases retain their existing historical-completion contract and still require validated original capture/result/native evidence.
 

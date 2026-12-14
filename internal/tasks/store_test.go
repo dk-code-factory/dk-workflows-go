@@ -153,3 +153,80 @@ func TestDamagedManifestNeverReset(t *testing.T) {
 		t.Fatal("reset retained state")
 	}
 }
+
+func TestSnapshotOnlyLegacyHistoryNeverReinitializes(t *testing.T) {
+	for _, shape := range []string{"snapshot", "empty input directory", "input file", "unreadable input target", "unknown retained file", "damaged marker", "marker directory"} {
+		t.Run(shape, func(t *testing.T) {
+			s, _, c := testStore(t)
+			input := filepath.Join(s.Root, "inputs")
+			switch shape {
+			case "snapshot":
+				if err := storage.Atomic(filepath.Join(input, value.MustDigest(value.Map{"legacy": true})+".json"), []byte(`{"legacy":true}`)); err != nil {
+					t.Fatal(err)
+				}
+			case "empty input directory", "marker directory":
+				if shape == "marker directory" {
+					input = filepath.Join(s.Root, "retained")
+				}
+				if err := os.MkdirAll(input, 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "unreadable input target":
+				if err := os.MkdirAll(s.Root, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), input); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if shape == "unknown retained file" {
+					input = filepath.Join(s.Root, "unknown")
+				} else if shape == "damaged marker" {
+					input = filepath.Join(s.Root, "retained")
+				}
+				if err := storage.Atomic(input, []byte("unsupported")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.Read(); err == nil {
+				t.Fatal("ambiguous retained state read as a fresh subject")
+			}
+			if err := s.Initialize(context.Background()); err == nil {
+				t.Fatal("ambiguous retained state initialized")
+			}
+			if _, err := s.Start(context.Background(), c, StartOptions{Run: "run", Cycle: "cycle"}); err == nil {
+				t.Fatal("legacy history granted a new claim or allowance")
+			}
+			if _, err := os.Stat(s.Manifest()); !os.IsNotExist(err) {
+				t.Fatal("missing manifest was replaced", err)
+			}
+		})
+	}
+}
+
+func TestFreshSubjectReadIsReadOnlyAndPreparationInitializationIsDurable(t *testing.T) {
+	s, _, _ := testStore(t)
+	if _, err := s.Read(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.Root); !os.IsNotExist(err) {
+		t.Fatal("read created state", err)
+	}
+	if err := s.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.Manifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Atomic(filepath.Join(s.Root, "inputs", "prepared.json"), []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Initialize(context.Background()); err != nil {
+		t.Fatal("valid initialized preparation rejected", err)
+	}
+	after, _ := os.ReadFile(s.Manifest())
+	if string(before) != string(after) {
+		t.Fatal("existing manifest changed during preparation")
+	}
+}

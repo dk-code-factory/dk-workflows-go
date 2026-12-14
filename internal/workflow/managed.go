@@ -104,7 +104,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	}
 	entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
 	attempts := value.List(entry["attempts"])
-	if len(attempts) > 0 {
+	if tasks.IsContinuation(ctx) && len(attempts) > 0 {
 		last := value.Obj(attempts[len(attempts)-1])
 		if last["run"] == start.Run && last["fingerprint"] == captured.Fingerprint {
 			start.Cycle = value.String(last["cycle"])
@@ -273,6 +273,9 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		if !strings.HasSuffix(request.ID, suffix) {
 			request.ID += suffix
 		}
+	}
+	if err := w.Store.Initialize(ctx); err != nil {
+		return request, tasks.Capture{}, start, err
 	}
 	spec, err := w.Spec(ctx, request)
 	if err != nil {
@@ -620,6 +623,9 @@ func (d LeafDefinition) Spec(ctx context.Context, request Request) (value.Map, e
 		return nil, e
 	}
 	snapshot := filepath.Join(d.Store.Root, "inputs", value.Hash(b)+".json")
+	if e = d.Store.Initialize(ctx); e != nil {
+		return nil, e
+	}
 	if previous, e := os.ReadFile(snapshot); e == nil {
 		if string(previous) != string(b) {
 			return nil, errors.New("immutable input snapshot collision")

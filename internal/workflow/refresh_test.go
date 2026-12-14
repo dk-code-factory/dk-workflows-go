@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 func refreshFixture(t *testing.T) *lifecycleFixture {
@@ -227,13 +229,15 @@ func TestTargetedSDKRefreshUsesRetainedLocalRetryAndReusesSibling(t *testing.T) 
 		}
 	}
 	run := func(retry bool) (Outcome, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
 		worker := f.worker()
 		e := Engine{Config: f.loader, Lifecycle: f.control, Worker: worker, Freshness: func(ctx context.Context, r Request) (tasks.Capture, error) {
-			return worker.ContinuationCapture(ctx, r, "fixed-sdk-refresh-runtime")
+			return worker.continuationCapture(ctx, r, "fixed-sdk-refresh-runtime", filepath.Join(f.runtime, ".universal-runtime"))
 		}}
 		r := f.request()
 		r.Inputs = value.Map{"task_dependencies": value.Map{"1": []any{}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{"a.go"}, "inputs": []any{}}, "1": value.Map{"paths": []any{"b.go"}, "inputs": []any{}}}}
-		return e.Execute(tasks.WithContinuation(context.Background(), tasks.Continuation{Retry: retry}), r)
+		return e.Execute(tasks.WithContinuation(ctx, tasks.Continuation{Retry: retry}), r)
 	}
 	if out, err := run(false); err != nil || !out.Complete {
 		t.Fatal(out, err)
@@ -403,5 +407,58 @@ func TestTargetedRefreshRetainsCompletionSubmissionAllowance(t *testing.T) {
 				t.Fatal("interrupted refresh replayed without reconciliation", f.counts)
 			}
 		})
+	}
+}
+
+func TestTargetedSDKRefreshBackendFailureHasLocalDeadline(t *testing.T) {
+	f := newNativeContinuationFixture(t)
+	worker := f.worker()
+	called := make(chan struct{})
+	worker.Backend = leafBackend(func(ctx context.Context, _ agents.Request) (agents.Response, error) {
+		close(called)
+		<-ctx.Done()
+		return agents.Response{}, ctx.Err()
+	})
+	e := Engine{Config: f.loader, Lifecycle: f.control, Worker: worker, Freshness: func(ctx context.Context, r Request) (tasks.Capture, error) {
+		return worker.continuationCapture(ctx, r, "fixed-sdk-refresh-runtime", filepath.Join(f.runtime, ".universal-runtime"))
+	}}
+	r := f.request()
+	r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-commit-message"}}
+	r.Inputs = value.Map{}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	started := time.Now()
+	out, err := e.Execute(tasks.WithContinuation(ctx, tasks.Continuation{}), r)
+	select {
+	case <-called:
+	default:
+		t.Fatal("failure fixture never reached SDK backend", out, err)
+	}
+	if err == nil || out.Complete || time.Since(started) > 3*time.Second {
+		t.Fatal("SDK backend failure did not terminate within the local bound", out, err, time.Since(started))
+	}
+}
+
+func TestTargetedSDKRefreshRuntimeByteMovementBlocksReassessment(t *testing.T) {
+	f := newNativeContinuationFixture(t)
+	f.completeAll = true
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if out, err := f.runContext(ctx); err != nil || !out.Complete {
+		t.Fatal(out, err)
+	}
+	before := map[string]int{}
+	for k, n := range f.calls {
+		before[k] = n
+	}
+	if err := storage.Atomic(filepath.Join(f.runtime, ".universal-runtime"), []byte("changed SDK fixture runtime bytes\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.control.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.runContext(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true}))
+	if err == nil || out.Complete || !value.Equal(before, f.calls) {
+		t.Fatal("runtime-byte movement reused evidence or authorized another launch", out, err, before, f.calls)
 	}
 }

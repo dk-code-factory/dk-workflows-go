@@ -136,4 +136,13 @@ func TestBoundaryFirstDeclarationRetainsLaterStageCompletion(t *testing.T) {
 	if out, err := e.Execute(context.Background(), request); err != nil || !out.Complete || sharedCalls != 1 || blockerCalls != 2 {
 		t.Fatal(out, err, sharedCalls, blockerCalls)
 	}
+	manifest, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := value.Obj(value.Obj(manifest["runs"])["run"])
+	budget, err := tasks.ReviewBudget(run)
+	if err != nil || value.Int(budget["used"]) != 2 || len(value.Obj(value.Obj(run["review_tasks"])["cycle-2"])) != 1 {
+		t.Fatal("direct caller's new cycle was not retained or repeated the shared reviewer", run, err)
+	}
 }

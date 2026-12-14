@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -75,13 +76,18 @@ func TestPluginUsesExistingConfigurationAndBlocksMissingControllers(t *testing.T
 		if reply["error"] != nil {
 			t.Fatal(reply)
 		}
+		if reply["id"] != id || reply["jsonrpc"] != "2.0" {
+			t.Fatal("mismatched JSON-RPC response", reply)
+		}
 		return value.Obj(reply["result"])
 	}
 	call("init", "initialize", value.Map{"protocolVersion": "2025-06-18"})
 	call("", "notifications/initialized", nil)
+	requestNumber := 0
 	invoke := func(name string, args any) value.Map {
 		t.Helper()
-		result := call(name, "tools/call", value.Map{"name": name, "arguments": args})
+		requestNumber++
+		result := call("tool-"+strconv.Itoa(requestNumber), "tools/call", value.Map{"name": name, "arguments": args})
 		if result["isError"] == true {
 			t.Fatal(result)
 		}

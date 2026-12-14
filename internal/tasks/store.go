@@ -66,10 +66,30 @@ func ID() string {
 }
 func (s *Store) Manifest() string { return filepath.Join(s.Root, "manifest.json") }
 func (s *Store) Read() (value.Map, error) {
+	if info, err := os.Lstat(filepath.Join(s.Root, "retained")); err == nil {
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("damaged task history marker")
+		}
+		data, err := os.ReadFile(filepath.Join(s.Root, "retained"))
+		if err != nil {
+			return nil, err
+		}
+		if string(data) != "2\n" {
+			return nil, errors.New("unsupported task history marker")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	m, e := storage.Read(s.Manifest())
 	if errors.Is(e, os.ErrNotExist) {
-		for _, name := range []string{"retained", "results"} {
-			if _, err := os.Lstat(filepath.Join(s.Root, name)); err == nil || !errors.Is(err, os.ErrNotExist) {
+		files, err := os.ReadDir(s.Root)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		for _, file := range files {
+			// Lock acquisition alone is not admission. Any other retained state,
+			// including legacy input snapshots, makes absence ambiguous.
+			if file.Name() != ".lock" || !file.Type().IsRegular() {
 				return nil, errors.New("missing task manifest with retained history; do not reset claims or budgets")
 			}
 		}
@@ -139,6 +159,30 @@ func (s *Store) Read() (value.Map, error) {
 		}
 	}
 	return m, nil
+}
+
+// Initialize durably establishes a fresh subject before preparation can retain
+// input snapshots. Read remains read-only, and legacy snapshots never establish
+// that an absent manifest was safe to recreate.
+func (s *Store) Initialize(ctx context.Context) error {
+	unlock, err := storage.Lock(ctx, filepath.Join(s.Root, ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := s.Read()
+	if err != nil {
+		return err
+	}
+	if _, err = os.Lstat(s.Manifest()); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err = storage.Atomic(filepath.Join(s.Root, "retained"), []byte("2\n")); err != nil {
+		return err
+	}
+	return storage.Write(s.Manifest(), m)
 }
 func (s *Store) transaction(ctx context.Context, fn func(value.Map) error) error {
 	unlock, e := storage.Lock(ctx, filepath.Join(s.Root, ".lock"))
