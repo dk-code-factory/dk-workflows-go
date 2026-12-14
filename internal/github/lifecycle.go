@@ -46,7 +46,7 @@ func active(p Pull) error {
 }
 
 // ObserveLifecycle reads PR metadata and target ref, then head ref, then PR
-// metadata and target ref again. Only the head-ref read lies between PR reads;
+// metadata and target ref again. The head-ref read lies between PR reads;
 // the final target read follows the second PR read. GitHub offers no atomic
 // PR+ref snapshot; changes between requests or after the final read can remain
 // undetected. Callers must also reobserve at acceptance/dispatch.

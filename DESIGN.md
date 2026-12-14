@@ -291,7 +291,7 @@ original/native references before queueing freshness reentry, which can reuse th
 paid semantic outcome while rechecking its current consumed evidence.
 
 PR lifecycle observations read PR metadata and target ref, then head ref, then PR
-metadata and target ref again. Only the head-ref read lies between PR reads; the
+metadata and target ref again. The head-ref read lies between PR reads; the
 final target read follows the second PR read. These finite observations run at
 semantic admission/acceptance, each CI snapshot and publication dispatch/readiness,
 but changes between requests or after the final read can remain undetected. Closure
