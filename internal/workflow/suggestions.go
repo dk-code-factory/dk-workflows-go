@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -33,7 +34,38 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 	if policy, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy); ok {
 		owner, ownerOptions = policy.Owner, policy.Options
 	}
-	p := publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: r.API, Authorize: publication.ConfigAuthorization(r.Engine.Config, owner, r.Repository, r.Engine.Upstream, ownerOptions)}, Web: r.Web, Validate: publication.SuggestionCIValidation(r.Engine.Config, r.Repository, r.Engine.Upstream, request.Invocation.Options, request.Validation)}
+	authorize := publication.ConfigAuthorization(r.Engine.Config, owner, r.Repository, r.Engine.Upstream, ownerOptions)
+	p := publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: r.API, Authorize: func(ctx context.Context, kind string, approved value.Map) error {
+		if err := authorize(ctx, kind, approved); err != nil {
+			return err
+		}
+		if request.DecisionPolicies == nil {
+			return nil
+		}
+		// The journal invokes current authorization before preparation/dispatch
+		// and on recovery. Use its actual reviewed changes, or read the current
+		// source for a native replacement/dismissal; input path assertions alone
+		// cannot remove a binding gate. Missing path evidence stays conservative.
+		var paths []string
+		for _, raw := range value.List(approved["changes"]) {
+			path := value.String(value.Obj(raw)["path"])
+			if path == "" {
+				paths = nil
+				break
+			}
+			paths = append(paths, path)
+		}
+		if len(paths) == 0 {
+			snapshot, err := (publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: r.API}}).InspectSuggestion(ctx, r.PR, value.Int(approved["comment_id"]))
+			if err != nil {
+				return err
+			}
+			if path := value.String(value.Obj(snapshot["source"])["path"]); path != "" {
+				paths = []string{path}
+			}
+		}
+		return policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, paths))
+	}}, Web: r.Web, Validate: publication.SuggestionCIValidation(r.Engine.Config, r.Repository, r.Engine.Upstream, request.Invocation.Options, request.Validation)}
 	result, err := (publication.SuggestionActions{Publisher: p, Journal: j}).Execute(ctx, strings.TrimPrefix(action, "suggestion-"), r.PR, request.Inputs)
 	if err != nil {
 		return Outcome{ID: request.ID}, err

@@ -638,3 +638,110 @@ full environment/input-tree execution receipts owned by E4.2. Offline native
 fixtures prove exact selected pass/failure, compile failure, excluded tests and
 local repair in both profiles without provider calls. Generalized commands,
 durable execution receipts/recovery and full local/CI rounds remain separate.
+
+Scoped human-decision admission is an additive Go policy contract, separate from
+configuration precedence. `start_workflow.decision_policies` and direct `run`
+requests accept typed gates and sourced semantic proposals. Each binding keeps an
+exact source quotation, authority, typed applicability and a digest of its
+consumed original request, normalized preference record or confirmed repository
+decision/proofs. The existing accepted request envelope owns original user text;
+child assignments carry its digest reference. Semantic interpretation is evidence,
+never an approval or an exception to an explicit user gate. Source-backed
+preference paths, exclusions, modes and conditions cannot be narrowed by an
+interpretation. Decision exceptions reference existing verified commitments;
+proof loss, stale/unknown status and missing authority cannot establish permission.
+Decision sources and exception references resolve effective RepoDecisions
+authority using the explicit repository/upstream context. Its author/kind policy
+is included in the governing projection; changes invalidate relevant reuse and
+write checks without replacing admitted evidence or affecting unrelated scopes.
+
+The existing workflow control transaction retains the admitted profile and one
+question per unresolved policy, source scope and consumed evidence. Clarification
+answers contain only the explicit user excerpt and exact question/governing
+binding plus an exact-excerpt digest. The original run envelope pins the admitted
+profile digest so shape-valid projection loss cannot remove a gate. Same-scope answers are reused across restart and equivalent sibling
+work; silence, mismatched scope/evidence or changed sources do not answer a
+question. Clarification resolves interpretation only; the gate stays binding.
+The validated transaction selects a compact source-bound interpretation for the
+prepared assignment. A private controller handoff delivers that selection to
+the SDK prompt and native consumed snapshot without adding it to its own
+applicability hash or changing the original request identity. The SDK rejects
+serialized/direct-call forgeries or a changed prepared assignment. Siblings
+receive only their applicable selection, never the complete answer history.
+Structured suggestion publications retain the same withholding boundary through
+their existing current authorization callback, using actual reviewed changes or
+the current source path. Journal reentry rechecks relevant source authority;
+inspection and unrelated authorized effects remain independent. The shared
+controller predicate keeps unstructured feedback on prepared native admission.
+Selected source bytes/routes, effective semantic instructions/options/role/behavior,
+selected repository decisions and substantive predecessor reports bind the
+clarification. All selected named inputs are bound after preparation, including
+production-refreshed feedback and selected head/base/target pins. Early policy
+admission checks authority, current governing sources and whole-workflow stops
+without retaining provisional ambiguity questions; prepared clarification must
+pass before native admission. Unselected facts do not change applicability. Only
+incidental controller-envelope IDs/status transport are excluded. Equivalent semantic assignments can share an answer; changed governing
+semantics require a scoped clarification before native admission. Source observations use the
+existing bounded traversal and readable-cache contract. New scoped questions
+consume no native attempt or retry. Existing native originals, completed sibling
+results, claims and consumed allowances remain under their original ownership.
+An explicit original-request whole-workflow stop prevails over every scope.
+Policy status reads use the MCP caller context, with a 20-second status/list cap;
+positive waits include lock contention in their requested duration. Zero waits
+and the compatible context-free Status entry point use a validated nonblocking
+control read. Unavailable evidence returns an explicit error. Blocking and
+nonblocking reads share control/profile validation and never omit a policy.
+Cancellation reaches status workers before the server waits for their exit.
+Normal positive wait expiry preserves its last fully validated nonterminal
+observation even if status entry races the internal deadline. A typed policy
+projection failure still fails explicitly, and caller cancellation always wins;
+no missing or unobserved evidence is synthesized at the wait boundary.
+Preference source admission rejects added task/kind/exception narrowing. Old
+retained profiles remain readable with unchanged bytes/proofs; matching ignores
+unsupported caller-added kind/exception restrictions for preference sources in
+both admitted and current scope. Source paths, exclusions, modes, conditions and
+provenance continue to govern, while unrelated scopes remain independent.
+
+Trusted runtime root/origin references preserve original task scopes through
+ownership routing, nesting, reviewer hoisting and shared reviewer assignments.
+Relative direct slots match their original subtree, never another nested slot
+with the same number. Synthetic finalizers extend each trusted origin with
+`/finalizers`, so a body slot cannot select its sibling finalizer slot or nested
+finalizer reviewers. Deduplicated reviewers consume every original-stage scope
+without changing native/task IDs or once-per-run identities. Role inference for
+policy matching precedes standalone semantic admission, while serialized retained
+admission identities keep their original role representation. Policy and retained
+aggregate admission use one composite classification.
+
+At leaf admission/reuse and semantic acceptance, missing or changed relevant
+sources pause affected work and its normal dependents. Unrelated eligible tasks
+can continue. Completed reuse checks governing policy again after preparation
+and the final consumed-evidence capture, before returning success or releasing
+dependents. Fresh semantic acceptance checks policy after callbacks/captures too;
+these finite observations do not claim atomicity with outside source changes. Known changed preference applicability is checked as the union of
+admitted and current scopes, so replacement or deletion cannot remove an admitted
+constraint. Profiles are immutable on continuation and cannot be replaced by
+settings precedence. Invalid/lost retained profiles fail closed; they are never
+recreated as an empty set. Private status exposes retained questions and the
+minimal `answer_workflow` transport records an explicit clarification without
+resuming or changing accepted options, permissions or original instructions.
+
+Enabled unmanaged SDK file writes and source-writing validation callbacks
+withhold affected effects while full action-gate enforcement is unavailable.
+These checks use immutable delivered policy authority, logical/physical path
+scope and current governing evidence before effect; unrelated writes, reads and
+read-only validation retain their existing authorization. Unknown semantic/change
+kind applicability remains potentially relevant. This does not implement E5.2's
+edit/commit/push/readiness approval machinery or E5.3's complete reporting and
+answer/resume experience. Semantic proposals are admitted through explicit
+structured transport; automatic extraction of policies from arbitrary requests
+remains unavailable.
+
+The compact profile/question/answer extension avoids repeating semantic policy
+interpretation and reconstructing unresolved decisions in a fresh session. Its
+expected avoided API cost exceeds hashing and reading these small references;
+whole conversations, catalogs and effective-settings snapshots are not copied.
+Freshness follows consumed source projections and scoped source/input evidence,
+not unrelated catalog generations or routine verification dates. Offline tests
+show retained reuse and before-effect denial, without a measured provider-dollar
+savings claim or live provider/GitHub execution.

@@ -59,6 +59,9 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 		}
 		requestFile := filepath.Join(root, "plugin-runs", id, "request.json")
 		request := value.Map{"id": id, "invocation": value.Map{"skill": in.Skill, "instructions": in.Request, "options": in.Options}, "inputs": in.Inputs, "retained_workflow": true}
+		if in.SelectedPolicies != nil {
+			request["decision_policy_profile"] = in.SelectedPolicies
+		}
 		if in.Validation != nil {
 			request["validation"] = in.Validation
 		}

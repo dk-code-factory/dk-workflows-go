@@ -13,30 +13,37 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 type Request struct {
-	ID                 string                    `json:"id"`
-	Validation         *config.ValidationOptions `json:"validation,omitempty"`
-	ValidationProfile  *config.ValidationProfile `json:"validation_profile,omitempty"`
-	Invocation         config.Invocation         `json:"invocation"`
-	Inputs             value.Map                 `json:"inputs"`
-	Role               string                    `json:"role"`
-	Contract           string                    `json:"contract,omitempty"`
-	BehaviorRole       string                    `json:"behavior_role,omitempty"`
-	ReviewerPhase      string                    `json:"reviewer_phase,omitempty"`
-	Binding            *StageBinding             `json:"binding,omitempty"`
-	Validate           func(value.Map) error     `json:"-"`
-	Checklist          value.Map                 `json:"-"`
-	controllerEvidence map[string]string         // private digests of controller-generated stage fields
-	reviewersInPlan    bool
-	seenReviewers      map[string]bool
-	failedReviewers    map[string]Outcome
-	reviewerIDs        map[string]string
-	sourceFiles        map[string]bool
-	lifecycle          *github.LifecyclePin
+	DecisionPolicies      *policies.Profile         `json:"decision_policy_profile,omitempty"`
+	ID                    string                    `json:"id"`
+	Validation            *config.ValidationOptions `json:"validation,omitempty"`
+	ValidationProfile     *config.ValidationProfile `json:"validation_profile,omitempty"`
+	Invocation            config.Invocation         `json:"invocation"`
+	Inputs                value.Map                 `json:"inputs"`
+	Role                  string                    `json:"role"`
+	Contract              string                    `json:"contract,omitempty"`
+	BehaviorRole          string                    `json:"behavior_role,omitempty"`
+	ReviewerPhase         string                    `json:"reviewer_phase,omitempty"`
+	Binding               *StageBinding             `json:"binding,omitempty"`
+	Validate              func(value.Map) error     `json:"-"`
+	Checklist             value.Map                 `json:"-"`
+	controllerEvidence    map[string]string         // private digests of controller-generated stage fields
+	reviewersInPlan       bool
+	seenReviewers         map[string]bool
+	failedReviewers       map[string]Outcome
+	reviewerIDs           map[string]string
+	sourceFiles           map[string]bool
+	lifecycle             *github.LifecyclePin
+	policyClarifications  []policies.Clarification
+	policyDelivery        string
+	policyRoot            string
+	policyOrigins         []string
+	policyReviewerOrigins map[string][]string
 }
 type Outcome struct {
 	ID             string    `json:"id"`
@@ -66,6 +73,7 @@ type Engine struct {
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
 	Workspace            *gitstate.Workspace
+	PolicyDirectory      string
 	ExecutionIdentity    string
 	Freshness            func(context.Context, Request) (tasks.Capture, error)
 	ValidationCapture    func(context.Context, Request) (tasks.Capture, error)
@@ -90,6 +98,10 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 		return Outcome{ID: request.ID}, err
 	}
 	request.Invocation = configured
+	if request.policyRoot == "" {
+		request.policyRoot = request.ID
+		request.policyOrigins = []string{request.ID}
+	}
 	if configured.Schedule != "" || request.ReviewerPhase != "" {
 		return Outcome{ID: request.ID}, errors.New("schedule and reviewer_phase are only supported inside a reviewer list")
 	}
@@ -173,10 +185,15 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 		request.Binding = binding
 	}
+	// Authority and current sources precede preparation; clarification evidence
+	// is bound only after the selected live context has been prepared.
+	if err := e.checkDecisionPolicyAdmission(ctx, request); err != nil {
+		return Outcome{ID: request.ID, State: "blocked"}, err
+	}
 	skill := config.CanonicalSkill(request.Invocation.Skill)
 	// Composite progress is derived from its child checkpoints, never copied as
 	// another aggregate result. Controllers retain their own mutation journals.
-	composite := skill == "dk-workflows:dk-pr-fix" || skill == "dk-workflows:dk-pr-review" || skill == "dk-workflows:dk-pr-reviewers-run" || skill == "dk-workflows:dk-pr-iter"
+	composite := isComposite(skill)
 	if e.Lifecycle == nil || composite {
 		return e.executeTask(ctx, request, ancestors)
 	}
@@ -194,6 +211,11 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	identity := value.MustDigest(value.Map{"request": stageIdentity(governing), "execution": e.ExecutionIdentity})
 	managed, isManaged := e.Worker.(*ManagedWorker)
 	controller := e.isController(request)
+	if controller {
+		if err := e.checkDecisionPolicies(ctx, request); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+	}
 	liveKind := ""
 	if controller {
 		switch skill {
@@ -398,6 +420,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		if workErr == nil && out.Complete && request.Validate != nil {
 			workErr = request.Validate(out.Report)
 		}
+		if workErr == nil && out.Complete {
+			workErr = e.checkDecisionPolicies(ctx, prepared)
+		}
 		if workErr == nil && out.Complete && e.AfterLeaf != nil {
 			out, workErr = e.AfterLeaf(ctx, prepared, out)
 		}
@@ -444,6 +469,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 						return needsRefresh(request.ID, errors.Join(err, errors.New("consumed evidence changed during reuse")))
 					}
 				}
+				if err := e.checkDecisionPolicies(ctx, prepared); err != nil {
+					return needsRefresh(request.ID, err)
+				}
 				out.Reused, out.Historical = true, true
 				return out, nil
 			}
@@ -489,6 +517,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	if isSDK && out.Complete && workErr == nil {
 		out.NativeEvidence, err = sdk.retainedEvidence(ctx, prepared, out)
 		workErr = errors.Join(workErr, err)
+	}
+	if out.Complete && workErr == nil {
+		workErr = e.checkDecisionPolicies(ctx, prepared)
 	}
 	if workErr != nil {
 		out.Complete = false
@@ -552,7 +583,10 @@ func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []s
 	// Give each invocation its own ancestry before extending the active chain.
 	// Handlers can re-enter Execute, and parallel plans must not share storage.
 	chain := append(append([]string{}, ancestors...), skill)
-	if handler := e.Handlers[skill]; handler != nil {
+	if handler := e.Handlers[skill]; handler != nil && e.isController(request) {
+		if err := e.checkDecisionPolicies(ctx, request); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
 		return handler(context.WithValue(ctx, invocationAncestorsKey{}, chain), request)
 	}
 	if controlled[skill] {
@@ -596,14 +630,26 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 		request.Checklist = tasks.CompletionChecklist()
 	}
 	if e.BeforeLeaf != nil {
-		return e.BeforeLeaf(ctx, request)
+		request, err = e.BeforeLeaf(ctx, request)
+		if err != nil {
+			return request, err
+		}
+	}
+	if err = e.checkPolicies(ctx, request, true, &request.policyClarifications); err != nil {
+		return request, err
+	}
+	if request.DecisionPolicies != nil {
+		request.policyDelivery = policyDeliveryDigest(request)
 	}
 	return request, nil
 }
 func (e *Engine) runLeaf(ctx context.Context, request Request) (Outcome, error) {
 	out, err := e.Worker.Execute(ctx, request)
 	if err == nil && e.AfterLeaf != nil {
-		return e.AfterLeaf(ctx, request, out)
+		out, err = e.AfterLeaf(ctx, request, out)
+	}
+	if err == nil {
+		err = e.checkDecisionPolicies(ctx, request)
 	}
 	return out, err
 }
@@ -700,6 +746,10 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	}
 	finalRequest := request
 	finalRequest.ID += "/finalizers"
+	finalRequest.policyOrigins = nil
+	for _, origin := range request.policyOrigins {
+		finalRequest.policyOrigins = appendPolicyOrigins(finalRequest.policyOrigins, origin+"/finalizers")
+	}
 	finalRequest = finalRequest.withControllerEvidence("tasks", phaseDependencyReport(value.Map{"tasks": outcomes})["tasks"])
 	ending, err := e.groups(ctx, finalRequest, finals, ancestors)
 	return aggregate(request.ID, append(outcomes, ending...)), err
@@ -746,7 +796,14 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					failures[n] = ctx.Err()
 					return
 				}
-				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, controllerEvidence: parent.controllerEvidence}
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, controllerEvidence: parent.controllerEvidence}
+				child.policyRoot = parent.policyRoot
+				child.policyOrigins = policyChildOrigins(parent, index+n)
+				if role == "reviewer" {
+					if origins := parent.policyReviewerOrigins[reviewerAssignmentKey(call, parent.Binding)]; len(origins) > 0 {
+						child.policyOrigins = append([]string{}, origins...)
+					}
+				}
 				child.ReviewerPhase = parent.ReviewerPhase
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior

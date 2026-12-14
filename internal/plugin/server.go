@@ -14,6 +14,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -36,7 +37,8 @@ func tools() []tool {
 	}
 	id := func() value.Map { return value.Map{"type": "string", "pattern": "^[a-f0-9]{32}$"} }
 	result := []tool{
-		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "validation": config.ValidationSchema(), "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}, "reuse_contract": value.Map{"type": "string", "maxLength": 4096}, "managed_workspace": value.Map{"type": "boolean"}}, "skill", "request", "directory")},
+		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "validation": config.ValidationSchema(), "decision_policies": policies.Schema(), "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}, "reuse_contract": value.Map{"type": "string", "maxLength": 4096}, "managed_workspace": value.Map{"type": "boolean"}}, "skill", "request", "directory")},
+		{"answer_workflow", "Record one explicit user clarification for its exact retained policy question. This does not resume or grant action permission.", object(value.Map{"id": id(), "question": str(), "governing": str(), "statement": str(), "interpretation": str()}, "id", "question", "governing", "statement", "interpretation")},
 		{"workflow_status", "Read a retained run and its terminal result. Interrupted work is never replayed.", object(value.Map{"id": id()}, "id")},
 		{"wait_workflow", "Wait up to 20 seconds for the same Go-owned run. A wait cancellation cancels only waiting. Repeat waiting on the same id while queued or running.", object(value.Map{"id": id(), "wait_seconds": value.Map{"type": "integer", "minimum": 0, "maximum": 20}}, "id")},
 		{"resume_workflow", "Continue the same retained request and budgets. Completed work is preserved; interrupted native work requires its matching recovery claim; a failed task without an active claim requires explicit retry.", object(value.Map{"id": id(), "retry": value.Map{"type": "boolean"}, "recover": str()}, "id")},
@@ -330,6 +332,19 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 			return decisions.ReadTool(ctx, m.locations, name, args)
 		}
 	}
+	if name == "answer_workflow" {
+		var p struct {
+			ID             string `json:"id"`
+			Question       string `json:"question"`
+			Governing      string `json:"governing"`
+			Statement      string `json:"statement"`
+			Interpretation string `json:"interpretation"`
+		}
+		if err := json.Unmarshal(args, &p); err != nil {
+			return nil, err
+		}
+		return m.Answer(ctx, p.ID, policies.Answer{Question: p.Question, Governing: p.Governing, Statement: p.Statement, Interpretation: p.Interpretation})
+	}
 	if name == "start_workflow" {
 		var in Input
 		if json.Unmarshal(args, &in) != nil {
@@ -351,7 +366,7 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 	case "resume_workflow":
 		return m.Resume(ctx, p.ID, tasks.Continuation{Retry: p.Retry, Recover: p.Recover})
 	case "workflow_status":
-		return m.Status(p.ID)
+		return m.StatusContext(ctx, p.ID)
 	case "wait_workflow":
 		seconds := 20
 		if p.Wait != nil {
@@ -359,9 +374,9 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 		}
 		return m.Wait(ctx, p.ID, time.Duration(seconds)*time.Second)
 	case "cancel_workflow":
-		return m.Cancel(p.ID)
+		return m.CancelContext(ctx, p.ID)
 	case "list_workflows":
-		rows, err := m.List(p.Directory)
+		rows, err := m.ListContext(ctx, p.Directory)
 		return value.Map{"runs": rows}, err
 	}
 	return nil, errors.New("unknown workflow tool")

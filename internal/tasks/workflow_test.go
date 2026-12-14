@@ -10,6 +10,57 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+func TestWorkflowPolicyObservationsRetainDurableControl(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc, id := storage.Locations{Home: t.TempDir()}, ID()
+	w, err := CreateWorkflow(ctx, loc, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(w.Root, "control.json")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.PolicyControl(ctx, func(m value.Map) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("observation replaced unchanged durable control", err)
+	}
+	if err = w.PolicyControl(ctx, func(m value.Map) error {
+		m["policy_evidence"] = value.Map{"answer": "retained interpretation"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := os.Stat(path)
+	if err != nil || os.SameFile(after, changed) {
+		t.Fatal("new evidence did not replace durable control", err)
+	}
+	reopened, err := OpenWorkflow(loc, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = reopened.InspectPolicies(ctx, func(m value.Map) error {
+		if value.String(value.Obj(m["policy_evidence"])["answer"]) != "retained interpretation" {
+			t.Fatal("new evidence was not retained after reopen")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Atomic(path, []byte(`{"schema":99}`)); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if err = reopened.PolicyControl(ctx, func(m value.Map) error { called = true; return nil }); err == nil || called {
+		t.Fatal("unchanged observation bypassed corrupt-control validation", err)
+	}
+}
+
 func TestWorkflowReopenTransitionsOriginalsAndRetryCeiling(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

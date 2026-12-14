@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -186,6 +187,12 @@ func (b *ValidationBroker) checkProfile(request Request, broad bool) error {
 // Both policy and source freshness are checked again immediately before invoking
 // an executor. No approval callback or model assertion grants this capability.
 func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents.Tool, error) {
+	var freezeErr error
+	request.DecisionPolicies, freezeErr = policies.Freeze(request.DecisionPolicies)
+	if freezeErr != nil {
+		return nil, freezeErr
+	}
+
 	// Freeze the accepted authority; subsequent caller mutations cannot alter
 	// already delivered tool capabilities.
 	profile, err := config.DecodeValidationProfile(value.Clone(request.ValidationProfile))
@@ -294,6 +301,23 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if op.Effect == ValidationSourceWrite {
+			paths := append([]string{}, current.Files...)
+			for _, route := range current.Routes {
+				paths = append(paths, value.String(route))
+			}
+			// Directory evidence does not enumerate a callback's possible new
+			// output paths; keep that effect scope unknown and restrictive.
+			for _, resource := range current.Resources {
+				if value.Obj(resource)["kind"] == "directory" {
+					paths = nil
+					break
+				}
+			}
+			if err := policies.CheckWriteSources(request.DecisionPolicies, policies.Resolver{Locations: b.Config.Locations, Repository: b.Repository, Upstream: b.Upstream, Directory: b.Directory}, policyWriteContext(request, paths)); err != nil {
+				return nil, err
+			}
 		}
 		return op.Execute(ctx)
 	}})

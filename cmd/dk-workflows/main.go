@@ -19,6 +19,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -509,6 +510,33 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return e
 		}
 		request := workflow.Request{ID: value.String(input["id"]), Invocation: invocation, Inputs: value.Obj(input["inputs"]), Role: value.String(input["role"]), BehaviorRole: value.String(input["behavior_role"])}
+		if raw, ok := input["decision_policy_profile"]; ok {
+			if input["retained_workflow"] != true {
+				return errors.New("decision-policy profiles are controller-owned; supply decision_policies for admission")
+			}
+			request.DecisionPolicies = new(policies.Profile)
+			if e = policies.Decode(raw, request.DecisionPolicies); e != nil {
+				return e
+			}
+			if e = request.DecisionPolicies.Validate(); e != nil {
+				return e
+			}
+		} else if raw, ok := input["decision_policies"]; ok {
+			if input["retained_workflow"] == true {
+				return errors.New("retained workflow requires original policy profile")
+			}
+			var admission policies.Admission
+			if e = policies.Decode(raw, &admission); e != nil {
+				return e
+			}
+			request.DecisionPolicies, e = (policies.Resolver{Locations: loc, Repository: *repo, Upstream: *upstream, Directory: contextDirectory}).Admit(request.Invocation.Instructions, admission)
+			if e != nil {
+				return e
+			}
+		}
+		if request.DecisionPolicies != nil && request.DecisionPolicies.Request != value.Hash([]byte(request.Invocation.Instructions)) {
+			return errors.New("policy original request evidence changed")
+		}
 		if raw, exists := input["validation"]; exists {
 			request.Validation, e = config.DecodeValidation(raw)
 			if e != nil {
@@ -572,6 +600,24 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			control, err := tasks.OpenWorkflow(loc, request.ID, *directory)
 			if err != nil {
 				return err
+			}
+			if request.DecisionPolicies != nil {
+				state, err := policies.Read(ctx, control)
+				if err != nil {
+					return err
+				}
+				if !value.Equal(state.Profile, request.DecisionPolicies) {
+					return errors.New("retained policy profile changed")
+				}
+			} else {
+				var hasPolicies bool
+				err := control.InspectPolicies(ctx, func(m value.Map) error { _, hasPolicies = m["go_decision_policies"]; return nil })
+				if err != nil {
+					return err
+				}
+				if hasPolicies {
+					return errors.New("retained policy profile missing from request")
+				}
 			}
 			engine.Lifecycle = control
 			execution := value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract}

@@ -13,6 +13,7 @@ import (
 type reviewerStage struct {
 	Invocation config.Invocation
 	Binding    *StageBinding
+	Origins    []string
 }
 
 func reviewerAssignmentKey(call config.Invocation, binding *StageBinding) string {
@@ -24,7 +25,7 @@ func reviewerAssignmentKey(call config.Invocation, binding *StageBinding) string
 
 func (e *Engine) reviewerStages(request Request, tasks [][]config.Invocation) ([]reviewerStage, error) {
 	var stages []reviewerStage
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	index := 0
 	for _, group := range tasks {
 		for _, call := range group {
@@ -42,9 +43,12 @@ func (e *Engine) reviewerStages(request Request, tasks [][]config.Invocation) ([
 				}
 			}
 			key := reviewerAssignmentKey(call, binding)
-			if !seen[key] {
-				stages = append(stages, reviewerStage{Invocation: call, Binding: binding})
-				seen[key] = true
+			origins := policyChildOrigins(request, index-1)
+			if prior, ok := seen[key]; ok {
+				stages[prior].Origins = appendPolicyOrigins(stages[prior].Origins, origins...)
+			} else {
+				seen[key] = len(stages)
+				stages = append(stages, reviewerStage{Invocation: call, Binding: binding, Origins: origins})
 			}
 		}
 	}
@@ -59,6 +63,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 	// failed optional stage may stop before reaching that reviewer; a later
 	// stage must still claim the same retained task, including on next resume.
 	ids := map[string]string{}
+	policyOrigins := map[string][]string{}
 	plans := make([][][]config.Invocation, len(stages))
 	for n, stage := range stages {
 		call := stage.Invocation
@@ -71,8 +76,13 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		for _, group := range groups {
 			for _, reviewer := range group {
 				key := reviewerAssignmentKey(reviewer, stage.Binding)
-				if (reviewer.Schedule == phase || reviewer.Schedule == "both") && ids[key] == "" {
-					ids[key] = fmt.Sprintf("%s/reviewer-stages/%d/%s/%d", request.ID, n, phase, index)
+				if reviewer.Schedule == phase || reviewer.Schedule == "both" {
+					if ids[key] == "" {
+						ids[key] = fmt.Sprintf("%s/reviewer-stages/%d/%s/%d", request.ID, n, phase, index)
+					}
+					for _, origin := range stage.Origins {
+						policyOrigins[key] = appendPolicyOrigins(policyOrigins[key], fmt.Sprintf("%s/%d", origin, index))
+					}
 				}
 				index++
 			}
@@ -92,6 +102,8 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		child.seenReviewers = seen
 		child.failedReviewers = failed
 		child.reviewerIDs = ids
+		child.policyOrigins = append([]string{}, stage.Origins...)
+		child.policyReviewerOrigins = policyOrigins
 		child = child.withControllerEvidence("previous", dependencyOutcomes(append(prior[:len(prior):len(prior)], all...)))
 		out, err := e.execute(ctx, child, ancestors)
 		out.Optional = !call.Required
@@ -113,6 +125,17 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 	groups, settings, err := e.Config.Plan(request.Invocation.Skill, "reviewers", e.Repository, e.Upstream, request.Invocation.Options)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
+	}
+	if request.policyReviewerOrigins == nil {
+		request.policyReviewerOrigins = map[string][]string{}
+		index := 0
+		for _, group := range groups {
+			for _, call := range group {
+				key := reviewerAssignmentKey(call, request.Binding)
+				request.policyReviewerOrigins[key] = appendPolicyOrigins(request.policyReviewerOrigins[key], policyChildOrigins(request, index)...)
+				index++
+			}
+		}
 	}
 	if request.ReviewerPhase == "" && !request.reviewersInPlan {
 		if !hasReviewerPhase(groups, "start") && !hasReviewerPhase(groups, "end") {
