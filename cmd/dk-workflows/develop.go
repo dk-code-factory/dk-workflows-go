@@ -70,7 +70,7 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 		if statusErr != nil {
 			return statusErr
 		}
-		if retained["skill"] != config.DevelopSkill {
+		if retained["skill"] != config.DevelopSkill && !((op == "status" || op == "wait") && retained["admission_status"] != nil) {
 			return errors.New("id does not identify a development request")
 		}
 	}
@@ -117,7 +117,7 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 		rows, next, listErr := manager.ListPageContext(ctx, *directory, *admissionKey, *before)
 		developmentRows := []value.Map{}
 		for _, row := range rows {
-			if row["skill"] == config.DevelopSkill {
+			if row["skill"] == config.DevelopSkill || row["admission_status"] != nil {
 				developmentRows = append(developmentRows, row)
 			}
 		}

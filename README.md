@@ -42,7 +42,9 @@ original instruction, source identity/version, line-sourced criteria and scoped
 authority; the initial Go controller blocks at the unavailable issue-alternatives
 prerequisite. Local association of an eventual verified PR preserves the original
 request and existing task history, including explicit originless repository binding.
-Paged listing also recovers older requests whose original IDs were lost. This admission does not yet implement the
+Paged listing also recovers older requests whose original IDs were lost.
+Preparation failures retain routing IDs for status/list inspection; missing accepted
+envelopes remain non-resumable uncertainty and never reset existing history. This admission does not yet implement the
 alternatives, managed implementation or first-code draft controllers. See
 [development requests](docs/development-requests.md) for inputs, recovery and linking.
 

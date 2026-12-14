@@ -278,25 +278,32 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	control, err := tasks.CreateWorkflow(ctx, m.locations, id, in.Directory)
+	scope := tasks.AdmissionScope{Version: 1, ID: id, Directory: in.Directory, Skill: in.Skill, InputDigest: value.MustDigest(in), Created: time.Now().UTC()}
+	if in.Development != nil {
+		scope.AdmissionKey = in.Development.AdmissionKey
+	}
+	incomplete := func(cause error) error {
+		return fmt.Errorf("workflow admission %s incomplete; inspect status/list and retained preparation before continuation: %w", id, cause)
+	}
+	control, err := tasks.CreateWorkflow(ctx, m.locations, id, in.Directory, scope)
 	if err != nil {
 		unlock()
-		return nil, err
+		return nil, incomplete(err)
 	}
 	if policyProfile != nil {
 		if err = policies.Bind(ctx, control, policyProfile); err != nil {
 			unlock()
-			return nil, err
+			return nil, incomplete(err)
 		}
 	}
 	if in.ManagedWorkspace {
 		if _, err = gitstate.PrepareWorkspace(ctx, m.locations, id, in.Directory, value.MustDigest(in)); err != nil {
 			unlock()
-			return nil, err
+			return nil, incomplete(err)
 		}
 	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
-	j := &job{r: record{Development: development, Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	j := &job{r: record{Development: development, Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: scope.Created, Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
 	if policyProfile != nil {
 		j.r.PolicyVersion = 1
 		j.r.PolicyDigest = value.MustDigest(policyProfile)
@@ -304,7 +311,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err = m.save(j); err != nil {
 		cancel()
 		unlock()
-		return nil, err
+		return nil, incomplete(err)
 	}
 	m.active[id] = j
 	accepted := public(j.r, false)
@@ -453,6 +460,10 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 	}
 	dir := filepath.Join(m.root, id)
 	data, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		partial, _, partialErr := m.partialAdmission(ctx, id)
+		return partial, partialErr
+	}
 	if err != nil {
 		return nil, errors.New("workflow run not found or unreadable")
 	}
@@ -852,16 +863,24 @@ func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, 
 					Development *DevelopmentOptions `json:"development"`
 				} `json:"input"`
 			}
-			if readErr != nil || json.Unmarshal(raw, &route) != nil || route.Input.Skill == "" || route.Input.Directory == "" {
-				return nil, "", errors.New("unreadable retained admission scope")
+			if errors.Is(readErr, os.ErrNotExist) {
+				_, scope, scopeErr := m.partialAdmission(ctx, e.Name())
+				if scopeErr != nil {
+					return nil, "", scopeErr
+				}
+				if scope == nil || scope.Skill != config.DevelopSkill || (directory != "" && scope.Directory != directory) || scope.AdmissionKey != admissionKey {
+					continue
+				}
+			} else if readErr != nil || json.Unmarshal(raw, &route) != nil || route.Input.Skill == "" || route.Input.Directory == "" {
+				return nil, "", fmt.Errorf("unreadable retained admission scope %s", e.Name())
 			}
-			if route.Input.Skill != config.DevelopSkill || (directory != "" && route.Input.Directory != directory) {
+			if readErr == nil && (route.Input.Skill != config.DevelopSkill || (directory != "" && route.Input.Directory != directory)) {
 				continue
 			}
-			if route.Input.Development == nil {
+			if readErr == nil && route.Input.Development == nil {
 				return nil, "", errors.New("damaged development admission scope")
 			}
-			if route.Input.Development.AdmissionKey != admissionKey {
+			if readErr == nil && route.Input.Development.AdmissionKey != admissionKey {
 				continue
 			}
 		}
@@ -869,7 +888,7 @@ func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, 
 		if err != nil {
 			return nil, "", err
 		}
-		if directory != "" && row["directory"] != directory {
+		if directory != "" && row["directory"] != "" && row["directory"] != directory {
 			continue
 		}
 		delete(row, "result")

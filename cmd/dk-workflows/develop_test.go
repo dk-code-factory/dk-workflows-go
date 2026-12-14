@@ -319,3 +319,64 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestDevelopmentCLIFailedPreparationRetainsInspectableID(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	source := developmentCheckout(t, root)
+	subdir := filepath.Join(source, "subdir")
+	if err := os.Mkdir(subdir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(root, "failed.json")
+	if err := storage.Write(input, plugin.Input{Directory: subdir, Request: "Original managed request", ManagedWorkspace: true}); err != nil {
+		t.Fatal(err)
+	}
+	child, cleanup := developmentChild(t, root, "develop", "--input", input)
+	defer cleanup()
+	var out, diag bytes.Buffer
+	child.Stdout, child.Stderr = &out, &diag
+	if err := child.Run(); err == nil || !strings.Contains(diag.String(), "physical checkout root") {
+		t.Fatal("fixture did not fail at real preparation boundary", err, out.String(), diag.String())
+	}
+	loc := storage.Locations{Home: filepath.Join(root, "private")}
+	stateRoot, _ := loc.Path("tasks")
+	entries, err := os.ReadDir(filepath.Join(stateRoot, "plugin-runs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ""
+	for _, entry := range entries {
+		if len(entry.Name()) == 32 && entry.IsDir() {
+			if id != "" {
+				t.Fatal("more than one partial attempt")
+			}
+			id = entry.Name()
+		}
+	}
+	if id == "" || !strings.Contains(diag.String(), id) {
+		t.Fatal("failed response omitted retained ID", diag.String())
+	}
+	before, _ := os.ReadFile(filepath.Join(stateRoot, "plugin-runs", id, "control.json"))
+	listed := developmentCLI(t, root, "list", "--directory", subdir)
+	rows := value.List(listed["runs"])
+	if len(rows) != 1 || value.Obj(rows[0])["id"] != id {
+		t.Fatal("partial ID cannot be recovered through actual CLI", listed)
+	}
+	status := developmentCLI(t, root, "status", "--id", id)
+	if status["admission_status"] != "envelope_missing" || status["resumable"] != false || status["state"] != "interrupted" {
+		t.Fatal(status)
+	}
+	valid := filepath.Join(root, "valid.json")
+	if err = storage.Write(valid, plugin.Input{Directory: source, Request: "Distinct plain request"}); err != nil {
+		t.Fatal(err)
+	}
+	next := developmentCLI(t, root, "--input", valid)
+	if next["state"] != "blocked" || next["id"] == id {
+		t.Fatal("partial preparation poisoned valid later request", next)
+	}
+	after, _ := os.ReadFile(filepath.Join(stateRoot, "plugin-runs", id, "control.json"))
+	if !bytes.Equal(before, after) {
+		t.Fatal("partial was reset during CLI recovery")
+	}
+}

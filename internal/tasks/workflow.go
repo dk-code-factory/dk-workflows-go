@@ -62,7 +62,15 @@ func OpenWorkflow(loc storage.Locations, id, checkout string) (*Workflow, error)
 
 // CreateWorkflow is only for a new accepted run. Existing artifacts establish
 // prior ownership/history, even if the control file itself has been lost.
-func CreateWorkflow(ctx context.Context, loc storage.Locations, id, checkout string) (*Workflow, error) {
+func CreateWorkflow(ctx context.Context, loc storage.Locations, id, checkout string, admission ...AdmissionScope) (*Workflow, error) {
+	if len(admission) > 1 {
+		return nil, errors.New("one plugin admission scope permitted")
+	}
+	if len(admission) == 1 {
+		if err := admission[0].Validate(id, checkout); err != nil {
+			return nil, err
+		}
+	}
 	w, err := OpenWorkflow(loc, id, checkout)
 	if err != nil {
 		return nil, err
@@ -81,7 +89,11 @@ func CreateWorkflow(ctx context.Context, loc storage.Locations, id, checkout str
 			return nil, errors.New("workflow already has retained history; control creation refused")
 		}
 	}
-	if err = storage.Write(filepath.Join(w.Root, "control.json"), value.Map{"schema": 1, "state": "queued", "tasks": value.Map{}}); err != nil {
+	initial := value.Map{"schema": 1, "state": "queued", "tasks": value.Map{}}
+	if len(admission) == 1 {
+		initial["go_plugin_admission"] = admission[0]
+	}
+	if err = storage.Write(filepath.Join(w.Root, "control.json"), initial); err != nil {
 		return nil, err
 	}
 	return w, nil
@@ -626,4 +638,22 @@ func (w *Workflow) TryInspectPolicies(ctx context.Context, fn func(value.Map) er
 	}
 	defer unlock()
 	return w.lockedControl(false, false, fn)
+}
+
+// ReadAdmission observes one atomically written control without creating locks
+// or changing state. It validates the same retained shape as locked operations;
+// the snapshot grants no task admission or recovery permission.
+func (w *Workflow) ReadAdmission(ctx context.Context) (value.Map, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var snapshot value.Map
+	err := w.lockedControl(false, false, func(v value.Map) error { snapshot = value.Clone(v).(value.Map); return nil })
+	if err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	return snapshot, nil
 }

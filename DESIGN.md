@@ -924,3 +924,29 @@ setup in both original and bound scopes and reobserves the real linked PR. Origi
 scoped answers retain their original policy subject after binding. This metadata
 adds no native/edit/publication authority and cannot waive later stage freshness
 or configuration admission.
+
+
+Plugin admission now writes one compact `go_plugin_admission` routing reference
+in the existing control at initial creation, before fallible policy/workspace
+preparation. Its version, ID, normalized physical directory/skill/input digest,
+optional caller key and creation time isolate an incomplete request without a
+second store, transcript or settings snapshot. Preparation errors identify the
+retained ID. Missing-envelope status/list observations are non-resumable and
+never reconstruct original accepted inputs or rewrite control/workspace/native
+history. Matching intent or caller key stays blocked; trusted routing can leave
+unrelated work eligible. Unknown ID probes read atomically validated control and
+never create a new directory/lock as synthetic history.
+
+Legacy recovery uses existing fully validated workspace ownership when it proves
+source and assignment. A queued empty control alone does not prove workflow
+acceptance never happened: its accepted queued envelope may have been lost before
+task admission. Scope-unknown legacy state remains explicit and can block further
+admission; unknown artifacts, admitted history and damaged/newer evidence cannot
+be skipped or silently reset. No missing-envelope observation supplies permission
+to resume or replace accepted/native effects. These references avoid replay and
+unrelated admission poisoning without moving existing identities or originals.
+
+Local eventual-PR association canonicalizes accepted URLs through the existing
+subject validator before comparison. Canonical-equivalent retries reuse the same
+association receipt and original request/control history; live lifecycle, scope,
+original authorization and conflicting-replacement checks remain mandatory.

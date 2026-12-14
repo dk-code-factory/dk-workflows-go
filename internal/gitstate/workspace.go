@@ -859,3 +859,28 @@ func parseStagedWorkspace(raw []byte) (map[string]string, error) {
 	}
 	return result, nil
 }
+
+// InspectWorkspaceAssignment reads existing ownership evidence without recovery,
+// Git mutations or a synthesized ledger. Missing/damaged/newer history is an error.
+func InspectWorkspaceAssignment(loc storage.Locations, id string) (source, identity string, err error) {
+	if !workspaceID.MatchString(id) {
+		return "", "", errors.New("invalid workspace id")
+	}
+	root, err := loc.Path("tasks")
+	if err != nil {
+		return "", "", err
+	}
+	raw, err := storage.Read(filepath.Join(root, "managed-workspaces", id, "workspace.json"))
+	if err != nil {
+		return "", "", err
+	}
+	source, identity = value.String(raw["source"]), value.String(raw["identity"])
+	w, err := OpenWorkspace(loc, id, source, identity)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err = w.load(); err != nil {
+		return "", "", err
+	}
+	return source, identity, nil
+}

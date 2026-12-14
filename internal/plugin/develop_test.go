@@ -718,3 +718,262 @@ func TestDevelopmentOriginlessBindingKeepsOriginalQuestionAuthority(t *testing.T
 		t.Fatal("binding silently accepted a new upstream", err)
 	}
 }
+
+func TestDevelopmentFailedPreparationIsRoutableAndDoesNotPoisonOtherRequests(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	in := developmentInput(t)
+	in.Directory = filepath.Join(in.Directory, "subdir")
+	if err := os.Mkdir(in.Directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	in.ManagedWorkspace = true
+	if accepted, err := m.Start(ctx, in); err == nil || accepted != nil || !strings.Contains(err.Error(), "physical checkout root") {
+		t.Fatal(accepted, err)
+	}
+	entries, err := os.ReadDir(m.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ""
+	for _, e := range entries {
+		if runID.MatchString(e.Name()) {
+			if id != "" {
+				t.Fatal("unexpected extra attempt")
+			}
+			id = e.Name()
+		}
+	}
+	if id == "" {
+		t.Fatal("partial preparation lost its routing identity")
+	}
+	controlPath := filepath.Join(m.root, id, "control.json")
+	before, _ := os.ReadFile(controlPath)
+	status, err := m.StatusContext(ctx, id)
+	if err != nil || status["id"] != id || status["directory"] != in.Directory || status["admission_status"] != "envelope_missing" || status["resumable"] != false {
+		t.Fatal(status, err)
+	}
+	if _, err = m.Start(ctx, in); err == nil || !strings.Contains(err.Error(), id) {
+		t.Fatal("uncertain exact intent was resubmitted", err)
+	}
+	if _, err = m.Resume(ctx, id, tasks.Continuation{}); err == nil {
+		t.Fatal("missing accepted instructions were synthesized")
+	}
+	other := developmentInput(t)
+	accepted, err := m.Start(ctx, other)
+	if err != nil {
+		t.Fatal("failed preparation poisoned unrelated intake", err)
+	}
+	if final := developmentReleased(t, m, value.String(accepted["id"])); final["state"] != "blocked" {
+		t.Fatal(final)
+	}
+	rows, _, err := m.ListPageContext(ctx, in.Directory, "", "")
+	if err != nil || len(rows) != 1 || rows[0]["id"] != id {
+		t.Fatal("partial is not discoverable", rows, err)
+	}
+	after, _ := os.ReadFile(controlPath)
+	if !bytes.Equal(before, after) {
+		t.Fatal("inspection or later admission changed partial control")
+	}
+	if _, err = os.Stat(filepath.Join(m.root, id, "run.json")); !os.IsNotExist(err) {
+		t.Fatal("missing envelope was rewritten", err)
+	}
+	// Read-only probes must not create new missing-envelope directories.
+	unknown := tasks.ID()
+	if _, err = m.StatusContext(ctx, unknown); err == nil {
+		t.Fatal("unknown id accepted")
+	}
+	if _, err = os.Stat(filepath.Join(m.root, unknown)); !os.IsNotExist(err) {
+		t.Fatal("status created a new poison directory", err)
+	}
+}
+
+func TestDevelopmentLegacyQueuedEnvelopeLossNeverProvesFailedAcceptance(t *testing.T) {
+	t.Parallel()
+	for _, workspace := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unknown-scope", true: "workspace-proven-scope"}[workspace], func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			entered := make(chan struct{})
+			m, err := New(ctx, loc, func(ctx context.Context, _ string, in Input) (value.Map, error) {
+				if in.Request != "hold queue" {
+					t.Error("unaccepted semantic work executed")
+				}
+				close(entered)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
+				defer stop()
+				if err := m.Close(shutdown); err != nil {
+					t.Error(err)
+				}
+			})
+			in := developmentInput(t)
+			if _, err = m.Start(ctx, Input{Skill: "dk-workflows:dk-code-simplify", Request: "hold queue", Directory: in.Directory}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			in.ManagedWorkspace = workspace
+			accepted, err := m.Start(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(accepted["id"])
+			controlPath := filepath.Join(m.root, id, "control.json")
+			legacy, err := storage.Read(controlPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if legacy["identity"] != nil || len(value.Obj(legacy["tasks"])) != 0 || legacy["state"] != "queued" {
+				t.Fatal("fixture was already admitted", legacy)
+			}
+			delete(legacy, "go_plugin_admission")
+			if err = storage.Write(controlPath, legacy); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Remove(filepath.Join(m.root, id, "run.json")); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := os.ReadFile(controlPath)
+			observed, err := m.StatusContext(ctx, id)
+			if err != nil || observed["state"] != "queued" || observed["resumable"] != false {
+				t.Fatal(observed, err)
+			}
+			if _, err = m.Start(ctx, in); err == nil || !strings.Contains(err.Error(), id) {
+				t.Fatal("queued accepted request replayed after envelope loss", err)
+			}
+			unrelated := developmentInput(t)
+			next, err := m.Start(ctx, unrelated)
+			if workspace {
+				if err != nil || next == nil || observed["directory"] != in.Directory {
+					t.Fatal("existing workspace proof did not isolate original source", observed, next, err)
+				}
+			} else if err == nil || next != nil || observed["admission_status"] != "scope_unknown" || !strings.Contains(err.Error(), id) {
+				t.Fatal("unknown legacy scope was guessed", observed, next, err)
+			}
+			after, _ := os.ReadFile(controlPath)
+			if !bytes.Equal(before, after) {
+				t.Fatal("legacy history migrated or reset")
+			}
+		})
+	}
+}
+
+func TestDevelopmentCanonicalEquivalentPRLinkRetriesPreserveIdentity(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	m := developmentManager(t, storage.Locations{Home: t.TempDir()})
+	in := developmentInput(t)
+	m.GitHub = developmentGitHub(t, nil)
+	accepted, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(accepted["id"])
+	original := developmentReleased(t, m, id)
+	controlPath := filepath.Join(m.root, id, "control.json")
+	before, _ := os.ReadFile(controlPath)
+	forms := []string{"https://GitHub.com/O/R/pull/9", "https://GitHub.com/O/R/pull/9", "https://github.com/o/r/pull/9/", "https://github.com/o/r/pull/09", "https://github.com/o/r/pull/9"}
+	var first value.Map
+	for _, pr := range forms {
+		linked, err := m.LinkDevelopmentPR(ctx, id, pr)
+		if err != nil {
+			t.Fatal("accepted canonical-equivalent link did not reconcile", pr, err)
+		}
+		if linked["id"] != id || linked["pr"] != "" || !value.Equal(linked["development"], original["development"]) || value.Obj(linked["development_pr"])["url"] != "https://github.com/o/r/pull/9" {
+			t.Fatal(linked)
+		}
+		if first == nil {
+			first = linked
+		} else if !value.Equal(first, linked) {
+			t.Fatal("same association rewrote historical receipt", linked)
+		}
+	}
+	status, err := m.StatusContext(ctx, id)
+	if err != nil || !value.Equal(status["development_pr"], first["development_pr"]) {
+		t.Fatal(status, err)
+	}
+	after, _ := os.ReadFile(controlPath)
+	if !bytes.Equal(before, after) {
+		t.Fatal("link retry changed original task history")
+	}
+	if _, err = m.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/10"); err == nil {
+		t.Fatal("canonicalization authorized replacement")
+	}
+	if _, err = m.LinkDevelopmentPR(ctx, id, "https://github.com/foreign/r/pull/9"); err == nil {
+		t.Fatal("canonicalization authorized foreign scope")
+	}
+}
+
+func TestDevelopmentMissingEnvelopeRetainsAdmittedAndDamagedLegacyHistory(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"admitted-task", "unknown-artifact", "newer-control", "newer-routing"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			m := developmentManager(t, loc)
+			id := tasks.ID()
+			control, err := tasks.CreateWorkflow(ctx, loc, id, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(control.Root, "control.json")
+			switch scenario {
+			case "admitted-task":
+				if err = control.Admit(ctx, "original accepted assignment"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = control.Begin(ctx, "original-task", "immutable task", false, 1); err != nil {
+					t.Fatal(err)
+				}
+				if err = control.Finish(ctx, "original-task", []byte(`{"complete":true,"original":"retained accepted result"}`), true, false); err != nil {
+					t.Fatal(err)
+				}
+			case "unknown-artifact":
+				if err = os.WriteFile(filepath.Join(control.Root, "foreign-history"), []byte("preserve"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "newer-control":
+				row, _ := storage.Read(path)
+				row["schema"] = 99
+				if err = storage.Write(path, row); err != nil {
+					t.Fatal(err)
+				}
+			case "newer-routing":
+				row, _ := storage.Read(path)
+				row["go_plugin_admission"] = value.Map{"version": 2}
+				if err = storage.Write(path, row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := os.ReadFile(path)
+			if _, err = m.StatusContext(ctx, id); err == nil || !strings.Contains(err.Error(), id) {
+				t.Fatal("unproven legacy state became resumable", err)
+			}
+			if _, err = m.Start(ctx, developmentInput(t)); err == nil || !strings.Contains(err.Error(), id) {
+				t.Fatal("unproven history was skipped", err)
+			}
+			after, _ := os.ReadFile(path)
+			if !bytes.Equal(before, after) {
+				t.Fatal("legacy history changed")
+			}
+		})
+	}
+}

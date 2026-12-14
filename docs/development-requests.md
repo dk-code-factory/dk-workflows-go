@@ -85,6 +85,23 @@ permissions or consumed allowances. A fresh process reuses the immutable admissi
 instead of fetching a changed issue as a new original. Future semantic stages must
 check current evidence before using the original source snapshot as fresh input.
 
+Preparation failures retain their admission ID in the error, with compact routing
+metadata in the existing control record before fallible policy/workspace setup.
+`develop list` and `develop status` expose missing-envelope preparations with
+`admission_status` and `resumable: false`. Their original control/workspace/native
+evidence remains in place. A known source/intent blocks its own replay while
+unrelated requests can continue; status probes create no replacement directories.
+An accepted envelope that is missing is never reconstructed from routing data.
+
+Legacy records can use an existing fully validated workspace assignment to prove
+the original source scope. A bare queued control with no admitted tasks cannot
+distinguish failed preparation from a lost queued accepted request. Such scope
+remains explicitly unknown; it may block admission until its original evidence
+can be reconciled. Admitted, damaged, newer or foreign history is preserved rather
+than reset, guessed or deleted. Use unfiltered listing when a legacy record's
+original directory/key is unavailable; `status` with its retained ID reports the
+reconciliation boundary. Routing evidence grants no continuation permission.
+
 When an actual PR exists and the original local-link permission was explicit:
 
 ```sh
@@ -119,6 +136,11 @@ PR or conflicting replacement blocks association. Closed/merged PRs are never
 reopened or replaced implicitly. GitHub reads have residual races; continuation
 observes the linked lifecycle again, and historical link evidence grants no
 current readiness.
+
+Link comparison uses the existing canonical repository/PR identity. Accepted
+case-equivalent host/owner/repository spellings, leading-zero PR numbers and the
+accepted trailing slash reconcile to the same saved URL and receipt. Scope,
+lifecycle, original authorization and replacement checks still apply.
 
 Status exposes `development_pr` separately from the original input. Task IDs,
 immutable outcome references, native evidence, retries, interrupted siblings and

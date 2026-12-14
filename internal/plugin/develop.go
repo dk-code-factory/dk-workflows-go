@@ -215,8 +215,23 @@ func (m *Manager) findDevelopment(ctx context.Context, in Input) (value.Map, err
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(m.root, entry.Name(), "run.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			_, scope, scopeErr := m.partialAdmission(ctx, entry.Name())
+			if scopeErr != nil {
+				return nil, scopeErr
+			}
+			if scope == nil {
+				return nil, fmt.Errorf("workflow admission %s has no accepted envelope or proven scope; reconcile retained history before new admission", entry.Name())
+			}
+			if scope != nil && scope.Directory == in.Directory && (scope.Skill == "" || scope.Skill == config.DevelopSkill) {
+				if scope.Version == 0 || scope.InputDigest == "" || scope.InputDigest == value.MustDigest(in) || (in.Development.AdmissionKey != "" && scope.AdmissionKey == in.Development.AdmissionKey) {
+					return nil, fmt.Errorf("workflow admission %s has no accepted envelope; reconcile retained preparation before submitting this intent", entry.Name())
+				}
+			}
+			continue
+		}
 		if err != nil {
-			return nil, errors.New("unreadable prior admission; inspect retained state before submitting")
+			return nil, fmt.Errorf("unreadable prior admission %s; inspect retained state before submitting", entry.Name())
 		}
 		var route struct {
 			Input struct {
@@ -392,9 +407,6 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 	}); err != nil {
 		return nil, err
 	}
-	if r.DevelopmentPR != nil && r.DevelopmentPR.URL != pr {
-		return nil, errors.New("request already linked; replacement requires a new authorized request")
-	}
 	repository, upstream, err := github.RepositoryContext(ctx, r.Input.Directory, "", "", "")
 	if err != nil {
 		return nil, err
@@ -406,9 +418,15 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tasks.Identity(repository, pr); err != nil {
-		return nil, err
+	subject, identityErr := tasks.Identity(repository, pr)
+	if identityErr != nil {
+		return nil, identityErr
 	}
+	pr = value.String(subject["pr"])
+	if r.DevelopmentPR != nil && r.DevelopmentPR.URL != pr {
+		return nil, errors.New("request already linked; replacement requires a new authorized request")
+	}
+
 	if r.PolicyVersion == 1 {
 		state, policyErr := m.retainedPolicies(ctx, r)
 		if policyErr != nil {
