@@ -76,7 +76,7 @@ func (r *Runtime) CheckBoundary(ctx context.Context, boundary string, pin github
 	if err != nil {
 		return err
 	}
-	return pin.Check(current, true, true)
+	return pin.Check(current, true, true, true)
 }
 
 // RefreshStageContext reads only consumed live PR fields. Head/base are included
@@ -91,7 +91,7 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 		return request, err
 	}
 	if request.lifecycle != nil {
-		if err := request.lifecycle.Check(pin, inputSelected(request, "head"), inputSelected(request, "base") || inputSelected(request, "target")); err != nil {
+		if err := request.lifecycle.Check(pin, inputSelected(request, "head"), inputSelected(request, "base"), inputSelected(request, "target")); err != nil {
 			return request, err
 		}
 	} else {

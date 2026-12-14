@@ -53,7 +53,9 @@ PR semantic admission and acceptance now observe open/merged state and live head
 and target refs, including source-local assignments that omit head inputs. Closure
 or merge stops PR work; deleted/inaccessible branches and unavailable APIs block
 dependent operations. Head/base movement invalidates consumed pins while unrelated
-source-local analysis can keep its original evidence. GitHub can hide a missing ref
+source-local analysis can keep its original evidence. The historical PR base SHA
+(`base`) and live target-branch tip (`target`) are independently selectable inputs;
+moving an unselected pin preserves otherwise valid semantic evidence. GitHub can hide a missing ref
 behind the same error as denied access, so `branch_unavailable` preserves both
 possibilities. Restore access and explicitly continue the accepted request; inspect
 retained stale results/claims before recovery. No controller recreates a branch or

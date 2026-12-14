@@ -73,15 +73,15 @@ func ObserveLifecycle(ctx context.Context, api API, repository, pr string) (Life
 		return pin, err
 	}
 	pin.Pull = p
-	if err = pin.Check(LifecyclePin{Pull: fresh}, true, true); err != nil {
+	if err = pin.Check(LifecyclePin{Pull: fresh}, true, true, true); err != nil {
 		return LifecyclePin{}, err
 	}
 	return pin, nil
 }
 
-// Check scopes head/base freshness separately from mandatory lifecycle safety.
+// Check scopes each consumed PR pin separately from mandatory lifecycle safety.
 // Local-only semantic evidence need not be invalidated by unrelated pushes.
-func (p LifecyclePin) Check(current LifecyclePin, head, base bool) error {
+func (p LifecyclePin) Check(current LifecyclePin, head, base, target bool) error {
 	a, b := p.Pull, current.Pull
 	if err := active(b); err != nil {
 		return err
@@ -92,8 +92,11 @@ func (p LifecyclePin) Check(current LifecyclePin, head, base bool) error {
 	if head && a.Head != b.Head {
 		return lifecycleError("head_changed", "refresh affected evidence; external-push integration requires its controller", nil)
 	}
-	if base && (a.Base != b.Base || a.BaseTip != b.BaseTip) {
+	if base && a.Base != b.Base {
 		return lifecycleError("base_changed", "refresh affected evidence against the current target", nil)
+	}
+	if target && a.BaseTip != b.BaseTip {
+		return lifecycleError("target_changed", "refresh affected evidence against the current target", nil)
 	}
 	if a.Draft != b.Draft {
 		return lifecycleError("draft_changed", "reconcile readiness obligations before continuing", nil)
