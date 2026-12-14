@@ -77,8 +77,10 @@ func primaryReceiptFixture(t *testing.T, damage string) (*nativeContinuationFixt
 }
 
 func TestPrimarySDKReceiptCorruptionBlocksInitialCompletionAndDependents(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"text", "task", "cost task", "provider", "agent", "missing authority", "foreign authority"} {
 		t.Run(damage, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			f, store, run := primaryReceiptFixture(t, damage)
@@ -103,8 +105,10 @@ func TestPrimarySDKReceiptCorruptionBlocksInitialCompletionAndDependents(t *test
 }
 
 func TestRehashedPrimarySDKReceiptRejectedBeforeReuseAndTerminalReconciliation(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"text", "cost task", "opaque downgrade", "legacy downgrade", "unsupported marker", "authority", "supported legacy SDK", "legacy missing authority"} {
 		t.Run(damage, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			f, store, run := primaryReceiptFixture(t, "")

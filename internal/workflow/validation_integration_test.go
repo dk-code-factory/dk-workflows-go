@@ -18,6 +18,7 @@ import (
 )
 
 func TestValidationSDKPreparationCancellationStopsMetadataAdmission(t *testing.T) {
+	// Keep serial: SDK preparation resolves its metadata shim through process-wide PATH.
 	r, request := nativeValidationFixture(t, "local", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestA(t *testing.T){}\nfunc TestB(t *testing.T){}\nfunc TestC(t *testing.T){}\n"}, config.GoTestSelection{Path: "answer_test.go", Name: "TestA"})
 	request.Validation.TargetedTests = append(request.Validation.TargetedTests, config.GoTestSelection{Path: "answer_test.go", Name: "TestB"}, config.GoTestSelection{Path: "answer_test.go", Name: "TestC"})
 	profile, err := r.Validation.Config.Validation("", "", request.Validation)

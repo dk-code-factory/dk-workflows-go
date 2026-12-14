@@ -16,6 +16,7 @@ func TestDecisionPolicyMergedSuggestionEffectsRemainScoped(t *testing.T) {
 	t.Parallel()
 	for _, boundary := range []string{"affected-dismiss", "affected-retained-dismiss", "unrelated-dismiss", "affected-commit", "inspect"} {
 		t.Run(boundary, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			r, request := dismissalWorkflow(t)
 			api, remoteWrites := r.API, 0

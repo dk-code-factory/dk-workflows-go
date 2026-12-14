@@ -59,6 +59,7 @@ func TestValidationBrokerCIAndLocalAdmissionAndRouting(t *testing.T) {
 	t.Parallel()
 	for _, location := range []string{"ci", "local"} {
 		t.Run(location, func(t *testing.T) {
+			t.Parallel()
 			b, request, calls := validationFixture(t, location)
 			runtime := Runtime{Directory: b.Directory, Validation: b}
 			tools, err := runtime.RepositoryTools(false, request)
@@ -300,6 +301,7 @@ func TestValidationSourceEffectsRequireWriteAndPreservePostRace(t *testing.T) {
 	t.Parallel()
 	for _, event := range []string{"readonly", "permission", "post-permission", "partial-permission", "partial-head", "no-effect-permission", "allowed"} {
 		t.Run(event, func(t *testing.T) {
+			t.Parallel()
 			b, request, _ := validationFixture(t, "local")
 			f := &externalFixture{}
 			r := externalRuntime(t, f)

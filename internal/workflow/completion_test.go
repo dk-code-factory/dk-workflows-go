@@ -26,6 +26,7 @@ func completionFixtureReport(report value.Map) value.Map {
 }
 
 func TestCompletionMissingItemBlocksDependentsAndOnlyChecksPrimaryOnResume(t *testing.T) {
+	t.Parallel()
 	f := newLifecycleFixture(t)
 	f.finishBlocked = true
 	f.requestOverride = func(r Request) Request {
@@ -94,6 +95,7 @@ func TestCompletionMissingItemBlocksDependentsAndOnlyChecksPrimaryOnResume(t *te
 }
 
 func TestCompletionUncertainCheckNeverReplaysOrAccepts(t *testing.T) {
+	t.Parallel()
 	f := newLifecycleFixture(t)
 	f.finishBlocked = true
 	f.configure = func(e *Engine, m *ManagedWorker) {
@@ -128,6 +130,7 @@ func TestCompletionUncertainCheckNeverReplaysOrAccepts(t *testing.T) {
 }
 
 func TestCompletionCorruptResponseBlocksFreshSession(t *testing.T) {
+	t.Parallel()
 	f := newLifecycleFixture(t)
 	f.finishBlocked = true
 	f.configure = func(e *Engine, m *ManagedWorker) {
@@ -193,6 +196,7 @@ func completionFixtureJSON(text string) string {
 }
 
 func TestCompletionTerminalAcceptanceGapDoesNotReplay(t *testing.T) {
+	t.Parallel()
 	f := newLifecycleFixture(t)
 	f.finishBlocked = true
 	primaryCalls, checks := 0, 0
@@ -255,6 +259,7 @@ func recordCompletionFixture(t *testing.T, loc storage.Locations, r Request, out
 }
 
 func TestCompletionEndReviewFindingsBlockFinalizersAcrossSessions(t *testing.T) {
+	t.Parallel()
 	f := newLifecycleFixture(t)
 	f.finishBlocked = true
 	primary, checks, finals := 0, 0, 0
@@ -315,6 +320,7 @@ func TestCompletionEndReviewFindingsBlockFinalizersAcrossSessions(t *testing.T) 
 	}
 }
 func TestCompletionDirectValidatorAppliesToDerivedFindings(t *testing.T) {
+	t.Parallel()
 	f := newLifecycleFixture(t)
 	sdk := workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
 		report := completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{}})

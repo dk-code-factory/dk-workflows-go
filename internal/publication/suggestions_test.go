@@ -146,8 +146,10 @@ func prepareSuggestion(t *testing.T, f *suggestionFixture, j Journal, native boo
 }
 
 func TestSuggestionCommitNativeAndProse(t *testing.T) {
+	t.Parallel()
 	for _, native := range []bool{false, true} {
 		t.Run(fmt.Sprint(native), func(t *testing.T) {
+			t.Parallel()
 			f, j := newSuggestionFixture(), journal(t)
 			p, operation := prepareSuggestion(t, f, j, native)
 			result, err := j.Execute(context.Background(), operation, p, false)
@@ -170,6 +172,7 @@ func TestSuggestionCommitNativeAndProse(t *testing.T) {
 }
 
 func TestSuggestionLostResponseRecoversAcrossReopen(t *testing.T) {
+	t.Parallel()
 	f, j := newSuggestionFixture(), journal(t)
 	p, operation := prepareSuggestion(t, f, j, false)
 	f.lost = true
@@ -191,8 +194,10 @@ func TestSuggestionLostResponseRecoversAcrossReopen(t *testing.T) {
 }
 
 func TestSuggestionRechecksBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"head", "source", "permission", "actor", "validation", "file", "branch", "repository", "closed"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			f, j := newSuggestionFixture(), journal(t)
 			p, operation := prepareSuggestion(t, f, j, false)
 			switch change {
@@ -227,6 +232,7 @@ func TestSuggestionRechecksBeforeDispatch(t *testing.T) {
 }
 
 func TestSuggestionBranchLeaseAndUncertainRecovery(t *testing.T) {
+	t.Parallel()
 	f, j := newSuggestionFixture(), journal(t)
 	p, operation := prepareSuggestion(t, f, j, false)
 	f.race = true
@@ -240,8 +246,10 @@ func TestSuggestionBranchLeaseAndUncertainRecovery(t *testing.T) {
 }
 
 func TestSuggestionReceiptCannotSubstituteAnotherCommit(t *testing.T) {
+	t.Parallel()
 	for _, mismatch := range []string{"author", "message", "files", "sha", "parents", "mode"} {
 		t.Run(mismatch, func(t *testing.T) {
+			t.Parallel()
 			f, j := newSuggestionFixture(), journal(t)
 			p, operation := prepareSuggestion(t, f, j, false)
 			f.lost = true
@@ -269,6 +277,7 @@ func TestSuggestionReceiptCannotSubstituteAnotherCommit(t *testing.T) {
 }
 
 func TestSuggestionDismissalRequiresWebSession(t *testing.T) {
+	t.Parallel()
 	f := newSuggestionFixture()
 	for _, native := range []bool{false, true} {
 		if native {
@@ -293,6 +302,7 @@ func TestSuggestionDismissalRequiresWebSession(t *testing.T) {
 }
 
 func TestNativeSuggestionRangeAndDeletion(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		before, replacement, after string
 		start, end                 int
@@ -311,6 +321,7 @@ func TestNativeSuggestionRangeAndDeletion(t *testing.T) {
 }
 
 func TestSuggestionValidationAndUnsupportedModes(t *testing.T) {
+	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
 	validator := SuggestionCIValidation(config.Loader{Locations: loc}, "github.com/o/r", "", nil)
 	for _, mode := range []any{nil, "local", value.Map{"mode": "ci", "passed": true}} {
@@ -335,6 +346,7 @@ func TestSuggestionValidationAndUnsupportedModes(t *testing.T) {
 }
 
 func TestSuggestionChangedProseKeepsHistoricalReceipt(t *testing.T) {
+	t.Parallel()
 	f, j := newSuggestionFixture(), journal(t)
 	p, operation := prepareSuggestion(t, f, j, false)
 	if _, err := j.Execute(context.Background(), operation, p, false); err != nil {
