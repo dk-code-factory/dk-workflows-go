@@ -14,7 +14,7 @@ import (
 
 func TestDecisionPolicyMergedSuggestionEffectsRemainScoped(t *testing.T) {
 	t.Parallel()
-	for _, boundary := range []string{"affected-dismiss", "unrelated-dismiss", "affected-commit", "inspect"} {
+	for _, boundary := range []string{"affected-dismiss", "affected-retained-dismiss", "unrelated-dismiss", "affected-commit", "inspect"} {
 		t.Run(boundary, func(t *testing.T) {
 			ctx := context.Background()
 			r, request := dismissalWorkflow(t)
@@ -26,6 +26,15 @@ func TestDecisionPolicyMergedSuggestionEffectsRemainScoped(t *testing.T) {
 				}
 				return api.Call(ctx, method, path, input)
 			})
+			if boundary == "affected-retained-dismiss" {
+				// An already prepared operation must recheck the current workflow
+				// gate at journal dispatch, without discarding the retained intent.
+				out, err := r.Engine.Execute(ctx, request)
+				if err != nil || !out.Complete {
+					t.Fatal("prepare original dismissal", out, err)
+				}
+				request.Inputs = value.Map{"action": "suggestion-dismiss", "operation": value.Obj(out.Report["suggestion"])["operation"]}
+			}
 			path := "tests/integration/_schema.py"
 			if boundary == "unrelated-dismiss" {
 				path = "docs/readme.md"
