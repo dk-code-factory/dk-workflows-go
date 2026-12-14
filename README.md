@@ -8,7 +8,7 @@ Production workflow helpers are Go. The runner never starts Python, Node, JavaSc
 
 ## Codex and Claude Code plugin
 
-The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the 29 upstream entry names plus `dk-repo-decisions` and `dk-validation`. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
+The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the 29 upstream entry names plus `dk-repo-decisions`, `dk-validation` and `dk-develop`. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
 
 Install the matching platform archive from [Releases](https://github.com/dk-code-factory/dk-workflows-go/releases), put its `dk-workflows` executable on your `PATH`, and prepare/login to a private runtime as described below. Set `DK_WORKFLOWS_RUNTIME` in the host's environment if using a non-default runtime directory; the default is `XDG_DATA_HOME/dk-workflows-go/native` (or `~/.local/share/dk-workflows-go/native`). Optional `DK_WORKFLOWS_MODEL` selects an explicit default model. Provider-specific plugin wiring defaults to Codex in Codex and Claude in Claude Code; explicit saved/invocation agent settings still apply.
 
@@ -31,9 +31,19 @@ Invoke a skill such as `$dk-workflows-go:dk-pr-iter`. A local checkout or extrac
 
 Both manifests start `dk-workflows plugin serve` directly through stdio, with no shell bootstrap, Python or JavaScript helper. Restart the host after installing/updating the executable so the MCP server uses the new binary. Plugin files and the binary must come from the same release. macOS supports deterministic controllers; native model leaves still require the SDK's Linux bindings.
 
-The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow`, `answer_workflow`, `inspect_setup` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `validation`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`. Explicit [suggestion actions](docs/review-suggestions.md) support reviewed commits with CI observation and explicit finding dismissal; general publication and managed-edit workflows remain incomplete.
+The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow`, `answer_workflow`, `inspect_setup`, `link_development_pr` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `validation`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`. Explicit [suggestion actions](docs/review-suggestions.md) support reviewed commits with CI observation and explicit finding dismissal; general publication and managed-edit workflows remain incomplete.
 
 The Go server owns a FIFO queue with one workflow active at a time and the normal leaf concurrency within that workflow. Waiting cancels only waiting; use `cancel_workflow` to cancel accepted work. Closing the host cancels queued/running work cooperatively and preserves native receipts. Jobs are retained privately under `XDG_STATE_HOME/dk-workflows/v2/plugin-runs`, alongside the existing task namespace. Another session can inspect them; an active record whose owning server has disappeared becomes `interrupted`, never replayed automatically. After an uncertain start response, inspect `list_workflows` before submitting another request. Existing configuration, budgets and original results are not moved or reset.
+
+`dk-workflows develop --input request.json` and the thin `dk-develop` skill admit
+GitHub issues and plain-language requests before a PR exists. Both use the same
+retained workflow IDs and status/list/resume controls. Admission exposes the
+original instruction, source identity/version, line-sourced criteria and scoped
+authority; the initial Go controller blocks at the unavailable issue-alternatives
+prerequisite. Local association of an eventual verified PR preserves the original
+request and existing task history. This admission does not yet implement the
+alternatives, managed implementation or first-code draft controllers. See
+[development requests](docs/development-requests.md) for inputs, recovery and linking.
 
 Scoped human-decision gates can be supplied as `decision_policies`, including
 structured path/change-kind rules and sourced semantic interpretations. Accepted
@@ -246,7 +256,7 @@ bin/dk-workflows config --skill dk-workflows:dk-ci --directory /path/to/checkout
 bin/dk-workflows plan --skill dk-workflows:dk-pr-review --directory /path/to/checkout
 ```
 
-The catalog lists 31 entry configurations; this count does not establish completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
+The catalog lists 32 entry configurations; this count does not establish completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
 
 ## Native setup and a leaf run
 

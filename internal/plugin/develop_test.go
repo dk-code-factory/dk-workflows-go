@@ -1,0 +1,469 @@
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+type developmentAPI func(context.Context, string, string, value.Map) (any, error)
+
+func (f developmentAPI) Call(ctx context.Context, method, path string, body value.Map) (any, error) {
+	return f(ctx, method, path, body)
+}
+func developmentInput(t *testing.T) Input {
+	t.Helper()
+	dir := pluginWorkspaceSource(t)
+	pluginGit(t, dir, "remote", "add", "origin", "https://github.com/o/r.git")
+	return Input{Skill: config.DevelopSkill, Request: "Repair parser\n- [ ] Preserve bytes", Directory: dir, Development: &DevelopmentOptions{LinkPR: true}}
+}
+func developmentManager(t *testing.T, loc storage.Locations) *Manager {
+	t.Helper()
+	m, err := New(context.Background(), loc, func(context.Context, string, Input) (value.Map, error) {
+		t.Error("develop delegated to unrelated runner")
+		return nil, errors.New("unexpected runner")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := m.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	return m
+}
+func developmentReleased(t *testing.T, m *Manager, id string) value.Map {
+	t.Helper()
+	r := waitTerminal(t, m, id)
+	deadline := time.After(5 * time.Second)
+	for {
+		m.mu.Lock()
+		active := m.active[id] != nil
+		m.mu.Unlock()
+		if !active {
+			return r
+		}
+		select {
+		case <-deadline:
+			t.Fatal("owner did not release")
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+func developmentPull(state string) value.Map {
+	return value.Map{"number": 9, "html_url": "https://github.com/o/r/pull/9", "state": state, "draft": true, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": "head", "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": "base", "ref": "main", "repo": value.Map{"full_name": "o/r"}}}
+}
+func developmentGitHub(t *testing.T, state *atomic.Bool) func(string, string) github.API {
+	return func(repository, directory string) github.API {
+		return developmentAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+			if method != "GET" || repository != "github.com/o/r" {
+				t.Error("association exceeded admitted scope", method, repository)
+				return nil, errors.New("scope")
+			}
+			switch path {
+			case "repos/o/r/pulls/9":
+				if state != nil && state.Load() {
+					return developmentPull("closed"), nil
+				}
+				return developmentPull("open"), nil
+			case "repos/o/r/git/ref/heads/main":
+				return value.Map{"object": value.Map{"sha": "base"}}, nil
+			case "repos/o/r/git/ref/heads/topic":
+				return value.Map{"object": value.Map{"sha": "head"}}, nil
+			}
+			return nil, errors.New("unexpected fixture read: " + path)
+		})
+	}
+}
+func TestDevelopmentIntentKeysSerializeAdmissionAcrossHosts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	m1, m2 := developmentManager(t, loc), developmentManager(t, loc)
+	in := developmentInput(t)
+	in.Development.AdmissionKey = "first-intent"
+	results := make(chan value.Map, 2)
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	for _, m := range []*Manager{m1, m2} {
+		wg.Add(1)
+		go func(m *Manager) { defer wg.Done(); r, e := m.Start(ctx, in); results <- r; errs <- e }(m)
+	}
+	wg.Wait()
+	close(results)
+	close(errs)
+	for e := range errs {
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	id := ""
+	for r := range results {
+		if id != "" && r["id"] != id {
+			t.Fatal("duplicate admission", r, id)
+		}
+		id = value.String(r["id"])
+	}
+	// Status/list reconcile without needing to submit another request.
+	rows, err := m2.List(in.Directory)
+	if err != nil || len(rows) != 1 || rows[0]["id"] != id {
+		t.Fatal(rows, err)
+	}
+	changed := in
+	changed.Request = "Different instructions"
+	if _, err = m2.Start(ctx, changed); err == nil {
+		t.Fatal("same intent key replaced original instructions")
+	}
+	next := in
+	options := *in.Development
+	options.AdmissionKey = "second-intent"
+	next.Development = &options
+	distinct, err := m2.Start(ctx, next)
+	if err != nil || distinct["id"] == id {
+		t.Fatal("distinct authorized intent collapsed", distinct, err)
+	}
+}
+func TestDevelopmentLinkPreservesTaskHistoryAndStopsAtClosedPR(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	in := developmentInput(t)
+	var closed atomic.Bool
+	m.GitHub = developmentGitHub(t, &closed)
+	admitted, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(admitted["id"])
+	developmentReleased(t, m, id)
+	dir := filepath.Join(m.root, id)
+	control, err := tasks.OpenWorkflow(loc, id, in.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := storage.Read(filepath.Join(dir, "control.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := value.String(state["identity"])
+	if err = control.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Admit(ctx, identity); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = control.Begin(ctx, "original-task", "original-assignment", false, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Finish(ctx, "original-task", []byte(`{"complete":false,"original":"failed-first-attempt"}`), false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = control.Begin(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true}), "original-task", "original-assignment", false, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Finish(ctx, "original-task", []byte(`{"complete":true,"original":"accepted-result"}`), true, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = control.Begin(ctx, "partial-sibling", "partial-original-assignment", false, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Finish(ctx, "partial-sibling", []byte(`{"complete":false,"retained_effect":"uncertain"}`), false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Transition(ctx, "blocked"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, "control.json"))
+	original, _ := os.ReadFile(filepath.Join(dir, "run.json"))
+	linked, err := m.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/9")
+	if err != nil || linked["id"] != id || linked["pr"] != "" {
+		t.Fatal(linked, err)
+	}
+	repeated, err := m.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/9")
+	if err != nil || !value.Equal(linked, repeated) {
+		t.Fatal("uncertain link response did not reconcile", repeated, err)
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, "control.json"))
+	if !bytes.Equal(before, after) {
+		t.Fatal("link changed task identities, budgets or results")
+	}
+	prior, _ := value.Object(original)
+	current, err := storage.Read(filepath.Join(dir, "run.json"))
+	if err != nil || !value.Equal(prior["input"], current["input"]) || !value.Equal(prior["result"], current["result"]) {
+		t.Fatal("link rewrote original request or partial result", err)
+	}
+	if _, err = m.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/10"); err == nil {
+		t.Fatal("linked a replacement")
+	}
+	// A new server continues the original run; closed PR stops before any task
+	// is moved/replayed, including the retained unresolved sibling.
+	if err = m.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m2 := developmentManager(t, loc)
+	m2.GitHub = developmentGitHub(t, &closed)
+	closed.Store(true)
+	if _, err = m2.Resume(ctx, id, tasks.Continuation{}); err != nil {
+		t.Fatal(err)
+	}
+	status := developmentReleased(t, m2, id)
+	if status["state"] != "failed" || !strings.Contains(value.String(status["error"]), "pr_closed") {
+		t.Fatal(status)
+	}
+	state, err = storage.Read(filepath.Join(dir, "control.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldState, _ := value.Object(before)
+	if !value.Equal(state["tasks"], oldState["tasks"]) {
+		t.Fatal("PR association/resume reset sibling history", state)
+	}
+}
+func TestDevelopmentAdmissionAndLinkRejectScopeDamageAndMissingAuthority(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, scenario := range []string{"no permission", "foreign PR", "changed origin", "canceled", "damaged", "newer", "whole stop", "setup refresh"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			loc := storage.Locations{Home: t.TempDir()}
+			m := developmentManager(t, loc)
+			in := developmentInput(t)
+			m.GitHub = developmentGitHub(t, nil)
+			if scenario == "no permission" {
+				in.Development.LinkPR = false
+			}
+			if scenario == "whole stop" {
+				in.Request = "Stop this whole workflow"
+				in.DecisionPolicies = policyInput(t).DecisionPolicies
+				in.DecisionPolicies.Policies[0].Source.Quote = in.Request
+				in.DecisionPolicies.Policies[0].Instruction = in.Request
+				in.DecisionPolicies.Policies[0].Scope = policies.Scope{}
+				in.DecisionPolicies.Policies[0].Interpretation = "structured"
+				in.DecisionPolicies.Policies[0].StopWorkflow = true
+				in.DecisionPolicies.Policies[0].Ambiguity = ""
+			}
+			if scenario == "setup refresh" {
+				path, _ := (config.Loader{Locations: loc}).ScopePath("github.com/o/r")
+				if err := storage.Write(path, value.Map{"extensions": value.Map{"repository_setup": value.Map{"version": 1, "guidance_refresh": value.Map{"status": "failed", "source": "private-rules", "error": "unavailable"}}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			admitted, err := m.Start(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(admitted["id"])
+			status := developmentReleased(t, m, id)
+			if scenario == "whole stop" || scenario == "setup refresh" {
+				want := "decision-policy"
+				if scenario == "setup refresh" {
+					want = "setup"
+				}
+				if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != want {
+					t.Fatal(status)
+				}
+				if scenario == "setup refresh" {
+					return
+				}
+			}
+			pr := "https://github.com/o/r/pull/9"
+			switch scenario {
+			case "foreign PR":
+				pr = "https://github.com/other/r/pull/9"
+			case "changed origin":
+				pluginGit(t, in.Directory, "remote", "set-url", "origin", "https://github.com/other/r.git")
+			case "canceled":
+				control, _ := tasks.OpenWorkflow(loc, id, in.Directory)
+				if err = control.Transition(ctx, "canceled"); err != nil {
+					t.Fatal(err)
+				}
+			case "damaged", "newer":
+				path := filepath.Join(m.root, id, "run.json")
+				row, err := storage.Read(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := value.Obj(row["development"])
+				if scenario == "damaged" {
+					a["text"] = "changed original"
+				} else {
+					a["version"] = 2
+				}
+				if err = storage.Write(path, row); err != nil {
+					t.Fatal(err)
+				}
+				before, _ := os.ReadFile(path)
+				if _, err = m.Status(id); err == nil {
+					t.Fatal("damaged source inspected as valid")
+				}
+				if _, err = m.Resume(ctx, id, tasks.Continuation{}); err == nil {
+					t.Fatal("damaged source resumed")
+				}
+				after, _ := os.ReadFile(path)
+				if !bytes.Equal(before, after) {
+					t.Fatal("damaged source reset")
+				}
+			}
+			if _, err = m.LinkDevelopmentPR(ctx, id, pr); err == nil {
+				t.Fatal("unsafe association accepted", scenario)
+			}
+		})
+	}
+}
+func TestDevelopmentIssueAdmissionUsesExactSourceAndRejectsConflicts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, scenario := range []string{"valid", "title only", "wrong number", "PR disguised as issue", "foreign issue", "ambiguous", "overflow number"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			m := developmentManager(t, storage.Locations{Home: t.TempDir()})
+			in := developmentInput(t)
+			in.Development.Issue = "https://github.com/o/r/issues/7"
+			in.Request = "Implement " + in.Development.Issue
+			if scenario == "foreign issue" {
+				in.Development.Issue = "https://github.com/other/r/issues/7"
+			}
+			if scenario == "ambiguous" {
+				in.Development.Issue = ""
+				in.Request += " and https://github.com/o/r/issues/8"
+			}
+			if scenario == "overflow number" {
+				in.Development.Issue = "https://github.com/o/r/issues/999999999999999999999999"
+			}
+			var calls atomic.Int32
+			m.GitHub = func(string, string) github.API {
+				return developmentAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+					calls.Add(1)
+					if method != "GET" || path != "repos/o/r/issues/7" {
+						t.Fatal(method, path)
+					}
+					row := value.Map{"number": json.Number("7"), "html_url": "https://github.com/o/r/issues/7", "updated_at": "2026-12-14T00:00:00Z", "title": "Original title", "body": "No checklist: preserve this exact body."}
+					switch scenario {
+					case "title only":
+						row["body"] = nil
+					case "wrong number":
+						row["number"] = 8
+					case "PR disguised as issue":
+						row["pull_request"] = value.Map{"url": "another"}
+					}
+					return row, nil
+				})
+			}
+			accepted, err := m.Start(ctx, in)
+			if scenario != "valid" && scenario != "title only" {
+				if err == nil {
+					t.Fatal("conflicting source accepted", accepted)
+				}
+				if (scenario == "foreign issue" || scenario == "ambiguous" || scenario == "overflow number") && calls.Load() != 0 {
+					t.Fatal("invalid source contacted GitHub")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			status := developmentReleased(t, m, value.String(accepted["id"]))
+			a := value.Obj(status["development"])
+			c := value.Obj(value.List(a["criteria"])[0])
+			if a["source"] != in.Development.Issue || a["source_version"] != "2026-12-14T00:00:00Z" {
+				t.Fatal(a)
+			}
+			if scenario == "title only" {
+				if a["text"] != "" || c["text"] != "Original title" || !strings.HasSuffix(value.String(c["source"]), "#title") {
+					t.Fatal(a)
+				}
+			} else if a["text"] != "No checklist: preserve this exact body." || c["text"] != a["text"] {
+				t.Fatal(a)
+			}
+		})
+	}
+}
+
+func TestDevelopmentAdmissionLookupKeepsUnrelatedScopesIsolated(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	// An identified unrelated legacy PR envelope with a newer schema is not
+	// loaded as this new development request's authority or history.
+	foreign := filepath.Join(m.root, tasks.ID(), "run.json")
+	if err := storage.Write(foreign, value.Map{"schema": 99, "input": value.Map{"skill": "dk-workflows:dk-pr-review", "directory": t.TempDir()}, "foreign": "retain"}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(foreign)
+	admitted, err := m.Start(context.Background(), developmentInput(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := developmentReleased(t, m, value.String(admitted["id"])); result["state"] != "blocked" {
+		t.Fatal(result)
+	}
+	after, _ := os.ReadFile(foreign)
+	if !bytes.Equal(before, after) {
+		t.Fatal("unrelated history changed")
+	}
+}
+
+func TestDevelopmentKeyedListingFindsOlderUncertainAdmission(t *testing.T) {
+	t.Parallel()
+	m := developmentManager(t, storage.Locations{Home: t.TempDir()})
+	in := developmentInput(t)
+	in.Development.AdmissionKey = "lost-response"
+	accepted, err := m.Start(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(accepted["id"])
+	developmentReleased(t, m, id)
+	// Later unrelated runs fill the ordinary page. They share the directory,
+	// proving the key is applied before the page limit rather than after it.
+	for n := 0; n < 21; n++ {
+		raw, err := os.ReadFile(filepath.Join(m.root, id, "run.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var later record
+		if err = decodeRecord(raw, &later); err != nil {
+			t.Fatal(err)
+		}
+		later.ID = tasks.ID()
+		later.Input = Input{Skill: "dk-workflows:dk-code-simplify", Directory: in.Directory, Request: "later unrelated request"}
+		later.Development = nil
+		later.DevelopmentPR = nil
+		later.ValidationVersion = 0
+		later.ValidationProfile = nil
+		later.Created = time.Now().UTC()
+		if err = storage.Write(filepath.Join(m.root, later.ID, "run.json"), later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := m.ListContext(context.Background(), in.Directory)
+	if err != nil || len(page) != 20 {
+		t.Fatal(page, err)
+	}
+	for _, row := range page {
+		if row["id"] == id {
+			t.Fatal("fixture did not fill later page")
+		}
+	}
+	recovered, err := m.ListAdmissionContext(context.Background(), in.Directory, "lost-response")
+	if err != nil || len(recovered) != 1 || recovered[0]["id"] != id {
+		t.Fatal("older uncertain admission hidden", recovered, err)
+	}
+}

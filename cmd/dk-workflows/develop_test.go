@@ -1,0 +1,251 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// Separate OS processes exercise the production CLI and plugin server with a
+// fixture-only gh on PATH. No live GitHub or native model call is possible.
+func TestDevelopmentProcessBoundary(t *testing.T) {
+	root := os.Getenv("DK_DEVELOP_FIXTURE")
+	if root == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	loc := storage.Locations{Home: filepath.Join(root, "private")}
+	var args []string
+	if err := json.Unmarshal([]byte(os.Getenv("DK_DEVELOP_ARGS")), &args); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	var err error
+	if len(args) > 0 && args[0] == "plugin" {
+		err = pluginCommand(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, loc)
+	} else {
+		err = command(ctx, args, os.Stdout, os.Stderr, loc)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	os.Exit(0)
+}
+func developmentChild(t *testing.T, root string, args ...string) (*exec.Cmd, func()) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	encoded, _ := json.Marshal(args)
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDevelopmentProcessBoundary$", "-test.timeout=14s")
+	child.Env = append(os.Environ(), "DK_DEVELOP_FIXTURE="+root, "DK_DEVELOP_ARGS="+string(encoded), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	child.WaitDelay = 250 * time.Millisecond
+	cleanup := isolateLifecycleHelper(child)
+	return child, func() { cancel(); cleanup() }
+}
+func developmentCLI(t *testing.T, root string, args ...string) value.Map {
+	t.Helper()
+	child, cleanup := developmentChild(t, root, append([]string{"develop"}, args...)...)
+	defer cleanup()
+	var out, diag bytes.Buffer
+	child.Stdout, child.Stderr = &out, &diag
+	if err := child.Run(); err != nil {
+		t.Fatal(err, out.String(), diag.String())
+	}
+	v, err := value.Object(out.Bytes())
+	if err != nil {
+		t.Fatal(err, out.String())
+	}
+	return v
+}
+func developmentCheckout(t *testing.T, root string) string {
+	t.Helper()
+	dir := filepath.Join(root, "checkout")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", "https://github.com/o/r.git"}} {
+		if _, err := tasks.Git(context.Background(), dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Any unplanned gh call exits nonzero. Every fixture call is read-only.
+	script := `#!/bin/sh
+[ "$5" = GET ] || exit 9
+printf '%s\n' "$6" >> "$(dirname "$0")/gh-reads"
+case "$6" in
+ repos/o/r/issues/7) printf '%s\n' '{"number":7,"html_url":"https://github.com/o/r/issues/7","updated_at":"2026-12-14T00:00:00Z","title":"Repair parser","body":"Acceptance criteria\n- [ ] Preserve bytes\n- [ ] Add regression test"}' ;;
+ repos/o/r/pulls/9) printf '%s\n' '{"number":9,"html_url":"https://github.com/o/r/pull/9","state":"open","draft":true,"merged":false,"user":{"id":7},"head":{"sha":"head","ref":"topic","repo":{"full_name":"o/r"}},"base":{"sha":"base","ref":"main","repo":{"full_name":"o/r"}}}' ;;
+ repos/o/r/git/ref/heads/main) printf '%s\n' '{"object":{"sha":"base"}}' ;;
+ repos/o/r/git/ref/heads/topic) printf '%s\n' '{"object":{"sha":"head"}}' ;;
+ *) exit 8 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(root, "gh"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"issue", "plain"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := developmentCheckout(t, root)
+			request := "Repair parser. Ask before changes to secret.go.\n- [ ] Preserve bytes\n- [ ] Add regression test\n$(original literal)"
+			source := ""
+			if kind == "issue" {
+				source = "https://github.com/o/r/issues/7"
+				request = "Implement " + source + ". Ask before changes to secret.go.\n$(original literal)"
+			}
+			in := plugin.Input{Directory: dir, Request: request, Development: &plugin.DevelopmentOptions{AdmissionKey: kind + "-intent", Issue: source, LinkPR: true}, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{{ID: "secret", Source: policies.Source{Kind: "request", Quote: "Ask before changes to secret.go."}, Instruction: "Ask before changes to secret.go.", Scope: policies.Scope{Paths: []decisions.Selector{{Kind: "file", Path: "secret.go"}}}, Interpretation: "structured"}}}}
+			input := filepath.Join(root, "request.json")
+			if err := storage.Write(input, in); err != nil {
+				t.Fatal(err)
+			}
+			first := developmentCLI(t, root, "--input", input)
+			id := value.String(first["id"])
+			if len(id) != 32 || first["state"] != "blocked" || first["pr"] != "" || first["original_request"] != request {
+				t.Fatal(first)
+			}
+			admitted := value.Obj(first["development"])
+			rows := value.List(admitted["criteria"])
+			if admitted["kind"] != map[string]string{"issue": "issue", "plain": "request"}[kind] || len(rows) != 2 || value.Obj(rows[0])["text"] != "Preserve bytes" || value.Int(value.Obj(rows[0])["line"]) != map[string]int{"issue": 2, "plain": 2}[kind] || admitted["repository"] != "github.com/o/r" || admitted["source"] == "" || admitted["source_version"] == "" {
+				t.Fatal(first)
+			}
+			loc := storage.Locations{Home: filepath.Join(root, "private")}
+			stateRoot, _ := loc.Path("tasks")
+			runDir := filepath.Join(stateRoot, "plugin-runs", id)
+			original, _ := os.ReadFile(filepath.Join(runDir, "run.json"))
+			controlBefore, _ := os.ReadFile(filepath.Join(runDir, "control.json"))
+			// Lose the returned admission identity deliberately: a new server lists it.
+			child, cleanup := developmentChild(t, root, "plugin", "serve", "--runtime", filepath.Join(root, "missing-runtime"))
+			defer cleanup()
+			stdin, err := child.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, err := child.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var diag bytes.Buffer
+			child.Stderr = &diag
+			if err = child.Start(); err != nil {
+				t.Fatal(err)
+			}
+			encoder, decoder := json.NewEncoder(stdin), json.NewDecoder(stdout)
+			decoder.UseNumber()
+			call := func(method string, params any) value.Map {
+				t.Helper()
+				if err := encoder.Encode(value.Map{"jsonrpc": "2.0", "id": "call", "method": method, "params": params}); err != nil {
+					t.Fatal(err)
+				}
+				var reply value.Map
+				if err := decoder.Decode(&reply); err != nil {
+					t.Fatal(err, diag.String())
+				}
+				return value.Obj(reply["result"])
+			}
+			call("initialize", value.Map{"protocolVersion": "2025-06-18"})
+			if err = encoder.Encode(value.Map{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
+				t.Fatal(err)
+			}
+			invoke := func(name string, args any) value.Map {
+				t.Helper()
+				result := call("tools/call", value.Map{"name": name, "arguments": args})
+				if result["isError"] == true {
+					t.Fatal(result)
+				}
+				return value.Obj(result["structuredContent"])
+			}
+			listed := invoke("list_workflows", value.Map{"directory": dir, "admission_key": kind + "-intent"})
+			runs := value.List(listed["runs"])
+			if len(runs) != 1 || value.Obj(runs[0])["id"] != id {
+				t.Fatal("uncertain response created duplicate", listed)
+			}
+			status := invoke("workflow_status", value.Map{"id": id})
+			if !value.Equal(status["development"], first["development"]) || !value.Equal(status["original_authorization"], first["original_authorization"]) || !value.Equal(status["decision_policies"], first["decision_policies"]) {
+				t.Fatal("restart changed authority/source", status, first)
+			}
+			// Even an accidental identical admission is reconciled, without re-fetching.
+			in.Skill = config.DevelopSkill
+			duplicate := invoke("start_workflow", in)
+			if duplicate["id"] != id {
+				t.Fatal(duplicate)
+			}
+			invoke("resume_workflow", value.Map{"id": id})
+			for n := 0; n < 10; n++ {
+				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 1})
+				if status["state"] != "queued" && status["state"] != "running" {
+					break
+				}
+			}
+			if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "dk-workflows:dk-issue-alternatives" {
+				t.Fatal(status)
+			}
+			// A link may race only the owner's final release; wait is terminal before
+			// release, so use status until the ownership lock becomes available.
+			var linked value.Map
+			for n := 0; n < 100; n++ {
+				result := call("tools/call", value.Map{"name": "link_development_pr", "arguments": value.Map{"id": id, "pr": "https://github.com/o/r/pull/9"}})
+				if result["isError"] != true {
+					linked = value.Obj(result["structuredContent"])
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if value.Obj(linked["development_pr"])["url"] != "https://github.com/o/r/pull/9" || linked["pr"] != "" || linked["id"] != id {
+				t.Fatal(linked)
+			}
+			if err = stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err = child.Wait(); err != nil {
+				t.Fatal(err, diag.String())
+			}
+			after := developmentCLI(t, root, "status", "--id", id)
+			if !value.Equal(after["development"], first["development"]) || after["original_request"] != request || value.Obj(after["development_pr"])["url"] != "https://github.com/o/r/pull/9" {
+				t.Fatal(after)
+			}
+			retained, err := storage.Read(filepath.Join(runDir, "run.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if value.Obj(retained["input"])["pr"] != nil || value.Obj(value.Obj(retained["input"])["inputs"])["large"] != json.Number("9007199254740993") {
+				t.Fatal("original task identity/JSON integer changed", retained)
+			}
+			beforeMap, _ := value.Object(original)
+			if !value.Equal(beforeMap["input"], retained["input"]) {
+				t.Fatal("PR association rewrote original input")
+			}
+			controlAfter, _ := os.ReadFile(filepath.Join(runDir, "control.json"))
+			if !bytes.Equal(controlBefore, controlAfter) {
+				t.Fatal("association/resume changed original control history", string(controlAfter))
+			}
+			reads, _ := os.ReadFile(filepath.Join(root, "gh-reads"))
+			if kind == "issue" && strings.Count(string(reads), "repos/o/r/issues/7") != 1 {
+				t.Fatal("admission re-fetched or duplicated source", string(reads))
+			}
+			if _, err = os.Stat(filepath.Join(root, "missing-runtime")); !os.IsNotExist(err) {
+				t.Fatal("admission launched model runtime", err)
+			}
+		})
+	}
+}

@@ -49,6 +49,9 @@ func Bundle() (map[string][]byte, error) {
 				}
 			}
 		}
+		if skill == config.DevelopSkill {
+			description = "Admit an issue or plain-language development request before a PR exists; Go preserves its identity, source criteria and original scoped authority."
+		}
 		quoted, _ := json.Marshal(description)
 		files["skills/"+name+"/SKILL.md"] = []byte(fmt.Sprintf(`---
 name: %s
@@ -64,6 +67,13 @@ For an explicit continuation, inspect the retained run with `+"`workflow_status`
 
 Relay the Go result or blocker. Go owns routing, configuration, state, budgets, task order, native workers, validation and publication gates. Do not perform these operations in the host agent, invoke workflow scripts, or replace a missing Go controller with host-managed work. If the MCP server is unavailable, report the installation problem; do not substitute another workflow plugin.
 `, name, quoted, skill))
+		if skill == config.DevelopSkill {
+			path := "skills/" + name + "/SKILL.md"
+			body := strings.Replace(string(files[path]), " and structured inputs.", ", structured inputs, structured decision_policies and development options (issue URL, caller admission_key and explicit local link_pr authorization).", 1)
+			body = strings.Replace(body, "and any explicit PR URL, options", "and explicit options", 1)
+			body = strings.Replace(body, "For a queued or running result,", "Keep the caller admission_key for this intent; a deliberately new request uses a new key. Leave pr empty at admission. Associate an eventual actual PR with link_development_pr and the existing ID only when the original request explicitly authorized local link_pr.\n\nFor a queued or running result,", 1)
+			files[path] = []byte(body)
+		}
 	}
 	return files, nil
 }

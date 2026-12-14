@@ -39,13 +39,14 @@ func tools() []tool {
 	id := func() value.Map { return value.Map{"type": "string", "pattern": "^[a-f0-9]{32}$"} }
 	result := []tool{
 		{"inspect_setup", "Read live setup guidance, scoped settings availability, validation recipes, prerequisites and integration gaps without writing or starting work.", object(value.Map{"directory": str(), "repository": str(), "upstream": str()}, "directory")},
-		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "validation": config.ValidationSchema(), "decision_policies": policies.Schema(), "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}, "reuse_contract": value.Map{"type": "string", "maxLength": 4096}, "managed_workspace": value.Map{"type": "boolean"}}, "skill", "request", "directory")},
+		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "validation": config.ValidationSchema(), "decision_policies": policies.Schema(), "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}, "reuse_contract": value.Map{"type": "string", "maxLength": 4096}, "managed_workspace": value.Map{"type": "boolean"}, "development": DevelopmentSchema()}, "skill", "request", "directory")},
+		{"link_development_pr", "Associate an actual live PR with the same development request, only under its original local-link authorization. Never creates a PR or changes task identities.", object(value.Map{"id": id(), "pr": str()}, "id", "pr")},
 		{"answer_workflow", "Record one explicit user clarification for its exact retained policy question. This does not resume or grant action permission.", object(value.Map{"id": id(), "question": str(), "governing": str(), "statement": str(), "interpretation": str()}, "id", "question", "governing", "statement", "interpretation")},
 		{"workflow_status", "Read a retained run and its terminal result. Interrupted work is never replayed.", object(value.Map{"id": id()}, "id")},
 		{"wait_workflow", "Wait up to 20 seconds for the same Go-owned run. A wait cancellation cancels only waiting. Repeat waiting on the same id while queued or running.", object(value.Map{"id": id(), "wait_seconds": value.Map{"type": "integer", "minimum": 0, "maximum": 20}}, "id")},
 		{"resume_workflow", "Continue the same retained request and budgets. Completed work is preserved; interrupted native work requires its matching recovery claim; a failed task without an active claim requires explicit retry.", object(value.Map{"id": id(), "retry": value.Map{"type": "boolean"}, "recover": str()}, "id")},
 		{"cancel_workflow", "Cancel a run owned by this plugin server, preserving accepted native receipts and results.", object(value.Map{"id": id()}, "id")},
-		{"list_workflows", "Inspect the newest 20 retained runs, for example after an uncertain start response. Does not start or resume work.", object(value.Map{"directory": str()})},
+		{"list_workflows", "Inspect the newest 20 retained runs, optionally filtered by caller admission_key before truncation, for example after an uncertain start response. Does not start or resume work.", object(value.Map{"directory": str(), "admission_key": value.Map{"type": "string", "maxLength": 128}})},
 	}
 	for _, name := range decisions.ToolNames {
 		result = append(result, tool{name, "Read private repository commitments or typed evidence, applicability and proof handles. Pages are capped at 8 KB. Knowledge grants no authority or permission. Search never starts bootstrap or changes scope.", decisions.ToolSchema(name)})
@@ -334,6 +335,16 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 			return decisions.ReadTool(ctx, m.locations, name, args)
 		}
 	}
+	if name == "link_development_pr" {
+		var p struct {
+			ID string `json:"id"`
+			PR string `json:"pr"`
+		}
+		if err := json.Unmarshal(args, &p); err != nil {
+			return nil, err
+		}
+		return m.LinkDevelopmentPR(ctx, p.ID, p.PR)
+	}
 	if name == "answer_workflow" {
 		var p struct {
 			ID             string `json:"id"`
@@ -373,11 +384,12 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 		return m.Start(ctx, in)
 	}
 	var p struct {
-		Retry     bool   `json:"retry"`
-		Recover   string `json:"recover"`
-		ID        string `json:"id"`
-		Directory string `json:"directory"`
-		Wait      *int   `json:"wait_seconds"`
+		AdmissionKey string `json:"admission_key"`
+		Retry        bool   `json:"retry"`
+		Recover      string `json:"recover"`
+		ID           string `json:"id"`
+		Directory    string `json:"directory"`
+		Wait         *int   `json:"wait_seconds"`
 	}
 	if json.Unmarshal(args, &p) != nil {
 		return nil, errors.New("invalid workflow input")
@@ -396,7 +408,7 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 	case "cancel_workflow":
 		return m.CancelContext(ctx, p.ID)
 	case "list_workflows":
-		rows, err := m.ListContext(ctx, p.Directory)
+		rows, err := m.ListAdmissionContext(ctx, p.Directory, p.AdmissionKey)
 		return value.Map{"runs": rows}, err
 	}
 	return nil, errors.New("unknown workflow tool")

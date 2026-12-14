@@ -863,3 +863,43 @@ capabilities without loading repository guidance in that directory. Role text an
 invocation options cannot select this boundary; ordinary workers continue to
 consume custom source selections. Original broker, proof, authority and context
 limits remain unchanged.
+
+
+Development intake extends the existing plugin-runs envelope and Workflow control.
+`develop` and thin `dk-develop` submit the same original Input through Start;
+status/wait/list/cancel/resume retain E1 ownership and continuation semantics.
+A versioned development admission pins its original normalized input digest,
+repository/upstream, exact issue body/title and source version, and deterministic
+line-sourced checklist candidates (or the full request/body/title when no checklist
+exists). Original request text remains authority; issue text is requirement
+evidence and grants no permissions. Local `link_pr` authority is explicit in the
+original development options. The optional caller admission key distinguishes
+intentionally new requests with identical wording; reuse of one key with changed
+instructions/permissions is rejected. Exact normalized duplicate submissions
+reconcile to the original accepted run under a cross-host admission lock. Recovery
+uses list/status, never another start. No new task namespace or early PR identity
+is created.
+
+Admission source snapshots avoid re-fetching/reinterpreting an issue after a lost
+response; they establish original requirements, not current issue freshness for
+future semantic work. The initial deterministic development controller rechecks
+repository scope, original decision-policy stops and live setup blockers, then
+blocks at the unavailable E2.2 issue-alternatives prerequisite without native
+execution. It does not claim implementation/draft publication/iteration readiness.
+Future stages must consume the retained admission and apply their own selected
+source freshness, task/native and publication gates.
+
+`link_development_pr` / `develop link` is an idempotent local association under
+the existing workflow owner lock. Original local-link authorization and current
+repository/upstream scope are required; cancellation/whole-stop authority prevails.
+The existing live PR/ref observer verifies actual canonical repository identity,
+open/unmerged state and branch availability. Conflicting replacement is rejected.
+The link retains only URL and historical head/base/time evidence in the existing
+run envelope. Original Input.PR stays empty, control/task IDs and immutable
+outcomes stay byte-identical, and PR task manifests are neither moved nor renamed.
+Lost local-write responses reconcile through status or the same link; no external
+mutation occurs. GitHub reads are not an atomic snapshot; subsequent development
+continuation observes the linked PR lifecycle again and cannot reuse the link as
+current publication/readiness proof. Offline CLI/MCP process-restart fixtures,
+source/authority failure cases and consumed-retry/interrupted-sibling fixtures
+establish these boundaries without provider spending or live fixture mutations.
