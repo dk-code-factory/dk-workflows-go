@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -590,4 +591,38 @@ func TestResumeActiveTerminalCICannotReturnHistoricalReadiness(t *testing.T) {
 		t.Fatal("active terminal shortcut granted readiness", err)
 	}
 	j.cancel()
+}
+
+func TestRetainedJSONNumbersPreserveNewPrecisionAndLegacyIdentity(t *testing.T) {
+	t.Parallel()
+	for _, precise := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "precise"}[precise], func(t *testing.T) {
+			in := inputFixture(t)
+			in.Inputs = value.Map{"version": 1, "large": json.Number("9007199254740993")}
+			version := 1
+			if !precise {
+				version = 0
+				in.Inputs = value.Map{"version": float64(1), "large": float64(9007199254740992)}
+			}
+			original := record{Schema: 1, JSONNumbers: version, ID: tasks.ID(), Input: in, State: "succeeded"}
+			b, err := value.Canonical(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var restored record
+			if err = decodeRecord(b, &restored); err != nil {
+				t.Fatal(err)
+			}
+			if !value.Equal(original.Input, restored.Input) || !value.Equal(original.Input.Inputs, restored.Input.Inputs) {
+				t.Fatal("retained numeric assignment identity changed", original.Input, restored.Input)
+			}
+			if precise && !value.Equal(restored.Input.Inputs["large"], json.Number("9007199254740993")) {
+				t.Fatal("large original integer rounded", restored.Input.Inputs)
+			}
+		})
+	}
+	var rejected record
+	if err := decodeRecord([]byte(`{"schema":1,"json_numbers":2}`), &rejected); err == nil {
+		t.Fatal("newer number representation accepted")
+	}
 }

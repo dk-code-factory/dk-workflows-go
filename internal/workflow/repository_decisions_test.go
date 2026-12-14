@@ -192,9 +192,17 @@ func TestDecisionInvestigatorIsolationReceiptsAndReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	loader := config.Loader{Locations: loc}
+	admission := config.Admission{ID: "investigator-selection", Scope: "github.com/o/r", Domain: "instruction-sources", Expected: value.MustDigest(value.Map{}), Patch: value.Map{"version": 1, "repository": "github.com/o/r", "policy": value.Map{"mode": "custom", "include": []any{"AGENTS.md"}, "exclude": []any{}}}, Request: "Use repository guidance for repository work", Source: "user:original", Quote: "Use repository guidance"}
+	if _, err := loader.Admit(ctx, admission); err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
-	base := &SDKWorker{Provider: agents.Codex, Model: "fixture-model", Config: config.Loader{Locations: loc}, Backend: leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
+	base := &SDKWorker{Provider: agents.Codex, Model: "fixture-model", Config: config.Loader{Locations: loc}, Repository: "github.com/o/r", Backend: leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
 		calls.Add(1)
+		if strings.Contains(r.Prompt, "ambient instructions must not load") {
+			return agents.Response{}, fmt.Errorf("investigator adopted ambient repository guidance")
+		}
 		payload, err := value.Object([]byte(r.Prompt))
 		if err != nil || payload["role"] != "repository-decision-verify" {
 			return agents.Response{}, fmt.Errorf("investigator lost its phase role: %v: %v", payload, err)
@@ -634,5 +642,229 @@ func TestSemanticMatcherRecoversMiddleBatchAndContinues(t *testing.T) {
 	invalid := &DecisionInvestigator{Base: base, Store: s, Locations: loc, Start: tasks.StartOptions{Recover: "not-an-active-claim"}}
 	if _, err := invalid.Match(ctx, "different query", docs); err == nil || calls.Load() != 6 {
 		t.Fatal("unmatched recovery ID was silently discarded", err, calls.Load())
+	}
+}
+
+func TestDecisionInvestigatorCheckoutPrerequisitesAndFreshReuse(t *testing.T) {
+	t.Parallel()
+	for _, during := range []bool{false, true} {
+		t.Run(fmt.Sprint("during-execution=", during), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			root := t.TempDir()
+			if _, err := tasks.Git(ctx, root, "init"); err != nil {
+				t.Fatal(err)
+			}
+			directory := filepath.Join(root, "pkg")
+			if err := os.MkdirAll(directory, 0700); err != nil {
+				t.Fatal(err)
+			}
+			const prerequisite = "PREREQUISITE_TEXT_MUST_NOT_BE_DISCLOSED_OR_RETAINED"
+			const ambient = "CHECKOUT_GUIDANCE_MUST_NOT_BYPASS_BROKER"
+			setupWrite(t, root, "repo-tool.conf", prerequisite)
+			setupWrite(t, root, "AGENTS.md", ambient)
+			loader := config.Loader{Locations: loc}
+			repo := "github.com/o/r"
+			settings := value.Map{"extensions": value.Map{"repository_setup": value.Map{"version": 1, "environment": []any{value.Map{"name": "repo-tool.conf", "kind": "file", "required": true, "skills": []any{config.RepoDecisions}}, value.Map{"name": "unrelated-missing.conf", "kind": "file", "required": true, "skills": []any{"example:unrelated"}}}}}}
+			path, err := loader.ScopePath(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := storage.Write(path, settings); err != nil {
+				t.Fatal(err)
+			}
+			s, err := decisions.New(loc, repo, directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			base := &SDKWorker{Config: loader, Repository: repo, Directory: directory, Provider: agents.Codex, Model: "fixture-model"}
+			base.Backend = leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
+				calls.Add(1)
+				if r.Agent.Directory == directory || r.Agent.Directory == root || !strings.HasPrefix(r.Agent.Directory, s.Root+string(filepath.Separator)) {
+					return agents.Response{}, fmt.Errorf("native investigator escaped isolation: %s", r.Agent.Directory)
+				}
+				entries, err := os.ReadDir(r.Agent.Directory)
+				if err != nil || len(entries) != 0 {
+					return agents.Response{}, fmt.Errorf("native session not private and empty: %v %v", entries, err)
+				}
+				payload, err := value.Object([]byte(r.Prompt))
+				if err != nil {
+					return agents.Response{}, err
+				}
+				encoded, _ := value.Canonical(value.Map{"prompt": payload, "agent": r.Agent.Instructions})
+				if strings.Contains(string(encoded), prerequisite) || strings.Contains(string(encoded), ambient) {
+					return agents.Response{}, fmt.Errorf("ambient/prerequisite text disclosed to native")
+				}
+				setup := value.Obj(payload["repository_setup"])
+				requirements := value.List(setup["requirements"])
+				currentFile, err := os.ReadFile(filepath.Join(root, "repo-tool.conf"))
+				if err != nil {
+					return agents.Response{}, err
+				}
+				if len(value.List(setup["sources"])) != 0 || len(requirements) != 1 || value.Obj(requirements[0])["fingerprint"] != value.Hash(currentFile) {
+					return agents.Response{}, fmt.Errorf("missing compact checkout prerequisite observation: %v", setup)
+				}
+				allowed := map[string]bool{}
+				for _, name := range []string{"read_decision_proof", "decision_git_history", "decision_source", "decision_pull_evidence", "decision_commit_pulls", "decision_find_statements", "read_decision_statement", "search_decisions", "get_decision", "resolve_decision_context", "search_knowledge", "get_knowledge", "resolve_knowledge_context"} {
+					allowed[name] = true
+				}
+				if len(r.Agent.Tools) != len(allowed) {
+					return agents.Response{}, fmt.Errorf("wrong broker tool count: %d", len(r.Agent.Tools))
+				}
+				for _, tool := range r.Agent.Tools {
+					if !allowed[tool.Name] {
+						return agents.Response{}, fmt.Errorf("unexpected native tool: %s", tool.Name)
+					}
+					delete(allowed, tool.Name)
+				}
+				if during {
+					if err := storage.Atomic(filepath.Join(root, "repo-tool.conf"), []byte("Changed prerequisite during native execution")); err != nil {
+						return agents.Response{}, err
+					}
+				}
+				return agents.Response{Text: `{"complete":true,"findings":[],"evidence":[],"summary":"fixture","supported":true,"explanation":"independent source verification"}`}, nil
+			})
+			worker := DecisionInvestigator{Base: base, Store: s, Locations: loc, Directory: directory, Start: tasks.StartOptions{Run: "prerequisite-run", Cycle: "original-cycle"}}
+			input := value.Map{"constraint": "Preserve independent proof checks"}
+			first, err := worker.Investigate(ctx, "verify", input)
+			store, openErr := tasks.NewRepository(loc, repo, directory)
+			if openErr != nil {
+				t.Fatal(openErr)
+			}
+			if during {
+				if err == nil || calls.Load() != 1 {
+					t.Fatal("changed prerequisite accepted or native result absent", first, err, calls.Load())
+				}
+				manifest, err := store.Read()
+				if err != nil || len(value.Obj(manifest["entries"])) != 1 {
+					t.Fatal(manifest, err)
+				}
+				for _, raw := range value.Obj(manifest["entries"]) {
+					entry := value.Obj(raw)
+					claim := value.Obj(entry["claim"])
+					if !value.Text(claim["id"]) || len(value.List(entry["attempts"])) != 1 || claim["stale_result"] == nil {
+						t.Fatal("acceptance lost original claim/attempt", entry)
+					}
+					retained, err := storage.Read(filepath.Join(store.Root, "results", value.String(value.Obj(claim["stale_result"])["file"])))
+					if err != nil || !value.Text(retained["original"]) || !value.Text(value.Obj(retained["native_receipt"])["taskId"]) {
+						t.Fatal("acceptance lost native original/receipt", retained, err)
+					}
+				}
+				before := value.MustDigest(manifest)
+				if _, err := worker.Investigate(ctx, "verify", input); err == nil || calls.Load() != 1 {
+					t.Fatal("stale claim replayed without recovery", err, calls.Load())
+				}
+				after, err := store.Read()
+				if err != nil || value.MustDigest(after) != before {
+					t.Fatal("stale inspection changed identities/budgets", after, err)
+				}
+				return
+			}
+			if err != nil || calls.Load() != 1 || !value.Text(first["execution_evidence"]) {
+				t.Fatal("valid checkout prerequisite blocked isolated investigator", first, err, calls.Load())
+			}
+			original, err := store.Read()
+			if err != nil || len(value.Obj(original["entries"])) != 1 {
+				t.Fatal(original, err)
+			}
+			savedOriginals := map[string]value.Map{}
+			for key, raw := range value.Obj(original["entries"]) {
+				saved, err := store.Saved(value.Obj(raw))
+				if err != nil || !value.Text(saved["original"]) {
+					t.Fatal(saved, err)
+				}
+				savedOriginals[key] = saved
+			}
+			second, err := worker.Investigate(ctx, "verify", input)
+			if err != nil || calls.Load() != 1 || first["execution_evidence"] != second["execution_evidence"] {
+				t.Fatal("unchanged prerequisite repeated native work/lost receipt", second, err, calls.Load())
+			}
+			for _, change := range []string{"changed", "missing", "malformed", "symlink"} {
+				if err := os.Remove(filepath.Join(root, "repo-tool.conf")); err != nil {
+					t.Fatal(err)
+				}
+				switch change {
+				case "changed":
+					setupWrite(t, root, "repo-tool.conf", "Changed prerequisite")
+				case "malformed":
+					setupWrite(t, root, "repo-tool.conf", "\x00invalid prerequisite")
+				case "symlink":
+					setupWrite(t, root, "other.conf", "replacement")
+					if err := os.Symlink("other.conf", filepath.Join(root, "repo-tool.conf")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				_, err := worker.Investigate(ctx, "verify", input)
+				if err == nil || calls.Load() != 1 {
+					t.Fatal("changed/unavailable prerequisite reused accepted work", change, err, calls.Load())
+				}
+				after, err := store.Read()
+				if err != nil || !value.Equal(original, after) {
+					t.Fatal("prerequisite refresh altered original identities/results/budgets", change, after, err)
+				}
+				for key, saved := range savedOriginals {
+					current, err := store.Saved(value.Obj(value.Obj(after["entries"])[key]))
+					if err != nil || !value.Equal(current, saved) {
+						t.Fatal("prerequisite failure rewrote original native evidence", key, err)
+					}
+				}
+				if change != "missing" {
+					if err := os.Remove(filepath.Join(root, "repo-tool.conf")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				setupWrite(t, root, "repo-tool.conf", prerequisite)
+			}
+			if err := filepath.WalkDir(store.Root, func(path string, entry os.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if entry.IsDir() {
+					return nil
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				if strings.Contains(string(data), prerequisite) || strings.Contains(string(data), ambient) {
+					return fmt.Errorf("source text retained in private investigator state: %s", path)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := worker.Investigate(ctx, "verify", input); err != nil || calls.Load() != 1 {
+				t.Fatal("restored exact prerequisite could not reuse original receipt", err, calls.Load())
+			}
+			// The existing controller cycle gate owns reassessment; a new cycle may
+			// consume the changed prerequisite without rewriting prior native evidence.
+			setupWrite(t, root, "repo-tool.conf", "Changed prerequisite for authorized reassessment")
+			worker.Start.Cycle = "refreshed-cycle"
+			refreshed, err := worker.Investigate(ctx, "verify", input)
+			if err != nil || calls.Load() != 2 || refreshed["execution_evidence"] == first["execution_evidence"] {
+				t.Fatal("new cycle did not refresh changed prerequisite", refreshed, err, calls.Load())
+			}
+			after, err := store.Read()
+			if err != nil || len(value.Obj(after["entries"])) != 1 {
+				t.Fatal(after, err)
+			}
+			state := value.Obj(value.Obj(after["runs"])["prerequisite-run"])
+			if !value.Equal(state["cycles"], []any{"original-cycle", "refreshed-cycle"}) {
+				t.Fatal("reassessment reset or repeated consumed cycle budget", state)
+			}
+			for key, saved := range savedOriginals {
+				entry := value.Obj(value.Obj(after["entries"])[key])
+				prior := value.Obj(value.Obj(original["entries"])[key])
+				if len(value.List(entry["attempts"])) != 2 || !value.Equal(value.List(entry["attempts"])[0], value.List(prior["attempts"])[0]) || !value.Equal(value.Obj(entry["components"])["task"], value.Obj(prior["components"])["task"]) {
+					t.Fatal("reassessment changed original identity or attempt", entry)
+				}
+				retained, err := storage.Read(filepath.Join(store.Root, "results", value.String(value.Obj(prior["result"])["file"])))
+				if err != nil || !value.Equal(retained, saved) {
+					t.Fatal("reassessment rewrote original native result/receipt", retained, err)
+				}
+			}
+		})
 	}
 }

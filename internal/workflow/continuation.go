@@ -62,7 +62,14 @@ func (w *SDKWorker) continuationCapture(ctx context.Context, request Request, co
 	if err != nil {
 		return captured, err
 	}
+	setup, err := w.repositorySetup(ctx, request)
+	if err != nil {
+		return captured, err
+	}
 	consumed := value.Map{"source_execution": captured.Fingerprint, "request": request, "options": options, "behavior": behavior, "runtime": runtime}
+	if setup != nil {
+		consumed["repository_setup"] = setup
+	}
 	if len(request.policyClarifications) > 0 {
 		consumed["decision_policy_clarifications"] = request.policyClarifications
 	}

@@ -155,7 +155,7 @@ func TestMCPInitializationValidationAndConcurrentWaitCancellation(t *testing.T) 
 	}
 	c.initialize(t)
 	c.send(t, "tools", "tools/list", nil)
-	if len(value.List(value.Obj(c.reply(t)["result"])["tools"])) != 13 {
+	if len(value.List(value.Obj(c.reply(t)["result"])["tools"])) != 14 {
 		t.Fatal("wrong tool catalog")
 	}
 	c.send(t, "bad", "tools/call", toolParams("start_workflow", value.Map{"skill": "unknown", "credential": "must-not-be-echoed"}))

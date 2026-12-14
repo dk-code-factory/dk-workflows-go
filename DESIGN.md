@@ -785,3 +785,81 @@ analysis cost exceeds record/hash maintenance; expiry and consumed record, proof
 or scope changes are the freshness boundary. Offline fixtures establish behavior,
 not measured API-dollar savings. Full flake diagnosis, versioned remote-document
 resolution and connector preflight remain E8.2/E8.3/E8.4.
+
+
+Repository setup and configuration admission are Go-owned. The existing scoped
+settings and repository instruction-policy files retain their paths, formats and
+precedence. Live read-only inventory preserves available scopes alongside explicit
+malformed/newer/unavailable blockers. It includes selected original guidance,
+validation location/exact Go recipes and discovered manifest/CI evidence,
+environment presence and represented capability gaps. Discovery does not interpret
+prose as permission, execute discovered commands or claim phase-3 adapters exist.
+
+Sourced admission retains one immutable exact request/patch with changed-value
+preimages and original/result revision hashes under existing configuration-history.
+A compact applied receipt follows verified readback. These references avoid repeating
+configuration interpretation and duplicate replacements after a lost response;
+unrelated settings and whole effective-settings snapshots are not copied.
+Onboarding keeps only the existing outcome envelope's source/scope/manifest revision
+references and requirement observations. Full inventory expansion is a live direct
+CLI/MCP read. Managed input snapshots keep source references; SDK delivery reloads
+and validates original text transiently. Native originals retain their existing
+separate evidence contract. Freshness is the original request/source/target, exact revision and
+current authority. Pending operations reconcile exact original/result revisions;
+divergent outside writes and damaged history block without reset. Applied receipts
+cannot replay historical intent over later settings. Locks serialize Go writers;
+finite pre/post reads cannot eliminate races with arbitrary outside editors.
+No measured native API dollar savings are claimed.
+
+Runtime preparation, managed capture/acceptance and direct SDK/continuation paths
+consume current selected guidance and affected required prerequisites. Source
+choice uses the compatible repository-only override; default/reset requires no
+writes. Original source bytes and scoped hashes reach the SDK, while excluded
+sources and unrelated nested guidance stay outside its governing projection.
+Failed selected reads, explicit failed-refresh evidence and unavailable required
+capabilities block affected work; unaffected scoped leaves can continue. Empty
+default guidance preserves legacy inputs. Host priority and feedback-reply source
+boundaries remain unchanged. Admission never supplies task identity, permission,
+SourceDecision authority, flake waivers or new native budgets.
+
+
+Governing setup discovery omits full inventory/settings/manifest expansion. A
+validation preparation or refresh shares one command-local fresh snapshot across
+its selected recipes; execution independently rechecks the applicable source and
+requirement projection before and after every callback, including failed callbacks.
+Original results and executor errors are retained, with any setup failure joined
+to the executor error. Bindings resolve in the task working directory before
+translation to inventory-root coordinates.
+An ephemeral ancestor index replaces the guidance-by-expanded-path scan, with
+memoized directory probes and deterministic projection work-count coverage. The
+physical scope resolver is the existing bounded task-selection resolver, preserving
+logical paths, physical
+routes, escape/cycle checks and unchanged sibling isolation. Work-count fixtures
+bound discovery per batch without using a global cache or timing assertions.
+Zero-loader instruction-only SDK preparation resolves normal read-only default
+locations; explicit location failures and malformed/newer settings remain errors.
+Source-policy envelopes require all three exact fields; an absent policy cannot
+be interpreted as the explicit-null legacy reset. Isolated decision investigators
+receive a controller-private checkout context for repository-relative prerequisites,
+separate from their empty native directory and broker-only tool permissions.
+Compact prerequisite observations bind their existing managed capture before
+admission, acceptance and reuse. Changes follow existing cycle/recovery gates;
+source text, full settings snapshots and ambient guidance are not captured there.
+Standalone MCP decision reads propagate their already resolved repository/upstream
+context into isolated prerequisite setup and capture. Only missing SDK scopes are
+filled. The upstream context is transient, excluded from Store serialization and
+catalog identity; supplied scopes, authority policy and the shared SDK remain owned
+by their existing callers.
+
+New plugin envelopes mark exact JSON-number decoding to retain version identities
+and large original integers across process reopen. Legacy envelopes keep their
+original numeric contract and bytes; no history migration or permission change is
+implied. The small marker prevents numeric reinterpretation from changing retained
+assignment identity and repeating previously accepted work after restart.
+
+Broker-only investigators retain their existing trusted bounded SDK context and
+isolated directory. Their setup projection checks configuration/required
+capabilities without loading repository guidance in that directory. Role text and
+invocation options cannot select this boundary; ordinary workers continue to
+consume custom source selections. Original broker, proof, authority and context
+limits remain unchanged.

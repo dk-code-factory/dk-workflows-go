@@ -529,6 +529,9 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 			// during preparation. Once selected, even an empty handoff is pinned.
 			delete(after, "repository_decisions")
 		}
+		if _, selected := before["repository_setup"]; !selected {
+			delete(after, "repository_setup")
+		}
 		if !value.Equal(before, after) {
 			return nil, errors.New("consumed evidence changed since assignment preparation; stage needs-refresh")
 		}

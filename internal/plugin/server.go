@@ -14,6 +14,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -37,6 +38,7 @@ func tools() []tool {
 	}
 	id := func() value.Map { return value.Map{"type": "string", "pattern": "^[a-f0-9]{32}$"} }
 	result := []tool{
+		{"inspect_setup", "Read live setup guidance, scoped settings availability, validation recipes, prerequisites and integration gaps without writing or starting work.", object(value.Map{"directory": str(), "repository": str(), "upstream": str()}, "directory")},
 		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "validation": config.ValidationSchema(), "decision_policies": policies.Schema(), "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}, "reuse_contract": value.Map{"type": "string", "maxLength": 4096}, "managed_workspace": value.Map{"type": "boolean"}}, "skill", "request", "directory")},
 		{"answer_workflow", "Record one explicit user clarification for its exact retained policy question. This does not resume or grant action permission.", object(value.Map{"id": id(), "question": str(), "governing": str(), "statement": str(), "interpretation": str()}, "id", "question", "governing", "statement", "interpretation")},
 		{"workflow_status", "Read a retained run and its terminal result. Interrupted work is never replayed.", object(value.Map{"id": id()}, "id")},
@@ -345,9 +347,27 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 		}
 		return m.Answer(ctx, p.ID, policies.Answer{Question: p.Question, Governing: p.Governing, Statement: p.Statement, Interpretation: p.Interpretation})
 	}
+	if name == "inspect_setup" {
+		var p struct {
+			Directory  string `json:"directory"`
+			Repository string `json:"repository"`
+			Upstream   string `json:"upstream"`
+		}
+		if err := json.Unmarshal(args, &p); err != nil {
+			return nil, err
+		}
+		repository, upstream, err := github.RepositoryContext(ctx, p.Directory, p.Repository, "", p.Upstream)
+		if err != nil {
+			return nil, err
+		}
+		inventory, err := (config.Loader{Locations: m.locations}).InspectSetup(ctx, p.Directory, repository, upstream, nil)
+		return value.Map{"setup": inventory}, err
+	}
 	if name == "start_workflow" {
 		var in Input
-		if json.Unmarshal(args, &in) != nil {
+		decoder := json.NewDecoder(bytes.NewReader(args))
+		decoder.UseNumber()
+		if decoder.Decode(&in) != nil {
 			return nil, errors.New("invalid workflow input")
 		}
 		return m.Start(ctx, in)

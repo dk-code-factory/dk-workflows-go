@@ -242,7 +242,15 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 			if err := ctx.Err(); err != nil {
 				return tasks.Capture{}, err
 			}
-			return tasks.Capture{Cacheable: cacheable, Fingerprint: value.MustDigest(value.Map{"source": source, "recipe": validationRecipe(op), "selection": request.ValidationProfile.TargetedTests, "reuse_contract": b.ReuseContract})}, nil
+			setup, err := b.operationSetup(ctx, request, op)
+			if err != nil {
+				return tasks.Capture{}, err
+			}
+			consumed := value.Map{"source": source, "recipe": validationRecipe(op), "selection": request.ValidationProfile.TargetedTests, "reuse_contract": b.ReuseContract}
+			if setup != nil {
+				consumed["repository_setup"] = setup
+			}
+			return tasks.Capture{Cacheable: cacheable, Fingerprint: value.MustDigest(consumed)}, nil
 		}
 	}
 	return tasks.Capture{}, errors.New("unrecognized selected validation operation")
