@@ -2,7 +2,10 @@ package workflow
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -36,15 +39,31 @@ func setupPaths(ctx context.Context, directory string, paths *[]string) (*[]stri
 	return &result, nil
 }
 
-func setupProjection(ctx context.Context, inventory config.SetupInventory, request Request, paths *[]string, delivery bool) (value.Map, error) {
-	selected, err := setupPaths(ctx, inventory.Directory, paths)
+func setupProjection(ctx context.Context, inventory config.SetupInventory, directory string, request Request, paths *[]string, delivery bool) (value.Map, error) {
+	// Bindings and repository tools use task-directory coordinates. Resolve
+	// aliases there before translating names into the discovery inventory's root.
+	selected, err := setupPaths(ctx, directory, paths)
 	if err != nil {
 		return nil, err
 	}
-	if delivery {
-		return inventory.GoverningDeliveryFor(request.Invocation.Skill, selected)
+	if selected != nil && len(*selected) > 0 {
+		root, err := filepath.Abs(directory)
+		if err != nil {
+			return nil, err
+		}
+		root, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			return nil, err
+		}
+		for n, name := range *selected {
+			rel, err := filepath.Rel(inventory.Directory, filepath.Join(root, filepath.FromSlash(name)))
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return nil, errors.New("task source is outside setup inventory")
+			}
+			(*selected)[n] = filepath.ToSlash(rel)
+		}
 	}
-	return inventory.GoverningFor(request.Invocation.Skill, selected)
+	return inventory.GoverningForContext(ctx, request.Invocation.Skill, selected, delivery)
 }
 
 func (w *SDKWorker) setupContext(ctx context.Context, request Request, delivery bool) (value.Map, error) {
@@ -66,5 +85,5 @@ func (w *SDKWorker) setupContext(ctx context.Context, request Request, delivery 
 	if err != nil {
 		return nil, err
 	}
-	return setupProjection(ctx, inventory, request, sourcePaths(request), delivery)
+	return setupProjection(ctx, inventory, w.Directory, request, sourcePaths(request), delivery)
 }

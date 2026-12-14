@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -106,100 +107,109 @@ func TestSetupFailedRefreshBlocksBeforeNative(t *testing.T) {
 }
 func TestSetupManagedRestartPreservesSiblingsAndOriginals(t *testing.T) {
 	t.Parallel()
-	f := newLifecycleFixture(t)
-	f.finishBlocked = true
-	setupWrite(t, f.directory, "src/AGENTS.md", "Preserve callbacks SETUP_GUIDANCE_TEXT_NOT_RETAINED")
-	setupWrite(t, f.directory, "other/AGENTS.md", "Preserve sibling")
-	setupWrite(t, f.directory, "src/input.go", "source")
-	setupWrite(t, f.directory, "other/input.go", "other")
-	if err := os.Symlink("src", filepath.Join(f.directory, "selected_alias")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tasks.Git(context.Background(), f.directory, "add", "selected_alias"); err != nil {
-		t.Fatal(err)
-	}
-	runtime := Runtime{Engine: &Engine{Config: f.definition.Config}, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}
-	f.definition.Refresh = runtime.RefreshSetupContext
-	f.before = runtime.RefreshSetupContext
-	f.requestOverride = func(r Request) Request {
-		r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}, value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}}
-		r.Inputs = value.Map{"task_dependencies": value.Map{"1": []any{}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{"selected_alias/input.go"}, "inputs": []any{}}, "1": value.Map{"paths": []any{"other/input.go"}, "inputs": []any{}}}}
-		return r
-	}
-	f.configure = func(_ *Engine, m *ManagedWorker) {
-		sdk := &SDKWorker{Config: f.definition.Config, Directory: f.directory, Repository: "github.com/o/r", Provider: agents.Claude, Model: "fixture"}
-		sdk.OnResult = sdk.RecordResult
-		sdk.Backend = leafBackend(func(_ context.Context, n agents.Request) (agents.Response, error) {
-			payload, err := value.Object([]byte(n.Prompt[strings.IndexByte(n.Prompt, '{'):]))
-			if err != nil {
-				return agents.Response{}, err
+	for _, scope := range []string{"root", "subdirectory"} {
+		t.Run(scope, func(t *testing.T) {
+			f := newLifecycleFixture(t)
+			if scope == "subdirectory" {
+				setupWrite(t, f.directory, "src/input.go", "wrong same-named checkout-root source")
+				f.directory = filepath.Join(f.directory, "pkg")
+				f.definition.Directory = f.directory
 			}
-			id := value.String(payload["assignment"])
-			f.counts[id]++
-			return agents.Response{Text: completionFixtureJSON(`{"complete":true,"findings":[],"evidence":[],"summary":"fixture"}`)}, nil
+			f.finishBlocked = true
+			setupWrite(t, f.directory, "src/AGENTS.md", "Preserve callbacks SETUP_GUIDANCE_TEXT_NOT_RETAINED")
+			setupWrite(t, f.directory, "other/AGENTS.md", "Preserve sibling")
+			setupWrite(t, f.directory, "src/input.go", "source")
+			setupWrite(t, f.directory, "other/input.go", "other")
+			if err := os.Symlink("src", filepath.Join(f.directory, "selected_alias")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tasks.Git(context.Background(), f.directory, "add", "selected_alias"); err != nil {
+				t.Fatal(err)
+			}
+			runtime := Runtime{Engine: &Engine{Config: f.definition.Config}, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}
+			f.definition.Refresh = runtime.RefreshSetupContext
+			f.before = runtime.RefreshSetupContext
+			f.requestOverride = func(r Request) Request {
+				r.Invocation.Options["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}, value.Map{"skill": "dk-workflows:dk-plain-english", "role": "verifier"}}
+				r.Inputs = value.Map{"task_dependencies": value.Map{"1": []any{}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{"selected_alias/input.go"}, "inputs": []any{}}, "1": value.Map{"paths": []any{"other/input.go"}, "inputs": []any{}}}}
+				return r
+			}
+			f.configure = func(_ *Engine, m *ManagedWorker) {
+				sdk := &SDKWorker{Config: f.definition.Config, Directory: f.directory, Repository: "github.com/o/r", Provider: agents.Claude, Model: "fixture"}
+				sdk.OnResult = sdk.RecordResult
+				sdk.Backend = leafBackend(func(_ context.Context, n agents.Request) (agents.Response, error) {
+					payload, err := value.Object([]byte(n.Prompt[strings.IndexByte(n.Prompt, '{'):]))
+					if err != nil {
+						return agents.Response{}, err
+					}
+					id := value.String(payload["assignment"])
+					f.counts[id]++
+					return agents.Response{Text: completionFixtureJSON(`{"complete":true,"findings":[],"evidence":[],"summary":"fixture"}`)}, nil
+				})
+				m.Worker = sdk
+			}
+			if out, err := f.run(tasks.Continuation{}); err != nil || !out.Complete {
+				t.Fatal(out, err)
+			}
+			if err := filepath.WalkDir(filepath.Join(f.store.Root, "inputs"), func(path string, entry os.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if entry.IsDir() {
+					return nil
+				}
+				b, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				if strings.Contains(string(b), "SETUP_GUIDANCE_TEXT_NOT_RETAINED") {
+					return fmt.Errorf("guidance text persisted in managed snapshot %s", path)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before, err := f.store.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			originals := map[string]value.Map{}
+			for k, v := range value.Obj(before["entries"]) {
+				saved, err := f.store.Saved(value.Obj(v))
+				if err != nil {
+					t.Fatal(err)
+				}
+				originals[k] = saved
+			}
+			if out, err := f.resume(t, tasks.Continuation{}); err != nil || !out.Complete {
+				t.Fatal("unchanged restart failed", out, err)
+			}
+			setupWrite(t, f.directory, "src/AGENTS.md", "Changed callback rule")
+			out, err := f.resume(t, tasks.Continuation{})
+			rows := lifecycleTasks(t, out)
+			if err == nil || len(rows) != 2 || !strings.Contains(rows[0].Error, "needs-refresh") || !rows[1].Reused {
+				t.Fatal("guidance change did not preserve unrelated sibling", out, err)
+			}
+			after, err := f.store.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !value.Equal(before["runs"], after["runs"]) {
+				t.Fatal("setup refresh reset or consumed budgets")
+			}
+			for key, original := range originals {
+				current, err := f.store.Saved(value.Obj(value.Obj(after["entries"])[key]))
+				if err != nil || !value.Equal(current, original) {
+					t.Fatal("original lost", key, err)
+				}
+			}
+			if f.counts[f.id+"/0"] != 1 || f.counts[f.id+"/1"] != 1 {
+				t.Fatal("native work replayed", f.counts)
+			}
+			if _, err := os.Stat(filepath.Join(f.directory, "src/AGENTS.md")); err != nil {
+				t.Fatal(err)
+			}
 		})
-		m.Worker = sdk
-	}
-	if out, err := f.run(tasks.Continuation{}); err != nil || !out.Complete {
-		t.Fatal(out, err)
-	}
-	if err := filepath.WalkDir(filepath.Join(f.store.Root, "inputs"), func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if strings.Contains(string(b), "SETUP_GUIDANCE_TEXT_NOT_RETAINED") {
-			return fmt.Errorf("guidance text persisted in managed snapshot %s", path)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	before, err := f.store.Read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	originals := map[string]value.Map{}
-	for k, v := range value.Obj(before["entries"]) {
-		saved, err := f.store.Saved(value.Obj(v))
-		if err != nil {
-			t.Fatal(err)
-		}
-		originals[k] = saved
-	}
-	if out, err := f.resume(t, tasks.Continuation{}); err != nil || !out.Complete {
-		t.Fatal("unchanged restart failed", out, err)
-	}
-	setupWrite(t, f.directory, "src/AGENTS.md", "Changed callback rule")
-	out, err := f.resume(t, tasks.Continuation{})
-	rows := lifecycleTasks(t, out)
-	if err == nil || len(rows) != 2 || !strings.Contains(rows[0].Error, "needs-refresh") || !rows[1].Reused {
-		t.Fatal("guidance change did not preserve unrelated sibling", out, err)
-	}
-	after, err := f.store.Read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !value.Equal(before["runs"], after["runs"]) {
-		t.Fatal("setup refresh reset or consumed budgets")
-	}
-	for key, original := range originals {
-		current, err := f.store.Saved(value.Obj(value.Obj(after["entries"])[key]))
-		if err != nil || !value.Equal(current, original) {
-			t.Fatal("original lost", key, err)
-		}
-	}
-	if f.counts[f.id+"/0"] != 1 || f.counts[f.id+"/1"] != 1 {
-		t.Fatal("native work replayed", f.counts)
-	}
-	if _, err := os.Stat(filepath.Join(f.directory, "src/AGENTS.md")); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -506,5 +516,186 @@ func TestSetupInvestigatorBoundaryRequiresTrustedSDKContext(t *testing.T) {
 	}
 	if _, _, err = sdk.Prepare(ctx, request); err == nil {
 		t.Fatal("trusted isolation bypassed required capability gate")
+	}
+}
+
+func TestSetupGitSubdirectorySDKCoordinatesAndAcceptance(t *testing.T) {
+	t.Parallel()
+	for _, binding := range []string{"file.go", "alias.go"} {
+		for _, change := range []string{"changed", "unreadable"} {
+			t.Run(binding+"/"+change, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				root := t.TempDir()
+				if _, err := tasks.Git(ctx, root, "init"); err != nil {
+					t.Fatal(err)
+				}
+				setupWrite(t, root, "file.go", "wrong root source")
+				setupWrite(t, root, "pkg/file.go", "task source")
+				setupWrite(t, root, "pkg/AGENTS.md", "Task directory guidance")
+				setupWrite(t, root, "pkg/actual/input.go", "task source")
+				setupWrite(t, root, "pkg/actual/AGENTS.md", "Physical alias guidance")
+				setupWrite(t, root, "other/file.go", "sibling")
+				setupWrite(t, root, "other/AGENTS.md", "Sibling guidance")
+				if err := os.Symlink("actual/input.go", filepath.Join(root, "pkg/alias.go")); err != nil {
+					t.Fatal(err)
+				}
+				calls := 0
+				sdk := &SDKWorker{Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, Directory: filepath.Join(root, "pkg"), Repository: "github.com/o/r", Provider: agents.Claude}
+				sdk.Tools = func(r Request) ([]agents.Tool, error) { return ScopedRepositoryTools(sdk.Directory, false, r) }
+				sdk.Backend = leafBackend(func(ctx context.Context, n agents.Request) (agents.Response, error) {
+					calls++
+					payload, err := value.Object([]byte(n.Prompt[strings.IndexByte(n.Prompt, '{'):]))
+					if err != nil {
+						return agents.Response{}, err
+					}
+					raw, _ := value.Canonical(value.Obj(payload["repository_setup"])["sources"])
+					text := string(raw)
+					expected := "Task directory guidance"
+					if payload["assignment"] == "sibling" {
+						expected = "Sibling guidance"
+					}
+					if !strings.Contains(text, expected) {
+						return agents.Response{}, fmt.Errorf("task-relative guidance missing: %s", text)
+					}
+					if payload["assignment"] != "sibling" {
+						if binding == "alias.go" && !strings.Contains(text, "Physical alias guidance") {
+							return agents.Response{}, fmt.Errorf("physical guidance missing: %s", text)
+						}
+						read := false
+						for _, tool := range n.Agent.Tools {
+							if tool.Name != "read_file" {
+								continue
+							}
+							args, _ := value.Canonical(value.Map{"path": binding})
+							result, err := tool.Execute(ctx, args)
+							if err != nil {
+								return agents.Response{}, err
+							}
+							encoded, _ := value.Canonical(result)
+							if !strings.Contains(string(encoded), "task source") || strings.Contains(string(encoded), "wrong root source") {
+								return agents.Response{}, fmt.Errorf("wrong task source: %s", encoded)
+							}
+							if _, err := tool.Execute(ctx, []byte(`{"path":"../file.go"}`)); err == nil {
+								return agents.Response{}, errors.New("setup enlarged repository tool scope")
+							}
+							read = true
+						}
+						if !read {
+							return agents.Response{}, errors.New("missing repository read tool")
+						}
+						changed := "Changed task directory guidance"
+						if change == "unreadable" {
+							changed = "\x00invalid task guidance"
+						}
+						if err := storage.Atomic(filepath.Join(root, "pkg/AGENTS.md"), []byte(changed)); err != nil {
+							return agents.Response{}, err
+						}
+					}
+					return agents.Response{Text: `{"complete":true,"findings":[],"evidence":["fixture"],"summary":"subdirectory"}`}, nil
+				})
+				paths := []string{binding}
+				request := Request{ID: "affected", Role: "verifier", Invocation: config.Invocation{Skill: "example:verify", Options: value.Map{}}, Binding: &StageBinding{Paths: &paths}}
+				out, err := sdk.Execute(ctx, request)
+				if err == nil || out.Complete || out.Evidence == "" || len(out.Original) == 0 || calls != 1 {
+					t.Fatal("subdirectory change accepted or original result lost", out, err, calls)
+				}
+				if change == "unreadable" {
+					again, err := sdk.Execute(ctx, request)
+					if err == nil || again.Accepted || calls != 1 {
+						t.Fatal("unreadable task guidance reached native", again, err, calls)
+					}
+				}
+				sdk.Directory = filepath.Join(root, "other")
+				sibling := []string{"file.go"}
+				request.ID = "sibling"
+				request.Binding = &StageBinding{Paths: &sibling}
+				out, err = sdk.Execute(ctx, request)
+				if err != nil || !out.Complete || calls != 2 {
+					t.Fatal("unaffected sibling blocked", out, err, calls)
+				}
+			})
+		}
+	}
+}
+
+func TestSetupGitSubdirectoryManagedAndValidationConsumers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	b, request, calls := validationFixture(t, "ci")
+	root := b.Directory
+	if _, err := tasks.Git(ctx, root, "init"); err != nil {
+		t.Fatal(err)
+	}
+	setupWrite(t, root, "pkg/regression_test.go", "task test")
+	setupWrite(t, root, "pkg/AGENTS.md", "Task validation guidance")
+	setupWrite(t, root, "other/AGENTS.md", "\x00unrelated unreadable guidance")
+	b.Directory = filepath.Join(root, "pkg")
+	b.Operations = b.Operations[:1]
+	paths := []string{"regression_test.go"}
+	request.Binding = &StageBinding{Paths: &paths}
+	runtime := Runtime{Engine: &Engine{Config: b.Config}, Directory: b.Directory, Repository: b.Repository}
+	managed, err := runtime.RefreshSetupContext(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := value.List(value.Obj(managed.Inputs["repository_setup"])["sources"])
+	if len(sources) != 1 || value.Obj(sources[0])["path"] != "pkg/AGENTS.md" || value.Text(value.Obj(sources[0])["text"]) {
+		t.Fatal("wrong managed task references", managed.Inputs)
+	}
+	tools, err := b.Tools(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupWrite(t, root, "pkg/AGENTS.md", "\x00unreadable task validation guidance")
+	if _, err := runtime.RefreshSetupContext(ctx, request); err == nil {
+		t.Fatal("managed task lost unreadable guidance blocker")
+	}
+	if _, err := runValidation(validationTool(t, tools, "run_validation"), b.Operations[0].ID); err == nil || *calls != 0 {
+		t.Fatal("validation missed task guidance blocker", err, *calls)
+	}
+}
+
+func TestSetupFailedValidationStillObservesPostCallback(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"unchanged", "changed", "unreadable"} {
+		t.Run(change, func(t *testing.T) {
+			b, request, calls := validationFixture(t, "ci")
+			b.Operations = b.Operations[:1]
+			setupWrite(t, b.Directory, "AGENTS.md", "Original guidance")
+			original := errors.New("original executor failure")
+			result := value.Map{"original_result": "retained"}
+			b.Operations[0].Execute = func(context.Context) (value.Map, error) {
+				*calls++
+				if change != "unchanged" {
+					text := "Changed guidance"
+					if change == "unreadable" {
+						text = "\x00invalid guidance"
+					}
+					if err := storage.Atomic(filepath.Join(b.Directory, "AGENTS.md"), []byte(text)); err != nil {
+						return result, errors.Join(original, err)
+					}
+				}
+				return result, original
+			}
+			var discoveries int
+			ctx := config.WithSetupWorkObserver(context.Background(), func(w config.SetupWork) { discoveries += w.Discoveries })
+			tools, err := b.Tools(ctx, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			discoveries = 0
+			args, _ := value.Canonical(value.Map{"operation": b.Operations[0].ID})
+			got, err := validationTool(t, tools, "run_validation").Execute(ctx, args)
+			if !errors.Is(err, original) || !value.Equal(got, result) || *calls != 1 || discoveries != 2 {
+				t.Fatal("failed callback skipped observation or lost original result/error", got, err, *calls, discoveries)
+			}
+			if change != "unchanged" && (!strings.Contains(err.Error(), "setup") || err == original) {
+				t.Fatal("freshness failure omitted", err)
+			}
+			if change == "unchanged" && err != original {
+				t.Fatal("unchanged setup changed original error", err)
+			}
+		})
 	}
 }

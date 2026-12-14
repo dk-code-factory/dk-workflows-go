@@ -424,7 +424,7 @@ func (r *Runtime) RefreshSetupContext(ctx context.Context, request Request) (Req
 	if err != nil {
 		return request, err
 	}
-	selected, err := setupProjection(ctx, inventory, request, sourcePaths(request), false)
+	selected, err := setupProjection(ctx, inventory, r.Directory, request, sourcePaths(request), false)
 	if err != nil {
 		return request, err
 	}

@@ -826,8 +826,14 @@ SourceDecision authority, flake waivers or new native budgets.
 Governing setup discovery omits full inventory/settings/manifest expansion. A
 validation preparation or refresh shares one command-local fresh snapshot across
 its selected recipes; execution independently rechecks the applicable source and
-requirement projection before and after the callback. The physical scope resolver
-is the existing bounded task-selection resolver, preserving logical paths, physical
+requirement projection before and after every callback, including failed callbacks.
+Original results and executor errors are retained, with any setup failure joined
+to the executor error. Bindings resolve in the task working directory before
+translation to inventory-root coordinates.
+An ephemeral ancestor index replaces the guidance-by-expanded-path scan, with
+memoized directory probes and deterministic projection work-count coverage. The
+physical scope resolver is the existing bounded task-selection resolver, preserving
+logical paths, physical
 routes, escape/cycle checks and unchanged sibling isolation. Work-count fixtures
 bound discovery per batch without using a global cache or timing assertions.
 Zero-loader instruction-only SDK preparation resolves normal read-only default

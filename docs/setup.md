@@ -185,9 +185,19 @@ without expanding dependency manifests or effective settings. One preparation or
 refresh batch shares one fresh discovery snapshot across its accepted recipes;
 there is no cross-command discovery cache. Each execution rechecks selected
 sources, physical routes and affected prerequisites before and after its callback.
+This includes failed callbacks: the original result and executor error remain
+available, and any post-callback setup failure is joined with that error.
 This bounds repository discovery by the batch rather than multiplying it by the
 number of validation recipes. Deterministic work-count fixtures cover that bound,
 not a timing or provider-cost claim.
+
+Bindings retain the task working directory used by repository tools. Discovery
+can inventory the enclosing Git root; guidance projection translates resolved
+logical and physical paths into that inventory's coordinates. A command-local
+ancestor index bounds projection work by path and scope depth, without comparing
+every discovered guidance source with every expanded source path. Directory
+probes are memoized within one projection. Unknown scope and an explicitly empty
+scope retain their separate meanings.
 
 Broker-only repository investigators keep their controller-selected isolated SDK
 context. They check configuration and required capabilities without adopting

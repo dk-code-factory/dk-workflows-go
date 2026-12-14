@@ -133,13 +133,33 @@ func TestConfigurationAdmissionRejectsChangedDamagedAndNewerState(t *testing.T) 
 		if err := os.WriteFile(p, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		a := testAdmission("invalid", repo, value.Map{}, value.Map{"validation": value.Map{"broad_location": "ci"}})
-		if _, err := l.Admit(context.Background(), a); err == nil {
-			t.Fatal("damaged scope was reset")
+		current, decodeErr := value.Object([]byte(raw))
+		// A repair would make the proposed value valid. The actual current
+		// revision must still be validated before intent or replacement writes.
+		patch := value.Map{"schema_version": 1, "skill_defaults": value.Map{}, "validation": value.Map{"broad_location": "ci"}}
+		if decodeErr != nil {
+			current = value.Map{}
 		}
-		b, _ := os.ReadFile(p)
-		if string(b) != raw {
-			t.Fatal("damaged scope mutated")
+		a := testAdmission("invalid", repo, current, patch)
+		var writes int
+		_, err := l.admit(context.Background(), a, func(string, any) error { writes++; return errors.New("unexpected admission write") })
+		if decodeErr == nil {
+			currentErr := l.validateAdmission(repo, "settings", current)
+			if currentErr == nil || err == nil || err.Error() != currentErr.Error() {
+				t.Fatal("matching revision did not reject actual current record", raw, err, currentErr)
+			}
+		} else if err == nil || strings.Contains(err.Error(), "configuration changed since") {
+			t.Fatal("malformed JSON did not reach parser rejection", err)
+		}
+		if writes != 0 {
+			t.Fatal("invalid current record wrote admission state", writes)
+		}
+		if _, err := l.AdmissionHistory(repo, "settings", a.ID); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("invalid current record retained intent", err)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil || string(b) != raw {
+			t.Fatal("damaged scope mutated", err)
 		}
 	}
 	if err := os.Remove(p); err != nil {

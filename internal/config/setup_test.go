@@ -2,8 +2,10 @@ package config
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -186,5 +188,98 @@ func TestSetupReplyBoundaryKeepsIntegrationRequirements(t *testing.T) {
 	}
 	if _, err = inventory.Governing("dk-workflows:dk-pr-feedback-reply"); err == nil {
 		t.Fatal("reply bypassed required unavailable integration")
+	}
+}
+
+func TestSetupProjectionWorkBoundAndScopeSemantics(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	setupFile(t, root, "src/one/file.go", "source")
+	setupFile(t, root, "other/file.go", "sibling")
+	if err := os.Symlink("src", filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	for _, packages := range []int{100, 1000} {
+		t.Run(fmt.Sprint(packages), func(t *testing.T) {
+			inventory := SetupInventory{Directory: root, Sources: []SetupSource{{Path: "AGENTS.md", Scope: ".", Selected: true, Text: "root"}}}
+			expanded := []string{"src"}
+			for n := 0; n < packages; n++ {
+				scope := fmt.Sprintf("src/pkg%d", n)
+				inventory.Sources = append(inventory.Sources, SetupSource{Path: scope + "/AGENTS.md", Scope: scope, Selected: true, Text: "selected"})
+				expanded = append(expanded, scope, scope+"/AGENTS.md")
+				for file := 0; file < 40; file++ {
+					expanded = append(expanded, fmt.Sprintf("%s/file%d.go", scope, file))
+				}
+			}
+			inventory.Sources = append(inventory.Sources, SetupSource{Path: "src/excluded/AGENTS.md", Scope: "src/excluded", Selected: false, Status: "unavailable"})
+			inventory.Unresolved = []value.Map{{"kind": "guidance", "source": "src/excluded/AGENTS.md", "reason": "excluded"}}
+			for _, paths := range [][]string{expanded, {"src"}} {
+				work := SetupWork{}
+				ctx := WithSetupWorkObserver(context.Background(), func(w SetupWork) {
+					work.Projections += w.Projections
+					work.ProjectionPaths += w.ProjectionPaths
+					work.ProjectionSteps += w.ProjectionSteps
+					work.ProjectionDirectoryReads += w.ProjectionDirectoryReads
+				})
+				// Model the initial, delivery and acceptance projections without any cache.
+				for projection := 0; projection < 3; projection++ {
+					got, err := inventory.GoverningForContext(ctx, "example:verify", &paths, projection == 1)
+					if err != nil || len(value.List(got["sources"])) != packages+1 {
+						t.Fatal("scaled projection dropped selected/root guidance or adopted exclusion", err)
+					}
+				}
+				if work.Projections != 3 || work.ProjectionPaths != 3*len(paths) || work.ProjectionSteps > 3*(4*len(paths)+4*len(inventory.Sources)) || work.ProjectionDirectoryReads > 3 {
+					t.Fatalf("projection multiplied sources by expanded paths: %+v, paths=%d sources=%d", work, len(paths), len(inventory.Sources))
+				}
+				t.Logf("packages=%d paths=%d sources=%d work=%+v cartesian_baseline_per_projection=%d", packages, len(paths), len(inventory.Sources), work, len(paths)*(packages+1))
+			}
+		})
+	}
+	inventory := SetupInventory{Directory: root, Sources: []SetupSource{
+		{Path: "AGENTS.md", Scope: ".", Selected: true},
+		{Path: "src/AGENTS.md", Scope: "src", Selected: true},
+		{Path: "src/one/AGENTS.md", Scope: "src/one", Selected: true},
+		{Path: "src/one/file.go/AGENTS.md", Scope: "src/one/file.go", Selected: true},
+		{Path: "src/one/file.go/deeper/AGENTS.md", Scope: "src/one/file.go/deeper", Selected: true},
+		{Path: "alias/one/AGENTS.md", Scope: "alias/one", Selected: true},
+		{Path: "other/AGENTS.md", Scope: "other", Selected: true},
+	}}
+	empty := []string{}
+	for _, paths := range []*[]string{nil, &empty, &[]string{"src"}, &[]string{"src/one/file.go"}, &[]string{"src/one/missing.go"}, &[]string{"alias"}, &[]string{"other/file.go"}} {
+		// Preserve the existing exact file, directory, nil and explicit-empty rules.
+		expected := []string{}
+		for _, s := range inventory.Sources {
+			applies := paths == nil || s.Scope == "."
+			if paths != nil {
+				for _, p := range *paths {
+					if p == s.Scope || strings.HasPrefix(p, s.Scope+"/") {
+						applies = true
+					}
+					if strings.HasPrefix(s.Scope, p+"/") {
+						info, err := os.Stat(filepath.Join(root, p))
+						applies = applies || (err == nil && info.IsDir())
+					}
+				}
+			}
+			if applies {
+				expected = append(expected, s.Path)
+			}
+		}
+		got, err := inventory.GoverningFor("example:verify", paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, source := range value.List(got["sources"]) {
+			names = append(names, value.String(value.Obj(source)["path"]))
+		}
+		if !value.Equal(names, expected) {
+			t.Fatal("scope projection semantics changed", paths, names, expected)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := inventory.GoverningForContext(ctx, "example:verify", &empty, false); err != context.Canceled {
+		t.Fatal("projection ignored cancellation", err)
 	}
 }

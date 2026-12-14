@@ -159,14 +159,18 @@ func (l Loader) InspectSetupRequirements(ctx context.Context, directory, reposit
 }
 
 type SetupWork struct {
-	Discoveries   int
-	Entries       int
-	ManifestReads int
+	Discoveries              int
+	Entries                  int
+	ManifestReads            int
+	Projections              int
+	ProjectionPaths          int
+	ProjectionSteps          int
+	ProjectionDirectoryReads int
 }
 type setupWorkObserver struct{}
 
 // WithSetupWorkObserver exposes deterministic work counts to trusted Go callers.
-// It neither changes discovery nor retains telemetry.
+// It neither changes discovery/projection nor retains telemetry.
 func WithSetupWorkObserver(ctx context.Context, observe func(SetupWork)) context.Context {
 	return context.WithValue(ctx, setupWorkObserver{}, observe)
 }
@@ -176,11 +180,7 @@ func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstrea
 	if guidance {
 		work.Discoveries = 1
 	}
-	defer func() {
-		if observe, ok := ctx.Value(setupWorkObserver{}).(func(SetupWork)); ok {
-			observe(work)
-		}
-	}()
+	defer func() { observeSetupWork(ctx, work) }()
 	i := SetupInventory{Repository: repository, Upstream: upstream, Complete: true, Policy: SourcePolicy{"all", []string{}, []string{}}, Sources: []SetupSource{}, Ancestors: []SetupSource{}, Settings: []Effective{}, DomainSettings: []value.Map{}, Scopes: []value.Map{}, Recipes: []value.Map{}, Environment: []SetupRequirement{}, Integrations: []SetupRequirement{}, Unresolved: []value.Map{}, HostLimitations: "Host instructions cannot be unloaded; ancestor inventory covers AGENTS.md only. Source choice grants no permissions. Text retains its documented scope and conditions."}
 	root, err := filepath.Abs(directory)
 	if err != nil {
@@ -600,36 +600,80 @@ func validateSetupExtension(v any) error {
 // this skill. Excluded evidence and unrelated optional capabilities are omitted.
 func (i SetupInventory) Governing(skill string) (value.Map, error) { return i.GoverningFor(skill, nil) }
 func (i SetupInventory) GoverningFor(skill string, paths *[]string) (value.Map, error) {
-	return i.governingFor(skill, paths, false)
+	return i.GoverningForContext(context.Background(), skill, paths, false)
 }
 func (i SetupInventory) GoverningDeliveryFor(skill string, paths *[]string) (value.Map, error) {
-	return i.governingFor(skill, paths, true)
+	return i.GoverningForContext(context.Background(), skill, paths, true)
 }
-func (i SetupInventory) governingFor(skill string, paths *[]string, delivery bool) (value.Map, error) {
+
+func observeSetupWork(ctx context.Context, work SetupWork) {
+	if observe, ok := ctx.Value(setupWorkObserver{}).(func(SetupWork)); ok {
+		observe(work)
+	}
+}
+
+// GoverningForContext projects one fresh inventory with a command-local path
+// index. Ancestor membership replaces the source-by-expanded-path product;
+// directory probes are memoized only for selected ancestors of guidance scopes.
+func (i SetupInventory) GoverningForContext(ctx context.Context, skill string, paths *[]string, delivery bool) (value.Map, error) {
+	work := SetupWork{Projections: 1}
+	defer func() { observeSetupWork(ctx, work) }()
+	ancestorNames, selectedNames := map[string]bool{}, map[string]bool{}
+	directories, probed := map[string]bool{}, map[string]bool{}
+	if paths != nil {
+		for _, path := range *paths {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			work.ProjectionPaths++
+			p := filepath.ToSlash(path)
+			selectedNames[p] = true
+			for {
+				work.ProjectionSteps++
+				if ancestorNames[p] {
+					break
+				}
+				ancestorNames[p] = true
+				if p == "." {
+					break
+				}
+				p = filepath.ToSlash(filepath.Dir(p))
+			}
+		}
+	}
+	applies := func(scope string) bool {
+		work.ProjectionSteps++
+		if paths == nil || scope == "." || ancestorNames[scope] {
+			return true
+		}
+		for p := filepath.ToSlash(filepath.Dir(scope)); p != "."; p = filepath.ToSlash(filepath.Dir(p)) {
+			work.ProjectionSteps++
+			if !selectedNames[p] {
+				continue
+			}
+			if !probed[p] {
+				work.ProjectionDirectoryReads++
+				info, err := os.Stat(filepath.Join(i.Directory, filepath.FromSlash(p)))
+				directories[p] = err == nil && info.IsDir()
+				probed[p] = true
+			}
+			if directories[p] {
+				return true
+			}
+		}
+		return false
+	}
 	selected := []SetupSource{}
 	replyBoundary := skill == "dk-workflows:dk-pr-feedback-reply"
 	for _, s := range i.Sources {
-		if s.Selected && !replyBoundary {
-			applies := paths == nil || s.Scope == "."
-			if paths != nil {
-				for _, p := range *paths {
-					p = filepath.ToSlash(p)
-					if p == s.Scope || strings.HasPrefix(p, s.Scope+"/") {
-						applies = true
-					}
-					if strings.HasPrefix(s.Scope, p+"/") {
-						if info, e := os.Stat(filepath.Join(i.Directory, p)); e == nil && info.IsDir() {
-							applies = true
-						}
-					}
-				}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if s.Selected && !replyBoundary && applies(s.Scope) {
+			if !delivery {
+				s.Text = ""
 			}
-			if applies {
-				if !delivery {
-					s.Text = ""
-				}
-				selected = append(selected, s)
-			}
+			selected = append(selected, s)
 		}
 	}
 	selectedPaths := map[string]bool{}

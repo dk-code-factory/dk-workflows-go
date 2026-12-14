@@ -342,17 +342,14 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			}
 		}
 		result, executeErr := op.Execute(ctx)
-		if executeErr != nil {
-			return result, executeErr
-		}
 		after, err := b.operationSetup(ctx, request, op)
 		if err != nil {
-			return result, err
+			return result, errors.Join(executeErr, err)
 		}
 		if !value.Equal(after, selected.setup) {
-			return result, errors.New("selected setup changed during validation execution; needs-refresh")
+			return result, errors.Join(executeErr, errors.New("selected setup changed during validation execution; needs-refresh"))
 		}
-		return result, nil
+		return result, executeErr
 	}})
 	return tools, nil
 }
@@ -378,5 +375,5 @@ func (b *ValidationBroker) operationSetupFrom(ctx context.Context, request Reque
 	if len(op.Paths) > 0 {
 		paths = &op.Paths
 	}
-	return setupProjection(ctx, *shared, request, paths, false)
+	return setupProjection(ctx, *shared, b.Directory, request, paths, false)
 }
