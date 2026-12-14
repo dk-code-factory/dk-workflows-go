@@ -699,3 +699,135 @@ func TestSetupFailedValidationStillObservesPostCallback(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupDocumentationAssetsDoNotBlockSelectedSDKGuidance(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"all", "human"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			directory := t.TempDir()
+			loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+			repo := "github.com/o/r"
+			setupWrite(t, directory, "src/file.go", "unrelated selected source")
+			texts := map[string]string{"CONTRIBUTING": "Exact extensionless contributor rule", "docs/development/README": "Conventional contributor directory readme", "DEVELOPMENT.en.rst": "Contributor prose variant rule", "docs/development/build.adoc": "Documentation contributor rule"}
+			for path, text := range texts {
+				setupWrite(t, directory, path, text)
+			}
+			setupWrite(t, directory, ".cursorrules", "Exact extensionless automation rule")
+			setupWrite(t, directory, ".cursor/rules/build.mdc", "Cursor automation rule")
+			for _, path := range []string{"docs/development/architecture.png", "docs/development/diagram.svg", "contributing-logo.png", "developmentHelper.go", ".cursor/rules/logo.png"} {
+				setupWrite(t, directory, path, "\x89PNG\x00ordinary asset")
+			}
+			setupWrite(t, directory, "docs/development/example.py", "print('ordinary example code')")
+			if mode == "human" {
+				a := config.Admission{ID: "human-mode", Scope: repo, Domain: "instruction-sources", Expected: value.MustDigest(value.Map{}), Patch: value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": mode, "include": []any{}, "exclude": []any{}}}, Request: "Select contributor guidance", Source: "user:original", Quote: "Select contributor guidance"}
+				if _, err := loader.Admit(ctx, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := 0
+			sdk := &SDKWorker{Config: loader, Directory: directory, Repository: repo, Provider: agents.Claude, Backend: leafBackend(func(_ context.Context, n agents.Request) (agents.Response, error) {
+				calls++
+				payload, err := value.Object([]byte(n.Prompt[strings.IndexByte(n.Prompt, '{'):]))
+				if err != nil {
+					return agents.Response{}, err
+				}
+				rows := value.List(value.Obj(payload["repository_setup"])["sources"])
+				expected := len(texts)
+				if mode == "all" {
+					expected += 2
+				}
+				if len(rows) != expected {
+					return agents.Response{}, fmt.Errorf("wrong guidance selection: %v", rows)
+				}
+				seen := map[string]string{}
+				for _, row := range rows {
+					source := value.Obj(row)
+					seen[value.String(source["path"])] = value.String(source["text"])
+				}
+				for path, text := range texts {
+					if seen[path] != text {
+						return agents.Response{}, fmt.Errorf("selected text not delivered: %s %v", path, seen)
+					}
+				}
+				if (seen[".cursor/rules/build.mdc"] != "") != (mode == "all") || (seen[".cursorrules"] != "") != (mode == "all") {
+					return agents.Response{}, fmt.Errorf("automation source choice changed: %v", seen)
+				}
+				return agents.Response{Text: `{"complete":true,"findings":[],"evidence":["fixture"],"summary":"selected contributor guidance"}`}, nil
+			})}
+			paths := []string{"src/file.go"}
+			out, err := sdk.Execute(ctx, Request{ID: "unrelated-source", Role: "verifier", Invocation: config.Invocation{Skill: "example:verify", Options: value.Map{}}, Binding: &StageBinding{Paths: &paths}})
+			if err != nil || !out.Complete || calls != 1 {
+				t.Fatal("ordinary documentation assets blocked native work", out, err, calls)
+			}
+		})
+	}
+}
+
+func TestSetupRecognizedAndExplicitBadGuidanceStillBlocksSDK(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, path, mode, damage string
+		explicit                 bool
+	}{
+		{"all-recognized-invalid-utf8", "CONTRIBUTING.md", "all", "utf8", false},
+		{"human-recognized-nul", "docs/development/build.rst", "human", "nul", false},
+		{"human-recognized-symlink", "CONTRIBUTING", "human", "symlink", false},
+		{"all-recognized-oversized", "DEVELOPMENT.txt", "all", "oversized", false},
+		{"all-cursor-invalid", ".cursor/rules/build.mdc", "all", "nul", false},
+		{"all-explicit-asset", "docs/development/architecture.png", "all", "utf8", true},
+		{"human-explicit-asset", "docs/development/architecture.png", "human", "nul", true},
+		{"custom-explicit-missing", "custom-rule.bin", "custom", "missing", true},
+		{"custom-explicit-symlink", "custom-rule.bin", "custom", "symlink", true},
+		{"custom-explicit-oversized", "custom-rule.bin", "custom", "oversized", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			directory := t.TempDir()
+			loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+			repo := "github.com/o/r"
+			setupWrite(t, directory, "src/file.go", "unrelated source")
+			setupWrite(t, directory, "docs/development/guide.md", "Valid contributor rule")
+			switch test.damage {
+			case "utf8":
+				setupWrite(t, directory, test.path, "\xffinvalid guidance")
+			case "nul":
+				setupWrite(t, directory, test.path, "\x00invalid guidance")
+			case "oversized":
+				setupWrite(t, directory, test.path, strings.Repeat("x", 1024*1024+1))
+			case "symlink":
+				setupWrite(t, directory, "regular.txt", "Valid text target")
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(directory, test.path)), 0700); err != nil {
+					t.Fatal(err)
+				}
+				target, err := filepath.Rel(filepath.Dir(filepath.Join(directory, test.path)), filepath.Join(directory, "regular.txt"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(directory, test.path)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			include := []any{}
+			if test.explicit {
+				include = append(include, test.path)
+			}
+			a := config.Admission{ID: "selected-source", Scope: repo, Domain: "instruction-sources", Expected: value.MustDigest(value.Map{}), Patch: value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": test.mode, "include": include, "exclude": []any{}}}, Request: "Retain selected repository instructions", Source: "user:original", Quote: "Retain selected repository instructions"}
+			if _, err := loader.Admit(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			sdk := &SDKWorker{Config: loader, Directory: directory, Repository: repo, Provider: agents.Claude, Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
+				calls++
+				return agents.Response{}, errors.New("blocked source reached native")
+			})}
+			paths := []string{"src/file.go"}
+			out, err := sdk.Execute(ctx, Request{ID: "blocked", Role: "verifier", Invocation: config.Invocation{Skill: "example:verify", Options: value.Map{}}, Binding: &StageBinding{Paths: &paths}})
+			if err == nil || !strings.Contains(err.Error(), test.path) || calls != 0 || out.Accepted || out.Complete || out.Evidence != "" || len(out.Original) != 0 || len(out.NativeReceipt) != 0 {
+				t.Fatal("bad recognized/explicit guidance was waived or invented native result", out, err, calls)
+			}
+		})
+	}
+}

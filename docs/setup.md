@@ -53,6 +53,18 @@ the checkout, including ignored files. Discovery is bounded to 100,000 entries;
 individual text sources are limited to 1 MiB. Exceeded/unreadable traversal is an
 explicit gap. Git administrative directories are excluded.
 
+Automatic discovery uses instruction names and document formats. Conventional
+extensionless `CONTRIBUTING`, `DEVELOPMENT`, `DEVELOPING` and `HACKING` files,
+and their delimited prose variants, are contributor guidance. Contributor
+documentation trees select prose formats such as Markdown, reStructuredText,
+AsciiDoc, plain text and HTML, plus conventional extensionless `README` files.
+Automation names retain their rules, including `.cursorrules` and Cursor `.mdc`
+documents. Ordinary images, archives and code samples are not instruction sources
+merely because their directory or filename starts with a contributor term.
+Recognized sources still undergo strict text and file-safety checks. Exact
+explicit includes can select other paths; malformed, missing, oversized or unsafe
+selected sources remain blockers.
+
 Explicit source overrides reuse the existing private file:
 
 ```

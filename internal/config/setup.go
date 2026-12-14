@@ -78,20 +78,42 @@ func sourceKind(path string) string {
 			return "automation"
 		}
 	}
-	if strings.HasSuffix(name, ".instructions.md") || strings.HasPrefix(path, ".cursor/rules/") || strings.HasPrefix(path, ".claude/rules/") {
+	if strings.HasSuffix(name, ".instructions.md") {
 		return "automation"
 	}
+	prose := guidanceDocument(name)
+	if (strings.HasPrefix(path, ".cursor/rules/") || strings.HasPrefix(path, ".claude/rules/")) && (prose || filepath.Ext(name) == ".mdc") {
+		return "automation"
+	}
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	for _, prefix := range []string{"contributing", "development", "developing", "hacking"} {
-		if strings.HasPrefix(name, prefix) {
+		// Exact extensionless conventional names remain instructions. Other
+		// variants need a document format and a word boundary, not an arbitrary
+		// code/asset name that happens to share the prefix.
+		if name == prefix || prose && (stem == prefix || strings.HasPrefix(stem, prefix+"-") || strings.HasPrefix(stem, prefix+"_") || strings.HasPrefix(stem, prefix+".")) {
 			return "human"
 		}
 	}
 	for _, part := range []string{"development", "developer", "developers", "contributing"} {
-		if strings.Contains("/"+path, "/docs/") && strings.Contains("/"+filepath.Dir(path)+"/", "/"+part+"/") {
+		if prose && strings.Contains("/"+path, "/docs/") && strings.Contains("/"+filepath.Dir(path)+"/", "/"+part+"/") {
 			return "human"
 		}
 	}
 	return ""
+}
+
+// Automatic discovery recognizes document formats, not arbitrary repository
+// assets. Content and file safety are still checked by readSetupSource; explicit
+// source includes bypass classification, never those checks.
+func guidanceDocument(name string) bool {
+	if name == "readme" {
+		return true
+	}
+	switch filepath.Ext(name) {
+	case ".md", ".markdown", ".mdown", ".mkd", ".mdx", ".rst", ".rest", ".txt", ".text", ".adoc", ".asciidoc", ".org", ".rdoc", ".html", ".htm", ".wiki":
+		return true
+	}
+	return false
 }
 
 type SetupSource struct {

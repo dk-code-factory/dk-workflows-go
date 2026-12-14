@@ -283,3 +283,82 @@ func TestSetupProjectionWorkBoundAndScopeSemantics(t *testing.T) {
 		t.Fatal("projection ignored cancellation", err)
 	}
 }
+
+func TestSetupGuidanceClassifierKeepsDocumentsAndRejectsArtifacts(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ path, kind string }{
+		{"CONTRIBUTING", "human"}, {".github/CONTRIBUTING.md", "human"}, {"Contributing-guide.markdown", "human"},
+		{"DEVELOPMENT.en.rst", "human"}, {"developing-local.txt", "human"}, {"HACKING.adoc", "human"},
+		{"docs/development/README", "human"}, {"docs/development/build.md", "human"}, {"docs/developer/setup.rst", "human"}, {"docs/developers/guide.asciidoc", "human"},
+		{"docs/contributing/guide.mdx", "human"}, {"docs/development/guide.html", "human"},
+		{"AGENTS.md", "automation"}, {"nested/CLAUDE.local.md", "automation"}, {".cursorrules", "automation"},
+		{".github/instructions/go.instructions.md", "automation"}, {".cursor/rules/build.mdc", "automation"}, {".claude/rules/tests.md", "automation"},
+		{"docs/development/architecture.png", ""}, {"docs/development/diagram.svg", ""}, {"docs/development/sample.go", ""},
+		{"docs/developer/example.py", ""}, {"docs/contributing/archive.zip", ""}, {"contributing-logo.png", ""},
+		{"developmentHelper.go", ""}, {"development.config.json", ""}, {"HACKING.exe", ""}, {"contributingFactors.md", ""},
+		{".cursor/rules/logo.png", ""}, {".claude/rules/helper.py", ""},
+	} {
+		if got := sourceKind(test.path); got != test.kind {
+			t.Errorf("%s: got %q want %q", test.path, got, test.kind)
+		}
+	}
+}
+
+func TestSetupDiscoverySeparatesGuidanceFromDocumentationAssets(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"all", "human"} {
+		t.Run(mode, func(t *testing.T) {
+			l := loader(t)
+			root := t.TempDir()
+			repo := "github.com/o/r"
+			documents := []string{"CONTRIBUTING", "docs/development/README", "DEVELOPMENT.en.rst", "docs/development/build.adoc", "docs/developer/setup.txt"}
+			for _, path := range documents {
+				setupFile(t, root, path, "Contributor instructions "+path)
+			}
+			setupFile(t, root, ".cursor/rules/build.mdc", "Automation instructions")
+			artifacts := []string{"docs/development/architecture.png", "docs/development/diagram.svg", "docs/development/sample.go", "contributing-logo.png", "developmentHelper.go", ".cursor/rules/logo.png"}
+			for _, path := range artifacts {
+				setupFile(t, root, path, "\x89PNG\x00ordinary binary artifact")
+			}
+			if mode == "human" {
+				path, err := l.admissionPath(repo, "instruction-sources")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := storage.Write(path, value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": mode, "include": []any{}, "exclude": []any{}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			inventory, err := l.InspectSetup(context.Background(), root, repo, "", nil)
+			if err != nil || !inventory.Complete || len(inventory.Sources) != len(documents)+1 {
+				t.Fatal("ordinary assets became guidance or legitimate text disappeared", inventory, err)
+			}
+			projected, err := inventory.GoverningDeliveryFor("example:verify", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := len(documents)
+			if mode == "all" {
+				expected++
+			}
+			if len(value.List(projected["sources"])) != expected {
+				t.Fatal("source choice changed", projected)
+			}
+			// Automatic filtering cannot waive an exact user-selected artifact.
+			path, err := l.admissionPath(repo, "instruction-sources")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := storage.Write(path, value.Map{"version": 1, "repository": repo, "policy": value.Map{"mode": mode, "include": []any{artifacts[0]}, "exclude": []any{}}}); err != nil {
+				t.Fatal(err)
+			}
+			inventory, err = l.InspectSetup(context.Background(), root, repo, "", nil)
+			if err != nil || inventory.Complete {
+				t.Fatal("explicit binary source was ignored", inventory, err)
+			}
+			if _, err := inventory.Governing("example:verify"); err == nil {
+				t.Fatal("explicit binary guidance was admitted")
+			}
+		})
+	}
+}
