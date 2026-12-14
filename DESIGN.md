@@ -6,7 +6,7 @@ The executable owns routing, configuration resolution, task graphs, ordered and 
 
 This is a standalone runner built on universal-ai-sdk, explicitly replacing upstream's existing-session execution boundary. Upstream assets under `upstream/` are a pinned compatibility reference, not executable runtime dependencies. Production code does not invoke Python or JavaScript. Native providers keep their own internal agent loops and skills. Unsupported native evidence remains incomplete; prose assertions cannot manufacture independent execution evidence.
 
-Settings retain the upstream XDG locations and precedence. Read defaults, user, upstream repository, repository and invocation options in order; arrays replace and objects merge. Preserve existing domain-specific policy stores. Report malformed/newer configuration without falling back to an empty scope. Inspecting settings never mutates them. Configuration edits use explicit request records and atomic writes.
+Settings retain the upstream XDG locations and precedence. Read defaults, user, upstream repository, repository and invocation options in order; arrays replace and objects merge. Preserve existing domain-specific policy stores. Report malformed/newer configuration without falling back to an empty scope. Inspecting settings never mutates them. One effective resolution reuses its already validated scope snapshots for options, routes and validation policy; later resolutions read fresh scope bytes. Configuration edits use explicit request records and atomic writes.
 
 Retained state keeps the contract-v2 subject/task identities and Python-compatible canonical JSON hashes. Claims, immutable original reports, attempts, input fingerprints, completion checks, publication intent/receipts and bounded allowances avoid repeated paid work and uncertain external effects. Never reset unknown/damaged manifests or discard completed siblings. Changed governing inputs invalidate only affected work; current publication and CI checks remain live. New runner metadata must not overwrite legacy fields. Native execution records carry real SDK task identities and terminal results; historical evidence formats require validation before reuse.
 
@@ -461,3 +461,146 @@ staging and publication controllers must validate their exact intended effects
 and repeat the gates immediately before and after mutation. The current workspace
 write broker remains disabled pending durable edit effects; development intake,
 commit/push, draft/readiness publication and external integration remain separate.
+
+Validation profile admission is a Go-only extension to the pinned configuration
+schemas. Broad location resolves once at request acceptance through defaults,
+user, upstream, repository and invocation; absence selects CI. Structured
+`no_local_broad` restrictions retain their source and accumulate across scopes.
+The plugin's existing private run envelope keeps a versioned selected profile,
+winning provenance, consumed-policy source/hash references and the digest of the
+already retained original request. It copies no conversation or settings snapshot.
+Resume forwards that immutable selection through the CLI, workflow children and
+native assignment; it neither reselects policy nor renews task allowances.
+Missing, corrupt or unsupported evidence cannot create an empty permissive profile.
+This compact record avoids repeating policy interpretation and prevents a resumed
+assignment from silently changing execution authority. Its expected avoided
+analysis/recovery cost exceeds reading and checking the small reference list.
+No provider-dollar savings measurement is claimed.
+
+The Runtime repository broker exposes policy/routing through the same restricted
+SDK tool boundary. Implementation, repair and targeted tests route locally; broad
+validation routes to the selected location. A Go integration may register a
+versioned operation with a trusted kind, exact selected-test identities, source
+paths and callback. Models may submit only its operation ID, never command bytes,
+classification, selection, callback or permission. Targeted tests and necessary
+compilation are one operation and need no approval in either profile. CI profiles
+and accumulated user restrictions reject broad local build/suite/formatter/linter
+operations before execution. The production CLI registers only AST-verified
+exact Go test recipes, including
+necessary compilation, on ordinary implementation tools and a deterministic
+`dk-validation` controller. Other project executors and durable validation receipts
+remain E4.2 work. Routing metadata grants neither a CI scheduler nor full develop/edit/draft/ready control.
+
+Delivered capabilities freeze their accepted profile and recipe. Each execution
+checks the current consumed policy projection, the current registered recipe
+revision/selection and its selected source bytes/routes. Broad policy changes
+revoke broad execution permission without changing the accepted request; targeted
+access is independent of valid broad-only changes. Malformed policy blocks
+admission. Each originally accepted operation has independent admission and
+refresh diagnostics. Unrelated settings, uncompiled dependency tests and unrelated
+custom recipe changes/removals/invalid entries leave unchanged operations admitted.
+Changed original custom recipe authority cannot be renewed through refresh. Recipe revisions are controller contracts for callback code and external
+inputs. Go function code pointers cannot establish function-value identity:
+closures and
+method values can share code. The broker relies on the explicit controller recipe
+revision contract for callback code, captured state and external inputs; it does
+not claim to detect same-revision callback replacement.
+Workspace ownership and prepared PR lifecycle gates still precede tool execution.
+Recipe effects are required and default to denial when absent or unsupported.
+Source-write callbacks require explicit write authorization and implementation
+role, refuse managed workspace edits pending effect receipts, and check current
+editing/PR permissions before and after callback execution, including failures.
+A failed callback has uncertain effects; its error and any actual returned receipt
+survive reconciliation, while an absent receipt is omitted. No successful effect
+is inferred from an error or a nil map. Applied source bytes remain for inspection. Read-only validation never
+grants source-write authority.
+
+Retained selected-test reuse binds the original caller-asserted `reuse_contract`
+from the immutable accepted execution identity. Captured project resources do not
+pin the toolchain, standard library or arbitrary external test inputs. An empty
+contract, failed checkout inspection, ignored entries or incomplete bounded
+traversal disables authoritative warm reuse while retaining historical outcomes
+and allowances; a completed test is not replayed to replace missing evidence.
+Fresh targeted execution does not require a reuse assertion.
+
+The sole Go project process boundary is `goValidationCommand`: literal executable
+`go` and two fixed controller-owned argument forms. Read-only
+`list -e -json -deps -test` inspects exactly the accepted package under the same
+sanitized environment as `test -json` with one exact accepted function name.
+Native package metadata establishes active test membership, including platform
+filenames and build constraints; AST inspection then requires one unique selected
+file/function across active internal and external test packages. Metadata errors,
+incomplete/partial/truncated records and ambiguous or excluded selections fail
+before a test body runs. Streaming selected-event observation rejects repeated
+runs or terminal events and preserves skip/fail rather than allowing a later pass.
+
+Admitted active project compilation resources are bounded regular files physically
+inside the module without symlink traversal. The scope includes Go sources,
+assembly, headers, system objects, transitive local assembly includes, local
+imported packages, module files and native-resolved embedded files. Only the
+explicitly selected package contributes test inputs; imported dependency test files,
+embedded test resources and test-only imports are not compiled or captured.
+Inactive files are not claimed as compiled inputs. The active `.s` symlink escape regression is rejected before dispatch;
+local `.s`/`.h`/`.syso` packages execute natively. Metadata and resource scopes are
+rechecked before dispatch, retained reuse and acceptance; resource changes retain
+original outcomes and consumed allowances. Standard-library resources and known
+Go-generated/toolchain assembly headers remain trusted toolchain inputs, not a
+claim of full environment receipts. Ordinary cached third-party dependencies
+use native module identity/version and the fixed canonical module-cache root to
+verify extracted directory and cached declaration locations. Legacy archives may lack an extracted `go.mod`;
+the canonical cached declaration remains required, and explicit extracted-file
+absence is captured so its creation revokes old admission. Their active
+compiler resources and module declarations are bounded physical regular files
+with no symlink traversal; compact hashes stay controller-private and never
+expand worker source scope. External mutations revoke dispatch and retained
+reuse; source hashes still require the original external-input reuse assertion.
+The same snapshotted sanitized environment, including module-cache location,
+serves metadata and execution. Module identity is parsed by Go, including valid
+trailing comments and quoted paths. Bounded directive tokenization rejects root-module replacements, including unused `replace(` blocks, independently of whitespace; comments and quoted identities remain valid. Nested modules and opaque includes fail explicitly.
+
+A local toolchain, disabled workspace/user config/ambient Go flags, offline module
+lookup and compilation with cgo disabled bound the supported environment. Metadata has a
+30-second context and 4 MB output bound; tests retain a two-minute context,
+90-second test timeout, bounded pipe wait and 64 KB output. Production SDK
+`ToolsContext`, Runtime `RepositoryToolsContext` and deterministic CLI calls pass
+the active workflow context through initial metadata preparation. Cancellation
+propagates as cancellation and prevents later per-selection launches instead of
+becoming an availability diagnostic. Context-free compatibility helpers remain
+for trusted callers; production metadata does not use them. These commands provide
+neither OS isolation for selected test code nor complete descendant-process
+recovery. The process-policy AST fixture permits literal `go` only in that single
+fixed-command constructor, without a generic command or model argument escape.
+
+Validation unavailability does not withhold independent source read/write
+capabilities. An explicit `refresh_validation` re-inspects and captures only the
+same immutable profile, exact accepted selections, original per-operation recipe
+authority and source scope after authorized repair. Delivered stale evidence cannot execute
+before refresh. Refresh changes no task/request identity, permissions, native
+claims, retries or consumed allowances; it is not authorization for another test
+or scope. Malformed retained authority still fails closed.
+
+Configured task children and finalizers can invoke deterministic validation with
+engine-generated predecessor, boundary-review and task-report evidence. The engine
+binds each generated field (`previous`, `run_start`, `tasks`, `review_context` and
+selected `repository_decisions`) to private in-process provenance at its trusted
+production site. Digests cover the normalized bytes actually delivered to the
+child; endorsing one field never endorses other inherited inputs. The controller
+verifies each field independently of the operation-only model schema and rejects
+forged or changed fields. Reconstructed plans rederive provenance from retained
+children on resume without new durable authority, permissions or allowances.
+Stage source/input bindings remain in force. Offline simulated semantic reviewers
+exercise successful start/both boundaries before required native validation and
+required validation finalizers; this does not claim live provider review evidence.
+
+The same recipe/tool setup serves the deterministic plugin→CLI controller and
+ordinary implementation SDK tools, with independent repair and same-authority
+refresh. Plugin records keep exact selected tests and
+winning provenance beside existing compact profile references. Its retained
+controller checkpoint captures consumed sources/recipe/selection, rechecks before
+reuse and acceptance, and preserves historical originals on changes or uncertain
+launches. It does not replay interrupted test processes or claim current CI or
+readiness from a historical validation result. These bounded outcomes are not the
+full environment/input-tree execution receipts owned by E4.2. Offline native
+fixtures prove exact selected pass/failure, compile failure, excluded tests and
+local repair in both profiles without provider calls. Generalized commands,
+durable execution receipts/recovery and full local/CI rounds remain separate.

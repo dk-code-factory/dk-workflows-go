@@ -1,0 +1,301 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+type ValidationKind string
+
+const (
+	TargetedTest   ValidationKind = "targeted_test"
+	BroadBuild     ValidationKind = "broad_build"
+	BroadSuite     ValidationKind = "broad_suite"
+	BroadFormatter ValidationKind = "broad_formatter"
+	BroadLinter    ValidationKind = "broad_linter"
+)
+
+// SelectedTest is controller evidence, never model-supplied command metadata.
+// Compilation is part of this test operation, not a separately relabeled build.
+type SelectedTest struct {
+	Path string
+	Name string
+}
+
+// ValidationOperation is a trusted Go recipe. The model can select its ID but
+// cannot supply a command, classification, source scope, or execution callback.
+// E4.2 supplies controlled project execution/receipts; E4.1 admits callbacks.
+type ValidationEffect string
+
+const (
+	ValidationReadOnly    ValidationEffect = "read_only"
+	ValidationSourceWrite ValidationEffect = "source_write"
+	ValidationTestEffect  ValidationEffect = "selected_test"
+)
+
+type ValidationOperation struct {
+	ID         string
+	Revision   string // controller-owned version of the callback and all its external inputs
+	Kind       ValidationKind
+	Effect     ValidationEffect
+	Tests      []SelectedTest
+	Paths      []string
+	Execute    func(context.Context) (value.Map, error)
+	goEvidence *goTestEvidence // private compiler inputs; never repository tool scope
+}
+
+type ValidationBroker struct {
+	Config                          config.Loader
+	Repository, Upstream, Directory string
+	Operations                      []ValidationOperation
+	GoTests                         bool
+	ReuseContract                   string // immutable caller assertion covering uncaptured execution inputs
+}
+
+// ValidationRoute keeps implementation and repair local. A CI profile sends
+// broad validation to CI, without implying that the CI round scheduler exists.
+func ValidationRoute(profile *config.ValidationProfile, phase string) (string, error) {
+	if err := profile.Validate(); err != nil {
+		return "", err
+	}
+	switch phase {
+	case "implementation", "repair", "targeted_test":
+		return "local", nil
+	case "broad_validation":
+		return profile.BroadLocation, nil
+	default:
+		return "", errors.New("unsupported validation phase")
+	}
+}
+
+func admitValidation(profile *config.ValidationProfile, kind ValidationKind) error {
+	if err := profile.Validate(); err != nil {
+		return err
+	}
+	switch kind {
+	case TargetedTest:
+		return nil
+	case BroadBuild, BroadSuite, BroadFormatter, BroadLinter:
+		if profile.BroadLocation != "local" {
+			return errors.New("CI validation profile prohibits broad local validation")
+		}
+		for _, c := range profile.Constraints {
+			if c.Kind == "no_local_broad" {
+				return fmt.Errorf("sourced validation constraint prohibits broad local validation: %s", c.Source)
+			}
+		}
+		return nil
+	default:
+		return errors.New("unsupported validation operation")
+	}
+}
+
+func validationRecipe(op ValidationOperation) string {
+	return value.MustDigest(value.Map{"id": op.ID, "revision": op.Revision, "kind": op.Kind, "tests": op.Tests, "paths": op.Paths, "effect": op.Effect})
+}
+
+var testIdentity = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:/-]*$`)
+
+func validateOperation(op ValidationOperation, request Request) error {
+	if !testIdentity.MatchString(op.ID) || !testIdentity.MatchString(op.Revision) || op.Execute == nil || len(op.Paths) == 0 {
+		return errors.New("validation recipe requires identity, executor and scoped evidence")
+	}
+	if op.Effect != ValidationReadOnly && op.Effect != ValidationSourceWrite && op.Effect != ValidationTestEffect {
+		return errors.New("validation recipe requires an explicit supported effect declaration")
+	}
+	if op.Effect == ValidationTestEffect && op.Kind != TargetedTest {
+		return errors.New("selected-test effects cannot authorize broad validation")
+	}
+	raw := make([]any, len(op.Paths))
+	for i, p := range op.Paths {
+		raw[i] = p
+	}
+	if _, err := parseStageBinding(value.Map{"paths": raw}); err != nil {
+		return err
+	}
+	for _, p := range op.Paths {
+		if !sourceSelected(p, sourcePaths(request)) {
+			return errors.New("validation recipe is outside assigned source scope")
+		}
+		if request.sourceFiles != nil && !request.sourceFiles[p] {
+			return errors.New("validation evidence is outside captured tool allowlist")
+		}
+	}
+	switch op.Kind {
+	case TargetedTest:
+		if len(op.Tests) == 0 {
+			return errors.New("targeted validation requires selected-test evidence")
+		}
+		seen := map[string]bool{}
+		for _, test := range op.Tests {
+			key := test.Path + "/" + test.Name
+			if !testIdentity.MatchString(test.Name) || seen[key] {
+				return errors.New("selected test must have an exact, distinct identity")
+			}
+			seen[key] = true
+			found := false
+			for _, p := range op.Paths {
+				found = found || test.Path == p
+			}
+			if !found {
+				return errors.New("selected test is missing its source evidence")
+			}
+		}
+	case BroadBuild, BroadSuite, BroadFormatter, BroadLinter:
+		if len(op.Tests) != 0 {
+			return errors.New("broad recipes cannot claim selected-test evidence")
+		}
+	default:
+		return errors.New("unsupported validation recipe kind")
+	}
+	return nil
+}
+
+func (b *ValidationBroker) checkProfile(request Request, broad bool) error {
+	p := request.ValidationProfile
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if p.Repository != b.Repository || p.Upstream != b.Upstream {
+		return errors.New("validation policy context changed")
+	}
+	// Always reject malformed policy. Targeted access does not depend on the
+	// broad location, so a valid broad-only change cannot revoke its permission.
+	if !broad {
+		current, err := b.Config.Validation(b.Repository, b.Upstream, request.Validation)
+		if err != nil {
+			return err
+		}
+		if !value.Equal(current.TargetedTests, p.TargetedTests) || current.TestProvenance != p.TestProvenance {
+			return errors.New("selected test policy changed; execution permission needs-refresh")
+		}
+		return nil
+	}
+	return b.Config.CheckValidation(p, request.Validation)
+}
+
+// Tools snapshots controller recipes and their scoped evidence before delivery.
+// Both policy and source freshness are checked again immediately before invoking
+// an executor. No approval callback or model assertion grants this capability.
+func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents.Tool, error) {
+	// Freeze the accepted authority; subsequent caller mutations cannot alter
+	// already delivered tool capabilities.
+	profile, err := config.DecodeValidationProfile(value.Clone(request.ValidationProfile))
+	if err != nil {
+		return nil, err
+	}
+	request.ValidationProfile = profile
+	if request.Validation != nil {
+		request.Validation, err = config.DecodeValidation(value.Clone(request.Validation))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := b.checkProfile(request, false); err != nil {
+		return nil, err
+	}
+	type admitted struct {
+		operation   ValidationOperation
+		fingerprint string
+		recipe      string
+	}
+	operations := map[string]admitted{}
+	for _, op := range b.Operations {
+		op.Paths = append([]string{}, op.Paths...)
+		op.Tests = append([]SelectedTest(nil), op.Tests...)
+		if _, exists := operations[op.ID]; exists {
+			return nil, errors.New("duplicate validation operation identity")
+		}
+		if err := validateOperation(op, request); err != nil {
+			return nil, err
+		}
+		capture, err := validationSources(ctx, b.Directory, op)
+		if err != nil {
+			return nil, err
+		}
+		if len(capture.Missing) != 0 {
+			return nil, errors.New("validation recipe evidence is missing")
+		}
+		for _, test := range op.Tests {
+			found := false
+			for _, path := range capture.Files {
+				found = found || path == test.Path
+			}
+			if !found {
+				return nil, errors.New("selected test is not captured source evidence")
+			}
+		}
+		operations[op.ID] = admitted{op, value.MustDigest(capture), validationRecipe(op)}
+	}
+	ids := make([]string, 0, len(operations))
+	for id := range operations {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	tools := []agents.Tool{{Name: "validation_policy", Description: "Read the controller-selected validation profile, local/CI routing and available recipe IDs. This does not execute or schedule validation.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}, Execute: func(ctx context.Context, args json.RawMessage) (any, error) {
+		if err := b.checkProfile(request, true); err != nil {
+			return nil, err
+		}
+		return value.Map{"profile": request.ValidationProfile, "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": request.ValidationProfile.BroadLocation, "operations": ids, "project_subprocess_execution": b.GoTests}, ctx.Err()
+	}}}
+	if len(operations) == 0 {
+		return tools, nil
+	}
+	tools = append(tools, agents.Tool{Name: "run_validation", Description: "Run one controller-registered validation recipe. Targeted recipes include necessary compilation. No command or classification may be supplied.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": ids}}, "required": []string{"operation"}, "additionalProperties": false}, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
+		args, err := value.Object(raw)
+		if err != nil {
+			return nil, err
+		}
+		id, ok := args["operation"].(string)
+		if !ok || len(args) != 1 {
+			return nil, errors.New("only a registered validation operation ID is accepted")
+		}
+		selected, exists := operations[id]
+		if !exists {
+			return nil, errors.New("unknown validation operation")
+		}
+		op := selected.operation
+		found := false
+		for _, current := range b.Operations {
+			if current.ID != op.ID {
+				continue
+			}
+			if found || validationRecipe(current) != selected.recipe || current.Execute == nil {
+				return nil, errors.New("validation recipe changed; execution permission needs-refresh")
+			}
+			found = true
+		}
+		if !found {
+			return nil, errors.New("validation recipe removed; execution permission needs-refresh")
+		}
+		if request.Role != "implementation" && request.Role != "validation-controller" {
+			return nil, errors.New("validation execution requires an implementation assignment")
+		}
+		if err := b.checkProfile(request, op.Kind != TargetedTest); err != nil {
+			return nil, err
+		}
+		if err := admitValidation(request.ValidationProfile, op.Kind); err != nil {
+			return nil, err
+		}
+		current, err := validationSources(ctx, b.Directory, op)
+		if err != nil {
+			return nil, err
+		}
+		if value.MustDigest(current) != selected.fingerprint {
+			return nil, errors.New("selected validation evidence changed; execution permission needs-refresh")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return op.Execute(ctx)
+	}})
+	return tools, nil
+}

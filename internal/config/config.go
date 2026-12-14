@@ -18,11 +18,12 @@ import (
 
 type Loader struct{ Locations storage.Locations }
 type Effective struct {
-	Skill      string            `json:"skill"`
-	Options    value.Map         `json:"options"`
-	Sources    []string          `json:"sources"`
-	Checked    []string          `json:"checked_paths"`
-	Provenance map[string]string `json:"provenance"`
+	Validation *ValidationProfile `json:"validation_profile"`
+	Skill      string             `json:"skill"`
+	Options    value.Map          `json:"options"`
+	Sources    []string           `json:"sources"`
+	Checked    []string           `json:"checked_paths"`
+	Provenance map[string]string  `json:"provenance"`
 }
 
 var skillPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -42,7 +43,7 @@ func ValidateSkill(skill string) error {
 }
 func Catalog() []string {
 	entries, _ := fs.ReadDir(workflows.Assets, "upstream/codex/skills")
-	names := []string{RepoDecisions}
+	names := []string{RepoDecisions, ValidationSkill}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -64,6 +65,9 @@ func bundled(skill string) bool {
 }
 func Defaults(skill string) (value.Map, error) {
 	skill = CanonicalSkill(skill)
+	if skill == ValidationSkill {
+		return value.Map{}, nil
+	}
 	if skill == RepoDecisions {
 		return decisionDefaults(), nil
 	}
@@ -87,6 +91,12 @@ func Defaults(skill string) (value.Map, error) {
 func ValidateOptions(skill string, m value.Map) error {
 	if m == nil {
 		return errors.New("skill options must be an object")
+	}
+	if skill == ValidationSkill {
+		if len(m) != 0 {
+			return errors.New("validation controller has no skill options; use structured validation selections")
+		}
+		return nil
 	}
 	if skill == RepoDecisions {
 		return validateDecisionOptions(m)
@@ -182,6 +192,23 @@ func mergeOptions(base, layer value.Map) value.Map {
 	return m
 }
 func (l Loader) Effective(skill, repository, upstream string, options value.Map) (Effective, error) {
+	// Resolve each validated scope once for this call. Options, routes and the
+	// validation profile consume the same snapshot; later calls read fresh bytes.
+	type scopeSnapshot struct {
+		raw  value.Map
+		path string
+	}
+	snapshots := map[string]scopeSnapshot{}
+	readScope := func(scope string) (value.Map, string, error) {
+		if snapshot, ok := snapshots[scope]; ok {
+			return snapshot.raw, snapshot.path, nil
+		}
+		raw, path, err := l.ReadScope(scope)
+		if err == nil {
+			snapshots[scope] = scopeSnapshot{raw, path}
+		}
+		return raw, path, err
+	}
 	skill = CanonicalSkill(skill)
 	result := Effective{Skill: skill, Provenance: map[string]string{}, Sources: []string{}, Checked: []string{}}
 	defaults, e := Defaults(skill)
@@ -189,7 +216,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 		return result, e
 	}
 	result.Options = defaults
-	if bundled(skill) {
+	if bundled(skill) && skill != ValidationSkill {
 		p := "embedded:codex/skills/" + strings.SplitN(skill, ":", 2)[1]
 		result.Sources = []string{p + "/config.json", p + "/config.schema.json"}
 		result.Checked = append(result.Checked, result.Sources...)
@@ -210,7 +237,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 			routes[strings.TrimPrefix(s, "dk-workflows:dk-")] = value.Map{"skill": s, "options": value.Map{}, "required": true}
 		}
 		for _, scope := range scopes {
-			raw, _, e := l.ReadScope(scope)
+			raw, _, e := readScope(scope)
 			if e != nil {
 				return result, e
 			}
@@ -237,7 +264,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 				result.Provenance[k] = paths[len(paths)-1]
 			}
 		}
-		raw, path, e := l.ReadScope(scope)
+		raw, path, e := readScope(scope)
 		if e != nil {
 			return result, e
 		}
@@ -310,6 +337,11 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 		return result, e
 	}
 	result.Checked, result.Sources = unique(result.Checked), unique(result.Sources)
+	profile, err := l.validation(repository, upstream, nil, readScope)
+	if err != nil {
+		return result, err
+	}
+	result.Validation = &profile
 	return result, nil
 }
 func (l Loader) domain(skill, repository string) (value.Map, []string, error) {

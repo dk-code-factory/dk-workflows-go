@@ -140,7 +140,11 @@ func TestPluginUsesExistingConfigurationAndBlocksMissingControllers(t *testing.T
 	}
 	execution := value.MustDigest(value.Map{"runtime": runtimeDir, "provider": "codex", "model": "", "write": false, "reuse_contract": inspect.ReuseContract})
 	control, err := storage.Read(filepath.Join(root, "plugin-runs", value.String(result["id"]), "control.json"))
-	expected := value.MustDigest(value.Map{"request": workflow.Request{ID: value.String(result["id"]), Invocation: invocation, Inputs: inspect.Inputs}, "execution": execution})
+	profile, err := config.DecodeValidationProfile(request["validation_profile"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := value.MustDigest(value.Map{"request": workflow.Request{ID: value.String(result["id"]), Invocation: invocation, Inputs: inspect.Inputs, ValidationProfile: profile}, "execution": execution})
 	if err != nil || control["identity"] != expected {
 		t.Fatal("original reuse contract did not reach execution admission", control, err)
 	}

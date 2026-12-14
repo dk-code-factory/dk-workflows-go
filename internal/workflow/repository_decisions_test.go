@@ -392,6 +392,20 @@ func TestAutomaticDecisionScopeIncludesUntrackedSourcesAndRefreshes(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !before.hasControllerEvidence("repository_decisions") {
+		t.Fatal("selected repository decisions lost private provenance")
+	}
+	validation := before
+	validation.Inputs = value.Merge(before.Inputs, value.Map{"operation": "registered-controller-selection"})
+	selectedInputs := []string{"operation"}
+	validation.Binding = &StageBinding{Inputs: &selectedInputs}
+	if _, err := validationControllerRequest(validation); err != nil {
+		t.Fatal("genuine scoped decision projection rejected", err)
+	}
+	validation.Inputs = value.Merge(validation.Inputs, value.Map{"repository_decisions": value.Map{"selection_fingerprint": "forged"}})
+	if _, err := validationControllerRequest(validation); err == nil {
+		t.Fatal("changed decision projection kept controller provenance")
+	}
 	write("src/new\nfile.go", "new source")
 	q, err := runtime.decisionQuery(ctx, req)
 	if err != nil || !value.Equal(q.Paths, []string{"README.md", "src/new\nfile.go"}) {

@@ -4,11 +4,11 @@ A standalone Go workflow runner built on [universal-ai-sdk](https://github.com/d
 
 **This is a partial port of dk-workflows, not yet a complete replacement.** The default full fix/review workflows fail preflight where a required controller is unavailable. An unavailable controller is never handed to a model to improvise. [FEATURES.md](FEATURES.md), [upstream/coverage.json](upstream/coverage.json) and the generated [source inventory](upstream/inventory.json) distinguish implemented portions from remaining work.
 
-Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its only direct subprocesses are native `git` and `gh`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
+Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus fixed controller-owned `go list` metadata and `go test` paths for exact accepted test selections; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
 
 ## Codex and Claude Code plugin
 
-The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the 29 upstream entry names plus `dk-repo-decisions`. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
+The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the 29 upstream entry names plus `dk-repo-decisions` and `dk-validation`. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
 
 Install the matching platform archive from [Releases](https://github.com/dk-code-factory/dk-workflows-go/releases), put its `dk-workflows` executable on your `PATH`, and prepare/login to a private runtime as described below. Set `DK_WORKFLOWS_RUNTIME` in the host's environment if using a non-default runtime directory; the default is `XDG_DATA_HOME/dk-workflows-go/native` (or `~/.local/share/dk-workflows-go/native`). Optional `DK_WORKFLOWS_MODEL` selects an explicit default model. Provider-specific plugin wiring defaults to Codex in Codex and Claude in Claude Code; explicit saved/invocation agent settings still apply.
 
@@ -31,13 +31,114 @@ Invoke a skill such as `$dk-workflows-go:dk-pr-iter`. A local checkout or extrac
 
 Both manifests start `dk-workflows plugin serve` directly through stdio, with no shell bootstrap, Python or JavaScript helper. Restart the host after installing/updating the executable so the MCP server uses the new binary. Plugin files and the binary must come from the same release. macOS supports deterministic controllers; native model leaves still require the SDK's Linux bindings.
 
-The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`; the plugin does not expose new publication dispatch or managed-edit capabilities.
+The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `validation`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`; the plugin does not expose new publication dispatch or managed-edit capabilities.
 
 The Go server owns a FIFO queue with one workflow active at a time and the normal leaf concurrency within that workflow. Waiting cancels only waiting; use `cancel_workflow` to cancel accepted work. Closing the host cancels queued/running work cooperatively and preserves native receipts. Jobs are retained privately under `XDG_STATE_HOME/dk-workflows/v2/plugin-runs`, alongside the existing task namespace. Another session can inspect them; an active record whose owning server has disappeared becomes `interrupted`, never replayed automatically. After an uncertain start response, inspect `list_workflows` before submitting another request. Existing configuration, budgets and original results are not moved or reset.
 
 Use `resume_workflow` with the retained `id` to continue the accepted request. It accepts no replacement instruction, options, checkout or permissions. Repeated calls while queued/running return that same run. After success, completed work stays retained; runs with captured semantic work or live CI/feedback gates re-enter the accepted run to validate consumed evidence before returning results again. A failed task without an active native claim requires explicit `retry: true`. Recovery instead requires the matching retained managed-native `recover` claim ID; an arbitrary recovery string cannot authorize a retry. A verified native terminal write can finish its checkpoint without another attempt; a retained pre-admission entry reference can continue an already authorized admission. Neither case treats missing post-admission evidence as permission to replay. Retries consume the existing PR task allowances; non-PR semantic tasks retain the configured retry ceiling (one by default) in their lifecycle record. New descendants do not consume a sibling's retry. Interrupted non-PR native work and mutating deterministic controllers remain blocked until their native/external effects can be reconciled; supplying a recovery string does not authorize their replay. Legacy runs without lifecycle checkpoints remain inspectable and cannot be resumed automatically.
 
 Retained states are `queued`, `running`, `blocked`, `succeeded`, `failed`, `canceled` and `interrupted`. Explicit continuation moves blocked/failed/canceled/interrupted work back to the queue without replacing completed task outcomes. Cancellation persists a whole-workflow stop before signaling active work. If that persistence fails, cancellation still signals the owner and reports uncertainty without recreating history; native receipts, uncertain effects and immutable originals remain available. Completed task outcomes are historical evidence. Managed semantic leaves validate their original result/capture/native evidence, and non-PR SDK leaves validate references to their original output and terminal SDK receipt before reuse. Deterministic controllers retain their own checkpoint/journal semantics. The read-only `dk-ci` gate always observes current GitHub checks on continuation, including after polling interruption/cancellation and terminal-output recovery, without rerunning CI or resetting its retained observation deadline or extension. Its dependency projection excludes only controller-owned elapsed/remaining polling counters; head, check/run/attempt, conclusion and policy evidence remain substantive. Missing, pending, failed, canceled, unavailable, skipped or neutral checks cannot supply successful readiness; this gate has no required/optional-check waiver proof. Consumed-input fingerprints must also remain current; historical results cannot establish current CI or publication readiness. Changed accepted assignments, permissions or runtime controls block continuation. Changed consumed evidence returns `needs-refresh` for the affected semantic stage and blocks its dependents while independent completed work can still reuse its originals.
+
+Validation profiles resolve broad checks through defaults, user, upstream repository,
+repository and explicit request `validation`, in that order. Omission selects CI.
+Saved scope JSON accepts a Go-only top-level setting such as
+`"validation": {"broad_location": "local"}`; `config` inspection includes the
+selected `validation_profile`. `start_workflow` and direct `run` request JSON
+accept the same structured `validation` override. `broad_location` accepts only
+`ci` or `local`. An optional `constraints: ["no_local_broad"]` adds a binding
+restriction; sourced constraints accumulate, so a higher-precedence location
+cannot erase an original user restriction. The original request remains retained
+as authority for its prose; structured settings do not infer permission from
+silence or model output.
+
+Each newly accepted plugin run retains its selected profile, source provenance,
+compact consumed-policy hashes and original-request reference. Resume uses those
+original values. A relevant policy change revokes affected broad execution
+permission with `needs-refresh`; it does not silently select a new mode or renew
+budgets. Unrelated settings, uncompiled dependency tests and unrelated recipe changes
+do not revoke an unchanged operation. Each accepted operation retains its own
+admission and refresh diagnostic; changed original custom recipes cannot be
+re-admitted under that authority.
+Missing, damaged or newer profile evidence fails closed. Older runs without this
+profile remain inspectable but cannot acquire a validation capability by resume.
+
+The CLI wires controller-owned `validation_policy` and selected `run_validation`
+tools into ordinary implementation workers. Supply exact accepted Go selections,
+for example `"validation": {"targeted_tests": [{"path": "parser_test.go",
+"name": "TestRegression"}]}`. Go verifies the named `func TestName(*testing.T)`
+from native active-package metadata and source, rejects same-named internal/external
+test ambiguity, and constructs a fixed targeted `go test` command; workers select only
+its registered operation ID, such as `go-test:parser_test.go:TestRegression`.
+Necessary package compilation belongs to that test and never asks for approval
+in either profile. Required validation children and finalizers can run inside
+configured task plans, including plans with start/both boundary reviews. The engine
+privately authenticates generated predecessor, boundary-review, task-report and
+selected decision fields. User-supplied or changed fields and extra model tool
+arguments do not gain that provenance. Reconstructed plans rederive it from
+retained children without replacing original task evidence or allowances. Empty selections, regexes, options, unknown or build-excluded
+functions and ambiguous active names are rejected. Admitted compiler inputs are bounded regular files without symlink traversal,
+inside the project module or a verified versioned module-cache directory. This
+includes active `.go`, `.s`, `.h`, `.syso`, resolved embedded files and recursive
+local assembly headers. Active tests belong only to the explicitly selected
+package; imported dependency tests and their test-only imports are excluded.
+Cached third-party module identities, versions, declarations and actual compiled
+resources participate in freshness. Their evidence stays private to the controller
+and grants no module-cache read tools to workers. Retained selected-test success is eligible for reuse only with the original explicit `reuse_contract` assertion covering toolchain/runtime and other external test inputs, and known Git checkout visibility without ignored entries. Empty assertions, unknown visibility or ignored inputs preserve historical results but disable warm reuse; they do not prevent fresh targeted execution. Source hashes alone are not complete environment receipts. Broad local builds, suites, formatters and linters remain denied
+in CI mode. Registered Go integration recipes must declare read-only, selected-test
+or source-write effects; source writes require explicit write authorization,
+implementation responsibility and editing permission checks before and after the
+effect, including failed callbacks. Failed callback effects remain uncertain;
+post-observation failures retain the original error and any returned receipt,
+without inventing a receipt or successful effect. Applied bytes remain for
+reconciliation. Managed
+source writes remain disabled pending edit-effect receipts.
+
+A deterministic `dk-workflows:dk-validation` entry uses the same production broker
+without a model. Pass the selections above to `start_workflow`, with
+`"skill": "dk-workflows:dk-validation"` and
+`"inputs": {"operation": "go-test:parser_test.go:TestRegression"}`. Direct `run`
+JSON uses that skill in `invocation` and the same top-level `validation`/`inputs`.
+It returns actual arguments, selected-test events, compilation/test exit status
+and bounded output. Tests with failed compilation, failure, skip or no recognized
+execution cannot establish success. Implementation, selected validation and repair
+stay local in both profiles; broad routing still selects CI or local as configured.
+Completed deterministic results are historical checkpoints, checked against their
+consumed source/selection before reuse; uncertain launches cannot replay on resume.
+Unavailable metadata or syntax evidence disables validation execution with an
+actionable diagnostic while leaving independently authorized source read/write
+tools available. After source repair, call `refresh_validation` with `{}` to
+re-admit independently available original selections, policy, recipe authority and
+source scope. Unrelated invalid or removed catalog entries do not block other
+accepted operations; refresh cannot accept a changed original custom recipe.
+Old fingerprints never silently accept repaired bytes. Refresh preserves the
+request, permissions, native claims and consumed task allowances.
+
+The narrow Go executor uses a local toolchain, no shell, fixed arguments, disabled
+Go workspace/user config/ambient flags, offline module lookup, compilation with cgo disabled,
+a two-minute context limit, a 90-second Go test timeout and 64 KB of retained output.
+Read-only metadata uses fixed `go list -e -json -deps -test` for that same package,
+with a 30-second limit and 4 MB output bound; partial, erroneous or truncated
+metadata cannot admit a test. Production SDK preparation and deterministic CLI
+admission carry the workflow context into metadata. Cancellation returns its
+error and stops later selected metadata launches; genuine source errors still
+leave independently authorized repair tools available. Trusted Go callers
+should use `Runtime.RepositoryToolsContext`; `RepositoryTools` and the legacy
+SDK `Tools` factory remain context-free compatibility entries. Repeated, failed or skipped selected events cannot
+be overwritten by a later pass.
+It requires a module-root checkout. Ordinary cached third-party modules and
+native-resolved embedded resources are supported; module replacements, nested
+modules and opaque assembly includes remain unsupported. The fixed module-cache
+location is resolved once for metadata and execution, without enabling network
+lookup or worker cache-read tools. Cached legacy archives may omit an extracted
+`go.mod` when Go supplies the canonical synthesized cached declaration. Both
+that declaration and the extracted file's presence or absence participate in
+freshness. Standard-library inputs and
+recognized Go-generated/toolchain assembly headers remain toolchain inputs, not
+claimed complete environment receipts. Selected project test code is executed, so this is not an operating
+system sandbox for arbitrary test effects. Native worker shell tools remain disabled.
+Generalized project execution, full environment/input-tree receipts, process-tree
+cancellation and durable validation recovery remain E4.2 work. Automatic
+push–wait–repair rounds and full development orchestration remain unavailable.
 
 Semantic completion requires the controller's scope, evidence, validation and
 deliverables checklist. Every item must occur exactly once; completed items need
@@ -136,7 +237,7 @@ bin/dk-workflows config --skill dk-workflows:dk-ci --directory /path/to/checkout
 bin/dk-workflows plan --skill dk-workflows:dk-pr-review --directory /path/to/checkout
 ```
 
-The catalog lists 30 entry configurations; this count does not establish completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
+The catalog lists 31 entry configurations; this count does not establish completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
 
 ## Native setup and a leaf run
 

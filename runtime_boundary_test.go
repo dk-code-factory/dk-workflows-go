@@ -12,7 +12,8 @@ import (
 )
 
 // Workflow logic must stay in Go. Native model processes belong to the SDK;
-// this module may invoke only git and gh, with argument arrays and no shell.
+// this module may invoke git/gh and the single fixed Go metadata/test constructor,
+// with argument arrays and no shell.
 func TestProductionProcessBoundary(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
@@ -70,6 +71,19 @@ func TestProductionProcessBoundary(t *testing.T) {
 			}
 			return true
 		})
+		allowedGo := map[token.Pos]bool{}
+		if filepath.ToSlash(path) == "internal/workflow/go_validation_metadata.go" {
+			for _, decl := range file.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "goValidationCommand" {
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						if call, ok := n.(*ast.CallExpr); ok {
+							allowedGo[call.Pos()] = true
+						}
+						return true
+					})
+				}
+			}
+		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -93,6 +107,9 @@ func TestProductionProcessBoundary(t *testing.T) {
 				return true
 			}
 			name, _ := strconv.Unquote(literal.Value)
+			if name == "go" && allowedGo[call.Pos()] {
+				return true
+			}
 			if name != "git" && name != "gh" {
 				t.Errorf("%s: workflow subprocess %q forbidden", path, name)
 			}

@@ -18,22 +18,25 @@ import (
 )
 
 type Request struct {
-	ID              string                `json:"id"`
-	Invocation      config.Invocation     `json:"invocation"`
-	Inputs          value.Map             `json:"inputs"`
-	Role            string                `json:"role"`
-	Contract        string                `json:"contract,omitempty"`
-	BehaviorRole    string                `json:"behavior_role,omitempty"`
-	ReviewerPhase   string                `json:"reviewer_phase,omitempty"`
-	Binding         *StageBinding         `json:"binding,omitempty"`
-	Validate        func(value.Map) error `json:"-"`
-	Checklist       value.Map             `json:"-"`
-	reviewersInPlan bool
-	seenReviewers   map[string]bool
-	failedReviewers map[string]Outcome
-	reviewerIDs     map[string]string
-	sourceFiles     map[string]bool
-	lifecycle       *github.LifecyclePin
+	ID                 string                    `json:"id"`
+	Validation         *config.ValidationOptions `json:"validation,omitempty"`
+	ValidationProfile  *config.ValidationProfile `json:"validation_profile,omitempty"`
+	Invocation         config.Invocation         `json:"invocation"`
+	Inputs             value.Map                 `json:"inputs"`
+	Role               string                    `json:"role"`
+	Contract           string                    `json:"contract,omitempty"`
+	BehaviorRole       string                    `json:"behavior_role,omitempty"`
+	ReviewerPhase      string                    `json:"reviewer_phase,omitempty"`
+	Binding            *StageBinding             `json:"binding,omitempty"`
+	Validate           func(value.Map) error     `json:"-"`
+	Checklist          value.Map                 `json:"-"`
+	controllerEvidence map[string]string         // private digests of controller-generated stage fields
+	reviewersInPlan    bool
+	seenReviewers      map[string]bool
+	failedReviewers    map[string]Outcome
+	reviewerIDs        map[string]string
+	sourceFiles        map[string]bool
+	lifecycle          *github.LifecyclePin
 }
 type Outcome struct {
 	ID             string    `json:"id"`
@@ -65,6 +68,7 @@ type Engine struct {
 	Workspace            *gitstate.Workspace
 	ExecutionIdentity    string
 	Freshness            func(context.Context, Request) (tasks.Capture, error)
+	ValidationCapture    func(context.Context, Request) (tasks.Capture, error)
 	lifecycleRetryLimit  int
 	Config               config.Loader
 	Repository, Upstream string
@@ -260,6 +264,16 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 	}
 	captured := tasks.Capture{Cacheable: controller}
+	validationController := skill == config.ValidationSkill && controller
+	if validationController {
+		if e.ValidationCapture == nil {
+			return Outcome{ID: request.ID}, errors.New("validation capture unavailable")
+		}
+		captured, err = e.ValidationCapture(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	onceIdentity := ""
 	if !controller {
 		if isManaged {
@@ -291,7 +305,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	if captured.Checklist != nil {
 		consumed["completion_contract"] = value.MustDigest(captured.Checklist)
 	}
-	if !controller && captured.Fingerprint != "" {
+	if (!controller || validationController) && captured.Fingerprint != "" {
 		consumed["freshness_required"] = true
 	}
 	if liveCheck {
@@ -413,9 +427,11 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 				if out.ID != request.ID || !outcomeSatisfied(out) {
 					return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
 				}
-				if !controller {
+				if !controller || validationController {
 					var fresh tasks.Capture
-					if isManaged {
+					if validationController {
+						fresh, err = e.ValidationCapture(ctx, prepared)
+					} else if isManaged {
 						fresh, _, err = managed.capture(ctx, prepared)
 					} else if e.Freshness != nil {
 						fresh, err = e.Freshness(ctx, prepared)
@@ -449,6 +465,13 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 	}
 
+	if validationController {
+		fresh, freshErr := e.ValidationCapture(ctx, prepared)
+		if freshErr != nil || fresh.Fingerprint != captured.Fingerprint {
+			out.Complete = false
+			workErr = errors.Join(workErr, freshErr, errors.New("validation inputs changed during execution; original outcome retained, needs-refresh"))
+		}
+	}
 	out.ID = request.ID
 	if liveKind == "ci" && out.Complete && workErr == nil {
 		workErr = requireCurrentCIChecks(out, expectedChecks)
@@ -642,7 +665,7 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	taskRequest := request
 	taskRequest.reviewersInPlan = true
 	if len(started) != 0 {
-		taskRequest.Inputs = value.Merge(request.Inputs, value.Map{"run_start": dependencyOutcomes(started)})
+		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started))
 	}
 	body, err := e.groups(ctx, taskRequest, append(prefix, tasks...), ancestors)
 	outcomes := append(started, body...)
@@ -665,7 +688,7 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	}
 	finalRequest := request
 	finalRequest.ID += "/finalizers"
-	finalRequest.Inputs = value.Merge(request.Inputs, value.Map{"tasks": phaseDependencyReport(value.Map{"tasks": outcomes})["tasks"]})
+	finalRequest = finalRequest.withControllerEvidence("tasks", phaseDependencyReport(value.Map{"tasks": outcomes})["tasks"])
 	ending, err := e.groups(ctx, finalRequest, finals, ancestors)
 	return aggregate(request.ID, append(outcomes, ending...)), err
 }
@@ -711,7 +734,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					failures[n] = ctx.Err()
 					return
 				}
-				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding}
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, controllerEvidence: parent.controllerEvidence}
 				child.ReviewerPhase = parent.ReviewerPhase
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior
@@ -734,7 +757,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				}
 				var o Outcome
 				if err == nil {
-					child.Inputs = value.Merge(parent.Inputs, value.Map{"previous": dependencyOutcomes(selected)})
+					child = child.withControllerEvidence("previous", dependencyOutcomes(selected))
 					o, err = e.execute(ctx, child, ancestors)
 				}
 				o.ID = id

@@ -49,7 +49,7 @@ func loader(t *testing.T) Loader {
 }
 func TestAllBundledSchemasAndDefaults(t *testing.T) {
 	t.Parallel()
-	if len(Catalog()) != 30 {
+	if len(Catalog()) != 31 {
 		t.Fatal("missing skills")
 	}
 	for _, skill := range Catalog() {

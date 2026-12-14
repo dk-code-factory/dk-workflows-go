@@ -23,10 +23,12 @@ type Runtime struct {
 	Repository, PR, Directory string
 	DecisionWorker            *DecisionInvestigator
 	Workspace                 *gitstate.Workspace
+	Validation                *ValidationBroker
 }
 
 func (r *Runtime) Bind() {
 	r.Engine.Workspace = r.Workspace
+	r.Engine.ValidationCapture = r.captureValidation
 	if r.Engine.Handlers == nil {
 		r.Engine.Handlers = map[string]Handler{}
 	}
@@ -35,6 +37,7 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers["dk-workflows:dk-config"] = r.configuration
 	r.Engine.Handlers["dk-workflows:dk-preferences"] = r.preference
 	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
+	r.Engine.Handlers[config.ValidationSkill] = r.runValidation
 	r.Engine.Handlers[config.RepoDecisions] = r.decisions
 	r.Engine.Handlers["dk-workflows:dk-pr-decisions"] = r.decisions
 	r.Engine.BeforeLeaf = r.beforeStageLeaf
@@ -257,7 +260,7 @@ func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
 		return Outcome{}, errors.New("recursive ownership route")
 	}
 	inputs := value.Merge(request.Inputs, value.Map{"ownership": value.Map{"author_id": p.AuthorID, "active_id": account, "route": selected, "pr": p.URL}, "head": p.Head, "base": p.Base, "target": p.BaseTip})
-	return r.Engine.Execute(ctx, Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs})
+	return r.Engine.Execute(ctx, Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile})
 }
 func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error) {
 	p, e := r.pull(ctx)

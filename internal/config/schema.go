@@ -39,6 +39,9 @@ func (l schemaLoader) Load(url string) (any, error) {
 			"description": "Semantic responsibility of the assigned agent; required for custom tasks without a controller-assigned role.",
 		}
 	}
+	if err == nil && url == schemaBase+"schemas/config.schema.json" {
+		value.Obj(value.Obj(v)["properties"])["validation"] = ValidationSchema()
+	}
 	return v, err
 }
 

@@ -1,0 +1,197 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sort"
+	"sync"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+// Repair/source tools are independent of unavailable validation evidence. This
+// session can refresh only the same accepted authority, selectors and source
+// scope. It does not modify the request, native claims, retries or task budgets.
+func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agents.Tool, map[string]ValidationEffect, error) {
+	effects := map[string]ValidationEffect{}
+	for _, op := range r.Validation.Operations {
+		effects[op.ID] = op.Effect
+	}
+	if !r.Validation.GoTests {
+		tools, err := r.Validation.Tools(ctx, request)
+		return tools, effects, err
+	}
+	profile, err := config.DecodeValidationProfile(value.Clone(request.ValidationProfile))
+	if err != nil {
+		return nil, nil, err
+	}
+	request.ValidationProfile = profile
+	if request.Validation != nil {
+		request.Validation, err = config.DecodeValidation(value.Clone(request.Validation))
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if request.Binding != nil {
+		binding := *request.Binding
+		if binding.Paths != nil {
+			paths := append([]string{}, (*binding.Paths)...)
+			binding.Paths = &paths
+		}
+		if binding.Inputs != nil {
+			inputs := append([]string{}, (*binding.Inputs)...)
+			binding.Inputs = &inputs
+		}
+		request.Binding = &binding
+	}
+	if request.sourceFiles != nil {
+		files := map[string]bool{}
+		for name, allowed := range request.sourceFiles {
+			files[name] = allowed
+		}
+		request.sourceFiles = files
+	}
+
+	original := map[string]ValidationOperation{}
+	counts := map[string]int{}
+	for _, op := range r.Validation.Operations {
+		op.Paths = append([]string{}, op.Paths...)
+		op.Tests = append([]SelectedTest(nil), op.Tests...)
+		original[op.ID] = op
+		counts[op.ID]++
+	}
+	native := map[string]config.GoTestSelection{}
+	for _, test := range profile.TargetedTests {
+		id := GoTestOperationID(test)
+		native[id] = test
+		counts[id]++
+		effects[id] = ValidationTestEffect
+	}
+	ids := []string{}
+	for id := range counts {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	// Only the selected original custom recipe can revoke its authority.
+	// New, removed or malformed unrelated catalog rows cannot expand or block it.
+	recipeFresh := func(id string) error {
+		if counts[id] != 1 {
+			return errors.New("duplicate original validation operation identity")
+		}
+		found := 0
+		for _, op := range r.Validation.Operations {
+			if op.ID != id {
+				continue
+			}
+			found++
+			if _, isNative := native[id]; isNative || validationRecipe(op) != validationRecipe(original[id]) || op.Execute == nil {
+				return errors.New("selected validation recipe changed; permission needs-refresh")
+			}
+		}
+		if _, isNative := native[id]; !isNative && found != 1 {
+			return errors.New("selected validation recipe removed or duplicated; permission needs-refresh")
+		}
+		return nil
+	}
+	var mu sync.Mutex
+	runs := map[string]agents.Tool{}
+	diagnostics := map[string]string{}
+	rebuildOne := func(ctx context.Context, id string) error {
+		delete(runs, id)
+		if err := recipeFresh(id); err != nil {
+			return err
+		}
+		b := *r.Validation
+		b.Operations = nil
+		if test, ok := native[id]; ok {
+			ops, err := goTestOperations(ctx, r.Directory, []config.GoTestSelection{test})
+			if err != nil {
+				return err
+			}
+			b.Operations = ops
+		} else {
+			b.Operations = []ValidationOperation{original[id]}
+		}
+		tools, err := b.Tools(ctx, request)
+		if err != nil {
+			return err
+		}
+		for _, tool := range tools {
+			if tool.Name == "run_validation" {
+				runs[id] = tool
+				return nil
+			}
+		}
+		return errors.New("accepted validation operation unavailable")
+	}
+	rebuild := func(ctx context.Context) error {
+		var failures []error
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := rebuildOne(ctx, id); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				diagnostics[id] = err.Error()
+				failures = append(failures, err)
+			} else {
+				delete(diagnostics, id)
+			}
+		}
+		if len(runs) == 0 {
+			return errors.Join(failures...)
+		}
+		return nil
+	}
+	if err := rebuild(ctx); err != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	emptySchema := map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
+	status := func() value.Map {
+		available := make([]string, 0, len(runs))
+		for id := range runs {
+			available = append(available, id)
+		}
+		sort.Strings(available)
+		return value.Map{"profile": profile, "operations": ids, "available": len(runs) > 0, "available_operations": available, "validation_unavailable": value.Clone(diagnostics), "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": profile.BroadLocation}
+	}
+	tools := []agents.Tool{{Name: "validation_policy", Description: "Read retained validation policy, routing and per-operation availability diagnostics.", InputSchema: emptySchema, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return status(), ctx.Err()
+	}}, {Name: "refresh_validation", Description: "Rebuild evidence independently for the same accepted operations, profile and source scope after repair. No request, permission or budget changes.", InputSchema: emptySchema, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
+		args, err := value.Object(raw)
+		if err != nil || len(args) != 0 {
+			return nil, errors.New("validation refresh accepts only an empty object")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		err = rebuild(ctx)
+		return status(), err
+	}}}
+	if len(ids) > 0 {
+		tools = append(tools, agents.Tool{Name: "run_validation", Description: "Run one originally accepted controller operation against its currently admitted evidence; refresh after repair.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": ids}}, "required": []string{"operation"}, "additionalProperties": false}, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			args, err := value.Object(raw)
+			id := value.String(args["operation"])
+			if err != nil || len(args) != 1 || counts[id] == 0 {
+				return nil, errors.New("only an originally accepted validation operation may run")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if err := recipeFresh(id); err != nil {
+				return nil, err
+			}
+			run, ok := runs[id]
+			if !ok {
+				return nil, errors.New("validation unavailable: " + diagnostics[id] + "; repair source then refresh_validation")
+			}
+			return run.Execute(ctx, raw)
+		}})
+	}
+	return tools, effects, nil
+}
