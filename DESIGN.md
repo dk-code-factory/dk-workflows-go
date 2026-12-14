@@ -86,3 +86,139 @@ start transition is serialized and shared across contextual investigator copies
 and the following PR worker. Admission is released before native execution.
 Caller options stay immutable; the existing store still owns claims and
 retry/fresh allowances. No new durable recovery state is added.
+
+
+Retained plugin requests now use the engine's task admission boundary. Workflow
+states are queued, running, blocked, succeeded, failed, canceled and interrupted.
+Only explicit continuation returns a stopped/blocked/interrupted request to the
+queue. Historical success remains retained; an explicit continuation reobserves
+live CI gates before claiming current readiness. The owner lock serializes
+continuation across servers. Cancellation attempts to write the stop before
+signaling the runner and still signals on persistence failure; each new task
+checks the stop under the control lock. Active work may still return receipts;
+its result cannot overwrite the stop. Interrupted mutation controllers and non-PR native work cannot replay without
+a supported reconciliation path. The read-only CI observer can explicitly resume
+its existing window without replaying native work or mutations.
+Managed native recovery still validates the existing claim and consumes its
+original run/cycle allowances. Retry flags apply only to tasks with prior
+attempts; newly eligible descendants remain initial work.
+
+The existing plugin-runs namespace retains one control record with the accepted
+assignment/execution digest, per-task admission digests, consumed local retry
+counts and immutable outcome references. Native originals/claims/budgets stay in
+the original PR manifests. Normalized outcome artifacts supply completed sibling
+results without another native call; the control record contains no transcript,
+rendered status or settings snapshot. Failed-attempt references remain available.
+Expected avoided work is reconstruction of completed semantic assignments and
+uncertain launches after restart. Offline fixtures verify skipped execution and
+preserved bytes, without establishing measured API dollar savings.
+
+Admission digests pin the configured request and permission/runtime controls.
+Before completed semantic outcomes are reused, managed capture (or a non-PR
+checkout/execution digest) must match and its original reuse eligibility must hold.
+Managed reuse also validates the original capture, immutable result and native
+receipt through the existing task store. Missing explicit model/runtime contracts
+or ignored inputs prevent reuse, even when captured hashes match. The plugin
+accepts the existing caller reuse-contract assertion only with the original request.
+Scheduled reviewer phases retain their separate historical assignment identity and
+validate original evidence without treating it as fresh source coverage. Changed inputs block affected continuation
+rather than overwrite originals or silently renew budgets. This conservative
+freshness boundary does not implement selective current-head invalidation or
+external PR lifecycle reconciliation. Completed outcomes are historical on first
+and subsequent delivery; live CI/publication obligations retain their separate
+gates. A missing/damaged outcome or control record blocks recovery. Legacy plugin
+records without checkpoints are inspectable without automatic replay.
+
+Configured task_dependencies can select earlier direct task slots. Selection is
+validated before work; execution derives pending descendants from incomplete
+required predecessors and continues independent eligible tasks. Composite
+progress is derived from child results. A final immutable output reference closes
+the gap before the transport envelope is saved, avoiding controller replay if the
+process disappears after success.
+Full managed develop/edit/draft/iteration orchestration remains unavailable.
+
+Task continuation first validates deterministic identity, legal state, authorization
+and retained allowances, including a matching native claim when recovering. These
+checks precede repository-decision discovery or semantic matching. Valid native
+preparation then runs before consumed evidence is captured, so prerequisite changes
+are included in the first assignment rather than invalidating its own checkpoint.
+Configured local retry ceilings resolve through effective scope precedence and
+remain bounded by each task's retained ceiling after restart.
+
+
+Each managed lifecycle admission now retains a compact hash of its prior native
+entry and its original retry/recovery authorization. After the native store
+reserves a claim, the lifecycle commits that claim ID before model execution.
+Together these references distinguish a verifiable pre-admission gap from
+missing evidence after a possible launch. Pre-admission continuation retains the
+already authorized attempt; terminal original/native evidence is reconciled by
+its exact claim without reserving another retry or cycle. Missing/damaged
+post-admission evidence remains blocked. Failed terminal outcomes are retained
+before a separately authorized retry. These markers avoid repeating completed
+native work or reconstructing an uncertain launch and do not replace native
+claims, original results or budget ownership.
+
+Deterministic controllers in a managed PR plan keep controller checkpoint and
+journal semantics; they do not receive a native task key merely because the
+plan has a managed worker. Preflight and execution share the same task graph
+transformation for alternatives and simplification. Dependency/group validation
+therefore precedes scheduled boundary work. Non-PR continuation uses an explicit
+resource policy including readable __pycache__ and .pytest_cache directories.
+The original resource/hash policy stays unchanged for compatible task captures.
+Runtime outcome failure is authoritative for dependency admission: a required
+predecessor with an execution/validation error or blocked/interrupted state cannot
+release descendants even if its immutable semantic original says complete.
+Optional predecessor handling retains its explicit configured behavior, and
+unrelated eligible tasks continue.
+
+Non-PR SDK continuation fingerprints the selected effective options, behavior
+role/guidance digest, prepared inputs and executable along with its readable
+source and external execution contract. These are transient projections hashed
+for freshness, not retained settings snapshots; unrelated policy stays outside
+the projection. The controller checks the projection again before acceptance.
+The external runtime contract cannot substitute for Go-owned consumed settings.
+
+Completed non-PR SDK checkpoints retain compact native-evidence references in
+their existing outcome artifacts: assignment, native task/file, receipt hash and
+original-output hash. The existing native-results envelopes preserve immutable
+SDK receipts and original text; no second original or conversation is copied.
+Reuse validates those actual bytes and terminal SDK evidence before preparation;
+terminal envelope recovery validates the same references. This avoids repeating
+paid semantic work without inferring native evidence from normalized JSON. Missing
+or damaged originals block continuation while preserving current allowances and
+other completed evidence. Deterministic controllers remain governed by their own
+checkpoint/journal evidence, and managed native validation remains unchanged.
+
+A new accepted run explicitly creates its queued control. Every later mutator
+requires the retained control to exist and validate; loss cannot synthesize empty
+tasks or allowances. Owning cancellation signals active work even if persisting
+the stop fails, reports that failure, and leaves missing/damaged history intact
+for reconciliation. Initial creation refuses any existing retained run/artifacts.
+
+The deterministic `dk-ci` handler is a read-only live gate, distinct from
+checkpointed mutation controllers. Continuation re-enters its existing observation
+window and reads current exact-head GitHub checks; previous gate outcomes remain
+immutable attempt references and do not authorize dependent admission. Terminal
+transport recovery and explicit continuation after success also pass through this
+gate. Current success is required, and missing/unavailable, pending, failed,
+canceled, skipped or neutral checks cannot stand in for required successful
+checks without supported policy proof. Other completed work and consumed native
+allowances stay retained; CI observation does not restart CI or reset deadlines.
+Previously successful check identities must remain present and passing; the
+controller validates their original outcome references across failed observations
+so a disappeared check cannot be hidden by unrelated passing checks.
+
+Only controller-owned CI dependency evidence omits elapsed/remaining polling
+counters. The immutable observation output retains them; head, check identity,
+run/attempt, conclusion, policy and other evidence remain in the dependency
+identity. Native reports with identically named fields remain substantive.
+Read-only CI has dedicated interruption admission that requires its retained
+live-check identity and a running workflow, preserves observation history and
+never authorizes mutation controllers or uncertain native attempts.
+
+Every lifecycle transaction validates persisted task and attempt shapes before
+writing. Attempts must remain arrays of known attempt states and valid result
+references; unknown or damaged history is not coerced. Local retry counts and
+ceilings must be nonnegative integral values, and current configuration cannot
+raise a valid retained lower ceiling. Managed/controller rows legitimately omit
+local ceilings because their native stores/journals own those budgets.

@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
-	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 var controlled = map[string]bool{
@@ -46,30 +45,26 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		return err
 	}
 	for _, kind := range kinds {
-		groups, settings, err := e.Config.Plan(skill, kind, e.Repository, e.Upstream, request.Invocation.Options)
+		var groups [][]config.Invocation
+		var err error
+		if kind == "tasks" {
+			var prefix, body [][]config.Invocation
+			prefix, body, err = e.planGroups(request)
+			groups = append(prefix, body...)
+		} else {
+			groups, _, err = e.Config.Plan(skill, kind, e.Repository, e.Upstream, request.Invocation.Options)
+		}
 		if err != nil {
 			return err
 		}
-		if kind == "tasks" {
-			if alternatives := value.Obj(settings.Options["alternatives"]); alternatives["enabled"] == true {
-				groups = append([][]config.Invocation{{{Skill: value.String(alternatives["review_skill"]), Role: "reviewer", Options: value.Map{}, Required: true}}}, groups...)
-			}
-			if simplify := value.Obj(settings.Options["simplification"]); simplify["enabled"] == true {
-				call, err := config.ParseInvocation(simplify["reviewer"])
-				if err != nil {
-					return err
-				}
-				call, err = e.Config.Configured(call, e.Repository, e.Upstream)
-				if err != nil {
-					return err
-				}
-				call, err = reviewerInvocation(call)
-				if err != nil {
-					return err
-				}
-				groups = append(groups, []config.Invocation{call})
-			}
+		graphRequest := request
+		if kind == "finalizers" {
+			graphRequest.ID += "/finalizers"
 		}
+		if err := validateTaskDependencies(graphRequest, groups); err != nil {
+			return err
+		}
+		index := 0
 		for _, group := range groups {
 			for _, call := range group {
 				if kind == "reviewers" && call.Schedule != "" && call.Schedule != "each_cycle" {
@@ -88,7 +83,9 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 						return err
 					}
 				}
-				if err = e.preflight(Request{ID: request.ID, Invocation: call, Inputs: request.Inputs, Role: role}, ancestors); err != nil {
+				childID := fmt.Sprintf("%s/%d", graphRequest.ID, index)
+				index++
+				if err = e.preflight(Request{ID: childID, Invocation: call, Inputs: request.Inputs, Role: role}, ancestors); err != nil {
 					return err
 				}
 			}

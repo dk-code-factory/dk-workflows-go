@@ -73,31 +73,25 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if w.Store == nil || w.Worker == nil || w.Spec == nil {
 		return Outcome{}, errors.New("managed leaf requires worker, store and capture definition")
 	}
-	request, err := ResolveRole(request)
-	if err != nil {
-		return Outcome{ID: request.ID}, err
+	request, captured, start, e := w.prepare(ctx, request)
+	if e != nil {
+		return Outcome{ID: request.ID}, e
 	}
-	start := w.Start
-	if request.ReviewerPhase != "" {
-		if start.Run == "" {
-			return Outcome{}, errors.New("scheduled reviewers require --run for retained phase completion")
+	// Workflow continuation targets only already attempted work. A global retry
+	// or recovery request cannot consume allowances for newly eligible siblings.
+	if tasks.IsContinuation(ctx) {
+		continuation := tasks.Continued(ctx)
+		start.Retry, start.Recover = continuation.Retry, continuation.Recover
+		manifest, err := w.Store.Read()
+		if err != nil {
+			return Outcome{ID: request.ID}, err
 		}
-		// Separate entries retain each run's immutable originals and capture. A
-		// later run cannot overwrite the evidence needed to resume this phase.
-		request.ID += "/run/" + value.MustDigest(start.Run)
-	}
-	spec, e := w.Spec(ctx, request)
-	if e != nil {
-		return Outcome{}, e
-	}
-	captured, e := tasks.CaptureSpec(ctx, spec)
-	if e != nil {
-		return Outcome{}, e
-	}
-	if request.ReviewerPhase != "" {
-		start.OnceIdentity = value.String(spec["go_reviewer_identity"])
-		if start.OnceIdentity == "" {
-			return Outcome{}, errors.New("scheduled reviewer capture requires governing assignment identity")
+		entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
+		if len(value.List(entry["attempts"])) == 0 {
+			start.Retry = false
+		}
+		if claim := value.Obj(entry["claim"]); claim["id"] != start.Recover {
+			start.Recover = ""
 		}
 	}
 	var started value.Map
@@ -151,6 +145,11 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		return Outcome{ID: request.ID}, fmt.Errorf("retained work requires explicit recovery: %s", w.Store.Manifest())
 	}
 	claim := value.Obj(started["claim"])
+	if admitted, ok := ctx.Value(nativeAdmissionKey{}).(func(context.Context, tasks.Capture, string) error); ok {
+		if err := admitted(ctx, captured, value.String(claim["id"])); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	result, workErr := w.Worker.Execute(ctx, request)
 	result.Historical = request.ReviewerPhase != ""
 	if workErr == nil && result.Complete && request.Validate != nil {
@@ -216,6 +215,167 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		}
 	}
 	return result, workErr
+}
+
+// prepare is shared by execution and lifecycle capture so scheduled task IDs
+// and the consumed assignment are identical at both admission boundaries.
+func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, tasks.Capture, tasks.StartOptions, error) {
+	request, err := ResolveRole(request)
+	start := w.Start
+	if err != nil {
+		return request, tasks.Capture{}, start, err
+	}
+	if request.ReviewerPhase != "" {
+		if start.Run == "" {
+			return request, tasks.Capture{}, start, errors.New("scheduled reviewers require --run for retained phase completion")
+		}
+		request.ID += "/run/" + value.MustDigest(start.Run)
+	}
+	spec, err := w.Spec(ctx, request)
+	if err != nil {
+		return request, tasks.Capture{}, start, err
+	}
+	captured, err := tasks.CaptureSpec(ctx, spec)
+	if err != nil {
+		return request, captured, start, err
+	}
+	if request.ReviewerPhase != "" {
+		start.OnceIdentity = value.String(spec["go_reviewer_identity"])
+		if start.OnceIdentity == "" {
+			return request, captured, start, errors.New("scheduled reviewer capture requires governing assignment identity")
+		}
+	}
+	return request, captured, start, nil
+}
+func (w *ManagedWorker) capture(ctx context.Context, request Request) (tasks.Capture, string, error) {
+	_, c, start, err := w.prepare(ctx, request)
+	return c, start.OnceIdentity, err
+}
+
+// checkCheckpoint is deliberately deterministic: original bytes/receipts and
+// authorization/allowances are validated before decision preparation can launch.
+type nativeAdmissionKey struct{}
+
+func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (value.Map, error) {
+	key := value.String(value.Obj(row["consumed"])["managed_key"])
+	if key == "" {
+		return nil, errors.New("missing managed checkpoint identity")
+	}
+	if row["state"] == "succeeded" {
+		return nil, w.validateCheckpoint(row, nil, value.String(value.Obj(row["consumed"])["once_identity"]))
+	}
+	if row["state"] == "running" || row["state"] == "interrupted" {
+		marker := value.String(row["native_claim"])
+		reference, err := w.Store.AdmissionReference(key)
+		if err != nil {
+			return nil, err
+		}
+		if marker == "" && row["native_before"] != nil && value.Equal(reference, row["native_before"]) {
+			authorization := value.Obj(row["authorization"])
+			if recover := tasks.Continued(ctx).Recover; recover != "" && recover != authorization["recover"] {
+				return nil, errors.New("recovery id is not active")
+			}
+			return value.Map{"kind": "unstarted", "authorization": authorization}, nil
+		}
+		if marker == "" {
+			m, err := w.Store.Read()
+			if err != nil {
+				return nil, err
+			}
+			entry := value.Obj(value.Obj(m["entries"])[key])
+			if value.Obj(entry["claim"]) == nil {
+				return nil, errors.New("native admission evidence changed; reconcile retained state")
+			}
+		}
+		if marker != "" {
+			saved, result, err := w.Store.TerminalAttempt(key, marker)
+			if err == nil {
+				if recover := tasks.Continued(ctx).Recover; recover != "" && recover != marker {
+					return nil, errors.New("recovery id is not active")
+				}
+				return value.Map{"kind": "terminal", "saved": saved, "reference": result, "claim": marker}, nil
+			}
+			// If the owned claim remains active, only its explicit recovery can
+			// proceed. A missing entry/result never proves that work did not start.
+			m, readErr := w.Store.Read()
+			if readErr != nil {
+				return nil, readErr
+			}
+			entry := value.Obj(value.Obj(m["entries"])[key])
+			if value.Obj(entry["claim"])["id"] != marker {
+				return nil, err
+			}
+		}
+	}
+	start := w.Start
+	c := tasks.Continued(ctx)
+	start.Retry, start.Recover = c.Retry, c.Recover
+	return nil, w.Store.CheckContinuation(key, start)
+}
+func restoredTerminal(saved value.Map, id string) (Outcome, error) {
+	original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
+	if err != nil {
+		return Outcome{ID: id}, err
+	}
+	out := Outcome{ID: id, Complete: saved["status"] == "complete", Report: value.Obj(saved["normalized"]), Original: original, Reused: true, Historical: true}
+	if encoded := value.String(value.Obj(saved["native_execution"])["evidence"]); encoded != "" {
+		raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+		if err != nil {
+			return out, err
+		}
+		native, err := value.Object(raw)
+		if err != nil {
+			return out, err
+		}
+		out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
+		out.Evidence = value.String(out.NativeReceipt["taskId"])
+	}
+	return out, nil
+}
+func (w *ManagedWorker) validateCheckpoint(row value.Map, current *tasks.Capture, onceIdentity string) error {
+	key := value.String(value.Obj(row["consumed"])["managed_key"])
+	if err := w.Store.ValidateOriginal(key, value.Obj(row["native_result"])); err != nil {
+		return err
+	}
+	m, err := w.Store.Read()
+	if err != nil {
+		return err
+	}
+	entry := value.Obj(value.Obj(m["entries"])[key])
+	if entry == nil {
+		return errors.New("missing retained managed task")
+	}
+	if !value.Equal(entry["result"], row["native_result"]) {
+		return errors.New("original managed result reference changed")
+	}
+	if onceIdentity != "" {
+		marker := value.Obj(entry["go_reviewer_phase"])
+		if marker["run"] != w.Start.Run || marker["identity"] != onceIdentity || current != nil && current.Key != key {
+			return errors.New("historical reviewer assignment changed")
+		}
+		return nil
+	}
+	components := value.Obj(entry["components"])
+	if components == nil {
+		return errors.New("missing original managed capture")
+	}
+	capture := tasks.Capture{Key: key, Subject: w.Store.Subject, Components: components, Fingerprint: value.MustDigest(components), Cacheable: true}
+	if current != nil {
+		capture = *current
+	}
+	described := w.Store.Describe(capture, entry)
+	if described["reusable"] != true {
+		return fmt.Errorf("completed managed task is not eligible for reuse: %s", value.String(described["reason"]))
+	}
+	return nil
+}
+func (w *ManagedWorker) resultReference(c tasks.Capture) (value.Map, error) {
+	m, err := w.Store.Read()
+	if err != nil {
+		return nil, err
+	}
+	entry := value.Obj(value.Obj(m["entries"])[c.Key])
+	return value.Obj(entry["result"]), nil
 }
 
 // LeafDefinition persists immutable input bytes addressed by their digest. It

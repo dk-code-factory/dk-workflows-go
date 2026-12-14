@@ -1,0 +1,89 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+// ContinuationCapture pins the Go-owned inputs consumed by SDK preparation and
+// the selected native skill. Only the selected policy/role participates; source
+// file locations, unrelated settings and rendered prompts are not retained.
+func (w *SDKWorker) ContinuationCapture(ctx context.Context, request Request, contract string) (tasks.Capture, error) {
+	request, err := ResolveRole(request)
+	if err != nil {
+		return tasks.Capture{}, err
+	}
+	captured, err := tasks.ContinuationCapture(ctx, w.Directory, w.ExecutionIdentity(request, contract))
+	if err != nil {
+		return captured, err
+	}
+	options := request.Invocation.Options
+	behavior := value.Map{}
+	if request.Invocation.Skill != "" {
+		settings, err := w.Config.Effective(request.Invocation.Skill, w.Repository, w.Upstream, request.Invocation.Options)
+		if err != nil {
+			return captured, err
+		}
+		options = settings.Options
+		selected, err := w.Config.Behavior(request.Invocation.Skill, request.BehaviorRole, w.Repository, w.Upstream, request.Invocation.Behavior, request.Invocation.Options)
+		if err != nil {
+			return captured, err
+		}
+		behavior = value.Map{"role": selected.Role, "fingerprint": selected.Fingerprint}
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return captured, err
+	}
+	runtime, err := tasks.ResourceContext(ctx, executable)
+	if err != nil {
+		return captured, err
+	}
+	captured.Fingerprint = value.MustDigest(value.Map{"source_execution": captured.Fingerprint, "request": request, "options": options, "behavior": behavior, "runtime": runtime})
+	return captured, nil
+}
+
+func (w *SDKWorker) RecordResult(request Request, result agents.Result) error {
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	native, err := value.Object(raw)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return tasks.SaveNativeReceipt(ctx, w.Config.Locations, request.ID, native)
+}
+func (w *SDKWorker) retainedEvidence(ctx context.Context, request Request, out Outcome) (value.Map, error) {
+	if out.Evidence == "" || out.NativeReceipt["taskId"] != out.Evidence || len(out.Original) == 0 {
+		return nil, errors.New("completed native task has no original receipt evidence")
+	}
+	reference, err := tasks.NativeReceiptReference(ctx, w.Config.Locations, request.ID, out.Evidence, out.Original, out.NativeReceipt)
+	if err != nil {
+		return nil, err
+	}
+	return reference, w.validateEvidence(ctx, request.ID, reference)
+}
+func (w *SDKWorker) validateEvidence(ctx context.Context, assignment string, reference value.Map) error {
+	result, err := tasks.ValidateNativeReceipt(ctx, w.Config.Locations, assignment, reference)
+	if err != nil {
+		return err
+	}
+	report, err := DecodeReport(value.String(result["text"]))
+	if err != nil {
+		return err
+	}
+	if report["complete"] != true {
+		return errors.New("original native result is incomplete")
+	}
+	return nil
+}

@@ -3,12 +3,15 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -27,17 +30,20 @@ type Request struct {
 	reviewerIDs     map[string]string
 }
 type Outcome struct {
-	ID            string    `json:"id"`
-	Complete      bool      `json:"complete"`
-	Reused        bool      `json:"reused"`
-	Report        value.Map `json:"report,omitempty"`
-	Evidence      string    `json:"evidence,omitempty"`
-	Error         string    `json:"error,omitempty"`
-	Original      []byte    `json:"-"`
-	NativeReceipt value.Map `json:"-"`
-	Accepted      bool      `json:"-"`
-	Optional      bool      `json:"optional,omitempty"`
-	Historical    bool      `json:"historical,omitempty"`
+	ID             string    `json:"id"`
+	Complete       bool      `json:"complete"`
+	State          string    `json:"state,omitempty"`
+	Reused         bool      `json:"reused"`
+	Report         value.Map `json:"report,omitempty"`
+	Evidence       string    `json:"evidence,omitempty"`
+	Error          string    `json:"error,omitempty"`
+	Original       []byte    `json:"-"`
+	NativeReceipt  value.Map `json:"-"`
+	NativeEvidence value.Map `json:"native_evidence,omitempty"`
+	Accepted       bool      `json:"-"`
+	Optional       bool      `json:"optional,omitempty"`
+	Historical     bool      `json:"historical,omitempty"`
+	LiveCheck      string    `json:"live_check,omitempty"`
 }
 type Worker interface {
 	Execute(context.Context, Request) (Outcome, error)
@@ -47,6 +53,12 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
+	// Lifecycle is enabled by the plugin for a retained request. ExecutionIdentity
+	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
+	Lifecycle            *tasks.Workflow
+	ExecutionIdentity    string
+	Freshness            func(context.Context, Request) (tasks.Capture, error)
+	lifecycleRetryLimit  int
 	Config               config.Loader
 	Repository, Upstream string
 	Worker               Worker
@@ -70,13 +82,303 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	if configured.Schedule != "" || request.ReviewerPhase != "" {
 		return Outcome{ID: request.ID}, errors.New("schedule and reviewer_phase are only supported inside a reviewer list")
 	}
+	ancestors, _ := ctx.Value(invocationAncestorsKey{}).([]string)
+	if len(ancestors) == 0 {
+		request, err = bindTaskDependencies(request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	if err := e.Preflight(request); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	ancestors, _ := ctx.Value(invocationAncestorsKey{}).([]string)
-	return e.execute(ctx, request, ancestors)
+	if e.Lifecycle == nil || len(ancestors) > 0 {
+		return e.execute(ctx, request, ancestors)
+	}
+	e.lifecycleRetryLimit = 1
+	settings, err := e.Config.Effective(configured.Skill, e.Repository, e.Upstream, configured.Options)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	if limits := value.Obj(settings.Options["limits"]); limits != nil {
+		if n, exists := limits["retries_per_task"]; exists {
+			e.lifecycleRetryLimit = value.Int(n)
+		}
+	}
+	identity := value.MustDigest(value.Map{"request": request, "execution": e.ExecutionIdentity})
+	if err := e.Lifecycle.Admit(ctx, identity); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	out, err := e.execute(ctx, request, ancestors)
+	if err != nil {
+		out.Complete = false
+	}
+	state := "succeeded"
+	if err != nil || !outcomeSatisfied(out) {
+		out.Complete = false
+		state = "blocked"
+	}
+	if ctx.Err() != nil {
+		state = "interrupted"
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	// A durable user cancellation prevails over the execution's later return.
+	raw, marshalErr := json.Marshal(out)
+	if marshalErr != nil {
+		return out, errors.Join(err, marshalErr)
+	}
+	finishErr := e.Lifecycle.FinishRun(recordCtx, state, raw)
+	if finishErr != nil && ctx.Err() != nil {
+		return out, errors.Join(err, ctx.Err())
+	}
+	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	skill := config.CanonicalSkill(request.Invocation.Skill)
+	// Composite progress is derived from its child checkpoints, never copied as
+	// another aggregate result. Controllers retain their own mutation journals.
+	composite := skill == "dk-workflows:dk-pr-fix" || skill == "dk-workflows:dk-pr-review" || skill == "dk-workflows:dk-pr-reviewers-run" || skill == "dk-workflows:dk-pr-iter"
+	if e.Lifecycle == nil || composite {
+		return e.executeTask(ctx, request, ancestors)
+	}
+	if err := ctx.Err(); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	governing := request
+	if request.ReviewerPhase != "" {
+		inputs := value.Merge(request.Inputs, value.Map{})
+		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "head", "base", "target"} {
+			delete(inputs, key)
+		}
+		governing.Inputs = inputs
+	}
+	identity := value.MustDigest(value.Map{"request": governing, "execution": e.ExecutionIdentity})
+	managed, isManaged := e.Worker.(*ManagedWorker)
+	controller := e.Handlers[skill] != nil
+	liveCheck := controller && skill == "dk-workflows:dk-ci"
+	isManaged = isManaged && !controller
+	sdk, isSDK := e.Worker.(*SDKWorker)
+	isSDK = isSDK && !controller
+	retryLimit := e.lifecycleRetryLimit
+	if isManaged || controller {
+		retryLimit = -1
+	}
+	var prior value.Map
+	var err error
+	if liveCheck {
+		prior, err = e.Lifecycle.CheckObservation(ctx, request.ID, identity)
+	} else {
+		prior, err = e.Lifecycle.Check(ctx, request.ID, identity, controller || !isManaged, retryLimit)
+	}
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	var expectedChecks map[string]bool
+	if liveCheck && prior != nil {
+		expectedChecks, err = e.priorCIChecks(prior)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
+	if isSDK && prior["state"] == "succeeded" {
+		raw, err := e.Lifecycle.Outcome(prior)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		var original Outcome
+		if err = json.Unmarshal(raw, &original); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if prior["consumed"] == nil || value.Obj(prior["consumed"])["native_receipt_required"] != true {
+			return Outcome{ID: request.ID}, errors.New("missing native evidence admission")
+		}
+		if err = sdk.validateEvidence(ctx, request.ID, original.NativeEvidence); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
+	var reconciliation value.Map
+	if isManaged && prior != nil {
+		reconciliation, err = managed.checkCheckpoint(ctx, prior)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if reconciliation["kind"] == "unstarted" {
+			auth := value.Obj(reconciliation["authorization"])
+			retry, _ := auth["retry"].(bool)
+			ctx = tasks.WithContinuation(ctx, tasks.Continuation{Retry: retry, Recover: value.String(auth["recover"])})
+		}
+	}
+	prepared := request
+	if !controller {
+		prepared, err = e.prepareLeaf(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
+	captured := tasks.Capture{Cacheable: controller}
+	onceIdentity := ""
+	if !controller {
+		if isManaged {
+			captured, onceIdentity, err = managed.capture(ctx, prepared)
+		} else if e.Freshness != nil {
+			captured, err = e.Freshness(ctx, prepared)
+		}
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
+	if prior["state"] == "succeeded" {
+		if !captured.Cacheable && onceIdentity == "" {
+			return Outcome{ID: request.ID}, errors.New("completed task is not eligible for reuse with uncaptured inputs or implicit execution controls")
+		}
+		if isManaged {
+			if err = managed.validateCheckpoint(prior, &captured, onceIdentity); err != nil {
+				return Outcome{ID: request.ID}, err
+			}
+		}
+	}
+	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if liveCheck {
+		consumed["live_check"] = "ci"
+	}
+	if isSDK {
+		consumed["native_receipt_required"] = true
+	}
+	if onceIdentity != "" {
+		consumed["fingerprint"], consumed["once_identity"] = onceIdentity, onceIdentity
+	}
+	if isManaged {
+		consumed["managed_key"] = captured.Key
+	}
+	var out Outcome
+	var workErr error
+	var terminalReference value.Map
+	if reconciliation["kind"] == "terminal" {
+		saved := value.Obj(reconciliation["saved"])
+		if !value.Equal(prior["consumed"], consumed) || onceIdentity == "" && saved["fingerprint"] != captured.Fingerprint {
+			return Outcome{ID: request.ID}, errors.New("terminal native inputs changed; original evidence retained")
+		}
+		if saved["status"] == "complete" && !captured.Cacheable && onceIdentity == "" {
+			return Outcome{ID: request.ID}, errors.New("terminal task is not eligible for current-input reuse")
+		}
+		out, workErr = restoredTerminal(saved, request.ID)
+		if workErr == nil && out.Complete && request.Validate != nil {
+			workErr = request.Validate(out.Report)
+		}
+		if workErr == nil && out.Complete && e.AfterLeaf != nil {
+			out, workErr = e.AfterLeaf(ctx, prepared, out)
+		}
+		if workErr == nil && !out.Complete {
+			workErr = fmt.Errorf("retained native attempt is %s; explicit retry required", saved["status"])
+		}
+		terminalReference = value.Obj(reconciliation["reference"])
+	} else {
+		if reconciliation["kind"] == "unstarted" {
+			err = e.Lifecycle.ContinueBeforeAdmission(ctx, request.ID, consumed)
+		} else {
+			var before value.Map
+			if isManaged {
+				before, err = managed.Store.AdmissionReference(captured.Key)
+				if err != nil {
+					return Outcome{ID: request.ID}, err
+				}
+			}
+			var saved json.RawMessage
+			if liveCheck {
+				saved, err = e.Lifecycle.BeginObservation(ctx, request.ID, identity, consumed)
+			} else {
+				saved, err = e.Lifecycle.Begin(ctx, request.ID, identity, controller || !isManaged, retryLimit, consumed, before)
+			}
+			if err == nil && saved != nil {
+				if err = json.Unmarshal(saved, &out); err != nil {
+					return Outcome{ID: request.ID}, err
+				}
+				if out.ID != request.ID || !outcomeSatisfied(out) {
+					return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
+				}
+				out.Reused, out.Historical = true, true
+				return out, nil
+			}
+		}
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if isManaged {
+			ctx = context.WithValue(ctx, nativeAdmissionKey{}, func(ctx context.Context, c tasks.Capture, claim string) error {
+				if c.Key != captured.Key {
+					return nil
+				}
+				return e.Lifecycle.NativeAdmission(ctx, request.ID, c.Key, claim)
+			})
+		}
+		if controller {
+			out, workErr = e.executeTask(ctx, prepared, ancestors)
+		} else {
+			out, workErr = e.runLeaf(ctx, prepared)
+		}
+	}
+
+	out.ID = request.ID
+	if liveCheck && out.Complete && workErr == nil {
+		workErr = requireCurrentCIChecks(out, expectedChecks)
+	}
+	if !controller && !isManaged && e.Freshness != nil {
+		current, err := e.Freshness(ctx, prepared)
+		if err != nil || current.Fingerprint != captured.Fingerprint || current.Cacheable != captured.Cacheable {
+			workErr = errors.Join(workErr, err, errors.New("native task inputs changed during execution; original evidence retained"))
+		}
+	}
+	if isSDK && out.Complete && workErr == nil {
+		out.NativeEvidence, err = sdk.retainedEvidence(ctx, prepared, out)
+		workErr = errors.Join(workErr, err)
+	}
+	if workErr != nil {
+		out.Complete = false
+		out.Error = workErr.Error()
+	}
+	// Semantic/controller completion is historical even on first delivery. The CI
+	// gate has just observed current evidence and is never delivered from cache.
+	out.Historical = !liveCheck
+	out.LiveCheck = ""
+	if liveCheck {
+		out.LiveCheck = "ci"
+	}
+	out.State = "blocked"
+	if out.Complete && workErr == nil {
+		out.State = "succeeded"
+	} else if ctx.Err() != nil {
+		out.State = "interrupted"
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return out, errors.Join(workErr, err)
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var native value.Map
+	if terminalReference != nil {
+		native = terminalReference
+	} else if isManaged {
+		var referenceErr error
+		native, referenceErr = managed.resultReference(captured)
+		if referenceErr != nil {
+			return out, errors.Join(workErr, referenceErr)
+		}
+	}
+	nativeRefs := []value.Map{native}
+	if terminalReference != nil {
+		nativeRefs = append(nativeRefs, value.Map{"claim": reconciliation["claim"]})
+	}
+	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, ctx.Err() != nil, nativeRefs...)
+	if err != nil {
+		out.Complete = false
+		out.State = "blocked"
+		out.Error = errors.Join(workErr, err).Error()
+	}
+	return out, errors.Join(workErr, err)
+}
+func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
@@ -109,29 +411,37 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		if e.Worker == nil {
 			return Outcome{ID: request.ID}, errors.New("native worker is unavailable")
 		}
-		var err error
-		request, err = ResolveRole(request)
+		prepared, err := e.prepareLeaf(ctx, request)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
-		if e.BeforeLeaf != nil {
-			var err error
-			request, err = e.BeforeLeaf(ctx, request)
-			if err != nil {
-				return Outcome{ID: request.ID}, err
-			}
-		}
-		out, err := e.Worker.Execute(ctx, request)
-		if err == nil && e.AfterLeaf != nil {
-			return e.AfterLeaf(ctx, request, out)
-		}
-		return out, err
+		return e.runLeaf(ctx, prepared)
 	}
 }
-func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, error) {
+	request, err := ResolveRole(request)
+	if err != nil {
+		return request, err
+	}
+	if e.BeforeLeaf != nil {
+		return e.BeforeLeaf(ctx, request)
+	}
+	return request, nil
+}
+func (e *Engine) runLeaf(ctx context.Context, request Request) (Outcome, error) {
+	out, err := e.Worker.Execute(ctx, request)
+	if err == nil && e.AfterLeaf != nil {
+		return e.AfterLeaf(ctx, request, out)
+	}
+	return out, err
+}
+
+// planGroups is the single source of task slots/group boundaries for both
+// preflight and execution, including alternatives and simplification overlays.
+func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.Invocation, error) {
 	tasks, settings, err := e.Config.Plan(request.Invocation.Skill, "tasks", e.Repository, e.Upstream, request.Invocation.Options)
 	if err != nil {
-		return Outcome{}, err
+		return nil, nil, err
 	}
 	// Alternatives and simplification are explicit Go-controlled stages, never a
 	// second agent deciding whether to invoke the selected workflow plan.
@@ -139,22 +449,22 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	if alternatives := value.Obj(settings.Options["alternatives"]); value.Bool(alternatives["enabled"]) {
 		skill := value.String(alternatives["review_skill"])
 		if skill == "" {
-			return Outcome{}, errors.New("enabled alternatives need a configured skill")
+			return nil, nil, errors.New("enabled alternatives need a configured skill")
 		}
 		prefix = append(prefix, []config.Invocation{{Skill: skill, Role: "reviewer", Options: value.Map{}, Required: true}})
 	}
 	if simplification := value.Obj(settings.Options["simplification"]); value.Bool(simplification["enabled"]) {
 		i, err := config.ParseInvocation(simplification["reviewer"])
 		if err != nil {
-			return Outcome{}, err
+			return nil, nil, err
 		}
 		i, err = e.Config.Configured(i, e.Repository, e.Upstream)
 		if err != nil {
-			return Outcome{}, err
+			return nil, nil, err
 		}
 		i, err = reviewerInvocation(i)
 		if err != nil {
-			return Outcome{}, err
+			return nil, nil, err
 		}
 		inserted := false
 		for n, g := range tasks {
@@ -170,8 +480,19 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 			}
 		}
 		if !inserted {
-			return Outcome{}, errors.New("simplification is enabled but selected plan has no reviewer stage")
+			return nil, nil, errors.New("simplification is enabled but selected plan has no reviewer stage")
 		}
+	}
+	return prefix, tasks, nil
+}
+
+func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	prefix, tasks, err := e.planGroups(request)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	if err := validateTaskDependencies(request, append(prefix, tasks...)); err != nil {
+		return Outcome{ID: request.ID}, err
 	}
 	stages := e.reviewerStages(tasks)
 	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
@@ -214,6 +535,11 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 
 func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string, role string) ([]Outcome, error) {
 	all := []Outcome{}
+	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent)
+	var groupErrors []error
+	if err := validateTaskDependencies(parent, groups); err != nil {
+		return all, err
+	}
 	index := 0
 	for _, group := range groups {
 		if err := ctx.Err(); err != nil {
@@ -252,8 +578,19 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				// Parent roles describe the parent task, not each child's purpose.
 				// Reviewer lists supply their role explicitly for every phase.
 				child, err := ResolveRole(child)
+				if err == nil {
+					selected, err = selectTaskDependencies(child, prior)
+				}
 				if err == nil && e.Dependencies != nil {
-					selected, err = e.Dependencies(child, prior)
+					selected, err = e.Dependencies(child, selected)
+				}
+				if err == nil {
+					for _, dependency := range selected {
+						if !outcomeSatisfied(dependency) && !dependency.Optional {
+							err = fmt.Errorf("blocked by dependency %s", dependency.ID)
+							break
+						}
+					}
 				}
 				var o Outcome
 				if err == nil {
@@ -263,10 +600,14 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				o.ID = id
 				o.Optional = !call.Required
 				if err != nil {
+					o.Complete = false
 					o.Error = err.Error()
+					if e.Lifecycle != nil && o.State == "" {
+						o.State = "blocked"
+					}
 				}
 				outcomes[n] = o
-				if call.Required && (err != nil || !o.Complete) {
+				if call.Required && (err != nil || !outcomeSatisfied(o)) {
 					if err == nil {
 						err = errors.New("required task is incomplete")
 					}
@@ -283,18 +624,19 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				errs = append(errs, err)
 			}
 		}
-		if len(errs) > 0 {
-			return all, errors.Join(errs...)
+		groupErrors = append(groupErrors, errs...)
+		if len(errs) > 0 && !scoped {
+			return all, errors.Join(groupErrors...)
 		}
 	}
-	return all, nil
+	return all, errors.Join(groupErrors...)
 }
 
 // Cache inputs represent the outcome, not whether this invocation reused it.
 func dependencyOutcomes(outcomes []Outcome) []any {
 	result := make([]any, 0, len(outcomes))
 	for _, o := range outcomes {
-		report := phaseDependencyReport(o.Report)
+		report := dependencyReport(o)
 		item := value.Map{"id": o.ID, "complete": o.Complete, "report": report, "evidence": o.Evidence, "error": o.Error}
 		if o.Historical {
 			item["historical"] = true
@@ -314,7 +656,7 @@ func phaseDependencyReport(report value.Map) value.Map {
 	stable := make([]Outcome, len(children))
 	for n, child := range children {
 		child.Reused = false
-		child.Report = phaseDependencyReport(child.Report)
+		child.Report = dependencyReport(child)
 		stable[n] = child
 	}
 	projected := value.Map{}
@@ -325,13 +667,30 @@ func phaseDependencyReport(report value.Map) value.Map {
 	return projected
 }
 
+func dependencyReport(out Outcome) value.Map {
+	report := phaseDependencyReport(out.Report)
+	if out.LiveCheck != "ci" {
+		return report
+	}
+	// Only the controller-owned CI gate has polling metadata. Native reports,
+	// including fields with the same names, remain substantive evidence.
+	projected := value.Merge(report, value.Map{})
+	if ci := value.Obj(projected["ci"]); ci != nil {
+		if observation := value.Obj(ci["observation"]); observation != nil {
+			delete(observation, "elapsed_seconds")
+			delete(observation, "remaining_seconds")
+		}
+	}
+	return projected
+}
+
 func aggregate(id string, outcomes []Outcome) Outcome {
 	complete := true
 	historical := false
 	var findings []any
 	for _, o := range outcomes {
 		historical = historical || o.Historical
-		if !o.Complete && !o.Optional {
+		if !outcomeSatisfied(o) && !o.Optional {
 			complete = false
 		}
 		findings = append(findings, value.List(o.Report["findings"])...)
@@ -366,4 +725,15 @@ func SortedIDs(outcomes []Outcome) []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+func outcomeSatisfied(out Outcome) bool {
+	if !out.Complete || out.Error != "" {
+		return false
+	}
+	switch out.State {
+	case "blocked", "interrupted", "failed", "canceled":
+		return false
+	}
+	return true
 }

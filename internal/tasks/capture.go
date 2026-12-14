@@ -115,6 +115,9 @@ func ResourceContext(ctx context.Context, path string) (value.Map, error) {
 	return NewResourceCapturer(ctx).Capture(path)
 }
 func resource(ctx context.Context, path string, ancestors map[string]bool, remaining *int) (value.Map, error) {
+	return resourcePolicy(ctx, path, ancestors, remaining, false)
+}
+func resourcePolicy(ctx context.Context, path string, ancestors map[string]bool, remaining *int, includeCaches bool) (value.Map, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -171,10 +174,10 @@ func resource(ctx context.Context, path string, ancestors map[string]bool, remai
 		ancestors[resolved] = true
 		defer delete(ancestors, resolved)
 		for _, entry := range entries {
-			if entry.Name() == ".git" || entry.Name() == "__pycache__" || entry.Name() == ".pytest_cache" {
+			if entry.Name() == ".git" || !includeCaches && (entry.Name() == "__pycache__" || entry.Name() == ".pytest_cache") {
 				continue
 			}
-			v, e := resource(ctx, filepath.Join(abs, entry.Name()), ancestors, remaining)
+			v, e := resourcePolicy(ctx, filepath.Join(abs, entry.Name()), ancestors, remaining, includeCaches)
 			if e != nil {
 				return nil, e
 			}
@@ -350,4 +353,11 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	}
 	c = Capture{Key: Key(subject, value.String(task["id"]), value.String(skill["identity"]), options), Fingerprint: value.MustDigest(components), Components: components, Provenance: provenance, Subject: subject, Cacheable: cacheable}
 	return c, nil
+}
+
+// ContinuationResourceContext includes cache directories readable by semantic
+// tools. Legacy Resource/CaptureSpec hashes retain their historical exclusions.
+func ContinuationResourceContext(ctx context.Context, path string) (value.Map, error) {
+	remaining := resourceNodeLimit
+	return resourcePolicy(ctx, path, map[string]bool{}, &remaining, true)
 }

@@ -93,6 +93,13 @@ func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) 
 	if decision["result"] != "success" {
 		return Outcome{ID: request.ID, Report: decision}, errors.New("CI requires current failure provenance and verified issue/exception classification")
 	}
+	// This gate has no required/optional-check policy proof. A skipped or neutral
+	// check cannot stand in for a successful required check at admission.
+	for _, raw := range value.List(decision["checks"]) {
+		if value.Obj(raw)["bucket"] != "pass" {
+			return Outcome{ID: request.ID, Report: decision}, errors.New("CI readiness requires successful current checks; skipped checks lack required-check disposition")
+		}
+	}
 	return complete(request, value.Map{"ci": decision}), nil
 }
 func complete(request Request, report value.Map) Outcome {
