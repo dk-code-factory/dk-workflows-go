@@ -9,7 +9,6 @@ import (
 	"sort"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
-	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -43,13 +42,14 @@ const (
 )
 
 type ValidationOperation struct {
-	ID       string
-	Revision string // controller-owned version of the callback and all its external inputs
-	Kind     ValidationKind
-	Effect   ValidationEffect
-	Tests    []SelectedTest
-	Paths    []string
-	Execute  func(context.Context) (value.Map, error)
+	ID         string
+	Revision   string // controller-owned version of the callback and all its external inputs
+	Kind       ValidationKind
+	Effect     ValidationEffect
+	Tests      []SelectedTest
+	Paths      []string
+	Execute    func(context.Context) (value.Map, error)
+	goEvidence *goTestEvidence // private compiler inputs; never repository tool scope
 }
 
 type ValidationBroker struct {
@@ -217,7 +217,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 		if err := validateOperation(op, request); err != nil {
 			return nil, err
 		}
-		capture, err := tasks.CaptureSelectedSources(ctx, b.Directory, op.Paths, nil)
+		capture, err := validationSources(ctx, b.Directory, op)
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +285,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 		if err := admitValidation(request.ValidationProfile, op.Kind); err != nil {
 			return nil, err
 		}
-		current, err := tasks.CaptureSelectedSources(ctx, b.Directory, op.Paths, nil)
+		current, err := validationSources(ctx, b.Directory, op)
 		if err != nil {
 			return nil, err
 		}

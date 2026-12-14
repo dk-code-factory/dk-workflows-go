@@ -60,20 +60,34 @@ func TestExcluded(t *testing.T){t.Fatal("broad suite escaped")}
 func TestValidationGoSelectionsRejectUnknownFunctionsAndEscapes(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	for name, body := range map[string]string{"go.mod": "module fixture\n\ngo 1.22\n", "test_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\nfunc TestFake(){}\n"} {
+	for name, body := range map[string]string{"go.mod": "module fixture\n\ngo 1.22\n", "test_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"} {
 		if err := os.WriteFile(filepath.Join(directory, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, selected := range []config.GoTestSelection{{Path: "test_test.go", Name: "TestUnknown"}, {Path: "test_test.go", Name: "TestFake"}, {Path: "test_test.go", Name: "Test.*"}, {Path: "../test_test.go", Name: "TestSelected"}, {Path: "test_test.go", Name: "-args"}} {
+	for _, selected := range []config.GoTestSelection{{Path: "test_test.go", Name: "Test.*"}, {Path: "../test_test.go", Name: "TestSelected"}, {Path: "test_test.go", Name: "-args"}} {
 		if _, err := GoTestOperations(directory, []config.GoTestSelection{selected}); err == nil {
 			t.Fatal("invalid selection admitted", selected)
 		}
+	}
+	operations, err := GoTestOperations(directory, []config.GoTestSelection{{Path: "test_test.go", Name: "TestSelected"}})
+	if err != nil || len(operations) != 1 {
+		t.Fatal("valid-package control rejected", operations, err)
+	}
+	if _, err := GoTestOperations(directory, []config.GoTestSelection{{Path: "test_test.go", Name: "TestUnknown"}}); err == nil || !strings.Contains(err.Error(), "uniquely identify one active file/function") {
+		t.Fatal("unknown function check not reached", err)
 	}
 	if err := os.Symlink(filepath.Join(directory, "test_test.go"), filepath.Join(directory, "alias_test.go")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := GoTestOperations(directory, []config.GoTestSelection{{Path: "alias_test.go", Name: "TestSelected"}}); err == nil {
 		t.Fatal("symlink selection admitted")
+	}
+}
+
+func TestValidationGoMalformedTestSignature(t *testing.T) {
+	r, _ := nativeValidationFixture(t, "ci", map[string]string{"test_test.go": "package fixture\nfunc TestFake(){}\n"}, config.GoTestSelection{Path: "test_test.go", Name: "TestFake"})
+	if _, err := GoTestOperations(r.Directory, []config.GoTestSelection{{Path: "test_test.go", Name: "TestFake"}}); err == nil || !strings.Contains(err.Error(), "wrong signature") {
+		t.Fatal("malformed signature admitted", err)
 	}
 }

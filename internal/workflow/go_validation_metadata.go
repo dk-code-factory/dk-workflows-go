@@ -20,11 +20,12 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // This is the sole Go project process boundary. Both argument forms are fixed
 // here, scoped to the same accepted package, with an identical environment.
-func goValidationCommand(ctx context.Context, directory string, test config.GoTestSelection, metadata bool, stdout, stderr io.Writer) ([]string, int, error) {
+func goValidationCommand(ctx context.Context, directory string, test config.GoTestSelection, metadata bool, environment []string, stdout, stderr io.Writer) ([]string, int, error) {
 	packagePath := "./" + filepath.ToSlash(filepath.Dir(test.Path))
 	if packagePath == "./." {
 		packagePath = "."
@@ -35,12 +36,7 @@ func goValidationCommand(ctx context.Context, directory string, test config.GoTe
 	}
 	command := exec.CommandContext(ctx, "go", args...)
 	command.Dir = directory
-	for _, key := range []string{"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP"} {
-		if v, ok := os.LookupEnv(key); ok {
-			command.Env = append(command.Env, key+"="+v)
-		}
-	}
-	command.Env = append(command.Env, "GOENV=off", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	command.Env = append([]string{}, environment...)
 	command.WaitDelay = 2 * time.Second
 	command.Stdout, command.Stderr = stdout, stderr
 	err := command.Run()
@@ -51,17 +47,98 @@ func goValidationCommand(ctx context.Context, directory string, test config.GoTe
 	return command.Args[1:], exit, err
 }
 
+func goValidationEnvironment() []string {
+	var environment []string
+	for _, key := range []string{"PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP"} {
+		if v, ok := os.LookupEnv(key); ok {
+			environment = append(environment, key+"="+v)
+		}
+	}
+	cache := os.Getenv("GOMODCACHE")
+	if cache == "" {
+		home := os.Getenv("HOME")
+		if home == "" {
+			home = os.Getenv("USERPROFILE")
+		}
+		if home != "" {
+			cache = filepath.Join(home, "go", "pkg", "mod")
+		}
+	}
+	if cache != "" {
+		if physical, err := filepath.EvalSymlinks(cache); err == nil {
+			cache = physical
+		}
+		environment = append(environment, "GOMODCACHE="+cache)
+	}
+	environment = append(environment, "GOENV=off", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	return environment
+}
+
+type goModuleResources struct {
+	Directory, Path, Version, GoMod, GoModHash string
+	Files                                      map[string]string
+}
+type goTestEvidence struct {
+	Paths       []string
+	Modules     []goModuleResources
+	Environment []string
+}
+
+func goCacheDirectory(environment []string) (string, error) {
+	env := map[string]string{}
+	for _, entry := range environment {
+		key, v, ok := strings.Cut(entry, "=")
+		if ok {
+			env[key] = v
+		}
+	}
+	cache := env["GOMODCACHE"]
+	if cache == "" {
+		home := env["HOME"]
+		if home == "" {
+			home = env["USERPROFILE"]
+		}
+		if home == "" {
+			return "", errors.New("Go module cache location unavailable")
+		}
+		cache = filepath.Join(home, "go", "pkg", "mod")
+	}
+	if !filepath.IsAbs(cache) {
+		return "", errors.New("Go module cache must be absolute")
+	}
+	physical, err := filepath.EvalSymlinks(cache)
+	if err != nil || physical != filepath.Clean(cache) {
+		return "", errors.New("Go module cache cannot traverse symlinks")
+	}
+	return physical, nil
+}
+func escapedGoModule(text string) (string, error) {
+	if text == "" || strings.ContainsAny(text, "!\\\x00") || filepath.ToSlash(filepath.Clean(text)) != text || strings.HasPrefix(text, "/") || text == ".." || strings.HasPrefix(text, "../") {
+		return "", errors.New("invalid Go module cache identity")
+	}
+	var b strings.Builder
+	for _, c := range text {
+		if c >= 'A' && c <= 'Z' {
+			b.WriteByte('!')
+			b.WriteRune(c + ('a' - 'A'))
+		} else {
+			b.WriteRune(c)
+		}
+	}
+	return b.String(), nil
+}
+
 type goPackage struct {
 	Incomplete                                                              bool
 	Dir, ImportPath, Name, ForTest                                          string
 	Standard                                                                bool
 	GoFiles, CgoFiles, TestGoFiles, XTestGoFiles, SFiles, HFiles, SysoFiles []string
-	EmbedPatterns, TestEmbedPatterns, XTestEmbedPatterns                    []string
+	EmbedFiles, TestEmbedFiles, XTestEmbedFiles                             []string
 	Error                                                                   *struct{ Err string }
 	DepsErrors                                                              []struct{ Err string }
 	Module                                                                  *struct {
-		Path, Dir, GoMod string
-		Replace          any
+		Path, Version, Dir, GoMod string
+		Replace                   any
 	}
 }
 type metadataOutput struct {
@@ -80,12 +157,12 @@ func (w *metadataOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func readGoPackages(parent context.Context, directory string, test config.GoTestSelection) ([]goPackage, error) {
+func readGoPackages(parent context.Context, directory string, test config.GoTestSelection, environment []string) ([]goPackage, error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	output := &metadataOutput{}
 	stderr := &metadataOutput{}
-	if _, _, err := goValidationCommand(ctx, directory, test, true, output, stderr); err != nil {
+	if _, _, err := goValidationCommand(ctx, directory, test, true, environment, output, stderr); err != nil {
 		return nil, fmt.Errorf("Go package metadata unavailable: %w: %.1024s", err, stderr.String())
 	}
 	if output.truncated || stderr.truncated {
@@ -126,7 +203,7 @@ func readGoPackages(parent context.Context, directory string, test config.GoTest
 	return packages, nil
 }
 
-func inspectGoTestInputs(ctx context.Context, directory string, test config.GoTestSelection) ([]string, error) {
+func inspectGoTestEvidence(ctx context.Context, directory string, test config.GoTestSelection, environment []string) (*goTestEvidence, error) {
 	if err := test.Validate(); err != nil {
 		return nil, err
 	}
@@ -150,7 +227,7 @@ func inspectGoTestInputs(ctx context.Context, directory string, test config.GoTe
 			return nil, errors.New("module replacements require generalized validation environment support")
 		}
 	}
-	packages, err := readGoPackages(ctx, root, test)
+	packages, err := readGoPackages(ctx, root, test, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -234,16 +311,17 @@ func inspectGoTestInputs(ctx context.Context, directory string, test config.GoTe
 		return nil, errors.New("selected Go test must uniquely identify one active file/function across internal and external test packages")
 	}
 	paths := map[string]bool{}
-	var addResource func(string, string) error
+	var addResource func(string, string, string) error
+	modules := map[string]*goModuleResources{}
 	visitedIncludes := map[string]bool{}
 	includeDirective := regexp.MustCompile(`^\s*#\s*include\b`)
 	include := regexp.MustCompile(`^\s*#\s*include\s+"([^"\r\n]+)"\s*(?://.*)?$`)
-	addResource = func(name string, includeBase string) error {
+	addResource = func(resourceRoot, name string, includeBase string) error {
 		clean := filepath.ToSlash(filepath.Clean(name))
 		if clean != name || filepath.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, "../") {
 			return errors.New("Go compilation resource leaves the root module")
 		}
-		contextKey := name + "\x00" + includeBase
+		contextKey := resourceRoot + "\x00" + name + "\x00" + includeBase
 		if visitedIncludes[contextKey] {
 			return nil
 		}
@@ -251,12 +329,16 @@ func inspectGoTestInputs(ctx context.Context, directory string, test config.GoTe
 		if len(visitedIncludes) > 8192 {
 			return errors.New("Go assembly include contexts exceed admission limit")
 		}
-		data, err := regularGoInput(root, name)
+		data, err := regularGoInput(resourceRoot, name)
 		if err != nil {
 			return nilResource(err, name)
 		}
-		paths[name] = true
-		if len(paths) > 4096 {
+		if resourceRoot == root {
+			paths[name] = true
+		} else {
+			modules[resourceRoot].Files[name] = value.Hash(data)
+		}
+		if len(visitedIncludes) > 4096 {
 			return errors.New("Go compilation resource scope exceeds admission limit")
 		}
 		if strings.HasSuffix(name, ".s") || strings.HasSuffix(name, ".h") {
@@ -272,8 +354,8 @@ func inspectGoTestInputs(ctx context.Context, directory string, test config.GoTe
 					return errors.New("unsupported nonlocal assembly include")
 				}
 				target := filepath.ToSlash(filepath.Clean(filepath.Join(includeBase, parts[1])))
-				if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(target))); err == nil {
-					if err = addResource(target, includeBase); err != nil {
+				if _, err := os.Lstat(filepath.Join(resourceRoot, filepath.FromSlash(target))); err == nil {
+					if err = addResource(resourceRoot, target, includeBase); err != nil {
 						return err
 					}
 				} else if errors.Is(err, os.ErrNotExist) && (parts[1] == "textflag.h" || parts[1] == "funcdata.h" || parts[1] == "go_asm.h") {
@@ -286,11 +368,11 @@ func inspectGoTestInputs(ctx context.Context, directory string, test config.GoTe
 		}
 		return nil
 	}
-	if err = addResource("go.mod", "."); err != nil {
+	if err = addResource(root, "go.mod", "."); err != nil {
 		return nil, err
 	}
 	if _, err = os.Lstat(filepath.Join(root, "go.sum")); err == nil {
-		if err = addResource("go.sum", "."); err != nil {
+		if err = addResource(root, "go.sum", "."); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -303,22 +385,60 @@ func inspectGoTestInputs(ctx context.Context, directory string, test config.GoTe
 		if p.ImportPath == selected.ImportPath+".test" && p.Name == "main" {
 			continue
 		} // Go-generated test main, derived from captured active tests.
-		relative, err := filepath.Rel(root, p.Dir)
+
+		resourceRoot := root
+		if p.Module == nil || p.Module.Replace != nil {
+			return nil, errors.New("missing or replaced dependency module identity")
+		}
+		if p.Module.Dir != root {
+			cache, err := goCacheDirectory(environment)
+			if err != nil {
+				return nil, err
+			}
+			modulePath, err := escapedGoModule(p.Module.Path)
+			if err != nil {
+				return nil, err
+			}
+			version, err := escapedGoModule(p.Module.Version)
+			if err != nil || strings.Contains(version, "/") || !strings.HasPrefix(version, "v") {
+				return nil, errors.New("invalid versioned Go module cache identity")
+			}
+			expected := filepath.Join(cache, filepath.FromSlash(modulePath)+"@"+version)
+			if p.Module.Dir != expected || p.Module.GoMod != filepath.Join(cache, "cache", "download", filepath.FromSlash(modulePath), "@v", version+".mod") {
+				return nil, errors.New("dependency module does not match its native cache identity")
+			}
+			resourceRoot = expected
+			if _, ok := modules[resourceRoot]; !ok {
+				modules[resourceRoot] = &goModuleResources{Directory: resourceRoot, Path: p.Module.Path, Version: p.Module.Version, GoMod: p.Module.GoMod, Files: map[string]string{}}
+				if err := addResource(resourceRoot, "go.mod", "."); err != nil {
+					return nil, err
+				}
+				// Go reads the cached module declaration outside the extracted tree too.
+				modBytes, err := regularGoInput(cache, filepath.ToSlash(filepath.Join("cache", "download", modulePath, "@v", version+".mod")))
+				if err != nil {
+					return nil, err
+				}
+				modules[resourceRoot].GoModHash = value.Hash(modBytes)
+			}
+		}
+		relative, err := filepath.Rel(resourceRoot, p.Dir)
 		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return nil, errors.New("nonlocal dependency resources require generalized validation environment support")
+			return nil, errors.New("Go package leaves its admitted module")
 		}
-		if p.Module != nil && (p.Module.Dir != root || p.Module.Replace != nil) {
-			return nil, errors.New("nested or replaced module compilation is unsupported")
+		names := append(append(append(append([]string{}, p.GoFiles...), p.SFiles...), p.HFiles...), p.SysoFiles...)
+		names = append(names, p.EmbedFiles...)
+		// Only selected-package tests are compiled, never imported dependency tests.
+		if p.Dir == selected.Dir && (p.ForTest == "" || p.ForTest == selected.ImportPath) {
+			names = append(names, p.TestGoFiles...)
+			names = append(names, p.XTestGoFiles...)
+			names = append(names, p.TestEmbedFiles...)
+			names = append(names, p.XTestEmbedFiles...)
 		}
-		if len(p.EmbedPatterns)+len(p.TestEmbedPatterns)+len(p.XTestEmbedPatterns) > 0 {
-			return nil, errors.New("embedded Go inputs require generalized validation resource support")
-		}
-		names := append(append(append(append(append(append([]string{}, p.GoFiles...), p.TestGoFiles...), p.XTestGoFiles...), p.SFiles...), p.HFiles...), p.SysoFiles...)
 		for _, name := range names {
 			if filepath.IsAbs(name) {
 				return nil, errors.New("opaque generated Go inputs are unsupported")
 			}
-			if err = addResource(filepath.ToSlash(filepath.Join(relative, name)), filepath.ToSlash(relative)); err != nil {
+			if err := addResource(resourceRoot, filepath.ToSlash(filepath.Join(relative, name)), filepath.ToSlash(relative)); err != nil {
 				return nil, err
 			}
 		}
@@ -328,7 +448,16 @@ func inspectGoTestInputs(ctx context.Context, directory string, test config.GoTe
 		result = append(result, path)
 	}
 	sort.Strings(result)
-	return result, nil
+	evidence := &goTestEvidence{Paths: result, Environment: append([]string{}, environment...)}
+	keys := make([]string, 0, len(modules))
+	for key := range modules {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		evidence.Modules = append(evidence.Modules, *modules[key])
+	}
+	return evidence, nil
 }
 func nilResource(err error, name string) error {
 	return fmt.Errorf("Go compilation resource %s unavailable: %w", name, err)

@@ -47,21 +47,22 @@ func GoTestOperations(directory string, selected []config.GoTestSelection) ([]Va
 func goTestOperations(ctx context.Context, directory string, selected []config.GoTestSelection) ([]ValidationOperation, error) {
 	result := []ValidationOperation{}
 	for _, test := range selected {
-		paths, err := inspectGoTestInputs(ctx, directory, test)
+		environment := goValidationEnvironment()
+		evidence, err := inspectGoTestEvidence(ctx, directory, test, environment)
 		if err != nil {
 			return nil, err
 		}
 		selection := test
-		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v2", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: paths, Execute: func(ctx context.Context) (value.Map, error) {
+		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v3", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: evidence.Paths, goEvidence: evidence, Execute: func(ctx context.Context) (value.Map, error) {
 			// Reparse current AST/import scope immediately before the native dispatch.
-			fresh, err := inspectGoTestInputs(ctx, directory, selection)
+			fresh, err := inspectGoTestEvidence(ctx, directory, selection, environment)
 			if err != nil {
 				return nil, err
 			}
-			if !value.Equal(fresh, paths) {
+			if !value.Equal(fresh, evidence) {
 				return nil, errors.New("Go test compilation scope changed; needs-refresh")
 			}
-			return executeGoTest(ctx, directory, selection)
+			return executeGoTest(ctx, directory, selection, environment)
 		}})
 	}
 	return result, nil
@@ -123,11 +124,11 @@ func (w *testOutput) Write(p []byte) (int, error) {
 
 // executeGoTest executes only an admitted selected test. No executable,
 // command arguments, selector regex or environment can be supplied by a model.
-func executeGoTest(parent context.Context, directory string, test config.GoTestSelection) (value.Map, error) {
+func executeGoTest(parent context.Context, directory string, test config.GoTestSelection, environment []string) (value.Map, error) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	output := &testOutput{name: test.Name}
-	args, exit, err := goValidationCommand(ctx, directory, test, false, output, output)
+	args, exit, err := goValidationCommand(ctx, directory, test, false, environment, output, output)
 	result := value.Map{"command": "go", "arguments": args, "selected_test": test, "exit_status": exit, "output": string(output.bytes), "output_truncated": output.truncated, "selected_test_ran": output.ran, "selected_test_result": output.terminal, "necessary_compilation": true, "route": "local"}
 	if ctx.Err() != nil {
 		result["interrupted"] = true
@@ -146,16 +147,29 @@ func (r *Runtime) validationBrokerContext(ctx context.Context, request Request) 
 	if r.Validation == nil {
 		return nil, errors.New("validation broker unavailable")
 	}
+
 	b := *r.Validation
+	id := value.String(request.Inputs["operation"])
+	b.Operations = nil
+	for _, op := range r.Validation.Operations {
+		if op.ID == id {
+			b.Operations = append(b.Operations, op)
+		}
+	}
 	if b.GoTests {
 		if err := request.ValidationProfile.Validate(); err != nil {
 			return nil, err
 		}
-		ops, err := goTestOperations(ctx, r.Directory, request.ValidationProfile.TargetedTests)
-		if err != nil {
-			return nil, err
+		for _, test := range request.ValidationProfile.TargetedTests {
+			if GoTestOperationID(test) != id {
+				continue
+			}
+			ops, err := goTestOperations(ctx, r.Directory, []config.GoTestSelection{test})
+			if err != nil {
+				return nil, err
+			}
+			b.Operations = append(b.Operations, ops...)
 		}
-		b.Operations = append(append([]ValidationOperation{}, b.Operations...), ops...)
 	}
 	return &b, nil
 }
@@ -212,7 +226,7 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 			if err := validateOperation(op, request); err != nil {
 				return tasks.Capture{}, err
 			}
-			source, err := tasks.CaptureSelectedSources(ctx, b.Directory, op.Paths, nil)
+			source, err := validationSources(ctx, b.Directory, op)
 			if err != nil {
 				return tasks.Capture{}, err
 			}

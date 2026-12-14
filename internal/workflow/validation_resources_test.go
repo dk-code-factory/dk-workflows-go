@@ -28,6 +28,7 @@ func nativeAssemblyFixture(t *testing.T) (*Runtime, Request) {
 		t.Skip("native assembly fixture covers supported amd64/arm64 release targets")
 	}
 	r, request := nativeValidationFixture(t, "local", map[string]string{
+		"native/unused_test.go":                  "package native\nimport(_ \"missing.example/unused-dependency-test\";\"testing\")\nfunc TestUnused(t *testing.T){}\n",
 		"native/answer.go":                       "package native\nfunc Answer()int\n",
 		"native/answer_" + runtime.GOARCH + ".s": assembly,
 		"native/constants.h":                     "#include \"include/value.h\"\n",
@@ -85,8 +86,11 @@ func TestValidationNativeAssemblyHeaderObjectFreshness(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(r.Directory, "unrelated.txt"), []byte("unconsumed"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err = os.WriteFile(filepath.Join(r.Directory, "native", "unused_test.go"), []byte("package native\nimport(_ \"missing.example/changed-unused-import\";\"testing\")\nfunc TestUnused(t *testing.T){t.Fatal(\"unused\")}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = runValidation(run, id); err != nil {
-		t.Fatal("unrelated input revoked native validation", err)
+		t.Fatal("unused dependency tests/imports revoked native validation", err)
 	}
 	// Physical escape evidence is rejected, including native assembly previously
 	// skipped by the eager .go-only scanner.
@@ -140,6 +144,9 @@ func TestValidationRetainedNativeSuccessInvalidatesOnlyConsumedResources(t *test
 	original := value.Clone(value.Obj(before["tasks"])[id])
 	identity := before["identity"]
 	if err = os.WriteFile(filepath.Join(r.Directory, "unrelated.txt"), []byte("not consumed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(r.Directory, "native", "unused_test.go"), []byte("package native\nimport(_ \"missing.example/changed-unused-import\";\"testing\")\nfunc TestUnused(t *testing.T){}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err = control.Resume(ctx); err != nil {

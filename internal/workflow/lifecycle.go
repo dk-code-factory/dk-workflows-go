@@ -59,16 +59,36 @@ func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, e
 					}
 				}
 				result, executeErr := execute(ctx, args)
+				// A nil interface is a broker rejection before callback entry.
+				// Callback nil maps are boxed as non-nil interfaces by the broker.
 				if executeErr != nil && result == nil {
 					return nil, executeErr
 				}
-				if workspaceErr := r.CheckWorkspace(ctx, "validation"); workspaceErr != nil {
-					return value.Map{"effect": "validation-needs-reconciliation", "receipt": result}, errors.Join(executeErr, workspaceErr)
+				if receipt, ok := result.(value.Map); ok && receipt == nil {
+					result = nil
 				}
+
+				workspaceErr := r.CheckWorkspace(ctx, "validation")
+				var permissionErr error
 				if writes && r.PR != "" {
-					if postErr := r.CheckBoundary(ctx, "editing", *request.lifecycle); postErr != nil {
-						return value.Map{"effect": "applied-needs-reconciliation", "receipt": result, "lifecycle": github.LifecycleDisposition(postErr)}, errors.Join(executeErr, postErr)
+					permissionErr = r.CheckBoundary(ctx, "editing", *request.lifecycle)
+				}
+				if workspaceErr != nil || permissionErr != nil || (writes && executeErr != nil) {
+					disposition := "validation-needs-reconciliation"
+					if writes {
+						disposition = "applied-needs-reconciliation"
+						if executeErr != nil {
+							disposition = "uncertain-needs-reconciliation"
+						}
 					}
+					reconciliation := value.Map{"effect": disposition, "effect_uncertain": writes && executeErr != nil}
+					if result != nil {
+						reconciliation["receipt"] = result
+					}
+					if permissionErr != nil {
+						reconciliation["lifecycle"] = github.LifecycleDisposition(permissionErr)
+					}
+					return reconciliation, errors.Join(executeErr, workspaceErr, permissionErr)
 				}
 				return result, executeErr
 			}

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,7 +35,8 @@ func TestValidationProductionPluginRunsExactGoTestsInBothProfiles(t *testing.T) 
 				}
 			}
 			write("go.mod", "module example.com/fixture // module identity\n\ngo 1.22\n")
-			write("answer.go", "package fixture\nfunc Answer() int { return 1 }\n")
+			seedCachedGoDependency(t, checkout)
+			write("answer.go", "package fixture\nimport \"example.com/dependency\"\nfunc Answer() int { if dependency.Answer()==\"one\"{return 1};return 0 }\n")
 			write("answer_test.go", `package fixture
 import("testing";"os")
 func TestSelected(t *testing.T){if err:=os.WriteFile("selected-ran",[]byte("actual compiled regression"),0600);err!=nil{t.Fatal(err)};if Answer()!=1{t.Fatal("wrong answer")}}
@@ -139,4 +144,66 @@ func TestExcluded(t *testing.T){_ = os.WriteFile("excluded-ran",[]byte("must not
 			t.Logf("profile=%s repaired selected test succeeded locally", location)
 		})
 	}
+}
+
+// seedCachedGoDependency constructs a task-private file proxy, then uses Go's
+// offline module download to establish the real cache layout and go.sum entries.
+// It never writes a shared module cache or accesses the network.
+func seedCachedGoDependency(t *testing.T, checkout string) string {
+	t.Helper()
+	cache, proxy := t.TempDir(), t.TempDir()
+	t.Setenv("GOMODCACHE", cache)
+	const module = "example.com/dependency"
+	const version = "v1.0.0"
+	mod := "module " + module + "\n\ngo 1.22\n"
+	files := map[string]string{"go.mod": mod, "answer.go": "package dependency\nimport _ \"embed\"\n//go:embed answer.txt\nvar answer string\nfunc Answer()string{return answer}\n", "answer.txt": "one", "unused_test.go": "package dependency\nimport(_ \"missing.example/unused-tests\";\"testing\")\nfunc TestUnused(t *testing.T){t.Fatal(\"must not run\")}\n"}
+	versionDir := filepath.Join(proxy, module, "@v")
+	if err := os.MkdirAll(versionDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{version + ".mod": mod, version + ".info": `{"Version":"v1.0.0","Time":"2026-01-01T00:00:00Z"}`, "list": version + "\n"} {
+		if err := os.WriteFile(filepath.Join(versionDir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zipFile, err := os.Create(filepath.Join(versionDir, version+".zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(zipFile)
+	for name, body := range files {
+		entry, err := archive.Create(module + "@" + version + "/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.WriteString(entry, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout, "go.mod"), []byte("module example.com/fixture\n\ngo 1.22\n\nrequire "+module+" "+version+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "go", "mod", "download", module+"@"+version)
+	command.Dir = checkout
+	command.Env = append(os.Environ(), "GOENV=off", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local", "GOSUMDB=off", "GOPROXY="+(&url.URL{Scheme: "file", Path: proxy}).String())
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatal("private offline module fixture", string(output), err)
+	}
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(cache, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				_ = os.Chmod(path, 0700)
+			}
+			return nil
+		})
+	})
+	return filepath.Join(cache, module+"@"+version)
 }

@@ -496,8 +496,10 @@ checks the current consumed policy projection, the current registered recipe
 revision/selection and its selected source bytes/routes. Broad policy changes
 revoke broad execution permission without changing the accepted request; targeted
 access is independent of valid broad-only changes. Malformed policy blocks
-admission. Unrelated settings, sources and recipes leave unaffected operations
-admitted. Recipe revisions are controller contracts for callback code and external
+admission. Each originally accepted operation has independent admission and
+refresh diagnostics. Unrelated settings, uncompiled dependency tests and unrelated
+custom recipe changes/removals/invalid entries leave unchanged operations admitted.
+Changed original custom recipe authority cannot be renewed through refresh. Recipe revisions are controller contracts for callback code and external
 inputs. Go function code pointers cannot establish function-value identity:
 closures and
 method values can share code. The broker relies on the explicit controller recipe
@@ -507,8 +509,10 @@ Workspace ownership and prepared PR lifecycle gates still precede tool execution
 Recipe effects are required and default to denial when absent or unsupported.
 Source-write callbacks require explicit write authorization and implementation
 role, refuse managed workspace edits pending effect receipts, and check current
-editing/PR permissions before and after execution. Post-write races retain the
-returned effect receipt and bytes for reconciliation. Read-only validation never
+editing/PR permissions before and after callback execution, including failures.
+A failed callback has uncertain effects; its error and any actual returned receipt
+survive reconciliation, while an absent receipt is omitted. No successful effect
+is inferred from an error or a nil map. Applied source bytes remain for inspection. Read-only validation never
 grants source-write authority.
 
 Retained selected-test reuse binds the original caller-asserted `reuse_contract`
@@ -533,19 +537,27 @@ runs or terminal events and preserves skip/fail rather than allowing a later pas
 Admitted active project compilation resources are bounded regular files physically
 inside the module without symlink traversal. The scope includes Go sources,
 assembly, headers, system objects, transitive local assembly includes, local
-imported packages and module files. Inactive files are not claimed as compiled
-inputs. The active `.s` symlink escape regression is rejected before dispatch;
+imported packages, module files and native-resolved embedded files. Only the
+explicitly selected package contributes test inputs; imported dependency test files,
+embedded test resources and test-only imports are not compiled or captured.
+Inactive files are not claimed as compiled inputs. The active `.s` symlink escape regression is rejected before dispatch;
 local `.s`/`.h`/`.syso` packages execute natively. Metadata and resource scopes are
 rechecked before dispatch, retained reuse and acceptance; resource changes retain
 original outcomes and consumed allowances. Standard-library resources and known
 Go-generated/toolchain assembly headers remain trusted toolchain inputs, not a
-claim of full environment receipts. Unsupported nonlocal non-standard dependency
-resources and opaque includes fail explicitly. Module identity is parsed by Go,
-including valid trailing comments; replacements, nested modules and embedded
-resource directives remain unsupported.
+claim of full environment receipts. Ordinary cached third-party dependencies
+use native module identity/version and the fixed canonical module-cache root to
+verify extracted directory and cached declaration locations. Their active
+compiler resources and module declarations are bounded physical regular files
+with no symlink traversal; compact hashes stay controller-private and never
+expand worker source scope. External mutations revoke dispatch and retained
+reuse; source hashes still require the original external-input reuse assertion.
+The same snapshotted sanitized environment, including module-cache location,
+serves metadata and execution. Module identity is parsed by Go, including valid
+trailing comments; replacements, nested modules and opaque includes fail explicitly.
 
 A local toolchain, disabled workspace/user config/ambient Go flags, offline module
-lookup and pure Go compilation bound the supported environment. Metadata has a
+lookup and compilation with cgo disabled bound the supported environment. Metadata has a
 30-second context and 4 MB output bound; tests retain a two-minute context,
 90-second test timeout, bounded pipe wait and 64 KB output. These commands provide
 neither OS isolation for selected test code nor complete descendant-process
@@ -554,8 +566,8 @@ fixed-command constructor, without a generic command or model argument escape.
 
 Validation unavailability does not withhold independent source read/write
 capabilities. An explicit `refresh_validation` re-inspects and captures only the
-same immutable profile, exact accepted selections, original recipe catalog and
-source scope after authorized repair. Delivered stale evidence cannot execute
+same immutable profile, exact accepted selections, original per-operation recipe
+authority and source scope after authorized repair. Delivered stale evidence cannot execute
 before refresh. Refresh changes no task/request identity, permissions, native
 claims, retries or consumed allowances; it is not authorization for another test
 or scope. Malformed retained authority still fails closed.

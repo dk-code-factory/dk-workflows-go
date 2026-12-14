@@ -55,7 +55,10 @@ Each newly accepted plugin run retains its selected profile, source provenance,
 compact consumed-policy hashes and original-request reference. Resume uses those
 original values. A relevant policy change revokes affected broad execution
 permission with `needs-refresh`; it does not silently select a new mode or renew
-budgets. Unrelated settings and source files do not revoke scoped admission.
+budgets. Unrelated settings, uncompiled dependency tests and unrelated recipe changes
+do not revoke an unchanged operation. Each accepted operation retains its own
+admission and refresh diagnostic; changed original custom recipes cannot be
+re-admitted under that authority.
 Missing, damaged or newer profile evidence fails closed. Older runs without this
 profile remain inspectable but cannot acquire a validation capability by resume.
 
@@ -68,15 +71,21 @@ test ambiguity, and constructs a fixed targeted `go test` command; workers selec
 its registered operation ID, such as `go-test:parser_test.go:TestRegression`.
 Necessary package compilation belongs to that test and never asks for approval
 in either profile. Empty selections, regexes, options, unknown or build-excluded
-functions and ambiguous active names are rejected. Every admitted active project
-compilation resource must be a bounded regular file within the module with no
-symlink traversal. This includes `.go`, `.s`, `.h`, `.syso` and recursively resolved
-local assembly headers; inactive files are not claimed as compilation inputs.
-Package/local-import/module resources participate in freshness checks. Retained selected-test success is eligible for reuse only with the original explicit `reuse_contract` assertion covering toolchain/runtime and other external test inputs, and known Git checkout visibility without ignored entries. Empty assertions, unknown visibility or ignored inputs preserve historical results but disable warm reuse; they do not prevent fresh targeted execution. Source hashes alone are not complete environment receipts. Broad local builds, suites, formatters and linters remain denied
+functions and ambiguous active names are rejected. Admitted compiler inputs are bounded regular files without symlink traversal,
+inside the project module or a verified versioned module-cache directory. This
+includes active `.go`, `.s`, `.h`, `.syso`, resolved embedded files and recursive
+local assembly headers. Active tests belong only to the explicitly selected
+package; imported dependency tests and their test-only imports are excluded.
+Cached third-party module identities, versions, declarations and actual compiled
+resources participate in freshness. Their evidence stays private to the controller
+and grants no module-cache read tools to workers. Retained selected-test success is eligible for reuse only with the original explicit `reuse_contract` assertion covering toolchain/runtime and other external test inputs, and known Git checkout visibility without ignored entries. Empty assertions, unknown visibility or ignored inputs preserve historical results but disable warm reuse; they do not prevent fresh targeted execution. Source hashes alone are not complete environment receipts. Broad local builds, suites, formatters and linters remain denied
 in CI mode. Registered Go integration recipes must declare read-only, selected-test
 or source-write effects; source writes require explicit write authorization,
 implementation responsibility and editing permission checks before and after the
-effect. Applied bytes and returned receipts survive a post-write race. Managed
+effect, including failed callbacks. Failed callback effects remain uncertain;
+post-observation failures retain the original error and any returned receipt,
+without inventing a receipt or successful effect. Applied bytes remain for
+reconciliation. Managed
 source writes remain disabled pending edit-effect receipts.
 
 A deterministic `dk-workflows:dk-validation` entry uses the same production broker
@@ -93,19 +102,24 @@ consumed source/selection before reuse; uncertain launches cannot replay on resu
 Unavailable metadata or syntax evidence disables validation execution with an
 actionable diagnostic while leaving independently authorized source read/write
 tools available. After source repair, call `refresh_validation` with `{}` to
-re-admit only the original accepted selection, policy, catalog and source scope.
+re-admit independently available original selections, policy, recipe authority and
+source scope. Unrelated invalid or removed catalog entries do not block other
+accepted operations; refresh cannot accept a changed original custom recipe.
 Old fingerprints never silently accept repaired bytes. Refresh preserves the
 request, permissions, native claims and consumed task allowances.
 
 The narrow Go executor uses a local toolchain, no shell, fixed arguments, disabled
-Go workspace/user config/ambient flags, offline module lookup, pure Go compilation,
+Go workspace/user config/ambient flags, offline module lookup, compilation with cgo disabled,
 a two-minute context limit, a 90-second Go test timeout and 64 KB of retained output.
 Read-only metadata uses fixed `go list -e -json -deps -test` for that same package,
 with a 30-second limit and 4 MB output bound; partial, erroneous or truncated
 metadata cannot admit a test. Repeated, failed or skipped selected events cannot
 be overwritten by a later pass.
-It requires a module-root checkout; local replacements, nested modules, nonlocal non-standard dependencies and
-embedded resource directives are not supported. Standard-library inputs and
+It requires a module-root checkout. Ordinary cached third-party modules and
+native-resolved embedded resources are supported; module replacements, nested
+modules and opaque assembly includes remain unsupported. The fixed module-cache
+location is resolved once for metadata and execution, without enabling network
+lookup or worker cache-read tools. Standard-library inputs and
 recognized Go-generated/toolchain assembly headers remain toolchain inputs, not
 claimed complete environment receipts. Selected project test code is executed, so this is not an operating
 system sandbox for arbitrary test effects. Native worker shell tools remain disabled.
@@ -210,7 +224,7 @@ bin/dk-workflows config --skill dk-workflows:dk-ci --directory /path/to/checkout
 bin/dk-workflows plan --skill dk-workflows:dk-pr-review --directory /path/to/checkout
 ```
 
-The catalog lists 30 entry configurations; this count does not establish completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
+The catalog lists 31 entry configurations; this count does not establish completed workflow implementations. Configuration reads resolve user, upstream, repository and invocation settings in order. Repository identity comes from a supplied PR URL or Git origin, with a local-path fallback; an upstream remote supplies upstream settings. Explicit `--repository` and `--upstream` remain available. Saved aliases, process routes, domain policies and role prompt overrides/appends are read without moving the files.
 
 ## Native setup and a leaf run
 

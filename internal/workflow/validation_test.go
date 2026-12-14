@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -297,7 +298,7 @@ func TestValidationControllerPropagatesProfileThroughPlanAndFinalizers(t *testin
 
 func TestValidationSourceEffectsRequireWriteAndPreservePostRace(t *testing.T) {
 	t.Parallel()
-	for _, event := range []string{"readonly", "permission", "post-permission", "allowed"} {
+	for _, event := range []string{"readonly", "permission", "post-permission", "partial-permission", "partial-head", "no-effect-permission", "allowed"} {
 		t.Run(event, func(t *testing.T) {
 			b, request, _ := validationFixture(t, "local")
 			f := &externalFixture{}
@@ -315,12 +316,21 @@ func TestValidationSourceEffectsRequireWriteAndPreservePostRace(t *testing.T) {
 				t.Fatal(err)
 			}
 			changed := filepath.Join(b.Directory, "regression_test.go")
+			partialError := errors.New("callback failed after partial write")
 			b.Operations = []ValidationOperation{{ID: "format", Revision: "source-effect-v1", Kind: BroadFormatter, Effect: ValidationSourceWrite, Paths: []string{"regression_test.go"}, Execute: func(context.Context) (value.Map, error) {
+				if event == "no-effect-permission" {
+					f.event = "permission"
+					return nil, partialError
+				}
 				if err := os.WriteFile(changed, []byte("formatted actual bytes"), 0600); err != nil {
 					return nil, err
 				}
 				if event == "post-permission" {
 					f.event = "permission"
+				}
+				if strings.HasPrefix(event, "partial-") {
+					f.event = strings.TrimPrefix(event, "partial-")
+					return nil, partialError
 				}
 				return value.Map{"path": "regression_test.go", "sha256": value.Hash([]byte("formatted actual bytes"))}, nil
 			}}}
@@ -339,6 +349,14 @@ func TestValidationSourceEffectsRequireWriteAndPreservePostRace(t *testing.T) {
 			if event == "readonly" || event == "permission" {
 				if err == nil || string(bytes) != "selected regression test" {
 					t.Fatal("denied callback mutated source", result, err, string(bytes))
+				}
+			} else if strings.HasPrefix(event, "partial-") || event == "no-effect-permission" {
+				expectedBytes := "formatted actual bytes"
+				if event == "no-effect-permission" {
+					expectedBytes = "selected regression test"
+				}
+				if !errors.Is(err, partialError) || string(bytes) != expectedBytes || value.Obj(result)["effect"] != "uncertain-needs-reconciliation" || value.Obj(result)["effect_uncertain"] != true || value.Obj(result)["receipt"] != nil || value.Obj(value.Obj(result)["lifecycle"])["code"] == nil {
+					t.Fatal("partial write error lost post-observation or invented a receipt", result, err, string(bytes))
 				}
 			} else if event == "post-permission" {
 				if err == nil || string(bytes) != "formatted actual bytes" || value.Obj(result)["effect"] != "applied-needs-reconciliation" || value.Obj(value.Obj(result)["receipt"])["sha256"] != value.Hash(bytes) {
