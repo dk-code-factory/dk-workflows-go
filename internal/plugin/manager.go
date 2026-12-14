@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -28,15 +29,17 @@ const Version = "0.3.0"
 // Input preserves the user's instruction separately from structured parameters.
 // The plugin namespace maps to the existing configuration namespace in Go.
 type Input struct {
-	Skill            string    `json:"skill"`
-	Request          string    `json:"request"`
-	Directory        string    `json:"directory"`
-	PR               string    `json:"pr,omitempty"`
-	Options          value.Map `json:"options,omitempty"`
-	Agent            value.Map `json:"agent,omitempty"`
-	Inputs           value.Map `json:"inputs,omitempty"`
-	ReuseContract    string    `json:"reuse_contract,omitempty"`
-	ManagedWorkspace bool      `json:"managed_workspace,omitempty"`
+	Skill              string                    `json:"skill"`
+	Request            string                    `json:"request"`
+	Directory          string                    `json:"directory"`
+	PR                 string                    `json:"pr,omitempty"`
+	Options            value.Map                 `json:"options,omitempty"`
+	Validation         *config.ValidationOptions `json:"validation,omitempty"`
+	SelectedValidation *config.ValidationProfile `json:"-"`
+	Agent              value.Map                 `json:"agent,omitempty"`
+	Inputs             value.Map                 `json:"inputs,omitempty"`
+	ReuseContract      string                    `json:"reuse_contract,omitempty"`
+	ManagedWorkspace   bool                      `json:"managed_workspace,omitempty"`
 	// Runtime workspace fields are supplied by the controller, never accepted JSON.
 	WorkspaceSource   string `json:"-"`
 	WorkspaceIdentity string `json:"-"`
@@ -44,15 +47,17 @@ type Input struct {
 
 type Runner func(context.Context, string, Input) (value.Map, error)
 type record struct {
-	Schema    int       `json:"schema"`
-	Lifecycle int       `json:"lifecycle,omitempty"`
-	ID        string    `json:"id"`
-	Input     Input     `json:"input"`
-	State     string    `json:"state"`
-	Created   time.Time `json:"created"`
-	Updated   time.Time `json:"updated"`
-	Result    value.Map `json:"result,omitempty"`
-	Error     string    `json:"error,omitempty"`
+	Schema            int                       `json:"schema"`
+	ValidationVersion int                       `json:"validation_version,omitempty"`
+	ValidationProfile *config.ValidationProfile `json:"validation_profile,omitempty"`
+	Lifecycle         int                       `json:"lifecycle,omitempty"`
+	ID                string                    `json:"id"`
+	Input             Input                     `json:"input"`
+	State             string                    `json:"state"`
+	Created           time.Time                 `json:"created"`
+	Updated           time.Time                 `json:"updated"`
+	Result            value.Map                 `json:"result,omitempty"`
+	Error             string                    `json:"error,omitempty"`
 }
 type job struct {
 	mu     sync.Mutex
@@ -104,6 +109,9 @@ var runID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var prURL = regexp.MustCompile(`https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*`)
 
 func normalize(in Input) (Input, error) {
+	if err := in.Validation.Validate(); err != nil {
+		return in, err
+	}
 	if in.Options == nil {
 		in.Options = value.Map{}
 	}
@@ -191,6 +199,15 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	repository, upstream, err := github.RepositoryContext(ctx, in.Directory, "", in.PR, "")
+	if err != nil {
+		return nil, err
+	}
+	profile, err := (config.Loader{Locations: m.locations}).Validation(repository, upstream, in.Validation)
+	if err != nil {
+		return nil, err
+	}
+	profile.UserRequest = value.Hash([]byte(in.Request))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed || m.ctx.Err() != nil {
@@ -223,7 +240,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 		}
 	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
-	j := &job{r: record{Schema: 1, Lifecycle: 1, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	j := &job{r: record{Schema: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: time.Now().UTC(), Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
 	if err = m.save(j); err != nil {
 		cancel()
 		unlock()
@@ -242,6 +259,9 @@ func (m *Manager) save(j *job) error {
 func terminal(s string) bool { return s != "queued" && s != "running" }
 func public(r record, result bool) value.Map {
 	v := value.Map{"id": r.ID, "skill": r.Input.Skill, "directory": r.Input.Directory, "pr": r.Input.PR, "state": r.State, "created": r.Created, "updated": r.Updated}
+	if r.ValidationProfile != nil {
+		v["validation_profile"] = value.Clone(r.ValidationProfile)
+	}
 	if r.Input.ManagedWorkspace {
 		v["managed_workspace"] = true
 		v["workspace_branch"] = "dk-workflows/" + r.ID
@@ -268,6 +288,12 @@ func (m *Manager) loop() {
 			}
 		}
 		id, in := j.r.ID, j.r.Input
+		if j.r.ValidationVersion == 1 {
+			selected := *j.r.ValidationProfile
+			selected.References = append([]config.ValidationReference{}, selected.References...)
+			selected.Constraints = append([]config.ValidationConstraint{}, selected.Constraints...)
+			in.SelectedValidation = &selected
+		}
 		j.mu.Unlock()
 		var result value.Map
 		var err error
@@ -356,6 +382,19 @@ func decodeRecord(data []byte, r *record) error {
 	var extra any
 	if d.Decode(&extra) != io.EOF {
 		return errors.New("extra record data")
+	}
+	if r.ValidationVersion != 0 && r.ValidationVersion != 1 {
+		return errors.New("unsupported validation profile version")
+	}
+	if r.ValidationVersion == 1 {
+		if err := r.ValidationProfile.Validate(); err != nil {
+			return err
+		}
+		if r.ValidationProfile.UserRequest != value.Hash([]byte(r.Input.Request)) {
+			return errors.New("validation profile lost its original user request")
+		}
+	} else if r.ValidationProfile != nil || r.Input.Validation != nil {
+		return errors.New("validation profile missing its version")
 	}
 	return nil
 }

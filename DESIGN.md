@@ -461,3 +461,44 @@ staging and publication controllers must validate their exact intended effects
 and repeat the gates immediately before and after mutation. The current workspace
 write broker remains disabled pending durable edit effects; development intake,
 commit/push, draft/readiness publication and external integration remain separate.
+
+Validation profile admission is a Go-only extension to the pinned configuration
+schemas. Broad location resolves once at request acceptance through defaults,
+user, upstream, repository and invocation; absence selects CI. Structured
+`no_local_broad` restrictions retain their source and accumulate across scopes.
+The plugin's existing private run envelope keeps a versioned selected profile,
+winning provenance, consumed-policy source/hash references and the digest of the
+already retained original request. It copies no conversation or settings snapshot.
+Resume forwards that immutable selection through the CLI, workflow children and
+native assignment; it neither reselects policy nor renews task allowances.
+Missing, corrupt or unsupported evidence cannot create an empty permissive profile.
+This compact record avoids repeating policy interpretation and prevents a resumed
+assignment from silently changing execution authority. Its expected avoided
+analysis/recovery cost exceeds reading and checking the small reference list.
+No provider-dollar savings measurement is claimed.
+
+The Runtime repository broker exposes policy/routing through the same restricted
+SDK tool boundary. Implementation, repair and targeted tests route locally; broad
+validation routes to the selected location. A Go integration may register a
+versioned operation with a trusted kind, exact selected-test identities, source
+paths and callback. Models may submit only its operation ID, never command bytes,
+classification, selection, callback or permission. Targeted tests and necessary
+compilation are one operation and need no approval in either profile. CI profiles
+and accumulated user restrictions reject broad local build/suite/formatter/linter
+operations before execution. The production CLI registers no project executor;
+controlled subprocesses and durable execution receipts belong to E4.2. Routing
+metadata grants neither a CI scheduler nor full develop/edit/draft/ready control.
+
+Delivered capabilities freeze their accepted profile and recipe. Each execution
+checks the current consumed policy projection, the current registered recipe
+revision/selection and its selected source bytes/routes. Broad policy changes
+revoke broad execution permission without changing the accepted request; targeted
+access is independent of valid broad-only changes. Malformed policy blocks
+admission. Unrelated settings, sources and recipes leave unaffected operations
+admitted. Recipe revisions are controller contracts for callback code and external
+inputs; process-local function identity also detects replacement before dispatch.
+Workspace ownership and prepared PR lifecycle gates still precede tool execution.
+These callback results are not retained validation receipts and cannot establish
+CI/readiness or durable project validation success. Offline fixtures establish
+routing, denials, selected compilation access and recovery, without live provider
+or project subprocess evidence.

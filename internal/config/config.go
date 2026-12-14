@@ -18,11 +18,12 @@ import (
 
 type Loader struct{ Locations storage.Locations }
 type Effective struct {
-	Skill      string            `json:"skill"`
-	Options    value.Map         `json:"options"`
-	Sources    []string          `json:"sources"`
-	Checked    []string          `json:"checked_paths"`
-	Provenance map[string]string `json:"provenance"`
+	Validation *ValidationProfile `json:"validation_profile"`
+	Skill      string             `json:"skill"`
+	Options    value.Map          `json:"options"`
+	Sources    []string           `json:"sources"`
+	Checked    []string           `json:"checked_paths"`
+	Provenance map[string]string  `json:"provenance"`
 }
 
 var skillPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -310,6 +311,11 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 		return result, e
 	}
 	result.Checked, result.Sources = unique(result.Checked), unique(result.Sources)
+	profile, err := l.Validation(repository, upstream, nil)
+	if err != nil {
+		return result, err
+	}
+	result.Validation = &profile
 	return result, nil
 }
 func (l Loader) domain(skill, repository string) (value.Map, []string, error) {

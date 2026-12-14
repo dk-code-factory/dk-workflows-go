@@ -18,22 +18,24 @@ import (
 )
 
 type Request struct {
-	ID              string                `json:"id"`
-	Invocation      config.Invocation     `json:"invocation"`
-	Inputs          value.Map             `json:"inputs"`
-	Role            string                `json:"role"`
-	Contract        string                `json:"contract,omitempty"`
-	BehaviorRole    string                `json:"behavior_role,omitempty"`
-	ReviewerPhase   string                `json:"reviewer_phase,omitempty"`
-	Binding         *StageBinding         `json:"binding,omitempty"`
-	Validate        func(value.Map) error `json:"-"`
-	Checklist       value.Map             `json:"-"`
-	reviewersInPlan bool
-	seenReviewers   map[string]bool
-	failedReviewers map[string]Outcome
-	reviewerIDs     map[string]string
-	sourceFiles     map[string]bool
-	lifecycle       *github.LifecyclePin
+	ID                string                    `json:"id"`
+	Validation        *config.ValidationOptions `json:"validation,omitempty"`
+	ValidationProfile *config.ValidationProfile `json:"validation_profile,omitempty"`
+	Invocation        config.Invocation         `json:"invocation"`
+	Inputs            value.Map                 `json:"inputs"`
+	Role              string                    `json:"role"`
+	Contract          string                    `json:"contract,omitempty"`
+	BehaviorRole      string                    `json:"behavior_role,omitempty"`
+	ReviewerPhase     string                    `json:"reviewer_phase,omitempty"`
+	Binding           *StageBinding             `json:"binding,omitempty"`
+	Validate          func(value.Map) error     `json:"-"`
+	Checklist         value.Map                 `json:"-"`
+	reviewersInPlan   bool
+	seenReviewers     map[string]bool
+	failedReviewers   map[string]Outcome
+	reviewerIDs       map[string]string
+	sourceFiles       map[string]bool
+	lifecycle         *github.LifecyclePin
 }
 type Outcome struct {
 	ID             string    `json:"id"`
@@ -711,7 +713,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					failures[n] = ctx.Err()
 					return
 				}
-				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding}
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile}
 				child.ReviewerPhase = parent.ReviewerPhase
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior

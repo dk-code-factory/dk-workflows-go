@@ -493,6 +493,28 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return e
 		}
 		request := workflow.Request{ID: value.String(input["id"]), Invocation: invocation, Inputs: value.Obj(input["inputs"]), Role: value.String(input["role"]), BehaviorRole: value.String(input["behavior_role"])}
+		if raw, exists := input["validation"]; exists {
+			request.Validation, e = config.DecodeValidation(raw)
+			if e != nil {
+				return e
+			}
+		}
+		if raw, exists := input["validation_profile"]; exists {
+			request.ValidationProfile, e = config.DecodeValidationProfile(raw)
+			if e != nil {
+				return e
+			}
+			if request.ValidationProfile.Repository != *repo || request.ValidationProfile.Upstream != *upstream {
+				return errors.New("validation profile repository context changed")
+			}
+		} else if input["retained_workflow"] != true {
+			profile, err := loader.Validation(*repo, *upstream, request.Validation)
+			if err != nil {
+				return err
+			}
+			profile.UserRequest = value.Hash([]byte(request.Invocation.Instructions))
+			request.ValidationProfile = &profile
+		}
 		if request.ID == "" {
 			request.ID = request.Invocation.Skill
 			if request.ID == "" {
@@ -510,6 +532,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
 		controller.Workspace = managedWorkspace
+		controller.Validation = &workflow.ValidationBroker{Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory}
 		recovery := &workflow.RecoveryState{}
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()

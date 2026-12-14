@@ -17,6 +17,14 @@ var controlled = map[string]bool{
 // missing controller is never delegated to a model as a fallback coordinator.
 func (e *Engine) Preflight(request Request) error { return e.preflight(request, nil) }
 func (e *Engine) preflight(request Request, ancestors []string) error {
+	if err := request.Validation.Validate(); err != nil {
+		return err
+	}
+	if request.ValidationProfile != nil {
+		if err := request.ValidationProfile.Validate(); err != nil {
+			return err
+		}
+	}
 	skill := config.CanonicalSkill(request.Invocation.Skill)
 	for _, parent := range ancestors {
 		if skill != "" && skill == parent {
@@ -85,7 +93,7 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 				}
 				childID := fmt.Sprintf("%s/%d", graphRequest.ID, index)
 				index++
-				if err = e.preflight(Request{ID: childID, Invocation: call, Inputs: request.Inputs, Role: role}, ancestors); err != nil {
+				if err = e.preflight(Request{ID: childID, Invocation: call, Inputs: request.Inputs, Role: role, Validation: request.Validation, ValidationProfile: request.ValidationProfile}, ancestors); err != nil {
 					return err
 				}
 			}

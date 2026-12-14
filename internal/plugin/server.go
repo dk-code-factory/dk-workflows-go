@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -35,7 +36,7 @@ func tools() []tool {
 	}
 	id := func() value.Map { return value.Map{"type": "string", "pattern": "^[a-f0-9]{32}$"} }
 	result := []tool{
-		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}, "reuse_contract": value.Map{"type": "string", "maxLength": 4096}, "managed_workspace": value.Map{"type": "boolean"}}, "skill", "request", "directory")},
+		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "validation": config.ValidationSchema(), "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}, "reuse_contract": value.Map{"type": "string", "maxLength": 4096}, "managed_workspace": value.Map{"type": "boolean"}}, "skill", "request", "directory")},
 		{"workflow_status", "Read a retained run and its terminal result. Interrupted work is never replayed.", object(value.Map{"id": id()}, "id")},
 		{"wait_workflow", "Wait up to 20 seconds for the same Go-owned run. A wait cancellation cancels only waiting. Repeat waiting on the same id while queued or running.", object(value.Map{"id": id(), "wait_seconds": value.Map{"type": "integer", "minimum": 0, "maximum": 20}}, "id")},
 		{"resume_workflow", "Continue the same retained request and budgets. Completed work is preserved; interrupted native work requires its matching recovery claim; a failed task without an active claim requires explicit retry.", object(value.Map{"id": id(), "retry": value.Map{"type": "boolean"}, "recover": str()}, "id")},

@@ -31,13 +31,48 @@ Invoke a skill such as `$dk-workflows-go:dk-pr-iter`. A local checkout or extrac
 
 Both manifests start `dk-workflows plugin serve` directly through stdio, with no shell bootstrap, Python or JavaScript helper. Restart the host after installing/updating the executable so the MCP server uses the new binary. Plugin files and the binary must come from the same release. macOS supports deterministic controllers; native model leaves still require the SDK's Linux bindings.
 
-The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`; the plugin does not expose new publication dispatch or managed-edit capabilities.
+The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `validation`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`; the plugin does not expose new publication dispatch or managed-edit capabilities.
 
 The Go server owns a FIFO queue with one workflow active at a time and the normal leaf concurrency within that workflow. Waiting cancels only waiting; use `cancel_workflow` to cancel accepted work. Closing the host cancels queued/running work cooperatively and preserves native receipts. Jobs are retained privately under `XDG_STATE_HOME/dk-workflows/v2/plugin-runs`, alongside the existing task namespace. Another session can inspect them; an active record whose owning server has disappeared becomes `interrupted`, never replayed automatically. After an uncertain start response, inspect `list_workflows` before submitting another request. Existing configuration, budgets and original results are not moved or reset.
 
 Use `resume_workflow` with the retained `id` to continue the accepted request. It accepts no replacement instruction, options, checkout or permissions. Repeated calls while queued/running return that same run. After success, completed work stays retained; runs with captured semantic work or live CI/feedback gates re-enter the accepted run to validate consumed evidence before returning results again. A failed task without an active native claim requires explicit `retry: true`. Recovery instead requires the matching retained managed-native `recover` claim ID; an arbitrary recovery string cannot authorize a retry. A verified native terminal write can finish its checkpoint without another attempt; a retained pre-admission entry reference can continue an already authorized admission. Neither case treats missing post-admission evidence as permission to replay. Retries consume the existing PR task allowances; non-PR semantic tasks retain the configured retry ceiling (one by default) in their lifecycle record. New descendants do not consume a sibling's retry. Interrupted non-PR native work and mutating deterministic controllers remain blocked until their native/external effects can be reconciled; supplying a recovery string does not authorize their replay. Legacy runs without lifecycle checkpoints remain inspectable and cannot be resumed automatically.
 
 Retained states are `queued`, `running`, `blocked`, `succeeded`, `failed`, `canceled` and `interrupted`. Explicit continuation moves blocked/failed/canceled/interrupted work back to the queue without replacing completed task outcomes. Cancellation persists a whole-workflow stop before signaling active work. If that persistence fails, cancellation still signals the owner and reports uncertainty without recreating history; native receipts, uncertain effects and immutable originals remain available. Completed task outcomes are historical evidence. Managed semantic leaves validate their original result/capture/native evidence, and non-PR SDK leaves validate references to their original output and terminal SDK receipt before reuse. Deterministic controllers retain their own checkpoint/journal semantics. The read-only `dk-ci` gate always observes current GitHub checks on continuation, including after polling interruption/cancellation and terminal-output recovery, without rerunning CI or resetting its retained observation deadline or extension. Its dependency projection excludes only controller-owned elapsed/remaining polling counters; head, check/run/attempt, conclusion and policy evidence remain substantive. Missing, pending, failed, canceled, unavailable, skipped or neutral checks cannot supply successful readiness; this gate has no required/optional-check waiver proof. Consumed-input fingerprints must also remain current; historical results cannot establish current CI or publication readiness. Changed accepted assignments, permissions or runtime controls block continuation. Changed consumed evidence returns `needs-refresh` for the affected semantic stage and blocks its dependents while independent completed work can still reuse its originals.
+
+Validation profiles resolve broad checks through defaults, user, upstream repository,
+repository and explicit request `validation`, in that order. Omission selects CI.
+Saved scope JSON accepts a Go-only top-level setting such as
+`"validation": {"broad_location": "local"}`; `config` inspection includes the
+selected `validation_profile`. `start_workflow` and direct `run` request JSON
+accept the same structured `validation` override. `broad_location` accepts only
+`ci` or `local`. An optional `constraints: ["no_local_broad"]` adds a binding
+restriction; sourced constraints accumulate, so a higher-precedence location
+cannot erase an original user restriction. The original request remains retained
+as authority for its prose; structured settings do not infer permission from
+silence or model output.
+
+Each newly accepted plugin run retains its selected profile, source provenance,
+compact consumed-policy hashes and original-request reference. Resume uses those
+original values. A relevant policy change revokes affected broad execution
+permission with `needs-refresh`; it does not silently select a new mode or renew
+budgets. Unrelated settings and source files do not revoke scoped admission.
+Missing, damaged or newer profile evidence fails closed. Older runs without this
+profile remain inspectable but cannot acquire a validation capability by resume.
+
+The current CLI wires a controller-owned `validation_policy` tool into native
+repository access. It reports local implementation/repair/targeted routing and
+CI or local broad routing; it does not schedule rounds. Go integrations can also
+register versioned validation recipes with scoped source evidence and bounded
+execution callbacks. The broker's `run_validation` tool accepts only a registered
+operation ID. Targeted recipes require exact selected-test evidence and include
+necessary compilation without approval questions in either mode. CI mode denies
+local broad builds, suites, formatters and linters before a callback runs.
+Policy, selected source and recipe freshness are checked before execution; the
+existing workspace and PR lifecycle gates remain binding. Native shell tools
+stay disabled. Production project subprocess recipes and execution receipts
+are not implemented yet (E4.2); no project validation executor is registered by
+the CLI. Automatic push–wait–repair rounds and full development orchestration
+remain separate work.
 
 Semantic completion requires the controller's scope, evidence, validation and
 deliverables checklist. Every item must occur exactly once; completed items need

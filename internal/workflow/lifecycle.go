@@ -18,8 +18,49 @@ func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, e
 		return nil, errors.New("managed workspace writes require the output-effect controller")
 	}
 	tools, err := ScopedRepositoryTools(r.Directory, write, request)
-	if err != nil || !write || r.PR == "" {
-		return tools, err
+	if err != nil {
+		return nil, err
+	}
+	if r.Validation != nil {
+		validation, err := r.Validation.Tools(context.Background(), request)
+		if err != nil {
+			return nil, err
+		}
+		for i := range validation {
+			if validation[i].Name != "run_validation" {
+				continue
+			}
+			execute := validation[i].Execute
+			validation[i].Execute = func(ctx context.Context, args json.RawMessage) (any, error) {
+				if r.Workspace != nil {
+					decoded, err := value.Object(args)
+					if err != nil {
+						return nil, err
+					}
+					for _, op := range r.Validation.Operations {
+						if op.ID == value.String(decoded["operation"]) && op.Kind == BroadFormatter {
+							return nil, errors.New("managed formatters require an output-effect controller")
+						}
+					}
+				}
+				if err := r.CheckWorkspace(ctx, "validation"); err != nil {
+					return nil, err
+				}
+				if r.PR != "" {
+					if request.lifecycle == nil {
+						return nil, errors.New("validation execution requires controller lifecycle preparation")
+					}
+					if err := r.CheckBoundary(ctx, "ci", *request.lifecycle); err != nil {
+						return nil, err
+					}
+				}
+				return execute(ctx, args)
+			}
+		}
+		tools = append(tools, validation...)
+	}
+	if !write || r.PR == "" {
+		return tools, nil
 	}
 	if request.lifecycle == nil {
 		return nil, errors.New("PR writes require controller lifecycle preparation")

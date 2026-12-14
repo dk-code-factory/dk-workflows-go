@@ -264,7 +264,7 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 	cfg := agents.AgentConfig{Provider: provider, Model: model, Directory: w.Directory, Billing: agents.Subscription, Native: native, Instructions: instructions, Tools: tools, OnInput: w.OnInput, OnApproval: func(context.Context, agents.ApprovalRequest) (agents.ApprovalDecision, error) {
 		return agents.Deny, nil
 	}}
-	payload := value.Map{"assignment": request.ID, "role": request.Role, "skill": request.Invocation.Skill, "options": selected.Options, "inputs": request.Inputs}
+	payload := value.Map{"assignment": request.ID, "role": request.Role, "skill": request.Invocation.Skill, "options": selected.Options, "inputs": request.Inputs, "validation_profile": request.ValidationProfile}
 	if request.Checklist != nil {
 		payload["completion_checklist"] = request.Checklist
 		cfg.Instructions += " Include checklist as an array covering every completion_checklist item exactly once. Each completed item needs status completed and a nonempty evidence array of source/result references; unfinished items need status unfinished and a reason. complete must agree with every item. Checklist evidence never substitutes for native receipts, current CI, authorization or publication journals."

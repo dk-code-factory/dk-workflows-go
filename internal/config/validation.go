@@ -1,0 +1,214 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// ValidationOptions is a Go-owned extension to the pinned upstream settings.
+// Constraints accumulate across scopes: a repository cannot erase a sourced
+// user restriction by selecting another broad-check location.
+type ValidationOptions struct {
+	BroadLocation string   `json:"broad_location,omitempty"`
+	Constraints   []string `json:"constraints,omitempty"`
+}
+
+type ValidationReference struct {
+	Source      string `json:"source"`
+	Fingerprint string `json:"fingerprint"`
+}
+type ValidationConstraint struct {
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
+}
+
+// ValidationProfile retains only consumed policy references, not settings or
+// conversations. The accepted request remains the authority for user prose.
+type ValidationProfile struct {
+	Version       int                    `json:"version"`
+	BroadLocation string                 `json:"broad_location"`
+	Provenance    string                 `json:"provenance"`
+	Constraints   []ValidationConstraint `json:"constraints"`
+	References    []ValidationReference  `json:"references"`
+	Repository    string                 `json:"repository"`
+	Upstream      string                 `json:"upstream"`
+	UserRequest   string                 `json:"user_request,omitempty"`
+}
+
+func ValidationSchema() value.Map {
+	return value.Map{"type": "object", "properties": value.Map{
+		"broad_location": value.Map{"type": "string", "enum": []any{"ci", "local"}},
+		"constraints":    value.Map{"type": "array", "uniqueItems": true, "items": value.Map{"type": "string", "enum": []any{"no_local_broad"}}},
+	}, "additionalProperties": false}
+}
+
+func DecodeValidation(raw any) (*ValidationOptions, error) {
+	if raw == nil {
+		return nil, errors.New("validation must be an object")
+	}
+	m := value.Obj(raw)
+	if m == nil {
+		return nil, errors.New("validation must be an object")
+	}
+	for key := range m {
+		if key != "broad_location" && key != "constraints" {
+			return nil, fmt.Errorf("unknown validation field %s", key)
+		}
+	}
+	if v, exists := m["broad_location"]; exists {
+		if text, ok := v.(string); !ok || text == "" {
+			return nil, errors.New("broad_location requires ci or local")
+		}
+	}
+	if v, exists := m["constraints"]; exists {
+		if _, ok := v.([]any); !ok {
+			return nil, errors.New("validation constraints must be an array")
+		}
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	var options ValidationOptions
+	if err = json.Unmarshal(b, &options); err != nil {
+		return nil, err
+	}
+	return &options, options.Validate()
+}
+func (o *ValidationOptions) Validate() error {
+	if o == nil {
+		return nil
+	}
+	if o.BroadLocation != "" && o.BroadLocation != "ci" && o.BroadLocation != "local" {
+		return errors.New("validation broad_location must be ci or local")
+	}
+	seen := map[string]bool{}
+	for _, c := range o.Constraints {
+		if c != "no_local_broad" || seen[c] {
+			return errors.New("unsupported or duplicate validation constraint")
+		}
+		seen[c] = true
+	}
+	return nil
+}
+
+var validationDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func (p *ValidationProfile) Validate() error {
+	if p == nil || p.Version != 1 || (p.BroadLocation != "ci" && p.BroadLocation != "local") || p.Provenance == "" || p.Constraints == nil || len(p.References) == 0 {
+		return errors.New("missing or unsupported validation profile; preserve accepted policy")
+	}
+	seen := map[string]bool{}
+	for _, r := range p.References {
+		if r.Source == "" || !validationDigest.MatchString(r.Fingerprint) {
+			return errors.New("damaged validation policy reference")
+		}
+		if seen[r.Source] {
+			return errors.New("duplicate validation policy reference")
+		}
+		seen[r.Source] = true
+	}
+	for _, c := range p.Constraints {
+		if c.Kind != "no_local_broad" || !seen[c.Source] {
+			return errors.New("damaged validation constraint")
+		}
+	}
+	if !seen[p.Provenance] || p.UserRequest != "" && !validationDigest.MatchString(p.UserRequest) {
+		return errors.New("damaged validation policy provenance")
+	}
+	return nil
+}
+func DecodeValidationProfile(raw any) (*ValidationProfile, error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var p ValidationProfile
+	if err = d.Decode(&p); err != nil {
+		return nil, err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return nil, errors.New("extra validation profile data")
+	}
+	return &p, p.Validate()
+}
+
+func (l Loader) Validation(repository, upstream string, invocation *ValidationOptions) (ValidationProfile, error) {
+	p := ValidationProfile{Version: 1, BroadLocation: "ci", Provenance: "default:validation", Constraints: []ValidationConstraint{}, References: []ValidationReference{}, Repository: repository, Upstream: upstream}
+	apply := func(source string, o *ValidationOptions) error {
+		if err := o.Validate(); err != nil {
+			return err
+		}
+		p.References = append(p.References, ValidationReference{source, value.MustDigest(o)})
+		if o == nil {
+			return nil
+		}
+		if o.BroadLocation != "" {
+			p.BroadLocation, p.Provenance = o.BroadLocation, source
+		}
+		for _, c := range o.Constraints {
+			p.Constraints = append(p.Constraints, ValidationConstraint{c, source})
+		}
+		return nil
+	}
+	if err := apply("default:validation", &ValidationOptions{BroadLocation: "ci"}); err != nil {
+		return p, err
+	}
+	scopes := []string{""}
+	if upstream != "" {
+		scopes = append(scopes, upstream)
+	}
+	if repository != "" {
+		scopes = append(scopes, repository)
+	}
+	visited := map[string]bool{}
+	for _, scope := range scopes {
+		raw, path, err := l.ReadScope(scope)
+		if err != nil {
+			return p, err
+		}
+		if visited[path] {
+			continue
+		}
+		visited[path] = true
+		var options *ValidationOptions
+		if v, exists := raw["validation"]; exists {
+			options, err = DecodeValidation(v)
+			if err != nil {
+				return p, err
+			}
+		}
+		if err = apply(path, options); err != nil {
+			return p, err
+		}
+	}
+	if err := apply("invocation", invocation); err != nil {
+		return p, err
+	}
+	return p, nil
+}
+
+// CheckValidation compares only consumed validation settings. Unrelated settings
+// changes do not revoke this capability. It never updates the accepted profile.
+func (l Loader) CheckValidation(p *ValidationProfile, invocation *ValidationOptions) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	current, err := l.Validation(p.Repository, p.Upstream, invocation)
+	if err != nil {
+		return err
+	}
+	current.UserRequest = p.UserRequest
+	if !value.Equal(p, current) {
+		return errors.New("validation policy changed; execution permission needs-refresh")
+	}
+	return nil
+}
