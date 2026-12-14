@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"regexp"
 	"sort"
 
@@ -35,10 +34,19 @@ type SelectedTest struct {
 // ValidationOperation is a trusted Go recipe. The model can select its ID but
 // cannot supply a command, classification, source scope, or execution callback.
 // E4.2 supplies controlled project execution/receipts; E4.1 admits callbacks.
+type ValidationEffect string
+
+const (
+	ValidationReadOnly    ValidationEffect = "read_only"
+	ValidationSourceWrite ValidationEffect = "source_write"
+	ValidationTestEffect  ValidationEffect = "selected_test"
+)
+
 type ValidationOperation struct {
 	ID       string
 	Revision string // controller-owned version of the callback and all its external inputs
 	Kind     ValidationKind
+	Effect   ValidationEffect
 	Tests    []SelectedTest
 	Paths    []string
 	Execute  func(context.Context) (value.Map, error)
@@ -48,6 +56,7 @@ type ValidationBroker struct {
 	Config                          config.Loader
 	Repository, Upstream, Directory string
 	Operations                      []ValidationOperation
+	GoTests                         bool
 }
 
 // ValidationRoute keeps implementation and repair local. A CI profile sends
@@ -89,7 +98,7 @@ func admitValidation(profile *config.ValidationProfile, kind ValidationKind) err
 }
 
 func validationRecipe(op ValidationOperation) string {
-	return value.MustDigest(value.Map{"id": op.ID, "revision": op.Revision, "kind": op.Kind, "tests": op.Tests, "paths": op.Paths})
+	return value.MustDigest(value.Map{"id": op.ID, "revision": op.Revision, "kind": op.Kind, "tests": op.Tests, "paths": op.Paths, "effect": op.Effect})
 }
 
 var testIdentity = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:/-]*$`)
@@ -97,6 +106,12 @@ var testIdentity = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:/-]*$`)
 func validateOperation(op ValidationOperation, request Request) error {
 	if !testIdentity.MatchString(op.ID) || !testIdentity.MatchString(op.Revision) || op.Execute == nil || len(op.Paths) == 0 {
 		return errors.New("validation recipe requires identity, executor and scoped evidence")
+	}
+	if op.Effect != ValidationReadOnly && op.Effect != ValidationSourceWrite && op.Effect != ValidationTestEffect {
+		return errors.New("validation recipe requires an explicit supported effect declaration")
+	}
+	if op.Effect == ValidationTestEffect && op.Kind != TargetedTest {
+		return errors.New("selected-test effects cannot authorize broad validation")
 	}
 	raw := make([]any, len(op.Paths))
 	for i, p := range op.Paths {
@@ -154,8 +169,14 @@ func (b *ValidationBroker) checkProfile(request Request, broad bool) error {
 	// Always reject malformed policy. Targeted access does not depend on the
 	// broad location, so a valid broad-only change cannot revoke its permission.
 	if !broad {
-		_, err := b.Config.Validation(b.Repository, b.Upstream, request.Validation)
-		return err
+		current, err := b.Config.Validation(b.Repository, b.Upstream, request.Validation)
+		if err != nil {
+			return err
+		}
+		if !value.Equal(current.TargetedTests, p.TargetedTests) || current.TestProvenance != p.TestProvenance {
+			return errors.New("selected test policy changed; execution permission needs-refresh")
+		}
+		return nil
 	}
 	return b.Config.CheckValidation(p, request.Validation)
 }
@@ -222,7 +243,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 		if err := b.checkProfile(request, true); err != nil {
 			return nil, err
 		}
-		return value.Map{"profile": request.ValidationProfile, "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": request.ValidationProfile.BroadLocation, "operations": ids, "project_subprocess_execution": false}, ctx.Err()
+		return value.Map{"profile": request.ValidationProfile, "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": request.ValidationProfile.BroadLocation, "operations": ids, "project_subprocess_execution": b.GoTests}, ctx.Err()
 	}}}
 	if len(operations) == 0 {
 		return tools, nil
@@ -246,7 +267,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 			if current.ID != op.ID {
 				continue
 			}
-			if found || validationRecipe(current) != selected.recipe || current.Execute == nil || reflect.ValueOf(current.Execute).Pointer() != reflect.ValueOf(op.Execute).Pointer() {
+			if found || validationRecipe(current) != selected.recipe || current.Execute == nil {
 				return nil, errors.New("validation recipe changed; execution permission needs-refresh")
 			}
 			found = true
@@ -254,7 +275,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 		if !found {
 			return nil, errors.New("validation recipe removed; execution permission needs-refresh")
 		}
-		if request.Role != "implementation" {
+		if request.Role != "implementation" && request.Role != "validation-controller" {
 			return nil, errors.New("validation execution requires an implementation assignment")
 		}
 		if err := b.checkProfile(request, op.Kind != TargetedTest); err != nil {

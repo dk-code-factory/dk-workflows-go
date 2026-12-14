@@ -485,9 +485,11 @@ paths and callback. Models may submit only its operation ID, never command bytes
 classification, selection, callback or permission. Targeted tests and necessary
 compilation are one operation and need no approval in either profile. CI profiles
 and accumulated user restrictions reject broad local build/suite/formatter/linter
-operations before execution. The production CLI registers no project executor;
-controlled subprocesses and durable execution receipts belong to E4.2. Routing
-metadata grants neither a CI scheduler nor full develop/edit/draft/ready control.
+operations before execution. The production CLI registers only AST-verified
+exact Go test recipes, including
+necessary compilation, on ordinary implementation tools and a deterministic
+`dk-validation` controller. Other project executors and durable validation receipts
+remain E4.2 work. Routing metadata grants neither a CI scheduler nor full develop/edit/draft/ready control.
 
 Delivered capabilities freeze their accepted profile and recipe. Each execution
 checks the current consumed policy projection, the current registered recipe
@@ -496,9 +498,42 @@ revoke broad execution permission without changing the accepted request; targete
 access is independent of valid broad-only changes. Malformed policy blocks
 admission. Unrelated settings, sources and recipes leave unaffected operations
 admitted. Recipe revisions are controller contracts for callback code and external
-inputs; process-local function identity also detects replacement before dispatch.
+inputs. Go function code pointers cannot establish function-value identity:
+closures and
+method values can share code. The broker relies on the explicit controller recipe
+revision contract for callback code, captured state and external inputs; it does
+not claim to detect same-revision callback replacement.
 Workspace ownership and prepared PR lifecycle gates still precede tool execution.
-These callback results are not retained validation receipts and cannot establish
-CI/readiness or durable project validation success. Offline fixtures establish
-routing, denials, selected compilation access and recovery, without live provider
-or project subprocess evidence.
+Recipe effects are required and default to denial when absent or unsupported.
+Source-write callbacks require explicit write authorization and implementation
+role, refuse managed workspace edits pending effect receipts, and check current
+editing/PR permissions before and after execution. Post-write races retain the
+returned effect receipt and bytes for reconciliation. Read-only validation never
+grants source-write authority.
+
+The sole project subprocess exception is `executeGoTest`: literal executable
+`go`, controller-built `test -json` arguments, one exact accepted test name and
+one package. AST inspection rejects unrecognized functions, wildcard/regex/option
+selectors and symlink inputs. Compilation scopes capture package files, local
+imports and module files before tools are delivered and before dispatch. Current
+AST/import evidence is rechecked and selected execution must emit an actual
+run/pass event; compiler failure, skipped/missing tests and unavailable dependencies
+cannot report success. A local toolchain, disabled workspace/user config/ambient
+Go flags, offline module lookup and pure Go compilation bound the supported
+environment. Module-root checkouts are required; replacements, nested modules and embedded
+resource directives remain unsupported. The fixed executor uses a two-minute context, 90-second Go
+test timeout, bounded pipe wait and 64 KB retained output with streaming selected
+event observation. It does not provide OS isolation for selected project test
+code or complete descendant-process recovery.
+
+The same recipe/tool setup serves the deterministic plugin→CLI controller and
+ordinary implementation SDK tools. Plugin records keep exact selected tests and
+winning provenance beside existing compact profile references. Its retained
+controller checkpoint captures consumed sources/recipe/selection, rechecks before
+reuse and acceptance, and preserves historical originals on changes or uncertain
+launches. It does not replay interrupted test processes or claim current CI or
+readiness from a historical validation result. These bounded outcomes are not the
+full environment/input-tree execution receipts owned by E4.2. Offline native
+fixtures prove exact selected pass/failure, compile failure, excluded tests and
+local repair in both profiles without provider calls. Generalized commands,
+durable execution receipts/recovery and full local/CI rounds remain separate.

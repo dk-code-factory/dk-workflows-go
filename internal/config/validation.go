@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -14,9 +17,31 @@ import (
 // ValidationOptions is a Go-owned extension to the pinned upstream settings.
 // Constraints accumulate across scopes: a repository cannot erase a sourced
 // user restriction by selecting another broad-check location.
+const ValidationSkill = "dk-workflows:dk-validation"
+
+type GoTestSelection struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+var GoTestName = regexp.MustCompile(`^Test([A-Z0-9_][A-Za-z0-9_]*)?$`)
+
+func (t GoTestSelection) Validate() error {
+	if !utf8.ValidString(t.Path) || filepath.IsAbs(t.Path) || filepath.ToSlash(filepath.Clean(t.Path)) != t.Path || strings.HasPrefix(t.Path, "../") || strings.ContainsAny(t.Path, "\\\x00") || !strings.HasSuffix(t.Path, "_test.go") || !GoTestName.MatchString(t.Name) {
+		return errors.New("Go test selection requires a clean relative _test.go file and exact recognized Test function")
+	}
+	for _, part := range strings.Split(t.Path, "/") {
+		if part == ".git" {
+			return errors.New("Go test selection cannot select Git administrative data")
+		}
+	}
+	return nil
+}
+
 type ValidationOptions struct {
-	BroadLocation string   `json:"broad_location,omitempty"`
-	Constraints   []string `json:"constraints,omitempty"`
+	BroadLocation string            `json:"broad_location,omitempty"`
+	TargetedTests []GoTestSelection `json:"targeted_tests,omitempty"`
+	Constraints   []string          `json:"constraints,omitempty"`
 }
 
 type ValidationReference struct {
@@ -31,19 +56,22 @@ type ValidationConstraint struct {
 // ValidationProfile retains only consumed policy references, not settings or
 // conversations. The accepted request remains the authority for user prose.
 type ValidationProfile struct {
-	Version       int                    `json:"version"`
-	BroadLocation string                 `json:"broad_location"`
-	Provenance    string                 `json:"provenance"`
-	Constraints   []ValidationConstraint `json:"constraints"`
-	References    []ValidationReference  `json:"references"`
-	Repository    string                 `json:"repository"`
-	Upstream      string                 `json:"upstream"`
-	UserRequest   string                 `json:"user_request,omitempty"`
+	TargetedTests  []GoTestSelection      `json:"targeted_tests,omitempty"`
+	TestProvenance string                 `json:"test_provenance,omitempty"`
+	Version        int                    `json:"version"`
+	BroadLocation  string                 `json:"broad_location"`
+	Provenance     string                 `json:"provenance"`
+	Constraints    []ValidationConstraint `json:"constraints"`
+	References     []ValidationReference  `json:"references"`
+	Repository     string                 `json:"repository"`
+	Upstream       string                 `json:"upstream"`
+	UserRequest    string                 `json:"user_request,omitempty"`
 }
 
 func ValidationSchema() value.Map {
 	return value.Map{"type": "object", "properties": value.Map{
 		"broad_location": value.Map{"type": "string", "enum": []any{"ci", "local"}},
+		"targeted_tests": value.Map{"type": "array", "maxItems": 64, "uniqueItems": true, "items": value.Map{"type": "object", "properties": value.Map{"path": value.Map{"type": "string"}, "name": value.Map{"type": "string", "pattern": GoTestName.String()}}, "required": []any{"path", "name"}, "additionalProperties": false}},
 		"constraints":    value.Map{"type": "array", "uniqueItems": true, "items": value.Map{"type": "string", "enum": []any{"no_local_broad"}}},
 	}, "additionalProperties": false}
 }
@@ -57,7 +85,7 @@ func DecodeValidation(raw any) (*ValidationOptions, error) {
 		return nil, errors.New("validation must be an object")
 	}
 	for key := range m {
-		if key != "broad_location" && key != "constraints" {
+		if key != "broad_location" && key != "constraints" && key != "targeted_tests" {
 			return nil, fmt.Errorf("unknown validation field %s", key)
 		}
 	}
@@ -69,6 +97,18 @@ func DecodeValidation(raw any) (*ValidationOptions, error) {
 	if v, exists := m["constraints"]; exists {
 		if _, ok := v.([]any); !ok {
 			return nil, errors.New("validation constraints must be an array")
+		}
+	}
+	if raw, exists := m["targeted_tests"]; exists {
+		list, ok := raw.([]any)
+		if !ok {
+			return nil, errors.New("targeted_tests must be an array")
+		}
+		for _, item := range list {
+			v := value.Obj(item)
+			if len(v) != 2 || v["path"] == nil || v["name"] == nil {
+				return nil, errors.New("Go test selections require only path and name")
+			}
 		}
 	}
 	b, err := json.Marshal(m)
@@ -89,6 +129,23 @@ func (o *ValidationOptions) Validate() error {
 		return errors.New("validation broad_location must be ci or local")
 	}
 	seen := map[string]bool{}
+	if o.TargetedTests != nil && len(o.TargetedTests) == 0 {
+		return errors.New("targeted_tests requires at least one exact Go test selection")
+	}
+	if len(o.TargetedTests) > 64 {
+		return errors.New("too many selected Go tests")
+	}
+	for _, test := range o.TargetedTests {
+		if err := test.Validate(); err != nil {
+			return err
+		}
+		key := test.Path + ":" + test.Name
+		if seen[key] {
+			return errors.New("duplicate selected Go test")
+		}
+		seen[key] = true
+	}
+	seen = map[string]bool{}
 	for _, c := range o.Constraints {
 		if c != "no_local_broad" || seen[c] {
 			return errors.New("unsupported or duplicate validation constraint")
@@ -119,6 +176,16 @@ func (p *ValidationProfile) Validate() error {
 			return errors.New("damaged validation constraint")
 		}
 	}
+	if p.TargetedTests != nil {
+		if !seen[p.TestProvenance] {
+			return errors.New("damaged selected-test provenance")
+		}
+		if err := (&ValidationOptions{TargetedTests: p.TargetedTests}).Validate(); err != nil {
+			return err
+		}
+	} else if p.TestProvenance != "" {
+		return errors.New("selected-test evidence is missing")
+	}
 	if !seen[p.Provenance] || p.UserRequest != "" && !validationDigest.MatchString(p.UserRequest) {
 		return errors.New("damaged validation policy provenance")
 	}
@@ -147,9 +214,13 @@ func (l Loader) Validation(repository, upstream string, invocation *ValidationOp
 		if err := o.Validate(); err != nil {
 			return err
 		}
-		p.References = append(p.References, ValidationReference{source, value.MustDigest(o)})
+		p.References = append(p.References, ValidationReference{source, value.MustDigest(broadPolicy(o))})
 		if o == nil {
 			return nil
+		}
+		if o.TargetedTests != nil {
+			p.TargetedTests = append([]GoTestSelection{}, o.TargetedTests...)
+			p.TestProvenance = source
 		}
 		if o.BroadLocation != "" {
 			p.BroadLocation, p.Provenance = o.BroadLocation, source
@@ -207,8 +278,18 @@ func (l Loader) CheckValidation(p *ValidationProfile, invocation *ValidationOpti
 		return err
 	}
 	current.UserRequest = p.UserRequest
-	if !value.Equal(p, current) {
+	accepted := *p
+	accepted.TargetedTests, current.TargetedTests = nil, nil
+	accepted.TestProvenance, current.TestProvenance = "", ""
+	if !value.Equal(accepted, current) {
 		return errors.New("validation policy changed; execution permission needs-refresh")
 	}
 	return nil
+}
+
+func broadPolicy(o *ValidationOptions) any {
+	if o == nil {
+		return nil
+	}
+	return ValidationOptions{BroadLocation: o.BroadLocation, Constraints: o.Constraints}
 }

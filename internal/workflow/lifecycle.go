@@ -22,7 +22,11 @@ func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, e
 		return nil, err
 	}
 	if r.Validation != nil {
-		validation, err := r.Validation.Tools(context.Background(), request)
+		broker, err := r.validationBroker(request)
+		if err != nil {
+			return nil, err
+		}
+		validation, err := broker.Tools(context.Background(), request)
 		if err != nil {
 			return nil, err
 		}
@@ -31,30 +35,50 @@ func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, e
 				continue
 			}
 			execute := validation[i].Execute
+			effects := map[string]ValidationEffect{}
+			for _, op := range broker.Operations {
+				effects[op.ID] = op.Effect
+			}
 			validation[i].Execute = func(ctx context.Context, args json.RawMessage) (any, error) {
-				if r.Workspace != nil {
-					decoded, err := value.Object(args)
-					if err != nil {
-						return nil, err
-					}
-					for _, op := range r.Validation.Operations {
-						if op.ID == value.String(decoded["operation"]) && op.Kind == BroadFormatter {
-							return nil, errors.New("managed formatters require an output-effect controller")
-						}
-					}
+				decoded, err := value.Object(args)
+				if err != nil {
+					return nil, err
+				}
+				writes := effects[value.String(decoded["operation"])] == ValidationSourceWrite
+				if writes && (!write || request.Role != "implementation") {
+					return nil, errors.New("validation source writes require explicit write authorization and implementation role")
+				}
+				if writes && r.Workspace != nil {
+					return nil, errors.New("managed validation writes require an output-effect controller")
 				}
 				if err := r.CheckWorkspace(ctx, "validation"); err != nil {
 					return nil, err
+				}
+				boundary := "ci"
+				if writes {
+					boundary = "editing"
 				}
 				if r.PR != "" {
 					if request.lifecycle == nil {
 						return nil, errors.New("validation execution requires controller lifecycle preparation")
 					}
-					if err := r.CheckBoundary(ctx, "ci", *request.lifecycle); err != nil {
+					if err := r.CheckBoundary(ctx, boundary, *request.lifecycle); err != nil {
 						return nil, err
 					}
 				}
-				return execute(ctx, args)
+				result, executeErr := execute(ctx, args)
+				if executeErr != nil && result == nil {
+					return nil, executeErr
+				}
+				if workspaceErr := r.CheckWorkspace(ctx, "validation"); workspaceErr != nil {
+					return value.Map{"effect": "validation-needs-reconciliation", "receipt": result}, errors.Join(executeErr, workspaceErr)
+				}
+				if writes && r.PR != "" {
+					if postErr := r.CheckBoundary(ctx, "editing", *request.lifecycle); postErr != nil {
+						return value.Map{"effect": "applied-needs-reconciliation", "receipt": result, "lifecycle": github.LifecycleDisposition(postErr)}, errors.Join(executeErr, postErr)
+					}
+				}
+				return result, executeErr
 			}
 		}
 		tools = append(tools, validation...)

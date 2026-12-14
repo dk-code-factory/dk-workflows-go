@@ -29,7 +29,7 @@ func validationFixture(t *testing.T, location string) (*ValidationBroker, Reques
 	calls := new(int)
 	b := &ValidationBroker{Config: loader, Repository: "repo", Directory: dir}
 	for _, kind := range []ValidationKind{TargetedTest, BroadBuild, BroadSuite, BroadFormatter, BroadLinter} {
-		op := ValidationOperation{ID: string(kind), Revision: "fixture-v1", Kind: kind, Paths: []string{"regression_test.go"}, Execute: func(context.Context) (value.Map, error) {
+		op := ValidationOperation{ID: string(kind), Revision: "fixture-v1", Kind: kind, Effect: ValidationReadOnly, Paths: []string{"regression_test.go"}, Execute: func(context.Context) (value.Map, error) {
 			*calls++
 			return value.Map{"selected_test_and_necessary_compilation": true}, nil
 		}}
@@ -172,14 +172,22 @@ func TestValidationBrokerSourcedConstraintsAndMalformedRecipes(t *testing.T) {
 	if *calls != 1 {
 		t.Fatal(*calls)
 	}
-	// Delivered authority is immutable even if its caller changes its objects.
-	request.ValidationProfile.BroadLocation = "ci"
-	request.Validation.BroadLocation = "ci"
-	if _, err = runValidation(tool, string(TargetedTest)); err != nil {
+	// A delivered local broad capability remains local when caller objects
+	// change together to CI; without either snapshot clone this fails.
+	b2, authority, _ := validationFixture(t, "local")
+	delivered, err := b2.Tools(context.Background(), authority)
+	if err != nil {
 		t.Fatal(err)
 	}
+	authority.ValidationProfile.BroadLocation = "ci"
+	authority.Validation.BroadLocation = "ci"
+	if _, err = runValidation(validationTool(t, delivered, "run_validation"), string(BroadSuite)); err != nil {
+		t.Fatal("caller mutation changed delivered authority", err)
+	}
+
 	b, request, _ = validationFixture(t, "local")
-	for _, mutate := range []func(*ValidationOperation){func(op *ValidationOperation) { op.Tests = nil }, func(op *ValidationOperation) { op.Tests[0].Name = ".*" }, func(op *ValidationOperation) { op.Paths = []string{"missing_test.go"} }, func(op *ValidationOperation) { op.Kind = "targeted_build" }, func(op *ValidationOperation) { op.Paths = []string{"../outside"} }} {
+	for _, mutate := range []func(*ValidationOperation){func(op *ValidationOperation) { op.Tests = nil },
+		func(op *ValidationOperation) { op.Effect = "" }, func(op *ValidationOperation) { op.Tests[0].Name = ".*" }, func(op *ValidationOperation) { op.Paths = []string{"missing_test.go"} }, func(op *ValidationOperation) { op.Kind = "targeted_build" }, func(op *ValidationOperation) { op.Paths = []string{"../outside"} }} {
 		op := b.Operations[0]
 		op.Tests = append([]SelectedTest{}, op.Tests...)
 		mutate(&op)
@@ -284,5 +292,61 @@ func TestValidationControllerPropagatesProfileThroughPlanAndFinalizers(t *testin
 	out, err := e.Execute(context.Background(), request)
 	if err != nil || !out.Complete || calls != 10 {
 		t.Fatal(out, err, calls)
+	}
+}
+
+func TestValidationSourceEffectsRequireWriteAndPreservePostRace(t *testing.T) {
+	t.Parallel()
+	for _, event := range []string{"readonly", "permission", "post-permission", "allowed"} {
+		t.Run(event, func(t *testing.T) {
+			b, request, _ := validationFixture(t, "local")
+			f := &externalFixture{}
+			r := externalRuntime(t, f)
+			r.Directory = b.Directory
+			b.Repository = r.Repository
+			profile, err := b.Config.Validation(b.Repository, "", request.Validation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.ValidationProfile = &profile
+			r.Validation = b
+			request, err = r.RefreshStageContext(context.Background(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := filepath.Join(b.Directory, "regression_test.go")
+			b.Operations = []ValidationOperation{{ID: "format", Revision: "source-effect-v1", Kind: BroadFormatter, Effect: ValidationSourceWrite, Paths: []string{"regression_test.go"}, Execute: func(context.Context) (value.Map, error) {
+				if err := os.WriteFile(changed, []byte("formatted actual bytes"), 0600); err != nil {
+					return nil, err
+				}
+				if event == "post-permission" {
+					f.event = "permission"
+				}
+				return value.Map{"path": "regression_test.go", "sha256": value.Hash([]byte("formatted actual bytes"))}, nil
+			}}}
+			tools, err := r.RepositoryTools(event != "readonly", request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if event == "permission" {
+				f.event = "permission"
+			}
+			result, err := runValidation(validationTool(t, tools, "run_validation"), "format")
+			bytes, readErr := os.ReadFile(changed)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if event == "readonly" || event == "permission" {
+				if err == nil || string(bytes) != "selected regression test" {
+					t.Fatal("denied callback mutated source", result, err, string(bytes))
+				}
+			} else if event == "post-permission" {
+				if err == nil || string(bytes) != "formatted actual bytes" || value.Obj(result)["effect"] != "applied-needs-reconciliation" || value.Obj(value.Obj(result)["receipt"])["sha256"] != value.Hash(bytes) {
+					t.Fatal("post-write effect was lost or claimed successful", result, err, string(bytes))
+				}
+			} else if err != nil || string(bytes) != "formatted actual bytes" {
+				t.Fatal(result, err, string(bytes))
+			}
+		})
 	}
 }

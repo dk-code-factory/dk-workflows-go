@@ -28,6 +28,7 @@ type Runtime struct {
 
 func (r *Runtime) Bind() {
 	r.Engine.Workspace = r.Workspace
+	r.Engine.ValidationCapture = r.captureValidation
 	if r.Engine.Handlers == nil {
 		r.Engine.Handlers = map[string]Handler{}
 	}
@@ -36,6 +37,7 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers["dk-workflows:dk-config"] = r.configuration
 	r.Engine.Handlers["dk-workflows:dk-preferences"] = r.preference
 	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
+	r.Engine.Handlers[config.ValidationSkill] = r.runValidation
 	r.Engine.Handlers[config.RepoDecisions] = r.decisions
 	r.Engine.Handlers["dk-workflows:dk-pr-decisions"] = r.decisions
 	r.Engine.BeforeLeaf = r.beforeStageLeaf

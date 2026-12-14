@@ -67,6 +67,7 @@ type Engine struct {
 	Workspace            *gitstate.Workspace
 	ExecutionIdentity    string
 	Freshness            func(context.Context, Request) (tasks.Capture, error)
+	ValidationCapture    func(context.Context, Request) (tasks.Capture, error)
 	lifecycleRetryLimit  int
 	Config               config.Loader
 	Repository, Upstream string
@@ -262,6 +263,16 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 	}
 	captured := tasks.Capture{Cacheable: controller}
+	validationController := skill == config.ValidationSkill && controller
+	if validationController {
+		if e.ValidationCapture == nil {
+			return Outcome{ID: request.ID}, errors.New("validation capture unavailable")
+		}
+		captured, err = e.ValidationCapture(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	onceIdentity := ""
 	if !controller {
 		if isManaged {
@@ -293,7 +304,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	if captured.Checklist != nil {
 		consumed["completion_contract"] = value.MustDigest(captured.Checklist)
 	}
-	if !controller && captured.Fingerprint != "" {
+	if (!controller || validationController) && captured.Fingerprint != "" {
 		consumed["freshness_required"] = true
 	}
 	if liveCheck {
@@ -415,9 +426,11 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 				if out.ID != request.ID || !outcomeSatisfied(out) {
 					return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
 				}
-				if !controller {
+				if !controller || validationController {
 					var fresh tasks.Capture
-					if isManaged {
+					if validationController {
+						fresh, err = e.ValidationCapture(ctx, prepared)
+					} else if isManaged {
 						fresh, _, err = managed.capture(ctx, prepared)
 					} else if e.Freshness != nil {
 						fresh, err = e.Freshness(ctx, prepared)
@@ -451,6 +464,13 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 	}
 
+	if validationController {
+		fresh, freshErr := e.ValidationCapture(ctx, prepared)
+		if freshErr != nil || fresh.Fingerprint != captured.Fingerprint {
+			out.Complete = false
+			workErr = errors.Join(workErr, freshErr, errors.New("validation inputs changed during execution; original outcome retained, needs-refresh"))
+		}
+	}
 	out.ID = request.ID
 	if liveKind == "ci" && out.Complete && workErr == nil {
 		workErr = requireCurrentCIChecks(out, expectedChecks)

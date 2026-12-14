@@ -290,6 +290,7 @@ func (m *Manager) loop() {
 		id, in := j.r.ID, j.r.Input
 		if j.r.ValidationVersion == 1 {
 			selected := *j.r.ValidationProfile
+			selected.TargetedTests = append([]config.GoTestSelection(nil), selected.TargetedTests...)
 			selected.References = append([]config.ValidationReference{}, selected.References...)
 			selected.Constraints = append([]config.ValidationConstraint{}, selected.Constraints...)
 			in.SelectedValidation = &selected

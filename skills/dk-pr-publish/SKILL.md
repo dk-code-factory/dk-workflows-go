@@ -4,7 +4,7 @@ description: "Start Go to handle: Publish prepared PR changes, replies, reviews 
 ---
 
 Call the Go MCP server `dk_workflows_go` tool `start_workflow` with `skill: "dk-workflows:dk-pr-publish"`.
-Forward the user's original request verbatim, the absolute current checkout directory, and any explicit PR URL, options, agent settings, an explicit reuse contract and structured inputs. Go preserves the existing `dk-workflows` configuration and state namespace.
+Forward the user's original request verbatim, the absolute current checkout directory, and any explicit PR URL, options, agent settings, an explicit reuse contract, explicit structured validation profile/test selections and structured inputs. Go preserves the existing `dk-workflows` configuration and state namespace.
 
 For a queued or running result, use `wait_workflow` with the same run ID (up to 20 seconds per wait) until terminal. This retrieves a result; it does not select or advance workflow stages. Use `cancel_workflow` if the user cancels. After an uncertain start response, inspect `list_workflows` rather than submitting again.
 

@@ -4,11 +4,11 @@ A standalone Go workflow runner built on [universal-ai-sdk](https://github.com/d
 
 **This is a partial port of dk-workflows, not yet a complete replacement.** The default full fix/review workflows fail preflight where a required controller is unavailable. An unavailable controller is never handed to a model to improvise. [FEATURES.md](FEATURES.md), [upstream/coverage.json](upstream/coverage.json) and the generated [source inventory](upstream/inventory.json) distinguish implemented portions from remaining work.
 
-Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its only direct subprocesses are native `git` and `gh`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
+Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus a single controller-owned `go test` path for exact accepted test selections; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
 
 ## Codex and Claude Code plugin
 
-The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the 29 upstream entry names plus `dk-repo-decisions`. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
+The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the 29 upstream entry names plus `dk-repo-decisions` and `dk-validation`. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.
 
 Install the matching platform archive from [Releases](https://github.com/dk-code-factory/dk-workflows-go/releases), put its `dk-workflows` executable on your `PATH`, and prepare/login to a private runtime as described below. Set `DK_WORKFLOWS_RUNTIME` in the host's environment if using a non-default runtime directory; the default is `XDG_DATA_HOME/dk-workflows-go/native` (or `~/.local/share/dk-workflows-go/native`). Optional `DK_WORKFLOWS_MODEL` selects an explicit default model. Provider-specific plugin wiring defaults to Codex in Codex and Claude in Claude Code; explicit saved/invocation agent settings still apply.
 
@@ -59,20 +59,43 @@ budgets. Unrelated settings and source files do not revoke scoped admission.
 Missing, damaged or newer profile evidence fails closed. Older runs without this
 profile remain inspectable but cannot acquire a validation capability by resume.
 
-The current CLI wires a controller-owned `validation_policy` tool into native
-repository access. It reports local implementation/repair/targeted routing and
-CI or local broad routing; it does not schedule rounds. Go integrations can also
-register versioned validation recipes with scoped source evidence and bounded
-execution callbacks. The broker's `run_validation` tool accepts only a registered
-operation ID. Targeted recipes require exact selected-test evidence and include
-necessary compilation without approval questions in either mode. CI mode denies
-local broad builds, suites, formatters and linters before a callback runs.
-Policy, selected source and recipe freshness are checked before execution; the
-existing workspace and PR lifecycle gates remain binding. Native shell tools
-stay disabled. Production project subprocess recipes and execution receipts
-are not implemented yet (E4.2); no project validation executor is registered by
-the CLI. Automatic push–wait–repair rounds and full development orchestration
-remain separate work.
+The CLI wires controller-owned `validation_policy` and selected `run_validation`
+tools into ordinary implementation workers. Supply exact accepted Go selections,
+for example `"validation": {"targeted_tests": [{"path": "parser_test.go",
+"name": "TestRegression"}]}`. Go verifies the named `func TestName(*testing.T)`
+from source and constructs a fixed targeted `go test` command; workers select only
+its registered operation ID, such as `go-test:parser_test.go:TestRegression`.
+Necessary package compilation belongs to that test and never asks for approval
+in either profile. Empty selections, regexes, options, unknown functions and
+symlink inputs are rejected. Package/local-import/module sources participate in
+freshness checks. Broad local builds, suites, formatters and linters remain denied
+in CI mode. Registered Go integration recipes must declare read-only, selected-test
+or source-write effects; source writes require explicit write authorization,
+implementation responsibility and editing permission checks before and after the
+effect. Applied bytes and returned receipts survive a post-write race. Managed
+source writes remain disabled pending edit-effect receipts.
+
+A deterministic `dk-workflows:dk-validation` entry uses the same production broker
+without a model. Pass the selections above to `start_workflow`, with
+`"skill": "dk-workflows:dk-validation"` and
+`"inputs": {"operation": "go-test:parser_test.go:TestRegression"}`. Direct `run`
+JSON uses that skill in `invocation` and the same top-level `validation`/`inputs`.
+It returns actual arguments, selected-test events, compilation/test exit status
+and bounded output. Tests with failed compilation, failure, skip or no recognized
+execution cannot establish success. Implementation, selected validation and repair
+stay local in both profiles; broad routing still selects CI or local as configured.
+Completed deterministic results are historical checkpoints, checked against their
+consumed source/selection before reuse; uncertain launches cannot replay on resume.
+
+The narrow Go executor uses a local toolchain, no shell, fixed arguments, disabled
+Go workspace/user config/ambient flags, offline module lookup, pure Go compilation,
+a two-minute context limit, a 90-second Go test timeout and 64 KB of retained output.
+It requires a module-root checkout; local replacements, nested modules and embedded resource directives are not
+supported. Selected project test code is executed, so this is not an operating
+system sandbox for arbitrary test effects. Native worker shell tools remain disabled.
+Generalized project execution, full environment/input-tree receipts, process-tree
+cancellation and durable validation recovery remain E4.2 work. Automatic
+push–wait–repair rounds and full development orchestration remain unavailable.
 
 Semantic completion requires the controller's scope, evidence, validation and
 deliverables checklist. Every item must occur exactly once; completed items need

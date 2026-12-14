@@ -13,6 +13,7 @@ func DefaultRole(skill string) string {
 }
 
 var skillRoles = map[string]string{
+	ValidationSkill:                                   "validation-controller",
 	RepoDecisions:                                     "repository-decisions",
 	"dk-workflows:dk-pr-decisions":                    "repository-decisions",
 	"dk-workflows:dk-pr-iter":                         "pr-router",

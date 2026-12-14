@@ -65,7 +65,7 @@ func TestValidationPrecedenceConstraintsAndSelectiveFreshness(t *testing.T) {
 
 func TestValidationRejectsMalformedAndUnsupportedPolicy(t *testing.T) {
 	t.Parallel()
-	for _, raw := range []any{nil, "local", value.Map{"broad_location": "other"}, value.Map{"broad_location": nil}, value.Map{"broad_location": ""}, value.Map{"constraints": nil}, value.Map{"constraints": []any{"allow_shell"}}, value.Map{"constraints": []any{"no_local_broad", "no_local_broad"}}, value.Map{"unknown": true}} {
+	for _, raw := range []any{nil, "local", value.Map{"targeted_tests": []any{}}, value.Map{"targeted_tests": []any{value.Map{"path": "x_test.go", "name": "TestX", "unknown": true}}}, value.Map{"broad_location": "other"}, value.Map{"broad_location": nil}, value.Map{"broad_location": ""}, value.Map{"constraints": nil}, value.Map{"constraints": []any{"allow_shell"}}, value.Map{"constraints": []any{"no_local_broad", "no_local_broad"}}, value.Map{"unknown": true}} {
 		if _, err := DecodeValidation(raw); err == nil {
 			t.Fatalf("admitted malformed policy: %#v", raw)
 		}
