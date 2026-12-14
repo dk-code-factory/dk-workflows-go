@@ -43,7 +43,9 @@ through an explicitly supplied host-bound session, a fresh fetch nonce and an
 opt-in owning permission. The adapter binds the UI resource to the original REST
 comment and the same gh actor. Cookies and nonces remain transient. The existing
 journal saves approved reason/source/finding identity before PUT and reconciles
-lost responses without resend. Readback verifies state, enum and actor; exact
+lost responses without resend. Retained structured controllers reenter this journal
+instead of returning cached readiness; unstructured feedback retains its native
+capture and completion boundary. Readback verifies state, enum and actor; exact
 explanation readback is unavailable and is explicitly unverified. Missing UI data,
 permissions or session access fail closed. No-session requests report incomplete
 without writing. See [suggestion interfaces and limits](docs/review-suggestions.md).

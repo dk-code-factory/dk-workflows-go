@@ -10,6 +10,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -101,6 +102,9 @@ func TestSuggestionFailedCIKeepsCommitReceiptForResume(t *testing.T) {
 
 func TestUnstructuredFeedbackRetainsNativeLeafBoundary(t *testing.T) {
 	r := suggestionRuntime(t)
+	if err := r.Engine.Preflight(Request{ID: "ordinary", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-address"}}); err == nil {
+		t.Fatal("unstructured feedback bypassed native preflight")
+	}
 	if _, err := r.Engine.Execute(context.Background(), Request{ID: "ordinary", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-address"}}); err == nil || !strings.Contains(err.Error(), "native worker") {
 		t.Fatal("ordinary feedback silently became a controller success", err)
 	}
@@ -125,19 +129,25 @@ func TestSuggestionCommitPreservesOwningInvocationPermissions(t *testing.T) {
 type workflowFinding struct {
 	state  value.Map
 	writes int
+	cancel context.CancelFunc
 }
 
 func (w *workflowFinding) Inspect(context.Context, github.Pull, github.Suggestion) (value.Map, error) {
 	return value.Clone(w.state).(value.Map), nil
 }
-func (w *workflowFinding) Dismiss(_ context.Context, _ github.Pull, _ github.Suggestion, _ value.Map, reason, note string) error {
+func (w *workflowFinding) Dismiss(ctx context.Context, _ github.Pull, _ github.Suggestion, _ value.Map, reason, note string) error {
 	w.writes++
 	w.state["is_dismissed"] = true
 	w.state["dismissal_reason"] = reason
 	w.state["dismissed_by"] = "user7"
+	if w.cancel != nil {
+		w.cancel()
+		return ctx.Err()
+	}
 	return nil
 }
-func TestStructuredDismissalDoesNotRunCommitCI(t *testing.T) {
+func dismissalWorkflow(t *testing.T) (*Runtime, Request) {
+	t.Helper()
 	r := suggestionRuntime(t)
 	api := r.API
 	r.API = decisionAPI(func(ctx context.Context, method, path string, input value.Map) (any, error) {
@@ -162,6 +172,10 @@ func TestStructuredDismissalDoesNotRunCommitCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := Request{ID: "dismiss", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-address"}, Inputs: value.Map{"action": "suggestion-prepare-dismiss", "comment_id": 4902140698, "source_hash": snapshot["source_hash"], "reason": "Current contract is intentional."}}
+	return r, request
+}
+func TestStructuredDismissalDoesNotRunCommitCI(t *testing.T) {
+	r, request := dismissalWorkflow(t)
 	out, err := r.Engine.Execute(context.Background(), request)
 	if err != nil || !out.Complete {
 		t.Fatal(out, err)
@@ -176,5 +190,107 @@ func TestStructuredDismissalDoesNotRunCommitCI(t *testing.T) {
 	}
 	if r.Web.(*workflowFinding).writes != 1 {
 		t.Fatal("dismissal resent")
+	}
+}
+
+func TestSuggestionInspectionReentersRetainedController(t *testing.T) {
+	r := suggestionRuntime(t)
+	ctx := context.Background()
+	control, err := tasks.CreateWorkflow(ctx, r.Locations, tasks.ID(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Engine.Lifecycle = control
+	request := Request{ID: "inspect", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-address"}, Inputs: value.Map{"action": "suggestion-inspect", "comment_id": 4902140698}}
+	first, err := r.Engine.Execute(ctx, request)
+	if err != nil || !first.Complete {
+		t.Fatal(first, err)
+	}
+	if first.Historical || first.LiveCheck != "suggestion" {
+		t.Fatal("suggestion readiness cached", first)
+	}
+	if err = control.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	api := r.API
+	r.API = decisionAPI(func(ctx context.Context, method, path string, input value.Map) (any, error) {
+		raw, err := api.Call(ctx, method, path, input)
+		if path == "repos/o/r/pulls/comments/4902140698" {
+			value.Obj(raw)["body"] = "Edited recommendation."
+		}
+		return raw, err
+	})
+	second, err := r.Engine.Execute(ctx, request)
+	if err != nil || !second.Complete || value.Obj(first.Report["suggestion"])["source_hash"] == value.Obj(second.Report["suggestion"])["source_hash"] {
+		t.Fatal("returned cached source", first, second, err)
+	}
+}
+func TestUnstructuredFeedbackKeepsRetainedNativeFreshness(t *testing.T) {
+	r := suggestionRuntime(t)
+	ctx := context.Background()
+	control, err := tasks.CreateWorkflow(ctx, r.Locations, tasks.ID(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Engine.Lifecycle = control
+	r.Engine.BeforeLeaf, r.Engine.AfterLeaf = nil, nil
+	fingerprint := "first"
+	calls := 0
+	r.Engine.Freshness = func(context.Context, Request) (tasks.Capture, error) {
+		return tasks.Capture{Cacheable: true, Fingerprint: fingerprint}, nil
+	}
+	r.Engine.Worker = workerFunc(func(_ context.Context, request Request) (Outcome, error) {
+		calls++
+		return complete(request, value.Map{}), nil
+	})
+	request := Request{ID: "native", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-address"}}
+	first, err := r.Engine.Execute(ctx, request)
+	if err != nil || !first.Complete || calls != 1 {
+		t.Fatal(first, err, calls)
+	}
+	if err = control.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint = "changed"
+	if out, err := r.Engine.Execute(ctx, request); err == nil || out.Complete || calls != 1 {
+		t.Fatal("native freshness bypassed", out, err, calls)
+	}
+}
+
+func TestRetainedDismissalReconcilesInterruptionAndRechecksPermission(t *testing.T) {
+	r, request := dismissalWorkflow(t)
+	request.Inputs["action"] = "suggestion-dismiss"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	control, err := tasks.CreateWorkflow(ctx, r.Locations, tasks.ID(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Engine.Lifecycle = control
+	web := r.Web.(*workflowFinding)
+	web.cancel = cancel
+	first, err := r.Engine.Execute(ctx, request)
+	if err == nil || first.Complete || web.writes != 1 {
+		t.Fatal(first, err, web.writes)
+	}
+	ctx = context.Background()
+	web.cancel = nil
+	if err = control.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second, err := r.Engine.Execute(ctx, request)
+	if err != nil || !second.Complete || web.writes != 1 || value.Obj(second.Report["suggestion"])["reused"] != true {
+		t.Fatal("interruption was not reconciled", second, err, web.writes)
+	}
+	path, _ := r.Engine.Config.ScopePath("")
+	if err = storage.Write(path, value.Map{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	third, err := r.Engine.Execute(ctx, request)
+	if err == nil || third.Complete || web.writes != 1 || !strings.Contains(err.Error(), "dismiss_suggestions") {
+		t.Fatal("cached readiness bypassed permission", third, err, web.writes)
 	}
 }

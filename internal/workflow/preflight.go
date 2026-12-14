@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 var controlled = map[string]bool{
@@ -32,7 +33,7 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 			return errors.New("recursive workflow invocation")
 		}
 	}
-	if e.Handlers[skill] != nil {
+	if e.isController(request) {
 		return nil
 	}
 	if controlled[skill] {
@@ -77,7 +78,7 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		for _, group := range groups {
 			for _, call := range group {
 				if kind == "reviewers" && call.Schedule != "" && call.Schedule != "each_cycle" {
-					if e.Handlers[call.Skill] != nil || controlled[call.Skill] || call.Skill == "dk-workflows:dk-pr-fix" || call.Skill == "dk-workflows:dk-pr-review" || call.Skill == "dk-workflows:dk-pr-reviewers-run" {
+					if e.isController(Request{Invocation: call, Inputs: request.Inputs}) || controlled[call.Skill] || call.Skill == "dk-workflows:dk-pr-fix" || call.Skill == "dk-workflows:dk-pr-review" || call.Skill == "dk-workflows:dk-pr-reviewers-run" {
 						return errors.New("scheduled reviewers must be semantic leaves")
 					}
 					if worker, ok := e.Worker.(*ManagedWorker); ok && worker.Start.Run == "" {
@@ -101,4 +102,11 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		}
 	}
 	return nil
+}
+
+// Unstructured feedback remains a native leaf with its original preflight,
+// capture, completion evidence and retry authority.
+func (e *Engine) isController(request Request) bool {
+	skill := config.CanonicalSkill(request.Invocation.Skill)
+	return e.Handlers[skill] != nil && (skill != "dk-workflows:dk-pr-feedback-address" || value.String(request.Inputs["action"]) != "")
 }

@@ -193,7 +193,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	}
 	identity := value.MustDigest(value.Map{"request": stageIdentity(governing), "execution": e.ExecutionIdentity})
 	managed, isManaged := e.Worker.(*ManagedWorker)
-	controller := e.Handlers[skill] != nil
+	controller := e.isController(request)
 	liveKind := ""
 	if controller {
 		switch skill {
@@ -201,6 +201,10 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			liveKind = "ci"
 		case "dk-workflows:dk-pr-feedback-read":
 			liveKind = "feedback"
+		case "dk-workflows:dk-pr-feedback-address":
+			// The action journal owns send-once admission and recovery. Reentry
+			// must observe that journal, never return cached current readiness.
+			liveKind = "suggestion"
 		}
 	}
 	liveCheck := liveKind != ""
