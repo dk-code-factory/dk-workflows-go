@@ -101,9 +101,29 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return errors.New("unexpected positional arguments")
 	}
 	loader := config.Loader{Locations: loc}
+	var runInput value.Map
+	var managedWorkspace *gitstate.Workspace
+	contextDirectory := *directory
+	if op == "run" {
+		if *runtimeDir == "" || *inputPath == "" {
+			return errors.New("run requires --runtime and --input request JSON")
+		}
+		if *concurrency < 1 || *concurrency > 64 {
+			return errors.New("concurrency must be 1..64")
+		}
+		var err error
+		runInput, err = read(*inputPath)
+		if err != nil {
+			return err
+		}
+		managedWorkspace, contextDirectory, err = runWorkspace(ctx, loc, runInput, *run, *directory)
+		if err != nil {
+			return err
+		}
+	}
 	switch op {
 	case "config", "plan", "state", "preferences", "run", "decisions":
-		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, *directory, *repo, *pr, *upstream)
+		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, contextDirectory, *repo, *pr, *upstream)
 		if e != nil {
 			return e
 		}
@@ -467,10 +487,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if *concurrency < 1 || *concurrency > 64 {
 			return errors.New("concurrency must be 1..64")
 		}
-		input, e := read(*inputPath)
-		if e != nil {
-			return e
-		}
+		input := runInput
 		invocation, e := config.ParseInvocation(input["invocation"])
 		if e != nil {
 			return e
@@ -492,24 +509,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
-		if descriptor, exists := input["managed_workspace"]; exists {
-			binding := value.Obj(descriptor)
-			if input["retained_workflow"] != true || *run != request.ID || binding == nil {
-				return errors.New("managed workspace requires its retained request identity")
-			}
-			workspace, err := gitstate.OpenWorkspace(loc, request.ID, value.String(binding["source"]), value.String(binding["identity"]))
-			if err != nil {
-				return err
-			}
-			info, err := workspace.Recover(ctx)
-			if err != nil {
-				return err
-			}
-			if info.Directory != *directory {
-				return errors.New("runtime directory differs from owned workspace")
-			}
-			controller.Workspace = workspace
-		}
+		controller.Workspace = managedWorkspace
 		recovery := &workflow.RecoveryState{}
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()

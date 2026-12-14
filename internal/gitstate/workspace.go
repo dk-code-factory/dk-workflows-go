@@ -72,6 +72,9 @@ var workspaceID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var workspaceDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func OpenWorkspace(loc storage.Locations, id, source, identity string) (*Workspace, error) {
+	if err := workspaceEnvironment(); err != nil {
+		return nil, err
+	}
 	if !workspaceID.MatchString(id) || !workspaceDigest.MatchString(identity) || !filepath.IsAbs(source) {
 		return nil, errors.New("invalid workspace assignment")
 	}
@@ -98,6 +101,9 @@ func OpenWorkspace(loc storage.Locations, id, source, identity string) (*Workspa
 	return &Workspace{root: root, source: source, identity: identity, id: id}, nil
 }
 func workspaceGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	if err := workspaceEnvironment(); err != nil {
+		return nil, err
+	}
 	return physicalGit(ctx, directory, append([]string{"--no-optional-locks"}, args...)...)
 }
 func canonicalGitPath(ctx context.Context, dir, arg string) (string, error) {
@@ -234,6 +240,9 @@ func (r workspaceRecord) info() WorkspaceInfo {
 // Recover reconciles an interrupted create by exact branch reflog ownership and
 // native worktree registration. It never resets, stashes, cleans or imports dirt.
 func (w *Workspace) Recover(ctx context.Context) (WorkspaceInfo, error) {
+	if err := workspaceEnvironment(); err != nil {
+		return WorkspaceInfo{}, err
+	}
 	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
 	if err != nil {
 		return WorkspaceInfo{}, err
@@ -252,7 +261,7 @@ func (w *Workspace) Recover(ctx context.Context) (WorkspaceInfo, error) {
 		return r.info(), errors.New("workspace repository was replaced")
 	}
 	marker := "dk-workflows workspace " + r.ID
-	branch, branchErr := Resolve(ctx, r.Source, r.Branch, "commit")
+	branch, branchErr := workspaceCommit(ctx, r.Source, r.Branch)
 	if branchErr != nil {
 		if r.State != "prepared" {
 			return r.info(), errors.New("owned branch disappeared; preserve history")
@@ -425,6 +434,9 @@ func (w *Workspace) verifyIdentity(ctx context.Context, r workspaceRecord) error
 // Check is shared by admission, acceptance, validation, staging and publication.
 // It compares index entries as well as file bytes/modes and branch history.
 func (w *Workspace) Check(ctx context.Context, boundary string) error {
+	if err := workspaceEnvironment(); err != nil {
+		return err
+	}
 	switch boundary {
 	case "admission", "acceptance", "validation", "staging", "publication", "editing":
 	default:
@@ -466,6 +478,9 @@ func (w *Workspace) Check(ctx context.Context, boundary string) error {
 // never ownership inferred from observed dirt. Managed write/commit effects are
 // separate controllers.
 func (w *Workspace) AcceptOwned(ctx context.Context, before, after WorkspaceSnapshot, paths []string) error {
+	if err := workspaceEnvironment(); err != nil {
+		return err
+	}
 	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
 	if err != nil {
 		return err
@@ -558,6 +573,9 @@ func safeWorkspacePath(p string) bool {
 // Two identical observations bound detection; external writers do not share our
 // lock, so checks must be repeated immediately around each eventual effect.
 func InspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error) {
+	if err := workspaceEnvironment(); err != nil {
+		return WorkspaceSnapshot{}, err
+	}
 	physical, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return WorkspaceSnapshot{}, err
@@ -579,7 +597,7 @@ func InspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 func inspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error) {
 	s := WorkspaceSnapshot{Files: map[string]FileState{}, Staged: map[string]string{}}
 	var err error
-	s.Head, err = Resolve(ctx, dir, "HEAD", "commit")
+	s.Head, err = workspaceCommit(ctx, dir, "HEAD")
 	if err != nil {
 		return s, err
 	}

@@ -294,7 +294,14 @@ separate worktree on `dk-workflows/<run-id>`. Status identifies that branch. The
 worktree and private ownership ledger live at
 `XDG_STATE_HOME/dk-workflows/v2/managed-workspaces/<run-id>/checkout` and its sibling
 `workspace.json`. The source checkout's staged, unstaged, untracked and ignored
-files stay in place and are never imported.
+files stay in place and are never imported. Repository/upstream configuration
+resolves from the accepted source checkout, including saved path scopes without
+an origin; execution and source capture still use the managed worktree.
+
+Managed workspace calls reject ambient Git repository/index/object/config routing
+overrides, including `GIT_INDEX_FILE`, before inspection or ownership mutation.
+Clear those overrides before starting or resuming; the controller does not change
+the process environment or silently apply different routing to reads and writes.
 
 Resume the same run with `resume_workflow`; do not submit another start to recover
 it. Recovery reconciles branch/worktree creation and retains the same assignment,

@@ -408,10 +408,20 @@ The manager prepares a private intent under the existing XDG task-state root
 before any Git mutation, then derives the runtime-only checkout from the run ID
 and accepted request digest. The accepted directory and request never change.
 The CLI validates this binding and actual runtime directory before attaching the
-same capability to captures, the engine and runtime boundary gates. Semantic and
+same capability to captures, the engine and runtime boundary gates. Descriptor
+validation precedes configuration context resolution: repository/upstream identity
+comes from the accepted source checkout, while explicit overrides and PR identity
+contradictions retain their existing rules. No-origin path scopes therefore keep
+their saved policy across runtime substitution and restart. Semantic and
 deterministic task admission/acceptance, including retained outcome reuse, check
 ownership. CI and future staging/publication gates share the same controller
 check; no mutation capability is granted by these gates.
+
+All managed workspace entry points and native Git calls reject ambient
+repository/index/object/config routing overrides before inspection, intent or
+mutation. Revision resolution shares the same guard. This preserves physical
+checkout/index authority without changing process environment or legacy capture
+contracts; rejected recovery retains its ledger and foreign source index bytes.
 
 Native Git creates a zero-lease branch with an exact ownership reflog marker,
 then registers the worktree. Intent, branch and ready checkpoints reconcile the
