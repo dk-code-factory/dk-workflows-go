@@ -18,6 +18,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -100,9 +101,29 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return errors.New("unexpected positional arguments")
 	}
 	loader := config.Loader{Locations: loc}
+	var runInput value.Map
+	var managedWorkspace *gitstate.Workspace
+	contextDirectory := *directory
+	if op == "run" {
+		if *runtimeDir == "" || *inputPath == "" {
+			return errors.New("run requires --runtime and --input request JSON")
+		}
+		if *concurrency < 1 || *concurrency > 64 {
+			return errors.New("concurrency must be 1..64")
+		}
+		var err error
+		runInput, err = read(*inputPath)
+		if err != nil {
+			return err
+		}
+		managedWorkspace, contextDirectory, err = runWorkspace(ctx, loc, runInput, *run, *directory)
+		if err != nil {
+			return err
+		}
+	}
 	switch op {
 	case "config", "plan", "state", "preferences", "run", "decisions":
-		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, *directory, *repo, *pr, *upstream)
+		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, contextDirectory, *repo, *pr, *upstream)
 		if e != nil {
 			return e
 		}
@@ -466,10 +487,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if *concurrency < 1 || *concurrency > 64 {
 			return errors.New("concurrency must be 1..64")
 		}
-		input, e := read(*inputPath)
-		if e != nil {
-			return e
-		}
+		input := runInput
 		invocation, e := config.ParseInvocation(input["invocation"])
 		if e != nil {
 			return e
@@ -491,6 +509,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		controller.Workspace = managedWorkspace
 		recovery := &workflow.RecoveryState{}
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()
@@ -516,7 +535,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return err
 			}
 			engine.Lifecycle = control
-			engine.ExecutionIdentity = value.MustDigest(value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract})
+			execution := value.Map{"runtime": *runtimeDir, "provider": *provider, "model": *model, "write": *write, "reuse_contract": *reuseContract}
+			if descriptor, exists := input["managed_workspace"]; exists {
+				execution["workspace"] = descriptor
+			}
+			engine.ExecutionIdentity = value.MustDigest(execution)
 			engine.Freshness = func(ctx context.Context, r workflow.Request) (tasks.Capture, error) {
 				current, err := controller.RefreshConsumedContext(ctx, r)
 				if err != nil {
