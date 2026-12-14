@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
@@ -180,6 +181,8 @@ func TestBoundedAssignmentRejectsOversizedInstructionsBeforeNativeWork(t *testin
 }
 func TestDecisionInvestigatorIsolationReceiptsAndReuse(t *testing.T) {
 	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	loc := storage.Locations{Home: t.TempDir()}
 	checkout := t.TempDir()
 	if err := os.WriteFile(filepath.Join(checkout, "AGENTS.md"), []byte("ambient instructions must not load"), 0600); err != nil {
@@ -194,28 +197,45 @@ func TestDecisionInvestigatorIsolationReceiptsAndReuse(t *testing.T) {
 		calls.Add(1)
 		payload, err := value.Object([]byte(r.Prompt))
 		if err != nil || payload["role"] != "repository-decision-verify" {
-			t.Fatal("investigator lost its phase role", payload, err)
+			return agents.Response{}, fmt.Errorf("investigator lost its phase role: %v: %v", payload, err)
 		}
 		if r.Agent.Directory == checkout || !strings.HasPrefix(r.Agent.Directory, s.Root) {
-			t.Fatal("repository ambient guidance can bypass broker", r.Agent.Directory)
+			return agents.Response{}, fmt.Errorf("repository ambient guidance can bypass broker: %s", r.Agent.Directory)
 		}
-		if len(r.Agent.Tools) != 10 {
-			t.Fatal("expected only evidence and decision tools", len(r.Agent.Tools))
+		thread := value.Obj(r.Agent.Native["thread"])
+		if thread["sandbox"] != "read-only" || thread["approvalPolicy"] != "never" {
+			return agents.Response{}, fmt.Errorf("investigator lost native read-only/approval restrictions: %v", thread)
+		}
+		for _, name := range []string{"features.shell_tool", "features.unified_exec", "features.js_repl", "features.code_mode", "features.multi_agent", "features.multi_agent_v2"} {
+			if value.Obj(thread["config"])[name] != false {
+				return agents.Response{}, fmt.Errorf("investigator native executable capability exposed: %s", name)
+			}
+		}
+		// Verify the complete read-only broker surface, including the new evidence
+		// readers. Return errors from this SDK goroutine; t.Fatal uses Goexit and
+		// would leave the SDK waiting for a terminal receipt that cannot arrive.
+		wanted := map[string]bool{}
+		for _, name := range []string{"read_decision_proof", "decision_git_history", "decision_source", "decision_pull_evidence", "decision_commit_pulls", "decision_find_statements", "read_decision_statement", "search_decisions", "get_decision", "resolve_decision_context", "search_knowledge", "get_knowledge", "resolve_knowledge_context"} {
+			wanted[name] = true
+		}
+		if len(r.Agent.Tools) != len(wanted) {
+			return agents.Response{}, fmt.Errorf("expected only evidence and decision tools, got %d", len(r.Agent.Tools))
 		}
 		for _, tool := range r.Agent.Tools {
-			if tool.Name == "read_file" || tool.Name == "write_file" {
-				t.Fatal("ambient repository access exposed")
+			if !wanted[tool.Name] {
+				return agents.Response{}, fmt.Errorf("unexpected or duplicate investigator tool: %s", tool.Name)
 			}
+			delete(wanted, tool.Name)
 		}
 		return agents.Response{Text: `{"complete":true,"findings":[],"evidence":[],"summary":"fixture","supported":true,"explanation":"independent source verification"}`}, nil
 	})}
 	w := DecisionInvestigator{Base: base, Store: s, Locations: loc, Directory: checkout}
 	input := value.Map{"constraint": "No request-path lock"}
-	first, err := w.Investigate(context.Background(), "verify", input)
+	first, err := w.Investigate(ctx, "verify", input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := w.Investigate(context.Background(), "verify", input)
+	second, err := w.Investigate(ctx, "verify", input)
 	if err != nil {
 		t.Fatal(err)
 	}

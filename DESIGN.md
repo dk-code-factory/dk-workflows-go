@@ -745,3 +745,43 @@ Freshness follows consumed source projections and scoped source/input evidence,
 not unrelated catalog generations or routine verification dates. Offline tests
 show retained reuse and before-effect denial, without a measured provider-dollar
 savings claim or live provider/GitHub execution.
+
+
+Typed validation-profile, flaky-test, external-documentation and integration-capability
+knowledge extends the existing repository catalog with append-only raw histories.
+Raw records preserve unknown types for recovery; selected records must pass strict
+type, scope, provenance and payload validation. Existing immutable snapshots,
+proof files, repository subjects, PR overlays, area revisions and locks remain the
+storage boundary. Legacy snapshots retain their encoding without migration.
+Unknown/corrupt selected evidence blocks consumption; demonstrably disjoint
+unknown payloads stay isolated. Unreadable routing cannot establish isolation.
+
+The normal prepared coding/review leaf path consumes selected revision pages in a
+fresh session, validates current proof bytes and observation/expiry boundaries,
+and live-revalidates only consumed Git/GitHub sources. Captured external-document
+source URLs retain their original provenance and explicit version/digest/window
+without being routed through GitHub-only discussion refresh. Directory retrieval
+keeps conservative path overlap while honoring known condition/branch/version
+exclusions before history, proof or expiry checks. The controller-authenticated
+repository-context carrier keeps typed knowledge separate from governing
+commitments. Record/revision/hash, source provenance, relevant area boundaries and
+scope evaluation enter the same before-claim/before-acceptance freshness capture.
+Only potentially applicable clauses contribute current area-boundary hashes;
+disjoint alternative clauses retain their original record scope without tracking
+unrelated area updates. Selective ancestry observation discards prior query maps
+before collecting relevant commits, then recomputes against the requested revision.
+Required documentation URLs have parsed HTTPS/host identity and reject raw
+whitespace/control bytes without fetching remote content.
+Unrelated catalog generations and foreign overlays stay outside it. Evidence
+cannot configure validation, waive required CI, become SourceDecision authority,
+resolve a human gate or grant connector/write/publication permission. No existing
+claim, immutable result, question, decision or allowance is reset.
+
+Small typed histories avoid repeated semantic interpretation of the same
+observation; original large evidence remains in content-addressed paged proofs.
+Compact consumed references reuse current task capture rather than introducing a
+second state namespace or copying conversations/settings. Its expected avoided
+analysis cost exceeds record/hash maintenance; expiry and consumed record, proof
+or scope changes are the freshness boundary. Offline fixtures establish behavior,
+not measured API-dollar savings. Full flake diagnosis, versioned remote-document
+resolution and connector preflight remain E8.2/E8.3/E8.4.

@@ -179,22 +179,40 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return errors.New("decision configuration scope must be user or repository")
 			}
 			result, e = loader.ConfigureDecisionOptions(ctx, scope, value.String(input["expected"]), value.Obj(input["options"]))
-		case "search", "resolve":
+		case "search", "resolve", "knowledge-search", "knowledge-resolve":
 			var q decisions.Query
 			b, _ := json.Marshal(input)
 			if e = json.Unmarshal(b, &q); e != nil {
 				return e
 			}
 			q.Directory = *directory
-			if sub == "search" {
+			if sub == "knowledge-search" {
+				result, e = s.SearchKnowledge(q)
+			} else if sub == "search" {
 				result, e = s.SearchContext(ctx, q)
 			} else {
 				q, e = s.PopulateCommitContext(ctx, *directory, q)
 				if e != nil {
 					return e
 				}
-				result, e = s.ResolveContext(ctx, q)
+				if sub == "knowledge-resolve" {
+					result, _, e = s.ConsumeKnowledge(q)
+				} else {
+					result, e = s.ResolveContext(ctx, q)
+				}
 			}
+		case "knowledge-get":
+			result, e = s.GetKnowledge(value.String(input["id"]), value.String(input["snapshot"]), value.String(input["continuation"]), value.String(input["pr"]))
+		case "knowledge-record":
+			var k decisions.Knowledge
+			b, _ := json.Marshal(input["knowledge"])
+			k, e = decisions.DecodeKnowledge(b)
+			if e != nil {
+				return e
+			}
+			c, err := s.PutKnowledge(ctx, value.String(input["snapshot"]), k)
+			e = err
+			result = value.Map{"snapshot": decisions.Snapshot(c)}
 		case "get":
 			result, e = s.Get(value.String(input["id"]), value.String(input["snapshot"]), value.String(input["continuation"]))
 		case "area":
@@ -234,7 +252,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			e = err
 			result = value.Map{"snapshot": decisions.Snapshot(c)}
 		default:
-			return errors.New("decisions subcommand: search|resolve|get|area|capture|record|answer|configure; bootstrap/maintenance use run with invocation.skill dk-workflows:dk-repo-decisions")
+			return errors.New("decisions subcommand: search|resolve|get|area|capture|record|answer|configure|knowledge-search|knowledge-resolve|knowledge-get|knowledge-record; bootstrap/maintenance use run with invocation.skill dk-workflows:dk-repo-decisions")
 		}
 		if e != nil {
 			return e

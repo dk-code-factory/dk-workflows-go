@@ -145,6 +145,8 @@ type Coverage struct {
 	Complete   bool              `json:"complete"`
 }
 type Catalog struct {
+	// Raw histories preserve unknown types until their scoped consumption is checked.
+	Knowledge   KnowledgeCatalog      `json:"knowledge,omitempty"`
 	Contract    int                   `json:"contract"`
 	Repository  string                `json:"repository"`
 	Generation  int                   `json:"generation"`
