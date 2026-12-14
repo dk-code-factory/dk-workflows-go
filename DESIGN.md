@@ -290,8 +290,11 @@ subsequent capture compares that exact prepared handoff. Terminal recovery valid
 original/native references before queueing freshness reentry, which can reuse the
 paid semantic outcome while rechecking its current consumed evidence.
 
-PR lifecycle observations bracket live ref reads with PR reads and run at semantic
-admission/acceptance, each CI snapshot and publication dispatch/readiness. Closure
+PR lifecycle observations read PR metadata and target ref, then head ref, then PR
+metadata and target ref again. Only the head-ref read lies between PR reads; the
+final target read follows the second PR read. These finite observations run at
+semantic admission/acceptance, each CI snapshot and publication dispatch/readiness,
+but changes between requests or after the final read can remain undetected. Closure
 and merge stop PR work; inaccessible refs preserve deletion/access uncertainty.
 Source-local bindings still omit unrelated head/base freshness, but cannot omit
 mandatory lifecycle availability. The observation pin is transient: existing

@@ -45,8 +45,11 @@ func active(p Pull) error {
 	return nil
 }
 
-// ObserveLifecycle brackets live ref reads with PR reads. GitHub offers no
-// atomic PR+ref snapshot; callers must also reobserve at acceptance/dispatch.
+// ObserveLifecycle reads PR metadata and target ref, then head ref, then PR
+// metadata and target ref again. Only the head-ref read lies between PR reads;
+// the final target read follows the second PR read. GitHub offers no atomic
+// PR+ref snapshot; changes between requests or after the final read can remain
+// undetected. Callers must also reobserve at acceptance/dispatch.
 // A failed ref read (including a hidden resource) stays unknown, never absent
 // success. A null head repository explicitly establishes branch deletion.
 func ObserveLifecycle(ctx context.Context, api API, repository, pr string) (LifecyclePin, error) {
