@@ -241,6 +241,10 @@ func TestExternalLifecycleBaseAndTargetBindingsRemainIndependent(t *testing.T) {
 						t.Parallel()
 						f := newLifecycleFixture(t)
 						f.finishBlocked = true
+						fixtureRuntime := filepath.Join(f.loc.Home, "fixture-native-runtime")
+						if err := storage.Atomic(fixtureRuntime, []byte("in-memory native receipt fixture v1\n")); err != nil {
+							t.Fatal(err)
+						}
 						live := &externalFixture{}
 						armed := false
 						arm := func() {
@@ -291,6 +295,19 @@ func TestExternalLifecycleBaseAndTargetBindingsRemainIndependent(t *testing.T) {
 							return request
 						}
 						f.configure = func(_ *Engine, managed *ManagedWorker) {
+							capture := managed.Spec
+							managed.Spec = func(ctx context.Context, request Request) (value.Map, error) {
+								spec, err := capture(ctx, request)
+								if err != nil {
+									return spec, err
+								}
+								// This worker returns in-memory fixture receipts; its runtime
+								// is these pinned bytes, not the large race-instrumented test
+								// harness. Keep actual LeafDefinition source/input selection,
+								// native claims/evidence and all acceptance/reuse captures.
+								value.Obj(value.Obj(spec["skill"])["resources"])["go_runtime"] = fixtureRuntime
+								return spec, nil
+							}
 							native := managed.Worker
 							managed.Worker = workerFunc(func(ctx context.Context, request Request) (Outcome, error) {
 								out, err := native.Execute(ctx, request)

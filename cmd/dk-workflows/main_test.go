@@ -3,24 +3,49 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+const lifecycleDiagnosticMarker = "DK_WORKFLOWS_TEST_LIFECYCLE_DIAGNOSTIC"
+
+func lifecycleDiagnosticHelper(ctx context.Context, root string, stalled bool) (*exec.Cmd, func()) {
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCLILifecycleDiagnosticPreservesCause$", "-test.timeout=8s")
+	child.WaitDelay = 250 * time.Millisecond
+	child.Env = append(os.Environ(), lifecycleDiagnosticMarker+"="+root, "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if stalled {
+		child.Env = append(child.Env, "DK_WORKFLOWS_TEST_STALLED_HELPER=1")
+	}
+	return child, isolateLifecycleHelper(child)
+}
+
 func TestCLILifecycleDiagnosticPreservesCause(t *testing.T) {
 	t.Parallel()
-	const marker = "DK_WORKFLOWS_TEST_LIFECYCLE_DIAGNOSTIC"
-	if root := os.Getenv(marker); root != "" {
+	if root := os.Getenv(lifecycleDiagnosticMarker); root != "" {
+		if os.Getenv("DK_WORKFLOWS_TEST_STALLED_HELPER") == "1" {
+			descendant := exec.Command(os.Args[0], "-test.run=^TestCLILifecyclePipeHolder$", "-test.timeout=8s")
+			descendant.Stdout, descendant.Stderr = os.Stdout, os.Stderr
+			if err := descendant.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer descendant.Process.Kill()
+			time.Sleep(30 * time.Second)
+			return
+		}
 		// Run the real CLI command boundary in an isolated process so a fake gh
 		// cannot affect parallel tests or contact GitHub/native model providers.
-		err := command(context.Background(), []string{"run", "--repository", "github.com/o/r", "--pr", "https://github.com/o/r/pull/1", "--directory", filepath.Join(root, "checkout"), "--runtime", root, "--input", filepath.Join(root, "input.json")}, os.Stdout, os.Stderr, storage.Locations{Home: filepath.Join(root, "private")})
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		err := command(ctx, []string{"run", "--repository", "github.com/o/r", "--pr", "https://github.com/o/r/pull/1", "--directory", filepath.Join(root, "checkout"), "--runtime", root, "--input", filepath.Join(root, "input.json")}, os.Stdout, os.Stderr, storage.Locations{Home: filepath.Join(root, "private")})
 		if err == nil {
 			os.Exit(2)
 		}
@@ -38,8 +63,10 @@ func TestCLILifecycleDiagnosticPreservesCause(t *testing.T) {
 	if err := storage.Write(filepath.Join(root, "input.json"), input); err != nil {
 		t.Fatal(err)
 	}
-	child := exec.Command(os.Args[0], "-test.run=^TestCLILifecycleDiagnosticPreservesCause$")
-	child.Env = append(os.Environ(), marker+"="+root, "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	child, cleanup := lifecycleDiagnosticHelper(ctx, root, false)
+	defer cleanup()
 	var output, diagnostics bytes.Buffer
 	child.Stdout, child.Stderr = &output, &diagnostics
 	if err := child.Run(); err != nil {
@@ -63,6 +90,58 @@ func TestCLILifecycleDiagnosticPreservesCause(t *testing.T) {
 	rows := value.List(value.Obj(out["report"])["tasks"])
 	if len(rows) != 1 || !strings.Contains(value.String(value.Obj(rows[0])["error"]), cause) || value.Obj(rows[0])["complete"] != false {
 		t.Fatal("outcome hid lifecycle cause", out)
+	}
+}
+
+func TestCLILifecyclePipeHolder(t *testing.T) {
+	t.Parallel()
+	if root := os.Getenv(lifecycleDiagnosticMarker); root != "" && os.Getenv("DK_WORKFLOWS_TEST_STALLED_HELPER") == "1" {
+		if err := os.WriteFile(filepath.Join(root, "pipe-held"), []byte("ready"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Second)
+	}
+}
+
+func TestCLILifecycleStalledHelperHasLocalBound(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	child, cleanup := lifecycleDiagnosticHelper(ctx, root, true)
+	defer cleanup()
+	var output bytes.Buffer
+	child.Stdout, child.Stderr = &output, &output
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	readyDeadline := time.After(3 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(root, "pipe-held")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatal("stalled descendant did not start", err, output.String())
+		case <-readyDeadline:
+			t.Fatal("stalled descendant did not report its inherited pipes")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	started := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || !errors.Is(ctx.Err(), context.Canceled) || child.ProcessState == nil {
+			t.Fatal("stalled helper was not canceled and reaped", err, ctx.Err())
+		}
+		if time.Since(started) > 2*time.Second {
+			t.Fatal("subprocess/pipe cleanup exceeded local bound")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled helper/descendant pipes outlived local cancellation bound")
 	}
 }
 
