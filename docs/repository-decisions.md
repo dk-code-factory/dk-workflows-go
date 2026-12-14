@@ -178,7 +178,9 @@ repository PR, including direct proof reads; promotion to repository evidence is
 an explicit new record. An optional `merge_commit` retains integration provenance
 and uses the existing verified ancestry behavior for branch-scoped evidence.
 Scope clauses, areas, exclusions, conditions and versions have the same semantics
-as decisions. Evidence locations do not become selectors.
+as decisions. Directory queries keep conservative ancestor/descendant/glob overlap
+without reviving false conditions or out-of-scope branches/versions; disjoint
+clauses do not contribute consumed evidence. Evidence locations do not become selectors.
 
 | MCP / restricted investigator tool | CLI subcommand under `decisions` |
 | --- | --- |
@@ -196,7 +198,9 @@ Search/get can inspect retained historical evidence; consumption additionally
 requires a current observation window, intact original proofs and current source
 provenance. Standalone resolution validates captured evidence; automatic leaf
 admission also performs live revalidation of consumed Git/GitHub sources. Captured
-external documents use their explicit version/digest/window here; automatic remote
+external documents retain their original non-user source URL and use their
+explicit version/digest/window here without a GitHub fetch. Code proofs,
+API-bound sources and GitHub discussion URLs retain live revalidation; automatic remote
 document fetching and version resolution remain E8.3.
 
 Normal implementation/coding/reviewer preparation reads selected records through

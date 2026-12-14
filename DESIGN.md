@@ -758,7 +758,11 @@ unknown payloads stay isolated. Unreadable routing cannot establish isolation.
 
 The normal prepared coding/review leaf path consumes selected revision pages in a
 fresh session, validates current proof bytes and observation/expiry boundaries,
-and live-revalidates only consumed Git/GitHub sources. The controller-authenticated
+and live-revalidates only consumed Git/GitHub sources. Captured external-document
+source URLs retain their original provenance and explicit version/digest/window
+without being routed through GitHub-only discussion refresh. Directory retrieval
+keeps conservative path overlap while honoring known condition/branch/version
+exclusions before history, proof or expiry checks. The controller-authenticated
 repository-context carrier keeps typed knowledge separate from governing
 commitments. Record/revision/hash, source provenance, relevant area boundaries and
 scope evaluation enter the same before-claim/before-acceptance freshness capture.

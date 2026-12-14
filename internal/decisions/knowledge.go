@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -226,6 +227,54 @@ func knowledgeDecision(k Knowledge) Decision {
 	return Decision{ID: k.ID, Scope: k.Scope, OverlayPR: k.OverlayPR, MergeCommit: k.MergeCommit}
 }
 
+// Directory queries establish possible path overlap, not actual task paths.
+// Evaluate each overlapping clause separately so its condition/branch/version
+// exclusions cannot be revived by another clause's unrelated path selectors.
+func knowledgeApplicability(d Decision, q Query, c Catalog) (string, []string, []string) {
+	if len(q.Paths)+len(q.OldPaths) > 0 || len(q.Directories) == 0 {
+		return evaluate(d, q, c)
+	}
+	var uncertain, exclusions []string
+	for _, clause := range d.Scope.Clauses {
+		one := d
+		one.Scope.Clauses = []Clause{clause}
+		if !pathSignal(one, q) {
+			continue
+		}
+		app, u, ex := evaluate(one, q, c)
+		exclusions = append(exclusions, ex...)
+		if app == "applicable" {
+			return app, nil, exclusions
+		}
+		if app == "uncertain" {
+			uncertain = append(uncertain, u...)
+		}
+	}
+	if len(uncertain) > 0 {
+		return "uncertain", uncertain, exclusions
+	}
+	return "excluded", nil, exclusions
+}
+
+// Retained external documentation has an explicit digest/version/window, not a
+// GitHub discussion-refresh contract. Code and API-bound sources retain their
+// existing live checks even when a documentation record references them.
+func knowledgeNeedsLiveSource(k Knowledge, src Source, repository string) bool {
+	if k.Kind != "external-documentation" || src.Kind == "code" || src.Endpoint != "" {
+		return true
+	}
+	if src.URL == "" {
+		return false
+	}
+	parsed, err := url.Parse(src.URL)
+	if err != nil || parsed.Hostname() == "" {
+		return true
+	}
+	host := strings.ToLower(parsed.Hostname())
+	repositoryHost := strings.ToLower(strings.Split(repository, "/")[0])
+	return host == repositoryHost || host == "github.com" || host == "api.github.com" || host == "www.github.com"
+}
+
 // Routing is decoded before payload validation so unknown unrelated types stay
 // retained and do not break another scope. A damaged routing boundary fails closed.
 func selectedKnowledge(c Catalog, q Query) ([]string, error) {
@@ -257,11 +306,7 @@ func selectedKnowledge(c Catalog, q Query) ([]string, error) {
 		if err := scope.Validate(c); err != nil {
 			return nil, fmt.Errorf("damaged knowledge scope %s: %w", id, err)
 		}
-		app, _, _ := evaluate(Decision{Scope: scope, OverlayPR: route.OverlayPR, MergeCommit: route.MergeCommit}, q, c)
-		// Directory reads retrieve possible intersecting paths without claiming applicability.
-		if app == "excluded" && len(q.Paths)+len(q.OldPaths) == 0 && len(q.Directories) > 0 && pathSignal(Decision{Scope: scope}, q) {
-			app = "uncertain"
-		}
+		app, _, _ := knowledgeApplicability(Decision{Scope: scope, OverlayPR: route.OverlayPR, MergeCommit: route.MergeCommit}, q, c)
 		if app != "excluded" {
 			ids = append(ids, id)
 		}
@@ -403,7 +448,7 @@ func (s *Store) SearchKnowledge(q Query) (value.Map, error) {
 			return nil, fmt.Errorf("knowledge %s: %w", id, err)
 		}
 		k := h[len(h)-1]
-		app, u, _ := evaluate(knowledgeDecision(k), q, c)
+		app, u, _ := knowledgeApplicability(knowledgeDecision(k), q, c)
 		m := value.Map{"id": id, "revision": k.Revision, "kind": k.Kind, "summary": clip(k.Summary, 250), "applicability": app, "uncertain": concise(u), "proof": "knowledge:" + id}
 		old := r["matches"].([]any)
 		r["matches"] = append(old, m)
@@ -423,6 +468,8 @@ func (s *Store) SearchKnowledge(q Query) (value.Map, error) {
 // ConsumeKnowledge is the normal controller's fresh-session read path. It follows
 // bounded immutable record pages and verifies original proof bytes. Only compact
 // record/proof/area references enter freshness; no transcript/settings are copied.
+// Returned source IDs need the existing live Git/GitHub checks; retained external
+// documentation still validates its captured proof, provenance and explicit window.
 func (s *Store) ConsumeKnowledge(q Query) (value.Map, []string, error) {
 	if err := q.validate(); err != nil {
 		return nil, nil, err
@@ -487,7 +534,9 @@ func (s *Store) ConsumeKnowledge(q Query) (value.Map, []string, error) {
 				checkedProofs[src.SHA256] = true
 			}
 			refs = append(refs, src)
-			sources = append(sources, sid)
+			if knowledgeNeedsLiveSource(k, src, c.Repository) {
+				sources = append(sources, sid)
+			}
 		}
 		areas := map[string]string{}
 		for _, cl := range k.Scope.Clauses {
@@ -495,7 +544,7 @@ func (s *Store) ConsumeKnowledge(q Query) (value.Map, []string, error) {
 				areas[a.ID] = value.MustDigest(c.Areas[a.ID])
 			}
 		}
-		app, u, _ := evaluate(knowledgeDecision(k), q, c)
+		app, u, _ := knowledgeApplicability(knowledgeDecision(k), q, c)
 		entries = append(entries, value.Map{"record": k, "applicability": app, "uncertain": u, "proof": "knowledge:" + id})
 		references = append(references, value.Map{"id": id, "revision": k.Revision, "sha256": value.Hash(data), "sources": refs, "areas": areas, "applicability": app, "uncertain": u})
 		if b, _ := value.Canonical([]any{entries, references}); len(b) > PageBytes-256 {

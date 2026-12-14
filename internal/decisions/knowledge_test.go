@@ -435,3 +435,98 @@ func TestKnowledgeIntegrationAncestryIsSelective(t *testing.T) {
 		t.Fatal("foreign PR evidence forced history inspection", err)
 	}
 }
+
+func TestKnowledgeDirectoryConsumptionPreservesDefinitiveExclusions(t *testing.T) {
+	t.Parallel()
+	for _, dimension := range []string{"condition", "branch", "version", "disjoint-clause"} {
+		t.Run(dimension, func(t *testing.T) {
+			s, loc := fixture(t)
+			src := proof(t, s, "proof", "comment", "applicable observation")
+			excludedSource := proof(t, s, "excluded-proof", "comment", "excluded observation")
+			putKnowledge(t, s, knowledge("applicable", "flaky-test", "src", src))
+			q := Query{Directories: []string{"src/net"}, Branch: "main", Version: "v1", Conditions: map[string]bool{"enabled": false}}
+			before := consume(t, s, q)
+			excluded := knowledge("excluded", "flaky-test", "src", excludedSource)
+			switch dimension {
+			case "condition":
+				excluded.Scope.Clauses[0].Conditions = []string{"enabled"}
+			case "branch":
+				excluded.Scope.Clauses[0].Branches = []string{"release"}
+			case "version":
+				excluded.Scope.Clauses[0].Versions = []string{"v2"}
+			case "disjoint-clause":
+				excluded.Scope.Clauses[0].Conditions = []string{"enabled"}
+				excluded.Scope.Clauses = append(excluded.Scope.Clauses, Clause{Paths: []Selector{{Kind: "directory", Path: "other"}}})
+			}
+			// An expired excluded record must never block a fresh directory consumer.
+			excluded.Freshness.ValidUntil = "2026-12-12T00:00:00Z"
+			putKnowledge(t, s, excluded)
+			got := consume(t, s, q)
+			if got["selection_fingerprint"] != before["selection_fingerprint"] || len(value.List(got["entries"])) != 1 {
+				t.Fatal("definitive directory exclusion entered consumed evidence", got)
+			}
+			index, err := s.SearchKnowledge(q)
+			if err != nil || len(value.List(index["matches"])) != 1 {
+				t.Fatal("directory search revived excluded record", index, err)
+			}
+			excluded.Revision++
+			excluded.Flake.Observation = "Changed excluded observation"
+			putKnowledge(t, s, excluded)
+			if err = os.WriteFile(filepath.Join(s.Root, "proofs", excludedSource.SHA256), []byte("damaged excluded proof"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got = consume(t, s, q); got["selection_fingerprint"] != before["selection_fingerprint"] {
+				t.Fatal("excluded record revision invalidated directory work", got)
+			}
+			// Fresh-session public resolution uses the same directory semantics.
+			directory := t.TempDir()
+			git(t, directory, "init")
+			q.Directory = directory
+			raw, _ := json.Marshal(q)
+			resolved, err := ReadToolInContext(context.Background(), loc, "resolve_knowledge_context", raw, ReadContext{Repository: s.Repository}, nil)
+			if err != nil || resolved["selection_fingerprint"] != before["selection_fingerprint"] {
+				t.Fatal("public directory resolver consumed excluded evidence", resolved, err)
+			}
+		})
+	}
+}
+
+func TestKnowledgeDirectoryQueriesKeepOnlyConservativeOverlaps(t *testing.T) {
+	t.Parallel()
+	s, _ := fixture(t)
+	src := proof(t, s, "proof", "comment", "scope overlap")
+	for id, scope := range map[string]Scope{
+		"ancestor":          scoped("src"),
+		"descendant":        scoped("src/net/deep"),
+		"glob":              {Statement: "Source glob", Clauses: []Clause{{Paths: []Selector{{Kind: "glob", Path: "src/**/*.go"}}}}},
+		"unknown-condition": {Statement: "Conditional source", Clauses: []Clause{{Paths: []Selector{{Kind: "directory", Path: "src"}}, Conditions: []string{"unknown"}}}},
+		"unrelated":         scoped("other"),
+	} {
+		k := knowledge(id, "flaky-test", "src", src)
+		k.Scope = scope
+		putKnowledge(t, s, k)
+	}
+	q := Query{Directories: []string{"src/net"}}
+	got := consume(t, s, q)
+	if len(value.List(got["entries"])) != 4 {
+		t.Fatal("lost conservative directory overlaps or selected disjoint paths", got)
+	}
+	for _, entry := range value.List(got["entries"]) {
+		if value.Obj(entry)["applicability"] != "uncertain" {
+			t.Fatal("directory became actual task-path evidence", entry)
+		}
+	}
+	// Even an unknown unrelated type cannot enlarge this directory selection.
+	if _, err := s.Update(context.Background(), "", func(c *Catalog) error {
+		m, _ := value.Object(c.Knowledge["unrelated"][0])
+		m["kind"] = "future-kind"
+		raw, _ := value.Canonical(m)
+		c.Knowledge["unrelated"][0] = raw
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if after := consume(t, s, q); after["selection_fingerprint"] != got["selection_fingerprint"] {
+		t.Fatal("disjoint unknown type changed selection", after)
+	}
+}

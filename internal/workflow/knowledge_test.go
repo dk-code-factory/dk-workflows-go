@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -297,5 +298,114 @@ func TestTypedKnowledgeLiveProofFreshnessBlocksAffectedConsumption(t *testing.T)
 	c, err := s.Read("")
 	if err != nil || !c.Sources[src.ID].Stale || len(c.Knowledge[k.ID]) != 1 {
 		t.Fatal("proof replacement reset knowledge history", c, err)
+	}
+}
+
+func TestTypedKnowledgeCapturedExternalDocumentationReachesSDK(t *testing.T) {
+	t.Parallel()
+	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
+		t.Run(string(provider), func(t *testing.T) {
+			ctx := context.Background()
+			f := newLifecycleFixture(t)
+			engine := &Engine{Config: f.definition.Config}
+			runtime := Runtime{Engine: engine, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}
+			s, err := runtime.decisionStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sourceURL := "https://docs.example.test/reference/v1"
+			src, err := s.Capture(ctx, decisions.Source{ID: "external-doc", Kind: "comment", Author: "external:publisher", URL: sourceURL, CheckedAt: "2026-12-11T12:00:00Z"}, []byte("Captured version-one documentation"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := decisions.Knowledge{ID: "reference", Revision: 1, Kind: "external-documentation", Summary: "Captured version-one reference", Scope: decisions.Scope{Statement: "Selected source", Clauses: []decisions.Clause{{Paths: []decisions.Selector{{Kind: "file", Path: "src.go"}}}}}, Sources: []string{src.ID}, Freshness: decisions.KnowledgeFreshness{ObservedAt: src.CheckedAt, ValidUntil: "2099-01-01T00:00:00Z", Basis: "Explicit captured-version freshness window"}, Documentation: &decisions.DocumentationKnowledge{URL: sourceURL, Version: "v1", ContentDigest: src.SHA256}}
+			saveWorkflowKnowledge(t, s, k)
+			remoteReads := 0
+			runtime.API = decisionAPI(func(context.Context, string, string, value.Map) (any, error) {
+				remoteReads++
+				return nil, fmt.Errorf("retained external documentation must not trigger a GitHub fetch")
+			})
+			calls := 0
+			sdk := &SDKWorker{Provider: provider, Model: "fixture-model", Directory: f.directory, Config: f.definition.Config}
+			sdk.Backend = leafBackend(func(_ context.Context, n agents.Request) (agents.Response, error) {
+				calls++
+				payload, err := value.Object([]byte(n.Prompt[strings.IndexByte(n.Prompt, '{'):]))
+				if err != nil {
+					return agents.Response{}, err
+				}
+				selected := value.Obj(value.Obj(payload["inputs"])["repository_decisions"])
+				entries := value.List(value.Obj(selected["knowledge"])["entries"])
+				if len(entries) != 1 || value.Obj(value.Obj(value.Obj(entries[0])["record"])["documentation"])["content_digest"] != src.SHA256 {
+					return agents.Response{}, fmt.Errorf("SDK did not receive retained document identity: %v", payload)
+				}
+				refs := value.List(value.Obj(value.List(value.Obj(selected["knowledge"])["consumed_records"])[0])["sources"])
+				if len(refs) != 1 || value.Obj(refs[0])["url"] != sourceURL || value.Obj(refs[0])["kind"] != "comment" {
+					return agents.Response{}, fmt.Errorf("captured non-user source URL/provenance was lost: %v", refs)
+				}
+				if len(value.List(selected["commitments"])) != 0 || !strings.Contains(n.Agent.Instructions, "typed evidence only") {
+					return agents.Response{}, fmt.Errorf("documentation acquired governing authority")
+				}
+				return agents.Response{Text: completionFixtureJSON(`{"complete":true,"findings":[],"evidence":[],"summary":"read retained evidence"}`)}, nil
+			})
+			engine.Worker = sdk
+			engine.BeforeLeaf = runtime.selectDecisionContext
+			engine.AfterLeaf = runtime.afterDecisionLeaf
+			request := Request{ID: "read-reference", Role: "reviewer", Invocation: config.Invocation{Options: value.Map{}}, Inputs: value.Map{"paths": []any{"src.go"}, "task": "Assess the captured reference"}}
+			if out, err := engine.Execute(ctx, request); err != nil || !out.Complete || calls != 1 || remoteReads != 0 {
+				t.Fatal("normal preparation rejected captured external source URL", out, err, calls, remoteReads)
+			}
+			k.Revision++
+			k.Freshness.ValidUntil = "2026-12-12T00:00:00Z"
+			saveWorkflowKnowledge(t, s, k)
+			if _, err = engine.Execute(ctx, request); err == nil || calls != 1 {
+				t.Fatal("expired external evidence reached SDK", err, calls)
+			}
+			k.Revision++
+			k.Freshness.ValidUntil = "2099-01-01T00:00:00Z"
+			saveWorkflowKnowledge(t, s, k)
+			if err = storage.Atomic(filepath.Join(s.Root, "proofs", src.SHA256), []byte("corrupt captured document")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = engine.Execute(ctx, request); err == nil || calls != 1 {
+				t.Fatal("damaged external proof reached SDK", err, calls)
+			}
+		})
+	}
+}
+
+func TestTypedKnowledgeDocumentationKeepsGitAndGitHubLiveChecks(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"code", "endpoint", "github-url"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			f := newLifecycleFixture(t)
+			runtime := Runtime{Engine: &Engine{Config: f.definition.Config}, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}
+			s, err := runtime.decisionStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := decisions.Source{ID: "bound", Kind: "comment", Author: "fixture:publisher", URL: "https://docs.example.test/v1", CheckedAt: "2026-12-11T12:00:00Z"}
+			switch kind {
+			case "code":
+				src.Kind = "code"
+				src.Commit = strings.Repeat("a", 40)
+				src.Path = "doc.md"
+				src.End = len("captured")
+			case "endpoint":
+				src.Endpoint = "repos/o/r/issues/comments/7"
+			case "github-url":
+				src.URL = "https://github.com/o/r/pull/7"
+			}
+			src, err = s.Capture(ctx, src, []byte("captured"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := decisions.Knowledge{ID: "reference", Revision: 1, Kind: "external-documentation", Summary: "Captured reference", Scope: decisions.Scope{Statement: "Selected source", Clauses: []decisions.Clause{{Paths: []decisions.Selector{{Kind: "file", Path: "src.go"}}}}}, Sources: []string{src.ID}, Freshness: decisions.KnowledgeFreshness{ObservedAt: src.CheckedAt, ValidUntil: "2099-01-01T00:00:00Z", Basis: "Captured version/window"}, Documentation: &decisions.DocumentationKnowledge{URL: "https://docs.example.test/v1", Version: "v1", ContentDigest: src.SHA256}}
+			saveWorkflowKnowledge(t, s, k)
+			request := Request{ID: "read", Role: "reviewer", Inputs: value.Map{"paths": []any{"src.go"}}}
+			if _, err = runtime.selectDecisionContext(ctx, request); err == nil {
+				t.Fatal("documentation bypassed unavailable Git/GitHub source freshness", kind)
+			}
+		})
 	}
 }
