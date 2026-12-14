@@ -63,13 +63,20 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	}
 	defer os.RemoveAll(dir)
 	base := w.Base
-	worker := &SDKWorker{Backend: base.Backend, Provider: base.Provider, Model: base.Model, Directory: dir, Concurrency: 1, Config: base.Config, Repository: base.Repository, Upstream: base.Upstream, OnResult: base.OnResult, BoundedContext: true, prerequisiteDirectory: w.Directory}
+	repository, upstream := base.Repository, base.Upstream
+	if repository == "" {
+		repository = w.Store.Repository
+	}
+	if upstream == "" {
+		upstream = w.Store.Upstream
+	}
+	worker := &SDKWorker{Backend: base.Backend, Provider: base.Provider, Model: base.Model, Directory: dir, Concurrency: 1, Config: base.Config, Repository: repository, Upstream: upstream, OnResult: base.OnResult, BoundedContext: true, prerequisiteDirectory: w.Directory}
 	collector := decisions.Evidence{Store: w.Store, Directory: w.Directory, API: w.API}
 	worker.Tools = func(Request) ([]agents.Tool, error) {
 		if phase == "semantic-search" {
 			return nil, nil
 		}
-		return append(EvidenceTools(collector), DecisionTools(w.Locations, w.Directory, decisions.ReadContext{Repository: w.Store.Repository, Upstream: base.Upstream, PR: w.PR, Policy: &w.Store.Policy})...), nil
+		return append(EvidenceTools(collector), DecisionTools(w.Locations, w.Directory, decisions.ReadContext{Repository: w.Store.Repository, Upstream: upstream, PR: w.PR, Policy: &w.Store.Policy})...), nil
 	}
 	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Return complete, findings, evidence, summary and the explicitly requested structured fields. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
 	request.Invocation.Agent = w.Agent

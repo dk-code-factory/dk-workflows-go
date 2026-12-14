@@ -118,7 +118,7 @@ func TestReadToolsPreservePRRepositoryAndUpstreamAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	opened, err := Open(ctx, loc, dir)
-	if err != nil || opened.Policy.Authoritative(source) {
+	if err != nil || opened.Repository != "github.com/fork/repo" || opened.Upstream != "github.com/owner/repo" || opened.Policy.Authoritative(source) {
 		t.Fatal(opened, err)
 	}
 }

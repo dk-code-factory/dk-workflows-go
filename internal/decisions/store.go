@@ -17,8 +17,11 @@ import (
 
 type Store struct {
 	Root, Repository string
-	Policy           Policy
-	Semantic         SemanticMatcher
+	// Upstream is transient checkout context resolved by the read adapter. It is
+	// not part of catalog identity, snapshots, authority policy or saved settings.
+	Upstream string `json:"-"`
+	Policy   Policy
+	Semantic SemanticMatcher
 }
 
 func New(loc storage.Locations, repository, checkout string) (*Store, error) {

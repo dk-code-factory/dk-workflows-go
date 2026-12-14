@@ -845,6 +845,11 @@ separate from their empty native directory and broker-only tool permissions.
 Compact prerequisite observations bind their existing managed capture before
 admission, acceptance and reuse. Changes follow existing cycle/recovery gates;
 source text, full settings snapshots and ambient guidance are not captured there.
+Standalone MCP decision reads propagate their already resolved repository/upstream
+context into isolated prerequisite setup and capture. Only missing SDK scopes are
+filled. The upstream context is transient, excluded from Store serialization and
+catalog identity; supplied scopes, authority policy and the shared SDK remain owned
+by their existing callers.
 
 New plugin envelopes mark exact JSON-number decoding to retain version identities
 and large original integers across process reopen. Legacy envelopes keep their

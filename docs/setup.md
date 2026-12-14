@@ -227,3 +227,8 @@ required-prerequisite observations enter the existing investigator capture, neve
 file text or a settings snapshot. Admission, acceptance and repeat reuse refresh
 those observations under the existing cycle, budget and recovery gates; original
 task identities, results and receipts stay retained.
+Standalone MCP decision reads carry the repository and upstream already resolved
+from the checkout or PR into that same prerequisite admission and capture. Only
+missing SDK scopes are filled; supplied scopes, the loaded authority policy and
+the shared native backend and capacity remain unchanged. Resolved upstream context
+is transient and does not become catalog or settings state.

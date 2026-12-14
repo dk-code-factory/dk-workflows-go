@@ -60,6 +60,7 @@ func openContext(ctx context.Context, loc storage.Locations, directory string, s
 	if err != nil {
 		return nil, err
 	}
+	s.Upstream = upstream
 	settings, err := (config.Loader{Locations: loc}).Effective(config.RepoDecisions, s.Repository, upstream, nil)
 	if err != nil {
 		return nil, err
