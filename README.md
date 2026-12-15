@@ -61,6 +61,18 @@ Use `resume_workflow` with the retained `id` to continue the accepted request. I
 
 Retained states are `queued`, `running`, `blocked`, `succeeded`, `failed`, `canceled` and `interrupted`. Explicit continuation moves blocked/failed/canceled/interrupted work back to the queue without replacing completed task outcomes. Cancellation persists a whole-workflow stop before signaling active work. If that persistence fails, cancellation still signals the owner and reports uncertainty without recreating history; native receipts, uncertain effects and immutable originals remain available. Completed task outcomes are historical evidence. Managed semantic leaves validate their original result/capture/native evidence, and non-PR SDK leaves validate references to their original output and terminal SDK receipt before reuse. Deterministic controllers retain their own checkpoint/journal semantics. The read-only `dk-ci` gate always observes current GitHub checks on continuation, including after polling interruption/cancellation and terminal-output recovery, without rerunning CI or resetting its retained observation deadline or extension. Its dependency projection excludes only controller-owned elapsed/remaining polling counters; head, check/run/attempt, conclusion and policy evidence remain substantive. Missing, pending, failed, canceled, unavailable, skipped or neutral checks cannot supply successful readiness; this gate has no required/optional-check waiver proof. Consumed-input fingerprints must also remain current; historical results cannot establish current CI or publication readiness. Changed accepted assignments, permissions or runtime controls block continuation. Changed consumed evidence returns `needs-refresh` for the affected semantic stage and blocks its dependents while independent completed work can still reuse its originals.
 
+Configured incoming-review plans can now run the `dk-ci-approve` finalizer
+before `dk-ci`. After every selected task completes without findings or blockers,
+a current reviewer stage grants controller-owned approval evidence. The existing
+`permissions.approve_fork_ci` default is true, independent of PR approval or merge
+permission. The checkout must be clean at the reviewed head. Source, discussion,
+configuration and policy changes block approval. An `inputs.analysis_only: true`
+request blocks this mutation; analysis-only callers must also disable the owning
+permission. Direct calls with caller-supplied readiness booleans are rejected.
+The complete default review plan still has unavailable controllers; this supports
+configured plans whose selected controllers are implemented. See
+[fork CI approval](docs/fork-ci-approval.md) for scope and recovery.
+
 Validation profiles resolve broad checks through defaults, user, upstream repository,
 repository and explicit request `validation`, in that order. Omission selects CI.
 Saved scope JSON accepts a Go-only top-level setting such as

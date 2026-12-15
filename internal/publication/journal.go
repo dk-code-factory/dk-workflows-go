@@ -163,6 +163,13 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 		if m["status"] == "pending" {
 			return nil, &Diagnostic{"publication_uncertain", value.String(m["operation"]), nil}
 		}
+		prior := value.Obj(m["request"])
+		if kind == "ci-approve" && prior["kind"] == kind {
+			a := value.Obj(prior["approved"])
+			if value.Equal(a["run_id"], approved["run_id"]) && value.Equal(a["attempt"], approved["attempt"]) {
+				return m, nil
+			}
+		}
 		if m["status"] == "prepared" && m["request_hash"] == digest {
 			return m, nil
 		}

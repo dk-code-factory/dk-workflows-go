@@ -1,0 +1,207 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"clean", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			dir := t.TempDir()
+			git := func(args ...string) string {
+				t.Helper()
+				b, err := tasks.Git(ctx, dir, args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return strings.TrimSpace(string(b))
+			}
+			git("init")
+			git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "fixture")
+			head := git("rev-parse", "HEAD")
+			loc := storage.Locations{Home: t.TempDir()}
+			engine := &Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r"}
+			if mode == "behavior" {
+				path, err := engine.Config.ScopePath("")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-plain-english": value.Map{"behavior": value.Map{"default": value.Map{"append": "Original reviewer instructions"}}}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := &Runtime{Engine: engine, Repository: engine.Repository, PR: "https://github.com/o/r/pull/1", Directory: dir, Locations: loc}
+			reviewed, sends, jobs := 0, 0, 0
+			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
+			pull := func() value.Map {
+				return value.Map{"number": 1, "html_url": r.PR, "state": "open", "draft": false, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": fork}, "base": value.Map{"sha": head, "ref": "main", "repo": base}}
+			}
+			run := func() value.Map {
+				status, conclusion := "completed", "action_required"
+				if sends > 0 {
+					status, conclusion = "in_progress", ""
+				}
+				return value.Map{"id": 42, "run_attempt": 1, "head_sha": head, "head_branch": "topic", "event": "pull_request", "repository": base, "head_repository": fork, "status": status, "conclusion": conclusion, "pull_requests": []any{}}
+			}
+			r.API = decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+				switch {
+				case path == "user":
+					return value.Map{"id": 8}, nil
+				case path == "repos/o/r/pulls/1":
+					result := pull()
+					if mode == "description" && reviewed > 0 {
+						result["body"] = "Changed review requirements"
+					}
+					return result, nil
+				case strings.Contains(path, "/git/ref/heads/"):
+					return value.Map{"object": value.Map{"sha": head}}, nil
+				case path == "graphql":
+					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": r.PR, "headRefOid": head, "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false, "endCursor": nil}}}}}}, nil
+				case strings.HasPrefix(path, "repos/o/r/pulls?state=open&head="):
+					return []any{pull()}, nil
+				case strings.Contains(path, "actions/runs?"):
+					return value.Map{"total_count": 1, "workflow_runs": []any{run()}}, nil
+				case path == "repos/o/r/actions/runs/42":
+					return run(), nil
+				case strings.HasSuffix(path, "/approve") && method == "POST":
+					sends++
+					jobs = 1
+					return nil, nil
+				case strings.Contains(path, "/attempts/1/jobs?"):
+					list := []any{}
+					if jobs > 0 {
+						list = append(list, value.Map{"id": 9})
+					}
+					return value.Map{"total_count": jobs, "jobs": list}, nil
+				case strings.HasSuffix(path, "/pending_deployments"):
+					return []any{}, nil
+				case strings.Contains(path, "/comments?") || strings.Contains(path, "/reviews?"):
+					if mode == "discussion" && reviewed > 0 && strings.Contains(path, "issues/") {
+						return []any{value.Map{"id": 100, "body": "new feedback"}}, nil
+					}
+					return []any{}, nil
+				}
+				return nil, fmt.Errorf("unexpected %s %s", method, path)
+			})
+			r.Bind()
+			// Native semantics are offline fixtures; the real controller still captures
+			// the pinned source, complete discussion, setup, policy and selected plan.
+			engine.BeforeLeaf, engine.AfterLeaf = nil, nil
+			engine.Worker = workerFunc(func(_ context.Context, req Request) (Outcome, error) {
+				reviewed++
+				if mode == "behavior" {
+					path, err := engine.Config.ScopePath("")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-plain-english": value.Map{"behavior": value.Map{"default": value.Map{"append": "Changed reviewer instructions"}}}}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "withdrawn-policy" {
+					path, err := engine.Config.ScopePath("")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-pr-review": value.Map{"options": value.Map{"permissions": value.Map{"approve_fork_ci": false}}}}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				report := value.Map{"complete": true, "findings": []any{}, "blockers": []any{}}
+				if mode == "findings" {
+					report["findings"] = []any{value.Map{"body": "real issue"}}
+				}
+				if mode == "incomplete" {
+					return Outcome{}, errors.New("review interrupted")
+				}
+				if mode == "source" {
+					if err := os.WriteFile(filepath.Join(dir, "unreviewed.go"), []byte("package changed\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return Outcome{ID: req.ID, Complete: true, Report: report}, nil
+			})
+			reviewers := []any{value.Map{"skill": "dk-workflows:dk-plain-english", "role": "reviewer"}}
+			if mode == "empty-review" {
+				reviewers = []any{}
+			}
+			request := Request{ID: tasks.ID(), Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-review", Options: value.Map{
+				"tasks":        []any{value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{"reviewers": reviewers}}},
+				"finalizers":   []any{value.Map{"skill": "dk-workflows:dk-ci-approve"}},
+				"alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false},
+			}}, Inputs: value.Map{}}
+			if mode == "permission" {
+				request.Invocation.Options["permissions"] = value.Map{"approve_fork_ci": false}
+			}
+			if mode == "analysis-only" {
+				request.Inputs["analysis_only"] = true
+			}
+			if mode == "human-gate" {
+				request.DecisionPolicies = policyFixture(t, loc, engine.Repository, "sensitive.go", false)
+				request.Invocation.Instructions = "Ask me before editing sensitive behavior"
+			}
+			// Reentry must re-observe approvals while reusing unchanged native work.
+			if mode == "clean" {
+				control, err := tasks.CreateWorkflow(ctx, loc, request.ID, dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				engine.Lifecycle, engine.ExecutionIdentity = control, "fixture"
+				engine.Freshness = func(context.Context, Request) (tasks.Capture, error) {
+					return tasks.Capture{Fingerprint: "fixture", Cacheable: true}, nil
+				}
+			}
+			out, err := engine.Execute(ctx, request)
+			if mode != "clean" {
+				if err == nil || out.Complete || sends != 0 {
+					t.Fatal("unsafe approval", mode, out, err, sends)
+				}
+				return
+			}
+			if err != nil || !out.Complete || sends != 1 || reviewed != 1 {
+				t.Fatal(out, err, sends, reviewed)
+			}
+			original := value.MustDigest(dependencyReport(out))
+			if err := engine.Lifecycle.Resume(ctx); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := tasks.OpenWorkflow(loc, request.ID, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			freshEngine := *engine
+			freshRuntime := *r
+			freshRuntime.Engine = &freshEngine
+			freshEngine.Lifecycle = reopened
+			freshRuntime.Bind()
+			freshEngine.BeforeLeaf, freshEngine.AfterLeaf = nil, nil
+			out, err = freshEngine.Execute(ctx, request)
+			if err != nil || !out.Complete || sends != 1 || reviewed != 1 || value.MustDigest(dependencyReport(out)) != original {
+				t.Fatal("reentry lost approval evidence or replayed work", out, err, sends, reviewed)
+			}
+		})
+	}
+}
+
+func TestForkCIRejectsCallerSuppliedReadiness(t *testing.T) {
+	t.Parallel()
+	r := &Runtime{}
+	out, err := r.approveForkCI(context.Background(), Request{Inputs: value.Map{"complete": true, "findings": []any{}, "review_ready": true}})
+	if err == nil || out.Complete {
+		t.Fatal(out, err)
+	}
+}

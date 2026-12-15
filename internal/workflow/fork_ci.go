@@ -1,0 +1,311 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// This capability is constructed by the incoming-review controller, never by
+// JSON input or model reports. It is rebuilt from original task evidence on
+// continuation; only mutation intent/receipts are retained by the journal.
+type forkReviewEvidence struct {
+	pin      github.LifecyclePin
+	check    func(context.Context) error
+	evidence string
+}
+
+func cleanIncomingReview(outcomes []Outcome) error {
+	current := false
+	var visit func([]Outcome) error
+	visit = func(items []Outcome) error {
+		for _, out := range items {
+			if !out.Complete || out.Error != "" || out.Report["complete"] != true || len(value.List(out.Report["blockers"])) > 0 || len(value.List(out.Report["findings"])) > 0 {
+				return errors.New("fork CI requires complete current review without findings or blockers")
+			}
+			if raw, exists := out.Report["blockers"]; exists {
+				if _, ok := raw.([]any); !ok {
+					return errors.New("review blockers must be an explicit list")
+				}
+			}
+			current = current || out.currentReview
+			if children, ok := out.Report["tasks"].([]Outcome); ok {
+				if err := visit(children); err != nil {
+					return err
+				}
+			} else {
+				if _, ok := out.Report["findings"].([]any); !ok {
+					return errors.New("review result lacks explicit finding coverage")
+				}
+			}
+		}
+		return nil
+	}
+	if err := visit(outcomes); err != nil {
+		return err
+	}
+	if !current {
+		return errors.New("fork CI requires a current configured reviewer stage")
+	}
+	return nil
+}
+
+func (r *Runtime) reviewConfiguration(call config.Invocation, depth int) (any, error) {
+	if depth > 32 {
+		return nil, errors.New("recursive review configuration")
+	}
+	settings, err := r.Engine.Config.Effective(call.Skill, r.Repository, r.Engine.Upstream, call.Options)
+	if err != nil {
+		return nil, err
+	}
+	configured, err := r.Engine.Config.Configured(call, r.Repository, r.Engine.Upstream)
+	if err != nil {
+		return nil, err
+	}
+	result := value.Map{"invocation": configured, "settings": settings}
+	for _, skill := range config.Catalog() {
+		if call.Skill == skill {
+			behavior, err := r.Engine.Config.Behavior(call.Skill, "", r.Repository, r.Engine.Upstream, call.Behavior, call.Options)
+			if err != nil {
+				return nil, err
+			}
+			result["behavior"] = behavior.Fingerprint
+			break
+		}
+	}
+	kinds := []string{}
+	switch call.Skill {
+	case "dk-workflows:dk-pr-review":
+		kinds = []string{"tasks", "finalizers"}
+	case "dk-workflows:dk-pr-reviewers-run":
+		kinds = []string{"reviewers"}
+	}
+	for _, kind := range kinds {
+		groups, _, err := r.Engine.Config.Plan(call.Skill, kind, r.Repository, r.Engine.Upstream, call.Options)
+		if call.Skill == "dk-workflows:dk-pr-review" && kind == "tasks" && err == nil {
+			var prefix [][]config.Invocation
+			prefix, groups, err = r.Engine.planGroups(Request{Invocation: call})
+			groups = append(prefix, groups...)
+		}
+		if err != nil {
+			return nil, err
+		}
+		children := []any{}
+		for _, group := range groups {
+			for _, child := range group {
+				// Instruction-only tasks have no separately owned settings.
+				if child.Skill == "" {
+					children = append(children, child)
+					continue
+				}
+				snapshot, err := r.reviewConfiguration(child, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				children = append(children, snapshot)
+			}
+		}
+		result[kind] = children
+	}
+	return result, nil
+}
+
+func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*forkReviewEvidence, error) {
+	if request.Inputs["analysis_only"] == true {
+		return nil, errors.New("analysis-only review cannot approve fork CI")
+	}
+	pin, err := r.ObserveBoundary(ctx, "publication")
+	if err != nil {
+		return nil, err
+	}
+	p := pin.Pull
+	actor, err := github.CurrentAccount(ctx, r.API)
+	if err != nil {
+		return nil, err
+	}
+	iteration, err := r.Engine.Config.Effective("dk-workflows:dk-pr-iter", r.Repository, r.Engine.Upstream, nil)
+	if err != nil {
+		return nil, err
+	}
+	route, err := Route(p.AuthorID, p.Host, actor, value.List(iteration.Options["personal_accounts"]))
+	if err != nil {
+		return nil, err
+	}
+	if p.Draft || route != "other_pr" {
+		return nil, errors.New("fork approval requires another author's open non-draft PR")
+	}
+	// Incoming review cannot grant execution based on a different local source.
+	read := func(ctx context.Context) (string, error) {
+		current, err := r.ObserveBoundary(ctx, "publication")
+		if err != nil {
+			return "", err
+		}
+		if err := pin.Check(current, true, true, true); err != nil {
+			return "", err
+		}
+		head, err := tasks.Git(ctx, r.Directory, "rev-parse", "HEAD")
+		if err != nil || strings.TrimSpace(string(head)) != p.Head {
+			return "", errors.New("incoming review checkout must match the reviewed PR head")
+		}
+		status, err := tasks.Git(ctx, r.Directory, "status", "--porcelain", "--untracked-files=all")
+		if err != nil || len(status) != 0 {
+			return "", errors.New("incoming review requires a clean pinned checkout")
+		}
+		source, err := tasks.ContinuationResourceContext(ctx, r.Directory)
+		if err != nil {
+			return "", err
+		}
+		feedback, err := r.feedback(ctx, request)
+		if err != nil {
+			return "", err
+		}
+		setup, err := r.RefreshSetupContext(ctx, request)
+		if err != nil {
+			return "", err
+		}
+		configuration, err := r.reviewConfiguration(request.Invocation, 0)
+		if err != nil {
+			return "", err
+		}
+		return value.MustDigest(value.Map{"source": source, "title": current.Pull.Title, "body": current.Pull.Body, "feedback": feedback.Report, "setup": setup.Inputs["repository_setup"], "configuration": configuration}), nil
+	}
+	initial, err := read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &forkReviewEvidence{pin: pin, check: func(ctx context.Context) error {
+		currentActor, err := github.CurrentAccount(ctx, r.API)
+		if err != nil {
+			return err
+		}
+		if currentActor != actor {
+			return errors.New("GitHub actor changed since incoming review")
+		}
+		iteration, err := r.Engine.Config.Effective("dk-workflows:dk-pr-iter", r.Repository, r.Engine.Upstream, nil)
+		if err != nil {
+			return err
+		}
+		route, err := Route(p.AuthorID, p.Host, currentActor, value.List(iteration.Options["personal_accounts"]))
+		if err != nil {
+			return err
+		}
+		if route != "other_pr" {
+			return errors.New("fork CI approval requires another author's PR")
+		}
+		settings, err := r.Engine.Config.Effective("dk-workflows:dk-pr-review", r.Repository, r.Engine.Upstream, request.Invocation.Options)
+		if err != nil {
+			return err
+		}
+		if value.Obj(settings.Options["permissions"])["approve_fork_ci"] != true {
+			return errors.New("current incoming-review policy denies approve_fork_ci")
+		}
+		if err := r.Engine.checkDecisionPolicies(ctx, request); err != nil {
+			return err
+		}
+		current, err := read(ctx)
+		if err != nil {
+			return err
+		}
+		if current != initial {
+			return errors.New("review source, discussion, setup or selected configuration changed; needs-refresh")
+		}
+		return nil
+	}}, nil
+}
+
+func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, error) {
+	e := request.forkReview
+	if e == nil || e.check == nil || e.evidence == "" {
+		return Outcome{}, errors.New("fork CI approval requires controller-owned complete incoming-review evidence")
+	}
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return Outcome{}, err
+	}
+	ready := func(ctx context.Context) error {
+		if err := e.check(ctx); err != nil {
+			return err
+		}
+		return policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, nil))
+	}
+	publisher := publication.ForkCI{API: r.API, Ready: ready, Wait: 20 * time.Second}
+	p := e.pin.Pull
+	operations, err := journal.Operations(p.URL)
+	if err != nil {
+		return Outcome{}, err
+	}
+	completed := []any{}
+	retain := func(result value.Map) {
+		completed = append(completed, value.Map{"operation": result["operation"], "receipt": result["receipt"]})
+	}
+	// Reconcile original intents before preparing another run. No uncertain
+	// response, delayed transition or advanced attempt can authorize a resend.
+	for _, op := range operations {
+		if op["status"] == "verified" && value.Obj(op["request"])["kind"] == "ci-approve" {
+			pull := value.Obj(value.Obj(value.Obj(op["request"])["approved"])["pull"])
+			if pull["Head"] == p.Head && pull["BaseTip"] == p.BaseTip {
+				retain(op)
+			}
+		}
+		if op["status"] != "pending" {
+			continue
+		}
+		if value.Obj(op["request"])["kind"] != "ci-approve" {
+			return Outcome{}, errors.New("pending publication requires reconciliation before fork CI approval")
+		}
+		result, err := journal.Execute(ctx, value.String(op["operation"]), publication.ForkCI{API: r.API, ReconcileOnly: true}, true)
+		if err != nil {
+			return Outcome{ID: request.ID, Report: value.Map{"operations": completed}}, err
+		}
+		retain(result)
+	}
+	if err := ready(ctx); err != nil {
+		return Outcome{}, err
+	}
+	gates, err := github.ForkGates(ctx, r.API, p)
+	if err != nil {
+		return Outcome{}, err
+	}
+	for _, gate := range gates {
+		identity := p
+		identity.Title, identity.Body = "", ""
+		approved := value.Map{"pull": value.Clone(identity), "run_id": gate["id"], "attempt": gate["attempt"], "repository_id": gate["repository_id"], "head_repository_id": gate["head_repository_id"]}
+		var operation string
+		for _, op := range operations {
+			raw := value.Obj(op["request"])
+			a := value.Obj(raw["approved"])
+			if raw["kind"] == "ci-approve" && value.Equal(a["run_id"], gate["id"]) && value.Equal(a["attempt"], gate["attempt"]) {
+				operation = value.String(op["operation"])
+				break
+			}
+		}
+		if operation == "" {
+			op, err := journal.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": e.evidence}, approved)
+			if err != nil {
+				return Outcome{}, err
+			}
+			operation = value.String(op["operation"])
+		}
+		result, err := journal.Execute(ctx, operation, publisher, false)
+		if err != nil {
+			return Outcome{ID: request.ID, Report: value.Map{"operations": completed}}, err
+		}
+		retain(result)
+	}
+	if err := ready(ctx); err != nil {
+		return Outcome{}, err
+	}
+	sort.Slice(completed, func(i, j int) bool {
+		return value.String(value.Obj(completed[i])["operation"]) < value.String(value.Obj(completed[j])["operation"])
+	})
+	return complete(request, value.Map{"operations": completed, "approved_runs": len(completed), "ci_success": nil}), nil
+}
