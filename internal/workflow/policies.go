@@ -30,6 +30,13 @@ func (e *Engine) checkDecisionPolicyAdmission(ctx context.Context, request Reque
 	return e.checkPolicies(ctx, request, false, nil)
 }
 func (e *Engine) checkPolicies(ctx context.Context, request Request, clarify bool, selected *[]policies.Clarification) error {
+	if err := e.checkDevelopmentPolicies(ctx, request, clarify, nil); err != nil {
+		return err
+	}
+	return e.checkPolicyProfile(ctx, request, clarify, selected, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Upstream: e.Upstream, Directory: e.PolicyDirectory})
+}
+
+func (e *Engine) checkPolicyProfile(ctx context.Context, request Request, clarify bool, selected *[]policies.Clarification, resolver policies.Resolver) error {
 	if request.DecisionPolicies == nil {
 		return nil
 	}
@@ -94,9 +101,9 @@ func (e *Engine) checkPolicies(ctx context.Context, request Request, clarify boo
 	}
 	c.Evidence = value.MustDigest(evidence)
 	if !clarify {
-		return policies.CheckAdmission(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Upstream: e.Upstream, Directory: e.PolicyDirectory}, c)
+		return policies.CheckAdmission(ctx, e.Lifecycle, request.DecisionPolicies, resolver, c)
 	}
-	clarifications, err := policies.ResolveClarifications(ctx, e.Lifecycle, request.DecisionPolicies, policies.Resolver{Locations: e.Config.Locations, Repository: e.Repository, Upstream: e.Upstream, Directory: e.PolicyDirectory}, c)
+	clarifications, err := policies.ResolveClarifications(ctx, e.Lifecycle, request.DecisionPolicies, resolver, c)
 	if err == nil && selected != nil {
 		*selected = clarifications
 	}
@@ -201,7 +208,7 @@ func policyDependencyEvidence(request Request) value.Map {
 // prepared assignment. It is neither serialized nor part of its own question
 // evidence; transport IDs and native completion checklists do not alter scope.
 func policyDeliveryDigest(request Request) string {
-	return value.MustDigest(value.Map{"profile": request.DecisionPolicies, "clarifications": request.policyClarifications, "invocation": request.Invocation, "inputs": request.Inputs, "role": request.Role, "behavior_role": request.BehaviorRole, "contract": request.Contract, "binding": request.Binding})
+	return value.MustDigest(value.Map{"profile": request.DecisionPolicies, "clarifications": request.policyClarifications, "development_authority": request.development.payload(), "development_clarifications": request.developmentClarifications, "invocation": request.Invocation, "inputs": request.Inputs, "role": request.Role, "behavior_role": request.BehaviorRole, "contract": request.Contract, "binding": request.Binding})
 }
 
 func (r *Runtime) policyResolver() policies.Resolver {

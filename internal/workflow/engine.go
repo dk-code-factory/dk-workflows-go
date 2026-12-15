@@ -2,6 +2,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,33 +19,41 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+func decodeOutcome(raw []byte, out *Outcome) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	return d.Decode(out)
+}
+
 type Request struct {
-	DecisionPolicies      *policies.Profile         `json:"decision_policy_profile,omitempty"`
-	ID                    string                    `json:"id"`
-	Validation            *config.ValidationOptions `json:"validation,omitempty"`
-	ValidationProfile     *config.ValidationProfile `json:"validation_profile,omitempty"`
-	Invocation            config.Invocation         `json:"invocation"`
-	Inputs                value.Map                 `json:"inputs"`
-	Role                  string                    `json:"role"`
-	Contract              string                    `json:"contract,omitempty"`
-	BehaviorRole          string                    `json:"behavior_role,omitempty"`
-	ReviewerPhase         string                    `json:"reviewer_phase,omitempty"`
-	Binding               *StageBinding             `json:"binding,omitempty"`
-	Validate              func(value.Map) error     `json:"-"`
-	Checklist             value.Map                 `json:"-"`
-	controllerEvidence    map[string]string         // private digests of controller-generated stage fields
-	reviewersInPlan       bool
-	seenReviewers         map[string]bool
-	failedReviewers       map[string]Outcome
-	reviewerIDs           map[string]string
-	sourceFiles           map[string]bool
-	lifecycle             *github.LifecyclePin
-	policyClarifications  []policies.Clarification
-	policyDelivery        string
-	policyRoot            string
-	policyOrigins         []string
-	policyReviewerOrigins map[string][]string
-	forkReview            *forkReviewEvidence
+	development               *developmentAuthority
+	developmentClarifications []policies.Clarification
+	DecisionPolicies          *policies.Profile         `json:"decision_policy_profile,omitempty"`
+	ID                        string                    `json:"id"`
+	Validation                *config.ValidationOptions `json:"validation,omitempty"`
+	ValidationProfile         *config.ValidationProfile `json:"validation_profile,omitempty"`
+	Invocation                config.Invocation         `json:"invocation"`
+	Inputs                    value.Map                 `json:"inputs"`
+	Role                      string                    `json:"role"`
+	Contract                  string                    `json:"contract,omitempty"`
+	BehaviorRole              string                    `json:"behavior_role,omitempty"`
+	ReviewerPhase             string                    `json:"reviewer_phase,omitempty"`
+	Binding                   *StageBinding             `json:"binding,omitempty"`
+	Validate                  func(value.Map) error     `json:"-"`
+	Checklist                 value.Map                 `json:"-"`
+	controllerEvidence        map[string]string         // private digests of controller-generated stage fields
+	reviewersInPlan           bool
+	seenReviewers             map[string]bool
+	failedReviewers           map[string]Outcome
+	reviewerIDs               map[string]string
+	sourceFiles               map[string]bool
+	lifecycle                 *github.LifecyclePin
+	policyClarifications      []policies.Clarification
+	policyDelivery            string
+	policyRoot                string
+	policyOrigins             []string
+	policyReviewerOrigins     map[string][]string
+	forkReview                *forkReviewEvidence
 }
 type Outcome struct {
 	ID             string    `json:"id"`
@@ -71,6 +80,7 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
+	DevelopmentGate func(context.Context, Request) error
 	// Lifecycle is enabled by the plugin for a retained request. ExecutionIdentity
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
@@ -265,7 +275,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			return Outcome{ID: request.ID}, err
 		}
 		var original Outcome
-		if err = json.Unmarshal(raw, &original); err != nil {
+		if err = decodeOutcome(raw, &original); err != nil {
 			return Outcome{ID: request.ID}, err
 		}
 		if prior["consumed"] == nil || value.Obj(prior["consumed"])["native_receipt_required"] != true {
@@ -455,7 +465,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 				saved, err = e.Lifecycle.Begin(ctx, request.ID, identity, controller || !isManaged, retryLimit, consumed, before)
 			}
 			if err == nil && saved != nil {
-				if err = json.Unmarshal(saved, &out); err != nil {
+				if err = decodeOutcome(saved, &out); err != nil {
 					return Outcome{ID: request.ID}, err
 				}
 				if out.ID != request.ID || !outcomeSatisfied(out) {
@@ -631,6 +641,24 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	if err != nil {
 		return request, err
 	}
+	if (request.Role == "implementation" || request.Role == "coding") && e.Lifecycle != nil {
+		development := false
+		if err = e.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+			_, present := m["go_issue_alternatives"]
+			development = value.Obj(m["go_plugin_admission"])["skill"] == config.DevelopSkill || present
+			return nil
+		}); err != nil {
+			return request, err
+		}
+		if development {
+			if e.DevelopmentGate == nil {
+				return request, errors.New("implementation requires the current Go issue-alternatives gate")
+			}
+			if err = e.DevelopmentGate(ctx, request); err != nil {
+				return request, err
+			}
+		}
+	}
 	if _, ok := e.Worker.(*SDKWorker); ok {
 		request.Checklist = tasks.CompletionChecklist()
 	}
@@ -643,7 +671,10 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	if err = e.checkPolicies(ctx, request, true, &request.policyClarifications); err != nil {
 		return request, err
 	}
-	if request.DecisionPolicies != nil {
+	if err = e.checkDevelopmentPolicies(ctx, request, true, &request.developmentClarifications); err != nil {
+		return request, err
+	}
+	if request.DecisionPolicies != nil || request.development != nil {
 		request.policyDelivery = policyDeliveryDigest(request)
 	}
 	return request, nil
@@ -827,7 +858,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					failures[n] = ctx.Err()
 					return
 				}
-				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, controllerEvidence: parent.controllerEvidence}
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, development: parent.development, controllerEvidence: parent.controllerEvidence}
 				child.forkReview = parent.forkReview
 				child.policyRoot = parent.policyRoot
 				child.policyOrigins = policyChildOrigins(parent, index+n)

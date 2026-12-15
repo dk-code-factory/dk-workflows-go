@@ -19,6 +19,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
@@ -643,8 +644,10 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		worker.ToolsContext = func(ctx context.Context, r workflow.Request) ([]agents.Tool, error) {
 			return controller.RepositoryToolsContext(ctx, *write && r.Role == "implementation", r)
 		}
-		if e = engine.Preflight(request); e != nil {
-			return e
+		if request.Invocation.Skill != config.DevelopSkill {
+			if e = engine.Preflight(request); e != nil {
+				return e
+			}
 		}
 		if *pr != "" {
 			store, e := tasks.New(loc, *repo, *pr, *directory)
@@ -698,7 +701,26 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 
 			ctx = tasks.WithContinuation(ctx, tasks.Continuation{Retry: *retry, Recover: *recoverID})
 		}
-		result, e := engine.Execute(ctx, request)
+		var result workflow.Outcome
+		if request.Invocation.Skill == config.DevelopSkill {
+			original, err := plugin.RetainedDevelopment(loc, request.ID)
+			if err != nil {
+				return err
+			}
+			if engine.Lifecycle == nil || *write || *pr != "" || *repo != original.SelectedDevelopment.Repository || original.Request != request.Invocation.Instructions || !value.Equal(original.Inputs, request.Inputs) || !value.Equal(original.Options, request.Invocation.Options) || !value.Equal(original.Agent, request.Invocation.Agent) || !value.Equal(original.Validation, request.Validation) || !value.Equal(original.SelectedValidation, request.ValidationProfile) {
+				return errors.New("development requires its original retained admission and read-only semantic access")
+			}
+			result, e = controller.Develop(ctx, request, func(ctx context.Context) (value.Map, error) {
+				return plugin.CurrentDevelopment(ctx, loc, request.ID, controller.API)
+			})
+			// The plugin owns root admission; retain its existing identity while
+			// semantic children own their ordinary immutable task checkpoints.
+			if transitionErr := engine.Lifecycle.Transition(context.WithoutCancel(ctx), "blocked"); transitionErr != nil {
+				e = errors.Join(e, transitionErr)
+			}
+		} else {
+			result, e = engine.Execute(ctx, request)
+		}
 		if engine.Lifecycle != nil && !result.Complete {
 			if result.Report == nil {
 				result.Report = value.Map{}

@@ -303,7 +303,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 					break
 				}
 			}
-			if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "dk-workflows:dk-issue-alternatives" {
+			if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "native-model" {
 				t.Fatal(status)
 			}
 			// A link may race only the owner's final release; wait is terminal before
@@ -365,6 +365,73 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			if _, err = os.Stat(filepath.Join(root, "missing-runtime")); !os.IsNotExist(err) {
 				t.Fatal("admission launched model runtime", err)
+			}
+		})
+	}
+}
+
+func TestDevelopmentCLIPreservesRepositoryPreparationBeforeNativeLaunch(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"transport", "saved-user", "saved-repository", "invocation"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := developmentCheckout(t, root)
+			loc := storage.Locations{Home: filepath.Join(root, "private")}
+			in := plugin.Input{Directory: dir, Request: "Repair parser", ReuseContract: "offline unavailable source fixture v1", Development: &plugin.DevelopmentOptions{}}
+			args := []string{"--input", filepath.Join(root, "request.json"), "--runtime", filepath.Join(root, "unprepared")}
+			if source == "transport" {
+				args = append(args, "--model", "gpt-fixture")
+			}
+			if source == "invocation" {
+				in.Agent = value.Map{"model": "gpt-invocation"}
+			}
+			if strings.HasPrefix(source, "saved-") {
+				scope := ""
+				if source == "saved-repository" {
+					scope = "github.com/o/r"
+				}
+				path, err := (config.Loader{Locations: loc}).ScopePath(scope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-issue-alternatives": value.Map{"agent": value.Map{"model": "gpt-saved-alternatives"}}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := storage.Write(args[1], in); err != nil {
+				t.Fatal(err)
+			}
+			// The fake gh rejects repository metadata. Reaching this real bound
+			// assessment preparation proves configured models pass dispatch, while
+			// deliberately stopping before any native semantic launch or quota use.
+			status := developmentCLI(t, root, args...)
+			id := value.String(status["id"])
+			if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "assessment" || !strings.Contains(value.String(status["error"]), "GitHub GET request failed") {
+				t.Fatal(status)
+			}
+			reads, err := os.ReadFile(filepath.Join(root, "gh-reads"))
+			if err != nil || !strings.Contains(string(reads), "repos/o/r\n") {
+				t.Fatal("runtime did not preserve repository source preparation", string(reads), err)
+			}
+			stateRoot, _ := loc.Path("tasks")
+			control, err := storage.Read(filepath.Join(stateRoot, "plugin-runs", id, "control.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(value.Obj(control["tasks"])) != 0 {
+				t.Fatal("source failure launched native or implementation work", control)
+			}
+			if _, err = os.Stat(filepath.Join(stateRoot, "native-results")); !os.IsNotExist(err) {
+				t.Fatal("offline source failure reached native submission", err)
+			}
+			original, err := plugin.RetainedDevelopment(loc, id)
+			if err != nil || !value.Equal(original.Agent, in.Agent) {
+				t.Fatal("model resolution rewrote retained invocation authority", original, err)
+			}
+			request, err := storage.Read(filepath.Join(stateRoot, "plugin-runs", id, "request.json"))
+			if err != nil || !value.Equal(value.Obj(value.Obj(request["invocation"])["agent"]), in.Agent) {
+				t.Fatal("dispatch replaced original agent controls with resolved defaults", request, err)
 			}
 		})
 	}

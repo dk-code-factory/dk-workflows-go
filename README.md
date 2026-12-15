@@ -39,13 +39,15 @@ The Go server owns a FIFO queue with one workflow active at a time and the norma
 GitHub issues and plain-language requests before a PR exists. Both use the same
 retained workflow IDs and status/list/resume controls. Admission exposes the
 original instruction, source identity/version, line-sourced criteria and scoped
-authority; the initial Go controller blocks at the unavailable issue-alternatives
-prerequisite. Local association of an eventual verified PR preserves the original
+authority. With a prepared runtime and explicit native model, Go runs required
+purpose assessment, whole-problem comparisons and sourced selection before its
+implementation boundary. Missing native setup and unresolved choices remain
+explicit blockers. Local association of an eventual verified PR preserves the original
 request and existing task history, including explicit originless repository binding.
 Paged listing also recovers older requests whose original IDs were lost.
 Preparation failures retain routing IDs for status/list inspection; missing accepted
-envelopes remain non-resumable uncertainty and never reset existing history. This admission does not yet implement the
-alternatives, managed implementation or first-code draft controllers. See
+envelopes remain non-resumable uncertainty and never reset existing history.
+Managed implementation and first-code draft controllers remain unavailable. See
 [development requests](docs/development-requests.md) for inputs, recovery and linking.
 
 Scoped human-decision gates can be supplied as `decision_policies`, including

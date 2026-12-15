@@ -51,7 +51,11 @@ func (r *Runtime) Bind() {
 }
 
 func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request, error) {
-	request, err := r.RefreshStageContext(ctx, request)
+	request, err := r.attachDevelopment(ctx, request)
+	if err != nil {
+		return request, err
+	}
+	request, err = r.RefreshStageContext(ctx, request)
 	if err != nil {
 		return request, err
 	}
@@ -63,6 +67,11 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 }
 
 func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outcome) (Outcome, error) {
+	if _, err := r.attachDevelopment(ctx, request); err != nil {
+		out.Complete, out.State = false, "blocked"
+		out.Report = value.Merge(out.Report, value.Map{"complete": false, "freshness": "needs-refresh"})
+		return out, err
+	}
 	if _, err := r.RefreshStageContext(ctx, request); err != nil {
 		out.Complete, out.State = false, "blocked"
 		out.Report = value.Merge(out.Report, value.Map{"complete": false, "freshness": "needs-refresh", "lifecycle": github.LifecycleDisposition(err)})
@@ -177,7 +186,11 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 }
 
 func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (Request, error) {
-	request, err := r.RefreshStageContext(ctx, request)
+	request, err := r.attachDevelopment(ctx, request)
+	if err != nil {
+		return request, err
+	}
+	request, err = r.RefreshStageContext(ctx, request)
 	if err != nil {
 		return request, err
 	}
@@ -280,7 +293,12 @@ func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
 		return Outcome{}, errors.New("recursive ownership route")
 	}
 	inputs := value.Merge(request.Inputs, value.Map{"ownership": value.Map{"author_id": p.AuthorID, "active_id": account, "route": selected, "pr": p.URL}, "head": p.Head, "base": p.Base, "target": p.BaseTip})
-	return r.Engine.Execute(ctx, Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: append([]string{}, request.policyOrigins...)})
+	child := Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Binding: request.Binding, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: append([]string{}, request.policyOrigins...)}
+	child, err := r.attachDevelopment(ctx, child)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return r.Engine.Execute(ctx, child)
 }
 func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error) {
 	p, e := r.pull(ctx)

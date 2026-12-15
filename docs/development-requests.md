@@ -1,12 +1,44 @@
-# Development request admission
+# Development requests and issue alternatives
 
 `dk-workflows develop --input request.json` and the plugin's `dk-develop` skill
 accept a GitHub issue or a plain-language request before a PR exists. They use the
 existing private `plugin-runs` envelope, E1 control and workflow IDs. The initial
-controller retains the admission and returns `blocked` with an explicit
-`dk-workflows:dk-issue-alternatives` prerequisite. The alternatives controller,
-managed implementation and first-code draft publication are subsequent backlog
-work; this entry currently completes admission only.
+controller retains the admission, then runs `dk-issue-alternatives` semantic
+assignments through the normal native runtime. Go verifies purpose assessment,
+every scoped whole-problem comparison, deterministic scoring and applicable
+selection, native terminal receipts and required completion checklists before
+the implementation boundary. Managed file edits and first-code draft publication
+remain subsequent work; successful alternatives return an explicit
+`implementation` blocker with `implementation_prerequisite_verified: true`.
+
+Prepare the native runtime as described in the README, then supply `--runtime`
+and `--model` to CLI `develop start` or `develop resume`; an explicit input
+`agent.model` also works. The plugin uses its configured runtime/model. Without
+a model, the CLI/plugin reports a `native-model` blocker and spends no provider
+quota. `reuse_contract` must describe the external runtime/tools contract, and
+the explicit model must remain stable for fresh-session reuse.
+
+The issue-alternatives skill's saved assessment/evaluation/scoring/selection
+settings and stage behaviors govern these assignments. The default selection
+mode is `semi-manual`; manual mode requires a sourced human choice, and automatic
+mode leaves uncertain choices blocked without prompting. A model cannot invent
+a user source. Unresolved human selections appear privately in
+`alternatives_questions` and the result's `question`. Use MCP `answer_workflow`
+with the exact `id`, `question`, `governing`, original `statement` and an
+`interpretation` naming one feasible option exactly, then `resume_workflow`.
+Answering alone does not resume or authorize edits/publication. Original policy
+questions and authority remain separate. Silence never settles an approach.
+
+Each completed stage retains its immutable original/native receipt and ordinary
+task checkpoint. Restart reuses valid evidence; an unavailable receipt,
+unfinished checklist, failed or interrupted stage cannot release implementation.
+Relevant issue title/body/criteria changes require explicit `--retry`
+reassessment. Only affected stages and dependents consume retained retry
+allowances; unrelated completed work and original admission bytes remain intact.
+GitHub update timestamps alone do not change requirement identity. An earlier
+settled choice cannot silently change: a differing new winner needs its own
+current scoped human answer. Superseded requirement questions cannot authorize
+the new comparison.
 
 A request file uses the same input as MCP `start_workflow`:
 
@@ -82,8 +114,9 @@ or out-of-scope cursor is an error, never an empty success. Narrow the listing t
 the checkout and retain the accepted ID. The CLI also exposes `develop wait` and `develop cancel`. Resume accepts only the retained
 ID and explicit E1 retry/recovery flags; it cannot replace instructions, source,
 permissions or consumed allowances. A fresh process reuses the immutable admission
-instead of fetching a changed issue as a new original. Future semantic stages must
-check current evidence before using the original source snapshot as fresh input.
+instead of fetching a changed issue as a new original. The alternatives controller
+consumes a fresh requirement reference before and after analysis while retaining
+the original snapshot as history.
 
 Preparation failures retain their admission ID in the error, with compact routing
 metadata in the existing control record before fallible policy/workspace setup.
@@ -150,3 +183,45 @@ existing PR manifests stay in place. Repeating the same verified link reconciles
 a lost local-write response; it performs no GitHub mutation and creates no second
 request. Ordinary fixtures use isolated Git checkouts, fake GitHub responses and
 fresh CLI/MCP processes; they spend no provider quota and publish nothing.
+
+The existing PR manifest links back to the original development request. Actual
+PR ownership routing and implementation preparation consume its validated
+alternatives evidence and choices, including an originless request's original
+policy subject. They do not run another whole-problem comparison or treat the
+historical choices as fresh implementation alignment, CI or publication permission.
+
+Explicit native models can come from the transport, the original invocation, or
+saved `dk-workflows:dk-issue-alternatives` agent settings. Saved agent settings use
+the normal user, upstream, repository and invocation precedence. Resolving them
+does not rewrite the original admitted agent controls; an entirely absent model
+still blocks before native work.
+
+After reassessment, Go compares the chosen material design with verified original
+comparison evidence. A reused option ID cannot authorize a different design.
+Changed designs need a sourced selection bound to the previous choice and original
+proof. Source refresh with unchanged requirements retains this binding; an
+unchanged applicable answer retains its original question and evidence.
+
+Each scoped comparison defines its own option IDs. Go checks the chosen material
+design across scopes, so incompatible approaches cannot share a verified
+prerequisite by reusing a label. Identical designs may use different local labels.
+
+After PR association, original decision gates and validation constraints remain
+binding alongside the later PR request. Their original profiles, sourced answers
+and path or task scopes keep their original control and repository identity.
+Applicable original answers can be reused; an answer resolves meaning and grants
+no source-write permission. Original CI restrictions and workflow stops also
+apply to previously delivered write and validation tools. Unrelated scoped work
+can continue.
+
+A running linked-PR assignment stays bound to the alternatives proof and
+requirements it consumed. If the original workflow settles a replacement proof,
+old tools and results require refresh; they cannot silently switch to the new
+choice. Fresh explicitly scoped work can use the replacement proof, and valid
+completed work can still be reused. Original evidence and allowances remain.
+
+A present damaged alternatives record, question collection or PR-origin reference
+blocks affected work and preserves the original value for recovery. It is never
+treated as a new request or an empty history. A prior valid read cannot authorize
+a later write over damaged state. Ordinary first use and valid restart or link
+retries remain supported.

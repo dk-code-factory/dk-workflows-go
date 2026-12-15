@@ -882,12 +882,85 @@ is created.
 
 Admission source snapshots avoid re-fetching/reinterpreting an issue after a lost
 response; they establish original requirements, not current issue freshness for
-future semantic work. The initial deterministic development controller rechecks
-repository scope, original decision-policy stops and live setup blockers, then
-blocks at the unavailable E2.2 issue-alternatives prerequisite without native
-execution. It does not claim implementation/draft publication/iteration readiness.
-Future stages must consume the retained admission and apply their own selected
-source freshness, task/native and publication gates.
+semantic work. The deterministic development controller rechecks repository
+scope, original decision-policy stops and live setup blockers, then dispatches
+the issue-alternatives prerequisite through the existing runtime. Go traverses
+purpose assessment, each scoped whole-problem comparison and selection. The
+existing skill behaviors, assessment/scoring/selection rules, engine task
+checkpoints, SDK terminal receipts and completion checklist validators establish
+completion. Every enabled implementation leaf under a development control must
+pass the current Go gate. Verified alternatives reach the explicit unavailable
+managed-implementation/first-draft boundary; they do not claim edit/publication
+or full iteration readiness.
+
+The existing control retains compact `go_issue_alternatives` proofs: requirement
+digest, original task/outcome references, option IDs and sourced selection
+references, plus the small original selection rule projection needed to validate
+historical arithmetic. Immutable history is indexed by proof hash; reports and
+native outputs stay in existing outcome/receipt artifacts. The freshness boundary
+is the current issue title/body/criteria and selected repository/runtime evidence,
+with checks before capture and acceptance. The GitHub update timestamp is omitted
+from requirement identity. Explicit retry uses existing semantic refresh and
+retained allowances, preserving original request/source identity and historical
+results. This avoids repeating completed native analysis after restart or PR
+association; offline call counts demonstrate avoided work, not measured savings.
+
+Private selection questions use the same control transaction and answer transport
+as policy questions, under `go_issue_alternatives_questions`, without modifying
+the immutable policy profile. Their hashes bind task, requirements, comparison
+and previous settled option. When reassessment follows a settled choice, the
+question also binds the original immutable proof hash. Same-requirements source
+refresh preserves that prior binding; an applicable answered question reuses its
+original binding. Historical proofs are verified against their original outcomes
+and native receipts even if current task rows have refreshed. Go compares exact
+material design prose (approach, components, tradeoffs, edges and feasibility /
+complexity / intrusiveness / recommendation rationale), independently of local
+option IDs, scores and refreshed evidence. Changed design prose conservatively
+requires a new sourced choice, including when an option ID is reused. Missing or
+malformed original design evidence cannot establish continuity. Answers retain
+exact sourced statements and one feasible option ID. A separate native resolution assignment must substantiate the
+answer with evidence/checklist/rejection rationale. Missing answers pause affected
+implementation, and automatic selection never prompts. A changed comparison
+cannot use a superseded answer or silently replace a settled choice. Independent
+eligible work retains its original checkpoints and budgets.
+
+Scoped whole-problem comparisons use local option labels only within each report.
+The producer and independent proof consumer require identical material design
+content across their selected options; matching labels cannot hide incompatible
+designs, and different labels do not reject an identical design.
+
+Linked PR execution retains a private reference to the original development
+admission, policy digest, policy control and source repository identity. Original
+policies are evaluated separately alongside the later profile, with logical task
+origins mapped back to their original scope and current source applicability
+checked. Applicable original answers stay in the original control and are
+projected separately as governing meaning. SDK delivery and reuse bind the
+original profile, validation profile and selected clarification references. They
+are not reconstructed from current settings or read from caller-supplied inputs.
+Source writes, validation recipes and suggestion effects check both sets of
+constraints; original CI restrictions and workflow stops still bind already
+delivered capabilities. Unrelated scoped work remains eligible. No profile,
+request identity, historical outcome or consumed allowance is replaced.
+
+Every prepared linked assignment pins the exact consumed alternatives evidence
+(including original proof, requirements, selected design and semantic sources).
+Current checks must match that pin: a separate original-workflow owner settling
+a replacement proof does not upgrade an in-flight assignment. Reattachment,
+managed/SDK capture, already-delivered write and validation effects, acceptance
+and reuse reject superseded evidence. Effect checks also observe the pin after
+execution and retain an applied receipt if reconciliation is needed. A fresh
+explicit assignment can consume the new proof; historical proofs, original
+answers, rejected results and consumed allowances remain intact, without replay.
+
+Initial absence is distinct from a present malformed authority record. A shared
+typed reader validates the alternatives state, history and current proof on both
+inspection and inside the locked retention transaction. Present null, scalar,
+array, damaged or newer history fails closed and stays byte-preserved; an earlier
+valid read cannot authorize overwriting later damage. The same presence rule
+protects alternatives question collections and PR-origin references. Inspection
+remains available, while refresh, selection, retention, routing and implementation
+cannot reconstruct authority or consume new semantic allowances from damaged
+records. Genuine first use and valid idempotent reuse remain supported.
 
 `link_development_pr` / `develop link` is an idempotent local association under
 the existing workflow owner lock. Original local-link authorization and current
@@ -897,6 +970,11 @@ open/unmerged state and branch availability. Conflicting replacement is rejected
 The link retains only URL and historical head/base/time evidence in the existing
 run envelope. Original Input.PR stays empty, control/task IDs and immutable
 outcomes stay byte-identical, and PR task manifests are neither moved nor renamed.
+The PR manifest retains only its original development request/repository reference;
+the actual ownership router and implementation preparation consume the validated
+alternatives proof through that reference. No transcript, duplicate report store
+or new publication authority is introduced. Links made before alternatives finish
+remain associations and cannot manufacture prerequisite evidence.
 Lost local-write responses reconcile through status or the same link; no external
 mutation occurs. GitHub reads are not an atomic snapshot; subsequent development
 continuation observes the linked PR lifecycle again and cannot reuse the link as

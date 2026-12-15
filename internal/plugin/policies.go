@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
@@ -24,6 +25,9 @@ func (m *Manager) Answer(ctx context.Context, id string, a policies.Answer) (val
 	}
 	if status["state"] == "queued" || status["state"] == "running" {
 		return nil, errors.New("wait for scoped clarification to finish admission before answering")
+	}
+	if strings.HasPrefix(a.Question, "alternatives-") {
+		return m.answerDevelopment(ctx, id, a)
 	}
 	control, err := tasks.OpenWorkflow(m.locations, id, value.String(status["directory"]))
 	if err != nil {

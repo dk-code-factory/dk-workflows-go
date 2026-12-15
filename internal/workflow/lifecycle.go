@@ -25,6 +25,11 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var err error
+	request, err = r.attachDevelopment(ctx, request)
+	if err != nil {
+		return nil, err
+	}
 	var freezeErr error
 	request.DecisionPolicies, freezeErr = policies.Freeze(request.DecisionPolicies)
 	if freezeErr != nil {
@@ -37,7 +42,7 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 	if err != nil {
 		return nil, err
 	}
-	if request.DecisionPolicies != nil {
+	if request.DecisionPolicies != nil || request.development != nil {
 		for i := range tools {
 			if tools[i].Name != "write_file" {
 				continue
@@ -59,6 +64,9 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 					paths = append(paths, value.String(route))
 				}
 				if err := policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, paths)); err != nil {
+					return nil, err
+				}
+				if err := checkDevelopmentWrite(ctx, request, paths, true); err != nil {
 					return nil, err
 				}
 				return execute(ctx, args)
@@ -157,6 +165,11 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 			result, err := execute(ctx, args)
 			if err != nil {
 				return result, err
+			}
+			if request.development != nil {
+				if err := request.development.Current(ctx); err != nil {
+					return value.Map{"effect": "applied-needs-reconciliation", "receipt": result}, err
+				}
 			}
 			if err := r.CheckBoundary(ctx, "editing", *request.lifecycle); err != nil {
 				return value.Map{"effect": "applied-needs-reconciliation", "receipt": result, "lifecycle": github.LifecycleDisposition(err)}, err
