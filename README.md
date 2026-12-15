@@ -4,7 +4,7 @@ A standalone Go workflow runner built on [universal-ai-sdk](https://github.com/d
 
 **This is a partial port of dk-workflows, not yet a complete replacement.** The default full fix/review workflows fail preflight where a required controller is unavailable. An unavailable controller is never handed to a model to improvise. [FEATURES.md](FEATURES.md), [upstream/coverage.json](upstream/coverage.json) and the generated [source inventory](upstream/inventory.json) distinguish implemented portions from remaining work.
 
-Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus fixed controller-owned `go list` metadata and `go test` paths for exact accepted test selections; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
+Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus closed Go-owned project recipes using `go`, `gofmt` and `cargo`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
 
 ## Codex and Claude Code plugin
 
@@ -134,8 +134,8 @@ without a model. Pass the selections above to `start_workflow`, with
 `"skill": "dk-workflows:dk-validation"` and
 `"inputs": {"operation": "go-test:parser_test.go:TestRegression"}`. Direct `run`
 JSON uses that skill in `invocation` and the same top-level `validation`/`inputs`.
-It returns actual arguments, selected-test events, compilation/test exit status
-and bounded output. Tests with failed compilation, failure, skip or no recognized
+It returns an immutable execution-receipt reference, actual arguments, selected-test
+events, compilation/test exit status and separately bounded stdout/stderr. Tests with failed compilation, failure, skip or no recognized
 execution cannot establish success. Implementation, selected validation and repair
 stay local in both profiles; broad routing still selects CI or local as configured.
 Completed deterministic results are historical checkpoints, checked against their
@@ -172,9 +172,65 @@ freshness. Standard-library inputs and
 recognized Go-generated/toolchain assembly headers remain toolchain inputs, not
 claimed complete environment receipts. Selected project test code is executed, so this is not an operating
 system sandbox for arbitrary test effects. Native worker shell tools remain disabled.
-Generalized project execution, full environment/input-tree receipts, process-tree
-cancellation and durable validation recovery remain E4.2 work. Automatic
-push–wait–repair rounds and full development orchestration remain unavailable.
+The same broker also registers fixed broad recipes from project manifests:
+
+| Manifest | Operation IDs | Controlled native command |
+| --- | --- | --- |
+| `go.mod` | `go-build`, `go-suite` | `go build -o <platform null device> ./...` or `go test -json ./...`, with fixed offline/local-toolchain flags |
+| `go.mod` | `go-format`, `go-lint` | `gofmt -l` over captured Go files (check only), or `go vet ./...` |
+| `Cargo.toml` | `cargo-build`, `cargo-suite` | `cargo build` or `cargo test`, with `--offline --locked --all-targets` |
+
+Execution receipts include exact retained stdout/stderr byte prefixes as base64
+with separate counts and hashes. `output` and `stderr` are bounded UTF-8 views;
+explicit flags identify presentation replacements and truncation. Full-stream
+counts/hashes, raw truncation and selected-test evidence remain independent.
+Historical text-only receipts retain their original bytes and scope.
+
+Use an operation ID in the same `inputs.operation` or `run_validation` interface.
+Broad operations require the retained local profile, including every original and
+later sourced restriction. CI mode rejects them before launch, including through
+already-delivered SDK tools. Exact Go tests and their compilation remain local
+without approval prompts. An invocation needs no targeted selection to request
+a broad operation. Workers cannot supply executables, arguments, selectors or
+operation classifications. Script shims and interpreter wrappers on PATH are
+rejected. Cargo configuration overrides/aliases are unsupported, automatic Rust
+toolchain installation is disabled, and compilation artifacts use a private
+task-state cache outside the checkout. Other tools and exact Cargo test selection
+require additional verified adapters; there is no generic executable fallback.
+Broad adapters require a regular source tree without symlinks. Exact Go selections
+retain their narrower active-compilation resource rules.
+
+Each actual execution first retains an intent in the existing task manifest, then
+an immutable result artifact. `validation_receipt` with the original operation ID
+returns its latest terminal receipt or uncertain intent. Receipts bind the command,
+exact arguments, selections/necessary compilation, native executable hash, full
+sanitized-environment identity, observed input-tree digest and consumed-source
+digest to the original assignment. Tree observation includes ignored/untracked
+files, modes and link destinations without following links; it excludes Git
+administrative data and is bounded to 100,000 nodes, 256 levels, 8 MiB per regular
+file and 128 MiB total. These digests are evidence, not permission or an atomic
+filesystem snapshot. External test inputs and toolchain resources still require
+the original reuse assertion, and unchanged unrelated files do not invalidate
+selected compilation evidence.
+
+The process and its ordinary descendants share a process group. Cancellation and
+deadlines kill that group; bounded pipe draining and a joined wait precede receipt
+inspection, with final cleanup after parent exit. Each retained stream is at most
+64 KiB and includes total byte count, complete-stream hash and truncation status.
+Truncation alone proves no success: exact tests must independently run and pass,
+with a successful process and complete required evidence. Cancellation, deadlines,
+failed draining, missing selections and failed/skip events never pass. Applied
+test effects and terminal receipts survive later source, setup, policy or PR
+movement while acceptance remains blocked.
+
+An unresolved intent blocks another launch even after source changes, refresh,
+resume or native recovery. Receipt inspection can reconcile terminal bytes written
+before a lost manifest update; missing terminal evidence remains uncertain and
+never triggers replay. Damaged/newer history blocks recovery without resetting
+native claims, originals or allowances. At most 64 explicit executions are retained
+per assignment/operation. Historical receipts cannot establish current CI or
+readiness. Automatic push–wait–repair rounds and full development orchestration
+remain unavailable.
 
 Semantic completion requires the controller's scope, evidence, validation and
 deliverables checklist. Every item must occur exactly once; completed items need

@@ -3,6 +3,8 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -294,4 +296,55 @@ func ReadRegular(path string, limit int64) ([]byte, os.FileMode, error) {
 		return nil, 0, errors.New("file exceeds read limit")
 	}
 	return previous, info.Mode().Perm(), nil
+}
+
+// HashRegular pins a native tool without allocating/copying its entire binary.
+// Every call reads current descriptor bytes; there is no global identity cache.
+func HashRegular(ctx context.Context, path string, limit int64, inspect func(io.ReaderAt) error) (string, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", 0, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return "", 0, errors.New("file must be a bounded regular file")
+	}
+	if inspect != nil {
+		if err := inspect(f); err != nil {
+			return "", 0, err
+		}
+	}
+	digest := sha256.New()
+	buffer := make([]byte, 64<<10)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", total, err
+		}
+		n, readErr := f.Read(buffer)
+		total += int64(n)
+		if total > limit {
+			return "", total, errors.New("file exceeds hash limit")
+		}
+		_, _ = digest.Write(buffer[:n])
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return "", total, readErr
+		}
+	}
+	after, err := f.Stat()
+	current, pathErr := os.Lstat(path)
+	if err != nil || pathErr != nil || !os.SameFile(info, current) || info.Size() != after.Size() || info.Mode() != after.Mode() || !info.ModTime().Equal(after.ModTime()) || current.Size() != after.Size() || current.Mode() != after.Mode() || !current.ModTime().Equal(after.ModTime()) || total != after.Size() {
+		return "", total, errors.New("file changed during hashing")
+	}
+	return hex.EncodeToString(digest.Sum(nil)), total, nil
 }

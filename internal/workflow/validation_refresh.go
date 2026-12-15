@@ -16,12 +16,25 @@ import (
 // session can refresh only the same accepted authority, selectors and source
 // scope. It does not modify the request, native claims, retries or task budgets.
 func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agents.Tool, map[string]ValidationEffect, error) {
+	return r.validationToolsForOperation(ctx, request, "")
+}
+
+func (r *Runtime) validationToolsForOperation(ctx context.Context, request Request, selectedOperation string) ([]agents.Tool, map[string]ValidationEffect, error) {
 	effects := map[string]ValidationEffect{}
 	for _, op := range r.Validation.Operations {
 		effects[op.ID] = op.Effect
 	}
 	if !r.Validation.GoTests {
-		tools, err := r.Validation.Tools(ctx, request)
+		b := *r.Validation
+		if selectedOperation != "" {
+			b.Operations = nil
+			for _, op := range r.Validation.Operations {
+				if op.ID == selectedOperation {
+					b.Operations = append(b.Operations, op)
+				}
+			}
+		}
+		tools, err := b.Tools(ctx, request)
 		return tools, effects, err
 	}
 	profile, err := config.DecodeValidationProfile(value.Clone(request.ValidationProfile))
@@ -56,12 +69,22 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	}
 
 	original := map[string]ValidationOperation{}
+	projects := map[string]bool{}
 	counts := map[string]int{}
 	for _, op := range r.Validation.Operations {
 		op.Paths = append([]string{}, op.Paths...)
 		op.Tests = append([]SelectedTest(nil), op.Tests...)
 		original[op.ID] = op
 		counts[op.ID]++
+	}
+	projectIDs, projectErr := projectRecipeIDs(r.Directory)
+	if projectErr != nil {
+		return nil, nil, projectErr
+	}
+	for _, id := range projectIDs {
+		projects[id] = true
+		counts[id]++
+		effects[id] = ValidationReadOnly
 	}
 	native := map[string]config.GoTestSelection{}
 	for _, test := range profile.TargetedTests {
@@ -72,6 +95,9 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	}
 	ids := []string{}
 	for id := range counts {
+		if selectedOperation != "" && id != selectedOperation {
+			continue
+		}
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -80,6 +106,9 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	recipeFresh := func(id string) error {
 		if counts[id] != 1 {
 			return errors.New("duplicate original validation operation identity")
+		}
+		if projects[id] {
+			return nil
 		}
 		found := 0
 		for _, op := range r.Validation.Operations {
@@ -99,14 +128,30 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	var mu sync.Mutex
 	runs := map[string]agents.Tool{}
 	diagnostics := map[string]string{}
+	var projectBatch map[string]ValidationOperation
+	var projectBatchErr error
 	rebuildOne := func(ctx context.Context, id string, shared *config.SetupInventory) error {
 		delete(runs, id)
 		if err := recipeFresh(id); err != nil {
 			return err
 		}
 		b := *r.Validation
+		b.PR = r.PR
 		b.Operations = nil
-		if test, ok := native[id]; ok {
+		if projects[id] {
+			kind, _ := projectOperationKind(id)
+			if err := admitValidation(profile, kind); err != nil {
+				return err
+			}
+			if projectBatchErr != nil {
+				return projectBatchErr
+			}
+			op, exists := projectBatch[id]
+			if !exists {
+				return errors.New("original project adapter unavailable")
+			}
+			b.Operations = []ValidationOperation{op}
+		} else if test, ok := native[id]; ok {
 			ops, err := goTestOperations(ctx, r.Directory, []config.GoTestSelection{test})
 			if err != nil {
 				return err
@@ -129,6 +174,24 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	}
 	rebuild := func(ctx context.Context) error {
 		var failures []error
+		projectBatch, projectBatchErr = map[string]ValidationOperation{}, nil
+		selectedProjects := []string{}
+		for _, id := range projectIDs {
+			if selectedOperation != "" && id != selectedOperation {
+				continue
+			}
+			kind, _ := projectOperationKind(id)
+			if admitValidation(profile, kind) == nil {
+				selectedProjects = append(selectedProjects, id)
+			}
+		}
+		if len(selectedProjects) > 0 {
+			var catalog []ValidationOperation
+			catalog, projectBatchErr = projectOperations(ctx, r.Directory, r.Validation.Config.Locations, selectedProjects...)
+			for _, op := range catalog {
+				projectBatch[op.ID] = op
+			}
+		}
 		var shared *config.SetupInventory
 		if len(ids) > 0 && r.Validation.Directory != "" {
 			inventory, err := r.Validation.setupInventory(ctx, request)
@@ -187,6 +250,20 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 		return status(), err
 	}}}
 	if len(ids) > 0 {
+		tools = append(tools, agents.Tool{Name: "validation_receipt", Description: "Inspect the latest historical execution receipt or uncertain intent for an originally registered operation. Reconcile already written terminal evidence without executing anything.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": ids}}, "required": []string{"operation"}, "additionalProperties": false}, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			args, err := value.Object(raw)
+			id := value.String(args["operation"])
+			if err != nil || len(args) != 1 || counts[id] == 0 {
+				return nil, errors.New("receipt inspection requires one originally registered operation")
+			}
+			b := *r.Validation
+			b.PR = r.PR
+			store, err := b.executionStore()
+			if err != nil {
+				return nil, err
+			}
+			return store.ProjectExecutionStatus(ctx, request.ID, id)
+		}})
 		tools = append(tools, agents.Tool{Name: "run_validation", Description: "Run one originally accepted controller operation against its currently admitted evidence; refresh after repair.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": ids}}, "required": []string{"operation"}, "additionalProperties": false}, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			args, err := value.Object(raw)
 			id := value.String(args["operation"])

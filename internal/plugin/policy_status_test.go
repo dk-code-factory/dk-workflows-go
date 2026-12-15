@@ -278,7 +278,10 @@ func TestDecisionPolicyWaitExpiryPreservesOnlyValidatedObservations(t *testing.T
 				case "entry-after-expiry", "no-valid-observation":
 					expire(context.DeadlineExceeded)
 				case "unavailable-evidence":
-					unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
+					// Admission can return before the background worker finishes its
+					// short control update. Acquire our deliberate contention fixture
+					// with a deadline rather than assuming that update has finished.
+					unlock, err := storage.Lock(parent, filepath.Join(w.Root, ".control.lock"))
 					if err != nil {
 						t.Fatal(err)
 					}

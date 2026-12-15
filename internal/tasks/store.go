@@ -158,6 +158,9 @@ func (s *Store) Read() (value.Map, error) {
 			return nil, err
 		}
 	}
+	if err := s.validateProjectExecutions(m); err != nil {
+		return nil, err
+	}
 	return m, nil
 }
 

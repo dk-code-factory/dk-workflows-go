@@ -133,7 +133,7 @@ func TestExcluded(t *testing.T){_ = os.WriteFile("excluded-ran",[]byte("must not
 			write("answer.go", "package fixture\nfunc Answer() int { return unknownIdentifier }\n")
 			compilation := launch("TestSelected")
 			compileReport := value.Obj(value.Obj(value.Obj(compilation["result"])["report"])["validation"])
-			if compilation["state"] != "blocked" || value.Int(compileReport["exit_status"]) == 0 || compileReport["selected_test_ran"] != false || !strings.Contains(value.String(compileReport["output"]), "unknownIdentifier") {
+			if compilation["state"] != "blocked" || value.Int(compileReport["exit_status"]) == 0 || compileReport["selected_test_ran"] != false || !strings.Contains(value.String(compileReport["output"])+value.String(compileReport["stderr"]), "unknownIdentifier") {
 				t.Fatal("necessary compilation failure was hidden", compilation)
 			}
 			t.Logf("profile=%s compile-failure exit=%d selected-ran=%v unknownIdentifier diagnostic verified", location, value.Int(compileReport["exit_status"]), compileReport["selected_test_ran"])
@@ -231,9 +231,19 @@ func TestValidationCLIInitialAdmissionHonorsCancellation(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "metadata-starts")
 	stop := filepath.Join(t.TempDir(), "stop")
 	toolDir := t.TempDir()
-	script := "#!/bin/sh\nprintf 'started\\n' >> '" + strings.ReplaceAll(marker, "'", "'\"'\"'") + "'\nwhile [ ! -f '" + strings.ReplaceAll(stop, "'", "'\"'\"'") + "' ]; do :; done\nexit 1\n"
-	if err = os.WriteFile(filepath.Join(toolDir, "go"), []byte(script), 0700); err != nil {
+	// The production gate admits native tools only. Compile this controlled
+	// metadata fixture before replacing PATH; no shell/interpreter fallback.
+	source := "package main\nimport(\"os\";\"time\")\nfunc main(){if e:=os.WriteFile(" + strconv.Quote(marker) + ",[]byte(\"started\"),0600);e!=nil{os.Exit(2)};for{if _,e:=os.Stat(" + strconv.Quote(stop) + ");e==nil{return};time.Sleep(time.Millisecond)}}\n"
+	fixtureSource := filepath.Join(toolDir, "fixture.go")
+	if err = os.WriteFile(fixtureSource, []byte(source), 0600); err != nil {
 		t.Fatal(err)
+	}
+	compileCtx, compileCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer compileCancel()
+	compiler := exec.CommandContext(compileCtx, "go", "build", "-o", filepath.Join(toolDir, "go"), fixtureSource)
+	compiler.Env = append(os.Environ(), "GOENV=off", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local")
+	if output, compileErr := compiler.CombinedOutput(); compileErr != nil {
+		t.Fatalf("necessary native metadata fixture compilation: %v: %s", compileErr, output)
 	}
 	t.Setenv("PATH", toolDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -267,6 +277,9 @@ func TestValidationCLIInitialAdmissionHonorsCancellation(t *testing.T) {
 	started := false
 	for !started {
 		select {
+		case err := <-done:
+			completed = true
+			t.Fatal("CLI returned before native metadata started", err, out.String(), diagnostics.String())
 		case <-deadline.C:
 			t.Fatal("CLI metadata never started")
 		case <-tick.C:

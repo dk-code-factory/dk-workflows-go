@@ -2,9 +2,12 @@ package workflow
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -56,7 +59,8 @@ func goTestOperations(ctx context.Context, directory string, selected []config.G
 			return nil, err
 		}
 		selection := test
-		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v4", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: evidence.Paths, goEvidence: evidence, Execute: func(ctx context.Context) (value.Map, error) {
+		command := &projectCommand{recipe: "go-test", test: test}
+		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v5", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: evidence.Paths, goEvidence: evidence, command: command, environment: environment, tool: evidence.Tool, Execute: func(ctx context.Context) (value.Map, error) {
 			// Reparse current AST/import scope immediately before the native dispatch.
 			fresh, err := inspectGoTestEvidence(ctx, directory, selection, environment)
 			if err != nil {
@@ -65,7 +69,7 @@ func goTestOperations(ctx context.Context, directory string, selected []config.G
 			if !value.Equal(fresh, evidence) {
 				return nil, errors.New("Go test compilation scope changed; needs-refresh")
 			}
-			return executeGoTest(ctx, directory, selection, environment)
+			return executeGoTest(ctx, directory, selection, environment, evidence.Tool)
 		}})
 	}
 	return result, nil
@@ -80,12 +84,19 @@ type testOutput struct {
 	runs                     int
 	invalid                  bool
 	terminal, name           string
+	total                    int64
+	digest                   hash.Hash
 }
 
 func (w *testOutput) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	n := len(p)
+	w.total += int64(n)
+	if w.digest == nil {
+		w.digest = sha256.New()
+	}
+	_, _ = w.digest.Write(p)
 	remaining := 64*1024 - len(w.bytes)
 	if remaining > len(p) {
 		remaining = len(p)
@@ -127,12 +138,20 @@ func (w *testOutput) Write(p []byte) (int, error) {
 
 // executeGoTest executes only an admitted selected test. No executable,
 // command arguments, selector regex or environment can be supplied by a model.
-func executeGoTest(parent context.Context, directory string, test config.GoTestSelection, environment []string) (value.Map, error) {
+func executeGoTest(parent context.Context, directory string, test config.GoTestSelection, environment []string, tool value.Map) (value.Map, error) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	output := &testOutput{name: test.Name}
-	args, exit, err := goValidationCommand(ctx, directory, test, false, environment, output, output)
-	result := value.Map{"command": "go", "arguments": args, "selected_test": test, "exit_status": exit, "output": string(output.bytes), "output_truncated": output.truncated, "selected_test_ran": output.ran, "selected_test_result": output.terminal, "necessary_compilation": true, "route": "local"}
+	stderr := &metadataOutput{limit: 64 << 10}
+	process, err := runProjectProcess(ctx, directory, projectCommand{recipe: "go-test", test: test}, environment, tool, output, stderr)
+	result := value.Map{"command": "go", "arguments": process.Arguments, "selected_test": test, "exit_status": process.Exit, "output": string(output.bytes), "output_truncated": output.truncated, "stderr": stderr.String(), "stderr_truncated": stderr.truncated, "selected_test_ran": output.ran, "selected_test_result": output.terminal, "necessary_compilation": true, "route": "local", "process_started": process.Started, "process_joined": process.Joined, "deadline_exceeded": process.Deadline, "canceled": process.Canceled}
+	err = errors.Join(err, tasks.RetainProjectOutput(result, "output", output.bytes), tasks.RetainProjectOutput(result, "stderr", stderr.Bytes()))
+	stdoutDigest := value.Hash(nil)
+	if output.digest != nil {
+		stdoutDigest = hex.EncodeToString(output.digest.Sum(nil))
+	}
+	result["stdout_bytes"], result["stderr_bytes"] = output.total, stderr.total
+	result["stdout_sha256"], result["stderr_sha256"] = stdoutDigest, stderr.Digest()
 	if ctx.Err() != nil {
 		result["interrupted"] = true
 		return result, ctx.Err()
@@ -152,6 +171,7 @@ func (r *Runtime) validationBrokerContext(ctx context.Context, request Request) 
 	}
 
 	b := *r.Validation
+	b.PR = r.PR
 	id := value.String(request.Inputs["operation"])
 	b.Operations = nil
 	for _, op := range r.Validation.Operations {
@@ -173,6 +193,20 @@ func (r *Runtime) validationBrokerContext(ctx context.Context, request Request) 
 			}
 			b.Operations = append(b.Operations, ops...)
 		}
+		if kind, project := projectOperationKind(id); project {
+			if err := admitValidation(request.ValidationProfile, kind); err != nil {
+				return nil, err
+			}
+			projects, err := projectOperations(ctx, r.Directory, b.Config.Locations, id)
+			if err != nil {
+				return nil, err
+			}
+			for _, op := range projects {
+				if op.ID == id {
+					b.Operations = append(b.Operations, op)
+				}
+			}
+		}
 	}
 	return &b, nil
 }
@@ -191,9 +225,6 @@ func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, 
 	if err != nil {
 		return out, err
 	}
-	if len(request.ValidationProfile.TargetedTests) == 0 {
-		return out, errors.New("validation controller requires nonempty accepted targeted_tests")
-	}
 	if r.PR != "" {
 		var err error
 		request, err = r.RefreshStageContext(ctx, request)
@@ -201,7 +232,7 @@ func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, 
 			return out, err
 		}
 	}
-	tools, err := r.RepositoryToolsContext(ctx, false, request)
+	tools, err := r.repositoryToolsContext(ctx, false, request, value.String(request.Inputs["operation"]))
 	if err != nil {
 		return out, err
 	}
