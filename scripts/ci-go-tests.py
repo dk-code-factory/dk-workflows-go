@@ -87,32 +87,52 @@ def validate_execution(expected, rows):
             "dispositions": dispositions, "package_terminals": package_terminals}
 
 
-def run_ci(report_dir, args, target_size=48):
-    if target_size < 1:
-        raise CoverageError("invalid partition size")
-    # The current Linux race job supplies exactly these existing controls. A
-    # caller cannot silently add a test filter or change its timeout/count.
+def validated_profile(args):
+    # Only the two existing Linux job profiles may reach discovery/execution.
+    # Normalization accepts the workflow's separated timeout argument without
+    # accepting extra flags, duplicate controls or a mismatched race mode.
     normalized = []
     index = 0
     while index < len(args):
         token = args[index]
         if token in ("-count", "-timeout", "-parallel"):
             index += 1
+            if index == len(args):
+                raise CoverageError("missing CI test control value")
             token += "=" + args[index]
         normalized.append(token)
         index += 1
-    if sorted(normalized) != sorted(["-race", "-count=1", "-timeout=240s", "-parallel=8"]):
+    profiles = {
+        "linux-race": (["-race", "-count=1", "-timeout=240s", "-parallel=8"], True, 240),
+        "linux-go122": (["-count=1", "-timeout=120s"], False, 120),
+    }
+    selected = next(((name, race, timeout) for name, (flags, race, timeout) in profiles.items()
+                     if sorted(normalized) == sorted(flags)), None)
+    if selected is None:
         raise CoverageError("unsupported CI test controls")
+    forbidden = {"-run", "-skip", "-list", "-fuzz", "-fuzztime", "-fuzzminimizetime",
+                 "-short", "-bench", "-benchtime", "-count", "-timeout", "-parallel",
+                 "-race", "-cpu", "-shuffle", "-failfast", "-json", "-vet",
+                 "-cover", "-covermode", "-coverpkg"}
     for flag in shlex.split(os.environ.get("GOFLAGS", "")):
-        if flag.split("=", 1)[0] in ("-run", "-skip", "-list", "-fuzz", "-short", "-bench", "-count", "-timeout", "-parallel"):
+        name = flag.split("=", 1)[0].replace("-test.", "-", 1)
+        if name in forbidden:
             raise CoverageError("ambient Go test filter/control")
+    return selected
+
+
+def run_ci(report_dir, args, target_size=48):
+    if target_size < 1:
+        raise CoverageError("invalid partition size")
+    profile, race, command_timeout = validated_profile(args)
     report_dir = Path(report_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
     if any(report_dir.iterdir()):
         raise CoverageError("refuse to overwrite CI evidence")
     report = {"schema": 1, "state": "discovering", "complete": False,
               "cwd": str(Path.cwd()), "args": args, "target_size": target_size,
-              "per_command_timeout_seconds": 240, "commands": []}
+              "profile": profile, "race": race,
+              "per_command_timeout_seconds": command_timeout, "commands": []}
     manifest = report_dir / "manifest.json"
 
     def save():
@@ -129,7 +149,7 @@ def run_ci(report_dir, args, target_size=48):
             process = subprocess.Popen(argv, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
             timed_out = False
             try:
-                code = process.wait(timeout=240)
+                code = process.wait(timeout=command_timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 os.killpg(process.pid, signal.SIGKILL)
@@ -143,7 +163,7 @@ def run_ci(report_dir, args, target_size=48):
 
     save()
     try:
-        listed = command(["go", "list", "-race", "-json", "./..."])
+        listed = command(["go", "list", *(["-race"] if race else []), "-json", "./..."])
         if listed["exit"] != 0:
             raise CoverageError("Go package discovery failed")
         packages = list(objects(Path(listed["log"]).read_text()))
