@@ -1,10 +1,12 @@
 package gitstate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"sort"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -117,4 +119,173 @@ func ReconcileSourceEdits(ctx context.Context, store *tasks.Store, workspace *Wo
 		}
 	}
 	return nil
+}
+
+// VerifySourceEditContinuation proves cumulative source effects from an original
+// task snapshot to the current workspace. Each step needs both an immutable
+// applied task observation and its exact receipt in the workspace ownership
+// chain. Neither observed dirt nor the cumulative Owned list supplies a step.
+func VerifySourceEditContinuation(ctx context.Context, store *tasks.Store, workspace *Workspace, directory, activeKey string, anchor, tree, index value.Map) error {
+	if !value.Equal(index, anchor["index"]) {
+		return errors.New("source continuation index/history changed")
+	}
+	// Exact task-local proof retains existing non-workspace compatibility.
+	if value.Equal(tree, anchor["after"]) {
+		return nil
+	}
+	if workspace == nil {
+		return errors.New("cumulative source continuation needs workspace receipt proof")
+	}
+	rows, err := store.SourceEdits("")
+	if err != nil {
+		return err
+	}
+	steps := map[string][]value.Map{}
+	anchorPresent, anchorKey := false, ""
+	receiptKey := func(before, after, paths any) string { return value.MustDigest([]any{before, after, paths}) }
+	for _, row := range rows {
+		intent := value.Obj(value.Obj(row["envelope"])["intent"])
+		if intent["directory"] != directory {
+			continue
+		}
+		disposition := value.Obj(row["observation"])["disposition"]
+		if disposition == "not-applied" {
+			continue
+		}
+		if disposition != "applied" {
+			// The current operation checks authority again after retaining intent,
+			// before changing any file. No sibling uncertainty is projected away.
+			if row["key"] == activeKey && value.Equal(tree, intent["before"]) && value.Equal(index, intent["index"]) {
+				continue
+			}
+			return errors.New("unresolved sibling source effect blocks continuation")
+		}
+		var before, after WorkspaceSnapshot
+		if err = decodeSourceWorkspace(intent["workspace_before"], &before); err != nil {
+			return err
+		}
+		if err = decodeSourceWorkspace(intent["workspace_after"], &after); err != nil {
+			return err
+		}
+		paths := []string{}
+		for _, raw := range value.List(intent["changes"]) {
+			change := value.Obj(raw)
+			paths = append(paths, value.String(change["path"]))
+			if previous := value.String(change["previous_path"]); previous != "" {
+				paths = append(paths, previous)
+			}
+		}
+		sort.Strings(paths)
+		if !value.Equal(paths, changedWorkspacePaths(before, after)) {
+			return errors.New("source ownership receipt paths changed")
+		}
+		key := receiptKey(value.MustDigest(before), value.MustDigest(after), paths)
+		steps[key] = append(steps[key], intent)
+		if row["key"] == activeKey && value.Equal(intent, anchor) {
+			anchorPresent, anchorKey = true, key
+		}
+	}
+	if !anchorPresent {
+		return errors.New("original source continuation receipt unavailable")
+	}
+	unlock, err := storage.Lock(ctx, filepath.Join(workspace.root, ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	record, err := workspace.load()
+	if err != nil {
+		return err
+	}
+	if record.State != "ready" || record.Recreating || record.Directory != directory {
+		return errors.New("source continuation workspace changed")
+	}
+	if err = workspace.verifyIdentity(ctx, record); err != nil {
+		return err
+	}
+	current, err := inspectWorkspaceWithModes(ctx, directory, record.Expected)
+	if err != nil {
+		return err
+	}
+	if !value.Equal(current, record.Expected) {
+		return errors.New("foreign workspace changes block source continuation")
+	}
+	entries := value.Map{}
+	for path, file := range current.Files {
+		if len(file.Index) > 0 {
+			entries[path] = file.Index
+		}
+	}
+	if !value.Equal(index, value.Map{"head": current.Head, "ref": current.Ref, "staged": current.Staged, "entries": entries}) {
+		return errors.New("source continuation index proof changed")
+	}
+	receipts := []value.Map{}
+	anchorOwned := false
+	for id := record.Receipt; id != ""; {
+		receipt, err := workspace.readEvidence("receipts", id)
+		if err != nil {
+			return err
+		}
+		receipts = append(receipts, receipt)
+		anchorOwned = anchorOwned || receiptKey(receipt["before"], receipt["after"], receipt["paths"]) == anchorKey
+		id = value.String(receipt["previous"])
+	}
+	if !anchorOwned {
+		return errors.New("original task effect lacks workspace ownership receipt")
+	}
+	var target WorkspaceSnapshot
+	if err = decodeSourceWorkspace(anchor["workspace_after"], &target); err != nil {
+		return err
+	}
+	targetHash, currentHash := value.MustDigest(target), value.MustDigest(current)
+	observed := tree
+	for _, receipt := range receipts {
+		if currentHash == targetHash && value.Equal(observed, anchor["after"]) {
+			break
+		}
+		if receipt["after"] != currentHash {
+			return errors.New("source continuation receipt chain changed")
+		}
+		var selected value.Map
+		for _, intent := range steps[receiptKey(receipt["before"], receipt["after"], receipt["paths"])] {
+			if value.Equal(observed, intent["after"]) && value.Equal(index, intent["index"]) {
+				if selected != nil && !value.Equal(selected["before"], intent["before"]) {
+					return errors.New("ambiguous cumulative source receipt")
+				}
+				selected = intent
+			}
+		}
+		if selected == nil {
+			return errors.New("workspace effect lacks applied source continuation proof")
+		}
+		observed = value.Obj(selected["before"])
+		currentHash = value.String(receipt["before"])
+	}
+	if currentHash != targetHash || !value.Equal(observed, anchor["after"]) {
+		return errors.New("source continuation does not reach original task output")
+	}
+	fresh, err := tasks.SourceEffectTree(ctx, directory)
+	if err != nil || !value.Equal(fresh.Resources, tree) {
+		return errors.Join(err, errors.New("source changed during cumulative ownership proof"))
+	}
+	return nil
+}
+
+func decodeSourceWorkspace(raw any, snapshot *WorkspaceSnapshot) error {
+	if err := decodeSourceJSON(raw, snapshot); err != nil {
+		return err
+	}
+	if snapshot.Files == nil || snapshot.Staged == nil || snapshot.Head == "" || snapshot.Ref == "" {
+		return errors.New("missing source workspace snapshot")
+	}
+	return nil
+}
+func decodeSourceJSON(raw any, target any) error {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(target)
 }

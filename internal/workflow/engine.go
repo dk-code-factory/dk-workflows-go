@@ -26,6 +26,7 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 }
 
 type Request struct {
+	workspace                 *gitstate.Workspace // private controller capability, never assignment input
 	implementation            *implementationSession
 	editBaseline              value.Map
 	editAllowed               bool
@@ -646,6 +647,7 @@ func (e *Engine) leaf(ctx context.Context, request Request) (Outcome, error) {
 }
 
 func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, error) {
+	request.workspace = e.Workspace
 	request, err := bindStageInputs(request)
 	if err != nil {
 		return request, err

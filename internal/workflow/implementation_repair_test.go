@@ -4,17 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	agents "github.com/dkropachev/universal-ai-sdk"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 func TestManagedImplementationOrdinaryModeRecoveryAndOwnershipGap(t *testing.T) {
@@ -97,13 +100,17 @@ func TestManagedImplementationOrdinaryModeRecoveryAndOwnershipGap(t *testing.T) 
 func TestManagedImplementationRestrictiveUmask(t *testing.T) {
 	if os.Getenv("DK_TEST_IMPLEMENTATION_UMASK") != "child" {
 		t.Parallel()
-		cmd := exec.Command("sh", "-c", `umask 077; exec "$@"`, "sh", os.Args[0], "-test.run=^TestManagedImplementationRestrictiveUmask$", "-test.v")
-		cmd.Env = append(os.Environ(), "DK_TEST_IMPLEMENTATION_UMASK=child")
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		cmd := implementationUmaskCommand(ctx, "-test.run=^TestManagedImplementationRestrictiveUmask$", "-test.timeout=55s", "-test.v")
+		defer stopImplementationChild(cmd)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("isolated umask regression: %v\n%s", err, output)
 		}
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
 	t.Run("development", TestDevelopmentControllerManagedImplementationChildAllKindsAndRestart)
 	for _, kind := range []string{"add", "rename"} {
 		t.Run(kind, func(t *testing.T) {
@@ -120,7 +127,7 @@ func TestManagedImplementationRestrictiveUmask(t *testing.T) {
 				}
 				return nil
 			}
-			if out, err := f.execute(); err == nil || out.Complete {
+			if out, err := f.executeContext(ctx); err == nil || out.Complete {
 				t.Fatal(out, err)
 			}
 			for _, path := range []string{"nested", "nested/deeper"} {
@@ -129,11 +136,11 @@ func TestManagedImplementationRestrictiveUmask(t *testing.T) {
 					t.Fatal("incorrect created parent mode", path, info, err)
 				}
 			}
-			if err := f.runtime.ReconcileImplementationEffects(context.Background()); err != nil {
+			if err := f.runtime.ReconcileImplementationEffects(ctx); err != nil {
 				t.Fatal(err)
 			}
 			before, _ := f.store.Read()
-			if err := f.runtime.ReconcileImplementationEffects(context.Background()); err != nil {
+			if err := f.runtime.ReconcileImplementationEffects(ctx); err != nil {
 				t.Fatal(err)
 			}
 			after, _ := f.store.Read()
@@ -144,7 +151,7 @@ func TestManagedImplementationRestrictiveUmask(t *testing.T) {
 			if err != nil || len(rows) != 1 || value.Obj(rows[0]["observation"])["disposition"] != "applied" {
 				t.Fatal(rows, err)
 			}
-			if _, err = f.workspace.Recover(context.Background()); err != nil {
+			if _, err = f.workspace.Recover(ctx); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -426,5 +433,85 @@ func TestDevelopmentOwnedOutputsDoNotHideNewApplicableEvidence(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func implementationUmaskCommand(ctx context.Context, args ...string) *exec.Cmd {
+	argv := append([]string{"-c", `umask 077; exec "$@"`, "sh", os.Args[0]}, args...)
+	command := exec.CommandContext(ctx, "sh", argv...)
+	command.Env = append(os.Environ(), "DK_TEST_IMPLEMENTATION_UMASK=child")
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.WaitDelay = time.Second
+	command.Cancel = func() error { return stopImplementationChild(command) }
+	return command
+}
+func stopImplementationChild(command *exec.Cmd) error {
+	if command.Process == nil {
+		return os.ErrProcessDone
+	}
+	err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return os.ErrProcessDone
+	}
+	return err
+}
+
+func TestImplementationUmaskCancellationKillsAndJoins(t *testing.T) {
+	if root := os.Getenv("DK_TEST_IMPLEMENTATION_STALL"); root != "" {
+		child := exec.Command("sleep", "60")
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer child.Wait()
+		if err := os.WriteFile(filepath.Join(root, "ready"), []byte(strconv.Itoa(child.Process.Pid)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		return
+	}
+	t.Parallel()
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := implementationUmaskCommand(ctx, "-test.run=^TestImplementationUmaskCancellationKillsAndJoins$", "-test.timeout=9s")
+	command.Env = append(command.Env, "DK_TEST_IMPLEMENTATION_STALL="+root)
+	defer stopImplementationChild(command)
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if _, err := os.Stat(filepath.Join(root, "ready")); err == nil {
+				cancel()
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	output, err := command.CombinedOutput()
+	cancel()
+	<-joined
+	if err == nil || command.ProcessState == nil {
+		t.Fatal("cancellation did not kill and join child", err, string(output))
+	}
+	marker, readErr := os.ReadFile(filepath.Join(root, "ready"))
+	if readErr != nil {
+		t.Fatal("child never reached stall", readErr, string(output))
+	}
+	pid, parseErr := strconv.Atoi(string(marker))
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	alive, observeErr := projectFixtureWaitStopped(time.Second, func() (bool, error) { return projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile) })
+	if observeErr != nil || alive {
+		t.Fatal("umask descendant survived bounded cancellation", pid, alive, observeErr)
+	}
+	if err = syscall.Kill(command.Process.Pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatal("parent did not reap umask child", err)
 	}
 }

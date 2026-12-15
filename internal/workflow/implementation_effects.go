@@ -177,7 +177,17 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 		return nil, err
 	}
 	if !value.Equal(before.Resources, s.baseline["tree"]) || !value.Equal(index, s.baseline["index"]) {
-		return nil, errors.New("source or index changed outside accepted effects; reconcile foreign work")
+		anchor := value.Obj(s.baseline["projection_anchor"])
+		if anchor == nil {
+			return nil, errors.New("source or index changed outside accepted effects; reconcile foreign work")
+		}
+		if err = gitstate.VerifySourceEditContinuation(ctx, s.store, s.workspace, directory, s.capture.Key, anchor, before.Resources, index); err != nil {
+			return nil, err
+		}
+		if err = verifyImplementationSourceScope(request, anchor, before.Resources, resolved.Routes); err != nil {
+			return nil, err
+		}
+		s.baseline["tree"] = before.Resources
 	}
 	if err = verifyPlannedSources(before, resolved.Physical, false); err != nil {
 		return nil, err
@@ -253,6 +263,9 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 	receipt, observeErr := observeImplementationEffect(observeCtx, s.store, s.workspace, s.capture.Key, id, intent)
 	if value.Obj(receipt)["disposition"] == "applied" {
 		s.baseline["tree"] = after
+		// Match BeginSourceEdit's durable JSON normalization, including typed
+		// action/workspace snapshots; the original persisted intent stays intact.
+		s.baseline["projection_anchor"] = value.Clone(intent)
 		if s.ownedReads == nil {
 			s.ownedReads = map[string]bool{}
 		}
@@ -508,16 +521,25 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 		}
 	}
 	if latest != nil {
-		if !value.Equal(tree.Resources, latest["after"]) || !value.Equal(index, latest["index"]) {
-			return nil, nil, nil, errors.New("owned outputs changed; preserve foreign work and reconcile")
+		workspace := request.workspace
+		if workspace == nil && request.implementation != nil {
+			workspace = request.implementation.workspace
 		}
-		// Full tree/index proof above prevents projecting unrelated concurrent work.
+		if err = gitstate.VerifySourceEditContinuation(ctx, d.Store, workspace, d.Directory, key, latest, tree.Resources, index); err != nil {
+			return nil, nil, nil, err
+		}
+		if err = verifyImplementationSourceScope(request, latest, tree.Resources, routes); err != nil {
+			return nil, nil, nil, err
+		}
+		// Exact cumulative receipt proof preserves safety of unselected resources;
+		// the separate source scope check prevents erasing affected sibling outputs.
 		resources = value.Obj(latest["original_resources"])
 		routes = value.Obj(latest["original_routes"])
 		if resources == nil || routes == nil {
 			return nil, nil, nil, fmt.Errorf("missing original source projection")
 		}
 		baseline["original_resources"], baseline["original_routes"] = resources, routes
+		baseline["projection_anchor"] = latest
 		delete(baseline, "original_decision_context")
 		if original := value.Obj(latest["original_decision_context"]); original != nil {
 			baseline["original_decision_context"] = original
@@ -636,8 +658,48 @@ func (r *Runtime) implementationOwnedSourceIntent(ctx context.Context, request R
 			}
 		}
 	}
-	if latest != nil && (!value.Equal(tree.Resources, latest["after"]) || !value.Equal(index, latest["index"])) {
-		return nil, errors.New("foreign source/index changes cannot project decision context")
+	if latest != nil {
+		key := tasks.Key(r.Effects.Subject, request.ID, skill, nil)
+		if err = gitstate.VerifySourceEditContinuation(ctx, r.Effects, r.Workspace, r.Directory, key, latest, tree.Resources, index); err != nil {
+			return nil, err
+		}
+		if err = verifyImplementationSourceScope(request, latest, tree.Resources, nil); err != nil {
+			return nil, err
+		}
 	}
 	return latest, nil
+}
+
+// Cumulative ownership proves every byte, including unselected sources. It does
+// not establish freshness of this task's consumed selection: a sibling effect
+// within that selection must still invalidate the original assignment.
+func verifyImplementationSourceScope(request Request, anchor, current, routes value.Map) error {
+	before := value.Obj(anchor["after"])
+	selected := sourcePaths(request)
+	all := map[string]bool{}
+	for path := range before {
+		all[path] = true
+	}
+	for path := range current {
+		all[path] = true
+	}
+	for path := range all {
+		if value.Equal(before[path], current[path]) {
+			continue
+		}
+		relevant := sourceSelected(path, selected)
+		for logical, raw := range value.Obj(anchor["original_routes"]) {
+			physical := value.String(raw)
+			relevant = relevant || sourceSelected(logical, selected) && (path == physical || strings.HasPrefix(path, physical+"/"))
+		}
+		if relevant {
+			return errors.New("accepted sibling effect changed consumed source scope; needs-refresh")
+		}
+	}
+	for logical, physical := range value.Obj(anchor["original_routes"]) {
+		if routed, exists := routes[logical]; exists && !value.Equal(routed, physical) {
+			return errors.New("consumed source route changed; needs-refresh")
+		}
+	}
+	return nil
 }

@@ -71,6 +71,12 @@ After accepted effects, full source-tree and index proof can project only those
 verified owned outputs to the original input capture. Original before-state,
 reports, native results, task identities and receipts stay unchanged. Unrelated
 or later foreign changes fail that proof and cannot become owned through reuse.
+An unchanged scoped task can also reuse after disjoint accepted sibling effects.
+Go proves a contiguous suffix with both applied task artifacts and the existing
+workspace ownership receipt chain, while checking the complete current source,
+index and history. Changed consumed paths, routes or modes still invalidate the
+task. An active task can advance its next-effect baseline through the same proof;
+its original capture, native invocation and consumed allowances stay unchanged.
 Current and impending effect paths participate in repository decision and typed
 knowledge selection. Owned outputs can change automatic query paths; projection
 to the original query identity requires exact source/index proof and unchanged

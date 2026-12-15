@@ -30,6 +30,7 @@ type implementationFixture struct {
 	sdk          *SDKWorker
 	request      Request
 	calls        int
+	nativeCalls  int
 	effects      []fileEffect
 	fault        func(string) error
 	beforeEffect func(context.Context, agents.Request, agents.Tool, fileEffect) error
@@ -111,8 +112,11 @@ func newImplementationFixture(t *testing.T) *implementationFixture {
 	return f
 }
 func (f *implementationFixture) execute() (Outcome, error) {
+	return f.executeContext(context.Background())
+}
+func (f *implementationFixture) executeContext(ctx context.Context) (Outcome, error) {
 	e := Engine{Repository: f.runtime.Repository, Workspace: f.workspace, Config: config.Loader{Locations: f.loc}, Worker: f.managed, ReconcileEffects: f.runtime.ReconcileImplementationEffects}
-	return e.Execute(context.Background(), f.request)
+	return e.Execute(ctx, f.request)
 }
 func allImplementationEffects() []fileEffect {
 	hash := value.Hash([]byte("before\n"))
