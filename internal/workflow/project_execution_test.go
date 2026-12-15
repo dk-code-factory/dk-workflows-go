@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -169,11 +170,11 @@ func independentProjectTeardown(t *testing.T, stop string, pidFiles ...string) f
 				if err != nil || pid <= 1 || pid == os.Getpid() {
 					continue
 				}
-				if err = syscall.Kill(pid, 0); err != nil {
-					continue
+				alive, err := projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile)
+				if err != nil {
+					t.Error("independent child observation", err)
 				}
-				state, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-				if strings.Contains(string(state), ") Z ") {
+				if !alive && err == nil {
 					continue
 				}
 				running = true
@@ -271,11 +272,8 @@ func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(
 			}
 			// A killed adopted child can remain a zombie until PID1 reaps it;
 			// it cannot run or keep an output descriptor alive.
-			if err := syscall.Kill(pid, 0); err == nil {
-				state, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-				if !strings.Contains(string(state), ") Z ") {
-					t.Fatal("compiled test descendant survived process-group cleanup", pid, string(state))
-				}
+			if alive, err := projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile); err != nil || alive {
+				t.Fatal("compiled test descendant survived process-group cleanup", pid, alive, err)
 			}
 			status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), GoTestOperationID(selected))
 			if err != nil || value.Obj(status)["state"] != "terminal" || value.Obj(value.Obj(status)["receipt"])["execution_id"] != got["execution_id"] {
@@ -501,11 +499,8 @@ func main(){if len(os.Args)>1&&os.Args[1]=="child"{_ = os.WriteFile(` + strconv.
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if err := syscall.Kill(pid, 0); err == nil {
-		state, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if !strings.Contains(string(state), ") Z ") {
-			t.Fatal("pipe-owning child survived cleanup", pid, string(state))
-		}
+	if alive, err := projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile); err != nil || alive {
+		t.Fatal("pipe-owning child survived cleanup", pid, alive, err)
 	}
 	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), "go-build")
 	if err != nil || value.Obj(status)["state"] != "terminal" || !value.Text(value.Obj(value.Obj(status)["receipt"])["execution_error"]) {
@@ -727,5 +722,111 @@ func TestProjectExecutionIndependentFixtureTeardown(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("independent teardown did not terminate fixture")
+	}
+}
+
+// A successful kill(0) and a later proc read are distinct observations: PID1
+// can reap an adopted killed child between them. Missing proc state is exited,
+// while unreadable/malformed evidence must not silently waive a live survivor.
+func projectFixtureChildRunning(pid int, signal func(int, syscall.Signal) error, read func(string) ([]byte, error)) (bool, error) {
+	if err := signal(pid, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		return false, err
+	}
+	if runtime.GOOS != "linux" {
+		return true, nil
+	}
+	state, err := read(fmt.Sprintf("/proc/%d/stat", pid))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, tail, ok := strings.Cut(string(state), ") ")
+	if !ok || len(tail) < 2 {
+		return false, errors.New("malformed child process state")
+	}
+	return tail[0] != 'Z' && tail[0] != 'X', nil
+}
+
+func TestProjectExecutionChildObservationHandlesReaping(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux proc observation fixture")
+	}
+	for _, fixture := range []struct {
+		name, state        string
+		readErr, signalErr error
+		alive, wantErr     bool
+	}{
+		{"reaped between observations", "", os.ErrNotExist, nil, false, false},
+		{"already reaped", "", nil, syscall.ESRCH, false, false},
+		{"zombie", "123 (fixture) Z 1", nil, nil, false, false},
+		{"live survivor", "123 (fixture) S 1", nil, nil, true, false},
+		{"unreadable", "", os.ErrPermission, nil, false, true},
+		{"malformed", "", nil, nil, false, true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			alive, err := projectFixtureChildRunning(123, func(int, syscall.Signal) error { return fixture.signalErr }, func(string) ([]byte, error) { return []byte(fixture.state), fixture.readErr })
+			if alive != fixture.alive || (err != nil) != fixture.wantErr {
+				t.Fatal(alive, err)
+			}
+		})
+	}
+}
+
+func TestProjectExecutionSelectedControllerAvoidsUnrelatedPreparationAndPinsTool(t *testing.T) {
+	// Serial: replace PATH with a compiled Go-tool fixture. Its execution log
+	// proves controller selection avoids metadata; SDK still prepares its catalog.
+	marker := filepath.Join(t.TempDir(), "executions")
+	replace := filepath.Join(t.TempDir(), "replace-tool")
+	source := `package main
+import("os";"strings")
+func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString(strings.Join(os.Args[1:]," ")+"\n");_ = f.Close();if len(os.Args)<2||os.Args[1]!="build"{os.Exit(99)};if _,e:=os.Stat(` + strconv.Quote(replace) + `);e==nil{executable,e:=os.Executable();if e!=nil{os.Exit(4)};p:=executable+".replacement";if os.WriteFile(p,[]byte("#!/bin/sh\nexit 0\n"),0700)!=nil||os.Rename(p,executable)!=nil{os.Exit(3)}}}
+`
+	directory := nativeProjectToolFixture(t, source, "go")
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	r, request := nativeValidationFixture(t, "local", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, selected)
+	request.Invocation = config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}
+	request.Inputs = value.Map{"operation": "go-build"}
+	if _, err := r.captureValidation(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.runValidation(context.Background(), request)
+	if err != nil || !out.Complete {
+		t.Fatal("selected controller", out, err)
+	}
+	calls, err := os.ReadFile(marker)
+	if err != nil || string(calls) != "build -mod=readonly -p=1 -o "+os.DevNull+" ./...\n" {
+		t.Fatal("controller prepared unrelated native operations", string(calls), err)
+	}
+	request.ID = "SDK-full-catalog"
+	cfg := projectSDKTools(t, r, request, agents.Codex)
+	calls, err = os.ReadFile(marker)
+	if err != nil || !strings.Contains(string(calls), "list -e -json -deps -test") {
+		t.Fatal("SDK lost original exact-test preparation", string(calls), err)
+	}
+	if err = os.WriteFile(replace, []byte("replace"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), "go-build")
+	got := value.Obj(result)
+	if err == nil || got["process_started"] != true || value.Int(got["exit_status"]) != 0 || got["tool_current"] != false || value.Obj(got["execution_receipt"]) == nil {
+		t.Fatal("tool movement lost receipt or established success", got, err)
+	}
+	before, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = runValidation(validationTool(t, cfg.Tools, "run_validation"), "go-build"); err == nil {
+		t.Fatal("delivered capability admitted replacement script")
+	}
+	after, err := os.ReadFile(marker)
+	if err != nil || string(before) != string(after) {
+		t.Fatal("replacement tool reached native dispatch", err)
 	}
 }

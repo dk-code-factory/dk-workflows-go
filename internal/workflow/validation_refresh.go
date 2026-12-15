@@ -16,12 +16,25 @@ import (
 // session can refresh only the same accepted authority, selectors and source
 // scope. It does not modify the request, native claims, retries or task budgets.
 func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agents.Tool, map[string]ValidationEffect, error) {
+	return r.validationToolsForOperation(ctx, request, "")
+}
+
+func (r *Runtime) validationToolsForOperation(ctx context.Context, request Request, selectedOperation string) ([]agents.Tool, map[string]ValidationEffect, error) {
 	effects := map[string]ValidationEffect{}
 	for _, op := range r.Validation.Operations {
 		effects[op.ID] = op.Effect
 	}
 	if !r.Validation.GoTests {
-		tools, err := r.Validation.Tools(ctx, request)
+		b := *r.Validation
+		if selectedOperation != "" {
+			b.Operations = nil
+			for _, op := range r.Validation.Operations {
+				if op.ID == selectedOperation {
+					b.Operations = append(b.Operations, op)
+				}
+			}
+		}
+		tools, err := b.Tools(ctx, request)
 		return tools, effects, err
 	}
 	profile, err := config.DecodeValidationProfile(value.Clone(request.ValidationProfile))
@@ -82,6 +95,9 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	}
 	ids := []string{}
 	for id := range counts {
+		if selectedOperation != "" && id != selectedOperation {
+			continue
+		}
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -161,6 +177,9 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 		projectBatch, projectBatchErr = map[string]ValidationOperation{}, nil
 		selectedProjects := []string{}
 		for _, id := range projectIDs {
+			if selectedOperation != "" && id != selectedOperation {
+				continue
+			}
 			kind, _ := projectOperationKind(id)
 			if admitValidation(profile, kind) == nil {
 				selectedProjects = append(selectedProjects, id)

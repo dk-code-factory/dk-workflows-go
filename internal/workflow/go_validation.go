@@ -231,7 +231,7 @@ func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, 
 			return out, err
 		}
 	}
-	tools, err := r.RepositoryToolsContext(ctx, false, request)
+	tools, err := r.repositoryToolsContext(ctx, false, request, value.String(request.Inputs["operation"]))
 	if err != nil {
 		return out, err
 	}

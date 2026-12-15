@@ -26,8 +26,9 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-// This is the sole Go project process boundary. Both argument forms are fixed
-// here, scoped to the same accepted package, with an identical environment.
+// This metadata adapter selects a private recipe for the accepted Go package.
+// projectCommand.arguments owns argv; projectProcessCommand constructs native
+// commands, and runProjectProcess supervises metadata and validation execution.
 func goValidationCommand(ctx context.Context, directory string, test config.GoTestSelection, metadata bool, environment []string, stdout, stderr io.Writer) ([]string, int, error) {
 	recipe := projectCommand{recipe: "go-test", test: test}
 	if metadata {

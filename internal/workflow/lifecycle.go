@@ -20,8 +20,15 @@ func (r *Runtime) RepositoryTools(write bool, request Request) ([]agents.Tool, e
 }
 
 // RepositoryToolsContext carries workflow cancellation through initial native
-// metadata admission. Production SDK and deterministic controllers use it.
+// metadata admission for SDK delivery. Deterministic controllers share the
+// private implementation with their already selected validation operation.
 func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, request Request) ([]agents.Tool, error) {
+	return r.repositoryToolsContext(ctx, write, request, "")
+}
+
+// A deterministic validation controller prepares only its already selected ID;
+// SDK delivery uses the complete original catalog through RepositoryToolsContext.
+func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, request Request, selectedOperation string) ([]agents.Tool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -74,7 +81,7 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 		}
 	}
 	if r.Validation != nil {
-		validation, effects, err := r.validationTools(ctx, request)
+		validation, effects, err := r.validationToolsForOperation(ctx, request, selectedOperation)
 		if err != nil {
 			return nil, err
 		}

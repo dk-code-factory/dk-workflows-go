@@ -71,11 +71,25 @@ func productionProcessViolations(fset *token.FileSet, path string, file *ast.Fil
 			})
 		}
 	}
-	execAlias := ""
+	execAlias, syscallAlias, osAlias := "", "", ""
 	for _, i := range file.Imports {
 		p, _ := strconv.Unquote(i.Path.Value)
-		if p == "syscall" && filepath.ToSlash(path) != "internal/storage/storage.go" && filepath.ToSlash(path) != "internal/workflow/project_process.go" {
-			report("%s: process syscalls must not bypass the command boundary", path)
+		if p == "syscall" || p == "os" {
+			alias := p
+			if i.Name != nil {
+				alias = i.Name.Name
+			}
+			if alias == "." || alias == "_" {
+				report("%s: disallowed %s import alias", path, p)
+			}
+			if p == "syscall" {
+				syscallAlias = alias
+				if filepath.ToSlash(path) != "internal/storage/storage.go" && filepath.ToSlash(path) != "internal/workflow/project_process.go" {
+					report("%s: process syscalls must not bypass the command boundary", path)
+				}
+			} else {
+				osAlias = alias
+			}
 		}
 		if p == "os/exec" {
 			execAlias = "exec"
@@ -96,10 +110,10 @@ func productionProcessViolations(fset *token.FileSet, path string, file *ast.Fil
 		if !ok {
 			return true
 		}
-		if id.Name == "os" && s.Sel.Name == "StartProcess" {
+		if osAlias != "" && id.Name == osAlias && s.Sel.Name == "StartProcess" {
 			report("%s: os.StartProcess bypasses runtime boundary", fset.Position(s.Pos()))
 		}
-		if id.Name == "syscall" && filepath.ToSlash(path) == "internal/workflow/project_process.go" {
+		if syscallAlias != "" && id.Name == syscallAlias && filepath.ToSlash(path) == "internal/workflow/project_process.go" {
 			switch s.Sel.Name {
 			case "SysProcAttr", "Kill", "SIGKILL", "ESRCH":
 			default:
@@ -193,6 +207,36 @@ func TestProductionProcessBoundaryRejectsCmdConstruction(t *testing.T) {
 			}
 			violations := 0
 			productionProcessViolations(fset, "internal/workflow/project_process.go", file, func(string, ...any) { violations++ })
+			if (violations == 0) != fixture.allowed {
+				t.Fatalf("allowed=%v violations=%d", fixture.allowed, violations)
+			}
+		})
+	}
+}
+
+func TestProductionProcessBoundaryResolvesSyscallAliases(t *testing.T) {
+	t.Parallel()
+	for _, fixture := range []struct {
+		name, path, source string
+		allowed            bool
+	}{
+		{"aliased exec", "internal/workflow/project_process.go", `package workflow;import sc "syscall";func escape(){_ = sc.Exec("/bin/sh",[]string{"sh"},nil)}`, false},
+		{"dot exec", "internal/workflow/project_process.go", `package workflow;import . "syscall";func escape(){_ = Exec("/bin/sh",[]string{"sh"},nil)}`, false},
+		{"blank syscall", "internal/workflow/project_process.go", `package workflow;import _ "syscall"`, false},
+		{"aliased lifecycle", "internal/workflow/project_process.go", `package workflow;import sc "syscall";func cleanup(){_ = sc.Kill(-123,sc.SIGKILL);_ = sc.ESRCH;_ = sc.SysProcAttr{Setpgid:true}}`, true},
+		{"aliased storage", "internal/storage/storage.go", `package storage;import sc "syscall";func lock(){_ = sc.Flock(123,sc.LOCK_EX|sc.LOCK_NB)}`, true},
+		{"dot storage", "internal/storage/storage.go", `package storage;import . "syscall";func lock(){_ = Flock(123,LOCK_EX)}`, false},
+		{"other syscall import", "internal/workflow/other.go", `package workflow;import sc "syscall";func escape(){_ = sc.Exec("/bin/sh",nil,nil)}`, false},
+		{"aliased os launch", "internal/workflow/project_process.go", `package workflow;import o "os";func escape(){_,_ = o.StartProcess("/bin/sh",nil,nil)}`, false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "fixture.go", fixture.source, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			violations := 0
+			productionProcessViolations(fset, fixture.path, file, func(string, ...any) { violations++ })
 			if (violations == 0) != fixture.allowed {
 				t.Fatalf("allowed=%v violations=%d", fixture.allowed, violations)
 			}

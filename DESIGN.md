@@ -652,7 +652,10 @@ tools cannot fall back to an interpreter. Native executable files must be bounde
 ELF/Mach-O files; their resolved path and bytes are pinned before dispatch and
 checked afterward. Header classification and streaming SHA-256 use the same
 no-follow bounded descriptor with replacement/modification checks. A single
-refresh batches admitted recipe discovery and tool identities; execution and
+refresh batches admitted recipe discovery and tool identities; a deterministic
+controller prepares only its selected operation, while SDK delivery retains the
+complete original catalog. The intent reuses the same-call fresh source/tool
+observation; native launch and
 post-execution freshness still read current bytes without a cross-request cache.
 Models choose only an admitted operation ID. Additional
 ecosystems and exact Cargo selection require another verified adapter. Broad

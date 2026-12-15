@@ -116,10 +116,10 @@ func (b *ValidationBroker) executeProject(ctx context.Context, request Request, 
 	if op.command == nil {
 		return op.Execute(ctx)
 	}
-	tool, err := projectCommandIdentity(ctx, *op.command)
-	if err != nil {
-		return nil, err
-	}
+	// The broker just captured this descriptor identity in current consumed
+	// sources. Reuse that same-call observation for the intent; the actual
+	// process launch and post-execution checks independently read current bytes.
+	tool := source.Tool
 	if !value.Equal(tool, op.tool) {
 		return nil, errors.New("project tool changed; execution permission needs-refresh")
 	}
