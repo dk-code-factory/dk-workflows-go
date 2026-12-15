@@ -16,6 +16,12 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+type integrationMovementError struct{}
+
+func (*integrationMovementError) Error() string {
+	return "remote moved during locked source effect; reconcile outside edit locks"
+}
+
 type integrationRepairKey struct{}
 type integrationDeferRepairKey struct{}
 type integrationBlockedError struct {
@@ -98,6 +104,22 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 	if err = github.RequireWriteAccess(ctx, r.API, pin.Pull); err != nil {
 		return pin, err
 	}
+	// A broker already holding physical edit locks must not enter integration
+	// recursively. It still consumes this Request's live lifecycle authority and
+	// proves current remote objects reachable; new movement pauses this effect
+	// until the outer controller can integrate after the locks are released.
+	if ctx.Value(sourceEffectLockedKey{}) == true {
+		head, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+		if e != nil {
+			return pin, e
+		}
+		for _, remote := range []string{pin.Pull.Head, pin.Pull.BaseTip} {
+			if _, e = tasks.Git(ctx, r.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", remote, head); e != nil {
+				return pin, &integrationMovementError{}
+			}
+		}
+		return pin, nil
+	}
 	if err = r.reconcileIntegrationPublications(ctx, request); err != nil {
 		return pin, err
 	}
@@ -111,16 +133,15 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 		if e != nil {
 			return pin, e
 		}
-		if pending.Evidence == value.MustDigest(pin.Pull) && integrationUnrelated(request, pending) {
+		if pending.Evidence != value.MustDigest(pin.Pull) {
+			if err = r.Workspace.SupersedeUnappliedIntegration(ctx, pending.ID); err != nil {
+				return pin, err
+			}
+			conflict = nil
+			result.State = "superseded"
+		} else if integrationUnrelated(request, pending) {
 			return pin, nil
 		}
-	}
-	if conflict != nil && conflict.Plan.Evidence != value.MustDigest(pin.Pull) {
-		if err = r.Workspace.SupersedeUnappliedIntegration(ctx, conflict.Plan.ID); err != nil {
-			return pin, err
-		}
-		conflict = nil
-		result.State = "not-applied"
 	}
 	if conflict != nil && ctx.Value(integrationDeferRepairKey{}) == true {
 		return pin, integrationBlocked(conflict.Plan, conflict)
@@ -245,7 +266,11 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 		}
 		changes := []policies.Change{}
 		proposed := map[string]string{}
-		for _, c := range plan.Changes {
+		phaseChanges, e := gitstate.IntegrationPhaseChanges(call, r.Directory, plan, phase)
+		if e != nil {
+			return e
+		}
+		for _, c := range phaseChanges {
 			kind := "modify"
 			if c.BeforeHash == "" {
 				kind = "add"
@@ -269,7 +294,7 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 			}
 		}
 		candidate := request
-		candidate.Inputs = value.Merge(request.Inputs, value.Map{"external_integration": value.Map{"id": plan.ID, "ours": plan.Ours, "theirs": plan.Theirs, "target": plan.Target, "base": plan.Base, "tree": plan.Tree, "repair_evidence": plan.RepairEvidence, "remote": plan.Evidence}})
+		candidate.Inputs = value.Merge(request.Inputs, value.Map{"external_integration": value.Map{"id": plan.ID, "ours": plan.Ours, "theirs": plan.Theirs, "target": plan.Target, "base": plan.Base, "tree": plan.Tree, "repair_evidence": plan.RepairEvidence, "repair_history": plan.RepairHistory, "remote": plan.Evidence}})
 		if consume := transitions[phase]; consume != nil {
 			return consume(call)
 		}
@@ -279,7 +304,7 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 			return prepareErr
 		}
 		candidate = r.bindActionGate(candidate, call)
-		consume, prepareErr := r.prepareIntegrationAction(call, candidate, policies.Action{Boundary: phase, Changes: changes, Evidence: value.MustDigest(candidate.Inputs["external_integration"])}, proposed)
+		consume, prepareErr := r.prepareIntegrationAction(call, candidate, policies.Action{Boundary: phase, Changes: changes, Evidence: value.MustDigest(candidate.Inputs["external_integration"])}, proposed, integrationWorkingEffects(plan))
 		if prepareErr == nil {
 			transitions[phase] = consume
 		}
@@ -382,10 +407,28 @@ func (r *Runtime) repairExternalConflict(ctx context.Context, parent Request, pl
 	if blocked != nil {
 		return blocked
 	}
-	return r.Workspace.ResolveIntegrationConflicts(ctx, plan.ID, resolutions)
+	if err := r.Workspace.ResolveIntegrationConflicts(ctx, plan.ID, resolutions); err != nil {
+		return err
+	}
+	if r.integrationFault != nil {
+		return r.integrationFault("after-repair")
+	}
+	return nil
 }
 
 func (r *Runtime) verifyIntegrationRepairs(ctx context.Context, parent Request, plan gitstate.IntegrationPlan) error {
+	originals, err := r.Workspace.IntegrationRepairs(plan)
+	if err != nil {
+		return err
+	}
+	for _, original := range originals {
+		if err := r.verifyIntegrationRepairOriginal(ctx, parent, original); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (r *Runtime) verifyIntegrationRepairOriginal(ctx context.Context, parent Request, plan gitstate.IntegrationPlan) error {
 	for path, proof := range plan.RepairProofs {
 		if plan.RepairEvidence[path] != value.MustDigest(proof) || proof.Assignment == "" || proof.Native == nil {
 			return errors.New("integration repair lost original attributable native proof")
@@ -437,7 +480,7 @@ func (r *Runtime) verifyIntegrationRepairs(ctx context.Context, parent Request, 
 	return nil
 }
 
-func (r *Runtime) prepareIntegrationAction(ctx context.Context, request Request, action policies.Action, proposed map[string]string) (func(context.Context) error, error) {
+func (r *Runtime) prepareIntegrationAction(ctx context.Context, request Request, action policies.Action, proposed map[string]string, observedChanges ...[]policies.Change) (func(context.Context) error, error) {
 	g := request.actionGate
 	if g == nil {
 		return nil, errors.New("integration lacks current action authority")
@@ -467,5 +510,26 @@ func (r *Runtime) prepareIntegrationAction(ctx context.Context, request Request,
 			}
 		}
 	}
-	return prepareActionTransition(ctx, request, action)
+	return prepareActionTransition(ctx, request, action, observedChanges...)
+}
+
+func integrationWorkingEffects(plan gitstate.IntegrationPlan) []policies.Change {
+	changes := []policies.Change{}
+	for _, c := range plan.Changes {
+		if c.BeforeHash == c.AfterHash && c.BeforeMode == c.AfterMode {
+			continue
+		}
+		kind := "modify"
+		if c.BeforeHash == "" {
+			kind = "add"
+		}
+		if c.AfterHash == "" {
+			kind = "delete"
+		}
+		if c.BeforeHash == c.AfterHash {
+			kind = "mode"
+		}
+		changes = append(changes, policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode})
+	}
+	return changes
 }

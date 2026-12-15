@@ -252,7 +252,7 @@ func actionSourceEvidence(ctx context.Context, directory string, request Request
 // prepareActionTransition preserves exact original source-bound answers across
 // the controller's own multi-path integration. Current policy/source routes and
 // answer originals are consumed again at every effect; models cannot obtain it.
-func prepareActionTransition(ctx context.Context, request Request, action policies.Action) (func(context.Context) error, error) {
+func prepareActionTransition(ctx context.Context, request Request, action policies.Action, observedChanges ...[]policies.Change) (func(context.Context) error, error) {
 	g := request.actionGate
 	if g == nil {
 		return nil, errors.New("transition requires prepared controller authority")
@@ -264,7 +264,11 @@ func prepareActionTransition(ctx context.Context, request Request, action polici
 	action.Evidence = value.MustDigest(value.Map{"effect": action.Evidence, "consumed": evidence})
 	c := policyWriteContext(request, nil)
 	c.Evidence = evidence
-	token, err := policies.PrepareActionTransition(ctx, g.control, request.DecisionPolicies, g.resolver, c, action)
+	effects := action.Changes
+	if len(observedChanges) > 0 {
+		effects = observedChanges[0]
+	}
+	token, err := policies.PrepareActionTransitionWithEffects(ctx, g.control, request.DecisionPolicies, g.resolver, c, action, effects)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +286,7 @@ func prepareActionTransition(ctx context.Context, request Request, action polici
 			return nil, err
 		}
 		allowed := map[string]bool{}
-		for _, c := range action.Changes {
+		for _, c := range effects {
 			for _, path := range c.Endpoints() {
 				allowed[path] = true
 			}
@@ -307,7 +311,7 @@ func prepareActionTransition(ctx context.Context, request Request, action polici
 				return nil, errors.New("consumed source changed outside authorized transition")
 			}
 			expected := any(value.Map{"kind": "directory", "mode": uint32(0755)})
-			for _, c := range action.Changes {
+			for _, c := range effects {
 				if c.PreviousPath == path && c.Kind == "rename" {
 					expected = nil
 					break
@@ -334,7 +338,7 @@ func prepareActionTransition(ctx context.Context, request Request, action polici
 		}
 		c = policyWriteContext(a.request(request), nil)
 		c.Evidence = evidence
-		original, err = policies.PrepareActionTransition(ctx, a.Control, a.Original.SelectedPolicies, *g.originalResolver, c, action)
+		original, err = policies.PrepareActionTransitionWithEffects(ctx, a.Control, a.Original.SelectedPolicies, *g.originalResolver, c, action, effects)
 		if err != nil {
 			return nil, err
 		}

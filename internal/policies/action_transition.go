@@ -20,13 +20,23 @@ type ActionTransition struct {
 	context  Context
 	action   Action
 	original map[string]*SourceObservations
+	effects  []Change
 }
 
 func PrepareActionTransition(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, a Action) (*ActionTransition, error) {
+	return PrepareActionTransitionWithEffects(ctx, w, p, r, c, a, a.Changes)
+}
+
+// PrepareActionTransitionWithEffects retains a separately derived physical
+// transition when the authorized action describes index/committed content.
+func PrepareActionTransitionWithEffects(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, a Action, effects []Change) (*ActionTransition, error) {
+	if err := (Action{Boundary: "apply", Changes: effects, Evidence: a.Evidence}).Validate(); err != nil {
+		return nil, err
+	}
 	if err := CheckAction(ctx, w, p, r, c, a); err != nil {
 		return nil, err
 	}
-	token := &ActionTransition{w, p, r, c, a, map[string]*SourceObservations{}}
+	token := &ActionTransition{control: w, profile: p, resolver: r, context: c, action: a, original: map[string]*SourceObservations{}, effects: effects}
 	if p == nil {
 		return token, nil
 	}
@@ -76,7 +86,7 @@ func (a *ActionTransition) observed(binding Binding, current *SourceObservations
 		}
 		expected := before
 		found := false
-		for _, effect := range a.action.Changes {
+		for _, effect := range a.effects {
 			if effect.PreviousPath == before.Path && effect.Kind == "rename" {
 				expected.Exists = false
 				expected.Hash = ""

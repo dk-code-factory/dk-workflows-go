@@ -31,22 +31,30 @@ only affected assignments and dependents. Explicit source-local tasks with no
 moving PR inputs can reuse unchanged original work. An active SDK editor can
 advance its transient source baseline only through a complete applied integration
 receipt chain disjoint from its original selection, with exact current tree and
-index proof. Unknown selections, missing receipts, overlapping changes and other
+index proof. Inner source-effect checks observe current remote ancestry without
+recursively acquiring the edit locks. New movement is reconciled after releasing
+those locks. A proven not-applied effect can continue under the same original
+authority; an accepted effect is retained once and is never sent again.
+Unknown selections, missing receipts, overlapping changes and other
 task generations cannot establish that continuation. Original task captures,
 native results, claims and consumed allowances remain unchanged.
 
-A conflict creates one bounded read-only semantic assignment per original path.
+A conflict creates one bounded read-only semantic assignment per original path
+and merge phase: committed head, target, owned working overlay or owned index.
 Its stable identity includes the original integration and path; its input retains
 original base/ours/theirs object identities, exact base64 bytes, modes, source
-commits and current remote evidence. At most 32 conflict paths and 8 MiB per
-endpoint are admitted. Accepted resolution output is bounded to 8 MiB per path
-and 16 MiB total. Models return content, deletion and ordinary mode proposals;
+commits and current remote evidence. Each phase admits at most 32 conflict paths
+and 8 MiB per endpoint. Immutable references retain all consumed phase repairs,
+including different outputs for the same path in working and staged content. Accepted resolution output is bounded to 8 MiB per path
+and 16 MiB across the consumed phase outputs for one integration. Models return content, deletion and ordinary mode proposals;
 they receive no Git or publication tools. Missing required setup/decision proof
 blocks admission. An active editor releases its native reservation before deferred
 conflict investigation; it must refresh before further affected edits.
 
 Apply, stage and commit gates are prepared before the first file effect and
-rechecked during the transaction. Relevant semantic gates use separate attributed
+rechecked during the transaction. Each action describes its own transition:
+working bytes/modes, index blobs/modes or committed tree. Equal working bytes
+therefore cannot erase an index or commit permission obligation. Relevant semantic gates use separate attributed
 SDK assessments under existing task and allowance controls. An applicable result
 still requires the original human permit; unknown applicability stays blocked.
 Original development authority, exact source observations, native receipts and
@@ -61,7 +69,10 @@ original ownership/receipt references, before/after files and index, commit/tree
 parents, source evidence and repair references. Private Git refs retain required
 objects across garbage collection. Recovery reads files, index, refs and parent
 evidence before another attempt. Exact before-state establishes not-applied;
-complete after-state can close a lost ownership/receipt response. Partial, foreign
+complete after-state can close a lost ownership/receipt response. An exact
+no-effect supersession has its own decodable disposition: it retains incomplete
+conflict originals and accepted stale proposals while admitting fresh attributable
+work for new remote evidence. Partial, foreign
 or unproven state remains uncertain and is never replayed. Historical applied
 integrations remain history when subsequent owned work is accepted.
 

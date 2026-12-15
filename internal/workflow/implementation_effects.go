@@ -26,6 +26,7 @@ type implementationSession struct {
 	baseline   value.Map
 	workspace  *gitstate.Workspace
 	authority  func(context.Context, policies.Action) error
+	reconcile  func(context.Context) error
 	ownedReads map[string]bool
 	// fault is fixture-only interruption injection at the real effect boundaries.
 	fault func(string) error
@@ -140,7 +141,57 @@ func expectedWorkspace(before gitstate.WorkspaceSnapshot, changes []policies.Cha
 	}
 	return after
 }
+
+type sourceEffectLockedKey struct{}
+
 func applyImplementationEffect(ctx context.Context, directory string, request Request, effect fileEffect) (any, error) {
+	result, err := applyLockedImplementationEffect(ctx, directory, request, effect)
+	var movement *integrationMovementError
+	if !errors.As(err, &movement) || !integrationMovementOnly(err) || request.implementation == nil || request.implementation.reconcile == nil {
+		return result, err
+	}
+	if result != nil && value.Obj(result)["disposition"] != "applied" && value.Obj(result)["disposition"] != "not-applied" {
+		return result, err
+	}
+	// The locked operation has returned and released both task and physical
+	// locks. Reconcile once under the same authority; never resend an accepted or
+	// uncertain file effect, nor repeat the original native assignment.
+	if e := request.implementation.reconcile(ctx); e != nil {
+		return result, errors.Join(err, e)
+	}
+	if value.Obj(result)["disposition"] == "applied" {
+		return result, nil
+	}
+	if result != nil && value.Obj(result)["disposition"] != "not-applied" {
+		return result, err
+	}
+	return applyLockedImplementationEffect(ctx, directory, request, effect)
+}
+func integrationMovementOnly(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := err.(*integrationMovementError); ok {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !integrationMovementOnly(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return integrationMovementOnly(wrapped.Unwrap())
+	}
+	return false
+}
+func applyLockedImplementationEffect(ctx context.Context, directory string, request Request, effect fileEffect) (any, error) {
 	s := request.implementation
 	if s == nil || request.Role != "implementation" {
 		return nil, errors.New("managed source edits require the active implementation task capability")
@@ -171,6 +222,7 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 		return nil, err
 	}
 	defer unlock()
+	ctx = context.WithValue(ctx, sourceEffectLockedKey{}, true)
 	if s.workspace != nil {
 		if err = s.workspace.CheckSourceOwnership(ctx, endpoints); err != nil {
 			return nil, err
@@ -200,7 +252,7 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 			if anchor == nil {
 				return nil, errors.Join(errors.New("source or index changed outside accepted effects; reconcile foreign work"), err)
 			}
-			if err = gitstate.VerifySourceEditContinuation(ctx, s.store, s.workspace, directory, s.capture.Key, anchor, before.Resources, index); err != nil {
+			if err = verifyImplementationContinuation(ctx, s.store, s.workspace, directory, s.capture.Key, request, anchor, before.Resources, index); err != nil {
 				return nil, err
 			}
 			if err = verifyImplementationSourceScope(request, anchor, before.Resources, resolved.Routes); err != nil {
@@ -219,6 +271,11 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 	}
 	if err = checkActionAuthorities(ctx, request, action); err != nil {
 		return nil, err
+	}
+	if s.fault != nil {
+		if err = s.fault("before-authority"); err != nil {
+			return nil, err
+		}
 	}
 	if s.authority != nil {
 		if err = s.authority(ctx, action); err != nil {
@@ -563,7 +620,7 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 		if workspace == nil && request.implementation != nil {
 			workspace = request.implementation.workspace
 		}
-		if err = gitstate.VerifySourceEditContinuation(ctx, d.Store, workspace, d.Directory, key, latest, tree.Resources, index); err != nil {
+		if err = verifyImplementationContinuation(ctx, d.Store, workspace, d.Directory, key, request, latest, tree.Resources, index); err != nil {
 			return nil, nil, nil, err
 		}
 		scopeErr := verifyImplementationSourceScope(request, latest, tree.Resources, routes)
@@ -708,7 +765,7 @@ func (r *Runtime) implementationOwnedSourceIntent(ctx context.Context, request R
 	}
 	if latest != nil {
 		key := tasks.Key(r.Effects.Subject, request.ID, skill, nil)
-		if err = gitstate.VerifySourceEditContinuation(ctx, r.Effects, r.Workspace, r.Directory, key, latest, tree.Resources, index); err != nil {
+		if err = verifyImplementationContinuation(ctx, r.Effects, r.Workspace, r.Directory, key, request, latest, tree.Resources, index); err != nil {
 			return nil, err
 		}
 		if !latestCurrent {
@@ -828,5 +885,46 @@ func advanceImplementationIntegration(ctx context.Context, directory string, req
 	s.baseline["index"] = index
 	s.baseline["workspace"] = after
 	delete(s.baseline, "projection_anchor")
+	return nil
+}
+
+// An accepted owned effect can precede a later disjoint integration. Preserve its
+// immutable task artifact; project only a proven integration suffix from that
+// exact workspace postimage, under the original consumed source/input scope.
+func verifyImplementationContinuation(ctx context.Context, store *tasks.Store, workspace *gitstate.Workspace, directory, key string, request Request, anchor, tree, index value.Map) error {
+	originalErr := gitstate.VerifySourceEditContinuation(ctx, store, workspace, directory, key, anchor, tree, index)
+	if originalErr == nil {
+		return nil
+	}
+	rows, err := store.SourceEdits("")
+	if err != nil {
+		return errors.Join(originalErr, err)
+	}
+	found := false
+	for _, row := range rows {
+		intent := value.Obj(value.Obj(row["envelope"])["intent"])
+		if intent["directory"] != directory {
+			continue
+		}
+		disposition := value.Obj(row["observation"])["disposition"]
+		if disposition == "applied" && value.Equal(intent, anchor) {
+			found = true
+		}
+		if disposition == "applied" || disposition == "not-applied" {
+			continue
+		}
+		if row["key"] == key && value.Equal(tree, intent["before"]) && value.Equal(index, intent["index"]) {
+			continue
+		}
+		return errors.Join(originalErr, errors.New("unresolved source effect blocks integration projection"))
+	}
+	if !found {
+		return errors.Join(originalErr, errors.New("integration continuation lost original applied task artifact"))
+	}
+	candidate := request
+	candidate.implementation = &implementationSession{workspace: workspace, baseline: value.Map{"tree": anchor["after"], "index": anchor["index"], "workspace": anchor["workspace_after"], "original_routes": anchor["original_routes"]}}
+	if err := advanceImplementationIntegration(ctx, directory, candidate, tree, index); err != nil {
+		return errors.Join(originalErr, err)
+	}
 	return nil
 }

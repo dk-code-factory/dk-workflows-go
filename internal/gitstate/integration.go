@@ -57,6 +57,7 @@ type IntegrationPlan struct {
 	RepairProofs                                                                map[string]IntegrationRepairProof
 	OwnershipBefore, ReceiptBefore                                              string
 	RepairOutputs                                                               map[string]IntegrationFile
+	RepairHistory                                                               []string `json:",omitempty"`
 	ForeignPreserved                                                            []string
 	Parents                                                                     map[string]string
 }
@@ -85,6 +86,7 @@ type integrationRecord struct {
 	RepairModes    map[string]uint32
 	RepairDigest   string
 	RepairProofs   map[string]IntegrationRepairProof
+	SupersededFrom string `json:",omitempty"`
 	AfterParents   map[string]string
 }
 
@@ -134,7 +136,9 @@ func integrationBlob(ctx context.Context, dir string, f IntegrationFile) ([]byte
 	return workspaceGit(ctx, dir, "cat-file", "blob", f.Blob)
 }
 
-// IntegrationContent exposes only one retained original conflict endpoint.
+// IntegrationContent reads one bounded blob/mode endpoint for trusted Go
+// controllers, including conflict originals and planned integration postimages.
+// It grants no model capability and does not establish retention or membership.
 func (w *Workspace) IntegrationContent(ctx context.Context, file IntegrationFile) ([]byte, error) {
 	r, err := w.load()
 	if err != nil {
@@ -219,7 +223,7 @@ func (w *Workspace) loadIntegration(id string) (integrationRecord, error) {
 	if !oid.MatchString(plan.Ours) || !oid.MatchString(plan.Theirs) || !oid.MatchString(plan.Target) || !workspaceDigest.MatchString(plan.Evidence) || !workspaceDigest.MatchString(plan.OwnershipBefore) || plan.Before.Head != plan.Ours || plan.Before.Ref != "refs/heads/dk-workflows/"+w.id || plan.Before.Files == nil || plan.Before.Staged == nil || plan.Changes == nil || plan.Conflicts == nil || plan.Parents == nil || plan.ForeignPreserved == nil || len(plan.Changes) > 256 || len(plan.Conflicts) > 32 {
 		return record, errors.New("incomplete integration original evidence")
 	}
-	if record.State != "conflict" && record.State != "resolved" {
+	if record.State != "conflict" && record.State != "resolved" && !(record.State == "superseded" && len(plan.Conflicts) > 0) {
 		if !oid.MatchString(plan.Commit) || !oid.MatchString(plan.Tree) || !oid.MatchString(plan.WorkTree) || !oid.MatchString(plan.IndexTree) || plan.After.Files == nil || plan.After.Staged == nil || plan.After.Head != plan.Commit || plan.After.Ref != plan.Before.Ref {
 			return record, errors.New("incomplete integration postimage")
 		}
@@ -235,12 +239,15 @@ func (w *Workspace) loadIntegration(id string) (integrationRecord, error) {
 	if value.MustDigest(plan) != id {
 		return record, errors.New("integration intent changed")
 	}
+	if record.State == "superseded" && record.SupersededFrom != "conflict" && record.SupersededFrom != "resolved" && record.SupersededFrom != "prepared" && record.SupersededFrom != "not-applied" {
+		return record, errors.New("missing no-effect supersession provenance")
+	}
 	switch record.State {
-	case "prepared", "applying", "applied", "not-applied", "conflict", "resolved", "uncertain", "failed":
+	case "prepared", "applying", "applied", "not-applied", "conflict", "resolved", "uncertain", "failed", "superseded":
 	default:
 		return record, errors.New("unsupported integration disposition")
 	}
-	if record.State == "resolved" {
+	if record.State == "resolved" || record.SupersededFrom == "resolved" || record.RepairDigest != "" {
 		if record.Resolutions == nil || record.RepairEvidence == nil || record.RepairModes == nil || record.RepairProofs == nil || len(record.RepairProofs) != len(record.Plan.Conflicts) || len(record.RepairModes) != len(record.Plan.Conflicts) || len(record.Resolutions) != len(record.Plan.Conflicts) || len(record.RepairEvidence) != len(record.Plan.Conflicts) || record.RepairDigest != value.MustDigest(value.Map{"resolutions": record.Resolutions, "evidence": record.RepairEvidence, "modes": record.RepairModes, "proofs": record.RepairProofs}) {
 			return record, errors.New("damaged accepted integration repair")
 		}
@@ -385,7 +392,7 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 				return record.Plan, e
 			}
 		}
-		if record.State != "applied" && record.State != "not-applied" && record.State != "resolved" {
+		if record.State != "applied" && record.State != "not-applied" && record.State != "resolved" && record.State != "superseded" {
 			return record.Plan, errors.New("pending integration requires reconciliation before another attempt")
 		}
 	}
@@ -419,45 +426,57 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 		return IntegrationPlan{}, errors.New("complete current integration source required")
 	}
 	plan := IntegrationPlan{Version: 1, Ours: before.Head, Theirs: source.Head, Target: source.Target, Evidence: source.Evidence, Before: before, Previous: r.Integration, Changes: []IntegrationChange{}, Conflicts: []IntegrationConflict{}, OwnershipBefore: value.MustDigest(*r.Expected), ReceiptBefore: r.Receipt, ForeignPreserved: []string{}}
-	var repaired *IntegrationPlan
-	var repairFiles map[string]IntegrationFile
-	if r.Integration != "" {
-		record, e := w.loadIntegration(r.Integration)
+	repairs := []integrationRecord{}
+	for id, depth := r.Integration, 0; id != ""; depth++ {
+		if depth >= 100000 {
+			return plan, errors.New("integration repair history exceeds bound")
+		}
+		record, e := w.loadIntegration(id)
 		if e != nil {
 			return plan, e
 		}
-		if record.State == "resolved" {
-			if record.Plan.Ours != plan.Ours || record.Plan.Theirs != plan.Theirs || record.Plan.Target != plan.Target || record.Plan.Evidence != plan.Evidence {
-				return plan, errors.New("remote changed after conflict repair; retain old repair and create fresh attributable work")
-			}
-			repaired = &record.Plan
-			repairFiles = record.Resolutions
-			plan.RepairEvidence = record.RepairEvidence
-			plan.RepairModes = record.RepairModes
-			plan.RepairProofs = record.RepairProofs
-			plan.RepairOutputs = record.Resolutions
+		if record.State == "applied" || record.State == "superseded" || record.Plan.Ours != plan.Ours || record.Plan.Theirs != plan.Theirs || record.Plan.Target != plan.Target || record.Plan.Evidence != plan.Evidence || record.Plan.OwnershipBefore != plan.OwnershipBefore || record.Plan.ReceiptBefore != plan.ReceiptBefore {
+			break
 		}
+		if record.State == "resolved" {
+			repairs = append(repairs, record)
+		}
+		id = record.Plan.Previous
 	}
+	workingModes := map[string]uint32{}
 	resolve := func(kind, tree string, conflicts []IntegrationConflict) (string, []IntegrationConflict, error) {
 		plan.ConflictKind = kind
-		if len(conflicts) == 0 || repaired == nil || repaired.ConflictKind != kind {
+		if len(conflicts) == 0 {
 			return tree, conflicts, nil
 		}
-		if !value.Equal(conflicts, repaired.Conflicts) {
-			return "", nil, errors.New("original conflict endpoints changed; repair cannot be reused")
+		for _, record := range repairs {
+			if record.Plan.ConflictKind != kind || !value.Equal(conflicts, record.Plan.Conflicts) {
+				continue
+			}
+			temp, e := os.MkdirTemp(w.root, "repair-index-")
+			if e != nil {
+				return "", nil, e
+			}
+			defer os.RemoveAll(temp)
+			resolved, e := integrationIndexTree(ctx, r.Directory, filepath.Join(temp, "index"), tree, record.Resolutions)
+			if e != nil {
+				return "", nil, e
+			}
+			plan.RepairHistory = append(plan.RepairHistory, record.Plan.ID)
+			plan.RepairEvidence, plan.RepairModes, plan.RepairProofs, plan.RepairOutputs = record.RepairEvidence, record.RepairModes, record.RepairProofs, record.Resolutions
+			if kind != "index" {
+				for path, mode := range record.RepairModes {
+					workingModes[path] = mode
+				}
+			}
+			return resolved, []IntegrationConflict{}, nil
 		}
-		temp, e := os.MkdirTemp(w.root, "repair-index-")
-		if e != nil {
-			return "", nil, e
-		}
-		defer os.RemoveAll(temp)
-		resolved, e := integrationIndexTree(ctx, r.Directory, filepath.Join(temp, "index"), tree, repairFiles)
-		return resolved, []IntegrationConflict{}, e
+		return tree, conflicts, nil
 	}
 	// Integrate head and base movement, preserving both original DAGs. Already
 	// reachable heads require no ref or file effect.
 	merged := before.Head
-	for _, theirs := range []string{source.Head, source.Target} {
+	for sourceIndex, theirs := range []string{source.Head, source.Target} {
 		if _, err = workspaceGit(ctx, r.Directory, "merge-base", "--is-ancestor", theirs, merged); err == nil {
 			continue
 		}
@@ -468,7 +487,11 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 		plan.Base = strings.TrimSpace(string(base))
 		tree, conflicts, e := mergeIntegration(ctx, r.Directory, merged, theirs)
 		if e == nil {
-			tree, conflicts, e = resolve("head", tree, conflicts)
+			kind := "head"
+			if sourceIndex == 1 {
+				kind = "target"
+			}
+			tree, conflicts, e = resolve(kind, tree, conflicts)
 		}
 		if e != nil {
 			return plan, e
@@ -686,7 +709,7 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 			mode := integrationMode(working[p])
 			state.Mode = &mode
 		}
-		if mode, ok := plan.RepairModes[p]; ok && state.Kind == "file" {
+		if mode, ok := workingModes[p]; ok && state.Kind == "file" {
 			state.Mode = &mode
 		}
 		idx := index[p]
@@ -790,6 +813,9 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 		return result, err
 	}
 	plan := record.Plan
+	if _, err := w.IntegrationRepairs(plan); err != nil {
+		return result, err
+	}
 	paths := []string{}
 	for _, c := range plan.Changes {
 		paths = append(paths, c.Path)
@@ -1186,7 +1212,7 @@ func (w *Workspace) ReconcileIntegration(ctx context.Context) (IntegrationResult
 	if record.State == "applied" {
 		return result, nil
 	}
-	if record.State == "prepared" || record.State == "not-applied" || record.State == "resolved" {
+	if record.State == "prepared" || record.State == "not-applied" || record.State == "resolved" || record.State == "superseded" {
 		return result, nil
 	}
 	current, err := inspectWorkspaceWithModes(ctx, r.Directory, &p.After)
@@ -1258,6 +1284,26 @@ func (w *Workspace) ResolveIntegrationConflicts(ctx context.Context, id string, 
 	modes := map[string]uint32{}
 	proofs := map[string]IntegrationRepairProof{}
 	total := 0
+	// Retaining multiple phases must not renew the original aggregate output
+	// allowance. Prior consumed proposals count even when the path is the same.
+	if len(record.Plan.RepairHistory) > 0 {
+		prior, err := w.IntegrationRepairs(record.Plan)
+		if err != nil {
+			return err
+		}
+		for _, original := range prior {
+			for _, file := range original.RepairOutputs {
+				content, err := integrationBlob(ctx, r.Directory, file)
+				if err != nil {
+					return err
+				}
+				total += len(content)
+				if total > 16<<20 {
+					return errors.New("retained repair content exceeds aggregate bound")
+				}
+			}
+		}
+	}
 	for _, resolution := range resolutions {
 		matched := false
 		for _, c := range record.Plan.Conflicts {
@@ -1345,6 +1391,9 @@ func (w *Workspace) SupersedeUnappliedIntegration(ctx context.Context, id string
 	if err != nil {
 		return err
 	}
+	if err = verifyIntegrationParents(r.Directory, record.Plan.Parents); err != nil {
+		return err
+	}
 	if !value.Equal(current, record.Plan.Before) {
 		owned, e := inspectWorkspaceWithModes(ctx, r.Directory, r.Expected)
 		if e != nil || !value.Equal(owned, *r.Expected) || owned.Head != record.Plan.Ours || owned.Ref != record.Plan.Before.Ref {
@@ -1352,7 +1401,8 @@ func (w *Workspace) SupersedeUnappliedIntegration(ctx context.Context, id string
 		}
 	}
 
-	record.State = "not-applied"
+	record.SupersededFrom = record.State
+	record.State = "superseded"
 	record.Error = "remote evidence superseded before effects; original preimage observed"
 	return w.saveIntegration(record)
 }
@@ -1549,4 +1599,95 @@ func (w *Workspace) IntegrationAdvance(ctx context.Context, before WorkspaceSnap
 	}
 	sort.Strings(paths)
 	return current, paths, nil
+}
+
+// IntegrationRepairs follows immutable phase-specific references. Each original
+// retains its own endpoint set, native outcome and output evidence.
+func (w *Workspace) IntegrationRepairs(plan IntegrationPlan) ([]IntegrationPlan, error) {
+	if len(plan.RepairHistory) == 0 {
+		if len(plan.Conflicts) > 0 {
+			record, err := w.loadIntegration(plan.ID)
+			if err != nil {
+				return nil, err
+			}
+			if record.State == "resolved" || record.SupersededFrom == "resolved" {
+				plan.RepairEvidence, plan.RepairModes, plan.RepairProofs, plan.RepairOutputs = record.RepairEvidence, record.RepairModes, record.RepairProofs, record.Resolutions
+			}
+		}
+		return []IntegrationPlan{plan}, nil
+	}
+	if len(plan.RepairHistory) > 4 {
+		return nil, errors.New("integration repair phase bound exceeded")
+	}
+	selected := []IntegrationPlan{}
+	seen := map[string]bool{}
+	for _, id := range plan.RepairHistory {
+		if seen[id] {
+			return nil, errors.New("duplicate integration repair original")
+		}
+		seen[id] = true
+		record, err := w.loadIntegration(id)
+		if err != nil {
+			return nil, err
+		}
+		if record.State != "resolved" || record.Plan.Ours != plan.Ours || record.Plan.Theirs != plan.Theirs || record.Plan.Target != plan.Target || record.Plan.Evidence != plan.Evidence || record.Plan.OwnershipBefore != plan.OwnershipBefore || record.Plan.ReceiptBefore != plan.ReceiptBefore {
+			return nil, errors.New("integration repair original authority changed")
+		}
+		original := record.Plan
+		original.RepairEvidence, original.RepairModes, original.RepairProofs, original.RepairOutputs = record.RepairEvidence, record.RepairModes, record.RepairProofs, record.Resolutions
+		selected = append(selected, original)
+	}
+	return selected, nil
+}
+
+// IntegrationPhaseChanges separates working effects, actual index transitions
+// and the committed tree transition. Equal working bytes do not erase staging
+// or commit authority obligations.
+func IntegrationPhaseChanges(ctx context.Context, directory string, plan IntegrationPlan, phase string) ([]IntegrationChange, error) {
+	if phase == "apply" {
+		return plan.Changes, nil
+	}
+	if phase == "commit" {
+		return IntegrationCommitChanges(ctx, directory, plan.Ours, plan.Commit)
+	}
+	if phase != "stage" {
+		return nil, errors.New("unknown integration effect phase")
+	}
+	changes := []IntegrationChange{}
+	parse := func(state FileState) (IntegrationFile, error) {
+		if len(state.Index) == 0 {
+			return IntegrationFile{}, nil
+		}
+		if len(state.Index) != 1 {
+			return IntegrationFile{}, errors.New("unmerged index cannot establish phase authority")
+		}
+		fields := strings.Fields(state.Index[0])
+		if len(fields) != 4 || fields[0] != "H" || fields[3] != "0" {
+			return IntegrationFile{}, errors.New("unsupported index phase evidence")
+		}
+		return IntegrationFile{Mode: fields[1], Blob: fields[2]}, nil
+	}
+	for _, working := range plan.Changes {
+		before, err := parse(plan.Before.Files[working.Path])
+		if err != nil {
+			return nil, err
+		}
+		after, err := parse(plan.After.Files[working.Path])
+		if err != nil {
+			return nil, err
+		}
+		if before == after {
+			continue
+		}
+		left, err := integrationFileState(ctx, directory, before)
+		if err != nil {
+			return nil, err
+		}
+		right, err := integrationFileState(ctx, directory, after)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, IntegrationChange{Path: working.Path, Before: before, After: after, BeforeHash: left.Hash, AfterHash: right.Hash, BeforeMode: integrationMode(before), AfterMode: integrationMode(after)})
+	}
+	return changes, nil
 }

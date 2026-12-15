@@ -63,7 +63,11 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 	}
 	if request.implementation != nil {
 		request.implementation.workspace = r.Workspace
-		if r.Workspace != nil && request.implementation.baseline["workspace"] == nil {
+		request.implementation.reconcile = func(call context.Context) error {
+			_, err := r.ReconcileExternal(call, "editing", request)
+			return err
+		}
+		if r.PR != "" && r.Workspace != nil && request.implementation.baseline["workspace"] == nil {
 			tree, treeErr := sourceEffectTree(ctx, r.Directory)
 			index, indexErr := sourceIndexEvidence(ctx, r.Directory)
 			if treeErr != nil || indexErr != nil {

@@ -3,6 +3,7 @@ package gitstate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +73,7 @@ func integrationSource(head, target string) IntegrationSource {
 }
 func integrationAllow(context.Context, IntegrationPlan, string) error { return nil }
 func TestIntegrationFastForwardPreservesForeignDirtyIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w, dir, base := integrationFixture(t)
 	head := integrationExternal(t, w, base, "a", "external\n")
@@ -131,8 +133,17 @@ func TestIntegrationFastForwardPreservesForeignDirtyIndex(t *testing.T) {
 	}
 }
 func TestIntegrationCompatibleDivergenceAndOwnedDirty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w, dir, base := integrationFixture(t)
+	ours := integrationExternal(t, w, base, "b", "committed ours\n")
+	initial, e := w.PlanIntegration(ctx, integrationSource(ours, base))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = w.ApplyIntegration(ctx, initial.ID, integrationAllow, nil); e != nil {
+		t.Fatal(e)
+	}
 	head := integrationExternal(t, w, base, "a", "external\n")
 	before, e := w.Snapshot(ctx)
 	if e != nil {
@@ -141,7 +152,7 @@ func TestIntegrationCompatibleDivergenceAndOwnedDirty(t *testing.T) {
 	if e = os.WriteFile(filepath.Join(dir, "b"), []byte("owned dirty\n"), 0644); e != nil {
 		t.Fatal(e)
 	}
-	after, e := InspectWorkspace(ctx, dir)
+	after, e := inspectWorkspaceWithModes(ctx, dir, &before)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -158,14 +169,24 @@ func TestIntegrationCompatibleDivergenceAndOwnedDirty(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "b")); string(b) != "owned dirty\n" {
 		t.Fatal(string(b))
 	}
-	if b, e := tasks.Git(ctx, dir, "show", "HEAD:b"); e != nil || string(b) != "b\n" {
+	if b, e := tasks.Git(ctx, dir, "show", "HEAD:b"); e != nil || string(b) != "committed ours\n" {
 		t.Fatal("dirty bytes were committed", string(b), e)
+	}
+	parents, e := tasks.Git(ctx, dir, "rev-list", "--parents", "-n", "1", "HEAD")
+	if e != nil || len(strings.Fields(string(parents))) != 3 {
+		t.Fatal("fixture did not integrate genuine committed divergence", string(parents), e)
+	}
+	for _, ancestor := range []string{ours, head} {
+		if _, e = tasks.Git(ctx, dir, "merge-base", "--is-ancestor", ancestor, "HEAD"); e != nil {
+			t.Fatal(e)
+		}
 	}
 	if e = w.Check(ctx, "editing"); e != nil {
 		t.Fatal(e)
 	}
 }
 func TestIntegrationConflictRetainsOriginalBlobs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w, dir, base := integrationFixture(t)
 	head := integrationExternal(t, w, base, "a", "external\n")
@@ -204,6 +225,7 @@ func TestIntegrationConflictRetainsOriginalBlobs(t *testing.T) {
 	}
 }
 func TestIntegrationRecoveryRefAndReceiptWindows(t *testing.T) {
+	t.Parallel()
 	for _, point := range []string{"before-effects", "after-file:a", "after-index", "after-ref", "after-ownership"} {
 		t.Run(point, func(t *testing.T) {
 			ctx := context.Background()
@@ -248,6 +270,7 @@ func TestIntegrationRecoveryRefAndReceiptWindows(t *testing.T) {
 }
 
 func TestIntegrationRepairUsesOriginalConflictAndPreservesDAG(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w, dir, base := integrationFixture(t)
 	head := integrationExternal(t, w, base, "a", "external\n")
@@ -293,6 +316,7 @@ func TestIntegrationRepairUsesOriginalConflictAndPreservesDAG(t *testing.T) {
 }
 
 func TestIntegrationAdvanceRequiresDisjointProvenReceiptChain(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"disjoint", "overlap", "unknown", "proof-loss", "other-task"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
@@ -352,6 +376,7 @@ func TestIntegrationAdvanceRequiresDisjointProvenReceiptChain(t *testing.T) {
 }
 
 func TestIntegrationRenameDeleteNewParentsModesAndForeignAliases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w, dir, base := integrationFixture(t)
 	r, e := w.load()
@@ -414,6 +439,7 @@ func TestIntegrationRenameDeleteNewParentsModesAndForeignAliases(t *testing.T) {
 }
 
 func TestIntegrationParentReplacementAndAliasesBlockBeforeEffects(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"replaced", "symlink"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
@@ -455,6 +481,7 @@ func TestIntegrationParentReplacementAndAliasesBlockBeforeEffects(t *testing.T) 
 }
 
 func TestIntegrationOwnedStageAndFullModeStayUncommitted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w, dir, base := integrationFixture(t)
 	before, e := w.Snapshot(ctx)
@@ -512,6 +539,7 @@ func TestIntegrationOwnedStageAndFullModeStayUncommitted(t *testing.T) {
 }
 
 func TestIntegrationSpecialModeCannotBeSilentlyDropped(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	w, dir, base := integrationFixture(t)
 	head := integrationExternal(t, w, base, "a", "external\n")
@@ -524,5 +552,277 @@ func TestIntegrationSpecialModeCannotBeSilentlyDropped(t *testing.T) {
 	bytes, e := os.ReadFile(filepath.Join(dir, "a"))
 	if e != nil || string(bytes) != "a\n" {
 		t.Fatal(string(bytes), e)
+	}
+}
+
+func TestIntegrationSupersedesOriginalConflictAndResolvedRepair(t *testing.T) {
+	t.Parallel()
+	for _, resolved := range []bool{false, true} {
+		t.Run(fmt.Sprint(resolved), func(t *testing.T) {
+			ctx := context.Background()
+			w, dir, base := integrationFixture(t)
+			before, e := w.Snapshot(ctx)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = os.WriteFile(filepath.Join(dir, "a"), []byte("owned\n"), 0644); e != nil {
+				t.Fatal(e)
+			}
+			after, e := InspectWorkspace(ctx, dir)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = w.AcceptOwned(ctx, before, after, []string{"a"}); e != nil {
+				t.Fatal(e)
+			}
+			head := integrationExternal(t, w, base, "a", "first foreign\n")
+			original, e := w.PlanIntegration(ctx, integrationSource(head, base))
+			var conflict *IntegrationConflictError
+			if !errors.As(e, &conflict) {
+				t.Fatal(e)
+			}
+			if resolved {
+				if e = w.ResolveIntegrationConflicts(ctx, original.ID, []IntegrationResolution{{Path: "a", Content: "first proposal\n", Mode: 0644, Evidence: value.Hash([]byte("first original"))}}); e != nil {
+					t.Fatal(e)
+				}
+			}
+			newHead := integrationExternal(t, w, head, "a", "new foreign\n")
+			if e = w.SupersedeUnappliedIntegration(ctx, original.ID); e != nil {
+				t.Fatal(e)
+			}
+			old, e := w.loadIntegration(original.ID)
+			if e != nil || old.State != "superseded" {
+				t.Fatal(old.State, e)
+			}
+			if resolved && old.Resolutions["a"].Blob == "" {
+				t.Fatal("old accepted proposal lost")
+			}
+			current, e := w.PlanIntegration(ctx, integrationSource(newHead, base))
+			if !errors.As(e, &conflict) || current.ID == original.ID || current.Theirs != newHead {
+				t.Fatal(current.ID, e)
+			}
+			if _, e = w.ReconcileIntegration(ctx); !errors.As(e, &conflict) {
+				t.Fatal(e)
+			}
+			if bytes, e := os.ReadFile(filepath.Join(dir, "a")); e != nil || string(bytes) != "owned\n" {
+				t.Fatal(string(bytes), e)
+			}
+		})
+	}
+}
+
+func TestIntegrationRepairsWorkingAndIndexOriginalsIndependently(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	before, e := w.Snapshot(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(dir, "a"), []byte("owned stage\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = tasks.Git(ctx, dir, "add", "a"); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(dir, "a"), []byte("owned working\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	after, e := InspectWorkspace(ctx, dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = w.AcceptOwned(ctx, before, after, []string{"a"}); e != nil {
+		t.Fatal(e)
+	}
+	head := integrationExternal(t, w, base, "a", "external\n")
+	source := integrationSource(head, base)
+	ids := []string{}
+	for _, kind := range []string{"working", "index"} {
+		plan, e := w.PlanIntegration(ctx, source)
+		var conflict *IntegrationConflictError
+		if !errors.As(e, &conflict) || plan.ConflictKind != kind {
+			t.Fatal(plan.ConflictKind, e)
+		}
+		ids = append(ids, plan.ID)
+		mode := uint32(0644)
+		if kind == "working" {
+			mode = 0600
+		}
+		if e = w.ResolveIntegrationConflicts(ctx, plan.ID, []IntegrationResolution{{Path: "a", Content: "resolved " + kind + "\n", Mode: mode, Evidence: value.Hash([]byte(kind + " native original"))}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	plan, e := w.PlanIntegration(ctx, source)
+	if e != nil || !value.Equal(plan.RepairHistory, ids) {
+		t.Fatal(plan.RepairHistory, e)
+	}
+	if _, e = w.ApplyIntegration(ctx, plan.ID, integrationAllow, nil); e != nil {
+		t.Fatal(e)
+	}
+	for rev, want := range map[string]string{":a": "resolved index\n", "HEAD:a": "external\n"} {
+		bytes, e := tasks.Git(ctx, dir, "show", rev)
+		if e != nil || string(bytes) != want {
+			t.Fatal(rev, string(bytes), e)
+		}
+	}
+	bytes, e := os.ReadFile(filepath.Join(dir, "a"))
+	if e != nil || string(bytes) != "resolved working\n" {
+		t.Fatal(string(bytes), e)
+	}
+	info, e := os.Stat(filepath.Join(dir, "a"))
+	if e != nil || info.Mode().Perm() != 0600 {
+		t.Fatal(info, e)
+	}
+	if _, e = w.Recover(ctx); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestIntegrationRepairsCommittedHeadAndTargetIndependently(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	ours := integrationExternal(t, w, base, "a", "committed ours\n")
+	initial, e := w.PlanIntegration(ctx, integrationSource(ours, base))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = w.ApplyIntegration(ctx, initial.ID, integrationAllow, nil); e != nil {
+		t.Fatal(e)
+	}
+	head := integrationExternal(t, w, base, "a", "committed head\n")
+	target := integrationExternal(t, w, base, "a", "committed target\n")
+	source := integrationSource(head, target)
+	ids := []string{}
+	for _, kind := range []string{"head", "target"} {
+		plan, e := w.PlanIntegration(ctx, source)
+		var conflict *IntegrationConflictError
+		if !errors.As(e, &conflict) || plan.ConflictKind != kind {
+			t.Fatal(plan.ConflictKind, e)
+		}
+		ids = append(ids, plan.ID)
+		mode := uint32(0644)
+		if kind == "target" {
+			mode = 0600
+		}
+		if e = w.ResolveIntegrationConflicts(ctx, plan.ID, []IntegrationResolution{{Path: "a", Content: "resolved " + kind + "\n", Mode: mode, Evidence: value.Hash([]byte(kind + " native original"))}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	plan, e := w.PlanIntegration(ctx, source)
+	if e != nil || !value.Equal(plan.RepairHistory, ids) {
+		t.Fatal(plan.RepairHistory, e)
+	}
+	if _, e = w.ApplyIntegration(ctx, plan.ID, integrationAllow, nil); e != nil {
+		t.Fatal(e)
+	}
+	for _, ancestor := range []string{ours, head, target} {
+		if _, e = tasks.Git(ctx, dir, "merge-base", "--is-ancestor", ancestor, "HEAD"); e != nil {
+			t.Fatal(ancestor, e)
+		}
+	}
+	if bytes, e := os.ReadFile(filepath.Join(dir, "a")); e != nil || string(bytes) != "resolved target\n" {
+		t.Fatal(string(bytes), e)
+	}
+	info, e := os.Stat(filepath.Join(dir, "a"))
+	if e != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("committed target repair mode lost", info, e)
+	}
+	originals, e := w.IntegrationRepairs(plan)
+	if e != nil || len(originals) != 2 || originals[0].ConflictKind != "head" || originals[1].ConflictKind != "target" {
+		t.Fatal(originals, e)
+	}
+	if _, e = w.Recover(ctx); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestIntegrationRepairAggregateBoundAcrossRetainedPhases(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	before, err := w.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"a", "b"} {
+		if err = os.WriteFile(filepath.Join(dir, path), []byte("owned stage\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = tasks.Git(ctx, dir, "add", "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"a", "b"} {
+		if err = os.WriteFile(filepath.Join(dir, path), []byte("owned working\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := InspectWorkspace(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.AcceptOwned(ctx, before, after, []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	head := integrationExternal(t, w, base, "a", "external a\n")
+	head = integrationExternal(t, w, head, "b", "external b\n")
+	source := integrationSource(head, base)
+	working, err := w.PlanIntegration(ctx, source)
+	var conflict *IntegrationConflictError
+	if !errors.As(err, &conflict) || working.ConflictKind != "working" || len(working.Conflicts) != 2 {
+		t.Fatal("expected two working conflicts", err)
+	}
+	content := strings.Repeat("x", 4<<20)
+	resolutions := []IntegrationResolution{}
+	for _, path := range []string{"a", "b"} {
+		resolutions = append(resolutions, IntegrationResolution{Path: path, Content: content, Mode: 0644, Evidence: value.Hash([]byte("original " + path))})
+	}
+	if err = w.ResolveIntegrationConflicts(ctx, working.ID, resolutions); err != nil {
+		t.Fatal(err)
+	}
+	index, err := w.PlanIntegration(ctx, source)
+	if !errors.As(err, &conflict) || index.ConflictKind != "index" || !value.Equal(index.RepairHistory, []string{working.ID}) {
+		t.Fatal("expected separately retained index phase", err)
+	}
+	original, err := os.ReadFile(w.integrationPath(working.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(w.integrationPath(working.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.ResolveIntegrationConflicts(ctx, index.ID, resolutions); err == nil {
+		t.Fatal("lost original proof renewed aggregate allowance")
+	}
+	if err = os.WriteFile(w.integrationPath(working.ID), original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	oversized := append([]IntegrationResolution(nil), resolutions...)
+	oversized[0].Content += "x"
+	if err = w.ResolveIntegrationConflicts(ctx, index.ID, oversized); err == nil || !strings.Contains(err.Error(), "bound") {
+		t.Fatal("accepted aggregate 16MiB plus one byte", err)
+	}
+	retained, err := w.loadIntegration(index.ID)
+	if err != nil || retained.State != "conflict" {
+		t.Fatal("rejection changed original phase", err)
+	}
+	if _, err = w.ReconcileIntegration(ctx); !errors.As(err, &conflict) {
+		t.Fatal("restart lost current original conflict", err)
+	}
+	// Exactly 16MiB across both phases remains admissible. Repeating the same
+	// accepted second proposal must not charge its bytes a second time.
+	for replay := 0; replay < 2; replay++ {
+		if err = w.ResolveIntegrationConflicts(ctx, index.ID, resolutions); err != nil {
+			t.Fatal("exact aggregate/replay", replay, err)
+		}
+	}
+	final, err := w.PlanIntegration(ctx, source)
+	if err != nil || !value.Equal(final.RepairHistory, []string{working.ID, index.ID}) {
+		t.Fatal("exact aggregate plan", err)
+	}
+	if raw, err := os.ReadFile(w.integrationPath(working.ID)); err != nil || string(raw) != string(original) {
+		t.Fatal("original accepted phase changed", err)
 	}
 }

@@ -1335,11 +1335,13 @@ integration receipts extend the existing ownership chain while foreign-preserved
 endpoints remain excluded from later write authority.
 
 Actual editing, CI, publication and readiness routes supply the current accepted
-Request. Conflicts use bounded path-specific read-only semantic children, native
+Request. Conflicts use bounded path- and phase-specific read-only semantic children, native
 originals and current setup/decision proof. Independent applicability assignments
 never replace human permission. All apply/stage/commit permits are prepared before
 effects; a transient controller-only transition rechecks original authority while
-recognizing only exact already permitted postimages. Missing or partial evidence
+recognizing only exact already permitted physical postimages separately from
+stage/index and committed action content. Immutable phase repair references
+preserve successive head/target and working/index outcomes. Missing or partial evidence
 cannot reconstruct that capability. Proven disjoint assignments retain original
 native work and allowances; unknown or changed consumed inputs remain restrictive.
 
@@ -1352,3 +1354,12 @@ proof. GitHub pre/post observations expose remaining races without claiming an
 atomic transaction across Git, GitHub and outside writers. Full commit-series,
 draft and iteration orchestration remain later work. See
 [external integration](docs/external-integration.md) for bounds and recovery.
+
+Inner managed-effect lifecycle checks never re-enter integration while holding
+physical source locks. Newly observed remote movement returns to the outer
+controller after lock release; compatible, proven disjoint integration can then
+continue a not-applied effect or preserve an already accepted one without
+repeating native work. Original captures, current gates and consumed allowances
+remain unchanged. Stale unapplied conflicts/resolutions use a separate
+superseded disposition, preserving incomplete originals and accepted proposals
+without treating them as complete postimages or authorizing stale output reuse.
