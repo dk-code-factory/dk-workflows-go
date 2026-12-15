@@ -147,26 +147,39 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	lock, err := gitstate.SourceEditLock(s.store, directory)
-	if err != nil {
-		return nil, err
-	}
-	unlock, err := storage.Lock(ctx, lock)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
 	changes, err := editChanges(effect)
 	if err != nil {
 		return nil, err
 	}
-	// The immutable source selection controls expansion. Read tools retain their
-	// captured file allowlist; only this controller may create newly selected paths.
+	// Resolve endpoints before lock admission, then verify those routes again
+	// under the complete lock set before comparing source bytes.
 	scope := request
 	scope.sourceFiles = nil
+	planned, err := resolveDeclaredEffects(ctx, directory, scope, changes)
+	if err != nil {
+		return nil, err
+	}
+	endpoints := []string{}
+	for _, change := range append(append([]policies.Change{}, changes...), planned.Physical...) {
+		endpoints = append(endpoints, change.Path)
+		if change.PreviousPath != "" {
+			endpoints = append(endpoints, change.PreviousPath)
+		}
+	}
+	unlock, err := gitstate.LockSourceEdits(ctx, filepath.Dir(s.store.Root), directory, endpoints)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	// The immutable source selection controls expansion. Read tools retain their
+	// captured file allowlist; only this controller may create newly selected paths.
 	resolved, err := resolveDeclaredEffects(ctx, directory, scope, changes)
 	if err != nil {
 		return nil, err
+	}
+	if !value.Equal(resolved, planned) {
+		return nil, errors.New("source routes changed during parent lock admission")
 	}
 	before, err := sourceEffectTree(ctx, directory)
 	if err != nil {
@@ -207,9 +220,6 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 	}
 	var workspaceBefore, workspaceAfter any
 	if s.workspace != nil {
-		if err = s.workspace.Check(ctx, "editing"); err != nil {
-			return nil, err
-		}
 		snapshot, e := s.workspace.Snapshot(ctx)
 		if e != nil {
 			return nil, e

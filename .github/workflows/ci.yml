@@ -65,6 +65,10 @@ jobs:
           args=(-count=1 -timeout "$test_timeout")
           if [ "$RUN_RACE" = true ]; then
             args=(-count=1 -timeout "$race_timeout" -race)
+            # Overlap bounded Git/storage fixtures within the existing timeout.
+            if [ "$RUNNER_OS" = Linux ]; then
+              args+=(-parallel=8)
+            fi
           fi
           go test "${args[@]}" ./...
       - run: go vet ./...

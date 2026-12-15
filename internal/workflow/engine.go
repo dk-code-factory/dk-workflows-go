@@ -26,6 +26,7 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 }
 
 type Request struct {
+	sourceEditState           string              // private shared lock namespace; never native assignment input
 	workspace                 *gitstate.Workspace // private controller capability, never assignment input
 	implementation            *implementationSession
 	editBaseline              value.Map

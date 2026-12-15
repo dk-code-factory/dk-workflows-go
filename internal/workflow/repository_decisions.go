@@ -21,14 +21,15 @@ import (
 )
 
 type DecisionInvestigator struct {
-	Base      *SDKWorker
-	Store     *decisions.Store
-	Locations storage.Locations
-	Directory string
-	API       github.API
-	PR        string
-	Start     tasks.StartOptions
-	Agent     value.Map
+	capturePin *tasks.Capture // exact deferred original preparation, never new admission authority
+	Base       *SDKWorker
+	Store      *decisions.Store
+	Locations  storage.Locations
+	Directory  string
+	API        github.API
+	PR         string
+	Start      tasks.StartOptions
+	Agent      value.Map
 
 	Recovery *RecoveryState
 }
@@ -48,11 +49,6 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		recoveryState(&w.Recovery)
 	}
 
-	release, err := w.Base.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
 	// No checkout parent instructions or ambient repository tools can bypass the
 	// broker. Each invocation has a new SDK team and a private empty working dir.
 	if err := os.MkdirAll(w.Store.Root, 0700); err != nil {
@@ -71,7 +67,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	if upstream == "" {
 		upstream = w.Store.Upstream
 	}
-	worker := &SDKWorker{Backend: base.Backend, Provider: base.Provider, Model: base.Model, Directory: dir, Concurrency: 1, Config: base.Config, Repository: repository, Upstream: upstream, OnResult: base.OnResult, BoundedContext: true, prerequisiteDirectory: w.Directory}
+	worker := &SDKWorker{capacity: nativeCapacityOwner(base), Backend: base.Backend, Provider: base.Provider, Model: base.Model, Directory: dir, Concurrency: 1, Config: base.Config, Repository: repository, Upstream: upstream, OnResult: base.OnResult, BoundedContext: true, prerequisiteDirectory: w.Directory}
 	collector := decisions.Evidence{Store: w.Store, Directory: w.Directory, API: w.API}
 	worker.Tools = func(Request) ([]agents.Tool, error) {
 		if phase == "semantic-search" {
@@ -110,8 +106,36 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		}
 		return value.Map{"subject_kind": "repository", "repository": w.Store.Repository, "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": config.RepoDecisions, "resources": value.Map{"runtime": exe}}, "instructions": value.Map{}, "inputs": value.Map{"investigation": file}, "options": value.Map{}, "cacheable": value.String(worker.ExecutionIdentity(r, "repository-decisions-v1")["model"]) != "", "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "repository-decisions-v1", "passes": []any{}}}, ctx.Err()
 	}
-	managed := ManagedWorker{Worker: worker, Store: store, Spec: spec, Start: w.Start, Recovery: w.Recovery}
+	start := w.Start
+	reservation := activeNativeReservation(ctx, nativeCapacityOwner(base))
+	if reservation != nil || ctx.Value(nativeReuseOnlyKey{}) == true {
+		start.ReuseOnly = true
+	}
+	var prepared tasks.Capture
+	managed := ManagedWorker{Worker: worker, Store: store, Spec: spec, Start: start, Recovery: w.Recovery, captureAdmission: func(c tasks.Capture) error {
+		prepared = c
+		if pin := w.capturePin; pin != nil && (pin.Key != c.Key || pin.Fingerprint != c.Fingerprint || pin.Cacheable != c.Cacheable || !value.Equal(pin.Subject, c.Subject) || !value.Equal(pin.Components, c.Components)) {
+			return errors.New("deferred semantic preparation changed; explicit refresh required")
+		}
+		return nil
+	}}
 	out, err := managed.Execute(ctx, request)
+	if reservation != nil && errors.Is(err, tasks.ErrReuseRequired) {
+		// Bind the exact original input/controller identity. Rechecking it later is
+		// independent paid work, never current permission for this failed tool call.
+		deferred := w.copy()
+		if w.Start.Limits != nil {
+			deferred.Start.Limits = value.Merge(w.Start.Limits, value.Map{})
+		}
+		if w.Agent != nil {
+			deferred.Agent = value.Merge(w.Agent, value.Map{})
+		}
+		deferred.capturePin = &prepared
+		exact := value.Clone(input).(value.Map)
+		key := value.MustDigest([]any{phase, exact, prepared.Key, prepared.Fingerprint, prepared.Components, w.Start})
+		scheduleErr := reservation.deferInvestigation(key, func(ctx context.Context) error { _, err := deferred.Investigate(ctx, phase, exact); return err })
+		return nil, errors.Join(err, scheduleErr, errors.New("semantic evidence requires editor refresh/recovery after separately admitted investigation"))
+	}
 	if err != nil {
 		return nil, err
 	}

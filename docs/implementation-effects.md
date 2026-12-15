@@ -32,8 +32,11 @@ to the checked add/rename effect. Newly created parents receive the intended
 `0755` mode through their verified open directory descriptors, including under a
 restrictive umask. Existing or replaced parent paths are not chmod targets.
 Creation and rename targets use conditional
-no-clobber links. Local root locking serializes cooperating controllers; endpoint
-comparisons and complete pre/post source/index observations detect other writers.
+no-clobber links. Shared physical root and parent locks serialize cooperating
+managed and ordinary tools across overlapping roots and aliases. Both rename
+parents participate, and path reservations cover parents before creation. All
+locks use one deterministic order and canceled waits release partial acquisition.
+Endpoint comparisons and complete pre/post source/index observations detect other writers.
 These finite observations cannot make comparison plus filesystem replacement
 atomic against arbitrary external writers. No rollback, stash, reset or cleanup
 of foreign work is attempted. Partial rename endpoints remain available for
@@ -43,7 +46,9 @@ Each native task entry retains `go_source_edits` intent and observation referenc
 in the existing contract-v2 manifest. Their content-addressed immutable artifacts
 live beside existing task results, not in a second operation store. Intent binds
 the original task/claim/input fingerprint, directory, routes, exact change,
-source/index before-state, expected after-state and workspace identities. At most
+source/index before-state, expected after-state and workspace identities. Direct
+nested leaves retain the complete Git-root index/history identity at every
+observation without expanding their source-write scope. At most
 256 effects belong to an entry, with at most 64 reconciliation observations per
 effect. Evidence artifacts are bounded to 32 MiB and contain content hashes,
 modes and compact resource records, not file contents or model conversations.
@@ -91,6 +96,17 @@ resetting task allowances. Historical alternatives remain separate from current
 implementation, CI and publication evidence. This compact retained state avoids
 repeating native work and accepted edits after lost responses; fixtures establish recovery behavior,
 not measured provider-dollar savings.
+
+Repository semantic selection reuses only validated current immutable native
+receipts without reserving a native slot. A required investigation inside an
+active SDK invocation cannot wait for that invocation's own capacity. Go retains
+one deduplicated exact request and prepared capture, rejects the affected tool,
+and admits that independent investigation after the invocation releases its slot.
+Changed preparation or cancellation blocks new semantic work; original claims,
+receipts and allowances remain authoritative. The editor requires explicit
+refresh/recovery and its effects are never automatically replayed. Development
+gates and before/after decision and knowledge checks remain current, including
+with a nonempty catalog and native concurrency one.
 
 Offline fixtures traverse the actual managed/controller/SDK tool routes for all
 five kinds, native semantic proof and exact human permits, startup/repeated

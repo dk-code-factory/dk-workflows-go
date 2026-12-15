@@ -86,32 +86,7 @@ func verifySourceEffects(before, after tasks.SelectedSources, changes []policies
 // Source-only callbacks cannot claim a clean effect after index/history changes.
 // Observe and preserve the actual post-state rather than attempting rollback.
 func sourceIndexEvidence(ctx context.Context, directory string) (value.Map, error) {
-	var err error
-	directory, err = filepath.Abs(directory)
-	if err != nil {
-		return nil, err
-	}
-	for parent := directory; ; parent = filepath.Dir(parent) {
-		if _, err := os.Lstat(filepath.Join(parent, ".git")); err == nil {
-			observed, err := gitstate.InspectWorkspace(ctx, parent)
-			if err != nil {
-				return nil, err
-			}
-			entries := value.Map{}
-			for path, file := range observed.Files {
-				if len(file.Index) > 0 {
-					entries[path] = file.Index
-				}
-			}
-			return value.Map{"head": observed.Head, "ref": observed.Ref, "staged": observed.Staged, "entries": entries}, nil
-		} else if !os.IsNotExist(err) {
-			return nil, err
-		}
-		if filepath.Dir(parent) == parent {
-			break
-		}
-	}
-	return value.Map{"kind": "no-git-index"}, nil
+	return gitstate.SourceIndexEvidence(ctx, directory)
 }
 
 // Check known effect endpoints against the same capability selection as brokered

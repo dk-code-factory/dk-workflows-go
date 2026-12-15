@@ -23,6 +23,10 @@ func productionSiblingRunner(t *testing.T, f *implementationFixture) func(Reques
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	t.Cleanup(cancel)
+	return productionSiblingRunnerContext(t, f, ctx)
+}
+func productionSiblingRunnerContext(t *testing.T, f *implementationFixture, ctx context.Context) func(Request, []fileEffect) (Outcome, error) {
+	t.Helper()
 	head, err := tasks.Git(ctx, f.directory, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)

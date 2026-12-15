@@ -437,41 +437,48 @@ func (w *Workspace) verifyIdentity(ctx context.Context, r workspaceRecord) error
 // Check is shared by admission, acceptance, validation, staging and publication.
 // It compares index entries as well as file bytes/modes and branch history.
 func (w *Workspace) Check(ctx context.Context, boundary string) error {
+	_, err := w.checkedSnapshot(ctx, boundary)
+	return err
+}
+
+func (w *Workspace) checkedSnapshot(ctx context.Context, boundary string) (WorkspaceSnapshot, error) {
 	if err := workspaceEnvironment(); err != nil {
-		return err
+		return WorkspaceSnapshot{}, err
 	}
 	switch boundary {
 	case "admission", "acceptance", "validation", "staging", "publication", "editing":
 	default:
-		return errors.New("unknown workspace boundary")
+		return WorkspaceSnapshot{}, errors.New("unknown workspace boundary")
 	}
 	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
 	if err != nil {
-		return err
+		return WorkspaceSnapshot{}, err
 	}
 	defer unlock()
 	r, err := w.load()
 	if err != nil {
-		return err
+		return WorkspaceSnapshot{}, err
 	}
 	if r.State != "ready" || r.Recreating {
-		return errors.New("workspace creation needs recovery")
+		return WorkspaceSnapshot{}, errors.New("workspace creation needs recovery")
 	}
 	if err = w.verifyIdentity(ctx, r); err != nil {
-		return err
+		return WorkspaceSnapshot{}, err
 	}
 	snap, err := inspectWorkspaceWithModes(ctx, r.Directory, r.Expected)
 	if err != nil {
-		return errors.Join(err, w.rememberUncertain(&r, err))
+		return WorkspaceSnapshot{}, errors.Join(err, w.rememberUncertain(&r, err))
 	}
 	if !value.Equal(*r.Expected, snap) {
-		return errors.Join(fmt.Errorf("%s blocked by foreign or concurrent workspace changes", boundary), w.rememberForeign(&r, snap))
+		return WorkspaceSnapshot{}, errors.Join(fmt.Errorf("%s blocked by foreign or concurrent workspace changes", boundary), w.rememberForeign(&r, snap))
 	}
 	if r.ForeignPending {
 		r.ForeignPending = false
-		return storage.Write(filepath.Join(w.root, "workspace.json"), r)
+		if err := storage.Write(filepath.Join(w.root, "workspace.json"), r); err != nil {
+			return WorkspaceSnapshot{}, err
+		}
 	}
-	return nil
+	return snap, nil
 }
 
 // AcceptOwned admits only explicit controller effect receipts. Callers supply
@@ -603,22 +610,7 @@ func InspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 // Snapshot observes the admitted representation, including mode pins from prior
 // effects. New receipts extend it without changing historical snapshot hashes.
 func (w *Workspace) Snapshot(ctx context.Context) (WorkspaceSnapshot, error) {
-	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
-	if err != nil {
-		return WorkspaceSnapshot{}, err
-	}
-	defer unlock()
-	r, err := w.load()
-	if err != nil {
-		return WorkspaceSnapshot{}, err
-	}
-	if r.State != "ready" || r.Recreating {
-		return WorkspaceSnapshot{}, errors.New("workspace creation needs recovery")
-	}
-	if err = w.verifyIdentity(ctx, r); err != nil {
-		return WorkspaceSnapshot{}, err
-	}
-	return inspectWorkspaceWithModes(ctx, r.Directory, r.Expected)
+	return w.checkedSnapshot(ctx, "editing")
 }
 
 func inspectWorkspaceWithModes(ctx context.Context, dir string, modes *WorkspaceSnapshot) (WorkspaceSnapshot, error) {
@@ -643,7 +635,7 @@ func inspectWorkspaceWithModes(ctx context.Context, dir string, modes *Workspace
 	}
 	return b, nil
 }
-func inspectWorkspace(ctx context.Context, dir string, modes *WorkspaceSnapshot) (WorkspaceSnapshot, error) {
+func inspectWorkspaceIndex(ctx context.Context, dir string) (WorkspaceSnapshot, error) {
 	s := WorkspaceSnapshot{Files: map[string]FileState{}, Staged: map[string]string{}}
 	var err error
 	s.Head, err = workspaceCommit(ctx, dir, "HEAD")
@@ -683,6 +675,23 @@ func inspectWorkspace(ctx context.Context, dir string, modes *WorkspaceSnapshot)
 	if err != nil {
 		return s, err
 	}
+	inventory := len(s.Files)
+	for path := range s.Staged {
+		if _, exists := s.Files[path]; !exists {
+			inventory++
+		}
+	}
+	if inventory > 100000 {
+		return s, errors.New("workspace index file limit exceeded")
+	}
+	return s, nil
+}
+func inspectWorkspace(ctx context.Context, dir string, modes *WorkspaceSnapshot) (WorkspaceSnapshot, error) {
+	s, err := inspectWorkspaceIndex(ctx, dir)
+	if err != nil {
+		return s, err
+	}
+	var raw []byte
 	for _, args := range [][]string{{"ls-files", "--others", "--exclude-standard", "-z"}, {"ls-files", "--others", "--ignored", "--exclude-standard", "-z"}} {
 		raw, err = workspaceGit(ctx, dir, args...)
 		if err != nil {

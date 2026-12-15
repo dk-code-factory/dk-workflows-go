@@ -22,11 +22,12 @@ import (
 const recordGrace = 5 * time.Second
 
 type ManagedWorker struct {
-	Worker   Worker
-	Store    *tasks.Store
-	Spec     func(context.Context, Request) (value.Map, error)
-	Start    tasks.StartOptions
-	Recovery *RecoveryState
+	captureAdmission func(tasks.Capture) error // private controller pin, before any task mutation
+	Worker           Worker
+	Store            *tasks.Store
+	Spec             func(context.Context, Request) (value.Map, error)
+	Start            tasks.StartOptions
+	Recovery         *RecoveryState
 }
 
 // RecoveryState shares consumption of one explicit recovery request across the
@@ -80,6 +81,11 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	request, captured, start, e := w.prepare(ctx, request)
 	if e != nil {
 		return Outcome{ID: request.ID}, e
+	}
+	if w.captureAdmission != nil {
+		if err := w.captureAdmission(captured); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 	}
 	// Workflow continuation targets only already attempted work. A global retry
 	// or recovery request cannot consume allowances for newly eligible siblings.
@@ -203,6 +209,9 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	// claim and output available for explicit recovery, rather than accepting it.
 	captureCtx, captureCancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)
 	defer captureCancel()
+	if ctx.Err() != nil {
+		captureCtx = context.WithValue(captureCtx, nativeReuseOnlyKey{}, true)
+	}
 	current, e := w.Spec(captureCtx, request)
 	if e != nil {
 		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, e))

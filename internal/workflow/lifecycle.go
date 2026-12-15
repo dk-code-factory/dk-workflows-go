@@ -7,6 +7,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -46,6 +47,19 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 	}
 	if write && request.Role != "implementation" {
 		return nil, errors.New("source writes require the implementation role")
+	}
+	if write && request.implementation == nil {
+		locations := r.Locations
+		if locations.Home == "" && locations.Env == nil && r.Engine != nil {
+			locations = r.Engine.Config.Locations
+		}
+		if locations.Home == "" && locations.Env == nil {
+			locations = storage.Default()
+		}
+		request.sourceEditState, err = locations.Path("tasks")
+		if err != nil {
+			return nil, err
+		}
 	}
 	if request.implementation != nil {
 		request.implementation.workspace = r.Workspace

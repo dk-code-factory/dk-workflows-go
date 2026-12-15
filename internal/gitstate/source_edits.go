@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sort"
 
@@ -23,6 +24,58 @@ func SourceEditLock(store *tasks.Store, directory string) (string, error) {
 	return filepath.Join(filepath.Dir(store.Root), "source-edit-locks", value.Hash([]byte(identity))+".lock"), nil
 }
 
+// SourceIndexEvidence retains the original root-relative index/history payload.
+// Working bytes are observed separately by source-tree/workspace guards; avoid
+// rescanning and hashing those bytes only to discard them from this evidence.
+func SourceIndexEvidence(ctx context.Context, directory string) (value.Map, error) {
+	if err := workspaceEnvironment(); err != nil {
+		return nil, err
+	}
+	directory, err := filepath.Abs(directory)
+	if err != nil {
+		return nil, err
+	}
+	directory, err = filepath.EvalSymlinks(directory)
+	if err != nil {
+		return nil, err
+	}
+	for parent := directory; ; parent = filepath.Dir(parent) {
+		if _, err := os.Lstat(filepath.Join(parent, ".git")); err == nil {
+			observe := func() (value.Map, error) {
+				snapshot, err := inspectWorkspaceIndex(ctx, parent)
+				if err != nil {
+					return nil, err
+				}
+				entries := value.Map{}
+				for path, file := range snapshot.Files {
+					if len(file.Index) > 0 {
+						entries[path] = file.Index
+					}
+				}
+				return value.Map{"head": snapshot.Head, "ref": snapshot.Ref, "staged": snapshot.Staged, "entries": entries}, nil
+			}
+			a, err := observe()
+			if err != nil {
+				return nil, err
+			}
+			b, err := observe()
+			if err != nil {
+				return nil, err
+			}
+			if !value.Equal(a, b) {
+				return nil, errors.New("source index/history changed during observation")
+			}
+			return b, nil
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+		if filepath.Dir(parent) == parent {
+			break
+		}
+	}
+	return value.Map{"kind": "no-git-index"}, nil
+}
+
 // ObserveSourceEdit is the read-only recovery primitive used before workspace
 // admission, as well as immediately after application. Original intent and
 // observations stay in the original task store; accepted effects never replay.
@@ -32,14 +85,7 @@ func ObserveSourceEdit(ctx context.Context, store *tasks.Store, workspace *Works
 		return nil, errors.New("damaged source effect plan")
 	}
 	tree, treeErr := tasks.SourceEffectTree(ctx, directory)
-	snapshot, indexErr := InspectWorkspace(ctx, directory)
-	entries := value.Map{}
-	for path, file := range snapshot.Files {
-		if len(file.Index) > 0 {
-			entries[path] = file.Index
-		}
-	}
-	index := value.Map{"head": snapshot.Head, "ref": snapshot.Ref, "staged": snapshot.Staged, "entries": entries}
+	index, indexErr := SourceIndexEvidence(ctx, directory)
 	disposition := "uncertain"
 	if treeErr == nil && indexErr == nil && value.Equal(index, intent["index"]) {
 		if value.Equal(tree.Resources, intent["after"]) {
@@ -90,19 +136,44 @@ func ObserveSourceEdit(ctx context.Context, store *tasks.Store, workspace *Works
 	return receipt, errors.Join(err, treeErr, indexErr, ownershipErr)
 }
 func ReconcileSourceEdits(ctx context.Context, store *tasks.Store, workspace *Workspace, directory string) error {
-	lock, err := SourceEditLock(store, directory)
-	if err != nil {
-		return err
-	}
-	unlock, err := storage.Lock(ctx, lock)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	rows, err := store.SourceEdits("")
 	if err != nil {
 		return err
 	}
+	endpoints := []string{}
+	pending := map[string]bool{}
+	for _, row := range rows {
+		intent := value.Obj(value.Obj(row["envelope"])["intent"])
+		disposition := value.Obj(row["observation"])["disposition"]
+		if intent["directory"] != directory || disposition == "applied" || disposition == "not-applied" {
+			continue
+		}
+		pending[value.String(row["id"])] = true
+		for _, raw := range value.List(intent["changes"]) {
+			c := value.Obj(raw)
+			endpoints = append(endpoints, value.String(c["path"]))
+			if old := value.String(c["previous_path"]); old != "" {
+				endpoints = append(endpoints, old)
+			}
+		}
+	}
+	unlock, err := LockSourceEdits(ctx, filepath.Dir(store.Root), directory, endpoints)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rows, err = store.SourceEdits("")
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		intent := value.Obj(value.Obj(row["envelope"])["intent"])
+		disposition := value.Obj(row["observation"])["disposition"]
+		if intent["directory"] == directory && disposition != "applied" && disposition != "not-applied" && !pending[value.String(row["id"])] {
+			return errors.New("source reconciliation changed during lock admission; read again")
+		}
+	}
+
 	for _, row := range rows {
 		obs := value.Obj(row["observation"])
 		if obs["disposition"] == "applied" || obs["disposition"] == "not-applied" {

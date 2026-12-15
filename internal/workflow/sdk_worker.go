@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -45,6 +46,7 @@ type SDKWorker struct {
 	BoundedContext bool
 	// prerequisiteDirectory is set only by the repository investigator controller.
 	// It never changes the isolated native directory or broker tool permissions.
+	capacity              *SDKWorker // shared native reservation owner for restricted investigators
 	prerequisiteDirectory string
 	once                  sync.Once
 	slots                 chan struct{}
@@ -95,16 +97,34 @@ func (w *SDKWorker) acquire(ctx context.Context) (func(), error) {
 	}
 }
 func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, error) {
+	if ctx.Value(nativeReuseOnlyKey{}) == true {
+		return Outcome{ID: request.ID}, tasks.ErrReuseRequired
+	}
+	owner := nativeCapacityOwner(w)
+	if activeNativeReservation(ctx, owner) != nil {
+		return Outcome{ID: request.ID}, errors.New("nested native work requires separate admission after the active invocation")
+	}
+	release, err := owner.acquire(ctx)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	reservation := &nativeReservation{owner: owner}
+	result, workErr := func() (Outcome, error) {
+		defer release()
+		return w.executeReserved(context.WithValue(ctx, nativeCapacityKey{}, reservation), request)
+	}()
+	// The native session has terminated before any deferred semantic work starts.
+	// Its editor remains failed and requires explicit refresh/recovery; only the
+	// independent original semantic task may now use the released shared slot.
+	return result, errors.Join(workErr, reservation.drain(ctx))
+}
+
+func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (Outcome, error) {
 	outcome := Outcome{ID: request.ID}
 	request, err := ResolveRole(request)
 	if err != nil {
 		return outcome, err
 	}
-	release, err := w.acquire(ctx)
-	if err != nil {
-		return outcome, err
-	}
-	defer release()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	initialSetup, setupErr := w.repositorySetup(ctx, request)
@@ -634,15 +654,19 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 			if len(args.Content) > 8<<20 {
 				return nil, errors.New("source content exceeds limit")
 			}
-			rootLock, lockErr := repositoryEditLock(filepath.Join(root, ".source-effect"))
-			if lockErr != nil {
-				return nil, lockErr
+			state := request.sourceEditState
+			if state == "" {
+				state, e = storage.Default().Path("tasks")
+				if e != nil {
+					return nil, e
+				}
 			}
-			rootUnlock, lockErr := storage.Lock(ctx, rootLock)
-			if lockErr != nil {
-				return nil, lockErr
+			unlock, e := gitstate.LockSourceEdits(ctx, state, root, []string{path})
+			if e != nil {
+				return nil, e
 			}
-			defer rootUnlock()
+			defer unlock()
+
 			creationGateChecked := false
 			if args.Expected == "" {
 				action := policies.Action{Boundary: "apply", Changes: []policies.Change{{Path: filepath.ToSlash(filepath.Clean(args.Path)), Kind: "add", After: value.Hash([]byte(args.Content)), AfterMode: 0644}}, Evidence: value.MustDigest(value.Map{"path": path, "expected": args.Expected})}
@@ -662,17 +686,7 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 					return nil, e
 				}
 			}
-			lockPath, e := repositoryEditLock(path)
-			if e != nil {
-				return nil, e
-			}
-			if lockPath != rootLock {
-				unlock, err := storage.Lock(ctx, lockPath)
-				if err != nil {
-					return nil, err
-				}
-				defer unlock()
-			}
+
 			previous, mode, e := storage.ReadRegular(path, 8<<20)
 			if errors.Is(e, os.ErrNotExist) {
 				mode = 0644

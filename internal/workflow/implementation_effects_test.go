@@ -20,20 +20,21 @@ import (
 )
 
 type implementationFixture struct {
-	t            *testing.T
-	loc          storage.Locations
-	directory    string
-	workspace    *gitstate.Workspace
-	store        *tasks.Store
-	runtime      *Runtime
-	managed      *ManagedWorker
-	sdk          *SDKWorker
-	request      Request
-	calls        int
-	nativeCalls  int
-	effects      []fileEffect
-	fault        func(string) error
-	beforeEffect func(context.Context, agents.Request, agents.Tool, fileEffect) error
+	t              *testing.T
+	loc            storage.Locations
+	directory      string
+	fixtureRuntime string
+	workspace      *gitstate.Workspace
+	store          *tasks.Store
+	runtime        *Runtime
+	managed        *ManagedWorker
+	sdk            *SDKWorker
+	request        Request
+	calls          int
+	nativeCalls    int
+	effects        []fileEffect
+	fault          func(string) error
+	beforeEffect   func(context.Context, agents.Request, agents.Tool, fileEffect) error
 }
 
 func newImplementationFixture(t *testing.T) *implementationFixture {
@@ -68,7 +69,11 @@ func newImplementationFixture(t *testing.T) *implementationFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &implementationFixture{t: t, loc: loc, directory: info.Directory, workspace: workspace, store: store, request: Request{ID: "implementation-task", Role: "implementation", Invocation: config.Invocation{Instructions: "Implement the supplied exact changes", Required: true}, Inputs: value.Map{}}}
+	fixtureRuntime := filepath.Join(t.TempDir(), "implementation-runtime-v1")
+	if err := os.WriteFile(fixtureRuntime, []byte("offline-implementation-runtime-v1\n"), 0444); err != nil {
+		t.Fatal(err)
+	}
+	f := &implementationFixture{fixtureRuntime: fixtureRuntime, t: t, loc: loc, directory: info.Directory, workspace: workspace, store: store, request: Request{ID: "implementation-task", Role: "implementation", Invocation: config.Invocation{Instructions: "Implement the supplied exact changes", Required: true}, Inputs: value.Map{}}}
 	f.runtime = &Runtime{Locations: loc, Directory: info.Directory, Repository: "github.com/o/r", Workspace: workspace, Effects: store}
 	f.sdk = &SDKWorker{Directory: info.Directory, Model: "gpt-5", Config: config.Loader{Locations: loc}}
 	f.sdk.ToolsContext = func(ctx context.Context, r Request) ([]agents.Tool, error) {
@@ -108,7 +113,9 @@ func newImplementationFixture(t *testing.T) *implementationFixture {
 	definition := LeafDefinition{Store: store, Directory: info.Directory, Config: config.Loader{Locations: loc}, Execution: func(r Request) (value.Map, error) {
 		return f.sdk.ExecutionIdentity(r, "implementation-offline-fixture-v1"), nil
 	}}
-	f.managed = &ManagedWorker{Store: store, Worker: f.sdk, Spec: definition.Spec, Start: tasks.StartOptions{Run: tasks.ID(), Cycle: tasks.ID()}}
+	f.managed = &ManagedWorker{Store: store, Worker: f.sdk, Spec: func(ctx context.Context, r Request) (value.Map, error) {
+		return definition.spec(ctx, r, fixtureRuntime)
+	}, Start: tasks.StartOptions{Run: tasks.ID(), Cycle: tasks.ID()}}
 	return f
 }
 func (f *implementationFixture) execute() (Outcome, error) {
@@ -298,7 +305,8 @@ func TestManagedImplementationReadonlyAndUnknownCapabilityDenied(t *testing.T) {
 }
 
 func TestDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *testing.T) {
-	t.Parallel()
+	// Whole-development native/capture fixtures run before the parallel wave so
+	// their unchanged bounded wait does not measure unrelated fixture contention.
 	f := newIssueAlternativeFixture(t)
 	f.implement = true
 	f.bound = true
