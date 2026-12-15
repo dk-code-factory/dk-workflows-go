@@ -865,8 +865,8 @@ receipt after source-root/nested permission (including special mode bits), index
 validation-profile, setup, Runtime workspace and PR lifecycle/permission
 observations, even on cancellation or changed authority. Later outer Runtime
 checks remain necessary for finite observation races. Full directory mode
-observation is specific to effect proof; historical
-receipts and project/native fingerprints retain their existing representation.
+observation is specific to effect proof. Ordinary project trees retain the legacy
+kind-only directory representation; historical receipts are never rewritten.
 Pending or uncertain effects prohibit replay. No rollback over foreign work is
 attempted.
 
@@ -879,7 +879,11 @@ before effect, including after fresh delivery; unrelated eligible work remains
 available. Metadata traversal retains existing node/depth bounds and resource
 evidence fits the existing 16 KiB governing-evidence bound. Missing, damaged or
 newer resource records cannot replace original questions, answers or native
-history. These observations do not provide an atomic filesystem snapshot.
+history. A versioned expected-digest reference beside the observations anchors
+established entries in the same policy control; omitted established payloads
+cannot initialize from changed routes. Legacy pre-pin admission can initialize,
+and complete legacy payloads retain their own identity during anchoring.
+These observations do not provide an atomic filesystem snapshot.
 
 Suggestion commit/push and finding-dismissal authorization consume the same gate
 using the reviewed payload and current source; fork-CI publication retains its

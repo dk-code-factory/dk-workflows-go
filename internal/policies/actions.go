@@ -221,23 +221,25 @@ func actionRelevant(r Resolver, b Binding, c Context) (bool, error) {
 	}
 	return b.Policy.StopWorkflow, nil
 }
-func actionNeedsSemantic(p Policy, c Context) bool {
+func actionNeedsSemantic(r Resolver, b Binding, c Context) (bool, error) {
+	p := b.Policy
 	if p.Scope.Semantic != "" || len(p.Scope.DecisionExceptions) > 0 {
-		return true
+		return true, nil
 	}
 	if !semanticPolicy(p) {
-		return false
+		return false, nil
 	}
 	// Deterministic matches remain binding even alongside semantic alternatives.
 	for _, change := range c.Effects {
 		one := c
 		one.Paths = change.Endpoints()
 		one.ChangeKinds = change.Kinds()
-		if Matches(p, one) {
-			return false
+		matched, err := r.Relevant(b, one)
+		if err != nil || matched {
+			return false, err
 		}
 	}
-	return true
+	return true, nil
 }
 func scopedActionContext(p Policy, c Context) Context {
 	c.Task = strings.Join(p.Scope.Tasks, ",")
@@ -270,6 +272,9 @@ func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Reso
 		}
 		if !value.Equal(s.Profile, p) {
 			return errors.New("changed action policy authority")
+		}
+		if err = r.retainedResourcePins(s); err != nil {
+			return err
 		}
 		for _, b := range p.Bindings {
 			if b.Policy.ID != policy {
@@ -334,6 +339,11 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 		if !value.Equal(s.Profile, p) {
 			return errors.New("changed action policy authority")
 		}
+		if w != nil {
+			if err := r.retainedResourcePins(s); err != nil {
+				return err
+			}
+		}
 		for _, b := range p.Bindings {
 			relevant, err := actionRelevant(r, b, c)
 			if err != nil {
@@ -354,7 +364,14 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 				return err
 			}
 			unknownSource := a.Boundary == "apply" && a.Changes == nil
-			if !unknownSource && actionNeedsSemantic(b.Policy, c) {
+			needsSemantic := false
+			if !unknownSource {
+				needsSemantic, err = actionNeedsSemantic(r, b, c)
+				if err != nil {
+					return err
+				}
+			}
+			if needsSemantic {
 				assessment, ok := s.Assessments[assessmentKey(b.Policy.ID, scope)]
 				if !ok || assessment.Governing != governing(b) || assessment.Scope != value.MustDigest(scope) || validateAssessmentProof(ctx, r, assessment) != nil || assessment.Applicability == "unknown" {
 					blocked = append(blocked, "binding human gate "+b.Policy.ID+": attributable current semantic assessment required")
@@ -437,6 +454,9 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 	}
 	if !value.Equal(state.Profile, p) {
 		return nil, errors.New("changed assessment authority")
+	}
+	if err = r.retainedResourcePins(state); err != nil {
+		return nil, err
 	}
 	found := false
 	for _, binding := range p.Bindings {

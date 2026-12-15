@@ -16,9 +16,11 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-// The tree digest includes names, bytes, modes and links of the actual checkout,
+// The tree digest includes names, bytes, file modes and links of the actual checkout,
 // including ignored/untracked inputs. Administrative Git data is excluded. It
 // records an execution snapshot, not a grant to read these files through tools.
+// Directory records retain the legacy kind-only shape; sourceEffectTree adds
+// directory permissions and special bits only for exact callback effect proof.
 func projectInputTree(ctx context.Context, directory string) (tasks.SelectedSources, error) {
 	if !utf8.ValidString(directory) {
 		return tasks.SelectedSources{}, errors.New("project directory must be valid UTF-8")
@@ -54,7 +56,7 @@ func projectInputTree(ctx context.Context, directory string) (tasks.SelectedSour
 			tree.Resources[relative] = value.Map{"kind": "symlink", "target": target}
 		case info.IsDir():
 			if relative != "" {
-				tree.Resources[relative] = value.Map{"kind": "directory", "mode": uint32(info.Mode().Perm())}
+				tree.Resources[relative] = value.Map{"kind": "directory"}
 			}
 			file, err := os.Open(path)
 			if err != nil {

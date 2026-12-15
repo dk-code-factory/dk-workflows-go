@@ -171,7 +171,8 @@ may be created with 0755 permissions; extra resources or changed existing parent
 remain uncertain. Nested directory permissions and the source-root permission
 marker participate in source-effect proof, including sticky, setgid and setuid
 bits retained by the filesystem. These effect-only mode observations do not
-replace historical receipts or change project/native input fingerprints. Missing
+replace historical receipts. Ordinary project captures retain legacy kind-only
+directory records; full directory mode data is added only to effect proof. Missing
 source plans remain unknown and restrictive even after a generic permit or a
 semantic assessment. An explicit empty plan is distinct from an unknown plan;
 pathless publication keeps its own action scope. The existing task execution
@@ -190,8 +191,11 @@ Policy file, directory and glob selectors consume bounded current resource
 identities as well as logical names. Equivalent aliases cannot bypass a gate on
 the same physical resource; exclusions and each rename endpoint retain their
 own association. The first controller observation stays in the existing policy
-control, and exact action permits and independent assessments bind the current
-resource evidence. Relevant policy-route movement requires refresh even after
+control, with a versioned expected-digest reference that rejects lost established
+entries or maps before they can be reconstructed from current routes. Legitimate
+pre-pin admission and complete legacy observations can initialize that reference
+without replacing their accepted evidence. Exact action permits and independent
+assessments bind the current resource evidence. Relevant policy-route movement requires refresh even after
 fresh tool delivery; unrelated source work can continue. Metadata traversal uses
 the existing node/depth bounds and the resource projection fits the existing
 16 KiB governing-evidence bound. It grants no additional source-tool capability.

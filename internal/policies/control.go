@@ -54,10 +54,11 @@ type Answer struct {
 	Interpretation string `json:"interpretation"`
 }
 type State struct {
-	Resources   map[string]ResourceObservation `json:"resources,omitempty"`
-	Assessments map[string]Assessment          `json:"assessments,omitempty"`
-	Profile     *Profile                       `json:"profile"`
-	Questions   map[string]Question            `json:"questions"`
+	ResourceAuthority *ResourceAuthority             `json:"resource_authority,omitempty"`
+	Resources         map[string]ResourceObservation `json:"resources,omitempty"`
+	Assessments       map[string]Assessment          `json:"assessments,omitempty"`
+	Profile           *Profile                       `json:"profile"`
+	Questions         map[string]Question            `json:"questions"`
 }
 
 func (s *State) validate() error {
@@ -66,6 +67,17 @@ func (s *State) validate() error {
 	}
 	if s.Questions == nil {
 		return errors.New("missing retained policy questions")
+	}
+	if a := s.ResourceAuthority; a != nil {
+		if a.Version != 1 || a.Pins == nil || len(a.Pins) != len(s.Resources) {
+			return errors.New("missing or damaged established policy resources")
+		}
+		for id, hash := range a.Pins {
+			observation, exists := s.Resources[id]
+			if !exists || !digest.MatchString(hash) || value.MustDigest(observation) != hash {
+				return errors.New("established policy resource identity missing or changed")
+			}
+		}
 	}
 	for id, observation := range s.Resources {
 		found := false
@@ -123,6 +135,17 @@ func Load(m value.Map) (*State, error) {
 	}
 	var state State
 	if record := value.Obj(raw); record != nil {
+		if authority, exists := record["resource_authority"]; exists {
+			a := value.Obj(authority)
+			if a == nil || value.Obj(a["pins"]) == nil {
+				return nil, errors.New("damaged retained resource authority")
+			}
+			for key := range a {
+				if key != "version" && key != "pins" {
+					return nil, errors.New("unsupported retained resource authority field")
+				}
+			}
+		}
 		if v, present := record["resources"]; present && value.Obj(v) == nil {
 			return nil, errors.New("damaged retained policy resources")
 		}
@@ -315,6 +338,11 @@ func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 	evaluate := func(s *State) error {
 		if !value.Equal(s.Profile, p) {
 			return errors.New("decision-policy admission differs from retained original")
+		}
+		if w != nil {
+			if err := r.retainedResourcePins(s); err != nil {
+				return err
+			}
 		}
 		for _, b := range p.Bindings {
 			relevant, err := r.Relevant(b, c)

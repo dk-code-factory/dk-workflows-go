@@ -29,6 +29,13 @@ type ResourceObservation struct {
 	Routes  map[string]string `json:"routes"`
 }
 
+// ResourceAuthority anchors the expected established observations separately
+// from their optional payload map, inside the same retained policy control.
+type ResourceAuthority struct {
+	Version int               `json:"version"`
+	Pins    map[string]string `json:"pins"`
+}
+
 func (o ResourceObservation) validate() error {
 	if o.Version != 1 || len(o.Scopes) == 0 || len(o.Scopes) > 2 || o.Routes == nil {
 		return errors.New("damaged policy resource observation")
@@ -169,6 +176,12 @@ func (r Resolver) resolveSelectors(ctx context.Context, selectors []decisions.Se
 		sort.Strings(names)
 		for _, logical := range names {
 			own, err := os.Lstat(filepath.Join(r.Directory, filepath.FromSlash(logical)))
+			if os.IsNotExist(err) && value.Obj(selected.Resources[logical])["kind"] == "missing" {
+				// The selector walker already resolved this hypothetical path
+				// through existing parents. Its route stays meaningful when an
+				// ordinary necessary directory is subsequently created.
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -219,8 +232,21 @@ func (r Resolver) resourceRelevant(b Binding, c Context) (bool, error) {
 	dimension := b.Policy
 	dimension.Scope.Paths = nil
 	dimension.Scope.Exclusions = nil
-	if !Matches(dimension, c) && b.Policy.Source.Kind != "preference" {
-		return false, nil
+	if !Matches(dimension, c) {
+		if b.Policy.Source.Kind != "preference" {
+			return false, nil
+		}
+		// A current preference may broaden admitted modes. Only a known
+		// exclusion from both source scopes can avoid consuming its routes.
+		record, err := r.preferenceRecord(b.Policy.Source.ID)
+		if err != nil {
+			return false, err
+		}
+		currentDimension := preferenceScope(dimension, record)
+		currentDimension.Scope.Paths, currentDimension.Scope.Exclusions = nil, nil
+		if !Matches(currentDimension, c) {
+			return false, nil
+		}
 	}
 	current, err := r.resourceObservation(r.resourceCallContext(), b)
 	old, exists := r.resourcePins[b.Policy.ID]
@@ -292,17 +318,44 @@ func (r Resolver) PinResources(ctx context.Context, w *tasks.Workflow, p *Profil
 		if !value.Equal(s.Profile, p) {
 			return errors.New("policy resource authority changed")
 		}
+		if s.ResourceAuthority == nil {
+			// Legacy pre-pin admission/clarification can initialize. Established
+			// action/native evidence without either pin payload or authority is
+			// ambiguous loss, not permission to reconstruct a new identity.
+			for _, q := range s.Questions {
+				if q.Purpose == "action" {
+					if _, exists := s.Resources[q.Policy]; !exists {
+						return errors.New("established policy resource evidence missing")
+					}
+				}
+			}
+			for _, a := range s.Assessments {
+				if _, exists := s.Resources[a.Policy]; !exists {
+					return errors.New("established policy resource evidence missing")
+				}
+			}
+		}
 		if s.Resources == nil {
 			s.Resources = map[string]ResourceObservation{}
+		}
+		if s.ResourceAuthority == nil {
+			s.ResourceAuthority = &ResourceAuthority{Version: 1, Pins: map[string]string{}}
+			// Existing legacy payloads establish their own identity. Never
+			// replace them with the just-observed current routes.
+			for id, observation := range s.Resources {
+				s.ResourceAuthority.Pins[id] = value.MustDigest(observation)
+			}
 		}
 		for id, observation := range current {
 			if _, exists := s.Resources[id]; !exists {
 				s.Resources[id] = observation
+				s.ResourceAuthority.Pins[id] = value.MustDigest(observation)
 			}
 		}
 		r.resourcePins = s.Resources
 		record := value.Merge(value.Obj(m["go_decision_policies"]), value.Map{})
 		record["resources"] = value.Clone(s.Resources)
+		record["resource_authority"] = value.Clone(s.ResourceAuthority)
 		m["go_decision_policies"] = record
 		return nil
 	})
@@ -318,6 +371,19 @@ func (r Resolver) ResourceEvidence(ctx context.Context, b Binding) (value.Map, e
 		return nil, err
 	}
 	return value.Obj(value.Clone(observation)), nil
+}
+
+// Delivered controllers retain their own admitted pins as well. Loss of the
+// entire new authority extension cannot turn an already delivered capability
+// into a legacy initialization or permit use of a missing payload.
+func (r Resolver) retainedResourcePins(s *State) error {
+	for id, expected := range r.resourcePins {
+		actual, exists := s.Resources[id]
+		if !exists || !value.Equal(actual, expected) {
+			return errors.New("delivered policy resource evidence missing or changed")
+		}
+	}
+	return nil
 }
 
 func (r Resolver) resourceCallContext() context.Context {
