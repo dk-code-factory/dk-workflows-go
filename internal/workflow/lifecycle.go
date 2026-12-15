@@ -166,6 +166,11 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 			if err != nil {
 				return result, err
 			}
+			if request.development != nil {
+				if err := request.development.Current(ctx); err != nil {
+					return value.Map{"effect": "applied-needs-reconciliation", "receipt": result}, err
+				}
+			}
 			if err := r.CheckBoundary(ctx, "editing", *request.lifecycle); err != nil {
 				return value.Map{"effect": "applied-needs-reconciliation", "receipt": result, "lifecycle": github.LifecycleDisposition(err)}, err
 			}

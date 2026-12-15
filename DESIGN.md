@@ -942,6 +942,16 @@ constraints; original CI restrictions and workflow stops still bind already
 delivered capabilities. Unrelated scoped work remains eligible. No profile,
 request identity, historical outcome or consumed allowance is replaced.
 
+Every prepared linked assignment pins the exact consumed alternatives evidence
+(including original proof, requirements, selected design and semantic sources).
+Current checks must match that pin: a separate original-workflow owner settling
+a replacement proof does not upgrade an in-flight assignment. Reattachment,
+managed/SDK capture, already-delivered write and validation effects, acceptance
+and reuse reject superseded evidence. Effect checks also observe the pin after
+execution and retain an applied receipt if reconciliation is needed. A fresh
+explicit assignment can consume the new proof; historical proofs, original
+answers, rejected results and consumed allowances remain intact, without replay.
+
 `link_development_pr` / `develop link` is an idempotent local association under
 the existing workflow owner lock. Original local-link authorization and current
 repository/upstream scope are required; cancellation/whole-stop authority prevails.

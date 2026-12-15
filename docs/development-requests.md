@@ -213,3 +213,9 @@ Applicable original answers can be reused; an answer resolves meaning and grants
 no source-write permission. Original CI restrictions and workflow stops also
 apply to previously delivered write and validation tools. Unrelated scoped work
 can continue.
+
+A running linked-PR assignment stays bound to the alternatives proof and
+requirements it consumed. If the original workflow settles a replacement proof,
+old tools and results require refresh; they cannot silently switch to the new
+choice. Fresh explicitly scoped work can use the replacement proof, and valid
+completed work can still be reused. Original evidence and allowances remain.

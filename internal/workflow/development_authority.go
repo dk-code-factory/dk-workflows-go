@@ -16,6 +16,7 @@ import (
 // input-supplied profile or a replacement admission in the later PR lifecycle.
 // Original and later constraints retain their own controls and source identities.
 type developmentAuthority struct {
+	Evidence string
 	ID       string
 	Original plugin.Input
 	Control  *tasks.Workflow
@@ -24,6 +25,12 @@ type developmentAuthority struct {
 }
 
 func (r *Runtime) attachDevelopment(ctx context.Context, request Request) (Request, error) {
+	if request.development != nil {
+		if request.development.Current == nil {
+			return request, errors.New("original development authority unavailable")
+		}
+		return request, request.development.Current(ctx)
+	}
 	if r.PR == "" {
 		return request, nil
 	}
@@ -44,11 +51,15 @@ func (r *Runtime) attachDevelopment(ctx context.Context, request Request) (Reque
 	if err != nil {
 		return request, err
 	}
-	request.development = &developmentAuthority{ID: id, Original: original, Control: control, Resolver: policies.Resolver{Locations: locations, Repository: original.SelectedDevelopment.Repository, Upstream: original.SelectedDevelopment.Upstream, Directory: r.Directory}}
+	request.development = &developmentAuthority{Evidence: value.MustDigest(evidence), ID: id, Original: original, Control: control, Resolver: policies.Resolver{Locations: locations, Repository: original.SelectedDevelopment.Repository, Upstream: original.SelectedDevelopment.Upstream, Directory: r.Directory}}
 	authority := request.development
 	authority.Current = func(ctx context.Context) error {
-		if _, err := r.DevelopmentAlternatives(ctx); err != nil {
+		current, err := r.DevelopmentAlternatives(ctx)
+		if err != nil {
 			return err
+		}
+		if current == nil || value.MustDigest(current) != authority.Evidence {
+			return errors.New("consumed development alternatives changed; assignment needs-refresh")
 		}
 		fresh, err := plugin.RetainedDevelopmentAuthority(ctx, locations, id)
 		if err != nil {
@@ -66,7 +77,7 @@ func (a *developmentAuthority) payload() value.Map {
 	if a == nil {
 		return nil
 	}
-	return value.Map{"request": a.ID, "decision_policy_profile": a.Original.SelectedPolicies, "validation": a.Original.Validation, "validation_profile": a.Original.SelectedValidation}
+	return value.Map{"request": a.ID, "alternatives_evidence": a.Evidence, "decision_policy_profile": a.Original.SelectedPolicies, "validation": a.Original.Validation, "validation_profile": a.Original.SelectedValidation}
 }
 func (a *developmentAuthority) request(request Request) Request {
 	root := request.policyRoot

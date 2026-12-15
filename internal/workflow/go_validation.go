@@ -257,6 +257,9 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 				return tasks.Capture{}, err
 			}
 			consumed := value.Map{"source": source, "recipe": validationRecipe(op), "selection": request.ValidationProfile.TargetedTests, "reuse_contract": b.ReuseContract}
+			if request.development != nil {
+				consumed["development_authority"] = request.development.payload()
+			}
 			if setup != nil {
 				consumed["repository_setup"] = setup
 			}

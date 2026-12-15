@@ -360,6 +360,11 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			}
 		}
 		result, executeErr := op.Execute(ctx)
+		if request.development != nil {
+			if err := request.development.Current(ctx); err != nil {
+				return result, errors.Join(executeErr, err)
+			}
+		}
 		after, err := b.operationSetup(ctx, request, op)
 		if err != nil {
 			return result, errors.Join(executeErr, err)
