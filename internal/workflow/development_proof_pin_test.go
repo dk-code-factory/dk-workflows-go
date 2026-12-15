@@ -21,7 +21,8 @@ import (
 )
 
 func TestDevelopmentConsumedProofCannotChangeDuringActualPRSDKAssignment(t *testing.T) {
-	t.Parallel()
+	// This complete A/B SDK scenario owns its existing 25-second budget.
+	// Run apart from package-parallel fixtures; retain the real held assignment.
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	f := newIssueAlternativeFixture(t)
