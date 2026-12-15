@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -23,12 +24,12 @@ func validationFixture(t *testing.T, location string) (*ValidationBroker, Reques
 	}
 	loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
 	own := &config.ValidationOptions{BroadLocation: location}
-	profile, err := loader.Validation("repo", "", own)
+	profile, err := loader.Validation("fixture.invalid/owner/repo", "", own)
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := new(int)
-	b := &ValidationBroker{Config: loader, Repository: "repo", Directory: dir}
+	b := &ValidationBroker{Config: loader, Repository: "fixture.invalid/owner/repo", Directory: dir}
 	for _, kind := range []ValidationKind{TargetedTest, BroadBuild, BroadSuite, BroadFormatter, BroadLinter} {
 		op := ValidationOperation{ID: string(kind), Revision: "fixture-v1", Kind: kind, Effect: ValidationReadOnly, Paths: []string{"regression_test.go"}, Execute: func(context.Context) (value.Map, error) {
 			*calls++
@@ -115,7 +116,7 @@ func TestValidationBrokerPolicyAndScopedSourceFreshness(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := validationTool(t, tools, "run_validation")
-	path, _ := b.Config.ScopePath("repo")
+	path, _ := b.Config.ScopePath("fixture.invalid/owner/repo")
 	if err = storage.Write(path, value.Map{"extensions": value.Map{"unrelated": true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestValidationBrokerSourcedConstraintsAndMalformedRecipes(t *testing.T) {
 	if err := storage.Write(path, value.Map{"validation": value.Map{"constraints": []any{"no_local_broad"}}}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := b.Config.Validation("repo", "", request.Validation)
+	p, err := b.Config.Validation("fixture.invalid/owner/repo", "", request.Validation)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +320,7 @@ func TestValidationSourceEffectsRequireWriteAndPreservePostRace(t *testing.T) {
 			}
 			changed := filepath.Join(b.Directory, "regression_test.go")
 			partialError := errors.New("callback failed after partial write")
-			b.Operations = []ValidationOperation{{ID: "format", Revision: "source-effect-v1", Kind: BroadFormatter, Effect: ValidationSourceWrite, Paths: []string{"regression_test.go"}, Execute: func(context.Context) (value.Map, error) {
+			b.Operations = []ValidationOperation{{ID: "format", Revision: "source-effect-v1", Kind: BroadFormatter, Effect: ValidationSourceWrite, Changes: []policies.Change{{Path: "regression_test.go", Kind: "modify", Before: value.Hash([]byte("selected regression test")), After: value.Hash([]byte("formatted actual bytes")), BeforeMode: 0600, AfterMode: 0600}}, Paths: []string{"regression_test.go"}, Execute: func(context.Context) (value.Map, error) {
 				if event == "no-effect-permission" {
 					f.event = "permission"
 					return nil, partialError
@@ -357,11 +358,11 @@ func TestValidationSourceEffectsRequireWriteAndPreservePostRace(t *testing.T) {
 				if event == "no-effect-permission" {
 					expectedBytes = "selected regression test"
 				}
-				if !errors.Is(err, partialError) || string(bytes) != expectedBytes || value.Obj(result)["effect"] != "uncertain-needs-reconciliation" || value.Obj(result)["effect_uncertain"] != true || value.Obj(result)["receipt"] != nil || value.Obj(value.Obj(result)["lifecycle"])["code"] == nil {
-					t.Fatal("partial write error lost post-observation or invented a receipt", result, err, string(bytes))
+				if !errors.Is(err, partialError) || string(bytes) != expectedBytes || value.Obj(result)["effect"] != "uncertain-needs-reconciliation" || value.Obj(result)["effect_uncertain"] != true || value.Obj(value.Obj(value.Obj(result)["receipt"])["receipt"]) != nil || value.Obj(value.Obj(value.Obj(result)["receipt"])["execution_receipt"]) == nil || value.Obj(value.Obj(result)["lifecycle"])["code"] == nil {
+					t.Fatal("partial write error lost post-observation, durable effect receipt, or invented callback evidence", result, err, string(bytes))
 				}
 			} else if event == "post-permission" {
-				if err == nil || string(bytes) != "formatted actual bytes" || value.Obj(result)["effect"] != "applied-needs-reconciliation" || value.Obj(value.Obj(result)["receipt"])["sha256"] != value.Hash(bytes) {
+				if err == nil || string(bytes) != "formatted actual bytes" || value.Obj(result)["effect"] != "uncertain-needs-reconciliation" || value.Obj(result)["effect_uncertain"] != true || value.Obj(value.Obj(value.Obj(result)["receipt"])["receipt"])["sha256"] != value.Hash(bytes) || value.Obj(value.Obj(result)["receipt"])["execution_receipt"] == nil {
 					t.Fatal("post-write effect was lost or claimed successful", result, err, string(bytes))
 				}
 			} else if err != nil || string(bytes) != "formatted actual bytes" {

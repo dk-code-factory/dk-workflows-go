@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"crypto/sha1"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -60,19 +62,57 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 			}
 			paths = append(paths, path)
 		}
+		snapshot, err := (publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: r.API}}).InspectSuggestion(ctx, r.PR, value.Int(approved["comment_id"]))
+		if err != nil {
+			return err
+		}
 		if len(paths) == 0 {
-			snapshot, err := (publication.SuggestionPublisher{GitHubPublisher: publication.GitHubPublisher{API: r.API}}).InspectSuggestion(ctx, r.PR, value.Int(approved["comment_id"]))
-			if err != nil {
-				return err
-			}
 			if path := value.String(value.Obj(snapshot["source"])["path"]); path != "" {
 				paths = []string{path}
 			}
 		}
-		if err := policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, paths)); err != nil {
-			return err
+		head := value.String(approved["head"])
+		if head == "" {
+			head = value.String(snapshot["head"])
 		}
-		return checkDevelopmentWrite(ctx, request, paths, true)
+		message := value.String(approved["message"])
+		if kind == "commit-suggestion" {
+			trailer := "Suggestion: " + value.String(value.Obj(snapshot["source"])["url"])
+			if !strings.Contains(message, trailer) {
+				message = strings.TrimRight(message, "\n") + "\n\n" + trailer
+			}
+		}
+
+		changes := []policies.Change(nil)
+		if len(value.List(approved["changes"])) > 0 {
+			changes = []policies.Change{}
+			for _, raw := range value.List(approved["changes"]) {
+				change := value.Obj(raw)
+				changes = append(changes, policies.Change{Path: value.String(change["path"]), Kind: "modify", Before: suggestionBeforeIdentity(change, head), After: value.Hash([]byte(value.String(change["after"]))), BeforeMode: 0644, AfterMode: 0644})
+			}
+		}
+		dismissalReason := approved["dismissal_reason"]
+		if kind == "dismiss-suggestion" && dismissalReason == nil {
+			dismissalReason = "WONT_FIX"
+		}
+		candidate := request
+		candidate.Inputs = value.Map{"head": head, "source_hash": approved["source_hash"], "source": value.MustDigest(snapshot), "reason": approved["reason"], "dismissal_reason": dismissalReason, "note": approved["note"], "message": message, "changes": changes, "kind": kind, "comment_id": approved["comment_id"]}
+		for _, key := range []string{"repository_decisions", "decision_scope"} {
+			if consumed, exists := request.Inputs[key]; exists {
+				candidate.Inputs[key] = consumed
+			}
+		}
+		candidate = r.bindActionGate(candidate)
+		boundaries := []string{"publication"}
+		if kind == "commit-suggestion" {
+			boundaries = []string{"commit", "push"}
+		}
+		for _, boundary := range boundaries {
+			if err := checkDecisionAction(ctx, candidate, paths, policies.Action{Boundary: boundary, Changes: changes, Evidence: value.MustDigest(candidate.Inputs)}); err != nil {
+				return err
+			}
+		}
+		return nil
 	}}, Web: r.Web, Validate: publication.SuggestionCIValidation(r.Engine.Config, r.Repository, r.Engine.Upstream, request.Invocation.Options, request.Validation)}
 	result, err := (publication.SuggestionActions{Publisher: p, Journal: j}).Execute(ctx, strings.TrimPrefix(action, "suggestion-"), r.PR, request.Inputs)
 	if err != nil {
@@ -103,4 +143,17 @@ func (r *Runtime) ValidateSuggestion(ctx context.Context, result value.Map) (val
 		result["validation_error"] = err.Error()
 	}
 	return result, err
+}
+
+// Normalize raw and retained changes to the same immutable Git-blob identity.
+// The publication adapter independently verifies these pinned original bytes.
+func suggestionBeforeIdentity(change value.Map, head string) string {
+	blob := value.String(change["before_blob"])
+	if before, ok := change["before"].(string); ok {
+		blob = fmt.Sprintf("%x", sha1.Sum([]byte(fmt.Sprintf("blob %d%c%s", len(before), 0, before))))
+	}
+	if blob == "" {
+		return value.Hash([]byte(head + ":" + value.String(change["path"])))
+	}
+	return value.Hash([]byte("git-blob:" + blob))
 }

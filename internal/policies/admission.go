@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 )
 
 type Resolver struct {
+	resourcePins                    map[string]ResourceObservation
+	resourceContext                 context.Context
 	Locations                       storage.Locations
 	Repository, Upstream, Directory string
 }
@@ -96,6 +99,9 @@ func (r Resolver) preservePreferenceScope(p Policy) (Policy, error) {
 // Relevant uses the union of admitted and current source scope. A changed source
 // may broaden applicability, but cannot silently remove an accepted user gate.
 func (r Resolver) Relevant(b Binding, c Context) (bool, error) {
+	if r.Directory != "" {
+		return r.resourceRelevant(b, c)
+	}
 	if Matches(b.Policy, c) {
 		return true, nil
 	}
@@ -252,4 +258,40 @@ func (r Resolver) Current(requestHash string, b Binding) error {
 		return errors.New("decision-policy governing source changed; retained gate needs reassessment")
 	}
 	return nil
+}
+
+// AssessmentEvidence supplies the actual verified commitments referenced by an
+// exception rule. IDs and valid proof hashes alone do not explain its meaning.
+func (r Resolver) AssessmentEvidence(request string, b Binding) (value.Map, error) {
+	if err := r.Current(request, b); err != nil {
+		return nil, err
+	}
+	evidence := value.Map{"binding": b}
+	ids := append([]string{}, b.Policy.Scope.DecisionExceptions...)
+	if b.Policy.Source.Kind == "decision" {
+		ids = append(ids, b.Policy.Source.ID)
+	}
+	if len(ids) > 0 {
+		store, err := r.decisionStore()
+		if err != nil {
+			return nil, err
+		}
+		decisions := value.Map{}
+		for _, id := range ids {
+			d, proofs, err := store.PolicyEvidence(id)
+			if err != nil {
+				return nil, err
+			}
+			decisions[id] = value.Map{"constraint": d.Constraint, "scope": d.Scope, "rationale": d.Rationale, "proofs": proofs}
+		}
+		evidence["decisions"] = decisions
+	}
+	encoded, err := value.Canonical(evidence)
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > 16<<10 {
+		return nil, errors.New("governing semantic evidence exceeds bounded assignment; subdivide policy scope")
+	}
+	return evidence, nil
 }

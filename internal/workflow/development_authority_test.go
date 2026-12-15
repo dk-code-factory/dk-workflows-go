@@ -170,9 +170,16 @@ func TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK(t *testing.T) 
 				if effect == ValidationReadOnly {
 					id = "targeted-read"
 				}
-				broker.Operations = append(broker.Operations, ValidationOperation{ID: id, Revision: "fixture-v1", Kind: TargetedTest, Effect: effect, Paths: []string{"sensitive.go"}, Tests: []SelectedTest{{Path: "sensitive.go", Name: "TestFixture"}}, Execute: func(context.Context) (value.Map, error) { calls++; return value.Map{"ran": true}, nil }})
+				changes := []policies.Change(nil)
+				if effect == ValidationSourceWrite {
+					changes = []policies.Change{{Path: "sensitive.go", Kind: "modify", Before: value.Hash([]byte("original sensitive.go")), After: value.Hash([]byte("proposed sensitive.go")), BeforeMode: 0600, AfterMode: 0600}}
+				}
+				broker.Operations = append(broker.Operations, ValidationOperation{Changes: changes, ID: id, Revision: "fixture-v1", Kind: TargetedTest, Effect: effect, Paths: []string{"sensitive.go"}, Tests: []SelectedTest{{Path: "sensitive.go", Name: "TestFixture"}}, Execute: func(context.Context) (value.Map, error) { calls++; return value.Map{"ran": true}, nil }})
 			}
-			tools, err := broker.Tools(ctx, prepared)
+			// Use the actual Runtime handoff, including the independent decision
+			// selector needed to revalidate consumed semantic evidence before edits.
+			runtime.Validation = broker
+			tools, err := runtime.RepositoryToolsContext(ctx, true, prepared)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -189,12 +196,17 @@ func TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK(t *testing.T) 
 			if _, err = runValidation(validationTool(t, tools, "run_validation"), "targeted-read"); err != nil || calls != 1 {
 				t.Fatal("original CI restriction blocked permitted targeted work", err, calls)
 			}
+			runtime.Validation = nil
 			// A later independent policy remains restrictive alongside the original.
 			if laterPolicy != nil {
 				paths := []string{"later.go"}
 				later := prepared
 				later.Binding = &StageBinding{Paths: &paths}
 				later.sourceFiles = nil
+				later, err = runtime.RefreshDecisionContext(ctx, later)
+				if err != nil {
+					t.Fatal(err)
+				}
 				tools, err = runtime.RepositoryToolsContext(ctx, true, later)
 				if err != nil {
 					t.Fatal(err)
@@ -213,6 +225,10 @@ func TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK(t *testing.T) 
 			independent := prepared
 			independent.Binding = &StageBinding{Paths: &paths}
 			independent.sourceFiles = nil
+			independent, err = runtime.RefreshDecisionContext(ctx, independent)
+			if err != nil {
+				t.Fatal(err)
+			}
 			unrelated, err := runtime.RepositoryToolsContext(ctx, true, independent)
 			if err != nil {
 				t.Fatal(err)

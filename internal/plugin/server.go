@@ -41,7 +41,7 @@ func tools() []tool {
 		{"inspect_setup", "Read live setup guidance, scoped settings availability, validation recipes, prerequisites and integration gaps without writing or starting work.", object(value.Map{"directory": str(), "repository": str(), "upstream": str()}, "directory")},
 		{"start_workflow", "Start one Go-owned workflow. Go resolves existing configuration, routes and stages; unsupported controllers fail without host fallback. Preserve the original request. Accepted work outlives this tool call; never repeat start to poll or recover an uncertain response.", object(value.Map{"skill": str(), "request": value.Map{"type": "string", "maxLength": 1048576}, "directory": str(), "pr": str(), "options": value.Map{"type": "object"}, "validation": config.ValidationSchema(), "decision_policies": policies.Schema(), "agent": value.Map{"type": "object"}, "inputs": value.Map{"type": "object"}, "reuse_contract": value.Map{"type": "string", "maxLength": 4096}, "managed_workspace": value.Map{"type": "boolean"}, "development": DevelopmentSchema()}, "skill", "request", "directory")},
 		{"link_development_pr", "Associate an actual live PR with the same development request, only under its original local-link authorization. Never creates a PR or changes task identities.", object(value.Map{"id": id(), "pr": str(), "repository": str()}, "id", "pr")},
-		{"answer_workflow", "Record one explicit user clarification for its exact retained policy question. This does not resume or grant action permission.", object(value.Map{"id": id(), "question": str(), "governing": str(), "statement": str(), "interpretation": str()}, "id", "question", "governing", "statement", "interpretation")},
+		{"answer_workflow", "Record an explicit sourced clarification or permit=true action answer for its exact retained question. This does not resume.", object(value.Map{"id": id(), "question": str(), "governing": str(), "statement": str(), "interpretation": str(), "permit": value.Map{"type": "boolean"}}, "id", "question", "governing", "statement", "interpretation")},
 		{"workflow_status", "Read a retained run and its terminal result. Interrupted work is never replayed.", object(value.Map{"id": id()}, "id")},
 		{"wait_workflow", "Wait up to 20 seconds for the same Go-owned run. A wait cancellation cancels only waiting. Repeat waiting on the same id while queued or running.", object(value.Map{"id": id(), "wait_seconds": value.Map{"type": "integer", "minimum": 0, "maximum": 20}}, "id")},
 		{"resume_workflow", "Continue the same retained request and budgets. Completed work is preserved; interrupted native work requires its matching recovery claim; a failed task without an active claim requires explicit retry.", object(value.Map{"id": id(), "retry": value.Map{"type": "boolean"}, "recover": str()}, "id")},
@@ -348,6 +348,7 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 	}
 	if name == "answer_workflow" {
 		var p struct {
+			Permit         bool   `json:"permit"`
 			ID             string `json:"id"`
 			Question       string `json:"question"`
 			Governing      string `json:"governing"`
@@ -357,7 +358,7 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 		if err := json.Unmarshal(args, &p); err != nil {
 			return nil, err
 		}
-		return m.Answer(ctx, p.ID, policies.Answer{Question: p.Question, Governing: p.Governing, Statement: p.Statement, Interpretation: p.Interpretation})
+		return m.Answer(ctx, p.ID, policies.Answer{Permit: p.Permit, Question: p.Question, Governing: p.Governing, Statement: p.Statement, Interpretation: p.Interpretation})
 	}
 	if name == "inspect_setup" {
 		var p struct {

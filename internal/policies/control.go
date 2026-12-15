@@ -13,6 +13,8 @@ import (
 )
 
 type Context struct {
+	Effects            []Change `json:"effects,omitempty"`
+	Boundary           string   `json:"boundary,omitempty"`
 	Root               string   `json:"root,omitempty"`
 	Origins            []string `json:"origins,omitempty"`
 	Mode               string   `json:"mode,omitempty"`
@@ -23,6 +25,7 @@ type Context struct {
 	DecisionExceptions []string `json:"decision_exceptions"`
 }
 type Question struct {
+	Purpose   string  `json:"purpose,omitempty"`
 	ID        string  `json:"id"`
 	Policy    string  `json:"policy"`
 	Governing string  `json:"governing"`
@@ -43,6 +46,7 @@ type Clarification struct {
 }
 
 type Answer struct {
+	Permit         bool   `json:"permit,omitempty"`
 	Source         string `json:"source,omitempty"`
 	Question       string `json:"question"`
 	Governing      string `json:"governing"`
@@ -50,8 +54,11 @@ type Answer struct {
 	Interpretation string `json:"interpretation"`
 }
 type State struct {
-	Profile   *Profile            `json:"profile"`
-	Questions map[string]Question `json:"questions"`
+	ResourceAuthority *ResourceAuthority             `json:"resource_authority,omitempty"`
+	Resources         map[string]ResourceObservation `json:"resources,omitempty"`
+	Assessments       map[string]Assessment          `json:"assessments,omitempty"`
+	Profile           *Profile                       `json:"profile"`
+	Questions         map[string]Question            `json:"questions"`
 }
 
 func (s *State) validate() error {
@@ -61,16 +68,57 @@ func (s *State) validate() error {
 	if s.Questions == nil {
 		return errors.New("missing retained policy questions")
 	}
+	if a := s.ResourceAuthority; a != nil {
+		if a.Version != 1 || a.Pins == nil || len(a.Pins) != len(s.Resources) {
+			return errors.New("missing or damaged established policy resources")
+		}
+		for id, hash := range a.Pins {
+			observation, exists := s.Resources[id]
+			if !exists || !digest.MatchString(hash) || value.MustDigest(observation) != hash {
+				return errors.New("established policy resource identity missing or changed")
+			}
+		}
+	}
+	for id, observation := range s.Resources {
+		found := false
+		for _, b := range s.Profile.Bindings {
+			found = found || b.Policy.ID == id
+		}
+		if !found {
+			return errors.New("policy resource observation lost governing policy")
+		}
+		if err := observation.validate(); err != nil {
+			return err
+		}
+	}
+	for key, a := range s.Assessments {
+		if err := a.validate(); err != nil {
+			return err
+		}
+		if key != value.MustDigest(value.Map{"policy": a.Policy, "scope": a.Scope}) {
+			return errors.New("damaged action assessment key")
+		}
+		found := false
+		for _, b := range s.Profile.Bindings {
+			found = found || b.Policy.ID == a.Policy && governing(b) == a.Governing
+		}
+		if !found {
+			return errors.New("assessment lost governing policy")
+		}
+	}
 	for id, q := range s.Questions {
 		if id != q.ID || !digest.MatchString(q.Governing) || q.Text == "" || q.ID != questionID(q.Policy, q.Governing, q.Scope) {
 			return errors.New("damaged scoped policy question")
 		}
 		found := false
 		for _, b := range s.Profile.Bindings {
-			found = found || b.Policy.ID == q.Policy && governing(b) == q.Governing && b.Policy.Ambiguity == q.Text
+			found = found || b.Policy.ID == q.Policy && governing(b) == q.Governing && (q.Purpose == "" && b.Policy.Ambiguity == q.Text || q.Purpose == "action" && b.Policy.Instruction == q.Text && q.Scope.Boundary != "")
 		}
 		if !found {
 			return errors.New("question lost governing policy")
+		}
+		if q.Purpose != "" && q.Purpose != "action" {
+			return errors.New("unknown decision question purpose")
 		}
 		if q.Answer != nil {
 			if err := validateAnswer(q, *q.Answer); err != nil {
@@ -86,6 +134,48 @@ func Load(m value.Map) (*State, error) {
 		return nil, errors.New("missing retained decision policies")
 	}
 	var state State
+	if record := value.Obj(raw); record != nil {
+		if authority, exists := record["resource_authority"]; exists {
+			a := value.Obj(authority)
+			if a == nil || value.Obj(a["pins"]) == nil {
+				return nil, errors.New("damaged retained resource authority")
+			}
+			for key := range a {
+				if key != "version" && key != "pins" {
+					return nil, errors.New("unsupported retained resource authority field")
+				}
+			}
+		}
+		if v, present := record["resources"]; present && value.Obj(v) == nil {
+			return nil, errors.New("damaged retained policy resources")
+		}
+		for _, entry := range value.Obj(record["resources"]) {
+			for key := range value.Obj(entry) {
+				if key != "version" && key != "scopes" && key != "routes" {
+					return nil, errors.New("unsupported retained policy resource field")
+				}
+			}
+			for _, scope := range value.List(value.Obj(entry)["scopes"]) {
+				for key := range value.Obj(scope) {
+					if key != "paths" && key != "exclusions" && key != "modes" {
+						return nil, errors.New("unsupported retained resource scope field")
+					}
+				}
+				for _, field := range []string{"paths", "exclusions"} {
+					for _, selector := range value.List(value.Obj(scope)[field]) {
+						for key := range value.Obj(selector) {
+							if key != "kind" && key != "path" {
+								return nil, errors.New("unsupported retained resource selector field")
+							}
+						}
+					}
+				}
+			}
+		}
+		if v, present := record["assessments"]; present && value.Obj(v) == nil {
+			return nil, errors.New("damaged retained assessments")
+		}
+	}
 	if err := Decode(raw, &state); err != nil {
 		return nil, err
 	}
@@ -233,6 +323,7 @@ func ResolveClarifications(ctx context.Context, w *tasks.Workflow, p *Profile, r
 	return selected, nil
 }
 func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, clarify bool, selected *[]Clarification) ([]Binding, error) {
+	r.resourceContext = ctx
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
@@ -247,6 +338,11 @@ func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 	evaluate := func(s *State) error {
 		if !value.Equal(s.Profile, p) {
 			return errors.New("decision-policy admission differs from retained original")
+		}
+		if w != nil {
+			if err := r.retainedResourcePins(s); err != nil {
+				return err
+			}
 		}
 		for _, b := range p.Bindings {
 			relevant, err := r.Relevant(b, c)
@@ -324,6 +420,9 @@ func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 	return applicable, nil
 }
 func validateAnswer(q Question, a Answer) error {
+	if a.Permit && q.Purpose != "action" {
+		return errors.New("clarification cannot grant action permission")
+	}
 	if len(a.Statement) > 4096 || a.Source != value.Hash([]byte(a.Statement)) || a.Question != q.ID || a.Governing != q.Governing || strings.TrimSpace(a.Statement) == "" || strings.TrimSpace(a.Interpretation) == "" || !strings.Contains(a.Statement, a.Interpretation) {
 		return errors.New("explicit sourced clarification must match the exact question and governing scope")
 	}

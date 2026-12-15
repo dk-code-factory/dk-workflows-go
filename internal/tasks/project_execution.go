@@ -60,7 +60,22 @@ func (s *Store) BeginProjectExecution(ctx context.Context, assignment, operation
 		}
 		attempts := value.List(row["attempts"])
 		for _, raw := range attempts {
-			if value.Obj(raw)["state"] == "pending" {
+			prior := value.Obj(raw)
+			if prior["state"] == "terminal" {
+				ref := value.Obj(prior["result"])
+				data, _, err := storage.ReadRegular(filepath.Join(s.Root, "results", value.String(ref["file"])), projectExecutionBytes)
+				if err != nil {
+					return err
+				}
+				envelope, err := value.Object(data)
+				if err != nil {
+					return err
+				}
+				if value.Obj(envelope["receipt"])["effect_uncertain"] == true {
+					return errors.New("source effect needs reconciliation; retained receipt prohibits replay")
+				}
+			}
+			if prior["state"] == "pending" {
 				return errors.New("project execution is uncertain or still running; inspect retained intent, never replay automatically")
 			}
 		}
@@ -92,6 +107,9 @@ func (s *Store) FinishProjectExecution(ctx context.Context, assignment, operatio
 			attempt := value.Obj(raw)
 			if attempt["id"] != id {
 				continue
+			}
+			if err := validateSourceEffectReceipt(value.Obj(attempt["intent"]), receipt); err != nil {
+				return err
 			}
 			envelope := value.Map{"version": 1, "assignment": assignment, "operation": operation, "id": id, "intent": attempt["intent"], "receipt": value.Clone(receipt)}
 			encoded, err := projectExecutionJSON(envelope, projectExecutionBytes)
@@ -178,6 +196,9 @@ func (s *Store) validateProjectExecutions(m value.Map) error {
 					return errors.New("missing or changed immutable project receipt")
 				}
 				envelope, err := value.Object(data)
+				if effectErr := validateSourceEffectReceipt(value.Obj(envelope["intent"]), value.Obj(envelope["receipt"])); effectErr != nil {
+					return effectErr
+				}
 				if _, byteErr := projectReceipt(value.Obj(envelope["receipt"])); byteErr != nil {
 					return byteErr
 				}
@@ -227,6 +248,9 @@ func (s *Store) ProjectExecutionStatus(ctx context.Context, assignment, operatio
 			return err
 		}
 		envelope, err := value.Object(data)
+		if effectErr := validateSourceEffectReceipt(value.Obj(envelope["intent"]), value.Obj(envelope["receipt"])); effectErr != nil {
+			return effectErr
+		}
 		if _, byteErr := projectReceipt(value.Obj(envelope["receipt"])); byteErr != nil {
 			return byteErr
 		}
@@ -242,4 +266,39 @@ func (s *Store) ProjectExecutionStatus(ctx context.Context, assignment, operatio
 		return nil
 	})
 	return result, err
+}
+
+// Source callback receipts add one typed observer disposition to the existing
+// execution journal. Null/missing dispositions cannot become replay permission.
+func validateSourceEffectReceipt(intent, receipt value.Map) error {
+	if intent["kind"] != "source-effect" {
+		return nil
+	}
+	if !value.Equal(intent["version"], 1) || value.Obj(intent["action"]) == nil || !workflowHash.MatchString(value.String(intent["recipe"])) || !workflowHash.MatchString(value.String(intent["before"])) || !workflowHash.MatchString(value.String(intent["profile"])) || !workflowHash.MatchString(value.String(intent["index_before"])) {
+		return errors.New("unsupported or damaged source-effect intent")
+	}
+	uncertain, ok := receipt["effect_uncertain"].(bool)
+	if !ok {
+		return errors.New("missing explicit source-effect disposition")
+	}
+	authority, ok := receipt["authority_current"].(bool)
+	if !ok {
+		return errors.New("missing source-effect authority observation")
+	}
+	if !uncertain && !authority {
+		return errors.New("source effect with unresolved authority requires reconciliation")
+	}
+	if !workflowHash.MatchString(value.String(receipt["before"])) || !workflowHash.MatchString(value.String(receipt["after"])) || receipt["before"] != intent["before"] {
+		return errors.New("damaged source-effect tree evidence")
+	}
+	if receipt["index_before"] != intent["index_before"] || !workflowHash.MatchString(value.String(receipt["index_after"])) {
+		return errors.New("damaged source-effect index evidence")
+	}
+	if _, ok := receipt["callback_receipt"]; !ok {
+		return errors.New("missing callback observation")
+	}
+	if uncertain && !value.Text(receipt["error"]) {
+		return errors.New("uncertain source effect lost its observed failure")
+	}
+	return nil
 }

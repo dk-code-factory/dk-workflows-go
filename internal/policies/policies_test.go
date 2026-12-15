@@ -270,6 +270,12 @@ func TestDecisionPolicyPreferenceScopeCannotBeNarrowedByInterpretation(t *testin
 	if _, err = Evaluate(ctx, w, p, r, Context{Task: "other", Mode: "implementation", Paths: []string{"payments/a.go"}}); err == nil || !strings.Contains(err.Error(), "needs-refresh") {
 		t.Fatal("changed applicability silently broadened permission", err)
 	}
+	// Abstract (directory-free) action checks still consume the current source
+	// scope union, even though they cannot supply filesystem resource identities.
+	action := Action{Boundary: "apply", Evidence: value.Hash([]byte("current action evidence")), Changes: []Change{{Path: "payments/a.go", Kind: "modify", Before: value.Hash([]byte("old")), After: value.Hash([]byte("new")), BeforeMode: 0600, AfterMode: 0600}}}
+	if err = CheckAction(ctx, w, p, r, Context{Task: "other", Mode: "implementation"}, action); err == nil || !strings.Contains(err.Error(), "decision-policy governing source changed") {
+		t.Fatal("abstract action dropped current preference scope", err)
+	}
 }
 func TestDecisionPolicyDecisionExceptionsPreserveProofAuthority(t *testing.T) {
 	t.Parallel()

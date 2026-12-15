@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -175,7 +174,7 @@ func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, erro
 	if e != nil {
 		return outcome, e
 	}
-	if w.BoundedContext && len(result.Text) > 8*1024 {
+	if (w.BoundedContext || request.decisionAssessment) && len(result.Text) > 8*1024 {
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	report, e := parseReport(result.Text)
@@ -342,7 +341,7 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 		}
 		prompt = append([]byte("Use the installed "+nativeName+" skill only for this assigned leaf responsibility. Call read_assignment to read its SKILL.md before beginning. The Go controller already resolved configuration and bookkeeping.\n"), prompt...)
 	}
-	if w.BoundedContext {
+	if w.BoundedContext || request.decisionAssessment {
 		if err := boundAssignment(&cfg, string(prompt), cancel); err != nil {
 			return cfg, "", err
 		}
@@ -354,26 +353,7 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 // Only a JSON object or an exact JSON fence is accepted, never surrounding prose.
 func DecodeReport(text string) (value.Map, error) { return parseReport(text) }
 
-func parseReport(text string) (value.Map, error) {
-	s := strings.TrimSpace(text)
-	if strings.HasPrefix(s, "```json\n") && strings.HasSuffix(s, "\n```") {
-		s = strings.TrimSuffix(strings.TrimPrefix(s, "```json\n"), "\n```")
-	}
-	report, e := value.Object([]byte(s))
-	if e != nil {
-		return nil, fmt.Errorf("worker did not return a structured report: %w", e)
-	}
-	if _, ok := report["complete"].(bool); !ok {
-		return nil, errors.New("worker report lacks explicit completion")
-	}
-	if _, ok := report["findings"].([]any); !ok {
-		return nil, errors.New("worker report lacks findings array")
-	}
-	if _, ok := report["evidence"].([]any); !ok {
-		return nil, errors.New("worker report lacks evidence array")
-	}
-	return report, nil
-}
+func parseReport(text string) (value.Map, error) { return value.StructuredReport(text) }
 
 // repositoryEditLock serializes edits in the same physical parent directory.
 // Directory identity covers filename aliases and remains stable across file replacement.
@@ -403,6 +383,14 @@ func ScopedRepositoryTools(directory string, write bool, request Request) ([]age
 		return nil, freezeErr
 	}
 
+	if request.actionGate == nil && (request.DecisionPolicies != nil || request.development != nil) {
+		repository := ""
+		if request.DecisionPolicies != nil {
+			repository = request.DecisionPolicies.Repository
+		}
+		runtime := Runtime{Directory: directory, Repository: repository, Locations: storage.Default()}
+		request = runtime.bindActionGate(request)
+	}
 	return repositoryTools(directory, write, sourcePaths(request), request.sourceFiles, request)
 }
 
@@ -605,13 +593,6 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 			if err != nil {
 				return nil, err
 			}
-			if err = policies.CheckWrite(request.DecisionPolicies, policyWriteContext(request, []string{filepath.ToSlash(filepath.Clean(args.Path)), filepath.ToSlash(relative)})); err != nil {
-				return nil, err
-			}
-
-			if err = checkDevelopmentWrite(ctx, request, []string{filepath.ToSlash(filepath.Clean(args.Path)), filepath.ToSlash(relative)}, false); err != nil {
-				return nil, err
-			}
 
 			if e = ctx.Err(); e != nil {
 				return nil, e
@@ -619,11 +600,30 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 			if len(args.Content) > 8<<20 {
 				return nil, errors.New("source content exceeds limit")
 			}
+			rootLock, lockErr := repositoryEditLock(filepath.Join(root, ".source-effect"))
+			if lockErr != nil {
+				return nil, lockErr
+			}
+			rootUnlock, lockErr := storage.Lock(ctx, rootLock)
+			if lockErr != nil {
+				return nil, lockErr
+			}
+			defer rootUnlock()
+			creationGateChecked := false
 			if args.Expected == "" {
+				action := policies.Action{Boundary: "apply", Changes: []policies.Change{{Path: filepath.ToSlash(filepath.Clean(args.Path)), Kind: "add", After: value.Hash([]byte(args.Content)), AfterMode: 0644}}, Evidence: value.MustDigest(value.Map{"path": path, "expected": args.Expected})}
+				if err := checkDecisionAction(ctx, request, []string{filepath.ToSlash(filepath.Clean(args.Path)), filepath.ToSlash(relative)}, action); err != nil {
+					return nil, err
+				}
+				creationGateChecked = true
+				approvedPath := path
 				if e = os.MkdirAll(filepath.Dir(path), 0755); e != nil {
 					return nil, e
 				}
 				path, e = resolve(args.Path, false)
+				if e == nil && path != approvedPath {
+					e = errors.New("source path changed during creation preparation")
+				}
 				if e != nil {
 					return nil, e
 				}
@@ -632,11 +632,13 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 			if e != nil {
 				return nil, e
 			}
-			unlock, e := storage.Lock(ctx, lockPath)
-			if e != nil {
-				return nil, e
+			if lockPath != rootLock {
+				unlock, err := storage.Lock(ctx, lockPath)
+				if err != nil {
+					return nil, err
+				}
+				defer unlock()
 			}
-			defer unlock()
 			previous, mode, e := storage.ReadRegular(path, 8<<20)
 			if errors.Is(e, os.ErrNotExist) {
 				mode = 0644
@@ -649,6 +651,18 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 				if args.Expected == "" || value.Hash(previous) != args.Expected {
 					return nil, errors.New("source changed since read")
 				}
+			}
+			action, gateErr := writeDecisionAction(path, writeArguments{Path: args.Path, Content: args.Content, Expected: args.Expected})
+			if gateErr != nil {
+				return nil, gateErr
+			}
+			if !creationGateChecked {
+				if gateErr = checkDecisionAction(ctx, request, []string{filepath.ToSlash(filepath.Clean(args.Path)), filepath.ToSlash(relative)}, action); gateErr != nil {
+					return nil, gateErr
+				}
+			}
+			if gateErr = checkActionAuthorities(ctx, request, action); gateErr != nil {
+				return nil, gateErr
 			}
 			if e = ctx.Err(); e != nil {
 				return nil, e
@@ -674,7 +688,11 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 			if e = os.Rename(temp.Name(), path); e != nil {
 				return nil, e
 			}
-			return value.Map{"path": args.Path, "sha256": value.Hash([]byte(args.Content))}, nil
+			receipt := value.Map{"path": args.Path, "sha256": value.Hash([]byte(args.Content))}
+			if err := checkActionAuthorities(ctx, request, action); err != nil {
+				return value.Map{"effect": "applied-needs-reconciliation", "receipt": receipt}, err
+			}
+			return receipt, nil
 		}})
 	}
 	return tools, nil

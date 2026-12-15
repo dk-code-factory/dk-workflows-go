@@ -313,3 +313,52 @@ func TestProjectExecutionRejectsMalformedByteEvidenceWithoutStateRepair(t *testi
 		t.Fatal("damaged byte history repaired/reset", err)
 	}
 }
+
+func TestProjectExecutionSourceEffectsRequireTypedDispositionAndDenyReplay(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, _, _ := testStore(t)
+	hash := value.Hash([]byte("observed tree"))
+	intent := value.Map{"version": 1, "kind": "source-effect", "recipe": hash, "before": hash, "index_before": hash, "profile": hash, "action": value.Map{"boundary": "apply", "changes": []any{}, "evidence": hash}}
+	id, err := s.BeginProjectExecution(ctx, "assignment", "source-effect", intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(s.Manifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []any{nil, "unknown", json.Number("0")} {
+		receipt := value.Map{"effect_uncertain": bad, "authority_current": true, "before": hash, "after": hash, "index_before": hash, "index_after": hash, "callback_receipt": nil}
+		if _, err = s.FinishProjectExecution(ctx, "assignment", "source-effect", id, receipt); err == nil {
+			t.Fatal("unknown source disposition accepted", bad)
+		}
+		after, err := os.ReadFile(s.Manifest())
+		if err != nil || !bytes.Equal(original, after) {
+			t.Fatal("invalid disposition rewrote pending history", err)
+		}
+	}
+	contradictory := value.Map{"effect_uncertain": false, "authority_current": false, "before": hash, "after": hash, "index_before": hash, "index_after": hash, "callback_receipt": nil}
+	if _, err = s.FinishProjectExecution(ctx, "assignment", "source-effect", id, contradictory); err == nil {
+		t.Fatal("unresolved authority became replay-eligible success")
+	}
+	unchanged, err := os.ReadFile(s.Manifest())
+	if err != nil || !bytes.Equal(original, unchanged) {
+		t.Fatal("contradictory authority rewrote pending history", err)
+	}
+	receipt := value.Map{"effect_uncertain": true, "authority_current": true, "before": hash, "after": hash, "index_before": hash, "index_after": hash, "callback_receipt": nil, "error": "callback result uncertain"}
+	if _, err = s.FinishProjectExecution(ctx, "assignment", "source-effect", id, receipt); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.Manifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.BeginProjectExecution(ctx, "assignment", "source-effect", intent); err == nil {
+		t.Fatal("terminal uncertain source effect replayed after same-tree observation")
+	}
+	after, err := os.ReadFile(s.Manifest())
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("replay denial changed immutable effect history", err)
+	}
+}

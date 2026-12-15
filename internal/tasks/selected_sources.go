@@ -215,3 +215,31 @@ func (w *selectedSources) visit(logical string, ancestors map[string]bool) error
 	w.selection.Files = append(w.selection.Files, logical)
 	return nil
 }
+
+// SelectSourceTreeRoutes observes names/routes through the existing shared node
+// and depth bounds, without reading source bytes or granting tool capability.
+func SelectSourceTreeRoutes(ctx context.Context, directory string) (SelectedSources, error) {
+	file, err := os.Open(directory)
+	if err != nil {
+		return SelectedSources{}, err
+	}
+	entries, readErr := file.ReadDir(resourceNodeLimit + 1)
+	closeErr := file.Close()
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		return SelectedSources{}, readErr
+	}
+	if closeErr != nil {
+		return SelectedSources{}, closeErr
+	}
+	if len(entries) > resourceNodeLimit {
+		return SelectedSources{}, errors.New("resource traversal limit exceeded")
+	}
+	roots := []string{}
+	for _, entry := range entries {
+		if entry.Name() != ".git" {
+			roots = append(roots, entry.Name())
+		}
+	}
+	sort.Strings(roots)
+	return SelectSourcePaths(ctx, directory, roots)
+}

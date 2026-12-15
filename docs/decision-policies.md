@@ -62,8 +62,11 @@ finalizer slot `0` or its nested reviewers. `scope.modes` can select
 `implementation` or `review`. Change kinds include `add`, `modify`, `delete`,
 `rename`, `mode`, `refactor`, `behavior`, `dependency`, `configuration`,
 `documentation` and `test`. Missing semantic/change-kind facts remain potentially
-relevant; a model cannot classify its way out of a binding gate. No policy
-supplies action permission.
+relevant; a model cannot classify its way out of a binding gate. Exact structural
+kind exclusions still apply alongside semantic conditions. A known add does not
+match a modify-only trigger; mixed structural/semantic kind alternatives remain
+conservative when their semantic alternative is unresolved. No policy supplies
+action permission.
 
 An ambiguous applicable policy pauses its task and dependents. Unrelated eligible
 tasks continue. `workflow_status`/`wait_workflow` return private
@@ -115,19 +118,91 @@ Submit the user's explicit excerpt with `answer_workflow`:
 
 The interpretation must quote the supplied explicit statement. Silence, unknown
 questions and stale/mismatched bindings are rejected. Repeating the same answer
-is idempotent; replacing it is not supported. The answer does not start work or
-approve edits/publication. Explicit `resume_workflow` continues the original
+is idempotent; replacing it is not supported. A clarification answer does not start work or approve effects.
+An action question has `purpose:"action"`: add `"permit":true` to explicitly
+permit only its exact retained boundary/effect scope. Omitted/false permission
+stays blocked. Clarification questions reject `permit:true`. Reusing an action
+answer requires current bytes/modes, paths/routes, selected evidence and policy;
+changed evidence creates a new scoped question while preserving the old answer. Explicit `resume_workflow` continues the original
 request and allowances; the clarified gate remains binding.
 
 A policy with `stop_workflow:true` requires an unambiguous original-request source
 and no scoped trigger. It stops every new task. A normal scoped question does not
 become a whole-workflow stop. Restart never removes the original constraint.
 
-Existing unmanaged file-write tools and source-writing validation recipes refuse
-affected effects before execution, including logical/physical aliases and changed
-preference scope. Reads, read-only validation and unrelated authorized effects
-remain available. Full edit/commit/push/readiness permission enforcement is E5.2;
-complete private reporting/answer/resume UX is E5.3. A clarified gate cannot enable
-these unfinished paths. Missing/corrupt retained state remains blocked with
-original outcomes and budgets preserved; submit a new explicitly authorized
-request when a new policy contract is needed.
+Enabled Runtime file writes and source-writing callbacks consume the shared
+`policies.CheckAction` contract. Each action names `apply`, `stage`, `commit`,
+`push`, `ready` or `publication`, exact before/after content hashes and modes, and
+both rename endpoints. Call immediately before each actual effect using current
+observed changes; preparation never grants a reusable execution capability.
+`Runtime.CheckDecisionAction` supplies current consumed evidence and both original
+and later policy authority. Current suggestion commit/push, finding dismissal and
+fork-CI publication use this boundary; general managed Git/readiness orchestration
+remains unavailable. Raw standalone tools lack retained permission authority and
+conservatively withhold matching effects.
+
+Semantic conditions and repository-decision exceptions require an independent
+read-only native assessment, not the editing worker's labels or input fields.
+The Go controller uses `Runtime.AssessWrite` or `AssessDecisionAction` before
+assigning effects, deriving exact proposed bytes and current scope itself. These
+methods schedule a bounded semantic task through the existing engine, native
+claims/allowances and original SDK receipts. The task receives verified governing
+commitments and actual proposed content through its own input contract, while
+preserving source selectors and projecting original inputs before delivery.
+Explicitly empty original input selections do not discard controller fields. Candidates over 32 KiB require scope
+subdivision; broker delivery/output limits remain binding. The editing worker
+cannot invoke an assessment tool or provide its own exemption. Every gate use
+validates the original receipt and exact action/evidence binding. Unknown,
+unresolved, forged, missing, damaged and stale assessments stay blocked. A current
+`not_applicable` assessment establishes only absence of a semantic trigger; it
+cannot waive a deterministic path/change rule. An `applicable` assessment still
+requires an explicit sourced human permit.
+
+Source-writing callbacks declare an exact frozen `ValidationOperation.Changes`
+plan. Their current before-state is verified before entry and observed after the
+callback, including rename/delete/mode effects and newly expanded paths. Declared
+endpoints and both rename paths must satisfy the assigned source scope and captured
+tool allowlist, including physical aliases. The controller retains the immutable
+declaration and observed routes, attaches logical aliases to each physical effect
+for human-gate matching, and proves the actual physical file changes. Compatible
+aliases can proceed with their exact sourced permit; route changes require fresh
+evidence and applicable permission. Missing necessary parent directories
+may be created with 0755 permissions; extra resources or changed existing parents
+remain uncertain. Nested directory permissions and the source-root permission
+marker participate in source-effect proof, including sticky, setgid and setuid
+bits retained by the filesystem. These effect-only mode observations do not
+replace historical receipts. Ordinary project captures retain legacy kind-only
+directory records; full directory mode data is added only to effect proof. Missing
+source plans remain unknown and restrictive even after a generic permit or a
+semantic assessment. An explicit empty plan is distinct from an unknown plan;
+pathless publication keeps its own action scope. The existing task execution
+journal retains intent and receipts. Runtime workspace and PR lifecycle/permission
+observations join source, index, profile and setup checks before the durable
+terminal disposition, using a bounded context independent of cancellation.
+Observed post-callback authority failure is retained as uncertainty.
+Pending/uncertain effects block replay even if visible inputs
+are later restored. Failed/partial effects and foreign bytes remain available for
+reconciliation. The controller does not stash, reset or roll back foreign files or
+index entries. Trusted tests/build scripts remain executable project code, not an
+OS sandbox; ordinary selected tests and necessary compilation retain their own
+validation admission.
+
+Policy file, directory and glob selectors consume bounded current resource
+identities as well as logical names. Equivalent aliases cannot bypass a gate on
+the same physical resource; exclusions and each rename endpoint retain their
+own association. The first controller observation stays in the existing policy
+control, with a versioned expected-digest reference that rejects lost established
+entries or maps before they can be reconstructed from current routes. Legitimate
+pre-pin admission and complete legacy observations can initialize that reference
+without replacing their accepted evidence. Exact action permits and independent
+assessments bind the current resource evidence. Relevant policy-route movement requires refresh even after
+fresh tool delivery; unrelated source work can continue. Metadata traversal uses
+the existing node/depth bounds and the resource projection fits the existing
+16 KiB governing-evidence bound. It grants no additional source-tool capability.
+
+Reads and unrelated authorized effects remain available. The current transport
+records permits without resuming; explicit continuation preserves completed
+siblings, identity and consumed budgets. Complete private report/answer/resume UX
+remains E5.3. Missing/corrupt retained state stays blocked with original outcomes
+and budgets preserved; a new policy contract requires a separately authorized
+request. Filesystem/GitHub observations do not claim atomicity with other writers.
