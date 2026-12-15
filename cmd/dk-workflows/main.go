@@ -672,7 +672,10 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return err
 			}
 			if request.DecisionPolicies != nil {
-				state, err := policies.Read(ctx, control)
+				// Validate complete routing/history here. Original answers belong
+				// to selected consumers: unavailable evidence for a known disjoint
+				// question must not stop independent retained work before dispatch.
+				state, err := policies.ReadReportState(ctx, control, false)
 				if err != nil {
 					return err
 				}

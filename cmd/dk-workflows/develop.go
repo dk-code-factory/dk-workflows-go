@@ -129,13 +129,9 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 		if readErr != nil {
 			return readErr
 		}
-		answer, decodeErr := value.Object(raw)
+		a, decodeErr := decodeDecisionAnswer(raw)
 		if decodeErr != nil {
 			return decodeErr
-		}
-		var a policies.Answer
-		if err = policies.Decode(answer, &a); err != nil {
-			return err
 		}
 		result, err = manager.Answer(ctx, *id, a)
 	case "resume":

@@ -512,7 +512,10 @@ func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strcon
 }
 
 func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
-	t.Parallel()
+	// Keep the real Cargo compilation out of the package's parallel native/Go
+	// fixture builds. On two-CPU race runners that contention can consume its
+	// entire 20-second execution bound before the tiny test reaches completion.
+	// Scheduling changes neither the broker path nor any deadline/receipt check.
 	if _, err := projectCommandIdentity(context.Background(), projectCommand{recipe: "cargo-build"}); err != nil {
 		t.Skip("offline native Cargo unavailable", err)
 	}

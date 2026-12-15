@@ -134,3 +134,93 @@ func TestDevelopmentCLIAnswerLiteralAndEscapedUnicodeBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestDevelopmentCLIAnswerRejectsLossyJSONBeforeOriginal(t *testing.T) {
+	t.Parallel()
+	for _, sample := range []struct {
+		name, encoded, text string
+		valid               bool
+	}{
+		{"raw-invalid-utf8", "\"\xff\"", "", false},
+		{"truncated-utf8", "\"\xe2\x82\"", "", false},
+		{"unpaired-high", `"\ud800"`, "", false},
+		{"unpaired-low", `"\udfff"`, "", false},
+		{"high-before-nonsurrogate", `"\ud800\u0061"`, "", false},
+		{"reversed-surrogates", `"\udfff\ud800"`, "", false},
+		{"high-before-literal", `"\ud800é"`, "", false},
+		{"literal-replacement", `"�"`, "�", true},
+		{"escaped-replacement", `"\ufffd"`, "�", true},
+		{"literal-supplementary", `"🌱"`, "🌱", true},
+		{"escaped-supplementary", `"\ud83c\udf31"`, "🌱", true},
+		{"escaped-backslash", `"\\ud800"`, `\ud800`, true},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			directory := developmentCheckout(t, root)
+			policy := cliPolicy()
+			request := filepath.Join(root, "request.json")
+			if err := storage.Write(request, plugin.Input{Directory: directory, Request: policy.Source.Quote, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}}); err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(developmentCLI(t, root, "start", "--input", request)["id"])
+			loc := storage.Locations{Home: filepath.Join(root, "private")}
+			control, err := tasks.OpenWorkflow(loc, id, directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, err := policies.Read(context.Background(), control)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolver := policies.Resolver{Locations: loc, Directory: directory, Repository: state.Profile.Repository}
+			if _, err = policies.Evaluate(context.Background(), control, state.Profile, resolver, policies.Context{Task: id, Evidence: value.Hash([]byte("lossless input fixture"))}); err == nil {
+				t.Fatal("missing question")
+			}
+			state, err = policies.Read(context.Background(), control)
+			if err != nil || len(state.Questions) != 1 {
+				t.Fatal(state, err)
+			}
+			var q policies.Question
+			for _, q = range state.Questions {
+			}
+			question, _ := json.Marshal(q.ID)
+			governing, _ := json.Marshal(q.Governing)
+			raw := []byte(`{"question":` + string(question) + `,"governing":` + string(governing) + `,"statement":` + sample.encoded + `,"interpretation":` + sample.encoded + `}`)
+			file := filepath.Join(root, "answer.json")
+			if err = os.WriteFile(file, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			controlPath, runPath := filepath.Join(control.Root, "control.json"), filepath.Join(control.Root, "run.json")
+			beforeControl, _ := os.ReadFile(controlPath)
+			beforeRun, _ := os.ReadFile(runPath)
+			child, cleanup := developmentChild(t, root, "develop", "answer", "--id", id, "--input", file)
+			defer cleanup()
+			output, err := child.CombinedOutput()
+			if sample.valid {
+				if err != nil {
+					t.Fatal("valid Unicode rejected", err, string(output))
+				}
+				accepted, readErr := policies.Read(context.Background(), &tasks.Workflow{Root: control.Root})
+				if readErr != nil || accepted.Questions[q.ID].Answer == nil || accepted.Questions[q.ID].Answer.Statement != sample.text || accepted.Questions[q.ID].Answer.Source != value.Hash([]byte(sample.text)) {
+					t.Fatal("valid statement did not retain exact UTF-8 source", accepted, readErr)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(string(output), "answer input") {
+				t.Fatal("lossy raw input accepted by actual CLI process", err, string(output))
+			}
+			afterControl, _ := os.ReadFile(controlPath)
+			afterRun, _ := os.ReadFile(runPath)
+			if string(beforeControl) != string(afterControl) || string(beforeRun) != string(afterRun) {
+				t.Fatal("rejected transport changed question/provenance/run identity or allowances")
+			}
+			if _, err = os.Stat(filepath.Join(control.Root, "decision-answers", q.ID+".json")); !os.IsNotExist(err) {
+				t.Fatal("lossy transport persisted an immutable original", err)
+			}
+			if got := developmentCLI(t, root, "status", "--id", id); got["state"] != "blocked" || value.Obj(value.List(got["decision_reports"])[0])["question"] != q.ID || value.Obj(value.List(got["decision_reports"])[0])["state"] != "unresolved" {
+				t.Fatal("rejected transport released work or changed private question", got)
+			}
+		})
+	}
+}

@@ -268,6 +268,7 @@ func TestDecisionPolicyPluginForwardsRetainedProfileToCLIAndAnswers(t *testing.T
 			t.Fatal(err)
 		}
 	}
+	awaitPolicyOwnerRelease(t, ctx, loc, id)
 	answered := invoke("answer_workflow", value.Map{"id": id, "question": question.ID, "governing": question.Governing, "statement": "Yes, includes this task", "interpretation": "includes this task"})
 	if answered["state"] != "blocked" || value.Obj(value.List(answered["decision_reports"])[0])["state"] != "answered" {
 		t.Fatal("answer resumed or omitted report", answered)

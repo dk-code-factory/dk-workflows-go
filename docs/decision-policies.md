@@ -225,7 +225,10 @@ content hashes, ordinary modes and explicit absence, with at most 1024 distinct
 endpoints. Go derives these facts from the current checkout; caller/model
 observation fields cannot replace them. An explicit empty set differs from
 unknown source scope. Missing, partial or newer established observations cannot
-be repinned over accepted history.
+be repinned over accepted history. Retained CLI dispatch validates all routing
+and question history first; original-answer availability is checked by selected
+consumers. A known disjoint unavailable original is reported privately and does
+not become a whole-workflow stop. Ambiguous or damaged routing blocks dispatch.
 Question IDs bind that scope and governing policy. An answer cannot cover a
 broader proposal, another boundary or changed relevant source, decision or
 knowledge evidence. Unrelated eligible work and completed siblings retain their
@@ -252,8 +255,11 @@ Each statement is at most 4096 UTF-8 bytes and its interpretation must quote tha
 statement. Original JSON admission accounts for the encoded representation before
 writing: control characters and Unicode escapes can expand these two excerpts.
 Original persistence, reads and CLI input share a 64 KiB bound, which covers all
-permitted excerpts plus their identities and scope digest. Invalid UTF-8 and
-oversized evidence are rejected before creating an immutable original.
+permitted excerpts plus their identities and scope digest. The CLI rejects raw
+invalid UTF-8 and unpaired UTF-16 JSON escapes before decoding or deriving a
+source hash. Valid literal/escaped U+FFFD and paired supplementary Unicode remain
+valid source text. Invalid strings and oversized evidence are rejected before
+creating an immutable original.
 
 Answer admission shares the workflow ownership boundary with resume and rechecks
 current governing authority under policy control. Action answers also check
