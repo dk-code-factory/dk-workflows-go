@@ -16,7 +16,11 @@ func (s *Store) BindDevelopment(ctx context.Context, id, repository string) erro
 	}
 	return s.transaction(ctx, func(m value.Map) error {
 		origin := value.Map{"request": id, "repository": repository}
-		if old := m["go_development_origin"]; old != nil && !value.Equal(old, origin) {
+		old, err := developmentOrigin(m)
+		if err != nil {
+			return err
+		}
+		if old != nil && !value.Equal(old, origin) {
 			return errors.New("PR already binds another development origin")
 		}
 		m["go_development_origin"] = origin
@@ -29,10 +33,14 @@ func (s *Store) DevelopmentOrigin() (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m["go_development_origin"] == nil {
+	return developmentOrigin(m)
+}
+func developmentOrigin(m value.Map) (value.Map, error) {
+	raw, present := m["go_development_origin"]
+	if !present {
 		return nil, nil
 	}
-	origin := value.Obj(m["go_development_origin"])
+	origin := value.Obj(raw)
 	if len(origin) != 2 || !workflowID.MatchString(value.String(origin["request"])) || !value.Text(origin["repository"]) {
 		return nil, errors.New("damaged PR development origin")
 	}

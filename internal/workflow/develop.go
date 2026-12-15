@@ -288,37 +288,57 @@ func developmentBlocked(request Request, stage string, extra value.Map) Outcome 
 	return Outcome{ID: request.ID, State: "blocked", Report: value.Merge(value.Map{"complete": false, "workflow_state": "blocked", "request_id": request.ID, "prerequisite": stage}, extra)}
 }
 
+// developmentState distinguishes first use from damaged retained authority.
+// The same reader runs inside the retention lock, including after a prior read.
+func developmentState(m value.Map) (value.Map, value.Map, error) {
+	if err := alternatives.ValidateSelectionQuestions(m); err != nil {
+		return nil, nil, err
+	}
+	raw, present := m["go_issue_alternatives"]
+	if !present {
+		return nil, nil, nil
+	}
+	state := value.Obj(raw)
+	if state == nil || len(state) != 2 {
+		return nil, nil, errors.New("damaged alternatives state; preserve original evidence")
+	}
+	history := value.Obj(state["history"])
+	if history == nil {
+		return nil, nil, errors.New("damaged alternatives history; preserve original evidence")
+	}
+	for hash, raw := range history {
+		proof := value.Obj(raw)
+		if proof == nil || !value.Equal(proof["version"], 1) || value.MustDigest(proof) != hash ||
+			!value.Text(proof["request"]) || !value.Text(proof["requirements"]) || len(value.Obj(proof["stages"])) == 0 || len(value.Obj(proof["choices"])) == 0 ||
+			value.Obj(proof["sources"]) == nil || value.Obj(proof["question_previous"]) == nil || value.Obj(proof["selection_policy"]) == nil {
+			return nil, nil, errors.New("damaged or newer alternatives history; preserve original evidence")
+		}
+	}
+	proof := value.Obj(history[value.String(state["current"])])
+	if proof == nil || value.MustDigest(proof) != state["current"] {
+		return nil, nil, errors.New("damaged original alternatives proof; preserve original evidence")
+	}
+	return state, proof, nil
+}
 func (r *Runtime) developmentProof(ctx context.Context) (value.Map, error) {
 	var proof value.Map
 	err := r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
-		state := value.Obj(m["go_issue_alternatives"])
-		if state == nil {
-			return nil
-		}
-		for hash, raw := range value.Obj(state["history"]) {
-			p := value.Obj(raw)
-			if p == nil || !value.Equal(p["version"], 1) || value.MustDigest(p) != hash {
-				return errors.New("damaged or newer alternatives history; preserve original evidence")
-			}
-		}
-		proof = value.Obj(value.Obj(state["history"])[value.String(state["current"])])
-		if proof == nil || value.MustDigest(proof) != state["current"] {
-			return errors.New("damaged original alternatives proof")
-		}
-		return nil
+		var err error
+		_, proof, err = developmentState(m)
+		return err
 	})
 	return proof, err
 }
 func (r *Runtime) retainDevelopmentProof(ctx context.Context, proof value.Map) error {
 	return r.Engine.Lifecycle.PolicyControl(ctx, func(m value.Map) error {
-		state := value.Obj(m["go_issue_alternatives"])
+		state, _, err := developmentState(m)
+		if err != nil {
+			return err
+		}
 		if state == nil {
 			state = value.Map{"history": value.Map{}}
 		}
 		history := value.Obj(state["history"])
-		if history == nil {
-			return errors.New("damaged alternatives history")
-		}
 		hash := value.MustDigest(proof)
 		history[hash] = proof
 		state["current"] = hash

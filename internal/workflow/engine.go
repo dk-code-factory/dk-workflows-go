@@ -644,7 +644,8 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	if (request.Role == "implementation" || request.Role == "coding") && e.Lifecycle != nil {
 		development := false
 		if err = e.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
-			development = value.Obj(m["go_plugin_admission"])["skill"] == config.DevelopSkill || m["go_issue_alternatives"] != nil
+			_, present := m["go_issue_alternatives"]
+			development = value.Obj(m["go_plugin_admission"])["skill"] == config.DevelopSkill || present
 			return nil
 		}); err != nil {
 			return request, err

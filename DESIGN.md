@@ -952,6 +952,16 @@ execution and retain an applied receipt if reconciliation is needed. A fresh
 explicit assignment can consume the new proof; historical proofs, original
 answers, rejected results and consumed allowances remain intact, without replay.
 
+Initial absence is distinct from a present malformed authority record. A shared
+typed reader validates the alternatives state, history and current proof on both
+inspection and inside the locked retention transaction. Present null, scalar,
+array, damaged or newer history fails closed and stays byte-preserved; an earlier
+valid read cannot authorize overwriting later damage. The same presence rule
+protects alternatives question collections and PR-origin references. Inspection
+remains available, while refresh, selection, retention, routing and implementation
+cannot reconstruct authority or consume new semantic allowances from damaged
+records. Genuine first use and valid idempotent reuse remain supported.
+
 `link_development_pr` / `develop link` is an idempotent local association under
 the existing workflow owner lock. Original local-link authorization and current
 repository/upstream scope are required; cancellation/whole-stop authority prevails.

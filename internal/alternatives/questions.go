@@ -51,9 +51,47 @@ func VerifySelectionAuthority(q SelectionQuestion, task, requirements string, co
 	return validateSelectionAnswer(expected, *answer)
 }
 
+// ValidateSelectionQuestions never treats a present damaged collection as
+// initial absence. Callers may inspect it, but cannot reconstruct its answers.
+func ValidateSelectionQuestions(m value.Map) error {
+	raw, present := m["go_issue_alternatives_questions"]
+	if !present {
+		return nil
+	}
+	questions := value.Obj(raw)
+	if questions == nil {
+		return errors.New("damaged alternatives question collection; preserve original evidence")
+	}
+	for id, raw := range questions {
+		var q SelectionQuestion
+		if err := policies.Decode(raw, &q); err != nil {
+			return errors.New("damaged alternatives question collection; preserve original evidence")
+		}
+		if len(q.Governing) != 64 || id != q.ID || q.ID != "alternatives-"+q.Governing[:32] || !value.Text(q.Task) || !value.Text(q.Requirements) || q.Options == nil || q.PreviousProof != "" && len(q.PreviousProof) != 64 {
+			return errors.New("damaged alternatives question collection; preserve original evidence")
+		}
+		seen := map[string]bool{}
+		for _, option := range q.Options {
+			if option == "" || seen[option] {
+				return errors.New("damaged alternatives question collection; preserve original evidence")
+			}
+			seen[option] = true
+		}
+		if q.Answer != nil {
+			if err := validateSelectionAnswer(q, *q.Answer); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func SelectionAnswer(ctx context.Context, w *tasks.Workflow, task, requirements string, compared value.Map, previous, previousProof string) (SelectionQuestion, error) {
 	q := selectionQuestion(task, requirements, compared, previous, previousProof)
 	err := w.PolicyControl(ctx, func(m value.Map) error {
+		if err := ValidateSelectionQuestions(m); err != nil {
+			return err
+		}
 		questions := value.Obj(m["go_issue_alternatives_questions"])
 		if questions == nil {
 			questions = value.Map{}
@@ -100,6 +138,9 @@ func AnswerSelection(ctx context.Context, w *tasks.Workflow, requirements string
 		a.Source = value.Hash([]byte(a.Statement))
 	}
 	return w.PolicyControl(ctx, func(m value.Map) error {
+		if err := ValidateSelectionQuestions(m); err != nil {
+			return err
+		}
 		questions := value.Obj(m["go_issue_alternatives_questions"])
 		raw, ok := questions[a.Question]
 		if !ok {

@@ -219,3 +219,9 @@ requirements it consumed. If the original workflow settles a replacement proof,
 old tools and results require refresh; they cannot silently switch to the new
 choice. Fresh explicitly scoped work can use the replacement proof, and valid
 completed work can still be reused. Original evidence and allowances remain.
+
+A present damaged alternatives record, question collection or PR-origin reference
+blocks affected work and preserves the original value for recovery. It is never
+treated as a new request or an empty history. A prior valid read cannot authorize
+a later write over damaged state. Ordinary first use and valid restart or link
+retries remain supported.

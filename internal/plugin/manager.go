@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -510,6 +511,12 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 			inspect = w.TryInspectPolicies
 		}
 		if err = inspect(ctx, func(state value.Map) error {
+			if raw, present := state["go_issue_alternatives"]; present && value.Obj(raw) == nil {
+				return errors.New("damaged alternatives state; preserve original evidence")
+			}
+			if err := alternatives.ValidateSelectionQuestions(state); err != nil {
+				return err
+			}
 			if q := state["go_issue_alternatives_questions"]; q != nil {
 				result["alternatives_questions"] = value.Clone(q)
 			}
