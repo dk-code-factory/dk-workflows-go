@@ -16,6 +16,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -25,6 +26,9 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	implementationFault                func(string) error
+	implementationEffects              []fileEffect
+	implement                          bool
 	scopeConflict                      bool
 	secondaryID                        string
 	policy                             *policies.Policy
@@ -173,7 +177,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			return InstallAssignment(ctx, f.runtime, p, r, w.Config, w.Repository, "")
 		}
 		w.AssignmentReader = func(name string) (agents.Tool, error) { return AssignmentReader(f.runtime, name) }
-		w.Backend = leafBackend(func(_ context.Context, native agents.Request) (agents.Response, error) {
+		w.Backend = leafBackend(func(ctx context.Context, native agents.Request) (agents.Response, error) {
 			payload, err := value.Object([]byte(native.Prompt[strings.IndexByte(native.Prompt, '{'):]))
 			if err != nil {
 				return agents.Response{}, err
@@ -181,6 +185,24 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			assignment := value.String(payload["assignment"])
 			f.calls[assignment]++
 			f.observed[assignment] = payload
+			if strings.HasSuffix(assignment, "/implementation") && f.implement {
+				for _, effect := range f.implementationEffects {
+					found := false
+					for _, tool := range native.Agent.Tools {
+						if tool.Name != "apply_file_effect" {
+							continue
+						}
+						found = true
+						raw, _ := json.Marshal(effect)
+						if _, err := tool.Execute(ctx, raw); err != nil {
+							return agents.Response{}, err
+						}
+					}
+					if !found {
+						return agents.Response{}, errors.New("implementation child lacks controller edit capability")
+					}
+				}
+			}
 			inputs := value.Obj(payload["inputs"])
 			report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{"issue:7"}}
 			switch {
@@ -251,6 +273,30 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			r.DecisionWorker = &DecisionInvestigator{Base: w, Locations: f.loc, Directory: in.Directory, API: f.api(), Start: tasks.StartOptions{Run: id, Cycle: id}}
 			r.Bind()
 		}
+		if f.implement {
+			workspace, err := gitstate.OpenWorkspace(f.loc, id, in.WorkspaceSource, in.WorkspaceIdentity)
+			if err != nil {
+				return nil, err
+			}
+			store, err := tasks.NewImplementationStore(f.loc, w.Repository, "", in.Directory)
+			if err != nil {
+				return nil, err
+			}
+			r.Workspace, r.Effects = workspace, store
+			e.Workspace = workspace
+			e.ReconcileEffects = r.ReconcileImplementationEffects
+			e.PolicyDirectory = in.Directory
+			definition := LeafDefinition{Store: store, Directory: in.Directory, Config: w.Config, Execution: func(request Request) (value.Map, error) {
+				return w.ExecutionIdentity(request, "offline-development-implementation-v1"), nil
+			}}
+			e.Worker = &ManagedWorker{Store: store, Worker: w, Spec: definition.Spec, Start: tasks.StartOptions{Run: id, Cycle: id}}
+			w.ToolsContext = func(ctx context.Context, request Request) ([]agents.Tool, error) {
+				if request.implementation != nil {
+					request.implementation.fault = f.implementationFault
+				}
+				return r.RepositoryToolsContext(ctx, request.Role == "implementation", request)
+			}
+		}
 		f.last = r
 		if f.sibling {
 			if _, err = e.execute(ctx, Request{ID: id + "/unrelated", Invocation: config.Invocation{Instructions: "independent bounded analysis"}, Role: "reviewer"}, nil); err != nil {
@@ -284,7 +330,7 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 		if f.policy != nil {
 			policy = *f.policy
 		}
-		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
+		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
 	} else {
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}

@@ -46,6 +46,25 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	}
 	// Verify the immutable original outcomes before using any prior choice as
 	// continuity authority, even when current rows are mid-refresh.
+	phaseControls := value.Map{}
+	for _, phase := range []string{"assessment", "comparison", "selection"} {
+		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: request.Invocation.Agent, Required: true}, r.Repository, r.Engine.Upstream)
+		if err != nil {
+			return Outcome{}, err
+		}
+		behavior, err := r.Engine.Config.Behavior(call.Skill, phase, r.Repository, r.Engine.Upstream, call.Behavior, call.Options)
+		if err != nil {
+			return Outcome{}, err
+		}
+		phaseControls[phase] = value.Map{"invocation": call, "behavior": behavior.Fingerprint}
+	}
+	governing := value.MustDigest(value.Map{"phase_controls": phaseControls, "execution": r.Engine.ExecutionIdentity, "options": settings.Options, "invocation": request.Invocation, "validation": request.ValidationProfile, "policies": request.DecisionPolicies, "binding": request.Binding})
+	if prior != nil && prior["requirements"] == target && prior["implementation_governing"] == governing && r.Effects != nil {
+		if err = r.verifyDevelopmentProof(ctx, prior, request.ID, target, true); err != nil {
+			return Outcome{}, err
+		}
+		return r.implementDevelopment(ctx, request, requirements, prior, current)
+	}
 	priorDesigns := map[string]string{}
 	priorQuestions := map[string]alternatives.SelectionQuestion{}
 	if prior != nil {
@@ -79,6 +98,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	}
 	proof := value.Map{"version": 1, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
 	selectionPolicy := value.Obj(settings.Options["selection"])
+	proof["implementation_governing"] = governing
 	proof["selection_policy"] = value.Map{"mode": selectionPolicy["mode"], "enabled": selectionPolicy["enabled"], "min_score_gap": selectionPolicy["min_score_gap"]}
 	inputs := value.Map{"requirements": requirements, "target_revision": target, "original_request": request.Invocation.Instructions, "parameters": request.Inputs, "alternatives_options": settings.Options}
 	// Options/instructions/agent controls are part of governing identity. Live
@@ -265,7 +285,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if err = r.RequireDevelopmentAlternatives(ctx, request.ID, target); err != nil {
 		return Outcome{}, err
 	}
-	return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation and first-draft controllers are not yet available", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+	return r.implementDevelopment(ctx, request, requirements, proof, current)
 }
 
 func selectionReasons(report, compared value.Map, choice any) error {
@@ -607,4 +627,41 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 		return nil, err
 	}
 	return value.Map{"origin": origin, "proof": proof, "historical": true}, nil
+}
+
+// implementDevelopment is the first real editable child after verified whole-issue
+// selection. Publication/iteration remain separate controller obligations.
+func (r *Runtime) implementDevelopment(ctx context.Context, request Request, requirements, proof value.Map, current func(context.Context) (value.Map, error)) (Outcome, error) {
+	target := value.MustDigest(requirements)
+	if err := r.RequireDevelopmentAlternatives(ctx, request.ID, target); err != nil {
+		return Outcome{}, err
+	}
+	if r.Effects == nil || r.Workspace == nil {
+		return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation requires its task store and owned workspace", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+	}
+	if err := r.ReconcileImplementationEffects(ctx); err != nil {
+		return developmentBlocked(request, "implementation", nil), err
+	}
+	designs := value.Map{}
+	for scope, choice := range value.Obj(proof["choices"]) {
+		comparison, err := r.developmentComparison(proof, scope)
+		if err != nil {
+			return Outcome{}, err
+		}
+		for _, raw := range value.List(comparison["solutions"]) {
+			if value.Obj(raw)["id"] == choice {
+				designs[scope] = raw
+			}
+		}
+	}
+	child := Request{ID: request.ID + "/implementation", Role: "implementation", Invocation: config.Invocation{Instructions: "Implement the complete supplied requirements using the selected whole-issue design. Use only supplied source-effect and validation capabilities. Preserve foreign work and original authority; report incomplete when a binding gate or reconciliation blocks work. Go owns task recovery, validation scheduling and publication. Return original evidence and the required completion checklist.", Agent: request.Invocation.Agent, Required: true}, Inputs: value.Map{"requirements": requirements, "selected_designs": designs, "alternatives_evidence": proof, "original_request": request.Invocation.Instructions}, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/implementation"}}
+	out, err := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
+	if err != nil || !outcomeSatisfied(out) {
+		return developmentBlocked(request, "implementation", value.Map{"implementation": out}), err
+	}
+	fresh, err := current(ctx)
+	if err != nil || value.MustDigest(fresh) != target {
+		return developmentBlocked(request, "requirements", nil), errors.Join(err, errors.New("requirements changed during implementation; needs-refresh"))
+	}
+	return developmentBlocked(request, "draft", value.Map{"reason": "implementation effects verified; draft publication controller is not yet available", "implementation": out, "alternatives": proof, "implementation_prerequisite_verified": true}), nil
 }

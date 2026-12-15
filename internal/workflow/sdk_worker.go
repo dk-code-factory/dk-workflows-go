@@ -377,6 +377,9 @@ func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
 // ScopedRepositoryTools shares the capture selector with the native broker.
 // Empty scopes expose no source files, including through directory listings.
 func ScopedRepositoryTools(directory string, write bool, request Request) ([]agents.Tool, error) {
+	if write && request.Role != "" && request.Role != "implementation" {
+		return nil, errors.New("source writes require the implementation role")
+	}
 	var freezeErr error
 	request.DecisionPolicies, freezeErr = policies.Freeze(request.DecisionPolicies)
 	if freezeErr != nil {
@@ -401,7 +404,7 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 	}
 	allowed := func(name string) bool {
 		logical := filepath.ToSlash(filepath.Clean(name))
-		return sourceSelected(logical, paths) && (admitted == nil || admitted[logical])
+		return sourceSelected(logical, paths) && (admitted == nil || admitted[logical] || request.implementation.ownedRead(logical))
 	}
 	root, e = filepath.Abs(root)
 	if e != nil {
@@ -476,7 +479,11 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		if end > len(lines) {
 			end = len(lines)
 		}
-		return value.Map{"path": args.Path, "sha256": value.Hash(data), "offset": args.Offset, "total_lines": len(lines), "lines": lines[args.Offset:end]}, ctx.Err()
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		return value.Map{"path": args.Path, "mode": uint32(info.Mode().Perm()), "sha256": value.Hash(data), "offset": args.Offset, "total_lines": len(lines), "lines": lines[args.Offset:end]}, ctx.Err()
 	}}}
 	tools = append(tools, agents.Tool{Name: "list_files", Description: "List bounded logical repository source paths within the assigned selection", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 		var args struct {
@@ -520,8 +527,14 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 				}
 				candidates = selection.Files
 			}
+			candidates = append(candidates, request.implementation.ownedReadPaths()...)
 			sort.Strings(candidates)
+			seenCandidates := map[string]bool{}
 			for _, name := range candidates {
+				if seenCandidates[name] {
+					continue
+				}
+				seenCandidates[name] = true
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
@@ -529,6 +542,13 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 					continue
 				}
 				if _, err := resolve(name, true); err != nil {
+					if errors.Is(err, os.ErrNotExist) && request.implementation != nil {
+						missing, resolveErr := resolve(name, false)
+						relative, relativeErr := filepath.Rel(root, missing)
+						if resolveErr == nil && relativeErr == nil && request.implementation.ownedAbsent(filepath.ToSlash(relative)) {
+							continue
+						}
+					}
 					return nil, err
 				}
 				if len(files) >= args.Limit {
@@ -573,14 +593,28 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		}
 		return value.Map{"files": files, "truncated": truncated}, nil
 	}})
+	if write && request.implementation != nil {
+		tools = append(tools, implementationTool(root, request))
+	}
 	if write {
-		tools = append(tools, agents.Tool{Name: "write_file", Description: "Write source bytes only if expected SHA-256 still matches (empty hash requires a new file)", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": 8388608}, "expected_sha256": map[string]any{"type": "string"}}, "required": []string{"path", "content", "expected_sha256"}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+		tools = append(tools, agents.Tool{Name: "write_file", Description: "Write source bytes only if expected SHA-256 still matches (empty hash requires a new file)", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": 8388608}, "expected_sha256": map[string]any{"type": "string"}, "expected_mode": map[string]any{"type": "integer"}}, "required": []string{"path", "content", "expected_sha256"}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 			var args struct {
 				Path, Content string
-				Expected      string `json:"expected_sha256"`
+				Expected      string  `json:"expected_sha256"`
+				ExpectedMode  *uint32 `json:"expected_mode"`
 			}
 			if e := json.Unmarshal(b, &args); e != nil {
 				return nil, e
+			}
+			if request.implementation != nil {
+				if args.ExpectedMode == nil {
+					return nil, errors.New("managed writes require exact expected_mode from read_file")
+				}
+				kind, mode := "modify", *args.ExpectedMode
+				if args.Expected == "" {
+					kind, mode = "add", 0644
+				}
+				return applyImplementationEffect(ctx, root, request, fileEffect{Kind: kind, Path: args.Path, Expected: args.Expected, ExpectedMode: *args.ExpectedMode, Content: args.Content, Mode: mode})
 			}
 			path, e := resolve(args.Path, false)
 			if e != nil {

@@ -434,8 +434,8 @@ custom managed definitions keep their own captured contracts; definitions withou
 These compact references avoid paying for repeated primary analysis or reconstructing
 uncertain accepted work in a fresh session. The expected avoided native analysis
 cost exceeds creating and validating small checklist artifacts; fixture execution
-counts are proxies, with no measured API-dollar savings claimed. Full development,
-managed editing, draft/readiness dispatch and automatic integration remain blocked.
+counts are proxies, with no measured API-dollar savings claimed. Full development, draft/readiness dispatch and automatic integration remain blocked.
+Managed implementation effects are described below.
 
 Managed workspace admission is an explicit immutable plugin request option.
 The manager prepares a private intent under the existing XDG task-state root
@@ -1047,9 +1047,9 @@ purpose assessment, each scoped whole-problem comparison and selection. The
 existing skill behaviors, assessment/scoring/selection rules, engine task
 checkpoints, SDK terminal receipts and completion checklist validators establish
 completion. Every enabled implementation leaf under a development control must
-pass the current Go gate. Verified alternatives reach the explicit unavailable
-managed-implementation/first-draft boundary; they do not claim edit/publication
-or full iteration readiness.
+pass the current Go gate. Verified alternatives can release an owned managed implementation child. Verified
+implementation reaches the explicit unavailable first-draft boundary; alternatives
+and edit receipts do not claim publication or full iteration readiness.
 
 The existing control retains compact `go_issue_alternatives` proofs: requirement
 digest, original task/outcome references, option IDs and sourced selection
@@ -1229,3 +1229,18 @@ regressions exhausted that package budget on late short-running alias cases.
 The complete expanded suite remains required. Normal CI stays at 120 seconds,
 macOS stays at 300/600 seconds, and product/native execution deadlines and
 consumed task/retry/cycle allowances are unchanged.
+
+Managed implementation effects extend each original native entry with immutable
+intent/observation references in its existing results directory. The Go broker
+applies one exact scoped regular-file add/modify/delete/rename/mode operation only
+after shared policy and lifecycle checks. Read-only reconciliation precedes
+workspace admission and recognizes the original before/after state without
+replaying effects. Exact applied outputs enter the existing workspace ownership
+chain; original source captures can be reused only after full tree/index proof
+excludes foreign changes. The retained hashes/modes and compact references avoid
+repeated native work after interruption, while original requests, reports,
+claims and consumed allowances remain authoritative. See
+[implementation effects](docs/implementation-effects.md) for bounds and residual
+filesystem races. Development now reaches an actual implementation child after
+verified alternatives and stops at the still-unavailable draft publication
+controller; this does not complete the later iteration lifecycle.

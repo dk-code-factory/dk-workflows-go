@@ -26,6 +26,9 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 }
 
 type Request struct {
+	implementation            *implementationSession
+	editBaseline              value.Map
+	editAllowed               bool
 	decisionAssessment        bool
 	actionGate                *decisionActionBoundary
 	sourceEffectObservation   func(context.Context) (value.Map, error)
@@ -83,7 +86,8 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
-	DevelopmentGate func(context.Context, Request) error
+	DevelopmentGate  func(context.Context, Request) error
+	ReconcileEffects func(context.Context) error
 	// Lifecycle is enabled by the plugin for a retained request. ExecutionIdentity
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
@@ -178,6 +182,11 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	if e.ReconcileEffects != nil {
+		if err := e.ReconcileEffects(ctx); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+	}
 	if e.Workspace != nil {
 		if err := e.Workspace.Check(ctx, "admission"); err != nil {
 			return Outcome{ID: request.ID, State: "blocked"}, err

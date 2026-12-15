@@ -183,6 +183,13 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{ID: request.ID}, err
 		}
 	}
+	if request.editAllowed {
+		request.implementation = &implementationSession{store: w.Store, capture: captured, claim: value.String(claim["id"]), baseline: request.editBaseline}
+		request.implementation.ownedReads = map[string]bool{}
+		for path := range value.Obj(request.editBaseline["owned_reads"]) {
+			request.implementation.ownedReads[path] = true
+		}
+	}
 	result, workErr := w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), request)
 	result.Historical = request.ReviewerPhase != ""
 	if workErr == nil && result.Complete && request.Validate != nil {
@@ -227,7 +234,10 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			if value.Obj(result.NativeReceipt["cost"])["status"] == "completed" {
 				state = "completed"
 			}
-			reference, _ := w.Store.PrimaryReceiptReference(captureCtx, fresh, result.Original, result.NativeReceipt)
+			reference, receiptErr := w.Store.PrimaryReceiptReference(captureCtx, fresh, result.Original, result.NativeReceipt)
+			if receiptErr == nil {
+				result.NativeEvidence = reference
+			}
 			binding["invocation"] = value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt, "native_result": reference}
 			observations, e = value.Canonical(binding)
 			if e != nil {
@@ -303,6 +313,8 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		}
 	}
 	request.Checklist = value.Obj(spec["go_checklist"])
+	request.editAllowed = spec["go_source_write"] == true
+	request.editBaseline = value.Obj(spec["go_edit_baseline"])
 	captured, err := tasks.CaptureSpec(ctx, spec)
 	if err != nil {
 		return request, captured, start, err
@@ -537,8 +549,9 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		}
 		request = fresh
 	}
-	if !d.ReadOnly {
-		return nil, errors.New("managed editing requires an output-effect receipt; use explicit task recording until that port is verified")
+	if !d.ReadOnly && request.Role != "implementation" {
+		// Reviewers retain ordinary read-only captures even in an edit-capable workflow.
+		d.ReadOnly = true
 	}
 	execution := value.Map{}
 	if d.Execution != nil {
@@ -622,11 +635,21 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		}
 		resources[name] = resource
 	}
+	var editBaseline value.Map
+	if !d.ReadOnly {
+		resources, routes, editBaseline, e = d.projectImplementationSources(ctx, request, resources, routes)
+		if e != nil {
+			return nil, e
+		}
+	}
 	invocation := value.Map{"skill": request.Invocation.Skill, "instructions": request.Invocation.Instructions, "options": request.Invocation.Options, "agent": request.Invocation.Agent, "behavior": request.Invocation.Behavior, "required": request.Invocation.Required}
 	if request.Invocation.Schedule != "" {
 		invocation["schedule"] = request.Invocation.Schedule
 	}
 	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
+	if !d.ReadOnly {
+		payload["source_write_contract"] = "source-effects-v1"
+	}
 	if request.development != nil {
 		payload["development_authority"] = request.development.payload()
 		payload["development_policy_clarifications"] = request.developmentClarifications
@@ -666,7 +689,14 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		instructions = "Perform the assigned semantic leaf using the captured options and source evidence"
 	}
 	spec := value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
+	if d.Store.Subject["subject_kind"] == "repository" {
+		spec["subject_kind"] = "repository"
+		delete(spec, "pr")
+	}
 	spec["go_prepared_inputs"] = request.Inputs
+	if !d.ReadOnly {
+		spec["go_source_write"], spec["go_edit_baseline"] = true, editBaseline
+	}
 	spec["go_checklist"] = tasks.CompletionChecklist()
 	if sourcePaths(request) != nil {
 		paths := make([]any, 0, len(scopedFiles))

@@ -47,7 +47,9 @@ request and existing task history, including explicit originless repository bind
 Paged listing also recovers older requests whose original IDs were lost.
 Preparation failures retain routing IDs for status/list inspection; missing accepted
 envelopes remain non-resumable uncertainty and never reset existing history.
-Managed implementation and first-code draft controllers remain unavailable. See
+Managed implementation now runs after verified alternatives in an owned workspace,
+with durable source-effect receipts and read-only interruption reconciliation.
+First-code draft publication remains unavailable. See
 [development requests](docs/development-requests.md) for inputs, recovery and linking.
 
 Scoped human-decision gates can be supplied as `decision_policies`, including
@@ -307,8 +309,8 @@ publication/readiness. Changes after the last read remain an unavoidable race.
 The runtime's repository write broker checks lifecycle and current repository
 write permission before and after each PR write. A race after a local write keeps
 the edit and returns `applied-needs-reconciliation` with its receipt. Editing and
-mark-ready boundary gates are independently exercisable foundations; managed
-implementation, automatic external-push integration, draft creation, readiness
+mark-ready boundary gates are independently exercisable foundations;
+automatic external-push integration, draft creation, readiness
 dispatch and full development/fix cycles remain unavailable.
 
 Plugin manifests and thin skills are generated in Go from the embedded catalog:
@@ -364,10 +366,10 @@ conflicting roles are rejected. Unresolved roles and generic `worker`, `agent`, 
 `default` roles cannot start an agent. An unresolved role blocks the whole plan during
 preflight. `behavior_role` separately selects a skill's configured prompt variant.
 Go controller requests may omit a role because they do not start an agent; every
-leaf they dispatch is assigned one. File editing still requires `--write` and an
-`implementation` role.
+leaf they dispatch is assigned one. Direct PR leaf editing requires `--write` and an `implementation` role.
+Development children receive that capability only from their verified Go controller.
 
-Pass `--pr` to use the contract-v2 per-PR managed task store for read-only leaves. State reuse requires captured inputs, an explicit `--model` (or invocation agent model), validated original bytes and real terminal SDK receipts. CLI reuse also requires `--reuse-contract VERSION_OR_DIGEST`: the caller's assertion pinning all external runtime configuration, profiles, presets, plugins, backend, tool and callback inputs. The default empty contract records results without authorizing reuse; the runner cannot verify that caller assertion. The resolved provider, model, reasoning effort and contract participate in the fingerprint. Implicit model defaults or any ignored checkout entries disable reuse. Use `--fresh` to request new work even when an exact completed result exists. This flag preserves active claims and cycle/retry budgets; same-cycle fresh work still requires `--retry` or a new cycle. Unfinished claims need explicit `--recover`; work is never silently replayed. Cancellation records terminal accounting when available and retains unresolved claims. Managed edits are currently blocked pending output-effect receipts. Local runs without a PR persist native receipts but do not claim restart/cache parity.
+Pass `--pr` to use the contract-v2 per-PR managed task store for leaves; `--write` additionally enables bounded implementation effects. State reuse requires captured inputs, an explicit `--model` (or invocation agent model), validated original bytes and real terminal SDK receipts. CLI reuse also requires `--reuse-contract VERSION_OR_DIGEST`: the caller's assertion pinning all external runtime configuration, profiles, presets, plugins, backend, tool and callback inputs. The default empty contract records results without authorizing reuse; the runner cannot verify that caller assertion. The resolved provider, model, reasoning effort and contract participate in the fingerprint. Implicit model defaults or any ignored checkout entries disable reuse. Use `--fresh` to request new work even when an exact completed result exists. This flag preserves active claims and cycle/retry budgets; same-cycle fresh work still requires `--retry` or a new cycle. Unfinished claims need explicit `--recover`; work is never silently replayed. Cancellation records terminal accounting when available and retains unresolved claims. Managed implementation leaves use journaled `apply_file_effect` for creation, modification, deletion, rename and mode changes; `write_file` shares that broker and requires `expected_mode`. Exact owned outputs can preserve the original task capture after verification. See [implementation effects](docs/implementation-effects.md). Local runs without a PR persist native receipts but do not claim restart/cache parity.
 
 ## Repository setup and configuration admission
 
@@ -534,9 +536,11 @@ these gates and stay untouched. Repeated observations detect changes across the
 reads; they do not lock out unrelated Git processes or writers. Each later effect
 must repeat its checks immediately before and after the operation.
 
-This opt-in admission is available for existing bounded workflows. It does not add
-`develop` intake, managed write-effect execution, commits, push or draft/readiness
-publication. Managed workspace write tools remain blocked until their effect
-controller is available. Submodules, unsupported file types, non-UTF-8 paths and
+This opt-in admission also supports managed development implementation after
+verified issue alternatives. Source effects use durable task intents and observed
+receipts before entering the workspace ownership chain. Interrupted application
+is reconciled by reads before workspace admission. Commit, push and draft/readiness
+publication remain separate unavailable controllers. See
+[implementation effects](docs/implementation-effects.md). Submodules, unsupported file types, non-UTF-8 paths and
 files over 64 MiB fail closed. The controller bounds its inventory to 100,000
 files; ordinary fixtures use native temporary Git repositories and no providers.

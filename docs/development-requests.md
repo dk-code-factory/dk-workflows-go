@@ -7,9 +7,12 @@ controller retains the admission, then runs `dk-issue-alternatives` semantic
 assignments through the normal native runtime. Go verifies purpose assessment,
 every scoped whole-problem comparison, deterministic scoring and applicable
 selection, native terminal receipts and required completion checklists before
-the implementation boundary. Managed file edits and first-code draft publication
-remain subsequent work; successful alternatives return an explicit
+the implementation boundary. With `managed_workspace: true`, Go then assigns
+a managed implementation child with journaled source effects. After verified
+implementation it reports the explicit `draft` blocker: first-code draft
+publication remains subsequent work. Without an owned workspace it reports the
 `implementation` blocker with `implementation_prerequisite_verified: true`.
+See [implementation effects](implementation-effects.md) for exact tools and recovery.
 
 Prepare the native runtime as described in the README, then supply `--runtime`
 and `--model` to CLI `develop start` or `develop resume`; an explicit input
@@ -45,6 +48,7 @@ A request file uses the same input as MCP `start_workflow`:
 ```json
 {
   "directory": "/absolute/checkout",
+  "managed_workspace": true,
   "request": "Implement https://github.com/OWNER/REPO/issues/7. Ask before changing security behavior.",
   "development": {
     "admission_key": "parser-repair-2026-12-14",

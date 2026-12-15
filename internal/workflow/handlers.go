@@ -13,6 +13,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -24,11 +25,13 @@ type Runtime struct {
 	Repository, PR, Directory string
 	DecisionWorker            *DecisionInvestigator
 	Workspace                 *gitstate.Workspace
+	Effects                   *tasks.Store
 	Validation                *ValidationBroker
 }
 
 func (r *Runtime) Bind() {
 	r.Engine.Workspace = r.Workspace
+	r.Engine.ReconcileEffects = r.ReconcileImplementationEffects
 	r.Engine.PolicyDirectory = r.Directory
 	r.Engine.ValidationCapture = r.captureValidation
 	if r.Engine.Handlers == nil {

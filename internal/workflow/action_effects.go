@@ -197,34 +197,7 @@ func resolveDeclaredEffects(ctx context.Context, directory string, request Reque
 // Root metadata and full directory modes belong to source-effect proof only.
 // projectInputTree keeps legacy kind-only directory records for ordinary captures.
 func sourceEffectTree(ctx context.Context, directory string) (tasks.SelectedSources, error) {
-	tree, err := projectInputTree(ctx, directory)
-	if err != nil {
-		return tree, err
-	}
-	// Add directory permissions/special bits to the effect tree without changing
-	// ordinary project capture, and never follow a newly replaced link.
-	for path, resource := range tree.Resources {
-		if value.Obj(resource)["kind"] != "directory" {
-			continue
-		}
-		info, err := os.Lstat(filepath.Join(directory, filepath.FromSlash(path)))
-		if err != nil {
-			return tree, err
-		}
-		if !info.IsDir() {
-			return tree, errors.New("source-effect directory changed during observation")
-		}
-		tree.Resources[path] = value.Map{"kind": "directory", "mode": sourceDirectoryMode(info)}
-	}
-	info, err := os.Stat(directory)
-	if err != nil {
-		return tree, err
-	}
-	if !info.IsDir() {
-		return tree, errors.New("source-effect root is not a directory")
-	}
-	tree.Resources["."] = value.Map{"kind": "source-root", "mode": sourceDirectoryMode(info)}
-	return tree, ctx.Err()
+	return tasks.SourceEffectTree(ctx, directory)
 }
 
 func sourceDirectoryMode(info os.FileInfo) uint32 {

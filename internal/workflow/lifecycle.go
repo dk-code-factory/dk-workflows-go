@@ -41,8 +41,45 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 	if freezeErr != nil {
 		return nil, freezeErr
 	}
-	if write && r.Workspace != nil {
-		return nil, errors.New("managed workspace writes require the output-effect controller")
+	if write && r.Workspace != nil && request.implementation == nil {
+		return nil, errors.New("managed workspace writes require the active output-effect task capability")
+	}
+	if write && request.Role != "implementation" {
+		return nil, errors.New("source writes require the implementation role")
+	}
+	if request.implementation != nil {
+		request.implementation.workspace = r.Workspace
+		request.implementation.authority = func(ctx context.Context) error {
+			if r.Engine != nil && r.Engine.Lifecycle != nil {
+				if err := r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+					if m["state"] == "canceled" {
+						return errors.New("whole-workflow stop prevents source effects")
+					}
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
+			if err := r.CheckWorkspace(ctx, "editing"); err != nil {
+				return err
+			}
+			if consumed, selected := request.Inputs["repository_setup"]; selected {
+				fresh, err := r.RefreshSetupContext(ctx, request)
+				if err != nil {
+					return err
+				}
+				if !value.Equal(fresh.Inputs["repository_setup"], consumed) {
+					return errors.New("consumed repository setup changed before source effect")
+				}
+			}
+			if r.PR != "" {
+				if request.lifecycle == nil {
+					return errors.New("source effect requires current lifecycle preparation")
+				}
+				return r.CheckBoundary(ctx, "editing", *request.lifecycle)
+			}
+			return nil
+		}
 	}
 	request = r.bindActionGate(request, ctx)
 	// The source journal observes the same Runtime authority before terminal
@@ -153,7 +190,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		return nil, errors.New("PR writes require controller lifecycle preparation")
 	}
 	for i := range tools {
-		if tools[i].Name != "write_file" {
+		if tools[i].Name != "write_file" && tools[i].Name != "apply_file_effect" {
 			continue
 		}
 		execute := tools[i].Execute

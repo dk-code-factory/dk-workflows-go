@@ -490,6 +490,27 @@ func (w *Workspace) AcceptOwned(ctx context.Context, before, after WorkspaceSnap
 	if err != nil {
 		return err
 	}
+	// A lost task receipt may follow durable ownership acceptance. Reconcile
+	// that same exact owned snapshot without appending a second ownership receipt.
+	if r.State == "ready" && !r.Recreating && value.Equal(r.Expected, &after) {
+		current, err := InspectWorkspace(ctx, r.Directory)
+		if err != nil {
+			return err
+		}
+		owned := map[string]bool{}
+		for _, p := range r.Owned {
+			owned[p] = true
+		}
+		all := true
+		for _, p := range paths {
+			if !owned[p] {
+				all = false
+			}
+		}
+		if all && value.Equal(current, after) {
+			return w.verifyIdentity(ctx, r)
+		}
+	}
 	if r.State != "ready" || r.Recreating || !value.Equal(r.Expected, &before) {
 		return errors.New("effect receipt does not match admitted workspace")
 	}

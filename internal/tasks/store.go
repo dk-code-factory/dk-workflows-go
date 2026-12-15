@@ -154,6 +154,9 @@ func (s *Store) Read() (value.Map, error) {
 		} else if entry["claim"] != nil {
 			return nil, errors.New("active native claim has no attempt history")
 		}
+		if err := s.validateSourceEdits(key, entry); err != nil {
+			return nil, err
+		}
 		if _, err := s.completion(entry); err != nil {
 			return nil, err
 		}
