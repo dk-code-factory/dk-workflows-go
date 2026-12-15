@@ -409,7 +409,7 @@ func TestActionGateSemanticStructuralAssociationAtSourceCallback(t *testing.T) {
 				if err != nil || calls != 1 || value.Obj(result)["exact"] != true {
 					t.Fatal("known path/kind exclusion did not permit exact effect", result, err, calls)
 				}
-			} else if err == nil || calls != 0 || !strings.Contains(err.Error(), "semantic assessment required") {
+			} else if err == nil || calls != 0 || !strings.Contains(err.Error(), map[bool]string{true: "exact source-effect plan required", false: "semantic assessment required"}[effect == "unknown-plan"]) {
 				t.Fatal("unknown or concealed structural match bypassed gate", effect, result, err, calls)
 			}
 		})

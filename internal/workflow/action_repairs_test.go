@@ -725,7 +725,10 @@ func TestActionGateEditingNativeReceiptCannotSelfExempt(t *testing.T) {
 	action.Evidence = value.MustDigest(value.Map{"effect": action.Evidence, "consumed": evidence})
 	c := policyWriteContext(request, nil)
 	c.Evidence = evidence
-	scope := policies.AssessmentScope(c, action, request.DecisionPolicies.Bindings[0].Policy)
+	scope, err := request.actionGate.resolver.AssessmentActionScope(c, action, request.DecisionPolicies.Bindings[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	reason := "Worker asserts an independent safe result"
 	worker := &SDKWorker{Config: r.Engine.Config, Directory: r.Directory, Repository: r.Repository, Model: "gpt-fixture"}
 	worker.OnResult = worker.RecordResult

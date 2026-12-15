@@ -1,6 +1,7 @@
 package policies
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 )
 
 type Resolver struct {
+	resourcePins                    map[string]ResourceObservation
+	resourceContext                 context.Context
 	Locations                       storage.Locations
 	Repository, Upstream, Directory string
 }
@@ -96,6 +99,9 @@ func (r Resolver) preservePreferenceScope(p Policy) (Policy, error) {
 // Relevant uses the union of admitted and current source scope. A changed source
 // may broaden applicability, but cannot silently remove an accepted user gate.
 func (r Resolver) Relevant(b Binding, c Context) (bool, error) {
+	if r.Directory != "" {
+		return r.resourceRelevant(b, c)
+	}
 	if Matches(b.Policy, c) {
 		return true, nil
 	}

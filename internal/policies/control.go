@@ -54,9 +54,10 @@ type Answer struct {
 	Interpretation string `json:"interpretation"`
 }
 type State struct {
-	Assessments map[string]Assessment `json:"assessments,omitempty"`
-	Profile     *Profile              `json:"profile"`
-	Questions   map[string]Question   `json:"questions"`
+	Resources   map[string]ResourceObservation `json:"resources,omitempty"`
+	Assessments map[string]Assessment          `json:"assessments,omitempty"`
+	Profile     *Profile                       `json:"profile"`
+	Questions   map[string]Question            `json:"questions"`
 }
 
 func (s *State) validate() error {
@@ -65,6 +66,18 @@ func (s *State) validate() error {
 	}
 	if s.Questions == nil {
 		return errors.New("missing retained policy questions")
+	}
+	for id, observation := range s.Resources {
+		found := false
+		for _, b := range s.Profile.Bindings {
+			found = found || b.Policy.ID == id
+		}
+		if !found {
+			return errors.New("policy resource observation lost governing policy")
+		}
+		if err := observation.validate(); err != nil {
+			return err
+		}
 	}
 	for key, a := range s.Assessments {
 		if err := a.validate(); err != nil {
@@ -110,6 +123,32 @@ func Load(m value.Map) (*State, error) {
 	}
 	var state State
 	if record := value.Obj(raw); record != nil {
+		if v, present := record["resources"]; present && value.Obj(v) == nil {
+			return nil, errors.New("damaged retained policy resources")
+		}
+		for _, entry := range value.Obj(record["resources"]) {
+			for key := range value.Obj(entry) {
+				if key != "version" && key != "scopes" && key != "routes" {
+					return nil, errors.New("unsupported retained policy resource field")
+				}
+			}
+			for _, scope := range value.List(value.Obj(entry)["scopes"]) {
+				for key := range value.Obj(scope) {
+					if key != "paths" && key != "exclusions" && key != "modes" {
+						return nil, errors.New("unsupported retained resource scope field")
+					}
+				}
+				for _, field := range []string{"paths", "exclusions"} {
+					for _, selector := range value.List(value.Obj(scope)[field]) {
+						for key := range value.Obj(selector) {
+							if key != "kind" && key != "path" {
+								return nil, errors.New("unsupported retained resource selector field")
+							}
+						}
+					}
+				}
+			}
+		}
 		if v, present := record["assessments"]; present && value.Obj(v) == nil {
 			return nil, errors.New("damaged retained assessments")
 		}
@@ -261,6 +300,7 @@ func ResolveClarifications(ctx context.Context, w *tasks.Workflow, p *Profile, r
 	return selected, nil
 }
 func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, clarify bool, selected *[]Clarification) ([]Binding, error) {
+	r.resourceContext = ctx
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}

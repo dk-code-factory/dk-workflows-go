@@ -362,7 +362,7 @@ func TestValidationSourceEffectsRequireWriteAndPreservePostRace(t *testing.T) {
 					t.Fatal("partial write error lost post-observation, durable effect receipt, or invented callback evidence", result, err, string(bytes))
 				}
 			} else if event == "post-permission" {
-				if err == nil || string(bytes) != "formatted actual bytes" || value.Obj(result)["effect"] != "applied-needs-reconciliation" || value.Obj(value.Obj(result)["receipt"])["sha256"] != value.Hash(bytes) {
+				if err == nil || string(bytes) != "formatted actual bytes" || value.Obj(result)["effect"] != "uncertain-needs-reconciliation" || value.Obj(result)["effect_uncertain"] != true || value.Obj(value.Obj(value.Obj(result)["receipt"])["receipt"])["sha256"] != value.Hash(bytes) || value.Obj(value.Obj(result)["receipt"])["execution_receipt"] == nil {
 					t.Fatal("post-write effect was lost or claimed successful", result, err, string(bytes))
 				}
 			} else if err != nil || string(bytes) != "formatted actual bytes" {

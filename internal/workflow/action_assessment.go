@@ -71,7 +71,7 @@ func (r *Runtime) AssessDecisionAction(ctx context.Context, request Request, act
 	if err != nil {
 		return nil, err
 	}
-	request = r.bindActionGate(request)
+	request = r.bindActionGate(request, ctx)
 	g := request.actionGate
 	evidence, err := g.evidence(ctx, request)
 	if err != nil {
@@ -89,7 +89,7 @@ func (r *Runtime) AssessDecisionAction(ctx context.Context, request Request, act
 			return nil, err
 		}
 		candidate = a.request(request)
-		control, resolver, profile = a.Control, a.Resolver, a.Original.SelectedPolicies
+		control, resolver, profile = a.Control, *g.originalResolver, a.Original.SelectedPolicies
 	}
 	if profile == nil {
 		return nil, errors.New("unknown semantic policy authority")
@@ -127,7 +127,19 @@ func (r *Runtime) AssessDecisionAction(ctx context.Context, request Request, act
 	if err != nil {
 		return nil, err
 	}
-	scope := policies.AssessmentScope(c, action, binding.Policy)
+	resourceEvidence, err := resolver.ResourceEvidence(ctx, *binding)
+	if err != nil {
+		return nil, err
+	}
+	governingEvidence["resource_scope"] = resourceEvidence
+	encodedGoverning, err := value.Canonical(governingEvidence)
+	if err != nil || len(encodedGoverning) > 16<<10 {
+		return nil, errors.New("governing evidence including resource identity exceeds bounded assessment context")
+	}
+	scope, err := resolver.AssessmentActionScope(c, action, *binding)
+	if err != nil {
+		return nil, err
+	}
 	assessment := candidate
 	// Policy identity separates native receipts and retry allowances even when
 	// selectors coincide. Fresh consumed evidence changes the retained assignment,

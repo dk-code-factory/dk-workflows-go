@@ -13,17 +13,33 @@ import (
 )
 
 type decisionActionBoundary struct {
-	control  *tasks.Workflow
-	resolver policies.Resolver
-	evidence func(context.Context, Request) (string, error)
+	control          *tasks.Workflow
+	resolver         policies.Resolver
+	originalResolver *policies.Resolver
+	resourceError    error
+	evidence         func(context.Context, Request) (string, error)
 }
 
-func (r *Runtime) bindActionGate(request Request) Request {
+func (r *Runtime) bindActionGate(request Request, contexts ...context.Context) Request {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
 	var control *tasks.Workflow
 	if r.Engine != nil {
 		control = r.Engine.Lifecycle
 	}
-	request.actionGate = &decisionActionBoundary{control: control, resolver: r.policyResolver(), evidence: func(ctx context.Context, request Request) (string, error) {
+	resolver, resourceErr := r.policyResolver().PinResources(ctx, control, request.DecisionPolicies)
+	var originalResolver *policies.Resolver
+	if a := request.development; a != nil {
+		pinned, err := a.Resolver.PinResources(ctx, a.Control, a.Original.SelectedPolicies)
+		originalResolver = &pinned
+		resourceErr = errors.Join(resourceErr, err)
+	}
+	request.actionGate = &decisionActionBoundary{control: control, resolver: resolver, originalResolver: originalResolver, resourceError: resourceErr, evidence: func(ctx context.Context, request Request) (string, error) {
+		if resourceErr != nil {
+			return "", resourceErr
+		}
 		// Assessing the original request and consuming its prepared editing leaf
 		// must use the same selected inputs without mutating either request.
 		var err error
@@ -140,7 +156,7 @@ func checkDecisionAction(ctx context.Context, request Request, paths []string, a
 		original := a.request(request)
 		c = policyWriteContext(original, paths)
 		c.Evidence = evidence
-		if err = policies.CheckAction(ctx, a.Control, a.Original.SelectedPolicies, a.Resolver, c, action); err != nil {
+		if err = policies.CheckAction(ctx, a.Control, a.Original.SelectedPolicies, *g.originalResolver, c, action); err != nil {
 			return err
 		}
 	}
@@ -156,7 +172,7 @@ func (r *Runtime) CheckDecisionAction(ctx context.Context, request Request, acti
 	if err != nil {
 		return err
 	}
-	request = r.bindActionGate(request)
+	request = r.bindActionGate(request, ctx)
 	return checkDecisionAction(ctx, request, nil, action)
 }
 
@@ -222,7 +238,7 @@ func checkActionAuthorities(ctx context.Context, request Request, action policie
 		c = policyWriteContext(original, paths)
 		c.ChangeKinds = kinds
 		if a.Original.SelectedPolicies != nil {
-			return policies.CheckAdmission(ctx, a.Control, a.Original.SelectedPolicies, a.Resolver, c)
+			return policies.CheckAdmission(ctx, a.Control, a.Original.SelectedPolicies, *g.originalResolver, c)
 		}
 	}
 	return nil

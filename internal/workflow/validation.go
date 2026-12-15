@@ -213,7 +213,7 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, shared *config.SetupInventory) ([]agents.Tool, error) {
 	if request.actionGate == nil && (request.DecisionPolicies != nil || request.development != nil) {
 		runtime := Runtime{Directory: b.Directory, Repository: b.Repository, Locations: b.Config.Locations, Engine: &Engine{Config: b.Config, Repository: b.Repository, Upstream: b.Upstream}}
-		request = runtime.bindActionGate(request)
+		request = runtime.bindActionGate(request, ctx)
 	}
 
 	var freezeErr error
@@ -399,6 +399,9 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			if err = checkDecisionAction(ctx, request, nil, action); err != nil {
 				return nil, err
 			}
+			if request.lifecycle != nil && request.sourceEffectObservation == nil {
+				return nil, errors.New("source-effect Runtime post-observation authority unavailable")
+			}
 			store, err := b.executionStore()
 			if err != nil {
 				return nil, err
@@ -416,9 +419,14 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			if indexErr == nil && !value.Equal(beforeIndex, afterIndex) {
 				proofErr = errors.Join(proofErr, errors.New("source callback changed Git index/history; preserve observed effects for reconciliation"))
 			}
-			authorityErr := errors.Join(checkActionAuthorities(finishCtx, request, action), b.postValidationAuthority(finishCtx, request, op, selected.setup))
+			var runtimeObservation value.Map
+			var runtimeErr error
+			if request.sourceEffectObservation != nil {
+				runtimeObservation, runtimeErr = request.sourceEffectObservation(finishCtx)
+			}
+			authorityErr := errors.Join(checkActionAuthorities(finishCtx, request, action), b.postValidationAuthority(finishCtx, request, op, selected.setup), runtimeErr)
 			uncertain := executeErr != nil || proofErr != nil || authorityErr != nil
-			receipt := value.Map{"effect_uncertain": uncertain, "before": value.MustDigest(beforeEffect), "after": value.MustDigest(after), "index_before": value.MustDigest(beforeIndex), "index_after": value.MustDigest(afterIndex), "callback_receipt": result, "authority_current": authorityErr == nil}
+			receipt := value.Map{"effect_uncertain": uncertain, "before": value.MustDigest(beforeEffect), "after": value.MustDigest(after), "index_before": value.MustDigest(beforeIndex), "index_after": value.MustDigest(afterIndex), "callback_receipt": result, "authority_current": authorityErr == nil, "runtime_observation": runtimeObservation}
 			if failure := errors.Join(executeErr, proofErr, authorityErr); failure != nil {
 				receipt["error"] = failure.Error()
 			}

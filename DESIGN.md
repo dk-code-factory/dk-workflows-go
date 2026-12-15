@@ -854,17 +854,32 @@ Assessment references avoid repeating paid semantic work without copying native
 results or introducing another store; no measured API savings are claimed.
 
 Registered source-writing validation callbacks carry a frozen exact change plan.
-Unknown output scope stays restrictive. Logical and physical endpoints remain
+Unknown output scope stays restrictive after a generic permit or semantic
+assessment; explicit empty plans and pathless publication remain distinct.
+Logical and physical endpoints remain
 associated with their own exact change at human gates, while physical changes
 and route evidence substantiate source-effect proof. Pre/post tree proofs detect
 expanded or partial effects and preserve foreign source bytes and index contents. The existing
 task project-execution journal retains intent before callback entry and terminal
 receipt after source-root/nested permission (including special mode bits), index,
-validation-profile and setup observations, even on cancellation or changed
-authority. Full directory mode observation is specific to effect proof; historical
+validation-profile, setup, Runtime workspace and PR lifecycle/permission
+observations, even on cancellation or changed authority. Later outer Runtime
+checks remain necessary for finite observation races. Full directory mode
+observation is specific to effect proof; historical
 receipts and project/native fingerprints retain their existing representation.
 Pending or uncertain effects prohibit replay. No rollback over foreign work is
 attempted.
+
+Controller-derived policy selector resource pins live in the existing policy
+control. Current file/directory/glob projections include equivalent physical
+selectors and exclusions, without granting source capabilities or detaching
+rename/change-kind associations. Permits and independent semantic evidence bind
+that scoped projection. Relevant movement of accepted or current routes blocks
+before effect, including after fresh delivery; unrelated eligible work remains
+available. Metadata traversal retains existing node/depth bounds and resource
+evidence fits the existing 16 KiB governing-evidence bound. Missing, damaged or
+newer resource records cannot replace original questions, answers or native
+history. These observations do not provide an atomic filesystem snapshot.
 
 Suggestion commit/push and finding-dismissal authorization consume the same gate
 using the reviewed payload and current source; fork-CI publication retains its

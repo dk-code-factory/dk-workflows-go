@@ -44,7 +44,30 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 	if write && r.Workspace != nil {
 		return nil, errors.New("managed workspace writes require the output-effect controller")
 	}
-	request = r.bindActionGate(request)
+	request = r.bindActionGate(request, ctx)
+	// The source journal observes the same Runtime authority before terminal
+	// accounting. Outer checks remain to detect later finite-observation races.
+	pin := request.lifecycle
+	request.sourceEffectObservation = func(observe context.Context) (value.Map, error) {
+		workspaceErr := r.CheckWorkspace(observe, "validation")
+		var permissionErr error
+		if r.PR != "" {
+			if pin == nil {
+				permissionErr = errors.New("validation execution requires controller lifecycle preparation")
+			} else {
+				permissionErr = r.CheckBoundary(observe, "editing", *pin)
+			}
+		}
+		observation := value.Map{"workspace_current": workspaceErr == nil, "lifecycle_current": permissionErr == nil}
+		if workspaceErr != nil {
+			observation["workspace_error"] = workspaceErr.Error()
+		}
+		if permissionErr != nil {
+			observation["lifecycle"] = github.LifecycleDisposition(permissionErr)
+			observation["lifecycle_error"] = permissionErr.Error()
+		}
+		return observation, errors.Join(workspaceErr, permissionErr)
+	}
 	tools, err := ScopedRepositoryTools(r.Directory, write, request)
 	if err != nil {
 		return nil, err

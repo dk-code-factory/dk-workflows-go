@@ -255,6 +255,7 @@ func assessmentKey(policy string, c Context) string {
 // The caller derives current action bytes/routes and supplies a separate engine
 // assignment with its immutable SDK receipt. CheckAction rechecks that proof.
 func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, a Action, policy, assignment string, reference value.Map, applicability, reason string) error {
+	r.resourceContext = ctx
 	if w == nil {
 		return errors.New("semantic assessment requires retained workflow control")
 	}
@@ -287,7 +288,10 @@ func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Reso
 			if !relevant {
 				return errors.New("assessment outside selected scope")
 			}
-			scope := scopedActionContext(b.Policy, c)
+			scope, err := r.scopedResourceContext(b, c)
+			if err != nil {
+				return err
+			}
 			assessment := Assessment{Policy: policy, Governing: governing(b), Scope: value.MustDigest(scope), Task: c.Task, Assignment: assignment, Reference: reference, Applicability: applicability, Reason: reason}
 			if err = validateAssessmentProof(ctx, r, assessment); err != nil {
 				return err
@@ -311,6 +315,7 @@ func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Reso
 // publication, and the stage/commit/push/readiness contract for later controllers.
 // It retains scoped questions without reserving attempts or changing siblings.
 func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, a Action) error {
+	r.resourceContext = ctx
 	if p == nil {
 		return nil
 	}
@@ -344,8 +349,12 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 				blocked = append(blocked, "explicit whole-workflow stop: "+b.Policy.ID)
 				continue
 			}
-			scope := scopedActionContext(b.Policy, c)
-			if actionNeedsSemantic(b.Policy, c) {
+			scope, err := r.scopedResourceContext(b, c)
+			if err != nil {
+				return err
+			}
+			unknownSource := a.Boundary == "apply" && a.Changes == nil
+			if !unknownSource && actionNeedsSemantic(b.Policy, c) {
 				assessment, ok := s.Assessments[assessmentKey(b.Policy.ID, scope)]
 				if !ok || assessment.Governing != governing(b) || assessment.Scope != value.MustDigest(scope) || validateAssessmentProof(ctx, r, assessment) != nil || assessment.Applicability == "unknown" {
 					blocked = append(blocked, "binding human gate "+b.Policy.ID+": attributable current semantic assessment required")
@@ -361,7 +370,9 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 				q = Question{ID: id, Policy: b.Policy.ID, Governing: governing(b), Scope: scope, Text: b.Policy.Instruction, Purpose: "action"}
 				s.Questions[id] = q
 			}
-			if q.Answer == nil || !q.Answer.Permit {
+			if unknownSource {
+				blocked = append(blocked, "binding human gate "+b.Policy.ID+": exact source-effect plan required; generic permission cannot authorize unknown outputs")
+			} else if q.Answer == nil || !q.Answer.Permit {
 				blocked = append(blocked, fmt.Sprintf("binding human gate %s: explicit action permission required: %s", b.Policy.ID, id))
 			}
 		}
@@ -412,6 +423,7 @@ func validateAssessmentProof(ctx context.Context, r Resolver, a Assessment) erro
 	return nil
 }
 func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, a Action, policy string) (*Assessment, error) {
+	r.resourceContext = ctx
 	if w == nil {
 		return nil, errors.New("semantic assessment requires retained control")
 	}
@@ -433,7 +445,10 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 			if err := r.Current(p.Request, binding); err != nil {
 				return nil, err
 			}
-			c = scopedActionContext(binding.Policy, c)
+			c, err = r.scopedResourceContext(binding, c)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if !found {

@@ -172,14 +172,29 @@ remain uncertain. Nested directory permissions and the source-root permission
 marker participate in source-effect proof, including sticky, setgid and setuid
 bits retained by the filesystem. These effect-only mode observations do not
 replace historical receipts or change project/native input fingerprints. Missing
-plans remain unknown and restrictive. The existing task execution journal retains
-intent and receipts; post-callback authority failure is retained as uncertainty.
+source plans remain unknown and restrictive even after a generic permit or a
+semantic assessment. An explicit empty plan is distinct from an unknown plan;
+pathless publication keeps its own action scope. The existing task execution
+journal retains intent and receipts. Runtime workspace and PR lifecycle/permission
+observations join source, index, profile and setup checks before the durable
+terminal disposition, using a bounded context independent of cancellation.
+Observed post-callback authority failure is retained as uncertainty.
 Pending/uncertain effects block replay even if visible inputs
 are later restored. Failed/partial effects and foreign bytes remain available for
 reconciliation. The controller does not stash, reset or roll back foreign files or
 index entries. Trusted tests/build scripts remain executable project code, not an
 OS sandbox; ordinary selected tests and necessary compilation retain their own
 validation admission.
+
+Policy file, directory and glob selectors consume bounded current resource
+identities as well as logical names. Equivalent aliases cannot bypass a gate on
+the same physical resource; exclusions and each rename endpoint retain their
+own association. The first controller observation stays in the existing policy
+control, and exact action permits and independent assessments bind the current
+resource evidence. Relevant policy-route movement requires refresh even after
+fresh tool delivery; unrelated source work can continue. Metadata traversal uses
+the existing node/depth bounds and the resource projection fits the existing
+16 KiB governing-evidence bound. It grants no additional source-tool capability.
 
 Reads and unrelated authorized effects remain available. The current transport
 records permits without resuming; explicit continuation preserves completed
