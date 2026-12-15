@@ -284,6 +284,14 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return nil, &Diagnostic{"artifact_storage", path, e}
 	}
 	response, e := p.Send(ctx, m)
+	// Native failures can still return authoritative command/response evidence.
+	// Retain it before reporting uncertainty; a failed send never authorizes replay.
+	if response != nil {
+		m["response"] = response
+		if saveErr := storage.Write(path, m); saveErr != nil {
+			return nil, &Diagnostic{"publication_uncertain", path, errors.Join(e, saveErr)}
+		}
+	}
 	if e != nil {
 		return fail("publication_uncertain", "send", e)
 	}

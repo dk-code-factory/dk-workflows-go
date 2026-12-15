@@ -1,0 +1,1103 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+type integrationLiveFixture struct {
+	head, target, base, event, source, remote string
+	onRead                                    func(string)
+}
+
+func (f *integrationLiveFixture) api(_ context.Context, method, path string, _ value.Map) (any, error) {
+	if f.remote != "" {
+		head, e := gitstate.Resolve(context.Background(), f.remote, "refs/heads/topic", "commit")
+		if e != nil {
+			return nil, e
+		}
+		target, e := gitstate.Resolve(context.Background(), f.remote, "refs/heads/main", "commit")
+		if e != nil {
+			return nil, e
+		}
+		f.head, f.target = head, target
+	}
+	if f.onRead != nil {
+		f.onRead(path)
+	}
+	if method != "GET" {
+		return nil, errors.New("fixture forbids external writes")
+	}
+	if f.event == "unavailable" {
+		return nil, errors.New("API unavailable")
+	}
+	switch path {
+	case "repos/o/r/pulls/1":
+		p := handlerPull(f.head)
+		value.Obj(p["base"])["sha"] = f.base
+		if f.event == "closed" {
+			p["state"] = "closed"
+		}
+		if f.event == "merged" {
+			p["state"] = "closed"
+			p["merged"] = true
+		}
+		if f.event == "deleted" {
+			value.Obj(p["head"])["repo"] = nil
+		}
+		return p, nil
+	case "repos/o/r/git/ref/heads/topic":
+		return value.Map{"object": value.Map{"sha": f.head}}, nil
+	case "repos/o/r/git/ref/heads/main":
+		return value.Map{"object": value.Map{"sha": f.target}}, nil
+	case "repos/o/r":
+		return value.Map{"default_branch": "main", "permissions": value.Map{"push": f.event != "permission"}}, nil
+	}
+	if strings.HasPrefix(path, "repos/o/r/pulls?state=all") {
+		return []any{}, nil
+	}
+	if strings.Contains(path, "/check-runs?") {
+		return value.Map{"total_count": 1, "check_runs": []any{value.Map{"id": 1, "head_sha": f.head, "name": "test", "status": "completed", "conclusion": "success"}}}, nil
+	}
+	if strings.Contains(path, "/status?") {
+		return value.Map{"total_count": 0, "statuses": []any{}}, nil
+	}
+	return nil, errors.New("unexpected route " + path)
+}
+func integrationRuntime(t *testing.T) (*Runtime, *integrationLiveFixture, Request) {
+	t.Helper()
+	ctx := context.Background()
+	source := t.TempDir()
+	git := func(args ...string) string {
+		b, e := tasks.Git(ctx, source, args...)
+		if e != nil {
+			t.Fatal(args, e)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	git("init", "--quiet", "--initial-branch=main")
+	for _, p := range []string{"a", "b", "foreign"} {
+		if e := os.WriteFile(filepath.Join(source, p), []byte(p+"\n"), 0644); e != nil {
+			t.Fatal(e)
+		}
+	}
+	git("add", ".")
+	git("-c", "user.name=Original", "-c", "user.email=original@example.invalid", "commit", "--quiet", "-m", "Original")
+	base := git("rev-parse", "HEAD")
+	git("checkout", "--quiet", "-b", "topic")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	git("clone", "--quiet", "--bare", source, remote)
+	loc := storage.Locations{Home: t.TempDir()}
+	w, e := gitstate.PrepareWorkspace(ctx, loc, strings.Repeat("c", 32), source, value.Hash([]byte(t.Name())))
+	if e != nil {
+		t.Fatal(e)
+	}
+	info, e := w.Recover(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	git("config", "url.file://"+remote+".insteadOf", "https://github.com/o/r.git")
+	f := &integrationLiveFixture{head: base, target: base, base: base, source: source, remote: remote}
+	r := &Runtime{Engine: &Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r"}, Workspace: w, Directory: info.Directory, Locations: loc, API: decisionAPI(f.api), Repository: "github.com/o/r", PR: "https://github.com/o/r/pull/1"}
+	r.Bind()
+	request := Request{ID: "original-task", Role: "implementation", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-fix", Instructions: "Implement the accepted request", Role: "implementation"}, Inputs: value.Map{}}
+	return r, f, request
+}
+func integrationPush(t *testing.T, f *integrationLiveFixture, path, content string) {
+	t.Helper()
+	ctx := context.Background()
+	if e := os.WriteFile(filepath.Join(f.source, path), []byte(content), 0644); e != nil {
+		t.Fatal(e)
+	}
+	for _, args := range [][]string{{"add", "--", path}, {"-c", "user.name=Foreign Author", "-c", "user.email=foreign@example.invalid", "commit", "--quiet", "-m", "External change\n\nSigned-off-by: Foreign Author <foreign@example.invalid>"}} {
+		if _, e := tasks.Git(ctx, f.source, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	head, e := gitstate.Resolve(ctx, f.source, "HEAD", "commit")
+	if e != nil {
+		t.Fatal(e)
+	}
+	branch, err := tasks.Git(ctx, f.source, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tasks.Git(ctx, f.source, "push", "--quiet", "file://"+f.remote, "HEAD:refs/heads/"+strings.TrimSpace(string(branch))); err != nil {
+		t.Fatal(err)
+	}
+	f.head = head
+}
+func TestExternalIntegrationActualFourBoundaries(t *testing.T) {
+	for _, boundary := range []string{"editing", "ci", "publication", "mark-ready"} {
+		t.Run(boundary, func(t *testing.T) {
+			ctx := context.Background()
+			r, f, request := integrationRuntime(t)
+			pin, e := r.ObserveBoundary(ctx, boundary, request)
+			if e != nil {
+				t.Fatal(e)
+			}
+			integrationPush(t, f, "a", "external\n")
+			e = r.CheckBoundary(ctx, boundary, pin, request)
+			if e == nil || !strings.Contains(e.Error(), "head_changed") {
+				t.Fatal("old head proof remained eligible", e)
+			}
+			head, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+			if e != nil || head != f.head {
+				t.Fatal("boundary did not integrate", head, f.head, e)
+			}
+			if _, e = r.ObserveBoundary(ctx, boundary, request); e != nil {
+				t.Fatal(e)
+			}
+			if e = r.Workspace.Check(ctx, "publication"); e != nil {
+				t.Fatal(e)
+			}
+		})
+	}
+}
+func TestExternalIntegrationLifecycleStopsBeforeMutation(t *testing.T) {
+	for _, event := range []string{"closed", "merged", "deleted", "permission", "unavailable"} {
+		t.Run(event, func(t *testing.T) {
+			ctx := context.Background()
+			r, f, request := integrationRuntime(t)
+			old := f.head
+			integrationPush(t, f, "a", "external\n")
+			f.event = event
+			if _, e := r.ObserveBoundary(ctx, "editing", request); e == nil {
+				t.Fatal("lifecycle did not stop integration")
+			}
+			head, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+			if e != nil || head != old {
+				t.Fatal(head, e)
+			}
+			if b, _ := os.ReadFile(filepath.Join(r.Directory, "a")); string(b) != "a\n" {
+				t.Fatal("stopped effect applied", string(b))
+			}
+		})
+	}
+}
+func TestExternalIntegrationDivergedBaseAndRepeatedMovement(t *testing.T) {
+	ctx := context.Background()
+	r, f, request := integrationRuntime(t)
+	base := f.base
+	integrationPush(t, f, "a", "external head\n")
+	firstHead := f.head
+	if _, e := tasks.Git(ctx, f.source, "checkout", "--quiet", "main"); e != nil {
+		t.Fatal(e)
+	}
+	integrationPush(t, f, "b", "external base\n")
+	f.target = f.head
+	f.head = firstHead
+	if _, e := tasks.Git(ctx, f.source, "checkout", "--quiet", "topic"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := r.ObserveBoundary(ctx, "editing", request); e != nil {
+		t.Fatal(e)
+	}
+	merge, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if e != nil || merge == firstHead || merge == f.target {
+		t.Fatal(merge, e)
+	}
+	for _, parent := range []string{base, firstHead, f.target} {
+		if _, e = tasks.Git(ctx, r.Directory, "merge-base", "--is-ancestor", parent, merge); e != nil {
+			t.Fatal("history lost", parent, e)
+		}
+	}
+	integrationPush(t, f, "foreign", "later external\n")
+	if _, e = r.ObserveBoundary(ctx, "ci", request); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = r.ObserveBoundary(ctx, "publication", request); e != nil {
+		t.Fatal(e)
+	}
+	if e = r.Workspace.Check(ctx, "editing"); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestExternalIntegrationExactSourcedGatesBeforeAllEffects(t *testing.T) {
+	ctx := context.Background()
+	r, f, request := integrationRuntime(t)
+	request.ID = tasks.ID()
+	profile := policyFixture(t, r.Locations, r.Repository, "a", false)
+	request.DecisionPolicies = profile
+	r.Engine.Lifecycle = repairControl(t, r.Locations, request.ID, profile)
+	integrationPush(t, f, "a", "external permitted\n")
+	old, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = r.ObserveBoundary(ctx, "editing", request); e == nil {
+		t.Fatal("obvious compatible change bypassed sourced gate")
+	}
+	if head, _ := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit"); head != old {
+		t.Fatal("gate ran after ref movement")
+	}
+	if count := permitActionQuestions(t, r); count != 3 {
+		t.Fatal("apply/stage/commit need exact separate questions", count)
+	}
+	if _, e = r.ObserveBoundary(ctx, "editing", request); e != nil {
+		t.Fatal("exact sourced permits failed", e)
+	}
+	if head, _ := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit"); head != f.head {
+		t.Fatal(head, f.head)
+	}
+	if _, e = r.ObserveBoundary(ctx, "mark-ready", request); e != nil {
+		t.Fatal(e)
+	}
+	action := policies.Action{Boundary: "ready", Evidence: value.Hash([]byte("new exact head readiness")), Paths: []string{"a"}}
+	if e = r.CheckDecisionAction(ctx, request, action); e == nil {
+		t.Fatal("integration permit authorized readiness")
+	}
+}
+
+func TestExternalIntegrationNativeConflictProposalIsBoundedAndGated(t *testing.T) {
+	ctx := context.Background()
+	r, f, request := integrationRuntime(t)
+	request.ID = tasks.ID()
+	before, e := r.Workspace.Snapshot(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(r.Directory, "a"), []byte("owned alternative\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	after, e := gitstate.InspectWorkspace(ctx, r.Directory)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = r.Workspace.AcceptOwned(ctx, before, after, []string{"a"}); e != nil {
+		t.Fatal(e)
+	}
+	integrationPush(t, f, "a", "external alternative\n")
+	profile := policyFixture(t, r.Locations, r.Repository, "a", false)
+	request.DecisionPolicies = profile
+	r.Engine.Lifecycle = repairControl(t, r.Locations, request.ID, profile)
+	if e = r.Engine.Lifecycle.Admit(ctx, "original integration workflow"); e != nil {
+		t.Fatal(e)
+	}
+	store, e := tasks.New(r.Locations, r.Repository, r.PR, r.Directory)
+	if e != nil {
+		t.Fatal(e)
+	}
+	runtimeFile := filepath.Join(t.TempDir(), "offline-runtime")
+	if e = os.WriteFile(runtimeFile, []byte("offline integration SDK fixture\n"), 0444); e != nil {
+		t.Fatal(e)
+	}
+	calls := 0
+	sdk := &SDKWorker{Config: r.Engine.Config, Directory: r.Directory, Repository: r.Repository, Model: "gpt-fixture"}
+	sdk.OnResult = sdk.RecordResult
+	sdk.ToolsContext = func(call context.Context, child Request) ([]agents.Tool, error) {
+		return r.RepositoryToolsContext(call, false, child)
+	}
+	sdk.Backend = leafBackend(func(call context.Context, native agents.Request) (agents.Response, error) {
+		calls++
+		for _, tool := range native.Agent.Tools {
+			if tool.Name == "apply_file_effect" || tool.Name == "write_file" || strings.Contains(tool.Name, "git") {
+				t.Fatal("repair worker acquired controller effects", tool.Name)
+			}
+		}
+		index := strings.IndexByte(native.Prompt, '{')
+		if index < 0 {
+			t.Fatal("missing SDK assignment")
+		}
+		payload, e := value.Object([]byte(native.Prompt[index:]))
+		if e != nil {
+			t.Fatal(e)
+		}
+		supplied := value.Obj(value.Obj(payload["inputs"])["external_conflict"])
+		if supplied == nil {
+			t.Fatal("missing original conflict", payload)
+		}
+		for endpoint, want := range map[string]string{"base": "a\n", "ours": "owned alternative\n", "theirs": "external alternative\n"} {
+			if value.Obj(supplied[endpoint])["content"] != want {
+				t.Fatal("original endpoint lost", endpoint, supplied)
+			}
+		}
+		raw, e := value.Canonical(completionFixtureReport(value.Map{"complete": true, "findings": []any{}, "evidence": []any{"original conflict endpoints"}, "summary": "preserve both intentions", "resolution": value.Map{"content": "both intentions\n", "mode": 0644, "delete": false}}))
+		return agents.Response{Text: string(raw)}, e
+	})
+	definition := LeafDefinition{Store: store, Directory: r.Directory, Config: r.Engine.Config, Repository: r.Repository, Execution: func(child Request) (value.Map, error) {
+		return sdk.ExecutionIdentity(child, "offline-conflict-v1"), nil
+	}}
+	managed := &ManagedWorker{Store: store, Worker: sdk, Spec: func(call context.Context, child Request) (value.Map, error) {
+		return definition.spec(call, child, runtimeFile)
+	}, Start: tasks.StartOptions{Run: tasks.ID(), Cycle: tasks.ID()}}
+	r.Engine.Worker = managed
+	integrationDecisionWorker(r)
+	if _, e = r.ObserveBoundary(ctx, "editing", request); e == nil {
+		t.Fatal("native correctness proposal bypassed permission")
+	}
+	if calls != 1 {
+		t.Fatal("missing independently admitted native conflict child", calls, e)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.Directory, "a")); string(b) != "owned alternative\n" {
+		t.Fatal("proposal applied before permission", string(b))
+	}
+	state, e := policies.Read(ctx, r.Engine.Lifecycle)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(state.Questions) != 3 {
+		t.Fatal("missing phase questions", state.Reports())
+	}
+	if n := permitActionQuestions(t, r); n != 3 {
+		t.Fatal(n)
+	}
+	retained, e := r.Workspace.ReconcileIntegration(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	prepared, e := r.Workspace.RetainedIntegration(retained.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	proof := prepared.RepairProofs["a"]
+	taskRoot, e := r.Locations.Path("tasks")
+	if e != nil {
+		t.Fatal(e)
+	}
+	originalPath := filepath.Join(taskRoot, "native-results", value.String(proof.Native["file"]))
+	originalBytes, e := os.ReadFile(originalPath)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Remove(originalPath); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = r.ObserveBoundary(ctx, "editing", request); e == nil {
+		t.Fatal("missing original repair receipt released integration")
+	}
+	if bytes, _ := os.ReadFile(filepath.Join(r.Directory, "a")); string(bytes) != "owned alternative\n" {
+		t.Fatal("missing proof allowed source effect", string(bytes))
+	}
+	// Restore only this offline corruption fixture's exact original bytes.
+	if e = os.WriteFile(originalPath, originalBytes, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = r.ObserveBoundary(ctx, "editing", request); e != nil {
+		t.Fatal(e)
+	}
+	if calls != 1 {
+		t.Fatal("accepted proposal repeated native work", calls)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.Directory, "a")); string(b) != "both intentions\n" {
+		t.Fatal(string(b))
+	}
+	if b, e := tasks.Git(ctx, r.Directory, "show", "HEAD:a"); e != nil || string(b) != "external alternative\n" {
+		t.Fatal("dirty repair was committed", string(b), e)
+	}
+	rows, e := store.Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, _ := json.Marshal(rows)
+	if !strings.Contains(string(raw), "external-integration") {
+		t.Fatal("conflict native identity not retained")
+	}
+}
+
+func TestExternalIntegrationCIWaitingReobservesAfterStaleCheckError(t *testing.T) {
+	ctx := context.Background()
+	r, f, request := integrationRuntime(t)
+	old := f.head
+	request.Invocation = config.Invocation{Skill: "dk-workflows:dk-ci"}
+	request.Inputs = value.Map{"head": old}
+	moved := false
+	f.onRead = func(path string) {
+		if !moved && strings.Contains(path, "/check-runs?") {
+			moved = true
+			integrationPush(t, f, "a", "pushed during CI read\n")
+		}
+	}
+	out, e := r.waitCI(ctx, request)
+	if e == nil || out.Complete || !moved {
+		t.Fatal(out, e, moved)
+	}
+	head, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if e != nil || head != f.head || head == old {
+		t.Fatal("CI stale read did not integrate current head", head, f.head, e)
+	}
+	request.Inputs["head"] = head
+	if out, e = r.waitCI(ctx, request); e != nil || !out.Complete {
+		t.Fatal("fresh actual-head CI failed", out, e)
+	}
+}
+
+func TestExternalIntegrationSelectiveSiblingReuseAndDependentPause(t *testing.T) {
+	ctx := context.Background()
+	r, f, _ := integrationRuntime(t)
+	id := tasks.ID()
+	control, e := tasks.CreateWorkflow(ctx, r.Locations, id, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	r.Engine.Lifecycle = control
+	r.Engine.ExecutionIdentity = "same accepted permissions"
+	calls := map[string]int{}
+	r.Engine.Worker = workerFunc(func(_ context.Context, child Request) (Outcome, error) {
+		calls[child.ID]++
+		return complete(child, value.Map{"summary": "scoped actual source evidence"}), nil
+	})
+	r.Engine.Freshness = func(call context.Context, child Request) (tasks.Capture, error) {
+		paths := sourcePaths(child)
+		if paths == nil {
+			return tasks.Capture{}, errors.New("fixture requires exact source binding")
+		}
+		captured, e := tasks.CaptureSelectedSources(call, r.Directory, *paths, nil)
+		return tasks.Capture{Key: value.Hash([]byte(child.ID)), Fingerprint: value.MustDigest(captured), Cacheable: true}, e
+	}
+	request := lifecyclePlan(id)
+	request.Invocation.Options["tasks"] = []any{value.Map{"skill": "test:affected", "role": "verifier"}, value.Map{"skill": "test:dependent", "role": "verifier"}, value.Map{"skill": "test:independent", "role": "verifier"}}
+	request.Inputs["task_bindings"] = value.Map{"0": value.Map{"paths": []any{"a"}, "inputs": []any{}}, "1": value.Map{"paths": []any{"a"}, "inputs": []any{}}, "2": value.Map{"paths": []any{"b"}, "inputs": []any{}}}
+	if out, e := r.Engine.Execute(ctx, request); e != nil || !out.Complete {
+		t.Fatal(out, e)
+	}
+	for i := 0; i < 3; i++ {
+		if calls[fmt.Sprintf("%s/%d", id, i)] != 1 {
+			t.Fatal(calls)
+		}
+	}
+	before := value.Map{}
+	e = control.InspectPolicies(ctx, func(m value.Map) error { before = value.Clone(m).(value.Map); return nil })
+	if e != nil {
+		t.Fatal(e)
+	}
+	original := value.Clone(value.Obj(before["tasks"])[id+"/2"])
+	integrationPush(t, f, "a", "compatible external push\n")
+	if e = control.Resume(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if out, e := r.Engine.Execute(tasks.WithContinuation(ctx, tasks.Continuation{}), request); e == nil || out.Complete {
+		t.Fatal("affected analysis silently reused", out, e)
+	}
+	if calls[id+"/2"] != 1 || calls[id+"/0"] != 1 || calls[id+"/1"] != 1 {
+		t.Fatal("repeated sibling or dependent work", calls)
+	}
+	after := value.Map{}
+	e = control.InspectPolicies(ctx, func(m value.Map) error { after = value.Clone(m).(value.Map); return nil })
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !value.Equal(original, value.Obj(after["tasks"])[id+"/2"]) {
+		t.Fatal("eligible sibling checkpoint changed")
+	}
+}
+
+func TestExternalIntegrationConflictKeepsIndependentTaskEligible(t *testing.T) {
+	ctx := context.Background()
+	r, f, _ := integrationRuntime(t)
+	id := tasks.ID()
+	control, e := tasks.CreateWorkflow(ctx, r.Locations, id, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	r.Engine.Lifecycle = control
+	r.Engine.ExecutionIdentity = "same accepted conflict workflow"
+	calls := map[string]int{}
+	r.Engine.Worker = workerFunc(func(_ context.Context, child Request) (Outcome, error) {
+		calls[child.ID]++
+		return complete(child, value.Map{"summary": "independent source proof"}), nil
+	})
+	r.Engine.Freshness = func(call context.Context, child Request) (tasks.Capture, error) {
+		paths := sourcePaths(child)
+		if paths == nil {
+			return tasks.Capture{}, errors.New("fixture requires bound sources")
+		}
+		selected, e := tasks.CaptureSelectedSources(call, r.Directory, *paths, nil)
+		return tasks.Capture{Fingerprint: value.MustDigest(selected), Cacheable: true}, e
+	}
+	before, e := r.Workspace.Snapshot(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(r.Directory, "a"), []byte("owned conflict\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	after, e := gitstate.InspectWorkspace(ctx, r.Directory)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = r.Workspace.AcceptOwned(ctx, before, after, []string{"a"}); e != nil {
+		t.Fatal(e)
+	}
+	integrationPush(t, f, "a", "external conflict\n")
+	request := lifecyclePlan(id)
+	request.Invocation.Options["tasks"] = []any{value.Map{"skill": "test:affected", "role": "verifier"}, value.Map{"skill": "test:dependent", "role": "verifier"}, value.Map{"skill": "test:independent", "role": "verifier"}}
+	request.Inputs["task_bindings"] = value.Map{"0": value.Map{"paths": []any{"a"}, "inputs": []any{}}, "1": value.Map{"paths": []any{"a"}, "inputs": []any{}}, "2": value.Map{"paths": []any{"b"}, "inputs": []any{}}}
+	out, e := r.Engine.Execute(ctx, request)
+	if e == nil || out.Complete {
+		t.Fatal("conflict unexpectedly complete", out, e)
+	}
+	if calls[id+"/0"] != 0 || calls[id+"/1"] != 0 || calls[id+"/2"] != 1 {
+		t.Fatal("conflict blocked unrelated work or ran dependent", calls, out, e)
+	}
+	if e = control.Resume(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if out, e = r.Engine.Execute(tasks.WithContinuation(ctx, tasks.Continuation{}), request); e == nil || out.Complete {
+		t.Fatal(out, e)
+	}
+	if calls[id+"/2"] != 1 {
+		t.Fatal("unchanged independent original was repeated", calls)
+	}
+}
+
+func integrationDiverged(t *testing.T) (*Runtime, *integrationLiveFixture, Request, string) {
+	t.Helper()
+	ctx := context.Background()
+	r, f, request := integrationRuntime(t)
+	integrationPush(t, f, "a", "external head\n")
+	head := f.head
+	if _, e := tasks.Git(ctx, f.source, "checkout", "--quiet", "main"); e != nil {
+		t.Fatal(e)
+	}
+	integrationPush(t, f, "b", "external base\n")
+	f.target = f.head
+	f.head = head
+	if _, e := tasks.Git(ctx, f.source, "checkout", "--quiet", "topic"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := r.ObserveBoundary(ctx, "editing", request); e != nil {
+		t.Fatal(e)
+	}
+	merged, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if e != nil || merged == head {
+		t.Fatal(merged, e)
+	}
+	return r, f, request, merged
+}
+
+func TestExternalIntegrationPublicationLostResponseAndCurrentHeadCI(t *testing.T) {
+	ctx := context.Background()
+	r, f, request, merged := integrationDiverged(t)
+	oldHead := f.head
+	pushes := 0
+	r.integrationFault = func(point string) error {
+		if point == "after-push" {
+			pushes++
+			return errors.New("lost reply after actual remote push")
+		}
+		return nil
+	}
+	if _, e := r.ObserveBoundary(ctx, "publication", request); e == nil {
+		t.Fatal("lost publication reply became success")
+	}
+	remote, e := gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit")
+	if e != nil || remote != merged || remote == oldHead {
+		t.Fatal(remote, e)
+	}
+	journal, e := publication.New(r.Locations, r.Directory)
+	if e != nil {
+		t.Fatal(e)
+	}
+	operations, e := journal.Operations(r.PR)
+	if e != nil || len(operations) != 1 || operations[0]["status"] != "pending" {
+		t.Fatal(operations, e)
+	}
+	response := value.Obj(operations[0]["response"])
+	if response["state"] != "terminal" || value.Int(response["exit_code"]) != 0 || response["argv"] == nil || response["output_sha256"] == nil {
+		t.Fatal("native push receipt lost on failure", response)
+	}
+	r.integrationFault = nil
+	if _, e = r.ObserveBoundary(ctx, "publication", request); e != nil {
+		t.Fatal("read-only publication reconciliation failed", e)
+	}
+	if pushes != 1 {
+		t.Fatal("uncertain publication replayed", pushes)
+	}
+	operations, e = journal.Operations(r.PR)
+	if e != nil || len(operations) != 1 || operations[0]["status"] != "verified" {
+		t.Fatal(operations, e)
+	}
+	ciRequest := request
+	ciRequest.Invocation = config.Invocation{Skill: "dk-workflows:dk-ci"}
+	ciRequest.Inputs = value.Map{"head": oldHead}
+	if out, e := r.waitCI(ctx, ciRequest); e == nil || out.Complete {
+		t.Fatal("old published-head CI certified integration", out, e)
+	}
+	ciRequest.Inputs["head"] = merged
+	if out, e := r.waitCI(ctx, ciRequest); e != nil || !out.Complete {
+		t.Fatal(out, e)
+	}
+}
+
+func TestExternalIntegrationChangingHeadAfterUncertainPush(t *testing.T) {
+	ctx := context.Background()
+	r, f, request, merged := integrationDiverged(t)
+	pushes := 0
+	r.integrationFault = func(point string) error {
+		if point != "after-push" {
+			return nil
+		}
+		pushes++
+		if _, e := tasks.Git(ctx, f.source, "fetch", "--quiet", "file://"+f.remote, "refs/heads/topic"); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := tasks.Git(ctx, f.source, "merge", "--quiet", "--ff-only", "FETCH_HEAD"); e != nil {
+			t.Fatal(e)
+		}
+		integrationPush(t, f, "later", "external after integration push\n")
+		return errors.New("reply lost while another author advanced the branch")
+	}
+	if _, e := r.ObserveBoundary(ctx, "publication", request); e == nil {
+		t.Fatal("changing-head reply became current readiness")
+	}
+	later, e := gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit")
+	if e != nil || later == merged {
+		t.Fatal(later, e)
+	}
+	r.integrationFault = nil
+	if _, e = r.ObserveBoundary(ctx, "publication", request); e == nil {
+		t.Fatal("historical integration receipt was used as current readiness")
+	}
+	journal, e := publication.New(r.Locations, r.Directory)
+	if e != nil {
+		t.Fatal(e)
+	}
+	operations, e := journal.Operations(r.PR)
+	if e != nil || len(operations) != 1 || operations[0]["status"] != "verified" {
+		t.Fatal("ancestry did not reconcile accepted push", operations, e)
+	}
+	if _, e = r.ObserveBoundary(ctx, "publication", request); e != nil {
+		t.Fatal("new remote head did not integrate after original reconciliation", e)
+	}
+	head, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if e != nil || head != later || pushes != 1 {
+		t.Fatal(head, later, pushes, e)
+	}
+	if _, e = tasks.Git(ctx, r.Directory, "merge-base", "--is-ancestor", merged, later); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestExternalIntegrationPushPermissionRemainsBinding(t *testing.T) {
+	ctx := context.Background()
+	r, f, request, merged := integrationDiverged(t)
+	original := f.head
+	request.Invocation.Options = value.Map{"permissions": value.Map{"push_commits": false}}
+	if _, e := r.ObserveBoundary(ctx, "mark-ready", request); e == nil {
+		t.Fatal("readiness bypassed denied push permission")
+	}
+	remote, e := gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit")
+	if e != nil || remote != original || remote == merged {
+		t.Fatal(remote, e)
+	}
+	if head, _ := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit"); head != merged {
+		t.Fatal("denied publication discarded integration", head)
+	}
+}
+
+func TestExternalIntegrationManagerRestartRoutesForeignDirtThroughController(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	original, f, _ := integrationRuntime(t)
+	loc := storage.Locations{Home: t.TempDir()}
+	directory := ""
+	calls := 0
+	runner := func(call context.Context, id string, in plugin.Input) (value.Map, error) {
+		calls++
+		if in.WorkspaceSource != f.source || in.Directory == f.source {
+			return nil, errors.New("manager lost original workspace identity")
+		}
+		directory = in.Directory
+		workspace, e := gitstate.OpenWorkspace(loc, id, in.WorkspaceSource, in.WorkspaceIdentity)
+		if e != nil {
+			return nil, e
+		}
+		control, e := tasks.OpenWorkflow(loc, id, directory)
+		if e != nil {
+			return nil, e
+		}
+		if e = control.Admit(call, "original manager authority"); e != nil {
+			return nil, e
+		}
+		runtime := &Runtime{Engine: &Engine{Config: config.Loader{Locations: loc}, Repository: original.Repository, Lifecycle: control}, Workspace: workspace, Locations: loc, Directory: directory, Repository: original.Repository, PR: in.PR, API: original.API}
+		runtime.Bind()
+		request := Request{ID: id, Role: "reviewer", Invocation: config.Invocation{Skill: in.Skill, Instructions: in.Request}, Inputs: in.Inputs, DecisionPolicies: in.SelectedPolicies, ValidationProfile: in.SelectedValidation}
+		if _, e = runtime.ObserveBoundary(call, "editing", request); e != nil {
+			return nil, e
+		}
+		if e = control.FinishRun(call, "blocked", []byte(`{"complete":false}`)); e != nil {
+			return nil, e
+		}
+		return value.Map{"complete": false, "report": value.Map{"workflow_state": "blocked"}}, nil
+	}
+	manager, e := plugin.New(ctx, loc, runner)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if e := manager.Close(cleanup); e != nil {
+			t.Error(e)
+		}
+	}()
+	accepted, e := manager.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-code-simplify", Request: "Inspect current source while preserving foreign work", Directory: f.source, PR: original.PR, ManagedWorkspace: true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := value.String(accepted["id"])
+	wait := func() {
+		for {
+			row, e := manager.Wait(ctx, id, time.Second)
+			if e != nil {
+				t.Fatal(e)
+			}
+			state := value.String(row["state"])
+			if state != "running" && state != "queued" {
+				if state != "blocked" {
+					t.Fatal(row)
+				}
+				return
+			}
+		}
+	}
+	wait()
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+	if e = os.WriteFile(filepath.Join(directory, "foreign"), []byte("foreign staged\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = tasks.Git(ctx, directory, "add", "foreign"); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(directory, "foreign"), []byte("foreign unstaged\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(directory, "untracked"), []byte("foreign untracked\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	before, e := gitstate.InspectWorkspace(ctx, directory)
+	if e != nil {
+		t.Fatal(e)
+	}
+	integrationPush(t, f, "a", "external across manager restart\n")
+	sourceBefore, e := gitstate.InspectWorkspace(ctx, f.source)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = manager.Resume(ctx, id, tasks.Continuation{}); e != nil {
+		t.Fatal(e)
+	}
+	wait()
+	if calls != 2 {
+		t.Fatal("manager blocked before live integration controller", calls)
+	}
+	after, e := gitstate.InspectWorkspace(ctx, directory)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, path := range []string{"foreign", "untracked"} {
+		if !value.Equal(before.Files[path], after.Files[path]) || before.Staged[path] != after.Staged[path] {
+			t.Fatal("manager lost foreign state", path)
+		}
+	}
+	if after.Head != f.head {
+		t.Fatal("manager did not integrate external head", after.Head, f.head)
+	}
+	sourceAfter, e := gitstate.InspectWorkspace(ctx, f.source)
+	if e != nil || !value.Equal(sourceBefore, sourceAfter) {
+		t.Fatal("controller modified original source checkout", e)
+	}
+}
+
+func TestExternalIntegrationPreservedForeignCannotBecomeManagedWrite(t *testing.T) {
+	ctx := context.Background()
+	fixture := newImplementationFixture(t)
+	listing, e := tasks.Git(ctx, fixture.directory, "worktree", "list", "--porcelain")
+	if e != nil {
+		t.Fatal(e)
+	}
+	source := ""
+	for _, line := range strings.Split(string(listing), "\n") {
+		if strings.HasPrefix(line, "worktree ") {
+			source = strings.TrimPrefix(line, "worktree ")
+			break
+		}
+	}
+	if source == "" || source == fixture.directory {
+		t.Fatal("missing real source worktree")
+	}
+	if e = os.WriteFile(filepath.Join(fixture.directory, "foreign"), []byte("foreign bytes\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(source, "modify.go"), []byte("external committed bytes\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	for _, args := range [][]string{{"add", "modify.go"}, {"-c", "user.name=Foreign", "-c", "user.email=foreign@example.invalid", "commit", "--quiet", "-m", "External source change"}} {
+		if _, e = tasks.Git(ctx, source, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	head, e := gitstate.Resolve(ctx, source, "HEAD", "commit")
+	if e != nil {
+		t.Fatal(e)
+	}
+	base, e := gitstate.Resolve(ctx, fixture.directory, "HEAD", "commit")
+	if e != nil {
+		t.Fatal(e)
+	}
+	plan, e := fixture.workspace.PlanIntegration(ctx, gitstate.IntegrationSource{Head: head, Target: base, Evidence: value.Hash([]byte("actual external fixture commits"))})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = fixture.workspace.ApplyIntegration(ctx, plan.ID, func(context.Context, gitstate.IntegrationPlan, string) error { return nil }, nil); e != nil {
+		t.Fatal(e)
+	}
+	fixture.effects = []fileEffect{{Kind: "modify", Path: "foreign", Expected: value.Hash([]byte("foreign bytes\n")), ExpectedMode: 0600, Content: "overwrite foreign", Mode: 0600}}
+	if out, e := fixture.execute(); e == nil || out.Complete || !strings.Contains(e.Error(), "preserved foreign") {
+		t.Fatal("preserved dirt gained managed ownership", out, e)
+	}
+	if bytes, _ := os.ReadFile(filepath.Join(fixture.directory, "foreign")); string(bytes) != "foreign bytes\n" {
+		t.Fatal(string(bytes))
+	}
+	rows, e := fixture.store.SourceEdits("")
+	if e != nil || len(rows) != 0 {
+		t.Fatal("blocked foreign write entered effect journal", rows, e)
+	}
+}
+
+func TestExternalIntegrationActiveSDKEditorKeepsUnchangedScopedGeneration(t *testing.T) {
+	for _, scenario := range []string{"disjoint", "overlap", "unknown"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			fixture := newImplementationFixture(t)
+			listing, e := tasks.Git(ctx, fixture.directory, "worktree", "list", "--porcelain")
+			if e != nil {
+				t.Fatal(e)
+			}
+			source := ""
+			for _, line := range strings.Split(string(listing), "\n") {
+				if strings.HasPrefix(line, "worktree ") {
+					source = strings.TrimPrefix(line, "worktree ")
+					break
+				}
+			}
+			base, e := gitstate.Resolve(ctx, source, "HEAD", "commit")
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = tasks.Git(ctx, source, "branch", "topic", base); e != nil {
+				t.Fatal(e)
+			}
+			branch, e := tasks.Git(ctx, source, "symbolic-ref", "--short", "HEAD")
+			if e != nil {
+				t.Fatal(e)
+			}
+			if strings.TrimSpace(string(branch)) != "main" {
+				if _, e = tasks.Git(ctx, source, "branch", "-m", "main"); e != nil {
+					t.Fatal(e)
+				}
+			}
+			remote := filepath.Join(t.TempDir(), "remote.git")
+			if _, e = tasks.Git(ctx, source, "clone", "--quiet", "--bare", source, remote); e != nil {
+				t.Fatal(e)
+			}
+			if _, e = tasks.Git(ctx, source, "config", "url.file://"+remote+".insteadOf", "https://github.com/o/r.git"); e != nil {
+				t.Fatal(e)
+			}
+			live := &integrationLiveFixture{source: source, remote: remote, head: base, target: base, base: base}
+			runtime := fixture.runtime
+			runtime.PR = "https://github.com/o/r/pull/1"
+			runtime.API = decisionAPI(live.api)
+			runtime.Engine = &Engine{Config: config.Loader{Locations: fixture.loc}, Repository: runtime.Repository}
+			runtime.Bind()
+			fixture.sdk.Repository = runtime.Repository
+			paths := []string{"delete.go"}
+			inputs := []string{}
+			if scenario == "overlap" {
+				paths = append(paths, "modify.go")
+			}
+			if scenario == "unknown" {
+				inputs = nil
+			}
+			fixture.request.Binding = &StageBinding{Paths: &paths, Inputs: &inputs}
+			fixture.request, e = runtime.RefreshStageContext(ctx, fixture.request)
+			if e != nil {
+				t.Fatal(e)
+			}
+			fixture.effects = []fileEffect{{Kind: "modify", Path: "delete.go", Expected: value.Hash([]byte("before\n")), ExpectedMode: 0644, Content: "accepted unchanged-task edit\n", Mode: 0644}}
+			pushed := false
+			fixture.beforeEffect = func(context.Context, agents.Request, agents.Tool, fileEffect) error {
+				if !pushed {
+					pushed = true
+					integrationPush(t, live, "modify.go", "external during active editor\n")
+				}
+				return nil
+			}
+			out, e := fixture.execute()
+			if scenario != "disjoint" {
+				if e == nil || out.Complete || fixture.calls != 1 || !pushed {
+					t.Fatal("relevant/unknown editor accepted", out.Complete, e, fixture.calls, pushed)
+				}
+				bytes, readErr := os.ReadFile(filepath.Join(fixture.directory, "delete.go"))
+				if readErr != nil || string(bytes) != "before\n" {
+					t.Fatal(string(bytes), readErr)
+				}
+				rows, readErr := fixture.store.SourceEdits("")
+				if readErr != nil || len(rows) != 0 {
+					t.Fatal("blocked native effect entered journal", rows, readErr)
+				}
+				return
+			}
+			if e != nil || !out.Complete || fixture.calls != 1 || !pushed {
+				t.Fatal("unchanged scoped editor was invalidated", out, e, fixture.calls, pushed)
+			}
+			for path, want := range map[string]string{"modify.go": "external during active editor\n", "delete.go": "accepted unchanged-task edit\n"} {
+				bytes, e := os.ReadFile(filepath.Join(fixture.directory, path))
+				if e != nil || string(bytes) != want {
+					t.Fatal(path, string(bytes), e)
+				}
+			}
+			rows, e := fixture.store.SourceEdits("")
+			if e != nil || len(rows) != 1 || value.Obj(rows[0]["observation"])["disposition"] != "applied" {
+				t.Fatal("native owned effect not retained exactly once", rows, e)
+			}
+		})
+	}
+}
+
+func integrationDecisionWorker(r *Runtime) {
+	decisionBase := &SDKWorker{Provider: agents.Codex, Model: "fixture-model", Config: r.Engine.Config, Directory: r.Directory, Repository: r.Repository, Backend: leafBackend(func(_ context.Context, native agents.Request) (agents.Response, error) {
+		payload, e := value.Object([]byte(native.Prompt))
+		if e != nil {
+			return agents.Response{}, e
+		}
+		report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{"offline original pinned fixture source"}, "summary": "explicitly inspected bounded source"}
+		switch value.String(payload["role"]) {
+		case "repository-decision-plan-areas":
+			report["areas"] = []any{}
+		case "repository-decision-discover":
+			report["candidates"] = []any{}
+		default:
+			return agents.Response{}, fmt.Errorf("unexpected decision role %v", payload["role"])
+		}
+		raw, e := json.Marshal(report)
+		return agents.Response{Text: string(raw)}, e
+	})}
+	r.DecisionWorker = &DecisionInvestigator{Base: decisionBase, Locations: r.Locations, Directory: r.Directory, API: r.API}
+}
+
+func TestExternalIntegrationIndependentSemanticGatesDoNotGrantPermission(t *testing.T) {
+	for _, applicability := range []string{"applicable", "not_applicable", "unknown"} {
+		t.Run(applicability, func(t *testing.T) {
+			ctx := context.Background()
+			r, f, request := integrationRuntime(t)
+			request.ID = tasks.ID()
+			profile := policyFixture(t, r.Locations, r.Repository, "a", false)
+			profile.Bindings[0].Policy.Scope.Semantic = "changes externally visible behavior"
+			request.DecisionPolicies = profile
+			r.Engine.Lifecycle = repairControl(t, r.Locations, request.ID, profile)
+			if e := r.Engine.Lifecycle.Admit(ctx, "original integration semantic workflow"); e != nil {
+				t.Fatal(e)
+			}
+			integrationDecisionWorker(r)
+			calls := 0
+			worker := assessmentWorker(r, nil, false)
+			worker.Backend = leafBackend(func(ctx context.Context, native agents.Request) (agents.Response, error) {
+				if e := checkAssessmentCapabilities(native); e != nil {
+					return agents.Response{}, e
+				}
+				payload, e := value.Object([]byte(native.Prompt))
+				if e != nil {
+					return agents.Response{}, e
+				}
+				inputs := value.Obj(payload["inputs"])
+				if value.Obj(inputs["proposed_changes"])["a"] != "external semantic effect\n" {
+					return agents.Response{}, errors.New("semantic child lost original exact integration output")
+				}
+				calls++
+				raw, e := json.Marshal(value.Map{"complete": true, "findings": []any{}, "evidence": []any{"independent original source fixture"}, "summary": "assessed exact effect", "policy": inputs["policy_id"], "scope": inputs["scope"], "applicability": applicability, "reason": "Independent bounded review of original effect and governing rule"})
+				return agents.Response{Text: completionFixtureJSON(string(raw))}, e
+			})
+			integrationPush(t, f, "a", "external semantic effect\n")
+			old, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, e = r.ObserveBoundary(ctx, "editing", request)
+			if applicability == "not_applicable" {
+				if e != nil || calls != 3 {
+					t.Fatal("current independent exclusion failed", e, calls)
+				}
+				return
+			}
+			if e == nil || calls != 3 {
+				t.Fatal("semantic result bypassed gate or native assignment missing", e, calls)
+			}
+			if head, _ := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit"); head != old {
+				t.Fatal("semantic outcome moved ref before human permission")
+			}
+			if applicability == "applicable" {
+				if n := permitActionQuestions(t, r); n != 3 {
+					t.Fatal(n)
+				}
+				if _, e = r.ObserveBoundary(ctx, "editing", request); e != nil || calls != 3 {
+					t.Fatal("explicit permission failed or repeated semantic work", e, calls)
+				}
+			} else {
+				if _, e = r.ObserveBoundary(ctx, "editing", request); e == nil || calls != 3 {
+					t.Fatal("unknown assessment replayed or became permission", e, calls)
+				}
+			}
+		})
+	}
+}
+
+func TestExternalIntegrationHeadChangesDuringApplyPreservesUncertainEffects(t *testing.T) {
+	ctx := context.Background()
+	r, f, request := integrationRuntime(t)
+	old, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if e != nil {
+		t.Fatal(e)
+	}
+	integrationPush(t, f, "a", "external initial\n")
+	moved := false
+	r.integrationFault = func(point string) error {
+		if point == "after-file:a" && !moved {
+			moved = true
+			integrationPush(t, f, "b", "external newer\n")
+		}
+		return nil
+	}
+	if _, e = r.ObserveBoundary(ctx, "editing", request); e == nil || !moved {
+		t.Fatal("changing remote was accepted", e, moved)
+	}
+	for n := 0; n < 2; n++ {
+		if _, e = r.ObserveBoundary(ctx, "editing", request); e == nil {
+			t.Fatal("uncertain file effect replayed")
+		}
+	}
+	if head, _ := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit"); head != old {
+		t.Fatal("uncertain attempt moved ref", head)
+	}
+	for path, want := range map[string]string{"a": "external initial\n", "b": "b\n"} {
+		bytes, e := os.ReadFile(filepath.Join(r.Directory, path))
+		if e != nil || string(bytes) != want {
+			t.Fatal(path, string(bytes), e)
+		}
+	}
+	result, e := r.Workspace.ReconcileIntegration(ctx)
+	if e == nil || result.State != "uncertain" {
+		t.Fatal(result, e)
+	}
+}

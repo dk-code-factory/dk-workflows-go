@@ -276,6 +276,12 @@ func (r Resolver) scopedResourceContext(b Binding, c Context) (Context, error) {
 		if err != nil {
 			return scope, err
 		}
+		if r.actionTransition != nil {
+			scope.ObservedSources, err = r.actionTransition.observed(b, scope.ObservedSources)
+			if err != nil {
+				return scope, err
+			}
+		}
 	}
 	current, err := r.resourceObservation(r.resourceCallContext(), b)
 	if err != nil {

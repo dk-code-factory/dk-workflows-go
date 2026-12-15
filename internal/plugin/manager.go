@@ -1033,7 +1033,7 @@ func (m *Manager) workspaceInput(ctx context.Context, id string, in Input) (Inpu
 	if err != nil {
 		return in, err
 	}
-	info, err := workspace.Recover(ctx)
+	info, err := workspace.Recover(ctx, in.PR != "" || in.LinkedPR != "")
 	// An interrupted source application can precede workspace ownership acceptance.
 	// Reconcile its original task intent by observation before admission; never
 	// create a replacement task, rewrite files or infer ownership from dirt.
@@ -1058,13 +1058,13 @@ func (m *Manager) workspaceInput(ctx context.Context, id string, in Input) (Inpu
 			if reconcileErr := gitstate.ReconcileSourceEdits(ctx, store, workspace, info.Directory); reconcileErr != nil {
 				return in, errors.Join(err, reconcileErr)
 			}
-			info, err = workspace.Recover(ctx)
+			info, err = workspace.Recover(ctx, in.PR != "" || in.LinkedPR != "")
 		}
 	}
 	if err != nil {
 		return in, err
 	}
-	if err = workspace.Check(ctx, "admission"); err != nil {
+	if err = workspace.Check(ctx, "admission"); err != nil && in.PR == "" && in.LinkedPR == "" {
 		return in, err
 	}
 	in.WorkspaceSource, in.WorkspaceIdentity = in.Directory, identity

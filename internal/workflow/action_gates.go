@@ -73,19 +73,17 @@ func (r *Runtime) bindActionGate(request Request, contexts ...context.Context) R
 			}
 			evidence["assignment"] = assignment
 		}
-		if paths := sourcePaths(request); paths != nil {
-			selected, err := tasks.CaptureSelectedSources(ctx, r.Directory, *paths, nil)
-			if err != nil {
-				return "", err
-			}
-			evidence["sources"] = selected
-		} else {
-			selected, err := tasks.ContinuationResourceContext(ctx, r.Directory)
-			if err != nil {
-				return "", err
-			}
-			evidence["sources"] = selected
+		sources, err := actionSourceEvidence(ctx, r.Directory, request)
+		if err != nil {
+			return "", err
 		}
+		if request.actionSources != nil {
+			sources, err = request.actionSources(ctx, sources)
+			if err != nil {
+				return "", err
+			}
+		}
+		evidence["sources"] = sources
 		return value.MustDigest(evidence), nil
 	}}
 	return request
@@ -242,4 +240,124 @@ func checkActionAuthorities(ctx context.Context, request Request, action policie
 		}
 	}
 	return nil
+}
+
+func actionSourceEvidence(ctx context.Context, directory string, request Request) (any, error) {
+	if paths := sourcePaths(request); paths != nil {
+		return tasks.CaptureSelectedSources(ctx, directory, *paths, nil)
+	}
+	return tasks.ContinuationResourceContext(ctx, directory)
+}
+
+// prepareActionTransition preserves exact original source-bound answers across
+// the controller's own multi-path integration. Current policy/source routes and
+// answer originals are consumed again at every effect; models cannot obtain it.
+func prepareActionTransition(ctx context.Context, request Request, action policies.Action) (func(context.Context) error, error) {
+	g := request.actionGate
+	if g == nil {
+		return nil, errors.New("transition requires prepared controller authority")
+	}
+	evidence, err := g.evidence(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	action.Evidence = value.MustDigest(value.Map{"effect": action.Evidence, "consumed": evidence})
+	c := policyWriteContext(request, nil)
+	c.Evidence = evidence
+	token, err := policies.PrepareActionTransition(ctx, g.control, request.DecisionPolicies, g.resolver, c, action)
+	if err != nil {
+		return nil, err
+	}
+	originalSources, err := actionSourceEvidence(ctx, g.resolver.Directory, request)
+	if err != nil {
+		return nil, err
+	}
+	before, err := sourceEffectTree(ctx, g.resolver.Directory)
+	if err != nil {
+		return nil, err
+	}
+	request.actionSources = func(call context.Context, _ any) (any, error) {
+		current, err := sourceEffectTree(call, g.resolver.Directory)
+		if err != nil {
+			return nil, err
+		}
+		allowed := map[string]bool{}
+		for _, c := range action.Changes {
+			for _, path := range c.Endpoints() {
+				allowed[path] = true
+			}
+			for parent := filepath.ToSlash(filepath.Dir(c.Path)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
+				if _, exists := before.Resources[parent]; !exists {
+					allowed[parent] = true
+				}
+			}
+		}
+		all := map[string]bool{}
+		for path := range before.Resources {
+			all[path] = true
+		}
+		for path := range current.Resources {
+			all[path] = true
+		}
+		for path := range all {
+			if value.Equal(before.Resources[path], current.Resources[path]) {
+				continue
+			}
+			if !allowed[path] {
+				return nil, errors.New("consumed source changed outside authorized transition")
+			}
+			expected := any(value.Map{"kind": "directory", "mode": uint32(0755)})
+			for _, c := range action.Changes {
+				if c.PreviousPath == path && c.Kind == "rename" {
+					expected = nil
+					break
+				}
+				if c.Path == path {
+					if c.After == "" {
+						expected = nil
+					} else {
+						expected = value.Map{"kind": "file", "sha256": c.After, "mode": c.AfterMode}
+					}
+					break
+				}
+			}
+			if !value.Equal(expected, current.Resources[path]) {
+				return nil, errors.New("source differs from authorized transition postimage")
+			}
+		}
+		return originalSources, nil
+	}
+	var original *policies.ActionTransition
+	if a := request.development; a != nil {
+		if err = a.Current(ctx); err != nil {
+			return nil, err
+		}
+		c = policyWriteContext(a.request(request), nil)
+		c.Evidence = evidence
+		original, err = policies.PrepareActionTransition(ctx, a.Control, a.Original.SelectedPolicies, *g.originalResolver, c, action)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return func(call context.Context) error {
+		current, err := g.evidence(call, request)
+		if err != nil {
+			return err
+		}
+		if current != evidence {
+			return errors.New("selected action evidence changed during transition; needs-refresh")
+		}
+		if request.development != nil {
+			if err := request.development.Current(call); err != nil {
+				return err
+			}
+		}
+		if err := token.Consume(call); err != nil {
+			return err
+		}
+		if original != nil {
+			return original.Consume(call)
+		}
+		return nil
+	}, nil
 }

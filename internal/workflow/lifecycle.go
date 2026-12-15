@@ -63,6 +63,22 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 	}
 	if request.implementation != nil {
 		request.implementation.workspace = r.Workspace
+		if r.Workspace != nil && request.implementation.baseline["workspace"] == nil {
+			tree, treeErr := sourceEffectTree(ctx, r.Directory)
+			index, indexErr := sourceIndexEvidence(ctx, r.Directory)
+			if treeErr != nil || indexErr != nil {
+				return nil, errors.Join(treeErr, indexErr)
+			}
+			if !value.Equal(tree.Resources, request.implementation.baseline["tree"]) || !value.Equal(index, request.implementation.baseline["index"]) {
+				return nil, errors.New("implementation generation changed before tool delivery")
+			}
+			snapshot, snapshotErr := r.Workspace.Snapshot(ctx)
+			if snapshotErr != nil {
+				return nil, snapshotErr
+			}
+			request.implementation.baseline["workspace"] = snapshot
+		}
+
 		request.implementation.authority = func(ctx context.Context, action policies.Action) error {
 			if r.Engine != nil && r.Engine.DevelopmentGate != nil {
 				if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
@@ -107,7 +123,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 				if request.lifecycle == nil {
 					return errors.New("source effect requires current lifecycle preparation")
 				}
-				return r.CheckBoundary(ctx, "editing", *request.lifecycle)
+				return r.CheckBoundary(ctx, "editing", *request.lifecycle, request)
 			}
 			return nil
 		}
@@ -123,7 +139,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 			if pin == nil {
 				permissionErr = errors.New("validation execution requires controller lifecycle preparation")
 			} else {
-				permissionErr = r.CheckBoundary(observe, "editing", *pin)
+				permissionErr = r.CheckBoundary(observe, "editing", *pin, request)
 			}
 		}
 		observation := value.Map{"workspace_current": workspaceErr == nil, "lifecycle_current": permissionErr == nil}
@@ -173,7 +189,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 					if request.lifecycle == nil {
 						return nil, errors.New("validation execution requires controller lifecycle preparation")
 					}
-					if err := r.CheckBoundary(ctx, boundary, *request.lifecycle); err != nil {
+					if err := r.CheckBoundary(ctx, boundary, *request.lifecycle, request); err != nil {
 						return nil, err
 					}
 				}
@@ -190,7 +206,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 				workspaceErr := r.CheckWorkspace(ctx, "validation")
 				var permissionErr error
 				if r.PR != "" {
-					permissionErr = r.CheckBoundary(ctx, boundary, *request.lifecycle)
+					permissionErr = r.CheckBoundary(ctx, boundary, *request.lifecycle, request)
 				}
 				if workspaceErr != nil || permissionErr != nil || (writes && executeErr != nil) {
 					disposition := "validation-needs-reconciliation"
@@ -226,7 +242,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		}
 		execute := tools[i].Execute
 		tools[i].Execute = func(ctx context.Context, args json.RawMessage) (any, error) {
-			if err := r.CheckBoundary(ctx, "editing", *request.lifecycle); err != nil {
+			if err := r.CheckBoundary(ctx, "editing", *request.lifecycle, request); err != nil {
 				return nil, err
 			}
 			result, err := execute(ctx, args)
@@ -238,7 +254,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 					return value.Map{"effect": "applied-needs-reconciliation", "receipt": result}, err
 				}
 			}
-			if err := r.CheckBoundary(ctx, "editing", *request.lifecycle); err != nil {
+			if err := r.CheckBoundary(ctx, "editing", *request.lifecycle, request); err != nil {
 				return value.Map{"effect": "applied-needs-reconciliation", "receipt": result, "lifecycle": github.LifecycleDisposition(err)}, err
 			}
 			return result, nil

@@ -15,6 +15,7 @@ import (
 )
 
 type Resolver struct {
+	actionTransition                *ActionTransition
 	resourcePins                    map[string]ResourceObservation
 	resourceContext                 context.Context
 	Locations                       storage.Locations

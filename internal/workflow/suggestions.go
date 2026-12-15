@@ -25,6 +25,11 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 	if attachErr != nil {
 		return Outcome{ID: request.ID}, attachErr
 	}
+	if r.Workspace != nil && r.PR != "" {
+		if _, err := r.ReconcileExternal(ctx, "publication", request); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	action := value.String(request.Inputs["action"])
 	if action == "" {
 		return r.Engine.leaf(ctx, request)
