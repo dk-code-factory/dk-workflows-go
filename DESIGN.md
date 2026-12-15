@@ -950,3 +950,38 @@ Local eventual-PR association canonicalizes accepted URLs through the existing
 subject validator before comparison. Canonical-equivalent retries reuse the same
 association receipt and original request/control history; live lifecycle, scope,
 original authorization and conflicting-replacement checks remain mandatory.
+
+
+Fork execution approval is an incoming-review finalizer capability, created only
+by Go after a current reviewer stage and complete selected work report no findings
+or blockers. Ordinary retained semantic reports remain historical artifacts, but
+their normal consumed-input/native evidence checks must pass on each continuation.
+Scheduled boundary reviews alone cannot grant this capability. Go captures a clean
+checkout at the PR head, full discussion/thread evidence, selected governing setup
+and recursive selected configuration before work, and rechecks them with owning
+policy and PR lifecycle before dispatch and after observation. Explicit structured
+analysis-only input and binding human gates withhold this mutation. Default full
+review orchestration and candidate-disposition coverage remain separate ports.
+
+Unfiltered paginated run discovery considers only current-head pull_request fork
+gates with no jobs for the exact attempt and no pending deployments. Empty run
+associations use the base repository's open-PR listing filtered by fork owner and
+branch; exactly one result must match the reviewed head, branch, repository names
+and numeric IDs. GitHub's commit-to-PR listing may also omit these fork commits,
+so it cannot establish association in this case. Ambiguity or unavailable evidence
+blocks approval. A final lifecycle observation bounds the remaining race; GitHub's
+approval endpoint has no conditional head/attempt argument.
+
+The existing publication journal owns original intent, errors and execution
+receipts, deduplicated by PR/run/attempt even if review evidence references change.
+Only compact report digests and exact original run/source identity are added to
+that journal; no rendered review, settings snapshot or new namespace is retained.
+This avoids duplicate execution approval and repeated paid review recovery after
+an uncertain response. Freshness follows the original pins, current selected
+review evidence and policy; a historical receipt never grants current readiness.
+Verified operation references stay stable across continuation, preserving native
+sibling reuse and CI dependencies. Read-only CLI reconciliation can observe an
+original attempt after review freshness is lost, without granting dispatch.
+An observed execution transition with jobs establishes execution permission only;
+CI success remains unknown until the separate live CI gate succeeds. Offline
+fixtures demonstrate recovery and freshness, not measured API-dollar savings.

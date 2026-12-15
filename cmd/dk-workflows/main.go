@@ -526,7 +526,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 			p := publication.GitHubPublisher{API: github.CLI{Host: u.Host, Directory: *directory}, Authorize: publication.ConfigAuthorization(loader, *skill, repository, *upstream, options)}
-			result, e := j.Execute(ctx, *operation, p, true)
+			var adapter publication.Publisher = p
+			if value.Obj(retained["request"])["kind"] == "ci-approve" {
+				adapter = publication.ForkCI{API: p.API, ReconcileOnly: true}
+			}
+			result, e := j.Execute(ctx, *operation, adapter, true)
 			if e != nil {
 				return e
 			}

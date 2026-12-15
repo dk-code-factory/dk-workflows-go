@@ -1,0 +1,133 @@
+package publication
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"success", "lost-response", "delay", "permission", "changed-head", "advanced-attempt", "deployment"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			p := github.Pull{Host: "github.com", Repository: "o/r", URL: "https://github.com/o/r/pull/1", Number: 1, AuthorID: 7, Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), BaseTip: strings.Repeat("b", 40), HeadRef: "topic", BaseRef: "main", HeadRepository: "guest/r", State: "open"}
+			sends, jobs, attempt := 0, 0, 1
+			status, conclusion := "completed", "action_required"
+			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
+			assoc := value.Map{"number": 1, "head": value.Map{"sha": p.Head, "ref": p.HeadRef, "repo": fork}, "base": value.Map{"ref": p.BaseRef, "repo": base}}
+			api := gitHubAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+				switch {
+				case method == "POST" && strings.HasSuffix(path, "/approve"):
+					sends++
+					if mode != "delay" {
+						status, conclusion, jobs = "in_progress", "", 1
+					}
+					if mode == "lost-response" {
+						return nil, errors.New("lost response")
+					}
+					return nil, nil
+				case path == "repos/o/r/pulls/1":
+					head := p.Head
+					if mode == "changed-head" {
+						head = strings.Repeat("c", 40)
+					}
+					return value.Map{"number": 1, "html_url": p.URL, "state": "open", "draft": false, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": p.HeadRef, "repo": fork}, "base": value.Map{"sha": p.Base, "ref": p.BaseRef, "repo": base}}, nil
+				case strings.Contains(path, "/git/ref/heads/"):
+					head := p.Head
+					if strings.HasSuffix(path, "/main") {
+						head = p.BaseTip
+					}
+					return value.Map{"object": value.Map{"sha": head}}, nil
+				case path == "repos/o/r/actions/runs/42":
+					return value.Map{"id": 42, "run_attempt": attempt, "head_sha": p.Head, "head_branch": p.HeadRef, "event": "pull_request", "repository": base, "head_repository": fork, "status": status, "conclusion": conclusion, "pull_requests": []any{assoc}}, nil
+				case strings.Contains(path, "/attempts/1/jobs?"):
+					list := []any{}
+					if jobs > 0 {
+						list = append(list, value.Map{"id": 9})
+					}
+					return value.Map{"total_count": jobs, "jobs": list}, nil
+				case strings.HasSuffix(path, "/pending_deployments"):
+					if mode == "deployment" {
+						return []any{value.Map{"id": 3}}, nil
+					}
+					return []any{}, nil
+				}
+				return nil, fmt.Errorf("unexpected %s %s", method, path)
+			})
+			ready := func(context.Context) error {
+				if mode == "permission" {
+					return errors.New("denied")
+				}
+				return nil
+			}
+			publisher := ForkCI{API: api, Ready: ready}
+			loc := storage.Locations{Home: t.TempDir()}
+			j, err := New(loc, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			approved := value.Map{"pull": value.Clone(p), "run_id": 42, "attempt": 1}
+			op, err := j.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": "original"}, approved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			duplicate, err := j.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": "new-reference"}, approved)
+			if err != nil || duplicate["operation"] != op["operation"] {
+				t.Fatal("changed evidence bypassed run/attempt dedup", duplicate, err)
+			}
+			path := value.String(op["operation"])
+			result, err := j.Execute(ctx, path, publisher, false)
+			if mode == "success" || mode == "advanced-attempt" {
+				if err != nil || result["status"] != "verified" || value.Obj(result["receipt"])["ci_success"] != nil {
+					t.Fatal(result, err)
+				}
+			} else if err == nil {
+				t.Fatal("guard did not block", mode, result)
+			}
+			want := 1
+			if mode == "permission" || mode == "changed-head" || mode == "deployment" {
+				want = 0
+			}
+			if sends != want {
+				t.Fatal("unexpected dispatches", sends, want)
+			}
+			if sends == 0 {
+				return
+			}
+			// Reopen from disk, including a lost response; never send again.
+			reopened, err := New(loc, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "delay" {
+				status, conclusion, jobs = "in_progress", "", 1
+			}
+			if mode == "advanced-attempt" {
+				attempt++
+			}
+			result, err = reopened.Execute(ctx, path, ForkCI{API: api, ReconcileOnly: true}, true)
+			if mode == "advanced-attempt" {
+				if err == nil {
+					t.Fatal("accepted later attempt")
+				}
+			} else if err != nil || result["status"] != "verified" {
+				t.Fatal(result, err)
+			}
+			if sends != 1 {
+				t.Fatal("reconciliation resent approval", sends)
+			}
+			_, _ = reopened.Execute(ctx, path, publisher, false)
+			if sends != 1 {
+				t.Fatal("verified operation resent", sends)
+			}
+		})
+	}
+}

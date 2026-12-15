@@ -434,7 +434,7 @@ func hasLiveChecks(m value.Map) bool {
 
 func liveObservation(row value.Map) bool {
 	kind := value.Obj(row["consumed"])["live_check"]
-	return kind == "ci" || kind == "feedback" || kind == "suggestion"
+	return kind == "ci" || kind == "feedback" || kind == "suggestion" || kind == "fork-ci"
 }
 
 // RequiresLiveChecks requires engine reentry for live observations and consumed
