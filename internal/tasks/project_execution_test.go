@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -101,5 +102,44 @@ func TestProjectExecutionDamagedHistoryAndUnknownInspectionDoNotCreate(t *testin
 		if err != nil || string(before) != string(after) {
 			t.Fatal("damaged history rewritten", err)
 		}
+	}
+}
+
+func TestProjectExecutionEncodedBoundsBeforeDurableMutation(t *testing.T) {
+	t.Parallel()
+	s, _, _ := testStore(t)
+	ctx := context.Background()
+	if _, err := s.BeginProjectExecution(ctx, "assignment", "operation", value.Map{"input": strings.Repeat("\x01", projectIntentBytes/6)}); err == nil {
+		t.Fatal("encoded intent admitted beyond bound")
+	}
+	if _, err := os.Stat(s.Manifest()); !os.IsNotExist(err) {
+		t.Fatal("rejected admission created manifest", err)
+	}
+	id, err := s.BeginProjectExecution(ctx, "assignment", "operation", value.Map{"input": "bounded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.Manifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, receipt := range []value.Map{nil, {"output": strings.Repeat("\x01", projectReceiptBytes/6)}} {
+		if _, err = s.FinishProjectExecution(ctx, "assignment", "operation", id, receipt); err == nil {
+			t.Fatal("unreadable encoded receipt written")
+		}
+		if _, err = os.Stat(filepath.Join(s.Root, "results", "project-"+id+".json")); !os.IsNotExist(err) {
+			t.Fatal("oversize artifact created", err)
+		}
+		after, err := os.ReadFile(s.Manifest())
+		if err != nil || string(before) != string(after) {
+			t.Fatal("rejected finish reset original intent", err)
+		}
+	}
+	status, err := s.ProjectExecutionStatus(ctx, "assignment", "operation")
+	if err != nil || status["state"] != "uncertain" || value.Int(status["attempts"]) != 1 {
+		t.Fatal(status, err)
+	}
+	if _, err = s.BeginProjectExecution(ctx, "assignment", "operation", value.Map{"input": "new"}); err == nil {
+		t.Fatal("oversize finish authorized replay")
 	}
 }

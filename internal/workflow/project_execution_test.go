@@ -201,7 +201,7 @@ func TestProjectExecutionCancellationDeadlineAndChildCleanup(t *testing.T) {
 			t.Parallel()
 			source := `package fixture
 import("testing";"os";"os/exec";"time";"strconv")
-func TestSelected(t *testing.T){_ = os.WriteFile("parent.pid",[]byte(strconv.Itoa(os.Getpid())),0600);c:=exec.Command(os.Args[0],"-test.run=^TestChild$");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{t.Fatal(e)};for {if _,e:=os.Stat("child.pid");e==nil{break};time.Sleep(time.Millisecond)};if e:=os.WriteFile("started",[]byte("ready"),0600);e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
+func TestSelected(t *testing.T){if e:=os.WriteFile("parent.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};c:=exec.Command(os.Args[0],"-test.run=^TestChild$");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{t.Fatal(e)};for {if _,e:=os.Stat("child.pid");e==nil{break};time.Sleep(time.Millisecond)};if e:=os.WriteFile("started",[]byte("ready"),0600);e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
 func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
 `
 			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
@@ -272,7 +272,7 @@ func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(
 			}
 			// A killed adopted child can remain a zombie until PID1 reaps it;
 			// it cannot run or keep an output descriptor alive.
-			if alive, err := projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile); err != nil || alive {
+			if alive, err := projectFixtureWaitStopped(time.Second, func() (bool, error) { return projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile) }); err != nil || alive {
 				t.Fatal("compiled test descendant survived process-group cleanup", pid, alive, err)
 			}
 			status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), GoTestOperationID(selected))
@@ -470,7 +470,7 @@ func TestProjectExecutionParentExitBoundsInheritedPipesAndStderr(t *testing.T) {
 	independentProjectTeardown(t, stopPath, pidPath)
 	source := `package main
 import("os";"os/exec";"time";"strings";"strconv")
-func main(){if len(os.Args)>1&&os.Args[1]=="child"{_ = os.WriteFile(` + strconv.Quote(pidPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);for{if _,e:=os.Stat(` + strconv.Quote(stopPath) + `);e==nil{return};time.Sleep(time.Millisecond)}};c:=exec.Command(os.Args[0],"child");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{os.Exit(2)};for{if _,e:=os.Stat(` + strconv.Quote(pidPath) + `);e==nil{break};time.Sleep(time.Millisecond)};_,_=os.Stdout.WriteString(strings.Repeat("o",200000));_,_=os.Stderr.WriteString(strings.Repeat("e",200000))}
+func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strconv.Quote(pidPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{os.Exit(4)};for{if _,e:=os.Stat(` + strconv.Quote(stopPath) + `);e==nil{return};time.Sleep(time.Millisecond)}};c:=exec.Command(os.Args[0],"child");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{os.Exit(2)};deadline:=time.Now().Add(time.Second);for{if _,e:=os.Stat(` + strconv.Quote(pidPath) + `);e==nil{break};if time.Now().After(deadline){_ = c.Process.Kill();_ = c.Wait();os.Exit(5)};time.Sleep(time.Millisecond)};_,_=os.Stdout.WriteString(strings.Repeat("o",200000));_,_=os.Stderr.WriteString(strings.Repeat("e",200000))}
 `
 	toolDirectory := nativeProjectToolFixture(t, source, "go")
 	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -499,7 +499,7 @@ func main(){if len(os.Args)>1&&os.Args[1]=="child"{_ = os.WriteFile(` + strconv.
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	if alive, err := projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile); err != nil || alive {
+	if alive, err := projectFixtureWaitStopped(time.Second, func() (bool, error) { return projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile) }); err != nil || alive {
 		t.Fatal("pipe-owning child survived cleanup", pid, alive, err)
 	}
 	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), "go-build")
@@ -687,41 +687,187 @@ func TestProjectExecutionSingleMainBuildPreservesCheckoutOutput(t *testing.T) {
 }
 
 func TestProjectExecutionIndependentFixtureTeardown(t *testing.T) {
-	// Simulate a failing supervisor: only the independent fixture teardown can
-	// stop this looping native process, and this test joins it itself.
-	pidPath := filepath.Join(t.TempDir(), "pid")
-	stopPath := filepath.Join(t.TempDir(), "stop")
-	teardown := independentProjectTeardown(t, stopPath, pidPath)
-	source := "package main\nimport(\"os\";\"strconv\";\"time\")\nfunc main(){_ = os.WriteFile(" + strconv.Quote(pidPath) + ",[]byte(strconv.Itoa(os.Getpid())),0600);for{time.Sleep(time.Second)}}"
+	// The host retains child.Process independently of a PID file. The second
+	// case injects a noncooperating startup failure with no usable PID file.
+	source := `package main
+import("os";"strconv";"time")
+func main(){if e:=os.WriteFile(os.Args[1],[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{if len(os.Args)<3{os.Exit(2)};if os.WriteFile(os.Args[2],[]byte("pid-write-failed"),0600)!=nil{os.Exit(3)}};for{time.Sleep(time.Second)}}`
 	directory := nativeProjectToolFixture(t, source, "fixture")
-	child := exec.Command(filepath.Join(directory, "fixture"))
-	done := make(chan error, 1)
-	started := false
-	t.Cleanup(func() {
-		teardown()
-		if started {
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				t.Error("independent fixture process did not join")
+	for _, failed := range []bool{false, true} {
+		var joined bool
+		t.Run(fmt.Sprint("missing-pid=", failed), func(t *testing.T) {
+			pidPath := filepath.Join(t.TempDir(), "pid")
+			failedMarker := filepath.Join(t.TempDir(), "failed")
+			if failed {
+				pidPath = t.TempDir()
+			} // writing a PID to a directory fails deterministically
+			teardown := independentProjectTeardown(t, filepath.Join(t.TempDir(), "stop"), pidPath)
+			child := exec.Command(filepath.Join(directory, "fixture"), pidPath, failedMarker)
+			done := make(chan error, 1)
+			started := false
+			t.Cleanup(func() {
+				// Registered before Start and before every assertion. A missing PID
+				// file cannot prevent killing and joining the known direct child.
+				if started {
+					_ = child.Process.Kill()
+				}
+				teardown()
+				if started {
+					select {
+					case err := <-done:
+						joined = true
+						if err == nil {
+							t.Error("runaway fixture unexpectedly succeeded")
+						}
+					case <-time.After(2 * time.Second):
+						t.Error("independent known process did not join")
+					}
+				}
+			})
+			if err := child.Start(); err != nil {
+				t.Fatal(err)
 			}
+			started = true
+			go func() { done <- child.Wait() }()
+			marker := pidPath
+			if failed {
+				marker = failedMarker
+			}
+			waitProjectFile(t, marker, 2*time.Second)
+			// Return at the same point a failed startup assertion would unwind.
+			// Only registered independent cleanup can stop this runaway process.
+		})
+		if !joined {
+			t.Fatal("startup/assertion unwind did not join known process", failed)
 		}
-	})
-	if err := child.Start(); err != nil {
-		t.Fatal(err)
 	}
-	started = true
-	go func() { done <- child.Wait() }()
-	waitProjectFile(t, pidPath, 2*time.Second)
-	teardown()
-	select {
-	case err := <-done:
-		started = false
-		if err == nil {
-			t.Fatal("runaway fixture unexpectedly succeeded")
+}
+
+// Polling permits asynchronous SIGKILL delivery to settle; it never treats a
+// still-live child or unavailable observation as a successful termination.
+func projectFixtureWaitStopped(limit time.Duration, observe func() (bool, error)) (bool, error) {
+	deadline := time.Now().Add(limit)
+	for {
+		alive, err := observe()
+		if err != nil || !alive {
+			return alive, err
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("independent teardown did not terminate fixture")
+		if time.Now().After(deadline) {
+			return true, nil
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// Apple ps reports SZOMB as Z before the adopted process is reaped:
+// https://github.com/apple-oss-distributions/adv_cmds/blob/main/ps/print.c
+// The fixed, bounded test-only query has no shell or worker capability.
+func projectFixturePSState(pid int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/bin/ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 && len(strings.TrimSpace(string(out))) == 0 {
+			return "", os.ErrNotExist
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+func projectFixturePSRunning(pid int, query func(int) (string, error)) (bool, error) {
+	state, err := query(pid)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if state == "" {
+		return false, errors.New("missing process state")
+	}
+	switch state[0] {
+	case 'Z', 'X':
+		return false, nil
+	case 'R', 'S', 'I', 'T', 'U', 'D', 'W':
+		return true, nil
+	default:
+		return false, errors.New("unknown process state")
+	}
+}
+
+func TestProjectExecutionChildTerminationSettlesWithoutWaivingSurvivors(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	alive, err := projectFixtureWaitStopped(time.Second, func() (bool, error) { calls++; return calls < 3, nil })
+	if err != nil || alive || calls != 3 {
+		t.Fatal("terminating child did not settle", alive, err, calls)
+	}
+	alive, err = projectFixtureWaitStopped(5*time.Millisecond, func() (bool, error) { return true, nil })
+	if err != nil || !alive {
+		t.Fatal("live survivor was waived", alive, err)
+	}
+	_, err = projectFixtureWaitStopped(time.Second, func() (bool, error) { return false, os.ErrPermission })
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatal("unavailable observation waived", err)
+	}
+}
+
+func TestProjectExecutionDarwinZombieAndLiveObservations(t *testing.T) {
+	t.Parallel()
+	for _, fixture := range []struct {
+		state          string
+		err            error
+		alive, wantErr bool
+	}{
+		{"Z+", nil, false, false}, {"S", nil, true, false}, {"R+", nil, true, false}, {"", os.ErrNotExist, false, false}, {"", os.ErrPermission, false, true}, {"?", nil, false, true},
+	} {
+		alive, err := projectFixturePSRunning(123, func(int) (string, error) { return fixture.state, fixture.err })
+		if alive != fixture.alive || (err != nil) != fixture.wantErr {
+			t.Fatal(fixture, alive, err)
+		}
+	}
+	// Exercise the same BSD-compatible query on a real live process and then
+	// an un-reaped direct-child zombie, on Linux and on supported macOS CI.
+	directory := nativeProjectToolFixture(t, `package main;import("os";"time");func main(){if os.Args[1]=="exit"{return};for{time.Sleep(time.Second)}}`, "fixture")
+	for _, mode := range []string{"live", "exit"} {
+		t.Run(mode, func(t *testing.T) {
+			child := exec.Command(filepath.Join(directory, "fixture"), mode)
+			started := false
+			t.Cleanup(func() {
+				if started {
+					_ = child.Process.Kill()
+					_, _ = child.Process.Wait()
+				}
+			})
+			if err := child.Start(); err != nil {
+				t.Fatal(err)
+			}
+			started = true
+			deadline := time.Now().Add(time.Second)
+			for {
+				alive, err := projectFixturePSRunning(child.Process.Pid, projectFixturePSState)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mode == "live" {
+					if !alive {
+						t.Fatal("live child waived")
+					}
+					break
+				}
+				if !alive {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("exited child did not become a zombie")
+				}
+				time.Sleep(time.Millisecond)
+			}
+		})
 	}
 }
 
@@ -736,10 +882,10 @@ func projectFixtureChildRunning(pid int, signal func(int, syscall.Signal) error,
 		return false, err
 	}
 	if runtime.GOOS != "linux" {
-		return true, nil
+		return projectFixturePSRunning(pid, projectFixturePSState)
 	}
 	state, err := read(fmt.Sprintf("/proc/%d/stat", pid))
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		return false, nil
 	}
 	if err != nil {
@@ -764,6 +910,7 @@ func TestProjectExecutionChildObservationHandlesReaping(t *testing.T) {
 	}{
 		{"reaped between observations", "", os.ErrNotExist, nil, false, false},
 		{"already reaped", "", nil, syscall.ESRCH, false, false},
+		{"reaped during proc read", "", syscall.ESRCH, nil, false, false},
 		{"zombie", "123 (fixture) Z 1", nil, nil, false, false},
 		{"live survivor", "123 (fixture) S 1", nil, nil, true, false},
 		{"unreadable", "", os.ErrPermission, nil, false, true},
@@ -828,5 +975,105 @@ func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPE
 	after, err := os.ReadFile(marker)
 	if err != nil || string(before) != string(after) {
 		t.Fatal("replacement tool reached native dispatch", err)
+	}
+}
+
+func TestProjectExecutionFormatterEscapedNamesDurableRecovery(t *testing.T) {
+	// Serial: a native counting fixture delegates to the real fixed formatter,
+	// so durable inspection/reconciliation can prove no second native dispatch.
+	formatter, err := exec.LookPath("gofmt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "formatter-executions")
+	source := `package main
+import("os";"os/exec")
+func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString("run\n");_ = f.Close();c:=exec.Command(` + strconv.Quote(formatter) + `,os.Args[1:]...);c.Stdout=os.Stdout;c.Stderr=os.Stderr;if c.Run()!=nil{os.Exit(3)}}`
+	toolDirectory := nativeProjectToolFixture(t, source, "gofmt")
+	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	directory := t.TempDir()
+	if err = os.WriteFile(filepath.Join(directory, "go.mod"), []byte("module fixture\n\ngo 1.22\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for n := 0; n < 300; n++ {
+		name := strings.Repeat("\x01", 200) + fmt.Sprintf("%03d.go", n)
+		if err = os.WriteFile(filepath.Join(directory, name), []byte("package fixture\nfunc F( ){ }\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	options := &config.ValidationOptions{BroadLocation: "local"}
+	profile, err := loader.Validation("", "", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runtime{Directory: directory, Validation: &ValidationBroker{Config: loader, Directory: directory, GoTests: true}}
+	request := Request{ID: "escaped-formatter", Role: "implementation", Invocation: config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}, Inputs: value.Map{"operation": "go-format"}, Validation: options, ValidationProfile: &profile}
+	out, err := r.runValidation(context.Background(), request)
+	got := value.Obj(out.Report["validation"])
+	if err == nil || out.Complete || got["process_started"] != true || value.Int(got["exit_status"]) != 0 || got["output_truncated"] != false || len(value.String(got["output"])) != 62700 || value.Obj(got["execution_receipt"]) == nil {
+		t.Fatal("actual formatter evidence lost", out, err)
+	}
+	args := value.List(value.Clone(got["arguments"]))
+	rawBytes := 0
+	for _, arg := range args {
+		rawBytes += len(value.String(arg))
+	}
+	if rawBytes != 62402 {
+		t.Fatal("argv stimulus changed", rawBytes)
+	}
+	store, err := r.Validation.executionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := value.Obj(got["execution_receipt"])
+	path := filepath.Join(store.Root, "results", value.String(ref["file"]))
+	original, err := os.ReadFile(path)
+	if err != nil || len(original) <= 1<<20 || len(original) > 4<<20 {
+		t.Fatal("encoded JSON expansion not exercised", len(original), err)
+	}
+	t.Logf("raw_argv=%d stdout=%d immutable_artifact=%d sha256=%s", rawBytes, len(value.String(got["output"])), len(original), value.String(ref["hash"]))
+	envelope, err := value.Object(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := value.Obj(envelope["receipt"])
+	intent := value.Obj(envelope["intent"])
+	if !value.Equal(receipt["arguments"], args) || !value.Equal(intent["arguments"], args) || receipt["output"] != got["output"] {
+		t.Fatal("identity or output was truncated")
+	}
+	reopened := &tasks.Store{Root: store.Root, Subject: value.Clone(store.Subject).(value.Map)}
+	for i := 0; i < 2; i++ {
+		status, err := reopened.ProjectExecutionStatus(context.Background(), request.ID, "go-format")
+		if err != nil || status["state"] != "terminal" || !value.Equal(status["execution_receipt"], ref) || value.Int(status["attempts"]) != 1 {
+			t.Fatal("large receipt reopen", status, err)
+		}
+		finish, err := reopened.FinishProjectExecution(context.Background(), request.ID, "go-format", value.String(got["execution_id"]), receipt)
+		if err != nil || !value.Equal(finish, ref) {
+			t.Fatal("large receipt idempotence", finish, err)
+		}
+	}
+	manifest, err := reopened.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := value.Obj(value.Obj(manifest["go_project_executions"])[value.MustDigest([]string{request.ID, "go-format"})])
+	attempt := value.Obj(value.List(row["attempts"])[0])
+	attempt["state"] = "pending"
+	delete(attempt, "result")
+	if err = storage.Write(reopened.Manifest(), manifest); err != nil {
+		t.Fatal(err)
+	}
+	status, err := reopened.ProjectExecutionStatus(context.Background(), request.ID, "go-format")
+	if err != nil || status["state"] != "terminal" || !value.Equal(status["execution_receipt"], ref) || value.Int(status["attempts"]) != 1 {
+		t.Fatal("large interrupted receipt did not reconcile", status, err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(original) || value.Hash(after) != ref["hash"] {
+		t.Fatal("immutable artifact rewritten", err)
+	}
+	calls, err := os.ReadFile(marker)
+	if err != nil || string(calls) != "run\n" {
+		t.Fatal("finish/recovery replayed formatter", string(calls), err)
 	}
 }

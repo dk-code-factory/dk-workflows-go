@@ -674,7 +674,13 @@ remain unchanged; originless checkout receipts use a deterministic private local
 subject. Native entries, originals, claims, run/cycle/retry limits and completion
 records remain under their existing owners. Each terminal execution has one
 immutable artifact in the same results directory and a compact hash/reference
-on its attempt. No settings snapshot, conversation, duplicate outcome store or
+on its attempt. Encoded intent admission is bounded at 1 MiB including outer
+identities, receipt JSON at 2 MiB, and the immutable envelope at 4 MiB across writing,
+validation, reopening and reconciliation. These limits account for sixfold JSON
+escaping of the 64 KiB raw argv and two 64 KiB output streams; identity and retained
+output bytes are never shortened to fit serialization. Oversize evidence is
+rejected before durable writes, preserving an existing uncertain intent.
+No settings snapshot, conversation, duplicate outcome store or
 native authority is added. Intent/receipt fields identify command/argv, selected
 tests and compilation, exact native executable, sanitized-environment digest,
 observed checkout-tree digest and consumed-resource digest. Tree observation

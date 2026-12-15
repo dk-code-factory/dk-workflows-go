@@ -12,6 +12,24 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+// Raw argv is capped at 64 KiB and each output stream at 64 KiB. JSON can
+// expand each byte sixfold. These encoded bounds retain both argv copies,
+// both streams and identity/error fields without truncating their evidence.
+const projectIntentBytes = 1 << 20
+const projectReceiptBytes = 2 << 20
+const projectExecutionBytes = 4 << 20
+
+func projectExecutionJSON(v any, limit int) ([]byte, error) {
+	data, err := value.Canonical(v)
+	if err != nil {
+		return nil, err
+	}
+	if len(data)+1 > limit {
+		return nil, errors.New("encoded project execution evidence exceeds bound")
+	}
+	return append(data, '\n'), nil
+}
+
 var projectExecutionID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 // Project executions share the task manifest, lock and immutable result directory.
@@ -20,6 +38,11 @@ var projectExecutionID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 func (s *Store) BeginProjectExecution(ctx context.Context, assignment, operation string, intent value.Map) (string, error) {
 	if assignment == "" || operation == "" || intent == nil {
 		return "", errors.New("project execution needs an assignment, operation and input evidence")
+	}
+	// Admission includes the outer identities, so every admitted intent plus a
+	// bounded receipt fits the same recoverable immutable envelope.
+	if _, err := projectExecutionJSON(value.Map{"assignment": assignment, "operation": operation, "intent": intent}, projectIntentBytes); err != nil {
+		return "", err
 	}
 	id := ID()
 	err := s.transaction(ctx, func(m value.Map) error {
@@ -52,6 +75,12 @@ func (s *Store) BeginProjectExecution(ctx context.Context, assignment, operation
 // FinishProjectExecution never discards a launch on cancellation or failed
 // acceptance. The caller supplies observed process facts, not semantic success.
 func (s *Store) FinishProjectExecution(ctx context.Context, assignment, operation, id string, receipt value.Map) (value.Map, error) {
+	if receipt == nil {
+		return nil, errors.New("project execution receipt must be an object")
+	}
+	if _, err := projectExecutionJSON(receipt, projectReceiptBytes); err != nil {
+		return nil, err
+	}
 	var reference value.Map
 	err := s.transaction(ctx, func(m value.Map) error {
 		key := value.MustDigest([]string{assignment, operation})
@@ -62,9 +91,13 @@ func (s *Store) FinishProjectExecution(ctx context.Context, assignment, operatio
 				continue
 			}
 			envelope := value.Map{"version": 1, "assignment": assignment, "operation": operation, "id": id, "intent": attempt["intent"], "receipt": value.Clone(receipt)}
+			encoded, err := projectExecutionJSON(envelope, projectExecutionBytes)
+			if err != nil {
+				return err
+			}
 			name := "project-" + id + ".json"
 			path := filepath.Join(s.Root, "results", name)
-			if previousBytes, _, err := storage.ReadRegular(path, 1<<20); err == nil {
+			if previousBytes, _, err := storage.ReadRegular(path, projectExecutionBytes); err == nil {
 				previous, err := value.Object(previousBytes)
 				if err != nil {
 					return err
@@ -74,10 +107,10 @@ func (s *Store) FinishProjectExecution(ctx context.Context, assignment, operatio
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
-			} else if err = storage.Write(path, envelope); err != nil {
+			} else if err = storage.Atomic(path, encoded); err != nil {
 				return err
 			}
-			bytes, _, err := storage.ReadRegular(path, 1<<20)
+			bytes, _, err := storage.ReadRegular(path, projectExecutionBytes)
 			if err != nil {
 				return err
 			}
@@ -116,6 +149,9 @@ func (s *Store) validateProjectExecutions(m value.Map) error {
 			if !projectExecutionID.MatchString(id) || seen[id] || value.Obj(a["intent"]) == nil || !value.Text(a["started_at"]) {
 				return errors.New("damaged project execution admission")
 			}
+			if _, err := projectExecutionJSON(value.Map{"assignment": assignment, "operation": operation, "intent": a["intent"]}, projectIntentBytes); err != nil {
+				return err
+			}
 			seen[id] = true
 			switch a["state"] {
 			case "pending":
@@ -134,11 +170,14 @@ func (s *Store) validateProjectExecutions(m value.Map) error {
 				if ref["file"] != name || ref["execution_id"] != id {
 					return errors.New("damaged project execution reference")
 				}
-				data, _, err := storage.ReadRegular(filepath.Join(s.Root, "results", name), 1<<20)
+				data, _, err := storage.ReadRegular(filepath.Join(s.Root, "results", name), projectExecutionBytes)
 				if err != nil || value.Hash(data) != ref["hash"] {
 					return errors.New("missing or changed immutable project receipt")
 				}
 				envelope, err := value.Object(data)
+				if _, boundErr := projectExecutionJSON(envelope["receipt"], projectReceiptBytes); boundErr != nil {
+					return boundErr
+				}
 				if err != nil || !value.Equal(envelope["version"], 1) || len(envelope) != 6 || envelope["assignment"] != assignment || envelope["operation"] != operation || envelope["id"] != id || !value.Equal(envelope["intent"], a["intent"]) || value.Obj(envelope["receipt"]) == nil {
 					return errors.New("damaged project receipt identity")
 				}
@@ -173,7 +212,7 @@ func (s *Store) ProjectExecutionStatus(ctx context.Context, assignment, operatio
 		last := value.Obj(attempts[len(attempts)-1])
 		id := value.String(last["id"])
 		name := "project-" + id + ".json"
-		data, _, err := storage.ReadRegular(filepath.Join(s.Root, "results", name), 1<<20)
+		data, _, err := storage.ReadRegular(filepath.Join(s.Root, "results", name), projectExecutionBytes)
 		if errors.Is(err, os.ErrNotExist) && last["state"] == "pending" {
 			result["state"], result["execution_id"], result["intent"] = "uncertain", id, last["intent"]
 			return nil
@@ -182,6 +221,9 @@ func (s *Store) ProjectExecutionStatus(ctx context.Context, assignment, operatio
 			return err
 		}
 		envelope, err := value.Object(data)
+		if _, boundErr := projectExecutionJSON(envelope["receipt"], projectReceiptBytes); boundErr != nil {
+			return boundErr
+		}
 		if err != nil || !value.Equal(envelope["version"], 1) || len(envelope) != 6 || envelope["id"] != id || envelope["assignment"] != assignment || envelope["operation"] != operation || !value.Equal(envelope["intent"], last["intent"]) || value.Obj(envelope["receipt"]) == nil {
 			return errors.New("damaged interrupted project receipt; retain original intent")
 		}
