@@ -17,7 +17,7 @@ import (
 
 func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy"} {
+	for _, mode := range []string{"clean", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -35,6 +35,15 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 			head := git("rev-parse", "HEAD")
 			loc := storage.Locations{Home: t.TempDir()}
 			engine := &Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r"}
+			if mode == "behavior" {
+				path, err := engine.Config.ScopePath("")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-plain-english": value.Map{"behavior": value.Map{"default": value.Map{"append": "Original reviewer instructions"}}}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			r := &Runtime{Engine: engine, Repository: engine.Repository, PR: "https://github.com/o/r/pull/1", Directory: dir, Locations: loc}
 			reviewed, sends, jobs := 0, 0, 0
 			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
@@ -90,6 +99,15 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 			engine.BeforeLeaf, engine.AfterLeaf = nil, nil
 			engine.Worker = workerFunc(func(_ context.Context, req Request) (Outcome, error) {
 				reviewed++
+				if mode == "behavior" {
+					path, err := engine.Config.ScopePath("")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-plain-english": value.Map{"behavior": value.Map{"default": value.Map{"append": "Changed reviewer instructions"}}}}}); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if mode == "withdrawn-policy" {
 					path, err := engine.Config.ScopePath("")
 					if err != nil {
@@ -127,6 +145,10 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 			}
 			if mode == "analysis-only" {
 				request.Inputs["analysis_only"] = true
+			}
+			if mode == "human-gate" {
+				request.DecisionPolicies = policyFixture(t, loc, engine.Repository, "sensitive.go", false)
+				request.Invocation.Instructions = "Ask me before editing sensitive behavior"
 			}
 			// Reentry must re-observe approvals while reusing unchanged native work.
 			if mode == "clean" {

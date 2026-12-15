@@ -29,7 +29,7 @@ func forkRequest(operation value.Map) (github.Pull, value.Map, error) {
 	if err == nil {
 		err = json.Unmarshal(b, &p)
 	}
-	if err != nil || r["kind"] != "ci-approve" || r["target"] != p.URL || !sha.MatchString(p.Head) || !sha.MatchString(p.BaseTip) || value.Int(a["run_id"]) <= 0 || value.Int(a["attempt"]) <= 0 {
+	if err != nil || r["kind"] != "ci-approve" || r["target"] != p.URL || !sha.MatchString(p.Head) || !sha.MatchString(p.BaseTip) || !positive(a["run_id"]) || !positive(a["attempt"]) || !positive(a["repository_id"]) || !positive(a["head_repository_id"]) {
 		return p, nil, errors.New("invalid retained fork approval identity")
 	}
 	return p, a, nil
@@ -64,6 +64,9 @@ func (f ForkCI) Check(ctx context.Context, operation value.Map, after bool) erro
 	if err != nil {
 		return err
 	}
+	if !value.Equal(run["repository_id"], a["repository_id"]) || !value.Equal(run["head_repository_id"], a["head_repository_id"]) {
+		return errors.New("fork run repository identity changed")
+	}
 	if !after && (run["status"] != "action_required" && run["conclusion"] != "action_required" || value.Int(run["jobs"]) != 0) {
 		return errors.New("run no longer has a fork execution gate")
 	}
@@ -92,9 +95,12 @@ func (f ForkCI) Observe(ctx context.Context, operation value.Map) (any, error) {
 	}
 	deadline := time.Now().Add(f.Wait)
 	for {
-		run, err := github.ForkRun(ctx, f.API, p, value.Int(a["run_id"]), value.Int(a["attempt"]))
+		run, err := github.ForkExecution(ctx, f.API, p, value.Int(a["run_id"]), value.Int(a["attempt"]))
 		if err != nil {
 			return nil, err
+		}
+		if !value.Equal(run["repository_id"], a["repository_id"]) || !value.Equal(run["head_repository_id"], a["head_repository_id"]) {
+			return nil, errors.New("fork execution repository identity changed")
 		}
 		status := run["status"]
 		if (status == "queued" || status == "in_progress" || status == "completed") && value.Int(run["jobs"]) > 0 && run["conclusion"] != "action_required" {

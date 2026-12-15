@@ -9,6 +9,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -71,6 +72,16 @@ func (r *Runtime) reviewConfiguration(call config.Invocation, depth int) (any, e
 		return nil, err
 	}
 	result := value.Map{"invocation": configured, "settings": settings}
+	for _, skill := range config.Catalog() {
+		if call.Skill == skill {
+			behavior, err := r.Engine.Config.Behavior(call.Skill, "", r.Repository, r.Engine.Upstream, call.Behavior, call.Options)
+			if err != nil {
+				return nil, err
+			}
+			result["behavior"] = behavior.Fingerprint
+			break
+		}
+	}
 	kinds := []string{}
 	switch call.Skill {
 	case "dk-workflows:dk-pr-review":
@@ -216,7 +227,13 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 	if err != nil {
 		return Outcome{}, err
 	}
-	publisher := publication.ForkCI{API: r.API, Ready: e.check, Wait: 20 * time.Second}
+	ready := func(ctx context.Context) error {
+		if err := e.check(ctx); err != nil {
+			return err
+		}
+		return policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, nil))
+	}
+	publisher := publication.ForkCI{API: r.API, Ready: ready, Wait: 20 * time.Second}
 	p := e.pin.Pull
 	operations, err := journal.Operations(p.URL)
 	if err != nil {
@@ -247,7 +264,7 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		}
 		retain(result)
 	}
-	if err := e.check(ctx); err != nil {
+	if err := ready(ctx); err != nil {
 		return Outcome{}, err
 	}
 	gates, err := github.ForkGates(ctx, r.API, p)
@@ -255,7 +272,7 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		return Outcome{}, err
 	}
 	for _, gate := range gates {
-		approved := value.Map{"pull": value.Clone(p), "run_id": gate["id"], "attempt": gate["attempt"]}
+		approved := value.Map{"pull": value.Clone(p), "run_id": gate["id"], "attempt": gate["attempt"], "repository_id": gate["repository_id"], "head_repository_id": gate["head_repository_id"]}
 		var operation string
 		for _, op := range operations {
 			raw := value.Obj(op["request"])
@@ -278,7 +295,7 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		}
 		retain(result)
 	}
-	if err := e.check(ctx); err != nil {
+	if err := ready(ctx); err != nil {
 		return Outcome{}, err
 	}
 	sort.Slice(completed, func(i, j int) bool {

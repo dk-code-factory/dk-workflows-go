@@ -14,7 +14,7 @@ import (
 
 func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"success", "lost-response", "delay", "permission", "changed-head", "advanced-attempt", "deployment"} {
+	for _, mode := range []string{"success", "lost-response", "delay", "permission", "changed-head", "advanced-attempt", "deployment", "moved-source", "post-deployment"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -22,7 +22,7 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 			sends, jobs, attempt := 0, 0, 1
 			status, conclusion := "completed", "action_required"
 			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
-			assoc := value.Map{"number": 1, "head": value.Map{"sha": p.Head, "ref": p.HeadRef, "repo": fork}, "base": value.Map{"ref": p.BaseRef, "repo": base}}
+			assoc := value.Map{"number": 1, "html_url": p.URL, "head": value.Map{"sha": p.Head, "ref": p.HeadRef, "repo": fork}, "base": value.Map{"ref": p.BaseRef, "repo": base}}
 			api := gitHubAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
 				switch {
 				case method == "POST" && strings.HasSuffix(path, "/approve"):
@@ -30,7 +30,7 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 					if mode != "delay" {
 						status, conclusion, jobs = "in_progress", "", 1
 					}
-					if mode == "lost-response" {
+					if mode == "lost-response" || mode == "moved-source" {
 						return nil, errors.New("lost response")
 					}
 					return nil, nil
@@ -46,8 +46,17 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 						head = p.BaseTip
 					}
 					return value.Map{"object": value.Map{"sha": head}}, nil
+				case strings.HasPrefix(path, "repos/o/r/pulls?state=open&head="):
+					if sends > 0 {
+						return []any{}, nil
+					}
+					return []any{assoc}, nil
 				case path == "repos/o/r/actions/runs/42":
-					return value.Map{"id": 42, "run_attempt": attempt, "head_sha": p.Head, "head_branch": p.HeadRef, "event": "pull_request", "repository": base, "head_repository": fork, "status": status, "conclusion": conclusion, "pull_requests": []any{assoc}}, nil
+					associations := []any{assoc}
+					if mode == "moved-source" {
+						associations = []any{}
+					}
+					return value.Map{"id": 42, "run_attempt": attempt, "head_sha": p.Head, "head_branch": p.HeadRef, "event": "pull_request", "repository": base, "head_repository": fork, "status": status, "conclusion": conclusion, "pull_requests": associations}, nil
 				case strings.Contains(path, "/attempts/1/jobs?"):
 					list := []any{}
 					if jobs > 0 {
@@ -55,7 +64,7 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 					}
 					return value.Map{"total_count": jobs, "jobs": list}, nil
 				case strings.HasSuffix(path, "/pending_deployments"):
-					if mode == "deployment" {
+					if mode == "deployment" || mode == "post-deployment" && sends > 0 {
 						return []any{value.Map{"id": 3}}, nil
 					}
 					return []any{}, nil
@@ -74,7 +83,7 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			approved := value.Map{"pull": value.Clone(p), "run_id": 42, "attempt": 1}
+			approved := value.Map{"pull": value.Clone(p), "run_id": 42, "attempt": 1, "repository_id": 1, "head_repository_id": 2}
 			op, err := j.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": "original"}, approved)
 			if err != nil {
 				t.Fatal(err)
