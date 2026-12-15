@@ -81,6 +81,11 @@ type answerOriginal struct {
 	Answer  Answer `json:"answer"`
 }
 
+// MaxAnswerBytes includes canonical JSON expansion of both 4096-byte excerpts
+// (up to six bytes per source byte), identities, scope digest and the final LF.
+// The same bound applies before persistence and when reading original evidence.
+const MaxAnswerBytes = 64 << 10
+
 func answerPath(w *tasks.Workflow, q Question) string {
 	return filepath.Join(w.Root, "decision-answers", q.ID+".json")
 }
@@ -105,13 +110,20 @@ func checkAnswerDirectory(w *tasks.Workflow, create bool) error {
 // Called under PolicyControl. An intent written before the control commit is
 // reconciled only by the same explicit answer; it grants no permission itself.
 func retainAnswer(w *tasks.Workflow, q Question, a Answer) (string, error) {
-	if err := checkAnswerDirectory(w, true); err != nil {
+	if err := validateAnswer(q, a); err != nil {
 		return "", err
 	}
 	original := answerOriginal{Version: 1, Scope: value.MustDigest(q.Scope), Answer: a}
+	encoded, err := value.Canonical(original)
+	if err != nil || len(encoded)+1 > MaxAnswerBytes {
+		return "", errors.New("original answer exceeds encoded evidence bound")
+	}
+	if err := checkAnswerDirectory(w, true); err != nil {
+		return "", err
+	}
 	path := answerPath(w, q)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		if err = storage.Write(path, original); err != nil {
+		if err = storage.Atomic(path, append(encoded, '\n')); err != nil {
 			return "", err
 		}
 	} else if err != nil {
@@ -132,7 +144,7 @@ func readAnswerOriginal(w *tasks.Workflow, q Question) (answerOriginal, error) {
 	if err := checkAnswerDirectory(w, false); err != nil {
 		return original, err
 	}
-	b, _, err := storage.ReadRegular(answerPath(w, q), 16<<10)
+	b, _, err := storage.ReadRegular(answerPath(w, q), MaxAnswerBytes)
 	if err != nil {
 		return original, err
 	}
@@ -229,34 +241,20 @@ func (r Resolver) currentQuestionScope(b Binding, c Context) error {
 	if _, err := r.Relevant(b, c); err != nil {
 		return err
 	}
-	for _, change := range c.Effects {
-		if c.Boundary == "apply" && change.Kind == "rename" {
-			target, err := r.resolveResource(change.Path)
-			if err != nil {
-				return err
-			}
-			if _, err = os.Lstat(filepath.Join(r.Directory, filepath.FromSlash(target))); !errors.Is(err, os.ErrNotExist) {
-				return errors.New("rename target changed before answer; current scope requires a renewed question")
-			}
+	if c.ObservedSources == nil {
+		if c.Effects == nil && c.Paths == nil {
+			// Unknown source plans retain their existing restrictive gate. An
+			// answer cannot make an unknown apply plan executable.
+			return nil
 		}
-		path, expected, mode := change.Path, change.Before, change.BeforeMode
-		if change.Kind == "rename" {
-			path = change.PreviousPath
-		}
-		if c.Boundary != "apply" {
-			path, expected, mode = change.Path, change.After, change.AfterMode
-		}
-		physical, err := r.resolveResource(path)
-		if err != nil {
-			return err
-		}
-		bytes, actualMode, err := storage.ReadRegular(filepath.Join(r.Directory, filepath.FromSlash(physical)), 64<<20)
-		if expected == "" && errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil || expected == "" || value.Hash(bytes) != expected || uint32(actualMode) != mode {
-			return errors.New("proposed action source changed before answer; current scope requires a renewed question")
-		}
+		return errors.New("action question lacks observed source authority; current proposal must be checked again")
+	}
+	current, err := r.observeActionSources(c)
+	if err != nil {
+		return err
+	}
+	if !value.Equal(current, c.ObservedSources) {
+		return errors.New("proposed action source changed before answer; current scope requires a renewed question")
 	}
 	return nil
 }

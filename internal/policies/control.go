@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -13,16 +14,17 @@ import (
 )
 
 type Context struct {
-	Effects            []Change `json:"effects,omitempty"`
-	Boundary           string   `json:"boundary,omitempty"`
-	Root               string   `json:"root,omitempty"`
-	Origins            []string `json:"origins,omitempty"`
-	Mode               string   `json:"mode,omitempty"`
-	Evidence           string   `json:"evidence,omitempty"`
-	Task               string   `json:"task"`
-	Paths              []string `json:"paths"` // nil means unknown, empty means no source paths
-	ChangeKinds        []string `json:"change_kinds"`
-	DecisionExceptions []string `json:"decision_exceptions"`
+	ObservedSources    *SourceObservations `json:"observed_sources,omitempty"`
+	Effects            []Change            `json:"effects,omitempty"`
+	Boundary           string              `json:"boundary,omitempty"`
+	Root               string              `json:"root,omitempty"`
+	Origins            []string            `json:"origins,omitempty"`
+	Mode               string              `json:"mode,omitempty"`
+	Evidence           string              `json:"evidence,omitempty"`
+	Task               string              `json:"task"`
+	Paths              []string            `json:"paths"` // nil means unknown, empty means no source paths
+	ChangeKinds        []string            `json:"change_kinds"`
+	DecisionExceptions []string            `json:"decision_exceptions"`
 }
 type Question struct {
 	AnswerOriginal string  `json:"answer_original,omitempty"`
@@ -123,6 +125,9 @@ func (s *State) validate() error {
 		}
 	}
 	for id, q := range s.Questions {
+		if err := validateSourceObservations(q.Scope.ObservedSources); err != nil {
+			return err
+		}
 		if id != q.ID || !digest.MatchString(q.Governing) || q.Text == "" || q.ID != questionID(q.Policy, q.Governing, q.Scope) {
 			return errors.New("damaged scoped policy question")
 		}
@@ -449,7 +454,7 @@ func validateAnswer(q Question, a Answer) error {
 	if a.Permit && q.Purpose != "action" {
 		return errors.New("clarification cannot grant action permission")
 	}
-	if len(a.Statement) > 4096 || a.Source != value.Hash([]byte(a.Statement)) || a.Question != q.ID || a.Governing != q.Governing || strings.TrimSpace(a.Statement) == "" || strings.TrimSpace(a.Interpretation) == "" || !strings.Contains(a.Statement, a.Interpretation) {
+	if len(a.Statement) > 4096 || !utf8.ValidString(a.Statement) || !utf8.ValidString(a.Interpretation) || a.Source != value.Hash([]byte(a.Statement)) || a.Question != q.ID || a.Governing != q.Governing || strings.TrimSpace(a.Statement) == "" || strings.TrimSpace(a.Interpretation) == "" || !strings.Contains(a.Statement, a.Interpretation) {
 		return errors.New("explicit sourced clarification must match the exact question and governing scope")
 	}
 	return nil
@@ -473,6 +478,15 @@ func AnswerQuestion(ctx context.Context, w *tasks.Workflow, r Resolver, a Answer
 		if r.Identity() != s.Profile.Repository {
 			return errors.New("answer policy repository changed")
 		}
+		r.resourceContext = ctx
+		r.resourcePins = s.Resources
+		for _, b := range s.Profile.Bindings {
+			if b.Policy.ID == q.Policy {
+				if err = r.Current(s.Profile.Request, b); err != nil {
+					return err
+				}
+			}
+		}
 		if q.Answer != nil {
 			if err := validateQuestionOriginal(w, q); err != nil {
 				return err
@@ -484,13 +498,8 @@ func AnswerQuestion(ctx context.Context, w *tasks.Workflow, r Resolver, a Answer
 			// authority, even after its effect has changed the before-state.
 			return nil
 		}
-		r.resourceContext = ctx
-		r.resourcePins = s.Resources
 		for _, b := range s.Profile.Bindings {
 			if b.Policy.ID == q.Policy {
-				if err = r.Current(s.Profile.Request, b); err != nil {
-					return err
-				}
 				if q.Purpose == "action" {
 					if err = r.currentQuestionScope(b, q.Scope); err != nil {
 						return err

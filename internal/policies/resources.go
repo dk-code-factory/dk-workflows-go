@@ -264,8 +264,18 @@ func (r Resolver) resourceRelevant(b Binding, c Context) (bool, error) {
 }
 func (r Resolver) scopedResourceContext(b Binding, c Context) (Context, error) {
 	scope := scopedActionContext(b.Policy, c)
+	// Observations come only from this current controller read, never caller-
+	// supplied classifications or an intended effect's remote/blob identities.
+	scope.ObservedSources = nil
 	if r.Directory == "" {
 		return scope, nil
+	}
+	if c.Boundary != "" {
+		var err error
+		scope.ObservedSources, err = r.observeActionSources(c)
+		if err != nil {
+			return scope, err
+		}
 	}
 	current, err := r.resourceObservation(r.resourceCallContext(), b)
 	if err != nil {

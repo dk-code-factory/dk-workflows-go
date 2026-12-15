@@ -125,7 +125,7 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 	case "wait":
 		result, err = manager.Wait(ctx, *id, 20*time.Second)
 	case "answer":
-		raw, _, readErr := storage.ReadRegular(*input, 16<<10)
+		raw, _, readErr := storage.ReadRegular(*input, policies.MaxAnswerBytes)
 		if readErr != nil {
 			return readErr
 		}

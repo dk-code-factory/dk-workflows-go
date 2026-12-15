@@ -2,10 +2,12 @@ package policies
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -101,20 +103,47 @@ func TestDecisionReportsStableScopeAndOriginalAuthority(t *testing.T) {
 	}
 }
 
-func TestDecisionAnswerConcurrentOriginalsAndCorruption(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	r, w, p, c, a, q := reportActionFixture(t)
-	answer := Answer{Question: q.ID, Governing: q.Governing, Statement: "Permit precisely these bytes", Interpretation: "Permit precisely these bytes", Permit: true}
+func concurrentAnswers(t *testing.T, ctx context.Context, cancel context.CancelFunc, r Resolver, w *tasks.Workflow, answer Answer) func() []error {
+	t.Helper()
 	var group sync.WaitGroup
-	errors := make(chan error, 8)
+	results := make(chan error, 8)
+	done := make(chan struct{})
 	for i := 0; i < 8; i++ {
 		group.Add(1)
-		go func() { defer group.Done(); errors <- AnswerQuestion(ctx, &tasks.Workflow{Root: w.Root}, r, answer) }()
+		go func() { defer group.Done(); results <- AnswerQuestion(ctx, &tasks.Workflow{Root: w.Root}, r, answer) }()
 	}
-	group.Wait()
-	close(errors)
-	for err := range errors {
+	go func() { group.Wait(); close(done) }()
+	join := func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("answer workers did not join after cancellation")
+		}
+	}
+	t.Cleanup(func() { cancel(); join() })
+	return func() []error {
+		select {
+		case <-ctx.Done():
+			cancel()
+		case <-done:
+		}
+		join()
+		answers := make([]error, 0, 8)
+		for i := 0; i < 8; i++ {
+			answers = append(answers, <-results)
+		}
+		return answers
+	}
+}
+
+func TestDecisionAnswerConcurrentOriginalsAndCorruption(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r, w, p, c, a, q := reportActionFixture(t)
+	answer := Answer{Question: q.ID, Governing: q.Governing, Statement: "Permit precisely these bytes", Interpretation: "Permit precisely these bytes", Permit: true}
+	for _, err := range concurrentAnswers(t, ctx, cancel, r, w, answer)() {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,6 +172,32 @@ func TestDecisionAnswerConcurrentOriginalsAndCorruption(t *testing.T) {
 	after, _ := os.ReadFile(filepath.Join(w.Root, "control.json"))
 	if string(after) != string(control) {
 		t.Fatal("corrupt answer reset questions, tasks or budgets")
+	}
+}
+
+func TestDecisionAnswerConcurrentContentionCancellationJoins(t *testing.T) {
+	t.Parallel()
+	r, w, _, _, _, q := reportActionFixture(t)
+	unlock, err := storage.TryLockExisting(filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	before, _ := os.ReadFile(filepath.Join(w.Root, "control.json"))
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	answer := Answer{Question: q.ID, Governing: q.Governing, Statement: "Permit", Interpretation: "Permit", Permit: true}
+	for _, err := range concurrentAnswers(t, ctx, cancel, r, w, answer)() {
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("contended answer did not honor its local cancellation bound", err)
+		}
+	}
+	after, _ := os.ReadFile(filepath.Join(w.Root, "control.json"))
+	if string(before) != string(after) {
+		t.Fatal("cancelled contention changed history or allowances")
+	}
+	if _, err := os.Stat(answerPath(w, q)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("cancelled workers persisted an original", err)
 	}
 }
 

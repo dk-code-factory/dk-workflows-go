@@ -96,7 +96,15 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 			dismissalReason = "WONT_FIX"
 		}
 		candidate := request
-		candidate.Inputs = value.Map{"head": head, "source_hash": approved["source_hash"], "source": value.MustDigest(snapshot), "reason": approved["reason"], "dismissal_reason": dismissalReason, "note": approved["note"], "message": message, "changes": changes, "kind": kind, "comment_id": approved["comment_id"]}
+		gateSnapshot := snapshot
+		if kind == "commit-suggestion" {
+			// Permission covers the proposed transition from the reviewed head.
+			// The journal/adapter separately checks the live expectedHeadOid
+			// before send and its exact observed commit receipt afterward. The
+			// expected head advance must not itself manufacture another permit.
+			gateSnapshot = value.Merge(snapshot, value.Map{"head": head})
+		}
+		candidate.Inputs = value.Map{"head": head, "source_hash": approved["source_hash"], "source": value.MustDigest(gateSnapshot), "reason": approved["reason"], "dismissal_reason": dismissalReason, "note": approved["note"], "message": message, "changes": changes, "kind": kind, "comment_id": approved["comment_id"]}
 		for _, key := range []string{"repository_decisions", "decision_scope"} {
 			if consumed, exists := request.Inputs[key]; exists {
 				candidate.Inputs[key] = consumed
@@ -107,12 +115,13 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 		if kind == "commit-suggestion" {
 			boundaries = []string{"commit", "push"}
 		}
+		var gates error
 		for _, boundary := range boundaries {
 			if err := checkDecisionAction(ctx, candidate, paths, policies.Action{Boundary: boundary, Changes: changes, Evidence: value.MustDigest(candidate.Inputs)}); err != nil {
-				return err
+				gates = errors.Join(gates, err)
 			}
 		}
-		return nil
+		return gates
 	}}, Web: r.Web, Validate: publication.SuggestionCIValidation(r.Engine.Config, r.Repository, r.Engine.Upstream, request.Invocation.Options, request.Validation)}
 	result, err := (publication.SuggestionActions{Publisher: p, Journal: j}).Execute(ctx, strings.TrimPrefix(action, "suggestion-"), r.PR, request.Inputs)
 	if err != nil {

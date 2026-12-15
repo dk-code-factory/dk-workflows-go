@@ -916,6 +916,19 @@ checks current assignment, selected evidence and original/current authority.
 Clarification, action permission, semantic assessment, continuation and bounded
 retry/recovery remain separate authorities. None substitutes for another.
 
+Action questions additionally pin compact versioned local endpoint observations
+inside their exact scope: logical/physical route, content hash, ordinary mode and
+explicit absence. The controller derives at most 1024 distinct endpoints anew
+before scoping an action and ignores caller observation fields. Existing question
+IDs/digests anchor those facts; partial/newer/lost observations cannot repin old
+history. Known-empty and unknown plans remain distinct. This projection avoids
+reconstructing actual source facts from intended before/after effects, whose
+identities may instead describe future work or remote Git blobs. Original/current
+governing source checks precede even an identical answer's idempotent return.
+Remote suggestion permission pins the proposed original-head transition; the
+publication adapter's live checks, conditional send and exact post-effect receipt
+validate the head advance. Other current source/PR/policy evidence stays binding.
+
 New controls retain versioned expected question digests, anchored by the accepted
 run, and compact content-bound references to immutable exact user-answer artifacts
 inside the existing workflow directory. Original answer artifacts are persisted
@@ -931,6 +944,12 @@ conversation or settings copies. These small references avoid repeated policy
 questions and reconstruction across restart. Freshness follows exact governing
 and consumed scope, not elapsed time or unrelated sibling changes. No measured
 API-dollar savings or atomicity against outside writers is claimed.
+
+Each original excerpt is bounded by 4096 UTF-8 source bytes. Canonical JSON can
+expand every control byte to six encoded bytes, so persistence validates the
+actual encoded original before writing. The 64 KiB original-reader/CLI limit
+covers both permitted excerpts plus compact identities and scope digest; invalid
+UTF-8 and oversized inputs cannot leave an unreadable immutable original.
 
 
 Typed validation-profile, flaky-test, external-documentation and integration-capability

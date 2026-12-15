@@ -132,6 +132,7 @@ func TestDecisionPolicyPluginRestartAdmissionAnswerAndImmutableOriginal(t *testi
 		}
 	}
 	answer := policies.Answer{Question: q.ID, Governing: q.Governing, Statement: "Yes, includes parsing", Interpretation: "includes parsing"}
+	awaitWorkflowOwnerRelease(t, second, id)
 	before := calls.Load()
 	answered, err := second.Answer(ctx, id, answer)
 	if err != nil || value.Obj(value.List(answered["decision_reports"])[0])["state"] != "answered" || value.Obj(value.List(answered["decision_reports"])[0])["answer_original"] == "" {
@@ -142,20 +143,6 @@ func TestDecisionPolicyPluginRestartAdmissionAnswerAndImmutableOriginal(t *testi
 	}
 	if _, err = second.Answer(ctx, id, answer); err != nil {
 		t.Fatal("answer retry changed original", err)
-	}
-	// Loop cleanup may retain the owner briefly after durable terminal status.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		second.mu.Lock()
-		active := second.active[id] != nil
-		second.mu.Unlock()
-		if !active {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("owner did not release")
-		}
-		time.Sleep(time.Millisecond)
 	}
 	if _, err = second.Resume(ctx, id, tasks.Continuation{}); err != nil {
 		t.Fatal(err)

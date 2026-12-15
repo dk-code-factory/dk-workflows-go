@@ -220,6 +220,12 @@ GitHub comments, reviews, issues or other external messages.
 
 An action's scope includes paths, aliases, rename endpoints, change kinds,
 before/after content identities and modes, boundary and consumed evidence.
+It separately pins versioned local source observations: logical/physical paths,
+content hashes, ordinary modes and explicit absence, with at most 1024 distinct
+endpoints. Go derives these facts from the current checkout; caller/model
+observation fields cannot replace them. An explicit empty set differs from
+unknown source scope. Missing, partial or newer established observations cannot
+be repinned over accepted history.
 Question IDs bind that scope and governing policy. An answer cannot cover a
 broader proposal, another boundary or changed relevant source, decision or
 knowledge evidence. Unrelated eligible work and completed siblings retain their
@@ -242,12 +248,33 @@ Identical accepted submissions reconcile their original reference even after an
 effect changed the source; this never renews permission. Legacy embedded answers
 remain their original evidence without migration.
 
+Each statement is at most 4096 UTF-8 bytes and its interpretation must quote that
+statement. Original JSON admission accounts for the encoded representation before
+writing: control characters and Unicode escapes can expand these two excerpts.
+Original persistence, reads and CLI input share a 64 KiB bound, which covers all
+permitted excerpts plus their identities and scope digest. Invalid UTF-8 and
+oversized evidence are rejected before creating an immutable original.
+
 Answer admission shares the workflow ownership boundary with resume and rechecks
 current governing authority under policy control. Action answers also check
-current source bytes/modes and selector routes. Assignment and selected
+the exact pinned source observations and selector routes. Intended effects can
+describe future work or remote Git-blob identities; neither before nor after
+effect contents substitute for the observed local source. Identical historical
+submissions still recheck current governing authority, while retaining idempotence
+after an accepted effect changes local source. Assignment and selected
 decision/knowledge freshness remain mandatory at actual consumption. These are
 finite observations; other filesystem writers can race them, so recording an
 answer never creates a transferable execution capability.
+
+Remote suggestion commits retain distinct commit/push questions before either
+effect. Their intended before-state binds the reviewed remote Git blob; local
+observations bind the unchanged checkout. The publication adapter still checks
+live PR/source/tree/mode evidence and the original head before dispatch, sends
+with `expectedHeadOid`, then verifies the exact observed commit and current
+postconditions. The expected head advance is validated through that receipt,
+not treated as a new permission question. Foreign head, source, target or other
+authority changes still block dispatch or readiness and retain uncertain/applied
+evidence without replay.
 
 | Input | Authority |
 | --- | --- |
