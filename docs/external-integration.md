@@ -1,0 +1,86 @@
+# External changes in managed PR workspaces
+
+The Go controller observes the linked open PR at editing, CI waiting, publication
+and readiness boundaries. It checks the current head, target branch tip,
+repository/ref identity and write permission, fetches the observed branches into
+private refs, then observes them again. The original accepted request supplies
+policy and task authority. A lifecycle observation grants no permission.
+
+Compatible updates integrate automatically. An ancestor fast-forwards; compatible
+divergence produces a merge commit with the original commits as parents. Commit
+objects, foreign authors, trailers and reachable ancestry remain intact. The
+controller uses `merge-tree`, `commit-tree` and a private index to calculate the
+committed tree separately from owned staged and working overlays. Uncommitted
+owned bytes never enter the integration commit. No reset, rebase, stash, clean or
+force push runs. Configured external merge drivers remain unsupported and are
+rejected before a driver command can execute.
+
+Foreign staged, unstaged and untracked work can remain when disjoint from the
+integration. Its exact bytes, ordinary modes and index entries are preserved and
+recorded as foreign, never adopted as managed write authority. Overlapping foreign
+or unknown state blocks affected work. Symlink and unsupported resource changes
+remain restrictive; unrelated existing symlinks can be preserved. Parent routes,
+original directory identities, file preimages and modes are checked under the
+existing physical source locks. File replacement is atomic; creation uses a
+conditional link. Existing directory modes remain untouched; new parents use
+`0755`. Observations and cooperating locks cannot exclude arbitrary outside
+writers between filesystem operations.
+
+Changed consumed source, PR evidence, decisions, setup and knowledge invalidate
+only affected assignments and dependents. Explicit source-local tasks with no
+moving PR inputs can reuse unchanged original work. An active SDK editor can
+advance its transient source baseline only through a complete applied integration
+receipt chain disjoint from its original selection, with exact current tree and
+index proof. Unknown selections, missing receipts, overlapping changes and other
+task generations cannot establish that continuation. Original task captures,
+native results, claims and consumed allowances remain unchanged.
+
+A conflict creates one bounded read-only semantic assignment per original path.
+Its stable identity includes the original integration and path; its input retains
+original base/ours/theirs object identities, exact base64 bytes, modes, source
+commits and current remote evidence. At most 32 conflict paths and 8 MiB per
+endpoint are admitted. Accepted resolution output is bounded to 8 MiB per path
+and 16 MiB total. Models return content, deletion and ordinary mode proposals;
+they receive no Git or publication tools. Missing required setup/decision proof
+blocks admission. An active editor releases its native reservation before deferred
+conflict investigation; it must refresh before further affected edits.
+
+Apply, stage and commit gates are prepared before the first file effect and
+rechecked during the transaction. Relevant semantic gates use separate attributed
+SDK assessments under existing task and allowance controls. An applicable result
+still requires the original human permit; unknown applicability stays blocked.
+Original development authority, exact source observations, native receipts and
+current governing evidence remain binding at every phase. A private transient
+controller capability recognizes only the original preimage or already authorized
+postimage; observed dirty bytes cannot recreate it after interruption. Pending
+conflicts pause affected work and dependents while proven disjoint siblings remain
+eligible. Whole-workflow stops remain global.
+
+Each integration intent lives in the existing private workspace ledger. It pins
+original ownership/receipt references, before/after files and index, commit/tree,
+parents, source evidence and repair references. Private Git refs retain required
+objects across garbage collection. Recovery reads files, index, refs and parent
+evidence before another attempt. Exact before-state establishes not-applied;
+complete after-state can close a lost ownership/receipt response. Partial, foreign
+or unproven state remains uncertain and is never replayed. Historical applied
+integrations remain history when subsequent owned work is accepted.
+
+Publication of a required integration merge uses the existing publication journal,
+the owning request's push permission and exact push gate. A normal non-force push
+negotiates the remote ref; current PR and permission reads run before and after.
+Its bounded native execution receipt retains argv, PID, exit, output prefixes,
+complete-stream counts and hashes, including when the response is uncertain.
+Recovery observes the exact remote commit or proves it is an ancestor of a newer
+remote head before another attempt. It never resends an unresolved push. A later
+head still requires fresh integration and head-bound CI/readiness proof. An
+unpublished local merge cannot pass CI for the older remote head. GitHub APIs and
+Git transport do not share an atomic transaction, so cross-service races remain
+explicit errors and require reobservation.
+
+Closed/merged PRs, deleted head repositories/branches, permission loss, unavailable
+APIs/checks and unresolved effects stop dependent work. Reopening or replacing a
+PR needs a new authorized action. These boundaries do not implement the later
+full develop/fix loop, general commit-series rewrites, first-code draft creation,
+or general readiness/merge dispatch. Offline tests use real temporary Git repos
+and remotes plus simulated GitHub and SDK providers; they spend no provider quota
+and do not write to live external services.
