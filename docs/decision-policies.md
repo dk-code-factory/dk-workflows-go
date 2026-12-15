@@ -239,17 +239,24 @@ authority again immediately before the effect.
 Submit exact original user answer text, rather than a model's summary of it.
 Accepted answers retain an immutable original in the existing private workflow
 artifact directory and a content-bound reference in policy control. The report
-returns that reference and exact accepted answer. A versioned question digest map
-protects established questions and answers from partial loss. Missing, damaged
-or unsupported history blocks consumption without reconstructing permission,
-deleting history or renewing allowances. A missing/damaged answer original is
+returns that reference and exact accepted answer. New version1 controls retain
+per-question digests plus a versioned count and digest of that complete map,
+including the initial empty set. The seal and questions commit atomically in
+the same policy-control record. Removing a question and its digest together,
+even all entries, fails against the retained seal. Missing, partial, damaged
+or unsupported version1 history/seals block consumption without reconstructing
+permission, deleting history or renewing allowances. A missing/damaged answer original is
 reported as `evidence-unavailable` and blocks its affected consumer; known disjoint
 work remains eligible. If interrupted
 between original persistence and acceptance, only the same explicit answer may
 finish that acceptance; the uncommitted original alone grants no permission.
 Identical accepted submissions reconcile their original reference even after an
 effect changed the source; this never renews permission. Legacy embedded answers
-remain their original evidence without migration.
+remain readable and consumable under their original version0 admission without
+migration. Legacy controls predate the aggregate seal and do not gain its
+stronger paired-loss detection. A version1 admission cannot downgrade to legacy
+or backfill a missing seal. The seal detects partial consistency loss; it does
+not protect against coordinated rewriting of the entire private record.
 
 Each statement is at most 4096 UTF-8 bytes and its interpretation must quote that
 statement. Original JSON admission accounts for the encoded representation before

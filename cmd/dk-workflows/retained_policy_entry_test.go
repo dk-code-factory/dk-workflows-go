@@ -175,6 +175,7 @@ func TestRetainedCLIContinuationSelectsOriginalsAfterRouting(t *testing.T) {
 			// Ambiguous routing is globally restrictive, even for B. The failed
 			// read must preserve the damaged bytes rather than repair/recreate.
 			delete(value.Obj(value.Obj(repeated["go_decision_policies"])["question_authority"]), a.ID)
+			delete(value.Obj(value.Obj(repeated["go_decision_policies"])["questions"]), a.ID)
 			if err = storage.Write(filepath.Join(control.Root, "control.json"), repeated); err != nil {
 				t.Fatal(err)
 			}
@@ -191,6 +192,122 @@ func TestRetainedCLIContinuationSelectsOriginalsAfterRouting(t *testing.T) {
 			preserved, _ := os.ReadFile(filepath.Join(control.Root, "control.json"))
 			if string(corrupt) != string(preserved) {
 				t.Fatal("global routing denial rewrote history")
+			}
+		})
+	}
+}
+
+func TestRetainedCLIQuestionHistorySealAndLegacyEnvelope(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"unanswered-paired-all", "answered-paired-all", "missing-seal", "downgraded-v1", "legacy-v0"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			t.Cleanup(cancel)
+			loc := storage.Locations{Home: t.TempDir()}
+			directory, runtime := t.TempDir(), filepath.Join(t.TempDir(), "not-installed")
+			m, err := plugin.New(ctx, loc, workflowRunner(loc, runtime, "codex", "", 1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				if err := m.Close(ctx); err != nil {
+					t.Error(err)
+				}
+			})
+			policy := cliPolicy()
+			accepted, err := m.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-config", Directory: directory, Request: policy.Source.Quote, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}, Inputs: value.Map{"action": "inspect", "skill": "dk-workflows:dk-ci"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(accepted["id"])
+			_ = waitPolicyTerminal(t, ctx, m, id)
+			awaitPolicyOwnerRelease(t, ctx, loc, id)
+			control, _ := tasks.OpenWorkflow(loc, id, directory)
+			state, err := policies.Read(ctx, control)
+			if err != nil || len(state.Questions) != 1 {
+				t.Fatal(state, err)
+			}
+			var q policies.Question
+			for _, q = range state.Questions {
+			}
+			answer := policies.Answer{Question: q.ID, Governing: q.Governing, Statement: "Yes, includes this task", Interpretation: "includes this task"}
+			if mode != "unanswered-paired-all" {
+				if _, err = m.Answer(ctx, id, answer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path, runPath := filepath.Join(control.Root, "control.json"), filepath.Join(control.Root, "run.json")
+			record, _ := storage.Read(path)
+			s := value.Obj(record["go_decision_policies"])
+			switch mode {
+			case "unanswered-paired-all", "answered-paired-all":
+				s["questions"], s["question_authority"] = value.Map{}, value.Map{}
+			case "missing-seal":
+				delete(s, "question_history")
+			case "downgraded-v1", "legacy-v0":
+				delete(s, "version")
+				delete(s, "question_authority")
+				delete(s, "question_history")
+				delete(value.Obj(value.Obj(s["questions"])[q.ID]), "answer_original")
+				if mode == "legacy-v0" {
+					envelope, _ := storage.Read(runPath)
+					delete(envelope, "policy_decision_version")
+					if err = storage.Write(runPath, envelope); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err = storage.Write(path, record); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := os.ReadFile(path)
+			beforeRun, _ := os.ReadFile(runPath)
+			originalPath := filepath.Join(control.Root, "decision-answers", q.ID+".json")
+			original, _ := os.ReadFile(originalPath)
+			if mode == "legacy-v0" {
+				if status, err := m.StatusContext(ctx, id); err != nil || value.Obj(value.List(status["decision_reports"])[0])["state"] != "answered" {
+					t.Fatal("genuine legacy envelope lost original report", status, err)
+				}
+				if _, err = m.Resume(ctx, id, tasks.Continuation{}); err != nil {
+					t.Fatal("legacy continuation compatibility lost", err)
+				}
+				if out := waitPolicyTerminal(t, ctx, m, id); out["state"] != "succeeded" {
+					t.Fatal("legacy inline clarification failed actual retained CLI consumption", out)
+				}
+				awaitPolicyOwnerRelease(t, ctx, loc, id)
+				current, err := policies.Read(ctx, control)
+				if err != nil || current.Version != 0 || current.QuestionHistory != nil || current.Questions[q.ID].Answer.Source != value.Hash([]byte(answer.Statement)) {
+					t.Fatal("legacy evidence migrated or original changed", current, err)
+				}
+			} else {
+				if _, err = m.StatusContext(ctx, id); err == nil {
+					t.Fatal("history loss disappeared from status")
+				}
+				if _, err = m.Resume(ctx, id, tasks.Continuation{}); err == nil {
+					t.Fatal("history loss reached continuation")
+				}
+				if _, err = m.Answer(ctx, id, answer); err == nil {
+					t.Fatal("answer rebuilt lost history")
+				}
+				var out, diagnostics bytes.Buffer
+				if err = command(ctx, []string{"run", "--input", filepath.Join(control.Root, "request.json"), "--runtime", runtime, "--directory", directory, "--run", id, "--cycle", id, "--concurrency", "1"}, &out, &diagnostics, loc); err == nil || out.Len() != 0 {
+					t.Fatal("retained CLI admitted history loss/downgrade", err, out.String(), diagnostics.String())
+				}
+				after, _ := os.ReadFile(path)
+				afterRun, _ := os.ReadFile(runPath)
+				if string(before) != string(after) || string(beforeRun) != string(afterRun) {
+					t.Fatal("failed history admission rewrote control, identity or allowances")
+				}
+			}
+			afterOriginal, _ := os.ReadFile(originalPath)
+			if string(original) != string(afterOriginal) {
+				t.Fatal("history admission replaced immutable original")
+			}
+			if _, err = os.Stat(runtime); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("history admission created native work", err)
 			}
 		})
 	}

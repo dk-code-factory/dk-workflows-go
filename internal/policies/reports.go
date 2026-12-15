@@ -185,9 +185,10 @@ func validateQuestionOriginal(w *tasks.Workflow, q Question) error {
 	return nil
 }
 
-// InspectReports validates routing/history and marks unavailable answer originals
-// per question. A known disjoint question's damaged original must not become an
-// implicit whole-workflow stop. Actual consumers validate their selected original.
+// InspectReports requires state already validated by ReadReportState/Load. It
+// marks unavailable answer originals per question; it does not validate routing
+// or history itself. Known disjoint original loss is not a whole-workflow stop.
+// Actual consumers still validate their selected original.
 func InspectReports(w *tasks.Workflow, s *State) []DecisionReport {
 	reports := s.Reports()
 	for i := range reports {
@@ -212,12 +213,22 @@ func ReadReportState(ctx context.Context, w *tasks.Workflow, immediate bool) (*S
 	return s, err
 }
 
+// QuestionHistory is fixed-size consistency evidence for the whole version1
+// question set, including the initial empty set. It is not tamper resistance
+// against coordinated replacement of every state field.
+type QuestionHistory struct {
+	Version int    `json:"version"`
+	Count   int    `json:"count"`
+	Digest  string `json:"digest"`
+}
+
 func saveState(m value.Map, s *State) {
 	if s.Version == 1 {
 		s.QuestionAuthority = map[string]string{}
 		for id, q := range s.Questions {
 			s.QuestionAuthority[id] = value.MustDigest(q)
 		}
+		s.QuestionHistory = &QuestionHistory{Version: 1, Count: len(s.Questions), Digest: value.MustDigest(s.QuestionAuthority)}
 	}
 	m["go_decision_policies"] = value.Clone(s)
 }

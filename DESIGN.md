@@ -929,17 +929,30 @@ Remote suggestion permission pins the proposed original-head transition; the
 publication adapter's live checks, conditional send and exact post-effect receipt
 validate the head advance. Other current source/PR/policy evidence stays binding.
 
-New controls retain versioned expected question digests, anchored by the accepted
-run, and compact content-bound references to immutable exact user-answer artifacts
-inside the existing workflow directory. Original answer artifacts are persisted
+New version1 controls retain per-question digests plus a fixed-size versioned
+seal of the complete digest map and its count, including initial empty history.
+Both maps and the seal commit in the same existing PolicyControl atomic write.
+Paired loss of a question and digest, even down to empty maps, fails validation
+against the retained seal without recreating questions. The accepted run pins the
+history version at manager and retained CLI entry; it cannot silently downgrade
+a version1 control to legacy version0. The seal is bounded consistency evidence,
+not protection against coordinated replacement of the entire record. These
+controls also retain compact content-bound references to immutable user-answer
+artifacts inside the existing workflow directory. Original answer artifacts are persisted
 before their accepted reference. An interrupted uncommitted artifact grants no
 authority and only the same explicit answer may reconcile it. Every consumer
 validates the original artifact rather than reconstructing user evidence from a
-summary. Partial/newer/damaged history fails closed without rewriting questions, native
-results or allowances. Missing/damaged answer originals are marked per question
-in reports and block affected consumption, preserving known disjoint eligibility. Legacy embedded originals stay
-readable without migration. Reports are transient projections, not persisted
-snapshots; originals contain only the exact answer and scope reference, without
+summary. Missing/partial/newer/damaged version1 history or seal fails closed
+without rewriting questions, native results or allowances. The seal has no
+separate write window: precommit failure keeps the prior control; a committed
+replacement contains both history and seal, and uncertain replies reconcile by
+reading it. Original-artifact interruption still requires the same explicit
+answer. Missing/damaged answer originals are marked per question in reports and
+block affected consumption, preserving known disjoint eligibility. Legacy embedded
+originals stay readable and consumable without migration under their original version0 envelope.
+Those legacy records predate the aggregate seal and do not gain its stronger
+paired-loss detection; missing version1 seals are never backfilled as legacy.
+Reports are transient projections, not persisted snapshots; originals contain only the exact answer and scope reference, without
 conversation or settings copies. These small references avoid repeated policy
 questions and reconstruction across restart. Freshness follows exact governing
 and consumed scope, not elapsed time or unrelated sibling changes. No measured

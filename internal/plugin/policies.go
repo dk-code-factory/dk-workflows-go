@@ -119,6 +119,36 @@ func (m *Manager) readRetainedPolicies(ctx context.Context, r record, immediate 
 	if err != nil {
 		return nil, err
 	}
+	return validateRetainedPolicyProjection(r, state)
+}
+
+// RetainedDecisionPolicies validates the accepted envelope as well as routing
+// history for the retained CLI entry. Original availability remains a selected
+// consumer check; this read cannot authorize effects or change admission.
+func RetainedDecisionPolicies(ctx context.Context, loc storage.Locations, id string) (*policies.State, error) {
+	if !runID.MatchString(id) {
+		return nil, errors.New("invalid workflow run id")
+	}
+	control, err := tasks.OpenWorkflow(loc, id, "")
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(filepath.Join(control.Root, "run.json"))
+	if err != nil {
+		return nil, err
+	}
+	var r record
+	if decodeRecord(b, &r) != nil || r.Schema != 1 || r.ID != id || !validState(r.State) || r.PolicyVersion != 1 {
+		return nil, errors.New("damaged accepted policy envelope; preserve original evidence")
+	}
+	state, err := policies.ReadReportState(ctx, control, false)
+	if err != nil {
+		return nil, err
+	}
+	return validateRetainedPolicyProjection(r, state)
+}
+
+func validateRetainedPolicyProjection(r record, state *policies.State) (*policies.State, error) {
 	if state.Profile.Request != value.Hash([]byte(r.Input.Request)) || value.MustDigest(state.Profile) != r.PolicyDigest {
 		return nil, errors.New("retained policy projection differs from accepted original")
 	}

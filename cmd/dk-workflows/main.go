@@ -675,7 +675,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				// Validate complete routing/history here. Original answers belong
 				// to selected consumers: unavailable evidence for a known disjoint
 				// question must not stop independent retained work before dispatch.
-				state, err := policies.ReadReportState(ctx, control, false)
+				state, err := plugin.RetainedDecisionPolicies(ctx, loc, request.ID)
 				if err != nil {
 					return err
 				}

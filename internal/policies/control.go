@@ -58,6 +58,7 @@ type Answer struct {
 }
 type State struct {
 	Version           int                            `json:"version,omitempty"`
+	QuestionHistory   *QuestionHistory               `json:"question_history,omitempty"`
 	QuestionAuthority map[string]string              `json:"question_authority"`
 	ResourceAuthority *ResourceAuthority             `json:"resource_authority,omitempty"`
 	Resources         map[string]ResourceObservation `json:"resources,omitempty"`
@@ -76,6 +77,9 @@ func (s *State) validate() error {
 	if s.Version != 0 && s.Version != 1 || s.Version == 0 && s.QuestionAuthority != nil {
 		return errors.New("unsupported policy decision history")
 	}
+	if s.Version == 0 && s.QuestionHistory != nil {
+		return errors.New("legacy history cannot acquire a replacement seal")
+	}
 	if s.Version == 1 {
 		if s.QuestionAuthority == nil || len(s.QuestionAuthority) != len(s.Questions) {
 			return errors.New("missing policy decision history")
@@ -84,6 +88,9 @@ func (s *State) validate() error {
 			if s.QuestionAuthority[id] != value.MustDigest(q) {
 				return errors.New("changed or partial policy decision history")
 			}
+		}
+		if s.QuestionHistory == nil || s.QuestionHistory.Version != 1 || s.QuestionHistory.Count != len(s.Questions) || s.QuestionHistory.Digest != value.MustDigest(s.QuestionAuthority) {
+			return errors.New("missing, partial or unsupported policy question history seal")
 		}
 	}
 	if a := s.ResourceAuthority; a != nil {
@@ -161,6 +168,12 @@ func Load(m value.Map) (*State, error) {
 	}
 	var state State
 	if record := value.Obj(raw); record != nil {
+		if history, exists := record["question_history"]; exists {
+			h := value.Obj(history)
+			if len(h) != 3 || h["version"] == nil || h["count"] == nil || h["digest"] == nil {
+				return nil, errors.New("partial or unsupported policy question history seal")
+			}
+		}
 		if authority, exists := record["resource_authority"]; exists {
 			a := value.Obj(authority)
 			if a == nil || value.Obj(a["pins"]) == nil {
@@ -222,7 +235,7 @@ func Bind(ctx context.Context, w *tasks.Workflow, p *Profile) error {
 			}
 			return nil
 		}
-		m["go_decision_policies"] = value.Clone(State{Version: 1, QuestionAuthority: map[string]string{}, Profile: p, Questions: map[string]Question{}})
+		saveState(m, &State{Version: 1, Profile: p, Questions: map[string]Question{}})
 		return nil
 	})
 }
