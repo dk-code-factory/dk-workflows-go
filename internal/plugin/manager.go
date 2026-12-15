@@ -508,10 +508,16 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 		}
 		result["decision_reports"] = value.Clone(policies.InspectReports(control, state))
 	}
+	if err := m.developmentStatus(ctx, r, result, immediate); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+func (m *Manager) developmentStatus(ctx context.Context, r record, result value.Map, immediate bool) error {
 	if r.Development != nil {
 		w, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		inspect := w.InspectPolicies
 		if immediate {
@@ -533,11 +539,23 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 			// permission to reconstruct questions or resume semantic work.
 			result["alternatives_status"] = "unavailable"
 			result["alternatives_error"] = err.Error()
+			// The settled outcome remains historical evidence, not current
+			// authority. This projection never edits run/checkpoint/native bytes.
+			if prior, ok := result["result"]; ok {
+				result["retained_result"] = value.Clone(prior)
+			}
+			result["result"] = value.Map{"complete": false, "report": value.Map{"workflow_state": "blocked", "prerequisite": "selection", "implementation_prerequisite_verified": false, "reason": err.Error()}}
+			result["error"] = err.Error()
 		}
 	}
-	return result, nil
+	return nil
 }
 func decodeRecord(data []byte, r *record) error {
+	// Re-reading a newer envelope must replace absent optional fields. Decoding
+	// into the previous snapshot would retain its omitted historical result.
+	target := r
+	var fresh record
+	r = &fresh
 	var encoding struct {
 		JSONNumbers int `json:"json_numbers"`
 	}
@@ -586,7 +604,11 @@ func decodeRecord(data []byte, r *record) error {
 	} else if r.ValidationProfile != nil || r.Input.Validation != nil {
 		return errors.New("validation profile missing its version")
 	}
-	return validateDevelopmentRecord(*r)
+	if err := validateDevelopmentRecord(*r); err != nil {
+		return err
+	}
+	*target = *r
+	return nil
 }
 func validState(s string) bool {
 	switch s {

@@ -172,5 +172,8 @@ func (m *Manager) policyPublic(ctx context.Context, r record, result bool) (valu
 		}
 		view["decision_reports"] = value.Clone(policies.InspectReports(control, state))
 	}
+	if err := m.developmentStatus(ctx, r, view, false); err != nil {
+		return nil, err
+	}
 	return view, nil
 }

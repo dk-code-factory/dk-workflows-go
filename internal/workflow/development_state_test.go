@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -334,4 +336,63 @@ func TestDevelopmentPresentNullStateCannotBypassEngineGate(t *testing.T) {
 	if err != nil || !present || raw != nil {
 		t.Fatal("engine gate normalized damaged null state", err, state)
 	}
+}
+
+func TestDevelopmentDamagedQuestionsProjectCurrentAuthorityAcrossOwnerRelease(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	f, _, before := settledDevelopmentStateFixture(t)
+	calls := value.Clone(f.calls)
+	originals := developmentOriginalBytes(t, f, before)
+	control := f.last.Engine.Lifecycle
+	if err := control.PolicyControl(ctx, func(m value.Map) error {
+		m["go_issue_alternatives_questions"] = nil
+		m["foreign_owner_progress"] = value.Map{"version": 1, "receipt": "unrelated immutable evidence"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	f.beforeDevelop = func(*Runtime) {
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
+	m := f.manager()
+	defer closeIssueAlternativeManager(t, m)
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	resumed, err := m.Resume(ctx, f.id, tasks.Continuation{Retry: true})
+	if err != nil || resumed["alternatives_status"] != "unavailable" || issueAlternativesReport(resumed)["implementation_prerequisite_verified"] == true {
+		t.Fatal("resume exposed unavailable prior authority", err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	active, err := m.StatusContext(ctx, f.id)
+	if err != nil || active["state"] != "running" || active["alternatives_status"] != "unavailable" || issueAlternativesReport(active)["implementation_prerequisite_verified"] == true {
+		t.Fatal("active status exposed settled authority", err)
+	}
+	if value.Obj(value.Obj(active["retained_result"])["report"])["implementation_prerequisite_verified"] != true {
+		t.Fatal("historical original was not available separately")
+	}
+	unblock()
+	terminal, err := m.Wait(ctx, f.id, 20*time.Second)
+	if err != nil || terminal["state"] != "failed" || terminal["alternatives_status"] != "unavailable" || issueAlternativesReport(terminal)["implementation_prerequisite_verified"] == true {
+		t.Fatal("released owner restored obsolete authority", terminal["state"], err)
+	}
+	closeIssueAlternativeManager(t, m)
+	reopened := f.manager()
+	defer closeIssueAlternativeManager(t, reopened)
+	restarted, err := reopened.StatusContext(ctx, f.id)
+	if err != nil || restarted["alternatives_status"] != "unavailable" || issueAlternativesReport(restarted)["implementation_prerequisite_verified"] == true {
+		t.Fatal("restart adopted prior authority", err)
+	}
+	preserveDevelopmentTasks(t, f, before, calls, originals)
 }
