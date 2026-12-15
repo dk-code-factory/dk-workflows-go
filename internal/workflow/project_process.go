@@ -46,7 +46,7 @@ func (p projectCommand) arguments() (string, []string, error) {
 		}
 		return "go", []string{"test", "-json", "-count=1", "-vet=off", "-mod=readonly", "-p=1", "-timeout=90s", "-run", "^" + p.test.Name + "$", pkg}, nil
 	case "go-build":
-		return "go", []string{"build", "-mod=readonly", "-p=1", "./..."}, nil
+		return "go", []string{"build", "-mod=readonly", "-p=1", "-o", os.DevNull, "./..."}, nil
 	case "go-suite":
 		return "go", []string{"test", "-json", "-count=1", "-vet=off", "-mod=readonly", "-p=1", "-timeout=90s", "./..."}, nil
 	case "go-format":
@@ -75,7 +75,7 @@ func (p projectCommand) arguments() (string, []string, error) {
 // Native executable identity rejects shell aliases, script shims and symlink
 // ambiguity. Dependencies and project test/build code remain trusted project
 // code; the broker is an authority boundary, not an OS sandbox for that code.
-func projectToolIdentity(path string) (value.Map, error) {
+func projectToolIdentity(ctx context.Context, path string) (value.Map, error) {
 	physical, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return nil, err
@@ -88,25 +88,27 @@ func projectToolIdentity(path string) (value.Map, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 || info.Size() > 256<<20 {
 		return nil, errors.New("project tool must be a bounded native executable")
 	}
-	native := false
-	if file, err := elf.Open(physical); err == nil {
-		native = file.Type == elf.ET_EXEC || file.Type == elf.ET_DYN
-		_ = file.Close()
-	}
-	if !native {
-		if file, err := macho.Open(physical); err == nil {
-			native = file.Type == macho.TypeExec
-			_ = file.Close()
+	digest, size, err := storage.HashRegular(ctx, physical, 256<<20, func(reader io.ReaderAt) error {
+		// Header classification and hashing use the same no-follow descriptor.
+		// Replacement or modification during either inspection rejects identity.
+		native := false
+		if file, err := elf.NewFile(reader); err == nil {
+			native = file.Type == elf.ET_EXEC || file.Type == elf.ET_DYN
 		}
-	}
-	if !native {
-		return nil, errors.New("project tool scripts and interpreter wrappers are forbidden")
-	}
-	data, _, err := storage.ReadRegular(physical, 256<<20)
+		if !native {
+			if file, err := macho.NewFile(reader); err == nil {
+				native = file.Type == macho.TypeExec
+			}
+		}
+		if !native {
+			return errors.New("project tool scripts and interpreter wrappers are forbidden")
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	return value.Map{"path": physical, "sha256": value.Hash(data), "size": len(data), "os": runtime.GOOS, "architecture": runtime.GOARCH}, nil
+	return value.Map{"path": physical, "sha256": digest, "size": size, "os": runtime.GOOS, "architecture": runtime.GOARCH}, nil
 }
 
 type projectProcessResult struct {
@@ -146,7 +148,7 @@ func runProjectProcess(ctx context.Context, directory string, recipe projectComm
 	if err != nil {
 		return result, err
 	}
-	identity, err := projectToolIdentity(command.Path)
+	identity, err := projectToolIdentity(ctx, command.Path)
 	if err != nil {
 		return result, err
 	}
@@ -215,12 +217,12 @@ func checkCargoOverrides(directory string, environment []string) error {
 
 // Lookup uses the same literal constructor without starting a process. Pinning
 // the resulting native file before admission also detects PATH/tool movement.
-func projectCommandIdentity(recipe projectCommand) (value.Map, error) {
-	command, err := projectProcessCommand(context.Background(), recipe)
+func projectCommandIdentity(ctx context.Context, recipe projectCommand) (value.Map, error) {
+	command, err := projectProcessCommand(ctx, recipe)
 	if err != nil {
 		return nil, err
 	}
-	return projectToolIdentity(command.Path)
+	return projectToolIdentity(ctx, command.Path)
 }
 
 func projectProcessCommand(ctx context.Context, recipe projectCommand) (*exec.Cmd, error) {

@@ -64,15 +64,14 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 		original[op.ID] = op
 		counts[op.ID]++
 	}
-	projectCatalog, projectErr := projectOperations(ctx, r.Directory, r.Validation.Config.Locations)
-	if projectErr != nil && ctx.Err() != nil {
-		return nil, nil, ctx.Err()
+	projectIDs, projectErr := projectRecipeIDs(r.Directory)
+	if projectErr != nil {
+		return nil, nil, projectErr
 	}
-	for _, op := range projectCatalog {
-		original[op.ID] = op
-		projects[op.ID] = true
-		counts[op.ID]++
-		effects[op.ID] = op.Effect
+	for _, id := range projectIDs {
+		projects[id] = true
+		counts[id]++
+		effects[id] = ValidationReadOnly
 	}
 	native := map[string]config.GoTestSelection{}
 	for _, test := range profile.TargetedTests {
@@ -113,6 +112,8 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	var mu sync.Mutex
 	runs := map[string]agents.Tool{}
 	diagnostics := map[string]string{}
+	var projectBatch map[string]ValidationOperation
+	var projectBatchErr error
 	rebuildOne := func(ctx context.Context, id string, shared *config.SetupInventory) error {
 		delete(runs, id)
 		if err := recipeFresh(id); err != nil {
@@ -122,18 +123,18 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 		b.PR = r.PR
 		b.Operations = nil
 		if projects[id] {
-			catalog, err := projectOperations(ctx, r.Directory, r.Validation.Config.Locations)
-			if err != nil {
+			kind, _ := projectOperationKind(id)
+			if err := admitValidation(profile, kind); err != nil {
 				return err
 			}
-			for _, op := range catalog {
-				if op.ID == id {
-					b.Operations = append(b.Operations, op)
-				}
+			if projectBatchErr != nil {
+				return projectBatchErr
 			}
-			if len(b.Operations) != 1 {
+			op, exists := projectBatch[id]
+			if !exists {
 				return errors.New("original project adapter unavailable")
 			}
+			b.Operations = []ValidationOperation{op}
 		} else if test, ok := native[id]; ok {
 			ops, err := goTestOperations(ctx, r.Directory, []config.GoTestSelection{test})
 			if err != nil {
@@ -157,6 +158,21 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	}
 	rebuild := func(ctx context.Context) error {
 		var failures []error
+		projectBatch, projectBatchErr = map[string]ValidationOperation{}, nil
+		selectedProjects := []string{}
+		for _, id := range projectIDs {
+			kind, _ := projectOperationKind(id)
+			if admitValidation(profile, kind) == nil {
+				selectedProjects = append(selectedProjects, id)
+			}
+		}
+		if len(selectedProjects) > 0 {
+			var catalog []ValidationOperation
+			catalog, projectBatchErr = projectOperations(ctx, r.Directory, r.Validation.Config.Locations, selectedProjects...)
+			for _, op := range catalog {
+				projectBatch[op.ID] = op
+			}
+		}
 		var shared *config.SetupInventory
 		if len(ids) > 0 && r.Validation.Directory != "" {
 			inventory, err := r.Validation.setupInventory(ctx, request)

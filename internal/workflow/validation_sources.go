@@ -43,7 +43,7 @@ func validationSources(ctx context.Context, directory string, op ValidationOpera
 	}
 	if op.command != nil {
 		captured.Environment = value.MustDigest(op.environment)
-		tool, err := projectCommandIdentity(*op.command)
+		tool, err := projectCommandIdentity(ctx, *op.command)
 		if err != nil {
 			return captured, err
 		}

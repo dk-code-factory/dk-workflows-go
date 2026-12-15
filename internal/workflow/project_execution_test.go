@@ -68,7 +68,7 @@ func TestProjectExecutionSDKReceiptPinsTreeEnvironmentAndSelection(t *testing.T)
 	}
 	command := projectCommand{recipe: "go-test", test: selected}
 	_, arguments, _ := command.arguments()
-	tool, err := projectCommandIdentity(command)
+	tool, err := projectCommandIdentity(context.Background(), command)
 	if err != nil || !value.Equal(got["arguments"], arguments) || !value.Equal(got["tool"], tool) {
 		t.Fatal("unbound command/tool identity", got, err)
 	}
@@ -151,6 +151,48 @@ func TestProjectExecutionBroadControllerSDKAdmissionAndDeliveredPolicy(t *testin
 	}
 }
 
+// Independent teardown is registered before a fixture can launch. It does not
+// depend on runProjectProcess cancellation, WaitDelay or process-group cleanup.
+func independentProjectTeardown(t *testing.T, stop string, pidFiles ...string) func() {
+	t.Helper()
+	cleanup := func() {
+		_ = os.WriteFile(stop, []byte("stop"), 0600)
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			running := false
+			for _, path := range pidFiles {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					continue
+				}
+				pid, err := strconv.Atoi(string(data))
+				if err != nil || pid <= 1 || pid == os.Getpid() {
+					continue
+				}
+				if err = syscall.Kill(pid, 0); err != nil {
+					continue
+				}
+				state, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+				if strings.Contains(string(state), ") Z ") {
+					continue
+				}
+				running = true
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+			if !running {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Error("independent native fixture teardown did not stop descendants")
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	t.Cleanup(cleanup)
+	return cleanup
+}
+
 func TestProjectExecutionCancellationDeadlineAndChildCleanup(t *testing.T) {
 	t.Parallel()
 	for _, disposition := range []string{"cancel", "deadline"} {
@@ -158,11 +200,12 @@ func TestProjectExecutionCancellationDeadlineAndChildCleanup(t *testing.T) {
 			t.Parallel()
 			source := `package fixture
 import("testing";"os";"os/exec";"time";"strconv")
-func TestSelected(t *testing.T){c:=exec.Command(os.Args[0],"-test.run=^TestChild$");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{t.Fatal(e)};for {if _,e:=os.Stat("child.pid");e==nil{break};time.Sleep(time.Millisecond)};if e:=os.WriteFile("started",[]byte("ready"),0600);e!=nil{t.Fatal(e)};for{time.Sleep(time.Second)}}
-func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};for{time.Sleep(time.Second)}}
+func TestSelected(t *testing.T){_ = os.WriteFile("parent.pid",[]byte(strconv.Itoa(os.Getpid())),0600);c:=exec.Command(os.Args[0],"-test.run=^TestChild$");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{t.Fatal(e)};for {if _,e:=os.Stat("child.pid");e==nil{break};time.Sleep(time.Millisecond)};if e:=os.WriteFile("started",[]byte("ready"),0600);e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
+func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
 `
 			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
 			r, request := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": source}, selected)
+			teardown := independentProjectTeardown(t, filepath.Join(r.Directory, "fixture.stop"), filepath.Join(r.Directory, "parent.pid"), filepath.Join(r.Directory, "child.pid"))
 			cfg := projectSDKTools(t, r, request, agents.Codex)
 			ctx, cancel := context.WithCancel(context.Background())
 			if disposition == "deadline" {
@@ -178,6 +221,7 @@ func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(
 			joined := false
 			t.Cleanup(func() {
 				cancel()
+				teardown()
 				if !joined {
 					select {
 					case <-done:
@@ -424,9 +468,11 @@ func TestProjectExecutionParentExitBoundsInheritedPipesAndStderr(t *testing.T) {
 	// Serial: substitute a compiled native project tool to exercise the direct
 	// parent-exit/pipe-drain failure path without waiting for a Go test timeout.
 	pidPath := filepath.Join(t.TempDir(), "child.pid")
+	stopPath := filepath.Join(t.TempDir(), "stop")
+	independentProjectTeardown(t, stopPath, pidPath)
 	source := `package main
 import("os";"os/exec";"time";"strings";"strconv")
-func main(){if len(os.Args)>1&&os.Args[1]=="child"{_ = os.WriteFile(` + strconv.Quote(pidPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);for{time.Sleep(time.Second)}};c:=exec.Command(os.Args[0],"child");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{os.Exit(2)};for{if _,e:=os.Stat(` + strconv.Quote(pidPath) + `);e==nil{break};time.Sleep(time.Millisecond)};_,_=os.Stdout.WriteString(strings.Repeat("o",200000));_,_=os.Stderr.WriteString(strings.Repeat("e",200000))}
+func main(){if len(os.Args)>1&&os.Args[1]=="child"{_ = os.WriteFile(` + strconv.Quote(pidPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);for{if _,e:=os.Stat(` + strconv.Quote(stopPath) + `);e==nil{return};time.Sleep(time.Millisecond)}};c:=exec.Command(os.Args[0],"child");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{os.Exit(2)};for{if _,e:=os.Stat(` + strconv.Quote(pidPath) + `);e==nil{break};time.Sleep(time.Millisecond)};_,_=os.Stdout.WriteString(strings.Repeat("o",200000));_,_=os.Stderr.WriteString(strings.Repeat("e",200000))}
 `
 	toolDirectory := nativeProjectToolFixture(t, source, "go")
 	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -469,7 +515,7 @@ func main(){if len(os.Args)>1&&os.Args[1]=="child"{_ = os.WriteFile(` + strconv.
 
 func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
 	t.Parallel()
-	if _, err := projectCommandIdentity(projectCommand{recipe: "cargo-build"}); err != nil {
+	if _, err := projectCommandIdentity(context.Background(), projectCommand{recipe: "cargo-build"}); err != nil {
 		t.Skip("offline native Cargo unavailable", err)
 	}
 	directory := t.TempDir()
@@ -570,5 +616,116 @@ func TestProjectExecutionPreservesReceiptAfterConsumedInputMovement(t *testing.T
 	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), GoTestOperationID(selected))
 	if err != nil || value.Int(value.Obj(status)["attempts"]) != 1 || value.Obj(value.Obj(status)["receipt"])["execution_id"] != got["execution_id"] {
 		t.Fatal("input movement reset original result or allowances", status, err)
+	}
+}
+
+func TestProjectExecutionExactControllerCaptureIgnoresUnrelatedSymlink(t *testing.T) {
+	t.Parallel()
+	for _, location := range []string{"ci", "local"} {
+		t.Run(location, func(t *testing.T) {
+			t.Parallel()
+			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+			r, request := nativeValidationFixture(t, location, map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, selected)
+			if err := os.Symlink(filepath.Join(t.TempDir(), "outside"), filepath.Join(r.Directory, "unrelated-link")); err != nil {
+				t.Fatal(err)
+			}
+			request.Invocation = config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}
+			request.Inputs = value.Map{"operation": GoTestOperationID(selected)}
+			if _, err := r.captureValidation(context.Background(), request); err != nil {
+				t.Fatal("unrelated broad catalog blocked exact controller capture", err)
+			}
+			out, err := r.runValidation(context.Background(), request)
+			if err != nil || !out.Complete {
+				t.Fatal("exact controller with unrelated link", out, err)
+			}
+			request.ID = "SDK-exact"
+			cfg := projectSDKTools(t, r, request, agents.Codex)
+			got, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), GoTestOperationID(selected))
+			if err != nil || value.Obj(got)["selected_test_result"] != "pass" {
+				t.Fatal("exact SDK with unrelated link", got, err)
+			}
+			if _, err = runValidation(validationTool(t, cfg.Tools, "run_validation"), "go-build"); err == nil {
+				t.Fatal("symlink-containing broad recipe became available")
+			}
+		})
+	}
+}
+
+func TestProjectExecutionSingleMainBuildPreservesCheckoutOutput(t *testing.T) {
+	t.Parallel()
+	selected := config.GoTestSelection{Path: "main_test.go", Name: "TestSelected"}
+	r, request := nativeValidationFixture(t, "local", map[string]string{"go.mod": "module example.com/singlemain\n\ngo 1.22\n", "main.go": "package main\nfunc main(){}\n", "main_test.go": "package main\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n", "singlemain": "foreign checkout content"}, selected)
+	path := filepath.Join(r.Directory, "singlemain")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := projectSDKTools(t, r, request, agents.Claude)
+	request.Invocation = config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}
+	request.Inputs = value.Map{"operation": "go-build"}
+	if _, err = r.captureValidation(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.runValidation(context.Background(), request)
+	if err != nil || !out.Complete {
+		t.Fatal("single main controller build", out, err)
+	}
+	controller := value.Obj(out.Report["validation"])
+	if controller["inputs_current"] != true || value.Obj(controller["execution_receipt"]) == nil {
+		t.Fatal(controller)
+	}
+	request.ID = "SDK-single-main"
+	result, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), "go-build")
+	got := value.Obj(result)
+	if err != nil || got["inputs_current"] != true || value.Int(got["exit_status"]) != 0 || value.Obj(got["execution_receipt"]) == nil {
+		t.Fatal("single main SDK build", got, err)
+	}
+	data, err := os.ReadFile(path)
+	after, statErr := os.Stat(path)
+	if err != nil || statErr != nil || string(data) != "foreign checkout content" || before.Mode() != after.Mode() || !os.SameFile(before, after) {
+		t.Fatal("build overwrote checkout output", string(data), err, statErr)
+	}
+	_, args, err := (projectCommand{recipe: "go-build"}).arguments()
+	if err != nil || !value.Equal(args, []string{"build", "-mod=readonly", "-p=1", "-o", os.DevNull, "./..."}) {
+		t.Fatal("build must still compile/link into null output", args, err)
+	}
+}
+
+func TestProjectExecutionIndependentFixtureTeardown(t *testing.T) {
+	// Simulate a failing supervisor: only the independent fixture teardown can
+	// stop this looping native process, and this test joins it itself.
+	pidPath := filepath.Join(t.TempDir(), "pid")
+	stopPath := filepath.Join(t.TempDir(), "stop")
+	teardown := independentProjectTeardown(t, stopPath, pidPath)
+	source := "package main\nimport(\"os\";\"strconv\";\"time\")\nfunc main(){_ = os.WriteFile(" + strconv.Quote(pidPath) + ",[]byte(strconv.Itoa(os.Getpid())),0600);for{time.Sleep(time.Second)}}"
+	directory := nativeProjectToolFixture(t, source, "fixture")
+	child := exec.Command(filepath.Join(directory, "fixture"))
+	done := make(chan error, 1)
+	started := false
+	t.Cleanup(func() {
+		teardown()
+		if started {
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Error("independent fixture process did not join")
+			}
+		}
+	})
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	started = true
+	go func() { done <- child.Wait() }()
+	waitProjectFile(t, pidPath, 2*time.Second)
+	teardown()
+	select {
+	case err := <-done:
+		started = false
+		if err == nil {
+			t.Fatal("runaway fixture unexpectedly succeeded")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("independent teardown did not terminate fixture")
 	}
 }

@@ -192,13 +192,18 @@ func (r *Runtime) validationBrokerContext(ctx context.Context, request Request) 
 			}
 			b.Operations = append(b.Operations, ops...)
 		}
-		projects, err := projectOperations(ctx, r.Directory, b.Config.Locations)
-		if err != nil {
-			return nil, err
-		}
-		for _, op := range projects {
-			if op.ID == id {
-				b.Operations = append(b.Operations, op)
+		if kind, project := projectOperationKind(id); project {
+			if err := admitValidation(request.ValidationProfile, kind); err != nil {
+				return nil, err
+			}
+			projects, err := projectOperations(ctx, r.Directory, b.Config.Locations, id)
+			if err != nil {
+				return nil, err
+			}
+			for _, op := range projects {
+				if op.ID == id {
+					b.Operations = append(b.Operations, op)
+				}
 			}
 		}
 	}

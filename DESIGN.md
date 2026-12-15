@@ -641,14 +641,20 @@ local repair in both profiles without provider calls. Full local/CI rounds remai
 
 Project adapters are typed Go code, not repository-supplied command declarations.
 `go.mod` enables fixed `go-build`, `go-suite`, `go-format` and `go-lint` recipes;
-the formatter reports unformatted captured Go files without writing them.
+the build compiles and links with its output directed to the platform null device,
+preserving checkout files; the formatter reports unformatted captured Go files
+without writing them.
 `Cargo.toml` enables fixed offline/locked/all-targets `cargo-build` and
 `cargo-suite`. Cargo configuration/alias/tool overrides are unsupported, including
 new overrides after capability delivery; automatic toolchain installation is
 disabled and build artifacts stay in a private task-state cache. Missing native
 tools cannot fall back to an interpreter. Native executable files must be bounded
 ELF/Mach-O files; their resolved path and bytes are pinned before dispatch and
-checked afterward. Models choose only an admitted operation ID. Additional
+checked afterward. Header classification and streaming SHA-256 use the same
+no-follow bounded descriptor with replacement/modification checks. A single
+refresh batches admitted recipe discovery and tool identities; execution and
+post-execution freshness still read current bytes without a cross-request cache.
+Models choose only an admitted operation ID. Additional
 ecosystems and exact Cargo selection require another verified adapter. Broad
 adapters require a regular source tree without symlinks; exact Go selections
 retain their narrower active-compilation resource rules.

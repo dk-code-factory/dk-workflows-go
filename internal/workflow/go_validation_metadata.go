@@ -481,7 +481,7 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 		result = append(result, path)
 	}
 	sort.Strings(result)
-	tool, err := projectCommandIdentity(projectCommand{recipe: "go-test", test: test})
+	tool, err := projectCommandIdentity(ctx, projectCommand{recipe: "go-test", test: test})
 	if err != nil {
 		return nil, err
 	}

@@ -176,7 +176,7 @@ The same broker also registers fixed broad recipes from project manifests:
 
 | Manifest | Operation IDs | Controlled native command |
 | --- | --- | --- |
-| `go.mod` | `go-build`, `go-suite` | `go build ./...` or `go test -json ./...`, with fixed offline/local-toolchain flags |
+| `go.mod` | `go-build`, `go-suite` | `go build -o <platform null device> ./...` or `go test -json ./...`, with fixed offline/local-toolchain flags |
 | `go.mod` | `go-format`, `go-lint` | `gofmt -l` over captured Go files (check only), or `go vet ./...` |
 | `Cargo.toml` | `cargo-build`, `cargo-suite` | `cargo build` or `cargo test`, with `--offline --locked --all-targets` |
 

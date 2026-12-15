@@ -116,7 +116,7 @@ func (b *ValidationBroker) executeProject(ctx context.Context, request Request, 
 	if op.command == nil {
 		return op.Execute(ctx)
 	}
-	tool, err := projectCommandIdentity(*op.command)
+	tool, err := projectCommandIdentity(ctx, *op.command)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,11 @@ func (b *ValidationBroker) executeProject(ctx context.Context, request Request, 
 	} else {
 		result["inputs_current"] = true
 	}
-	if freshTool, toolErr := projectCommandIdentity(*op.command); toolErr != nil || !value.Equal(tool, freshTool) {
+	freshTool, toolErr := fresh.Tool, error(nil)
+	if sourceErr != nil {
+		freshTool, toolErr = projectCommandIdentity(finishCtx, *op.command)
+	}
+	if toolErr != nil || !value.Equal(tool, freshTool) {
 		result["tool_current"] = false
 		executeErr = errors.Join(executeErr, toolErr, errors.New("project tool changed during execution; receipt retained, needs-refresh"))
 	} else {
@@ -186,7 +190,38 @@ func (b *ValidationBroker) executeProject(ctx context.Context, request Request, 
 
 // Only manifest-established adapter names are registered. All project commands
 // have controller-owned classification; arbitrary command recipes are not data.
-func projectOperations(ctx context.Context, directory string, locations storage.Locations) ([]ValidationOperation, error) {
+func projectOperationKind(id string) (ValidationKind, bool) {
+	switch id {
+	case "go-build", "cargo-build":
+		return BroadBuild, true
+	case "go-suite", "cargo-suite":
+		return BroadSuite, true
+	case "go-format":
+		return BroadFormatter, true
+	case "go-lint":
+		return BroadLinter, true
+	default:
+		return "", false
+	}
+}
+
+// Cheap name discovery avoids tool hashing/tree traversal for denied broad work.
+func projectRecipeIDs(directory string) ([]string, error) {
+	ids := []string{}
+	for _, manifest := range []struct {
+		name string
+		ids  []string
+	}{{"go.mod", []string{"go-build", "go-suite", "go-format", "go-lint"}}, {"Cargo.toml", []string{"cargo-build", "cargo-suite"}}} {
+		if _, err := os.Lstat(filepath.Join(directory, manifest.name)); err == nil {
+			ids = append(ids, manifest.ids...)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+func projectOperations(ctx context.Context, directory string, locations storage.Locations, selected ...string) ([]ValidationOperation, error) {
 	tree, err := projectInputTree(ctx, directory)
 	if err != nil {
 		return nil, err
@@ -234,7 +269,17 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 		}{"cargo-suite", BroadSuite})
 	}
 	operations := []ValidationOperation{}
+	tools := map[string]value.Map{}
 	for _, definition := range definitions {
+		if len(selected) > 0 {
+			found := false
+			for _, id := range selected {
+				found = found || id == definition.id
+			}
+			if !found {
+				continue
+			}
+		}
 		command := &projectCommand{recipe: definition.id}
 		if definition.id == "go-format" {
 			for _, path := range files {
@@ -256,7 +301,17 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 			}
 			environment = append(environment, "CARGO_NET_OFFLINE=true", "RUSTUP_AUTO_INSTALL=0", "RUSTUP_SKIP_UPDATE_CHECK=1", "CARGO_TARGET_DIR="+filepath.Join(state, "project-cache", value.Hash([]byte(directory))))
 		}
-		tool, err := projectCommandIdentity(*command)
+		name, _, err := command.arguments()
+		if err != nil {
+			continue
+		}
+		tool := tools[name]
+		if tool == nil {
+			tool, err = projectCommandIdentity(ctx, *command)
+			if err == nil {
+				tools[name] = tool
+			}
+		}
 		if err != nil {
 			// An unavailable ecosystem must not withhold another project's tools.
 			continue
