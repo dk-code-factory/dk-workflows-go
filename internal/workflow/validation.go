@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -42,6 +45,7 @@ const (
 )
 
 type ValidationOperation struct {
+	Changes     []policies.Change // trusted exact source-effect plan; nil keeps unknown effects restrictive
 	ID          string
 	Revision    string // controller-owned version of the callback and all its external inputs
 	Kind        ValidationKind
@@ -105,6 +109,9 @@ func admitValidation(profile *config.ValidationProfile, kind ValidationKind) err
 
 func validationRecipe(op ValidationOperation) string {
 	recipe := value.Map{"id": op.ID, "revision": op.Revision, "kind": op.Kind, "tests": op.Tests, "paths": op.Paths, "effect": op.Effect}
+	if op.Changes != nil {
+		recipe["changes"] = op.Changes
+	}
 	if op.command != nil {
 		name, args, _ := op.command.arguments()
 		recipe["command"] = value.Map{"executable": name, "arguments": args, "tool": op.tool, "environment": value.MustDigest(op.environment)}
@@ -204,6 +211,11 @@ func (b *ValidationBroker) Tools(ctx context.Context, request Request) ([]agents
 	return b.toolsWithSetup(ctx, request, nil)
 }
 func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, shared *config.SetupInventory) ([]agents.Tool, error) {
+	if request.actionGate == nil && (request.DecisionPolicies != nil || request.development != nil) {
+		runtime := Runtime{Directory: b.Directory, Repository: b.Repository, Locations: b.Config.Locations, Engine: &Engine{Config: b.Config, Repository: b.Repository, Upstream: b.Upstream}}
+		request = runtime.bindActionGate(request)
+	}
+
 	var freezeErr error
 	request.DecisionPolicies, freezeErr = policies.Freeze(request.DecisionPolicies)
 	if freezeErr != nil {
@@ -241,6 +253,7 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 	}
 	operations := map[string]admitted{}
 	for _, op := range b.Operations {
+		op.Changes = append(op.Changes[:0:0], op.Changes...)
 		op.Paths = append([]string{}, op.Paths...)
 		op.Tests = append([]SelectedTest(nil), op.Tests...)
 		if _, exists := operations[op.ID]; exists {
@@ -348,27 +361,70 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		if !value.Equal(setup, selected.setup) {
 			return nil, errors.New("selected setup requirements or guidance changed; validation permission needs-refresh")
 		}
+		var result value.Map
+		var executeErr error
 		if op.Effect == ValidationSourceWrite {
-			paths := append([]string{}, current.Files...)
-			for _, route := range current.Routes {
-				paths = append(paths, value.String(route))
+			// Serialize cooperating callbacks across the physical source root.
+			lockPath, lockErr := repositoryEditLock(filepath.Join(b.Directory, ".source-effect"))
+			if lockErr != nil {
+				return nil, lockErr
 			}
-			// Directory evidence does not enumerate a callback's possible new
-			// output paths; keep that effect scope unknown and restrictive.
-			for _, resource := range current.Resources {
-				if value.Obj(resource)["kind"] == "directory" {
-					paths = nil
-					break
-				}
+			unlock, lockErr := storage.Lock(ctx, lockPath)
+			if lockErr != nil {
+				return nil, lockErr
 			}
-			if err := policies.CheckWriteSources(request.DecisionPolicies, policies.Resolver{Locations: b.Config.Locations, Repository: b.Repository, Upstream: b.Upstream, Directory: b.Directory}, policyWriteContext(request, paths)); err != nil {
+			defer unlock()
+			beforeEffect, err := projectInputTree(ctx, b.Directory)
+			if err != nil {
 				return nil, err
 			}
-			if err := checkDevelopmentWrite(ctx, request, paths, true); err != nil {
+			beforeIndex, err := sourceIndexEvidence(ctx, b.Directory)
+			if err != nil {
 				return nil, err
 			}
+			action := policies.Action{Boundary: "apply", Changes: op.Changes, Evidence: value.MustDigest(value.Map{"recipe": validationRecipe(op), "tree": beforeEffect, "index": beforeIndex})}
+			if err = action.Validate(); err != nil {
+				return nil, err
+			}
+			if err = verifyPlannedSources(beforeEffect, op.Changes, false); err != nil {
+				return nil, err
+			}
+			if err = checkDecisionAction(ctx, request, nil, action); err != nil {
+				return nil, err
+			}
+			store, err := b.executionStore()
+			if err != nil {
+				return nil, err
+			}
+			id, err := store.BeginProjectExecution(ctx, request.ID, op.ID, value.Map{"version": 1, "kind": "source-effect", "recipe": validationRecipe(op), "before": value.MustDigest(beforeEffect), "index_before": value.MustDigest(beforeIndex), "action": action, "profile": value.MustDigest(request.DecisionPolicies)})
+			if err != nil {
+				return nil, err
+			}
+			result, executeErr = b.executeProject(ctx, request, op, current)
+			finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			after, observeErr := projectInputTree(finishCtx, b.Directory)
+			afterIndex, indexErr := sourceIndexEvidence(finishCtx, b.Directory)
+			proofErr := errors.Join(observeErr, indexErr, verifySourceEffects(beforeEffect, after, op.Changes))
+			if indexErr == nil && !value.Equal(beforeIndex, afterIndex) {
+				proofErr = errors.Join(proofErr, errors.New("source callback changed Git index/history; preserve observed effects for reconciliation"))
+			}
+			authorityErr := checkActionAuthorities(finishCtx, request, action)
+			uncertain := executeErr != nil || proofErr != nil
+			receipt := value.Map{"effect_uncertain": uncertain, "before": value.MustDigest(beforeEffect), "after": value.MustDigest(after), "index_before": value.MustDigest(beforeIndex), "index_after": value.MustDigest(afterIndex), "callback_receipt": result, "authority_current": authorityErr == nil}
+			if failure := errors.Join(executeErr, proofErr, authorityErr); failure != nil {
+				receipt["error"] = failure.Error()
+			}
+			reference, finishErr := store.FinishProjectExecution(finishCtx, request.ID, op.ID, id, receipt)
+			if uncertain || finishErr != nil || authorityErr != nil {
+				return value.Map{"effect": "uncertain-needs-reconciliation", "effect_uncertain": true, "receipt": result, "execution_receipt": reference}, errors.Join(executeErr, proofErr, finishErr, authorityErr)
+			}
+			result = value.Merge(result, value.Map{})
+			result["execution_receipt"] = reference
+		} else {
+			result, executeErr = b.executeProject(ctx, request, op, current)
 		}
-		result, executeErr := b.executeProject(ctx, request, op, current)
+
 		if err := errors.Join(b.checkProfile(request, op.Kind != TargetedTest), checkDevelopmentValidation(ctx, request, op)); err != nil {
 			return result, errors.Join(executeErr, err)
 		}

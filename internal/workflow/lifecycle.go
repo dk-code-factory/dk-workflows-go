@@ -7,7 +7,6 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
-	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -45,40 +44,10 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 	if write && r.Workspace != nil {
 		return nil, errors.New("managed workspace writes require the output-effect controller")
 	}
+	request = r.bindActionGate(request)
 	tools, err := ScopedRepositoryTools(r.Directory, write, request)
 	if err != nil {
 		return nil, err
-	}
-	if request.DecisionPolicies != nil || request.development != nil {
-		for i := range tools {
-			if tools[i].Name != "write_file" {
-				continue
-			}
-			execute := tools[i].Execute
-			tools[i].Execute = func(ctx context.Context, args json.RawMessage) (any, error) {
-				var input struct {
-					Path string `json:"path"`
-				}
-				if err := json.Unmarshal(args, &input); err != nil {
-					return nil, err
-				}
-				selection, err := tasks.SelectSourcePaths(ctx, r.Directory, []string{input.Path})
-				if err != nil {
-					return nil, err
-				}
-				paths := append(append([]string{}, selection.Files...), selection.Missing...)
-				for _, route := range selection.Routes {
-					paths = append(paths, value.String(route))
-				}
-				if err := policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, paths)); err != nil {
-					return nil, err
-				}
-				if err := checkDevelopmentWrite(ctx, request, paths, true); err != nil {
-					return nil, err
-				}
-				return execute(ctx, args)
-			}
-		}
 	}
 	if r.Validation != nil {
 		validation, effects, err := r.validationToolsForOperation(ctx, request, selectedOperation)

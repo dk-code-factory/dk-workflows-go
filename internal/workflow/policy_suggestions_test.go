@@ -66,8 +66,8 @@ func TestDecisionPolicyMergedSuggestionEffectsRemainScoped(t *testing.T) {
 				t.Fatal("unrelated authorized action/read blocked", out, err, writes)
 			}
 			state, err := policies.Read(ctx, r.Engine.Lifecycle)
-			if err != nil || !value.Equal(state.Profile, p) || len(state.Questions) != 0 {
-				t.Fatal("clear gate changed or became clarification", state, err)
+			if err != nil || !value.Equal(state.Profile, p) || len(state.Questions) != map[bool]int{true: 1, false: 0}[strings.HasPrefix(boundary, "affected-")] {
+				t.Fatal("action gate did not retain exactly one scoped question", state, err)
 			}
 		})
 	}

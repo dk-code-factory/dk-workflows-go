@@ -170,7 +170,11 @@ func TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK(t *testing.T) 
 				if effect == ValidationReadOnly {
 					id = "targeted-read"
 				}
-				broker.Operations = append(broker.Operations, ValidationOperation{ID: id, Revision: "fixture-v1", Kind: TargetedTest, Effect: effect, Paths: []string{"sensitive.go"}, Tests: []SelectedTest{{Path: "sensitive.go", Name: "TestFixture"}}, Execute: func(context.Context) (value.Map, error) { calls++; return value.Map{"ran": true}, nil }})
+				changes := []policies.Change(nil)
+				if effect == ValidationSourceWrite {
+					changes = []policies.Change{{Path: "sensitive.go", Kind: "modify", Before: value.Hash([]byte("original sensitive.go")), After: value.Hash([]byte("proposed sensitive.go")), BeforeMode: 0600, AfterMode: 0600}}
+				}
+				broker.Operations = append(broker.Operations, ValidationOperation{Changes: changes, ID: id, Revision: "fixture-v1", Kind: TargetedTest, Effect: effect, Paths: []string{"sensitive.go"}, Tests: []SelectedTest{{Path: "sensitive.go", Name: "TestFixture"}}, Execute: func(context.Context) (value.Map, error) { calls++; return value.Map{"ran": true}, nil }})
 			}
 			tools, err := broker.Tools(ctx, prepared)
 			if err != nil {

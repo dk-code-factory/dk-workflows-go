@@ -26,6 +26,8 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 }
 
 type Request struct {
+	decisionAssessment        bool
+	actionGate                *decisionActionBoundary
 	development               *developmentAuthority
 	developmentClarifications []policies.Clarification
 	DecisionPolicies          *policies.Profile         `json:"decision_policy_profile,omitempty"`

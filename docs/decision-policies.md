@@ -115,19 +115,58 @@ Submit the user's explicit excerpt with `answer_workflow`:
 
 The interpretation must quote the supplied explicit statement. Silence, unknown
 questions and stale/mismatched bindings are rejected. Repeating the same answer
-is idempotent; replacing it is not supported. The answer does not start work or
-approve edits/publication. Explicit `resume_workflow` continues the original
+is idempotent; replacing it is not supported. A clarification answer does not start work or approve effects.
+An action question has `purpose:"action"`: add `"permit":true` to explicitly
+permit only its exact retained boundary/effect scope. Omitted/false permission
+stays blocked. Clarification questions reject `permit:true`. Reusing an action
+answer requires current bytes/modes, paths/routes, selected evidence and policy;
+changed evidence creates a new scoped question while preserving the old answer. Explicit `resume_workflow` continues the original
 request and allowances; the clarified gate remains binding.
 
 A policy with `stop_workflow:true` requires an unambiguous original-request source
 and no scoped trigger. It stops every new task. A normal scoped question does not
 become a whole-workflow stop. Restart never removes the original constraint.
 
-Existing unmanaged file-write tools and source-writing validation recipes refuse
-affected effects before execution, including logical/physical aliases and changed
-preference scope. Reads, read-only validation and unrelated authorized effects
-remain available. Full edit/commit/push/readiness permission enforcement is E5.2;
-complete private reporting/answer/resume UX is E5.3. A clarified gate cannot enable
-these unfinished paths. Missing/corrupt retained state remains blocked with
-original outcomes and budgets preserved; submit a new explicitly authorized
-request when a new policy contract is needed.
+Enabled Runtime file writes and source-writing callbacks consume the shared
+`policies.CheckAction` contract. Each action names `apply`, `stage`, `commit`,
+`push`, `ready` or `publication`, exact before/after content hashes and modes, and
+both rename endpoints. Call immediately before each actual effect using current
+observed changes; preparation never grants a reusable execution capability.
+`Runtime.CheckDecisionAction` supplies current consumed evidence and both original
+and later policy authority. Current suggestion commit/push, finding dismissal and
+fork-CI publication use this boundary; general managed Git/readiness orchestration
+remains unavailable. Raw standalone tools lack retained permission authority and
+conservatively withhold matching effects.
+
+Semantic conditions and repository-decision exceptions require an independent
+read-only native assessment, not the editing worker's labels or input fields.
+The Go controller uses `Runtime.AssessWrite` or `AssessDecisionAction` before
+assigning effects, deriving exact proposed bytes and current scope itself. These
+methods schedule a bounded semantic task through the existing engine, native
+claims/allowances and original SDK receipts. The task receives verified governing
+commitments and actual proposed content. Candidates over 32 KiB require scope
+subdivision; broker delivery/output limits remain binding. The editing worker
+cannot invoke an assessment tool or provide its own exemption. Every gate use
+validates the original receipt and exact action/evidence binding. Unknown,
+unresolved, forged, missing, damaged and stale assessments stay blocked. A current
+`not_applicable` assessment establishes only absence of a semantic trigger; it
+cannot waive a deterministic path/change rule. An `applicable` assessment still
+requires an explicit sourced human permit.
+
+Source-writing callbacks declare an exact frozen `ValidationOperation.Changes`
+plan. Their current before-state is verified before entry and observed after the
+callback, including rename/delete/mode effects and newly expanded paths. Missing
+plans remain unknown and restrictive. The existing task execution journal retains
+intent and receipts; pending/uncertain effects block replay even if visible inputs
+are later restored. Failed/partial effects and foreign bytes remain available for
+reconciliation. The controller does not stash, reset or roll back foreign files or
+index entries. Trusted tests/build scripts remain executable project code, not an
+OS sandbox; ordinary selected tests and necessary compilation retain their own
+validation admission.
+
+Reads and unrelated authorized effects remain available. The current transport
+records permits without resuming; explicit continuation preserves completed
+siblings, identity and consumed budgets. Complete private report/answer/resume UX
+remains E5.3. Missing/corrupt retained state stays blocked with original outcomes
+and budgets preserved; a new policy contract requires a separately authorized
+request. Filesystem/GitHub observations do not claim atomicity with other writers.

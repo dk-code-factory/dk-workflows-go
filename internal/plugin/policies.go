@@ -13,8 +13,8 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-// Answer records an explicit user clarification. It neither resumes the run nor
-// authorizes a source edit/publication, and cannot change accepted input/options.
+// Answer records an explicit sourced clarification or exact scoped action
+// permit. It does not resume or change accepted input/options.
 func (m *Manager) Answer(ctx context.Context, id string, a policies.Answer) (value.Map, error) {
 	if !runID.MatchString(id) {
 		return nil, errors.New("invalid workflow run id")

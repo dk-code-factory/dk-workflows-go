@@ -819,16 +819,52 @@ recreated as an empty set. Private status exposes retained questions and the
 minimal `answer_workflow` transport records an explicit clarification without
 resuming or changing accepted options, permissions or original instructions.
 
-Enabled unmanaged SDK file writes and source-writing validation callbacks
-withhold affected effects while full action-gate enforcement is unavailable.
-These checks use immutable delivered policy authority, logical/physical path
-scope and current governing evidence before effect; unrelated writes, reads and
-read-only validation retain their existing authorization. Unknown semantic/change
-kind applicability remains potentially relevant. This does not implement E5.2's
-edit/commit/push/readiness approval machinery or E5.3's complete reporting and
-answer/resume experience. Semantic proposals are admitted through explicit
-structured transport; automatic extraction of policies from arbitrary requests
-remains unavailable.
+The shared action gate extends the existing PolicyControl record with typed
+boundary/effect scopes, explicit sourced permits and compact independent native
+assessment references. Exact paths and change kinds remain deterministic, with
+both rename endpoints, deletion, content hashes and modes. Policy questions for
+unchanged effects reuse their original answers. Changed proposed bytes, source
+routes, selected inputs, effective assignment or governing authority require
+reassessment and a fresh applicable permission; successful tests, editing-worker
+labels and silence never grant it. Original development controls and later PR
+controls are checked separately.
+
+Runtime source tools check immediately before effect while holding the physical
+root and parent edit locks. New parent creation is part of that checked effect;
+newly resolved paths must retain their approved identity. Standalone tools without
+the private control handoff conservatively deny matching effects. Codex remains
+read-only with native executable tools disabled and approvals denied; Claude
+exposes only the broker catalog. Native patch/alternate tools do not receive a
+write capability. These restrictions do not sandbox trusted project tests, build
+scripts or registered Go callbacks. Necessary compilation and selected tests keep
+their existing admission independently of human source-edit gates.
+
+Semantic applicability is a separate bounded read-only engine task, scheduled by
+Go before editing. It receives actual proposed bytes and governing commitments,
+retains its original task/allowance identity and immutable SDK receipt, and is
+absent from editing workers' tool catalogs. Consumption checks exact task, source,
+policy, action scope, role and native receipt; an unknown, damaged or stale
+assessment blocks. Applicable semantics still require explicit human permission.
+Candidates over the 32 KiB proposal or delivered-context limits require subdivision.
+Assessment references avoid repeating paid semantic work without copying native
+results or introducing another store; no measured API savings are claimed.
+
+Registered source-writing validation callbacks carry a frozen exact change plan.
+Unknown output scope stays restrictive. Pre/post tree proofs detect expanded or
+partial effects and preserve foreign source bytes and index contents. The existing
+task project-execution journal retains intent before callback entry and terminal
+receipt after observation, even on cancellation or changed authority. Pending or
+uncertain effects prohibit replay. No rollback over foreign work is attempted.
+
+Suggestion commit/push and finding-dismissal authorization consume the same gate
+using the reviewed payload and current source; fork-CI publication retains its
+unknown-scope restriction. Existing journals still own sends and reconciliation.
+The Runtime action boundary also defines stage/commit/push/readiness consumption
+for subsequent controllers, with current observed effects required at every call.
+It does not enable the still-unavailable full managed edit/commit/push/readiness
+orchestration. Complete private reporting/answer/resume UX remains E5.3. Checks
+are finite observations with pre/post validation, not atomicity against unrelated
+writers or GitHub operations. Automatic policy extraction remains unavailable.
 
 The compact profile/question/answer extension avoids repeating semantic policy
 interpretation and reconstructing unresolved decisions in a fresh session. Its

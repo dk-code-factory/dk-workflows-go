@@ -196,6 +196,8 @@ func TestDecisionPolicyValidationSourceWritesAndUnknownSemantics(t *testing.T) {
 	if _, err = runValidation(validationTool(t, tools, "run_validation"), "source-write"); err == nil || *calls != 0 {
 		t.Fatal("semantic gate permitted callback", err, *calls)
 	}
+	// An explicitly empty effect plan proves this callback changes no sources.
+	b.Operations[0].Changes = []policies.Change{}
 	// A gate for a distinct source does not withhold an unrelated recipe.
 	r.DecisionPolicies = policyFixture(t, b.Config.Locations, b.Repository, "elsewhere.go", false)
 	tools, err = b.Tools(ctx, r)

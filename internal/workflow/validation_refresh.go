@@ -72,6 +72,7 @@ func (r *Runtime) validationToolsForOperation(ctx context.Context, request Reque
 	projects := map[string]bool{}
 	counts := map[string]int{}
 	for _, op := range r.Validation.Operations {
+		op.Changes = append(op.Changes[:0:0], op.Changes...)
 		op.Paths = append([]string{}, op.Paths...)
 		op.Tests = append([]SelectedTest(nil), op.Tests...)
 		original[op.ID] = op
