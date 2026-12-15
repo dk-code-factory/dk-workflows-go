@@ -312,7 +312,7 @@ func (r Resolver) AssessmentActionScope(ctx context.Context, w *tasks.Workflow, 
 		return "", err
 	}
 	current := actionContext(c, a)
-	if relevant, err := r.Relevant(b, current); err != nil {
+	if relevant, err := actionRelevant(r, b, current); err != nil {
 		return "", err
 	} else if !relevant {
 		return "", errors.New("assessment outside selected scope")

@@ -108,7 +108,8 @@ func TestDecisionQuestionHistorySealsEmptyAdmission(t *testing.T) {
 }
 
 func TestDecisionQuestionHistoryAtomicFailureAndConcurrentUpdates(t *testing.T) {
-	t.Parallel()
+	// Keep the eight real concurrent writers within their existing local bound.
+	// Package-parallel source/history fixtures must not compete for that budget.
 	r, w, p, c, action, q := reportActionFixture(t)
 	path := filepath.Join(w.Root, "control.json")
 	before, _ := os.ReadFile(path)

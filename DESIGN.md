@@ -974,7 +974,8 @@ expand every control byte to six encoded bytes, so persistence validates the
 actual encoded original before writing. The 64 KiB original-reader/CLI limit
 covers both permitted excerpts plus compact identities and scope digest; invalid
 UTF-8 and oversized inputs cannot leave an unreadable immutable original. CLI
-answer admission checks raw UTF-8 and paired UTF-16 JSON escapes before the JSON
+and MCP answer admission share checks for raw UTF-8 and paired UTF-16 JSON
+escapes before the JSON
 decoder can replace malformed input or derive a source hash. Literal/escaped
 U+FFFD and valid surrogate pairs retain their exact decoded UTF-8 statement.
 Retained CLI entry validates routing/profile/question history without globally

@@ -273,8 +273,8 @@ Each statement is at most 4096 UTF-8 bytes and its interpretation must quote tha
 statement. Original JSON admission accounts for the encoded representation before
 writing: control characters and Unicode escapes can expand these two excerpts.
 Original persistence, reads and CLI input share a 64 KiB bound, which covers all
-permitted excerpts plus their identities and scope digest. The CLI rejects raw
-invalid UTF-8 and unpaired UTF-16 JSON escapes before decoding or deriving a
+permitted excerpts plus their identities and scope digest. CLI and MCP answer
+admission reject raw invalid UTF-8 and unpaired UTF-16 JSON escapes before decoding or deriving a
 source hash. Valid literal/escaped U+FFFD and paired supplementary Unicode remain
 valid source text. Invalid strings and oversized evidence are rejected before
 creating an immutable original.

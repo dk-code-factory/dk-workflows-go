@@ -15,6 +15,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/jsonunicode"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -347,6 +348,11 @@ func dispatch(ctx context.Context, m *Manager, name string, args json.RawMessage
 		return m.LinkDevelopmentPRToRepository(ctx, p.ID, p.PR, p.Repository)
 	}
 	if name == "answer_workflow" {
+		// Params/arguments remain RawMessage through the transport. Validate the
+		// original bytes before encoding/json can repair user answer provenance.
+		if err := jsonunicode.Validate(args); err != nil {
+			return nil, err
+		}
 		var p struct {
 			Permit         bool   `json:"permit"`
 			ID             string `json:"id"`

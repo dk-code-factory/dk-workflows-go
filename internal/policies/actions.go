@@ -467,7 +467,7 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 			if err := r.Current(p.Request, binding); err != nil {
 				return nil, err
 			}
-			if relevant, e := r.Relevant(binding, c); e != nil {
+			if relevant, e := actionRelevant(r, binding, c); e != nil {
 				return nil, e
 			} else if !relevant {
 				return nil, nil
