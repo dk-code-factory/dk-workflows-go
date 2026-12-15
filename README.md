@@ -180,6 +180,12 @@ The same broker also registers fixed broad recipes from project manifests:
 | `go.mod` | `go-format`, `go-lint` | `gofmt -l` over captured Go files (check only), or `go vet ./...` |
 | `Cargo.toml` | `cargo-build`, `cargo-suite` | `cargo build` or `cargo test`, with `--offline --locked --all-targets` |
 
+Execution receipts include exact retained stdout/stderr byte prefixes as base64
+with separate counts and hashes. `output` and `stderr` are bounded UTF-8 views;
+explicit flags identify presentation replacements and truncation. Full-stream
+counts/hashes, raw truncation and selected-test evidence remain independent.
+Historical text-only receipts retain their original bytes and scope.
+
 Use an operation ID in the same `inputs.operation` or `run_validation` interface.
 Broad operations require the retained local profile, including every original and
 later sourced restriction. CI mode rejects them before launch, including through

@@ -675,10 +675,11 @@ subject. Native entries, originals, claims, run/cycle/retry limits and completio
 records remain under their existing owners. Each terminal execution has one
 immutable artifact in the same results directory and a compact hash/reference
 on its attempt. Encoded intent admission is bounded at 1 MiB including outer
-identities, receipt JSON at 2 MiB, and the immutable envelope at 4 MiB across writing,
+identities, receipt JSON at 3 MiB, and the immutable envelope at 5 MiB across writing,
 validation, reopening and reconciliation. These limits account for sixfold JSON
-escaping of the 64 KiB raw argv and two 64 KiB output streams; identity and retained
-output bytes are never shortened to fit serialization. Oversize evidence is
+escaping of the 64 KiB raw argv, duplicated selected-test identities and two
+64 KiB presentation streams, plus two base64 retained prefixes (at most 88 KiB
+each). Identity and retained bytes are never shortened to fit serialization. Oversize evidence is
 rejected before durable writes, preserving an existing uncertain intent.
 No settings snapshot, conversation, duplicate outcome store or
 native authority is added. Intent/receipt fields identify command/argv, selected
@@ -697,7 +698,16 @@ group, command wait and pipe copiers are joined with bounded draining, and final
 group cleanup runs after parent exit too. Metadata keeps its 30-second/4 MiB
 limits; validation keeps its two-minute limit and Go tests their 90-second timeout.
 Stdout/stderr each retain at most 64 KiB, separately reporting complete-stream
-byte totals/hashes and truncation. Bounded writers expose no promoted copy method
+byte totals/hashes and raw-prefix truncation. Each stream also carries its exact
+retained prefix as base64, with retained-byte count/hash, before SDK delivery and
+JSON persistence. The text view is valid UTF-8 and at most 64 KiB, with explicit
+replacement and presentation-truncation flags. Split multibyte characters and
+invalid bytes remain exact in the authoritative prefix. Historical text-only
+receipts stay immutable; the runner cannot reconstruct previously lost bytes.
+Controller identities (source names/links, argv, native path, directory and
+sanitized environment) use the supported UTF-8 contract and are rejected before
+hashing/dispatch when invalid, without narrowing valid Unicode/control names.
+Bounded writers expose no promoted copy method
 that bypasses the cap. Full selected-event parsing continues beyond retained
 output. Truncation is not proof of success or an automatic failure: independent
 run/pass events and successful joined execution remain required. Cancellation,
@@ -1146,3 +1156,11 @@ original attempt after review freshness is lost, without granting dispatch.
 An observed execution transition with jobs establishes execution permission only;
 CI success remains unknown until the separate live CI gate succeeds. Offline
 fixtures demonstrate recovery and freshness, not measured API-dollar savings.
+
+
+The Linux CI race package timeout is 240 seconds. A verified earlier complete
+suite used 172.539 of the previous 180 seconds; subsequent receipt and cleanup
+regressions exhausted that package budget on late short-running alias cases.
+The complete expanded suite remains required. Normal CI stays at 120 seconds,
+macOS stays at 300/600 seconds, and product/native execution deadlines and
+consumed task/retry/cycle allowances are unchanged.

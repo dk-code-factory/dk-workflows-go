@@ -1,7 +1,9 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -1075,5 +1078,197 @@ func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPE
 	calls, err := os.ReadFile(marker)
 	if err != nil || string(calls) != "run\n" {
 		t.Fatal("finish/recovery replayed formatter", string(calls), err)
+	}
+}
+
+func assertProjectStreamBytes(t *testing.T, result value.Map, field, stream string, full []byte) {
+	t.Helper()
+	prefix := full
+	if len(prefix) > 64<<10 {
+		prefix = prefix[:64<<10]
+	}
+	raw, err := base64.StdEncoding.DecodeString(value.String(result[field+"_base64"]))
+	if err != nil || !bytes.Equal(raw, prefix) || value.Int(result[field+"_retained_bytes"]) != len(prefix) || result[field+"_retained_sha256"] != value.Hash(prefix) {
+		t.Fatal("retained byte prefix changed", field, len(raw), len(prefix), err)
+	}
+	if value.Int(result[stream+"_bytes"]) != len(full) || result[stream+"_sha256"] != value.Hash(full) || result[field+"_truncated"] != (len(full) > len(prefix)) {
+		t.Fatal("full stream accounting changed", field, result)
+	}
+	text := value.String(result[field])
+	if !utf8.ValidString(text) || len(text) > 64<<10 || result[field+"_presentation_replaced"] != !utf8.Valid(prefix) {
+		t.Fatal("unbounded or unmarked presentation", field, len(text))
+	}
+	if len(prefix) == 64<<10 && !utf8.Valid(prefix) && result[field+"_presentation_truncated"] != true {
+		t.Fatal("split character presentation was not marked", field)
+	}
+}
+
+func TestProjectExecutionLosslessStreamsThroughControllerSDKAndRecovery(t *testing.T) {
+	// Serial: a compiled native Go-tool fixture delegates metadata to the actual
+	// Go executable and supplies controlled native streams for fixed test/build.
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modePath := filepath.Join(t.TempDir(), "mode")
+	marker := filepath.Join(t.TempDir(), "executions")
+	source := `package main
+import("os";"os/exec";"strings")
+func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString("run\n");_ = f.Close();if len(os.Args)<2{os.Exit(3)};if os.Args[1]=="list"{c:=exec.Command(` + strconv.Quote(realGo) + `,os.Args[1:]...);c.Stdout=os.Stdout;c.Stderr=os.Stderr;if c.Run()!=nil{os.Exit(4)};return};mode,e:=os.ReadFile(` + strconv.Quote(modePath) + `);if e!=nil{os.Exit(5)};prefix:="";if os.Args[1]=="test"{prefix="{\"Action\":\"run\",\"Test\":\"TestSelected\"}\n"};stdout:=[]byte(prefix);stderr:=[]byte{};if string(mode)=="invalid"{stdout=append(stdout,0xff);stderr=[]byte{0xfe,0xff}}else{stdout=append(stdout,[]byte(strings.Repeat("a",65535-len(prefix))+"€")...);stderr=[]byte(strings.Repeat("b",65535)+"€")};_,_=os.Stdout.Write(stdout);_,_=os.Stderr.Write(stderr);if os.Args[1]=="test"{_,_=os.Stdout.WriteString("\n{\"Action\":\"pass\",\"Test\":\"TestSelected\"}\n")}}
+`
+	directory := nativeProjectToolFixture(t, source, "go")
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, mode := range []string{"invalid", "split"} {
+		for _, kind := range []string{"build", "test"} {
+			for _, route := range []string{"controller", "sdk"} {
+				t.Run(mode+"/"+kind+"/"+route, func(t *testing.T) {
+					if err := os.WriteFile(modePath, []byte(mode), 0600); err != nil {
+						t.Fatal(err)
+					}
+					selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+					location, id := "local", "go-build"
+					if kind == "test" {
+						location = "ci"
+						id = GoTestOperationID(selected)
+					}
+					r, request := nativeValidationFixture(t, location, map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, selected)
+					var result any
+					var err error
+					if route == "controller" {
+						request.Invocation = config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}
+						request.Inputs = value.Map{"operation": id}
+						out, runErr := r.runValidation(context.Background(), request)
+						result, err = out.Report["validation"], runErr
+						if !out.Complete {
+							t.Fatal(out, err)
+						}
+					} else {
+						cfg := projectSDKTools(t, r, request, agents.Codex)
+						result, err = runValidation(validationTool(t, cfg.Tools, "run_validation"), id)
+					}
+					if err != nil {
+						t.Fatal(result, err)
+					}
+					prefix := ""
+					if kind == "test" {
+						prefix = "{\"Action\":\"run\",\"Test\":\"TestSelected\"}\n"
+					}
+					stdout, stderr := []byte(prefix), []byte{}
+					if mode == "invalid" {
+						stdout = append(stdout, 0xff)
+						stderr = []byte{0xfe, 0xff}
+					} else {
+						stdout = append(stdout, []byte(strings.Repeat("a", 65535-len(prefix))+"€")...)
+						stderr = []byte(strings.Repeat("b", 65535) + "€")
+					}
+					if kind == "test" {
+						stdout = append(stdout, []byte("\n{\"Action\":\"pass\",\"Test\":\"TestSelected\"}\n")...)
+					}
+					got := value.Obj(result)
+					assertProjectStreamBytes(t, got, "output", "stdout", stdout)
+					assertProjectStreamBytes(t, got, "stderr", "stderr", stderr)
+					if kind == "test" && (got["selected_test_ran"] != true || got["selected_test_result"] != "pass") {
+						t.Fatal("byte retention changed independent selection proof", got)
+					}
+					// The delivered map already has valid bounded text and lossless bytes before
+					// transport; ordinary SDK JSON transport must preserve the same evidence.
+					wire, err := json.Marshal(result)
+					if err != nil {
+						t.Fatal(err)
+					}
+					transported, err := value.Object(wire)
+					if err != nil {
+						t.Fatal(err)
+					}
+					assertProjectStreamBytes(t, transported, "output", "stdout", stdout)
+					assertProjectStreamBytes(t, transported, "stderr", "stderr", stderr)
+					store, err := r.Validation.executionStore()
+					if err != nil {
+						t.Fatal(err)
+					}
+					ref := value.Obj(got["execution_receipt"])
+					path := filepath.Join(store.Root, "results", value.String(ref["file"]))
+					original, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					envelope, err := value.Object(original)
+					if err != nil {
+						t.Fatal(err)
+					}
+					receipt := value.Obj(envelope["receipt"])
+					assertProjectStreamBytes(t, receipt, "output", "stdout", stdout)
+					assertProjectStreamBytes(t, receipt, "stderr", "stderr", stderr)
+					beforeCalls, err := os.ReadFile(marker)
+					if err != nil {
+						t.Fatal(err)
+					}
+					reopened := &tasks.Store{Root: store.Root, Subject: store.Subject}
+					for i := 0; i < 2; i++ {
+						status, err := reopened.ProjectExecutionStatus(context.Background(), request.ID, id)
+						if err != nil || status["state"] != "terminal" || !value.Equal(status["execution_receipt"], ref) {
+							t.Fatal(status, err)
+						}
+						same, err := reopened.FinishProjectExecution(context.Background(), request.ID, id, value.String(got["execution_id"]), receipt)
+						if err != nil || !value.Equal(same, ref) {
+							t.Fatal(same, err)
+						}
+					}
+					m, err := reopened.Read()
+					if err != nil {
+						t.Fatal(err)
+					}
+					row := value.Obj(value.Obj(m["go_project_executions"])[value.MustDigest([]string{request.ID, id})])
+					attempt := value.Obj(value.List(row["attempts"])[0])
+					attempt["state"] = "pending"
+					delete(attempt, "result")
+					if err = storage.Write(reopened.Manifest(), m); err != nil {
+						t.Fatal(err)
+					}
+					status, err := reopened.ProjectExecutionStatus(context.Background(), request.ID, id)
+					if err != nil || status["state"] != "terminal" || value.Int(status["attempts"]) != 1 || !value.Equal(status["execution_receipt"], ref) {
+						t.Fatal(status, err)
+					}
+					assertProjectStreamBytes(t, value.Obj(status["receipt"]), "output", "stdout", stdout)
+					assertProjectStreamBytes(t, value.Obj(status["receipt"]), "stderr", "stderr", stderr)
+					after, err := os.ReadFile(path)
+					if err != nil || !bytes.Equal(original, after) || value.Hash(after) != ref["hash"] {
+						t.Fatal("original byte artifact replaced", err)
+					}
+					calls, err := os.ReadFile(marker)
+					if err != nil || !bytes.Equal(calls, beforeCalls) {
+						t.Fatal("inspection replayed native tool", err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestProjectExecutionRejectsUnsupportedIdentityEncodingBeforeDispatch(t *testing.T) {
+	t.Parallel()
+	if err := projectTextInputs("unicode-€-\x01", []string{"VALUE=€\x01"}); err != nil {
+		t.Fatal("valid Unicode/control identity narrowed", err)
+	}
+	for _, fixture := range []struct {
+		dir string
+		env []string
+	}{{"bad\xff", nil}, {"valid", []string{"VALUE=\xfe"}}, {"valid", []string{"VALUE=\x00"}}} {
+		if err := projectTextInputs(fixture.dir, fixture.env); err == nil {
+			t.Fatal("unsupported identity normalized")
+		}
+	}
+	if _, err := projectProcessCommand(context.Background(), projectCommand{recipe: "go-format", files: []string{"bad\xff.go"}}); err == nil {
+		t.Fatal("argv bytes normalized")
+	}
+	if _, err := projectInputTree(context.Background(), "bad\xff"); err == nil {
+		t.Fatal("directory bytes normalized")
+	}
+	path := filepath.Join(t.TempDir(), "tool\xff")
+	if err := os.WriteFile(path, []byte("not started"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projectToolIdentity(context.Background(), path); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatal("physical tool identity normalized", err)
 	}
 }

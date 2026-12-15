@@ -14,10 +14,11 @@ import (
 
 // Raw argv is capped at 64 KiB and each output stream at 64 KiB. JSON can
 // expand each byte sixfold. These encoded bounds retain both argv copies,
-// both streams and identity/error fields without truncating their evidence.
+// both streams, their base64 byte prefixes (at most 88 KiB each), and bounded
+// display/identity/error fields without truncating the authoritative evidence.
 const projectIntentBytes = 1 << 20
-const projectReceiptBytes = 2 << 20
-const projectExecutionBytes = 4 << 20
+const projectReceiptBytes = 3 << 20
+const projectExecutionBytes = 5 << 20
 
 func projectExecutionJSON(v any, limit int) ([]byte, error) {
 	data, err := value.Canonical(v)
@@ -75,14 +76,16 @@ func (s *Store) BeginProjectExecution(ctx context.Context, assignment, operation
 // FinishProjectExecution never discards a launch on cancellation or failed
 // acceptance. The caller supplies observed process facts, not semantic success.
 func (s *Store) FinishProjectExecution(ctx context.Context, assignment, operation, id string, receipt value.Map) (value.Map, error) {
-	if receipt == nil {
-		return nil, errors.New("project execution receipt must be an object")
+	var err error
+	receipt, err = projectReceipt(receipt)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := projectExecutionJSON(receipt, projectReceiptBytes); err != nil {
 		return nil, err
 	}
 	var reference value.Map
-	err := s.transaction(ctx, func(m value.Map) error {
+	err = s.transaction(ctx, func(m value.Map) error {
 		key := value.MustDigest([]string{assignment, operation})
 		row := value.Obj(value.Obj(m["go_project_executions"])[key])
 		for _, raw := range value.List(row["attempts"]) {
@@ -175,6 +178,9 @@ func (s *Store) validateProjectExecutions(m value.Map) error {
 					return errors.New("missing or changed immutable project receipt")
 				}
 				envelope, err := value.Object(data)
+				if _, byteErr := projectReceipt(value.Obj(envelope["receipt"])); byteErr != nil {
+					return byteErr
+				}
 				if _, boundErr := projectExecutionJSON(envelope["receipt"], projectReceiptBytes); boundErr != nil {
 					return boundErr
 				}
@@ -221,6 +227,9 @@ func (s *Store) ProjectExecutionStatus(ctx context.Context, assignment, operatio
 			return err
 		}
 		envelope, err := value.Object(data)
+		if _, byteErr := projectReceipt(value.Obj(envelope["receipt"])); byteErr != nil {
+			return byteErr
+		}
 		if _, boundErr := projectExecutionJSON(envelope["receipt"], projectReceiptBytes); boundErr != nil {
 			return boundErr
 		}

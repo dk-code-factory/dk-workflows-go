@@ -20,6 +20,9 @@ import (
 // including ignored/untracked inputs. Administrative Git data is excluded. It
 // records an execution snapshot, not a grant to read these files through tools.
 func projectInputTree(ctx context.Context, directory string) (tasks.SelectedSources, error) {
+	if !utf8.ValidString(directory) {
+		return tasks.SelectedSources{}, errors.New("project directory must be valid UTF-8")
+	}
 	tree := tasks.SelectedSources{Resources: value.Map{}, Routes: value.Map{}, Files: []string{}, Missing: []string{}}
 	remaining, bytesRemaining := 100000, 128<<20
 	var visit func(string, int) error
@@ -301,6 +304,9 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 			}
 			environment = append(environment, "CARGO_NET_OFFLINE=true", "RUSTUP_AUTO_INSTALL=0", "RUSTUP_SKIP_UPDATE_CHECK=1", "CARGO_TARGET_DIR="+filepath.Join(state, "project-cache", value.Hash([]byte(directory))))
 		}
+		if err := projectTextInputs(directory, environment); err != nil {
+			return nil, err
+		}
 		name, _, err := command.arguments()
 		if err != nil {
 			continue
@@ -323,6 +329,7 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 			stdout, stderr := &metadataOutput{limit: 64 << 10}, &metadataOutput{limit: 64 << 10}
 			process, err := runProjectProcess(ctx, directory, *command, environment, tool, stdout, stderr)
 			result := value.Map{"command": value.String(tool["path"]), "arguments": process.Arguments, "exit_status": process.Exit, "output": stdout.String(), "output_truncated": stdout.truncated, "stderr": stderr.String(), "stderr_truncated": stderr.truncated, "process_started": process.Started, "process_joined": process.Joined, "deadline_exceeded": process.Deadline, "canceled": process.Canceled, "route": "local"}
+			err = errors.Join(err, tasks.RetainProjectOutput(result, "output", stdout.Bytes()), tasks.RetainProjectOutput(result, "stderr", stderr.Bytes()))
 			result["stdout_bytes"], result["stderr_bytes"] = stdout.total, stderr.total
 			result["stdout_sha256"], result["stderr_sha256"] = stdout.Digest(), stderr.Digest()
 			if command.recipe == "go-format" && stdout.Len() > 0 {

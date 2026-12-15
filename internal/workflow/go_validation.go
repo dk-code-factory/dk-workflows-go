@@ -145,6 +145,7 @@ func executeGoTest(parent context.Context, directory string, test config.GoTestS
 	stderr := &metadataOutput{limit: 64 << 10}
 	process, err := runProjectProcess(ctx, directory, projectCommand{recipe: "go-test", test: test}, environment, tool, output, stderr)
 	result := value.Map{"command": "go", "arguments": process.Arguments, "selected_test": test, "exit_status": process.Exit, "output": string(output.bytes), "output_truncated": output.truncated, "stderr": stderr.String(), "stderr_truncated": stderr.truncated, "selected_test_ran": output.ran, "selected_test_result": output.terminal, "necessary_compilation": true, "route": "local", "process_started": process.Started, "process_joined": process.Joined, "deadline_exceeded": process.Deadline, "canceled": process.Canceled}
+	err = errors.Join(err, tasks.RetainProjectOutput(result, "output", output.bytes), tasks.RetainProjectOutput(result, "stderr", stderr.Bytes()))
 	stdoutDigest := value.Hash(nil)
 	if output.digest != nil {
 		stdoutDigest = hex.EncodeToString(output.digest.Sum(nil))

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -84,6 +85,9 @@ func projectToolIdentity(ctx context.Context, path string) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !utf8.ValidString(physical) {
+		return nil, errors.New("native tool path must be valid UTF-8")
+	}
 	info, err := os.Stat(physical)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 || info.Size() > 256<<20 {
 		return nil, errors.New("project tool must be a bounded native executable")
@@ -143,6 +147,9 @@ func runProjectProcess(ctx context.Context, directory string, recipe projectComm
 		if err = checkCargoOverrides(directory, environment); err != nil {
 			return result, err
 		}
+	}
+	if err = projectTextInputs(directory, environment); err != nil {
+		return result, err
 	}
 	command, err := projectProcessCommand(ctx, recipe)
 	if err != nil {
@@ -232,6 +239,9 @@ func projectProcessCommand(ctx context.Context, recipe projectCommand) (*exec.Cm
 	}
 	size := 0
 	for _, arg := range args {
+		if !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+			return nil, errors.New("project arguments must be valid UTF-8 without NUL")
+		}
 		size += len(arg)
 		if size > 64<<10 {
 			return nil, errors.New("project arguments exceed execution bound")
@@ -252,4 +262,18 @@ func projectProcessCommand(ctx context.Context, recipe projectCommand) (*exec.Cm
 		return nil, command.Err
 	}
 	return command, nil
+}
+
+// Controller identities use the existing UTF-8 source-name contract. Reject
+// unsupported byte strings before canonical hashing or native dispatch.
+func projectTextInputs(directory string, environment []string) error {
+	if !utf8.ValidString(directory) || strings.ContainsRune(directory, 0) {
+		return errors.New("project directory must be valid UTF-8 without NUL")
+	}
+	for _, entry := range environment {
+		if !utf8.ValidString(entry) || strings.ContainsRune(entry, 0) {
+			return errors.New("project environment must be valid UTF-8 without NUL")
+		}
+	}
+	return nil
 }
