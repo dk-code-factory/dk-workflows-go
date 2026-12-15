@@ -17,7 +17,7 @@ import (
 
 func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate"} {
+	for _, mode := range []string{"clean", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -62,7 +62,11 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				case path == "user":
 					return value.Map{"id": 8}, nil
 				case path == "repos/o/r/pulls/1":
-					return pull(), nil
+					result := pull()
+					if mode == "description" && reviewed > 0 {
+						result["body"] = "Changed review requirements"
+					}
+					return result, nil
 				case strings.Contains(path, "/git/ref/heads/"):
 					return value.Map{"object": value.Map{"sha": head}}, nil
 				case path == "graphql":

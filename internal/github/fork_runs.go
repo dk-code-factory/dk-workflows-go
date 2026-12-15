@@ -37,7 +37,7 @@ func forkRun(ctx context.Context, api API, p Pull, id, attempt int, association 
 		return nil, err
 	}
 	run := value.Obj(raw)
-	if value.Int(run["id"]) != id || value.Int(run["run_attempt"]) != attempt || run["event"] != "pull_request" || run["head_sha"] != p.Head || run["head_branch"] != p.HeadRef || !strings.EqualFold(value.String(value.Obj(run["repository"])["full_name"]), p.Repository) || !strings.EqualFold(value.String(value.Obj(run["head_repository"])["full_name"]), p.HeadRepository) {
+	if !value.Equal(run["id"], id) || !value.Equal(run["run_attempt"], attempt) || run["event"] != "pull_request" || run["head_sha"] != p.Head || run["head_branch"] != p.HeadRef || !strings.EqualFold(value.String(value.Obj(run["repository"])["full_name"]), p.Repository) || !strings.EqualFold(value.String(value.Obj(run["head_repository"])["full_name"]), p.HeadRepository) {
 		return nil, errors.New("fork run identity or attempt changed")
 	}
 	if association {

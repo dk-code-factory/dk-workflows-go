@@ -145,7 +145,11 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 	}
 	// Incoming review cannot grant execution based on a different local source.
 	read := func(ctx context.Context) (string, error) {
-		if err := r.CheckBoundary(ctx, "publication", pin); err != nil {
+		current, err := r.ObserveBoundary(ctx, "publication")
+		if err != nil {
+			return "", err
+		}
+		if err := pin.Check(current, true, true, true); err != nil {
 			return "", err
 		}
 		head, err := tasks.Git(ctx, r.Directory, "rev-parse", "HEAD")
@@ -172,7 +176,7 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 		if err != nil {
 			return "", err
 		}
-		return value.MustDigest(value.Map{"source": source, "feedback": feedback.Report, "setup": setup.Inputs["repository_setup"], "configuration": configuration}), nil
+		return value.MustDigest(value.Map{"source": source, "title": current.Pull.Title, "body": current.Pull.Body, "feedback": feedback.Report, "setup": setup.Inputs["repository_setup"], "configuration": configuration}), nil
 	}
 	initial, err := read(ctx)
 	if err != nil {
@@ -272,7 +276,9 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		return Outcome{}, err
 	}
 	for _, gate := range gates {
-		approved := value.Map{"pull": value.Clone(p), "run_id": gate["id"], "attempt": gate["attempt"], "repository_id": gate["repository_id"], "head_repository_id": gate["head_repository_id"]}
+		identity := p
+		identity.Title, identity.Body = "", ""
+		approved := value.Map{"pull": value.Clone(identity), "run_id": gate["id"], "attempt": gate["attempt"], "repository_id": gate["repository_id"], "head_repository_id": gate["head_repository_id"]}
 		var operation string
 		for _, op := range operations {
 			raw := value.Obj(op["request"])
