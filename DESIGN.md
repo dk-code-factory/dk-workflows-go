@@ -908,8 +908,17 @@ association; offline call counts demonstrate avoided work, not measured savings.
 Private selection questions use the same control transaction and answer transport
 as policy questions, under `go_issue_alternatives_questions`, without modifying
 the immutable policy profile. Their hashes bind task, requirements, comparison
-and previous settled option. Answers retain exact sourced statements and one
-feasible option ID. A separate native resolution assignment must substantiate the
+and previous settled option. When reassessment follows a settled choice, the
+question also binds the original immutable proof hash. Same-requirements source
+refresh preserves that prior binding; an applicable answered question reuses its
+original binding. Historical proofs are verified against their original outcomes
+and native receipts even if current task rows have refreshed. Go compares exact
+material design prose (approach, components, tradeoffs, edges and feasibility /
+complexity / intrusiveness / recommendation rationale), independently of local
+option IDs, scores and refreshed evidence. Changed design prose conservatively
+requires a new sourced choice, including when an option ID is reused. Missing or
+malformed original design evidence cannot establish continuity. Answers retain
+exact sourced statements and one feasible option ID. A separate native resolution assignment must substantiate the
 answer with evidence/checklist/rejection rationale. Missing answers pause affected
 implementation, and automatic selection never prompts. A changed comparison
 cannot use a superseded answer or silently replace a settled choice. Independent

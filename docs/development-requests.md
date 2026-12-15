@@ -189,3 +189,15 @@ PR ownership routing and implementation preparation consume its validated
 alternatives evidence and choices, including an originless request's original
 policy subject. They do not run another whole-problem comparison or treat the
 historical choices as fresh implementation alignment, CI or publication permission.
+
+Explicit native models can come from the transport, the original invocation, or
+saved `dk-workflows:dk-issue-alternatives` agent settings. Saved agent settings use
+the normal user, upstream, repository and invocation precedence. Resolving them
+does not rewrite the original admitted agent controls; an entirely absent model
+still blocks before native work.
+
+After reassessment, Go compares the chosen material design with verified original
+comparison evidence. A reused option ID cannot authorize a different design.
+Changed designs need a sourced selection bound to the previous choice and original
+proof. Source refresh with unchanged requirements retains this binding; an
+unchanged applicable answer retains its original question and evidence.

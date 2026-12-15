@@ -14,30 +14,35 @@ import (
 // binds requirements, compared options and the original settled choice. It is
 // private evidence, separate from the immutable admitted decision-policy profile.
 type SelectionQuestion struct {
-	ID           string           `json:"id"`
-	Governing    string           `json:"governing"`
-	Requirements string           `json:"requirements"`
-	Task         string           `json:"task"`
-	Options      []string         `json:"options"`
-	Previous     string           `json:"previous,omitempty"`
-	Answer       *policies.Answer `json:"answer,omitempty"`
+	ID            string           `json:"id"`
+	Governing     string           `json:"governing"`
+	Requirements  string           `json:"requirements"`
+	Task          string           `json:"task"`
+	Options       []string         `json:"options"`
+	Previous      string           `json:"previous,omitempty"`
+	PreviousProof string           `json:"previous_proof,omitempty"`
+	Answer        *policies.Answer `json:"answer,omitempty"`
 }
 
-func selectionQuestion(task, requirements string, compared value.Map, previous string) SelectionQuestion {
-	q := SelectionQuestion{Requirements: requirements, Task: task, Options: []string{}, Previous: previous}
+func selectionQuestion(task, requirements string, compared value.Map, previous, previousProof string) SelectionQuestion {
+	q := SelectionQuestion{Requirements: requirements, Task: task, Options: []string{}, Previous: previous, PreviousProof: previousProof}
 	for _, raw := range value.List(compared["solutions"]) {
 		m := value.Obj(raw)
 		if m["feasible"] == true {
 			q.Options = append(q.Options, value.String(m["id"]))
 		}
 	}
-	q.Governing = value.MustDigest(value.Map{"task": task, "requirements": requirements, "comparison": compared, "previous": previous})
+	governing := value.Map{"task": task, "requirements": requirements, "comparison": compared, "previous": previous}
+	if previousProof != "" {
+		governing["previous_proof"] = previousProof
+	}
+	q.Governing = value.MustDigest(governing)
 	q.ID = "alternatives-" + q.Governing[:32]
 	return q
 }
 
-func VerifySelectionAuthority(q SelectionQuestion, task, requirements string, compared value.Map, previous string) error {
-	expected := selectionQuestion(task, requirements, compared, previous)
+func VerifySelectionAuthority(q SelectionQuestion, task, requirements string, compared value.Map, previous, previousProof string) error {
+	expected := selectionQuestion(task, requirements, compared, previous, previousProof)
 	answer := q.Answer
 	q.Answer = nil
 	if !value.Equal(q, expected) || answer == nil {
@@ -46,8 +51,8 @@ func VerifySelectionAuthority(q SelectionQuestion, task, requirements string, co
 	return validateSelectionAnswer(expected, *answer)
 }
 
-func SelectionAnswer(ctx context.Context, w *tasks.Workflow, task, requirements string, compared value.Map, previous string) (SelectionQuestion, error) {
-	q := selectionQuestion(task, requirements, compared, previous)
+func SelectionAnswer(ctx context.Context, w *tasks.Workflow, task, requirements string, compared value.Map, previous, previousProof string) (SelectionQuestion, error) {
+	q := selectionQuestion(task, requirements, compared, previous, previousProof)
 	err := w.PolicyControl(ctx, func(m value.Map) error {
 		questions := value.Obj(m["go_issue_alternatives_questions"])
 		if questions == nil {

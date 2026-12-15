@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
@@ -42,6 +43,39 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	prior, err := r.developmentProof(ctx)
 	if err != nil {
 		return Outcome{}, err
+	}
+	// Verify the immutable original outcomes before using any prior choice as
+	// continuity authority, even when current rows are mid-refresh.
+	priorDesigns := map[string]string{}
+	priorQuestions := map[string]alternatives.SelectionQuestion{}
+	if prior != nil {
+		if err = r.verifyDevelopmentProof(ctx, prior, request.ID, value.String(prior["requirements"]), false); err != nil {
+			return Outcome{}, err
+		}
+		for scope, raw := range value.Obj(prior["choices"]) {
+			compared, err := r.developmentComparison(prior, scope)
+			if err != nil {
+				return Outcome{}, err
+			}
+			fingerprint, err := developmentApproach(compared, value.String(raw))
+			if err != nil {
+				return Outcome{}, err
+			}
+			priorDesigns[scope] = fingerprint
+		}
+		err = r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+			for scope, raw := range value.Obj(prior["sources"]) {
+				var q alternatives.SelectionQuestion
+				if err := policies.Decode(value.Obj(m["go_issue_alternatives_questions"])[value.String(value.Obj(raw)["question"])], &q); err != nil {
+					return err
+				}
+				priorQuestions[scope] = q
+			}
+			return nil
+		})
+		if err != nil {
+			return Outcome{}, err
+		}
 	}
 	proof := value.Map{"version": 1, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
 	selectionPolicy := value.Obj(settings.Options["selection"])
@@ -116,6 +150,15 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		}
 		policy := value.Obj(settings.Options["selection"])
 		old := value.String(value.Obj(prior["choices"])[rubricID])
+		if old == "" && len(priorDesigns) > 0 {
+			// A renamed rubric cannot discard the settled whole-problem design.
+			keys := make([]string, 0, len(priorDesigns))
+			for key := range priorDesigns {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			old = value.String(value.Obj(prior["choices"])[keys[0]])
+		}
 		var choice any
 		selectionCheck := func(report value.Map) error {
 			if err := alternatives.Evidence(report); err != nil {
@@ -143,16 +186,36 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		if err = selectionCheck(selected.Report); err != nil {
 			return Outcome{}, err
 		}
-		if choice == nil || old != "" && old != value.String(choice) {
+		continuous := len(priorDesigns) == 0
+		if choice != nil && len(priorDesigns) > 0 {
+			fingerprint, err := developmentApproach(compared, value.String(choice))
+			if err != nil {
+				return Outcome{}, err
+			}
+			if previous, sameScope := priorDesigns[rubricID]; sameScope {
+				continuous = previous == fingerprint
+			} else {
+				continuous = true
+				for _, previous := range priorDesigns {
+					continuous = continuous && previous == fingerprint
+				}
+			}
+		}
+		previous, previousProof := old, ""
+		if prior != nil {
+			previousProof = value.MustDigest(prior)
+		}
+		applicable := false
+		if q, ok := priorQuestions[rubricID]; ok && alternatives.VerifySelectionAuthority(q, request.ID+"/issue-alternatives/"+rubricID, target, compared, q.Previous, q.PreviousProof) == nil {
+			// Reuse the original human authority with its original prior binding.
+			previous, previousProof, applicable = q.Previous, q.PreviousProof, true
+		}
+		if choice == nil || !continuous || applicable {
 			if policy["mode"] == "automatic" {
 				return developmentBlocked(request, "selection", value.Map{"reason": "automatic selection is unresolved; no permission or new choice is inferred"}), nil
 			}
-			previous := old
-			if prior["requirements"] == target {
-				previous = value.String(value.Obj(prior["question_previous"])[rubricID])
-			}
 			value.Obj(proof["question_previous"])[rubricID] = previous
-			q, err := alternatives.SelectionAnswer(ctx, r.Engine.Lifecycle, request.ID+"/issue-alternatives/"+rubricID, target, compared, previous)
+			q, err := alternatives.SelectionAnswer(ctx, r.Engine.Lifecycle, request.ID+"/issue-alternatives/"+rubricID, target, compared, previous, previousProof)
 			if err != nil {
 				return Outcome{}, err
 			}
@@ -276,23 +339,29 @@ func (r *Runtime) RequireDevelopmentAlternatives(ctx context.Context, id, requir
 	if err != nil {
 		return err
 	}
+	return r.verifyDevelopmentProof(ctx, proof, id, requirements, true)
+}
+
+func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, id, requirements string, current bool) error {
 	if proof["request"] != id || proof["requirements"] != requirements || len(value.Obj(proof["choices"])) == 0 {
 		return errors.New("implementation requires current verified issue alternatives")
 	}
 	reports := map[string]value.Map{}
 	questions := value.Map{}
-	err = r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+	history := value.Map{}
+	err := r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
 		if m["state"] == "canceled" {
 			return errors.New("whole-workflow stop prevents alternatives release")
 		}
 		questions = value.Obj(m["go_issue_alternatives_questions"])
+		history = value.Obj(value.Obj(m["go_issue_alternatives"])["history"])
 		for name, raw := range value.Obj(proof["stages"]) {
 			ref := value.Obj(raw)
 			row := value.Obj(value.Obj(m["tasks"])[value.String(ref["task"])])
-			if row["state"] != "succeeded" || !value.Equal(row["result"], ref["result"]) {
+			if current && (row["state"] != "succeeded" || !value.Equal(row["result"], ref["result"])) {
 				return errors.New("alternatives terminal evidence changed")
 			}
-			original, err := r.Engine.Lifecycle.Outcome(row)
+			original, err := r.Engine.Lifecycle.Outcome(value.Map{"result": ref["result"]})
 			if err != nil {
 				return err
 			}
@@ -347,8 +416,24 @@ func (r *Runtime) RequireDevelopmentAlternatives(ctx context.Context, id, requir
 			if q.Answer == nil || q.Requirements != requirements || q.Governing != source["governing"] || q.Answer.Source != source["source"] {
 				return errors.New("alternatives selection lost original human authority")
 			}
-			if err = alternatives.VerifySelectionAuthority(q, id+"/issue-alternatives/"+rubric, requirements, compared, value.String(value.Obj(proof["question_previous"])[rubric])); err != nil {
+			if err = alternatives.VerifySelectionAuthority(q, id+"/issue-alternatives/"+rubric, requirements, compared, value.String(value.Obj(proof["question_previous"])[rubric]), q.PreviousProof); err != nil {
 				return err
+			}
+			if q.PreviousProof != "" {
+				previous := value.Obj(history[q.PreviousProof])
+				if previous == nil || value.MustDigest(previous) != q.PreviousProof {
+					return errors.New("selection lost original previous proof")
+				}
+				found := false
+				for _, choice := range value.Obj(previous["choices"]) {
+					found = found || choice == q.Previous
+				}
+				if !found {
+					return errors.New("selection previous option differs from original proof")
+				}
+				if err = r.verifyDevelopmentProof(ctx, previous, id, value.String(previous["requirements"]), false); err != nil {
+					return err
+				}
 			}
 			selected = reports[fmt.Sprintf("resolution-%d", i)]
 			if selected["mode"] != "manual" || selected["choice"] != q.Answer.Interpretation || selected["user_source"] != q.Answer.Source {
@@ -372,6 +457,57 @@ func (r *Runtime) RequireDevelopmentAlternatives(ctx context.Context, id, requir
 	return nil
 }
 
+// developmentComparison reads only an already verified immutable proof outcome.
+func (r *Runtime) developmentComparison(proof value.Map, scope string) (value.Map, error) {
+	read := func(name string) (value.Map, error) {
+		ref := value.Obj(value.Obj(proof["stages"])[name])
+		raw, err := r.Engine.Lifecycle.Outcome(value.Map{"result": ref["result"]})
+		if err != nil {
+			return nil, err
+		}
+		var out Outcome
+		if err = decodeOutcome(raw, &out); err != nil {
+			return nil, err
+		}
+		return out.Report, nil
+	}
+	assessment, err := read("assessment")
+	if err != nil {
+		return nil, err
+	}
+	for i, raw := range value.List(assessment["rubrics"]) {
+		if value.Obj(raw)["id"] == scope {
+			report, err := read(fmt.Sprintf("comparison-%d", i))
+			if err != nil {
+				return nil, err
+			}
+			return alternatives.AssessedComparison(report, assessment, scope, value.String(proof["requirements"]), false)
+		}
+	}
+	return nil, errors.New("previous selected scope has no original comparison")
+}
+
+// Local option IDs and refreshed scores are not design identity. Exact material
+// design equality is deliberately conservative: changed prose needs a sourced
+// choice rather than a model assertion that two designs are equivalent.
+func developmentApproach(compared value.Map, choice string) (string, error) {
+	for _, raw := range value.List(compared["solutions"]) {
+		option := value.Obj(raw)
+		if option["id"] != choice {
+			continue
+		}
+		design := value.Map{}
+		for _, key := range []string{"approach", "components", "pros", "cons", "handled_edges", "unhandled_edges", "complexity_reason", "intrusiveness_reason", "feasibility_reason", "recommendation_reason"} {
+			if !value.Text(option[key]) {
+				return "", errors.New("previous approach lacks material design evidence")
+			}
+			design[key] = option[key]
+		}
+		return value.MustDigest(design), nil
+	}
+	return "", errors.New("previous chosen approach absent from original comparison")
+}
+
 // DevelopmentAlternatives is consumed by the actual PR routing controller. It
 // follows the manifest's origin reference without moving task keys or treating
 // historical alternatives as fresh CI, implementation alignment or permission.
@@ -379,7 +515,11 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 	if r.PR == "" {
 		return nil, nil
 	}
-	store, err := tasks.New(r.Locations, r.Repository, r.PR, r.Directory)
+	locations := r.Locations
+	if locations.Home == "" && locations.Env == nil && r.Engine != nil {
+		locations = r.Engine.Config.Locations
+	}
+	store, err := tasks.New(locations, r.Repository, r.PR, r.Directory)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +527,7 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 	if err != nil || origin == nil {
 		return nil, err
 	}
-	original, err := plugin.RetainedDevelopment(r.Locations, value.String(origin["request"]))
+	original, err := plugin.RetainedDevelopment(locations, value.String(origin["request"]))
 	if err != nil {
 		return nil, err
 	}
@@ -405,11 +545,11 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 	if !value.Equal(linked, store.Subject) {
 		return nil, errors.New("development origin belongs to another PR")
 	}
-	w, err := tasks.OpenWorkflow(r.Locations, value.String(origin["request"]), r.Directory)
+	w, err := tasks.OpenWorkflow(locations, value.String(origin["request"]), r.Directory)
 	if err != nil {
 		return nil, err
 	}
-	historical := Runtime{Locations: r.Locations, Engine: &Engine{Lifecycle: w}}
+	historical := Runtime{Locations: locations, Engine: &Engine{Lifecycle: w}}
 	proof, err := historical.developmentProof(ctx)
 	if err != nil {
 		return nil, err
@@ -417,7 +557,7 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 	if proof == nil {
 		return nil, errors.New("linked development has no verified issue alternatives")
 	}
-	current, err := plugin.CurrentDevelopment(ctx, r.Locations, value.String(origin["request"]), r.API)
+	current, err := plugin.CurrentDevelopment(ctx, locations, value.String(origin["request"]), r.API)
 	if err != nil {
 		return nil, err
 	}

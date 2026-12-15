@@ -24,6 +24,9 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	multiscope                         bool
+	designA, winner, savedModel        string
+	preparedModels                     map[string]string
 	move                               string
 	originless                         bool
 	bound                              bool
@@ -101,7 +104,7 @@ func issueAssessment() value.Map {
 func issueSolution(id, kind string, rating int) value.Map {
 	m := value.Map{"id": id, "kind": kind, "production_loc": value.Map{"min": 1, "expected": 2, "max": 3, "reason": "bounded"}, "complexity": 10, "intrusiveness": 10, "feasible": true, "recommended": true, "material_doubts": []any{}, "evidence": []any{"issue:7"}, "ratings": value.Map{"quality": rating}, "rating_evidence": value.Map{"quality": "preserves mandatory requirements"}}
 	for _, k := range []string{"approach", "components", "pros", "cons", "handled_edges", "unhandled_edges", "complexity_reason", "intrusiveness_reason", "feasibility_reason", "recommendation_reason"} {
-		m[k] = "evidence for " + k
+		m[k] = id + " evidence for " + k
 	}
 	return m
 }
@@ -110,6 +113,16 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 	path, _ := (config.Loader{Locations: f.loc}).ScopePath("")
 	if err := storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-issue-alternatives": value.Map{"options": value.Map{"selection": value.Map{"mode": f.mode}}}}}); err != nil {
 		f.t.Fatal(err)
+	}
+	if f.savedModel != "" {
+		settings, err := storage.Read(path)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		value.Obj(value.Obj(settings["skill_defaults"])["dk-workflows:dk-issue-alternatives"])["agent"] = value.Map{"model": f.savedModel}
+		if err = storage.Write(path, settings); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 	m, err := plugin.New(context.Background(), f.loc, func(context.Context, string, plugin.Input) (value.Map, error) {
 		return nil, errors.New("unrelated runner")
@@ -126,6 +139,13 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		}
 		w := &SDKWorker{Provider: agents.Codex, Model: "gpt-fixture", Directory: in.Directory, Config: config.Loader{Locations: f.loc}, Repository: in.SelectedDevelopment.Repository}
 		w.OnResult = w.RecordResult
+		w.OnPrepared = func(request Request, agent agents.AgentConfig, _ string) error {
+			if f.preparedModels == nil {
+				f.preparedModels = map[string]string{}
+			}
+			f.preparedModels[request.ID] = agent.Model
+			return nil
+		}
 		w.AssignmentSetup = func(ctx context.Context, p agents.Provider, r Request) (map[string]any, string, error) {
 			return InstallAssignment(ctx, f.runtime, p, r, w.Config, w.Repository, "")
 		}
@@ -149,14 +169,34 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				report["matched_ids"] = []any{}
 			case strings.HasSuffix(assignment, "/assessment"):
 				report = value.Merge(report, issueAssessment())
+				if f.multiscope {
+					second := value.Clone(value.Obj(value.List(report["rubrics"])[0])).(value.Map)
+					second["id"], second["scope"] = "secondary", "whole issue secondary evidence"
+					report["rubrics"] = append(value.List(report["rubrics"]), second)
+				}
 			case strings.Contains(assignment, "/comparison-"):
-				report = value.Merge(report, value.Map{"rubric": "whole", "target_revision": inputs["target_revision"], "alternative_coverage": "all materially distinct whole-problem approaches", "solutions": []any{issueSolution("a", "alternative", 90), issueSolution("b", "smallest", 60)}})
+				a, b := issueSolution("a", "alternative", 90), issueSolution("b", "smallest", 60)
+				if f.multiscope {
+					a["pros"] = value.String(a["pros"]) + " for " + value.String(inputs["rubric"])
+					b["pros"] = value.String(b["pros"]) + " for " + value.String(inputs["rubric"])
+				}
+				if f.designA != "" {
+					a["approach"] = f.designA
+				}
+				if f.winner == "b" {
+					a["ratings"], b["ratings"] = value.Map{"quality": 60}, value.Map{"quality": 90}
+				}
+				report = value.Merge(report, value.Map{"rubric": inputs["rubric"], "target_revision": inputs["target_revision"], "alternative_coverage": "all materially distinct whole-problem approaches", "solutions": []any{a, b}})
 			case strings.Contains(assignment, "/selection-"):
 				var choice any = "a"
+				rejected := "b"
+				if f.winner == "b" {
+					choice, rejected = "b", "a"
+				}
 				if f.mode == "manual" || f.pending {
 					choice = nil
 				}
-				report = value.Merge(report, value.Map{"mode": "auto", "choice": choice, "confident": !f.pending, "sensitivity": "stable under LOC and complexity uncertainty", "reason": "clear quality advantage", "rejection_reasons": value.Map{"b": "weaker edge coverage"}})
+				report = value.Merge(report, value.Map{"mode": "auto", "choice": choice, "confident": !f.pending, "sensitivity": "stable under LOC and complexity uncertainty", "reason": "clear quality advantage", "rejection_reasons": value.Map{rejected: "weaker edge coverage"}})
 			case strings.Contains(assignment, "/resolution-"):
 				answer := value.Obj(inputs["answer"])
 				reject := "b"
@@ -223,7 +263,7 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	for accepted["state"] == "queued" || accepted["state"] == "running" {
-		accepted, err = m.Wait(ctx, value.String(accepted["id"]), time.Second)
+		accepted, err = m.Wait(ctx, value.String(accepted["id"]), 5*time.Second)
 		if err != nil {
 			return nil, err
 		}
@@ -591,5 +631,187 @@ func TestIssueAlternativesRequirementMovementStopsDependents(t *testing.T) {
 	}
 	if !strings.Contains(value.String(status["error"]), "requirements changed during alternatives stage") {
 		t.Fatal(status)
+	}
+}
+
+func issueAlternativesReport(status value.Map) value.Map {
+	return value.Obj(value.Obj(status["result"])["report"])
+}
+func (f *issueAlternativeFixture) answer(q value.Map, choice string) {
+	f.t.Helper()
+	m := f.manager()
+	defer m.Close(context.Background())
+	if _, err := m.Answer(context.Background(), f.id, policies.Answer{Question: value.String(q["id"]), Governing: value.String(q["governing"]), Statement: "Select " + choice + " for this evaluated design", Interpretation: choice}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestIssueAlternativesReusedIDCannotReplaceHumanSettledDesign(t *testing.T) {
+	t.Parallel()
+	f := newIssueAlternativeFixture(t)
+	f.pending, f.sibling = true, true
+	status, err := f.run(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := value.Obj(issueAlternativesReport(status)["question"])
+	f.answer(q, "a")
+	status, err = f.run(&tasks.Continuation{})
+	if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] != true {
+		t.Fatal(status, err)
+	}
+	prior, err := f.last.developmentProof(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := f.last.Engine.Lifecycle.Outcome(value.Map{"result": value.Obj(value.Obj(prior["stages"])["comparison-0"])["result"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pending = false
+	f.body += "\n- [ ] Support streaming input"
+	f.designA = "Replace the settled parser with a streaming state machine"
+	status, err = f.run(&tasks.Continuation{Retry: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := issueAlternativesReport(status)
+	freshQ := value.Obj(report["question"])
+	if report["prerequisite"] != "selection" || report["implementation_prerequisite_verified"] == true || freshQ["id"] == q["id"] || freshQ["previous"] != "a" || freshQ["previous_proof"] != value.MustDigest(prior) {
+		t.Fatal("reused local ID silently replaced human-settled design", status)
+	}
+	if f.calls[f.id+"/unrelated"] != 1 {
+		t.Fatal("affected refresh repeated independent sibling", f.calls)
+	}
+	retained, err := f.last.Engine.Lifecycle.Outcome(value.Map{"result": value.Obj(value.Obj(prior["stages"])["comparison-0"])["result"]})
+	if err != nil || !bytes.Equal(original, retained) {
+		t.Fatal("reassessment changed immutable comparison", err)
+	}
+	control, _ := storage.Read(filepath.Join(f.last.Engine.Lifecycle.Root, "control.json"))
+	row := value.Obj(value.Obj(control["tasks"])[f.id+"/issue-alternatives/comparison-0"])
+	if value.Int(row["retries"]) != 1 || len(value.List(row["attempts"])) == 0 {
+		t.Fatal("design reassessment lost consumed allowance/history", row)
+	}
+	status, err = f.run(&tasks.Continuation{})
+	if err != nil || value.Obj(issueAlternativesReport(status)["question"])["id"] != freshQ["id"] || f.calls[f.id+"/issue-alternatives/comparison-0"] != 2 {
+		t.Fatal("partial refresh lost prior authority or repeated analysis", status, err, f.calls)
+	}
+	var oldOutcome Outcome
+	if err = decodeOutcome(original, &oldOutcome); err != nil {
+		t.Fatal(err)
+	}
+	root, _ := f.loc.Path("tasks")
+	if err = os.Remove(filepath.Join(root, "native-results", value.String(oldOutcome.NativeEvidence["file"]))); err != nil {
+		t.Fatal(err)
+	}
+	status, err = f.run(&tasks.Continuation{})
+	if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] == true || !strings.Contains(value.String(status["error"]), "no such file") || f.calls[f.id+"/issue-alternatives/comparison-0"] != 2 {
+		t.Fatal("missing historical original manufactured continuity or replayed", status, err, f.calls)
+	}
+}
+
+func TestIssueAlternativesSourceRefreshBindsActualPreviousAutomaticChoice(t *testing.T) {
+	t.Parallel()
+	f := newIssueAlternativeFixture(t)
+	path := filepath.Join(f.dir, "parser.go")
+	if err := os.WriteFile(path, []byte("package parser\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "parser.go"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "source fixture"}} {
+		if _, err := tasks.Git(context.Background(), f.dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, err := f.run(nil)
+	if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] != true {
+		t.Fatal(status, err)
+	}
+	prior, err := f.last.developmentProof(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(value.Obj(prior["question_previous"])) != 0 {
+		t.Fatal("fixture did not start with automatic choice", prior)
+	}
+	if err = os.WriteFile(path, []byte("package parser\n// refreshed implementation evidence\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.winner = "b"
+	status, err = f.run(&tasks.Continuation{Retry: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := value.Obj(issueAlternativesReport(status)["question"])
+	if q["previous"] != "a" || q["previous_proof"] != value.MustDigest(prior) || q["requirements"] != prior["requirements"] {
+		t.Fatal("same requirements refresh lost previous settled choice binding", status)
+	}
+	f.answer(q, "b")
+	status, err = f.run(&tasks.Continuation{})
+	if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] != true {
+		t.Fatal(status, err)
+	}
+	settled, _ := f.last.developmentProof(context.Background())
+	status, err = f.run(&tasks.Continuation{})
+	reused, _ := f.last.developmentProof(context.Background())
+	if err != nil || !value.Equal(settled, reused) || value.Obj(value.Obj(reused["sources"])["whole"])["question"] != q["id"] || f.calls[f.id+"/issue-alternatives/resolution-0"] != 1 {
+		t.Fatal("applicable answer lost original previous binding or replayed", status, err)
+	}
+}
+
+func TestIssueAlternativesSavedModelReachesBoundSemanticSDK(t *testing.T) {
+	t.Parallel()
+	f := newIssueAlternativeFixture(t)
+	f.bound, f.savedModel = true, "gpt-saved-alternatives"
+	status, err := f.run(nil)
+	if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] != true {
+		t.Fatal(status, err)
+	}
+	for _, name := range []string{"assessment", "comparison-0", "selection-0"} {
+		if f.preparedModels[f.id+"/issue-alternatives/"+name] != f.savedModel {
+			t.Fatal("saved explicit model did not reach actual SDK", f.preparedModels)
+		}
+	}
+	original, err := plugin.RetainedDevelopment(f.loc, f.id)
+	if err != nil || len(original.Agent) != 0 {
+		t.Fatal("saved stage model rewrote original invocation authority", original, err)
+	}
+}
+
+func TestDevelopmentAlternativesRuntimeLocationsFallbackIsOnlyForUnset(t *testing.T) {
+	t.Parallel()
+	good := storage.Locations{Home: t.TempDir()}
+	r := Runtime{Engine: &Engine{Config: config.Loader{Locations: good}}, Repository: "github.com/o/r", PR: "https://github.com/o/r/pull/9", Directory: t.TempDir()}
+	if proof, err := r.DevelopmentAlternatives(context.Background()); err != nil || proof != nil {
+		t.Fatal("unset runtime did not use configured engine locations", proof, err)
+	}
+	r.Locations = storage.Locations{Home: good.Home, Env: func(key string) string {
+		if key == "XDG_STATE_HOME" {
+			return "relative"
+		}
+		return ""
+	}}
+	if _, err := r.DevelopmentAlternatives(context.Background()); err == nil || !strings.Contains(err.Error(), "XDG_STATE_HOME must be absolute") {
+		t.Fatal("malformed explicit runtime locations silently fell back", err)
+	}
+}
+
+func TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence(t *testing.T) {
+	t.Parallel()
+	f := newIssueAlternativeFixture(t)
+	f.multiscope = true
+	status, err := f.run(nil)
+	if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] != true {
+		t.Fatal(status, err)
+	}
+	before, _ := f.last.developmentProof(context.Background())
+	status, err = f.run(&tasks.Continuation{})
+	after, _ := f.last.developmentProof(context.Background())
+	if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] != true || !value.Equal(before, after) {
+		t.Fatal("unchanged scoped designs lost applicable automatic choice", status, err)
+	}
+	for _, name := range []string{"assessment", "comparison-0", "comparison-1", "selection-0", "selection-1"} {
+		if f.calls[f.id+"/issue-alternatives/"+name] != 1 {
+			t.Fatal("unchanged scoped evidence repeated", f.calls)
+		}
 	}
 }
