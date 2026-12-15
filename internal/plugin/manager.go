@@ -980,6 +980,33 @@ func (m *Manager) workspaceInput(ctx context.Context, id string, in Input) (Inpu
 		return in, err
 	}
 	info, err := workspace.Recover(ctx)
+	// An interrupted source application can precede workspace ownership acceptance.
+	// Reconcile its original task intent by observation before admission; never
+	// create a replacement task, rewrite files or infer ownership from dirt.
+	if info.Directory != "" {
+		repository, _, resolveErr := github.RepositoryContext(ctx, in.Directory, "", in.PR, "")
+		if resolveErr != nil {
+			return in, errors.Join(err, resolveErr)
+		}
+		var store *tasks.Store
+		if in.PR != "" {
+			store, resolveErr = tasks.New(m.locations, repository, in.PR, info.Directory)
+		} else if in.Skill == config.DevelopSkill {
+			if in.SelectedDevelopment != nil {
+				repository = in.SelectedDevelopment.Repository
+			}
+			store, resolveErr = tasks.NewImplementationStore(m.locations, repository, "", info.Directory)
+		}
+		if resolveErr != nil {
+			return in, errors.Join(err, resolveErr)
+		}
+		if store != nil {
+			if reconcileErr := gitstate.ReconcileSourceEdits(ctx, store, workspace, info.Directory); reconcileErr != nil {
+				return in, errors.Join(err, reconcileErr)
+			}
+			info, err = workspace.Recover(ctx)
+		}
+	}
 	if err != nil {
 		return in, err
 	}

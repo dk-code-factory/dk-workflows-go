@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // Validate ownership before resolving configuration. The accepted source keeps
 // repository/upstream scope, while execution and capture use the owned checkout.
 // RepositoryContext still resolves explicit overrides and PR contradictions.
-func runWorkspace(ctx context.Context, loc storage.Locations, input value.Map, run, directory string) (*gitstate.Workspace, string, error) {
+func runWorkspace(ctx context.Context, loc storage.Locations, input value.Map, run, directory string, subjects ...string) (*gitstate.Workspace, string, error) {
 	descriptor, exists := input["managed_workspace"]
 	if !exists {
 		return nil, directory, nil
@@ -28,6 +30,25 @@ func runWorkspace(ctx context.Context, loc storage.Locations, input value.Map, r
 		return nil, "", err
 	}
 	info, err := workspace.Recover(ctx)
+	if info.Directory != "" && len(subjects) == 2 {
+		repository, _, resolveErr := github.RepositoryContext(ctx, source, subjects[0], subjects[1], "")
+		if resolveErr != nil {
+			return nil, "", errors.Join(err, resolveErr)
+		}
+		var store *tasks.Store
+		if subjects[1] != "" {
+			store, resolveErr = tasks.New(loc, repository, subjects[1], info.Directory)
+		} else {
+			store, resolveErr = tasks.NewImplementationStore(loc, repository, "", info.Directory)
+		}
+		if resolveErr != nil {
+			return nil, "", errors.Join(err, resolveErr)
+		}
+		if reconcileErr := gitstate.ReconcileSourceEdits(ctx, store, workspace, info.Directory); reconcileErr != nil {
+			return nil, "", errors.Join(err, reconcileErr)
+		}
+		info, err = workspace.Recover(ctx)
+	}
 	if err != nil {
 		return nil, "", err
 	}

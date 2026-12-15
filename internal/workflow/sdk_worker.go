@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -45,6 +46,7 @@ type SDKWorker struct {
 	BoundedContext bool
 	// prerequisiteDirectory is set only by the repository investigator controller.
 	// It never changes the isolated native directory or broker tool permissions.
+	capacity              *SDKWorker // shared native reservation owner for restricted investigators
 	prerequisiteDirectory string
 	once                  sync.Once
 	slots                 chan struct{}
@@ -95,16 +97,34 @@ func (w *SDKWorker) acquire(ctx context.Context) (func(), error) {
 	}
 }
 func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, error) {
+	if ctx.Value(nativeReuseOnlyKey{}) == true {
+		return Outcome{ID: request.ID}, tasks.ErrReuseRequired
+	}
+	owner := nativeCapacityOwner(w)
+	if activeNativeReservation(ctx, owner) != nil {
+		return Outcome{ID: request.ID}, errors.New("nested native work requires separate admission after the active invocation")
+	}
+	release, err := owner.acquire(ctx)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	reservation := &nativeReservation{owner: owner}
+	result, workErr := func() (Outcome, error) {
+		defer release()
+		return w.executeReserved(context.WithValue(ctx, nativeCapacityKey{}, reservation), request)
+	}()
+	// The native session has terminated before any deferred semantic work starts.
+	// Its editor remains failed and requires explicit refresh/recovery; only the
+	// independent original semantic task may now use the released shared slot.
+	return result, errors.Join(workErr, reservation.drain(ctx))
+}
+
+func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (Outcome, error) {
 	outcome := Outcome{ID: request.ID}
 	request, err := ResolveRole(request)
 	if err != nil {
 		return outcome, err
 	}
-	release, err := w.acquire(ctx)
-	if err != nil {
-		return outcome, err
-	}
-	defer release()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	initialSetup, setupErr := w.repositorySetup(ctx, request)
@@ -377,6 +397,9 @@ func RepositoryTools(directory string, write bool) ([]agents.Tool, error) {
 // ScopedRepositoryTools shares the capture selector with the native broker.
 // Empty scopes expose no source files, including through directory listings.
 func ScopedRepositoryTools(directory string, write bool, request Request) ([]agents.Tool, error) {
+	if write && request.Role != "" && request.Role != "implementation" {
+		return nil, errors.New("source writes require the implementation role")
+	}
 	var freezeErr error
 	request.DecisionPolicies, freezeErr = policies.Freeze(request.DecisionPolicies)
 	if freezeErr != nil {
@@ -401,7 +424,7 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 	}
 	allowed := func(name string) bool {
 		logical := filepath.ToSlash(filepath.Clean(name))
-		return sourceSelected(logical, paths) && (admitted == nil || admitted[logical])
+		return sourceSelected(logical, paths) && (admitted == nil || admitted[logical] || request.implementation.ownedRead(logical))
 	}
 	root, e = filepath.Abs(root)
 	if e != nil {
@@ -476,7 +499,11 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		if end > len(lines) {
 			end = len(lines)
 		}
-		return value.Map{"path": args.Path, "sha256": value.Hash(data), "offset": args.Offset, "total_lines": len(lines), "lines": lines[args.Offset:end]}, ctx.Err()
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, err
+		}
+		return value.Map{"path": args.Path, "mode": uint32(info.Mode().Perm()), "sha256": value.Hash(data), "offset": args.Offset, "total_lines": len(lines), "lines": lines[args.Offset:end]}, ctx.Err()
 	}}}
 	tools = append(tools, agents.Tool{Name: "list_files", Description: "List bounded logical repository source paths within the assigned selection", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 		var args struct {
@@ -520,8 +547,14 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 				}
 				candidates = selection.Files
 			}
+			candidates = append(candidates, request.implementation.ownedReadPaths()...)
 			sort.Strings(candidates)
+			seenCandidates := map[string]bool{}
 			for _, name := range candidates {
+				if seenCandidates[name] {
+					continue
+				}
+				seenCandidates[name] = true
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
@@ -529,6 +562,13 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 					continue
 				}
 				if _, err := resolve(name, true); err != nil {
+					if errors.Is(err, os.ErrNotExist) && request.implementation != nil {
+						missing, resolveErr := resolve(name, false)
+						relative, relativeErr := filepath.Rel(root, missing)
+						if resolveErr == nil && relativeErr == nil && request.implementation.ownedAbsent(filepath.ToSlash(relative)) {
+							continue
+						}
+					}
 					return nil, err
 				}
 				if len(files) >= args.Limit {
@@ -573,14 +613,28 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		}
 		return value.Map{"files": files, "truncated": truncated}, nil
 	}})
+	if write && request.implementation != nil {
+		tools = append(tools, implementationTool(root, request))
+	}
 	if write {
-		tools = append(tools, agents.Tool{Name: "write_file", Description: "Write source bytes only if expected SHA-256 still matches (empty hash requires a new file)", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": 8388608}, "expected_sha256": map[string]any{"type": "string"}}, "required": []string{"path", "content", "expected_sha256"}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+		tools = append(tools, agents.Tool{Name: "write_file", Description: "Write source bytes only if expected SHA-256 still matches (empty hash requires a new file)", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "content": map[string]any{"type": "string", "maxLength": 8388608}, "expected_sha256": map[string]any{"type": "string"}, "expected_mode": map[string]any{"type": "integer"}}, "required": []string{"path", "content", "expected_sha256"}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 			var args struct {
 				Path, Content string
-				Expected      string `json:"expected_sha256"`
+				Expected      string  `json:"expected_sha256"`
+				ExpectedMode  *uint32 `json:"expected_mode"`
 			}
 			if e := json.Unmarshal(b, &args); e != nil {
 				return nil, e
+			}
+			if request.implementation != nil {
+				if args.ExpectedMode == nil {
+					return nil, errors.New("managed writes require exact expected_mode from read_file")
+				}
+				kind, mode := "modify", *args.ExpectedMode
+				if args.Expected == "" {
+					kind, mode = "add", 0644
+				}
+				return applyImplementationEffect(ctx, root, request, fileEffect{Kind: kind, Path: args.Path, Expected: args.Expected, ExpectedMode: *args.ExpectedMode, Content: args.Content, Mode: mode})
 			}
 			path, e := resolve(args.Path, false)
 			if e != nil {
@@ -600,15 +654,19 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 			if len(args.Content) > 8<<20 {
 				return nil, errors.New("source content exceeds limit")
 			}
-			rootLock, lockErr := repositoryEditLock(filepath.Join(root, ".source-effect"))
-			if lockErr != nil {
-				return nil, lockErr
+			state := request.sourceEditState
+			if state == "" {
+				state, e = storage.Default().Path("tasks")
+				if e != nil {
+					return nil, e
+				}
 			}
-			rootUnlock, lockErr := storage.Lock(ctx, rootLock)
-			if lockErr != nil {
-				return nil, lockErr
+			unlock, e := gitstate.LockSourceEdits(ctx, state, root, []string{path})
+			if e != nil {
+				return nil, e
 			}
-			defer rootUnlock()
+			defer unlock()
+
 			creationGateChecked := false
 			if args.Expected == "" {
 				action := policies.Action{Boundary: "apply", Changes: []policies.Change{{Path: filepath.ToSlash(filepath.Clean(args.Path)), Kind: "add", After: value.Hash([]byte(args.Content)), AfterMode: 0644}}, Evidence: value.MustDigest(value.Map{"path": path, "expected": args.Expected})}
@@ -628,17 +686,7 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 					return nil, e
 				}
 			}
-			lockPath, e := repositoryEditLock(path)
-			if e != nil {
-				return nil, e
-			}
-			if lockPath != rootLock {
-				unlock, err := storage.Lock(ctx, lockPath)
-				if err != nil {
-					return nil, err
-				}
-				defer unlock()
-			}
+
 			previous, mode, e := storage.ReadRegular(path, 8<<20)
 			if errors.Is(e, os.ErrNotExist) {
 				mode = 0644

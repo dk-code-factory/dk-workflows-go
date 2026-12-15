@@ -22,11 +22,12 @@ import (
 const recordGrace = 5 * time.Second
 
 type ManagedWorker struct {
-	Worker   Worker
-	Store    *tasks.Store
-	Spec     func(context.Context, Request) (value.Map, error)
-	Start    tasks.StartOptions
-	Recovery *RecoveryState
+	captureAdmission func(tasks.Capture) error // private controller pin, before any task mutation
+	Worker           Worker
+	Store            *tasks.Store
+	Spec             func(context.Context, Request) (value.Map, error)
+	Start            tasks.StartOptions
+	Recovery         *RecoveryState
 }
 
 // RecoveryState shares consumption of one explicit recovery request across the
@@ -80,6 +81,11 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	request, captured, start, e := w.prepare(ctx, request)
 	if e != nil {
 		return Outcome{ID: request.ID}, e
+	}
+	if w.captureAdmission != nil {
+		if err := w.captureAdmission(captured); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 	}
 	// Workflow continuation targets only already attempted work. A global retry
 	// or recovery request cannot consume allowances for newly eligible siblings.
@@ -165,6 +171,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 				return Outcome{}, err
 			}
 			out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
+			out.NativeEvidence = value.Obj(value.Obj(native["invocation"])["native_result"])
 			out.Evidence = value.String(out.NativeReceipt["taskId"])
 		}
 		if request.Validate != nil {
@@ -183,6 +190,16 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{ID: request.ID}, err
 		}
 	}
+	// A candidate can only affect capture preparation. Store.Start has now
+	// independently admitted the exact refresh under its original locked limits.
+	request.sourceReassessment, request.sourceReassessmentChanged = false, false
+	if request.editAllowed {
+		request.implementation = &implementationSession{store: w.Store, capture: captured, claim: value.String(claim["id"]), baseline: request.editBaseline}
+		request.implementation.ownedReads = map[string]bool{}
+		for path := range value.Obj(request.editBaseline["owned_reads"]) {
+			request.implementation.ownedReads[path] = true
+		}
+	}
 	result, workErr := w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), request)
 	result.Historical = request.ReviewerPhase != ""
 	if workErr == nil && result.Complete && request.Validate != nil {
@@ -195,6 +212,9 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	// claim and output available for explicit recovery, rather than accepting it.
 	captureCtx, captureCancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)
 	defer captureCancel()
+	if ctx.Err() != nil {
+		captureCtx = context.WithValue(captureCtx, nativeReuseOnlyKey{}, true)
+	}
 	current, e := w.Spec(captureCtx, request)
 	if e != nil {
 		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, e))
@@ -227,7 +247,10 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			if value.Obj(result.NativeReceipt["cost"])["status"] == "completed" {
 				state = "completed"
 			}
-			reference, _ := w.Store.PrimaryReceiptReference(captureCtx, fresh, result.Original, result.NativeReceipt)
+			reference, receiptErr := w.Store.PrimaryReceiptReference(captureCtx, fresh, result.Original, result.NativeReceipt)
+			if receiptErr == nil {
+				result.NativeEvidence = reference
+			}
 			binding["invocation"] = value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt, "native_result": reference}
 			observations, e = value.Canonical(binding)
 			if e != nil {
@@ -267,6 +290,10 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 	if err != nil {
 		return request, tasks.Capture{}, start, err
 	}
+	request, err = w.prepareSourceReassessment(ctx, request)
+	if err != nil {
+		return request, tasks.Capture{}, start, err
+	}
 	if request.ReviewerPhase != "" {
 		if start.Run == "" {
 			return request, tasks.Capture{}, start, errors.New("scheduled reviewers require --run for retained phase completion")
@@ -303,6 +330,8 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		}
 	}
 	request.Checklist = value.Obj(spec["go_checklist"])
+	request.editAllowed = spec["go_source_write"] == true
+	request.editBaseline = value.Obj(spec["go_edit_baseline"])
 	captured, err := tasks.CaptureSpec(ctx, spec)
 	if err != nil {
 		return request, captured, start, err
@@ -432,6 +461,7 @@ func restoredTerminal(saved value.Map, id string) (Outcome, error) {
 			return out, err
 		}
 		out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
+		out.NativeEvidence = value.Obj(value.Obj(native["invocation"])["native_result"])
 		out.Evidence = value.String(out.NativeReceipt["taskId"])
 	}
 	return out, nil
@@ -537,8 +567,9 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		}
 		request = fresh
 	}
-	if !d.ReadOnly {
-		return nil, errors.New("managed editing requires an output-effect receipt; use explicit task recording until that port is verified")
+	if !d.ReadOnly && request.Role != "implementation" {
+		// Reviewers retain ordinary read-only captures even in an edit-capable workflow.
+		d.ReadOnly = true
 	}
 	execution := value.Map{}
 	if d.Execution != nil {
@@ -622,11 +653,21 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		}
 		resources[name] = resource
 	}
+	var editBaseline value.Map
+	if !d.ReadOnly {
+		resources, routes, editBaseline, e = d.projectImplementationSources(ctx, request, resources, routes)
+		if e != nil {
+			return nil, e
+		}
+	}
 	invocation := value.Map{"skill": request.Invocation.Skill, "instructions": request.Invocation.Instructions, "options": request.Invocation.Options, "agent": request.Invocation.Agent, "behavior": request.Invocation.Behavior, "required": request.Invocation.Required}
 	if request.Invocation.Schedule != "" {
 		invocation["schedule"] = request.Invocation.Schedule
 	}
 	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
+	if !d.ReadOnly {
+		payload["source_write_contract"] = "source-effects-v1"
+	}
 	if request.development != nil {
 		payload["development_authority"] = request.development.payload()
 		payload["development_policy_clarifications"] = request.developmentClarifications
@@ -666,7 +707,14 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		instructions = "Perform the assigned semantic leaf using the captured options and source evidence"
 	}
 	spec := value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
+	if d.Store.Subject["subject_kind"] == "repository" {
+		spec["subject_kind"] = "repository"
+		delete(spec, "pr")
+	}
 	spec["go_prepared_inputs"] = request.Inputs
+	if !d.ReadOnly {
+		spec["go_source_write"], spec["go_edit_baseline"] = true, editBaseline
+	}
 	spec["go_checklist"] = tasks.CompletionChecklist()
 	if sourcePaths(request) != nil {
 		paths := make([]any, 0, len(scopedFiles))
@@ -693,4 +741,39 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		spec["go_reviewer_identity"] = value.MustDigest(assignment)
 	}
 	return spec, nil
+}
+
+// This is evidence preparation, not refresh authority. In particular it cannot
+// replace an unfinished claim or authorize a worker; ValidateRefresh and Start
+// still compare governing controls and charge the original retained allowances.
+func (w *ManagedWorker) prepareSourceReassessment(ctx context.Context, r Request) (Request, error) {
+	r.sourceReassessment, r.sourceReassessmentChanged = false, false
+	if r.Role != "implementation" || r.implementation != nil || !(w.Start.Retry || tasks.Continued(ctx).Retry) {
+		return r, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return r, err
+	}
+	skill := r.Invocation.Skill
+	if skill == "" {
+		skill = "dk-workflows-go:leaf"
+	}
+	key := tasks.Key(w.Store.Subject, r.ID, skill, nil)
+	manifest, err := w.Store.Read()
+	if err != nil {
+		return r, err
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[key])
+	if entry["claim"] != nil || entry["invalidated"] != nil || entry["checklist"] != nil || entry["go_reviewer_phase"] != nil || entry["result"] == nil {
+		return r, nil
+	}
+	saved, err := w.Store.Saved(entry)
+	if err != nil {
+		return r, err
+	}
+	old := tasks.Capture{Key: key, Subject: w.Store.Subject, Components: value.Obj(entry["components"]), Fingerprint: value.String(saved["fingerprint"]), Cacheable: true}
+	if w.Store.Describe(old, entry)["reusable"] == true {
+		r.sourceReassessment = true
+	}
+	return r, nil
 }

@@ -154,6 +154,9 @@ func (s *Store) Read() (value.Map, error) {
 		} else if entry["claim"] != nil {
 			return nil, errors.New("active native claim has no attempt history")
 		}
+		if err := s.validateSourceEdits(key, entry); err != nil {
+			return nil, err
+		}
 		if _, err := s.completion(entry); err != nil {
 			return nil, err
 		}
@@ -290,7 +293,12 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 	return r
 }
 
+// ErrReuseRequired means an admission permits only a proven current result.
+var ErrReuseRequired = errors.New("current immutable result unavailable; native work requires separate admission")
+
 type StartOptions struct {
+	// ReuseOnly forbids new claims, attempts, recovery or allowance reservations.
+	ReuseOnly                 bool
 	Run, Cycle, Recover, Head string
 	Retry, CIRepair, CIRerun  bool
 	// Fresh bypasses a completed result. It never bypasses active claims,
@@ -315,6 +323,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 	e := s.transaction(ctx, func(m value.Map) error {
 		entries := value.Obj(m["entries"])
 		entry := value.Obj(entries[c.Key])
+
 		if entry == nil {
 			entry = value.Map{"key": c.Key, "attempts": []any{}}
 			entries[c.Key] = entry
@@ -353,6 +362,14 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 					return errors.New("invalid retained native evidence; preserve original claims and allowances")
 				}
 			}
+		}
+		if o.ReuseOnly {
+			described := s.Describe(c, entry)
+			if o.Fresh || o.Refresh || !value.Bool(described["reusable"]) {
+				return ErrReuseRequired
+			}
+			result = value.Merge(described, value.Map{"action": "reuse"})
+			return nil
 		}
 		if c.Checklist != nil && entry["claim"] == nil && entry["result"] != nil {
 			saved, err := s.Saved(entry)

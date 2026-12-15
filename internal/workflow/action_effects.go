@@ -86,32 +86,7 @@ func verifySourceEffects(before, after tasks.SelectedSources, changes []policies
 // Source-only callbacks cannot claim a clean effect after index/history changes.
 // Observe and preserve the actual post-state rather than attempting rollback.
 func sourceIndexEvidence(ctx context.Context, directory string) (value.Map, error) {
-	var err error
-	directory, err = filepath.Abs(directory)
-	if err != nil {
-		return nil, err
-	}
-	for parent := directory; ; parent = filepath.Dir(parent) {
-		if _, err := os.Lstat(filepath.Join(parent, ".git")); err == nil {
-			observed, err := gitstate.InspectWorkspace(ctx, parent)
-			if err != nil {
-				return nil, err
-			}
-			entries := value.Map{}
-			for path, file := range observed.Files {
-				if len(file.Index) > 0 {
-					entries[path] = file.Index
-				}
-			}
-			return value.Map{"head": observed.Head, "ref": observed.Ref, "staged": observed.Staged, "entries": entries}, nil
-		} else if !os.IsNotExist(err) {
-			return nil, err
-		}
-		if filepath.Dir(parent) == parent {
-			break
-		}
-	}
-	return value.Map{"kind": "no-git-index"}, nil
+	return gitstate.SourceIndexEvidence(ctx, directory)
 }
 
 // Check known effect endpoints against the same capability selection as brokered
@@ -197,34 +172,7 @@ func resolveDeclaredEffects(ctx context.Context, directory string, request Reque
 // Root metadata and full directory modes belong to source-effect proof only.
 // projectInputTree keeps legacy kind-only directory records for ordinary captures.
 func sourceEffectTree(ctx context.Context, directory string) (tasks.SelectedSources, error) {
-	tree, err := projectInputTree(ctx, directory)
-	if err != nil {
-		return tree, err
-	}
-	// Add directory permissions/special bits to the effect tree without changing
-	// ordinary project capture, and never follow a newly replaced link.
-	for path, resource := range tree.Resources {
-		if value.Obj(resource)["kind"] != "directory" {
-			continue
-		}
-		info, err := os.Lstat(filepath.Join(directory, filepath.FromSlash(path)))
-		if err != nil {
-			return tree, err
-		}
-		if !info.IsDir() {
-			return tree, errors.New("source-effect directory changed during observation")
-		}
-		tree.Resources[path] = value.Map{"kind": "directory", "mode": sourceDirectoryMode(info)}
-	}
-	info, err := os.Stat(directory)
-	if err != nil {
-		return tree, err
-	}
-	if !info.IsDir() {
-		return tree, errors.New("source-effect root is not a directory")
-	}
-	tree.Resources["."] = value.Map{"kind": "source-root", "mode": sourceDirectoryMode(info)}
-	return tree, ctx.Err()
+	return tasks.SourceEffectTree(ctx, directory)
 }
 
 func sourceDirectoryMode(info os.FileInfo) uint32 {

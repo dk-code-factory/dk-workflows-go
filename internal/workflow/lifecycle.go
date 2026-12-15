@@ -7,6 +7,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -41,8 +42,75 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 	if freezeErr != nil {
 		return nil, freezeErr
 	}
-	if write && r.Workspace != nil {
-		return nil, errors.New("managed workspace writes require the output-effect controller")
+	if write && r.Workspace != nil && request.implementation == nil {
+		return nil, errors.New("managed workspace writes require the active output-effect task capability")
+	}
+	if write && request.Role != "implementation" {
+		return nil, errors.New("source writes require the implementation role")
+	}
+	if write && request.implementation == nil {
+		locations := r.Locations
+		if locations.Home == "" && locations.Env == nil && r.Engine != nil {
+			locations = r.Engine.Config.Locations
+		}
+		if locations.Home == "" && locations.Env == nil {
+			locations = storage.Default()
+		}
+		request.sourceEditState, err = locations.Path("tasks")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if request.implementation != nil {
+		request.implementation.workspace = r.Workspace
+		request.implementation.authority = func(ctx context.Context, action policies.Action) error {
+			if r.Engine != nil && r.Engine.DevelopmentGate != nil {
+				if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
+					return err
+				}
+			}
+			if r.Engine != nil && r.Engine.Lifecycle != nil {
+				if err := r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+					if m["state"] == "canceled" {
+						return errors.New("whole-workflow stop prevents source effects")
+					}
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
+			if err := r.CheckWorkspace(ctx, "editing"); err != nil {
+				return err
+			}
+			if consumed, selected := request.Inputs["repository_setup"]; selected {
+				fresh, err := r.RefreshSetupContext(ctx, request)
+				if err != nil {
+					return err
+				}
+				if !value.Equal(fresh.Inputs["repository_setup"], consumed) {
+					return errors.New("consumed repository setup changed before source effect")
+				}
+			}
+			if consumed, exists := request.Inputs["repository_decisions"]; exists {
+				fresh, err := r.selectDecisionContext(ctx, request)
+				if err != nil {
+					return err
+				}
+				if !value.Equal(value.Obj(consumed)["selection_fingerprint"], value.Obj(fresh.Inputs["repository_decisions"])["selection_fingerprint"]) {
+					return errors.New("consumed repository decision/knowledge changed before source effect")
+				}
+				if err = r.checkSourceDecisionScope(ctx, request, action, consumed); err != nil {
+					return err
+				}
+			}
+			if r.PR != "" {
+				if request.lifecycle == nil {
+					return errors.New("source effect requires current lifecycle preparation")
+				}
+				return r.CheckBoundary(ctx, "editing", *request.lifecycle)
+			}
+			return nil
+		}
 	}
 	request = r.bindActionGate(request, ctx)
 	// The source journal observes the same Runtime authority before terminal
@@ -153,7 +221,7 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		return nil, errors.New("PR writes require controller lifecycle preparation")
 	}
 	for i := range tools {
-		if tools[i].Name != "write_file" {
+		if tools[i].Name != "write_file" && tools[i].Name != "apply_file_effect" {
 			continue
 		}
 		execute := tools[i].Execute

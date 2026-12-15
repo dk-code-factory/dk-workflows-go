@@ -26,7 +26,15 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 }
 
 type Request struct {
+	sourceReassessment        bool // preparation only; locked task admission still required
+	sourceReassessmentChanged bool
+	sourceEditState           string              // private shared lock namespace; never native assignment input
+	workspace                 *gitstate.Workspace // private controller capability, never assignment input
+	implementation            *implementationSession
+	editBaseline              value.Map
+	editAllowed               bool
 	decisionAssessment        bool
+	decisionQuery             value.Map // exact controller-selected query, excluding mutable catalog generations
 	actionGate                *decisionActionBoundary
 	sourceEffectObservation   func(context.Context) (value.Map, error)
 	development               *developmentAuthority
@@ -83,7 +91,8 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
-	DevelopmentGate func(context.Context, Request) error
+	DevelopmentGate  func(context.Context, Request) error
+	ReconcileEffects func(context.Context) error
 	// Lifecycle is enabled by the plugin for a retained request. ExecutionIdentity
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
@@ -178,6 +187,11 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	if e.ReconcileEffects != nil {
+		if err := e.ReconcileEffects(ctx); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+	}
 	if e.Workspace != nil {
 		if err := e.Workspace.Check(ctx, "admission"); err != nil {
 			return Outcome{ID: request.ID, State: "blocked"}, err
@@ -636,6 +650,7 @@ func (e *Engine) leaf(ctx context.Context, request Request) (Outcome, error) {
 }
 
 func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, error) {
+	request.workspace = e.Workspace
 	request, err := bindStageInputs(request)
 	if err != nil {
 		return request, err
@@ -643,6 +658,12 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	request, err = ResolveRole(request)
 	if err != nil {
 		return request, err
+	}
+	if managed, ok := e.Worker.(*ManagedWorker); ok {
+		request, err = managed.prepareSourceReassessment(ctx, request)
+		if err != nil {
+			return request, err
+		}
 	}
 	if (request.Role == "implementation" || request.Role == "coding") && e.Lifecycle != nil {
 		development := false

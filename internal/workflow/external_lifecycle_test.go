@@ -109,7 +109,7 @@ func TestExternalLifecycleWriteToolChecksBeforeAndAfterEffect(t *testing.T) {
 			t.Parallel()
 			f := &externalFixture{}
 			r := externalRuntime(t, f)
-			request, err := r.RefreshStageContext(context.Background(), Request{})
+			request, err := r.RefreshStageContext(context.Background(), Request{Role: "implementation"})
 			if err != nil {
 				t.Fatal(err)
 			}

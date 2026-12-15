@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Run the complete CI Go inventory, partitioning the workflow package only."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+
+class CoverageError(RuntimeError):
+    pass
+
+
+def objects(text):
+    decoder = json.JSONDecoder()
+    while text.strip():
+        text = text.lstrip()
+        item, end = decoder.raw_decode(text)
+        yield item
+        text = text[end:]
+
+
+def validate_assignment(catalog, plan):
+    expected = Counter((package, name) for package, names in catalog.items() for name in names)
+    assigned = Counter((package, name) for group in plan for package, names in group.items() for name in names)
+    if assigned != expected or any(count != 1 for count in assigned.values()):
+        raise CoverageError("missing/duplicate test assignment")
+    assigned_packages = Counter(package for group in plan for package in group)
+    if set(assigned_packages) != set(catalog):
+        raise CoverageError("missing/unknown package assignment")
+    for package, names in catalog.items():
+        if not names and assigned_packages[package] != 1:
+            raise CoverageError("empty-test package must execute once")
+
+
+def make_plan(catalog, split_package, target_size):
+    rest = {package: names for package, names in catalog.items() if package != split_package}
+    plan = [rest] if rest else []
+    names = catalog[split_package]
+    count = max(1, math.ceil(len(names) / target_size))
+    plan.extend({split_package: names[index::count]} for index in range(count))
+    validate_assignment(catalog, plan)
+    return plan
+
+
+def events(log):
+    for line in Path(log).read_text().splitlines():
+        if not line.strip():
+            continue
+        yield json.loads(line)
+
+
+def validate_execution(expected, rows):
+    runs = Counter()
+    terminals = Counter()
+    package_terminals = {}
+    dispositions = []
+    for event in rows:
+        package, name, action = event.get("Package"), event.get("Test"), event.get("Action")
+        if name and action in ("run", "pass", "skip", "fail"):
+            dispositions.append({"package": package, "test": name, "action": action})
+        if name and "/" not in name:
+            if action == "run":
+                runs[(package, name)] += 1
+            elif action in ("pass", "skip", "fail"):
+                terminals[(package, name)] += 1
+        if not name and action in ("pass", "skip", "fail"):
+            if package in package_terminals:
+                raise CoverageError("duplicate package terminal")
+            package_terminals[package] = action
+    wanted = Counter((package, name) for package, names in expected.items() for name in names)
+    if runs != wanted or terminals != wanted:
+        raise CoverageError("missing/duplicate/unassigned test execution or terminal")
+    if set(package_terminals) != set(expected) or any(state == "fail" for state in package_terminals.values()):
+        raise CoverageError("missing/failed package terminal")
+    if any(row["action"] == "fail" for row in dispositions):
+        raise CoverageError("failed test disposition")
+    return {"top_level_runs": [{"package": p, "test": n} for p, n in sorted(runs)],
+            "dispositions": dispositions, "package_terminals": package_terminals}
+
+
+def validated_profile(args):
+    # Only the two existing Linux job profiles may reach discovery/execution.
+    # Normalization accepts the workflow's separated timeout argument without
+    # accepting extra flags, duplicate controls or a mismatched race mode.
+    normalized = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token in ("-count", "-timeout", "-parallel"):
+            index += 1
+            if index == len(args):
+                raise CoverageError("missing CI test control value")
+            token += "=" + args[index]
+        normalized.append(token)
+        index += 1
+    profiles = {
+        "linux-race": (["-race", "-count=1", "-timeout=240s", "-parallel=8"], True, 240),
+        "linux-go122": (["-count=1", "-timeout=120s"], False, 120),
+    }
+    selected = next(((name, race, timeout) for name, (flags, race, timeout) in profiles.items()
+                     if sorted(normalized) == sorted(flags)), None)
+    if selected is None:
+        raise CoverageError("unsupported CI test controls")
+    forbidden = {"-run", "-skip", "-list", "-fuzz", "-fuzztime", "-fuzzminimizetime",
+                 "-short", "-bench", "-benchtime", "-count", "-timeout", "-parallel",
+                 "-race", "-cpu", "-shuffle", "-failfast", "-json", "-vet",
+                 "-cover", "-covermode", "-coverpkg"}
+    for flag in shlex.split(os.environ.get("GOFLAGS", "")):
+        name = flag.split("=", 1)[0].replace("-test.", "-", 1)
+        if name in forbidden:
+            raise CoverageError("ambient Go test filter/control")
+    return selected
+
+
+def run_ci(report_dir, args, target_size=48):
+    if target_size < 1:
+        raise CoverageError("invalid partition size")
+    profile, race, command_timeout = validated_profile(args)
+    report_dir = Path(report_dir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    if any(report_dir.iterdir()):
+        raise CoverageError("refuse to overwrite CI evidence")
+    report = {"schema": 1, "state": "discovering", "complete": False,
+              "cwd": str(Path.cwd()), "args": args, "target_size": target_size,
+              "profile": profile, "race": race,
+              "per_command_timeout_seconds": command_timeout, "commands": []}
+    manifest = report_dir / "manifest.json"
+
+    def save():
+        temporary = manifest.with_suffix(".tmp")
+        temporary.write_text(json.dumps(report, indent=2) + "\n")
+        temporary.replace(manifest)
+
+    def command(argv):
+        number = len(report["commands"])
+        log = report_dir / ("command-%03d.jsonl" % number)
+        print("CI Go command: " + shlex.join(argv), flush=True)
+        started = time.monotonic()
+        with log.open("w") as output:
+            process = subprocess.Popen(argv, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+            timed_out = False
+            try:
+                code = process.wait(timeout=command_timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                os.killpg(process.pid, signal.SIGKILL)
+                code = process.wait()
+        row = {"argv": argv, "exit": code, "timed_out": timed_out,
+               "elapsed_seconds": time.monotonic() - started, "log": str(log),
+               "sha256": hashlib.sha256(log.read_bytes()).hexdigest()}
+        report["commands"].append(row)
+        save()
+        return row
+
+    save()
+    try:
+        listed = command(["go", "list", *(["-race"] if race else []), "-json", "./..."])
+        if listed["exit"] != 0:
+            raise CoverageError("Go package discovery failed")
+        packages = list(objects(Path(listed["log"]).read_text()))
+        imports = [package["ImportPath"] for package in packages]
+        if not imports or len(imports) != len(set(imports)):
+            raise CoverageError("empty/duplicate Go package inventory")
+        split = [package["ImportPath"] for package in packages
+                 if Path(package["Dir"]).resolve() == (Path.cwd() / "internal/workflow").resolve()]
+        if len(split) != 1:
+            raise CoverageError("workflow package identity unavailable")
+        report["packages"] = [{"import_path": p["ImportPath"], "directory": p["Dir"]} for p in packages]
+        discovery = command(["go", "test", "-json", *args, "-list=.", "./..."])
+        if discovery["exit"] != 0:
+            raise CoverageError("Go test discovery failed")
+        catalog = {package: [] for package in imports}
+        package_terminal = {}
+        for event in events(discovery["log"]):
+            package = event.get("Package")
+            if event.get("Test") and event.get("Action") == "run":
+                raise CoverageError("test executed during inventory discovery")
+            if event.get("Action") == "output":
+                for line in event.get("Output", "").splitlines():
+                    if re.fullmatch(r"(?:Test|Example|Fuzz)\S*", line):
+                        if package not in catalog or line in catalog[package]:
+                            raise CoverageError("unknown/duplicate listed test")
+                        catalog[package].append(line)
+            if not event.get("Test") and event.get("Action") in ("pass", "skip", "fail"):
+                if package in package_terminal:
+                    raise CoverageError("duplicate inventory package terminal")
+                package_terminal[package] = event["Action"]
+        if set(package_terminal) != set(imports) or "fail" in package_terminal.values():
+            raise CoverageError("incomplete Go package discovery dispositions")
+        catalog = {package: sorted(names) for package, names in catalog.items()}
+        plan = make_plan(catalog, split[0], target_size)
+        report.update(inventory=catalog, plan=plan, state="running", results=[])
+        save()
+        for group in plan:
+            # Other packages run without a per-test filter. Every workflow top
+            # level appears in one anchored alternative; all its subtests and
+            # fuzz seeds retain the normal Go test execution semantics.
+            names = group.get(split[0])
+            selection = [] if names is None else ["-run=^(?:" + "|".join(re.escape(name) for name in names) + ")$"]
+            if names == []:
+                selection = ["-run=^$"]
+            executed = command(["go", "test", "-json", *args, *selection, *sorted(group)])
+            parsed = list(events(executed["log"]))
+            executed["observed_dispositions"] = [{k: event[k] for k in ("Package", "Test", "Action") if k in event}
+                                                  for event in parsed if event.get("Action") in ("run", "pass", "skip", "fail")]
+            save()
+            if executed["exit"] != 0:
+                raise CoverageError("Go test command failed; coverage incomplete")
+            result = validate_execution(group, parsed)
+            report["results"].append(result)
+            save()
+        actual = Counter((row["package"], row["test"]) for result in report["results"] for row in result["top_level_runs"])
+        expected = Counter((package, name) for package, names in catalog.items() for name in names)
+        if actual != expected:
+            raise CoverageError("final missing/duplicate coverage")
+        report.update(state="passed", complete=True)
+        save()
+        print("CI Go coverage complete: %d packages, %d top-level tests/examples/fuzz targets" % (len(catalog), sum(map(len, catalog.values()))))
+        return 0
+    except Exception as error:
+        report.update(state="failed", complete=False, error=str(error))
+        save()
+        print("CI Go validation failed: " + str(error), file=sys.stderr)
+        return 1
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--report-dir", required=True)
+    parser.add_argument("--target-size", type=int, default=48)
+    parser.add_argument("args", nargs=argparse.REMAINDER)
+    options = parser.parse_args()
+    args = options.args[1:] if options.args[:1] == ["--"] else options.args
+    try:
+        return run_ci(options.report_dir, args, options.target_size)
+    except Exception as error:
+        print("CI Go admission failed: " + str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

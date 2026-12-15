@@ -121,7 +121,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if err != nil {
 			return err
 		}
-		managedWorkspace, contextDirectory, err = runWorkspace(ctx, loc, runInput, *run, *directory)
+		managedWorkspace, contextDirectory, err = runWorkspace(ctx, loc, runInput, *run, *directory, *repo, *pr)
 		if err != nil {
 			return err
 		}
@@ -642,21 +642,28 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		controller.Bind()
 		worker.ToolsContext = func(ctx context.Context, r workflow.Request) ([]agents.Tool, error) {
-			return controller.RepositoryToolsContext(ctx, *write && r.Role == "implementation", r)
+			return controller.RepositoryToolsContext(ctx, (*write || request.Invocation.Skill == config.DevelopSkill) && r.Role == "implementation", r)
 		}
 		if request.Invocation.Skill != config.DevelopSkill {
 			if e = engine.Preflight(request); e != nil {
 				return e
 			}
 		}
-		if *pr != "" {
-			store, e := tasks.New(loc, *repo, *pr, *directory)
+		if *pr != "" || request.Invocation.Skill == config.DevelopSkill {
+			var store *tasks.Store
+			var e error
+			if *pr != "" {
+				store, e = tasks.New(loc, *repo, *pr, *directory)
+			} else {
+				store, e = tasks.NewImplementationStore(loc, *repo, "", *directory)
+			}
 			if e != nil {
 				return e
 			}
-			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write, Refresh: controller.RefreshConsumedContext, Execution: func(r workflow.Request) (value.Map, error) {
+			definition := workflow.LeafDefinition{Store: store, Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, ReadOnly: !*write && request.Invocation.Skill != config.DevelopSkill, Refresh: controller.RefreshConsumedContext, Execution: func(r workflow.Request) (value.Map, error) {
 				return worker.ExecutionIdentity(r, *reuseContract), nil
 			}}
+			controller.Effects = store
 			engine.Worker = &workflow.ManagedWorker{Recovery: recovery, Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
 		}
 		if input["retained_workflow"] == true {
