@@ -159,8 +159,10 @@ func (p *integrationPublisher) Send(ctx context.Context, operation value.Map) (a
 	}
 	r := p.runtime
 	// Check again immediately before Git negotiates the remote ref transaction.
-	// No force/reset/rebase option is available. Git rejects non-fast-forward
-	// external movement; pre/post GitHub reads expose remaining cross-service races.
+	// The exact old-ref lease rejects deletion or movement during negotiation.
+	// ControllerPush independently requires a descendant of that retained OID.
+	// GitHub lifecycle/permission observations remain separate from Git's CAS;
+	// they do not make cross-service changes or ABA transitions atomic.
 	if err = p.Check(ctx, operation, false); err != nil {
 		return nil, err
 	}
@@ -174,7 +176,7 @@ func (p *integrationPublisher) Send(ctx context.Context, operation value.Map) (a
 			return value.Map{"state": "not-started", "reason": err.Error()}, err
 		}
 	}
-	receipt, err := tasks.ControllerPush(ctx, r.Directory, remote, value.String(a["commit"]), "refs/heads/"+value.String(expected["head_ref"]))
+	receipt, err := tasks.ControllerPush(ctx, r.Directory, remote, value.String(a["commit"]), "refs/heads/"+value.String(expected["head_ref"]), value.String(expected["head"]))
 	if r.integrationFault != nil {
 		err = errors.Join(err, r.integrationFault("after-push"))
 	}

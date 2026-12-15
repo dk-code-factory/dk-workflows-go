@@ -826,3 +826,239 @@ func TestIntegrationRepairAggregateBoundAcrossRetainedPhases(t *testing.T) {
 		t.Fatal("original accepted phase changed", err)
 	}
 }
+
+func TestIntegrationPreservedFormerOwnedPathStaysForeignAcrossIntegrations(t *testing.T) {
+	t.Parallel()
+	for _, committedConflict := range []bool{false, true} {
+		t.Run(fmt.Sprint(committedConflict), func(t *testing.T) {
+			ctx := context.Background()
+			w, dir, base := integrationFixture(t)
+			ours := integrationExternal(t, w, base, "a", "committed managed ancestor\n")
+			initial, err := w.PlanIntegration(ctx, integrationSource(ours, base))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.ApplyIntegration(ctx, initial.ID, integrationAllow, nil); err != nil {
+				t.Fatal(err)
+			}
+			before, err := w.Snapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(dir, "a"), []byte("accepted owned edit\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			after, err := inspectWorkspaceWithModes(ctx, dir, &before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = w.AcceptOwned(ctx, before, after, []string{"a"}); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(dir, "a"), []byte("foreign staged bytes\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tasks.Git(ctx, dir, "add", "a"); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(dir, "a"), []byte("foreign working bytes\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Chmod(filepath.Join(dir, "a"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			foreign, err := inspectWorkspaceWithModes(ctx, dir, &after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			disjoint := integrationExternal(t, w, ours, "b", "disjoint foreign commit\n")
+			first, err := w.PlanIntegration(ctx, integrationSource(disjoint, base))
+			if err != nil || !value.Equal(first.ForeignPreserved, []string{"a"}) {
+				t.Fatal("disjoint preservation", err)
+			}
+			if _, err = w.ApplyIntegration(ctx, first.ID, integrationAllow, nil); err != nil {
+				t.Fatal(err)
+			}
+			r, err := w.load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt := r.Receipt
+			if _, err = w.Recover(ctx); err != nil {
+				t.Fatal(err)
+			}
+			parent := disjoint
+			if committedConflict {
+				parent = base
+			}
+			overlap := integrationExternal(t, w, parent, "a", "later external a\n")
+			plan, err := w.PlanIntegration(ctx, integrationSource(overlap, base))
+			var conflict *IntegrationConflictError
+			if err == nil || errors.As(err, &conflict) || !strings.Contains(err.Error(), "foreign") {
+				t.Fatal("foreign path became write/semantic repair authority", plan.ConflictKind, err)
+			}
+			current, err := inspectWorkspaceWithModes(ctx, dir, &foreign)
+			if err != nil || !value.Equal(current.Files["a"], foreign.Files["a"]) || current.Staged["a"] != foreign.Staged["a"] || current.Head != disjoint {
+				t.Fatal("foreign bytes/index/mode/ref changed", err)
+			}
+			r, err = w.load()
+			if err != nil || r.Receipt != receipt || r.Integration != first.ID {
+				t.Fatal("restrictive outcome rewrote receipt history", err)
+			}
+			if err = w.CheckSourceOwnership(ctx, []string{"a"}); err == nil {
+				t.Fatal("recovery lost foreign exclusion")
+			}
+			if _, err = tasks.Git(ctx, dir, "merge-base", "--is-ancestor", ours, "HEAD"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tasks.Git(ctx, dir, "cat-file", "-e", overlap+"^{commit}"); err != nil {
+				t.Fatal("foreign commit lost", err)
+			}
+		})
+	}
+}
+
+func TestIntegrationObjectFormatsPreserveOwnedAndConflictDeletion(t *testing.T) {
+	t.Parallel()
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run(format, func(t *testing.T) {
+			for _, conflictDelete := range []bool{false, true} {
+				t.Run(fmt.Sprint(conflictDelete), func(t *testing.T) {
+					ctx := context.Background()
+					source := t.TempDir()
+					if _, err := tasks.Git(ctx, source, "init", "--quiet", "--object-format="+format); err != nil {
+						t.Fatal(err)
+					}
+					for _, p := range []string{"a", "b"} {
+						if err := os.WriteFile(filepath.Join(source, p), []byte(p+"\n"), 0644); err != nil {
+							t.Fatal(err)
+						}
+					}
+					for _, args := range [][]string{{"add", "."}, {"-c", "user.name=Original", "-c", "user.email=original@example.invalid", "commit", "--quiet", "-m", "Original"}} {
+						if _, err := tasks.Git(ctx, source, args...); err != nil {
+							t.Fatal(err)
+						}
+					}
+					base, err := Resolve(ctx, source, "HEAD", "commit")
+					if err != nil {
+						t.Fatal(err)
+					}
+					w, err := PrepareWorkspace(ctx, storage.Locations{Home: t.TempDir()}, strings.Repeat("e", 32), source, value.Hash([]byte(t.Name())))
+					if err != nil {
+						t.Fatal(err)
+					}
+					info, err := w.Recover(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					dir := info.Directory
+					before, err := w.Snapshot(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = os.Remove(filepath.Join(dir, "a")); err != nil {
+						t.Fatal(err)
+					}
+					if !conflictDelete {
+						if _, err = tasks.Git(ctx, dir, "add", "a"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					after, err := InspectWorkspace(ctx, dir)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = w.AcceptOwned(ctx, before, after, []string{"a"}); err != nil {
+						t.Fatal(err)
+					}
+					path := "b"
+					if conflictDelete {
+						path = "a"
+					}
+					head := integrationExternal(t, w, base, path, "external change\n")
+					sourcePin := integrationSource(head, base)
+					plan, err := w.PlanIntegration(ctx, sourcePin)
+					if conflictDelete {
+						var conflict *IntegrationConflictError
+						if !errors.As(err, &conflict) || plan.ConflictKind != "working" {
+							t.Fatal("expected delete/modify original", err)
+						}
+						if err = w.ResolveIntegrationConflicts(ctx, plan.ID, []IntegrationResolution{{Path: "a", Delete: true, Evidence: value.Hash([]byte("original deletion proposal"))}}); err != nil {
+							t.Fatal(err)
+						}
+						plan, err = w.PlanIntegration(ctx, sourcePin)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err = w.ApplyIntegration(ctx, plan.ID, integrationAllow, nil); err != nil {
+						t.Fatal(err)
+					}
+					if _, err = os.Stat(filepath.Join(dir, "a")); !errors.Is(err, os.ErrNotExist) {
+						t.Fatal("owned deletion lost", err)
+					}
+					if !conflictDelete {
+						if raw, err := tasks.Git(ctx, dir, "ls-files", "--", "a"); err != nil || len(raw) != 0 {
+							t.Fatal("staged deletion lost", err)
+						}
+					}
+					if _, err = tasks.Git(ctx, dir, "merge-base", "--is-ancestor", head, "HEAD"); err != nil {
+						t.Fatal(err)
+					}
+					if _, err = w.Recover(ctx); err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestIntegrationForeignChangeBlocksPendingOriginalRepair(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	before, err := w.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "a"), []byte("owned original\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	after, err := InspectWorkspace(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.AcceptOwned(ctx, before, after, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	head := integrationExternal(t, w, base, "a", "external original\n")
+	plan, err := w.PlanIntegration(ctx, integrationSource(head, base))
+	var conflict *IntegrationConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "a"), []byte("later foreign bytes\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.CheckIntegrationRepairOwnership(ctx, plan.ID); err == nil {
+		t.Fatal("foreign preimage dispatched original repair")
+	}
+	proposal := []IntegrationResolution{{Path: "a", Content: "resolution\n", Mode: 0644, Evidence: value.Hash([]byte("original repair"))}}
+	if err = w.ResolveIntegrationConflicts(ctx, plan.ID, proposal); err == nil {
+		t.Fatal("foreign preimage admitted original repair")
+	}
+	record, err := w.loadIntegration(plan.ID)
+	if err != nil || record.State != "conflict" || len(record.Resolutions) != 0 {
+		t.Fatal("failed proposal changed original", err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "a"), []byte("owned original\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.CheckIntegrationRepairOwnership(ctx, plan.ID); err != nil {
+		t.Fatal("restored exact original blocked", err)
+	}
+	if err = w.ResolveIntegrationConflicts(ctx, plan.ID, proposal); err != nil {
+		t.Fatal(err)
+	}
+}

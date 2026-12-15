@@ -12,13 +12,16 @@ objects, foreign authors, trailers and reachable ancestry remain intact. The
 controller uses `merge-tree`, `commit-tree` and a private index to calculate the
 committed tree separately from owned staged and working overlays. Uncommitted
 owned bytes never enter the integration commit. No reset, rebase, stash, clean or
-force push runs. Configured external merge drivers remain unsupported and are
+history replacement runs. Configured external merge drivers remain unsupported and are
 rejected before a driver command can execute.
 
 Foreign staged, unstaged and untracked work can remain when disjoint from the
 integration. Its exact bytes, ordinary modes and index entries are preserved and
-recorded as foreign, never adopted as managed write authority. Overlapping foreign
-or unknown state blocks affected work. Symlink and unsupported resource changes
+recorded in the ownership receipt chain as foreign. That retained exclusion takes
+precedence over historical owned-path names during subsequent integration plans,
+conflict proposal admission and apply, as well as managed source edits. Advancing
+the observed workspace does not adopt those foreign bytes. Overlapping foreign or
+unknown state blocks affected work, including after recovery. Symlink and unsupported resource changes
 remain restrictive; unrelated existing symlinks can be preserved. Parent routes,
 original directory identities, file preimages and modes are checked under the
 existing physical source locks. File replacement is atomic; creation uses a
@@ -77,16 +80,23 @@ or unproven state remains uncertain and is never replayed. Historical applied
 integrations remain history when subsequent owned work is accepted.
 
 Publication of a required integration merge uses the existing publication journal,
-the owning request's push permission and exact push gate. A normal non-force push
-negotiates the remote ref; current PR and permission reads run before and after.
+the owning request's push permission and exact push gate. An existing-ref push
+uses `--force-with-lease=<ref>:<retained expected OID>` together with an independent
+check that the proposed commit descends from that exact OID. The lease is a
+conditional ref update, not permission to replace history or create a branch.
+Deletion or movement observed by Git during negotiation rejects the send. Current
+PR and permission reads still run before and after.
 Its bounded native execution receipt retains argv, PID, exit, output prefixes,
 complete-stream counts and hashes, including when the response is uncertain.
 Recovery observes the exact remote commit or proves it is an ancestor of a newer
 remote head before another attempt. It never resends an unresolved push. A later
 head still requires fresh integration and head-bound CI/readiness proof. An
 unpublished local merge cannot pass CI for the older remote head. GitHub APIs and
-Git transport do not share an atomic transaction, so cross-service races remain
-explicit errors and require reobservation.
+Git transport do not share an atomic transaction. The conditional Git update
+protects the observed old ref; GitHub lifecycle and permission observations have
+separate observation windows. Detected mismatches require reobservation. These
+checks cannot detect every intervening change that returns to the same state
+(an ABA change), or make permissions and the Git ref update atomic.
 
 Closed/merged PRs, deleted head repositories/branches, permission loss, unavailable
 APIs/checks and unresolved effects stop dependent work. Reopening or replacing a

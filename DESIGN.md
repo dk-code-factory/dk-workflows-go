@@ -1331,8 +1331,10 @@ ownership and parent identities to exact committed/index/working trees. Private
 object refs retain original conflict and candidate evidence. Native Git computes
 three-way trees off-checkout; bounded file effects and per-path index updates
 preserve unrelated foreign work. Ref CAS retains every original ancestor. Applied
-integration receipts extend the existing ownership chain while foreign-preserved
-endpoints remain excluded from later write authority.
+integration receipts extend the existing ownership chain. Receipt-derived foreign
+exclusions override historical owned-path names in later plans, conflict proposal
+admission and apply, including recovery; advancing Expected never grants authority
+over preserved foreign bytes.
 
 Actual editing, CI, publication and readiness routes supply the current accepted
 Request. Conflicts use bounded path- and phase-specific read-only semantic children, native
@@ -1350,8 +1352,11 @@ attempt. Partial effects are uncertain and never replayed. Narrow integration
 publication uses the existing journal and original push authority, retains native
 execution evidence even on uncertain sends, and observes reachability before any
 retry. New local integration revisions cannot inherit old remote-head CI/ready
-proof. GitHub pre/post observations expose remaining races without claiming an
-atomic transaction across Git, GitHub and outside writers. Full commit-series,
+proof. Publication requires a descendant of the retained expected remote OID and
+an exact existing-ref Git lease; deletion or movement at negotiation rejects the
+send. GitHub pre/post observations remain separate: they can detect observed
+mismatches but cannot detect every ABA change or provide an atomic transaction
+across Git, GitHub and outside writers. Full commit-series,
 draft and iteration orchestration remain later work. See
 [external integration](docs/external-integration.md) for bounds and recovery.
 

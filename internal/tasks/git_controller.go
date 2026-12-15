@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -62,8 +64,18 @@ func (b *controllerGitOutput) Write(data []byte) (int, error) {
 
 // ControllerPush retains bounded byte-accurate native execution evidence. The
 // publication journal persists intent before this function can be reached.
-func ControllerPush(ctx context.Context, directory, remote, commit, ref string) (value.Map, error) {
-	argv := []string{"-C", directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "push", "--porcelain", remote, commit + ":" + ref}
+func ControllerPush(ctx context.Context, directory, remote, commit, ref, expected string) (value.Map, error) {
+	validOID := regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	if !validOID.MatchString(expected) || !validOID.MatchString(commit) || len(commit) != len(expected) || strings.Trim(expected, "0") == "" || strings.Trim(commit, "0") == "" || !strings.HasPrefix(ref, "refs/heads/") {
+		return nil, errors.New("existing-ref push requires exact valid expected and descendant commit identities")
+	}
+	if _, err := ControllerGit(ctx, directory, "", nil, "check-ref-format", ref); err != nil {
+		return nil, err
+	}
+	if _, err := ControllerGit(ctx, directory, "", nil, "merge-base", "--is-ancestor", expected, commit); err != nil {
+		return nil, errors.New("controller push would replace expected ancestry")
+	}
+	argv := []string{"-C", directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "push", "--porcelain", "--force-with-lease=" + ref + ":" + expected, remote, commit + ":" + ref}
 	command := exec.CommandContext(ctx, "git", argv...)
 	stdout, stderr := &controllerGitOutput{digest: sha256.New()}, &controllerGitOutput{digest: sha256.New()}
 	command.Stdout, command.Stderr = stdout, stderr

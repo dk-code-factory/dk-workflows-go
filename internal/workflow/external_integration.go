@@ -327,6 +327,9 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 }
 
 func (r *Runtime) repairExternalConflict(ctx context.Context, parent Request, plan gitstate.IntegrationPlan) error {
+	if err := r.Workspace.CheckIntegrationRepairOwnership(ctx, plan.ID); err != nil {
+		return err
+	}
 	if r.Engine == nil || r.Engine.Worker == nil {
 		return &gitstate.IntegrationConflictError{Plan: plan}
 	}

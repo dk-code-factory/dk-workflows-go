@@ -334,6 +334,9 @@ func integrationCommit(ctx context.Context, dir, tree string, parents ...string)
 	return id, err
 }
 func integrationIndexTree(ctx context.Context, dir, index, head string, files map[string]IntegrationFile) (string, error) {
+	if !oid.MatchString(head) {
+		return "", errors.New("integration index requires an exact admitted object identity")
+	}
 	if _, err := controllerGit(ctx, dir, index, nil, "read-tree", head); err != nil {
 		return "", err
 	}
@@ -348,7 +351,7 @@ func integrationIndexTree(ctx context.Context, dir, index, head string, files ma
 		mode, blob := f.Mode, f.Blob
 		if blob == "" {
 			mode = "0"
-			blob = strings.Repeat("0", 40)
+			blob = strings.Repeat("0", len(head))
 		}
 		fmt.Fprintf(&input, "%s %s\t%s%c", mode, blob, p, 0)
 	}
@@ -443,9 +446,35 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 		}
 		id = record.Plan.Previous
 	}
+	foreign, err := w.protectedForeignPaths(ctx, r)
+	if err != nil {
+		return plan, err
+	}
+	for _, p := range changedWorkspacePaths(*r.Expected, legacyBefore) {
+		foreign[p] = true
+	}
+	for p := range foreign {
+		plan.ForeignPreserved = append(plan.ForeignPreserved, p)
+	}
+	sort.Strings(plan.ForeignPreserved)
+	checkForeign := func(paths []string) error {
+		for _, path := range paths {
+			for protected := range foreign {
+				if integrationPathsOverlap(path, protected) {
+					return fmt.Errorf("integration conflicts with foreign path %s", protected)
+				}
+			}
+		}
+		return nil
+	}
 	workingModes := map[string]uint32{}
 	resolve := func(kind, tree string, conflicts []IntegrationConflict) (string, []IntegrationConflict, error) {
 		plan.ConflictKind = kind
+		for _, conflict := range conflicts {
+			if err := checkForeign([]string{conflict.Path}); err != nil {
+				return "", nil, err
+			}
+		}
 		if len(conflicts) == 0 {
 			return tree, conflicts, nil
 		}
@@ -530,15 +559,6 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 	for _, p := range r.Owned {
 		owned[p] = true
 	}
-	foreign := map[string]bool{}
-	for _, p := range changedWorkspacePaths(*r.Expected, legacyBefore) {
-		foreign[p] = true
-	}
-	plan.ForeignPreserved = []string{}
-	for p := range foreign {
-		plan.ForeignPreserved = append(plan.ForeignPreserved, p)
-	}
-	sort.Strings(plan.ForeignPreserved)
 	overlays := map[string]IntegrationFile{}
 	staged := map[string]IntegrationFile{}
 	for p, state := range before.Files {
@@ -653,6 +673,9 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
+	if err := checkForeign(paths); err != nil {
+		return plan, err
+	}
 	if len(paths) > 256 {
 		return plan, errors.New("integration effects exceed 256 paths")
 	}
@@ -859,6 +882,9 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 	if gate == nil {
 		return result, errors.New("integration requires current controller and scoped decision authority")
 	}
+	if err := w.checkSourceOwnership(ctx, r, paths); err != nil {
+		return result, err
+	}
 	if err = w.verifyIdentity(ctx, r); err != nil {
 		return result, err
 	}
@@ -962,7 +988,7 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 	if err != nil || !value.Equal(current, plan.After) {
 		return fail(errors.Join(err, errors.New("integration postimage differs; preserve all effects")))
 	}
-	if err = w.acceptIntegration(&r, record); err != nil {
+	if err = w.acceptIntegration(ctx, &r, record); err != nil {
 		return fail(err)
 	}
 	if fault != nil {
@@ -1145,7 +1171,7 @@ func applyIntegrationFile(ctx context.Context, dir string, c IntegrationChange, 
 	}
 	return os.Rename(temp.Name(), path)
 }
-func (w *Workspace) acceptIntegration(r *workspaceRecord, record integrationRecord) error {
+func (w *Workspace) acceptIntegration(ctx context.Context, r *workspaceRecord, record integrationRecord) error {
 	plan := record.Plan
 	if value.Equal(r.Expected, &plan.After) && r.Base == plan.Commit {
 		return nil
@@ -1153,8 +1179,9 @@ func (w *Workspace) acceptIntegration(r *workspaceRecord, record integrationReco
 	if value.MustDigest(*r.Expected) != plan.OwnershipBefore || r.Receipt != plan.ReceiptBefore {
 		return errors.New("integration lost original ownership preimage")
 	}
-	// The original ownership chain stays intact. Foreign preserved paths are
-	// explicitly evidence, never included in the new owned-path set.
+	// The historical owned-path union stays intact for receipt verification.
+	// Foreign-preserved receipts override that historical set when deriving
+	// current write/repair authority; retaining a name never adopts new bytes.
 	paths := []string{}
 	owned := map[string]bool{}
 	for _, p := range r.Owned {
@@ -1163,6 +1190,9 @@ func (w *Workspace) acceptIntegration(r *workspaceRecord, record integrationReco
 	for _, c := range plan.Changes {
 		paths = append(paths, c.Path)
 		owned[c.Path] = true
+	}
+	if err := w.checkSourceOwnership(ctx, *r, paths); err != nil {
+		return err
 	}
 	receipt := value.Map{"schema": 1, "before": value.MustDigest(*r.Expected), "after": value.MustDigest(plan.After), "paths": paths, "previous": r.Receipt, "integration": plan.ID, "foreign_preserved": plan.ForeignPreserved}
 	id, err := w.saveEvidence("receipts", receipt)
@@ -1220,7 +1250,7 @@ func (w *Workspace) ReconcileIntegration(ctx context.Context) (IntegrationResult
 		return result, err
 	}
 	if value.Equal(current, p.After) && record.AfterParents != nil && verifyIntegrationParents(r.Directory, record.AfterParents) == nil {
-		if err = w.acceptIntegration(&r, record); err != nil {
+		if err = w.acceptIntegration(ctx, &r, record); err != nil {
 			return result, err
 		}
 		record.State = "applied"
@@ -1256,6 +1286,49 @@ type IntegrationResolution struct {
 	Proof         IntegrationRepairProof
 }
 
+// CheckIntegrationRepairOwnership verifies current foreign exclusions and the
+// affected original preimages before a semantic assignment can be dispatched.
+func (w *Workspace) CheckIntegrationRepairOwnership(ctx context.Context, id string) error {
+	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := w.load()
+	if err != nil {
+		return err
+	}
+	record, err := w.loadIntegration(id)
+	if err != nil {
+		return err
+	}
+	if r.Integration != id {
+		return errors.New("repair lost current integration original")
+	}
+	return w.checkIntegrationRepairOwnership(ctx, r, record.Plan)
+}
+func (w *Workspace) checkIntegrationRepairOwnership(ctx context.Context, r workspaceRecord, plan IntegrationPlan) error {
+	paths := []string{}
+	for _, conflict := range plan.Conflicts {
+		paths = append(paths, conflict.Path)
+	}
+	if err := w.checkSourceOwnership(ctx, r, paths); err != nil {
+		return err
+	}
+	current, err := inspectWorkspaceWithModes(ctx, r.Directory, &plan.Before)
+	if err != nil {
+		return err
+	}
+	for _, changed := range changedWorkspacePaths(plan.Before, current) {
+		for _, path := range paths {
+			if integrationPathsOverlap(changed, path) {
+				return fmt.Errorf("foreign change invalidated original repair preimage: %s", path)
+			}
+		}
+	}
+	return nil
+}
+
 // ResolveIntegrationConflicts retains independently accepted bounded proposals.
 // It writes only immutable Git objects; source effects still require all current
 // action/lifecycle gates when the resulting plan is applied.
@@ -1275,6 +1348,9 @@ func (w *Workspace) ResolveIntegrationConflicts(ctx context.Context, id string, 
 	}
 	if r.Integration != id || (record.State != "conflict" && record.State != "resolved") {
 		return errors.New("repair no longer matches current original conflict")
+	}
+	if err := w.checkIntegrationRepairOwnership(ctx, r, record.Plan); err != nil {
+		return err
 	}
 	if len(resolutions) != len(record.Plan.Conflicts) || len(resolutions) > 32 {
 		return errors.New("repair must cover exactly the bounded conflict assignment")
@@ -1456,8 +1532,10 @@ func IntegrationCommitChanges(ctx context.Context, directory, before, after stri
 
 // CheckSourceOwnership keeps preserved foreign dirty files outside every later
 // managed write capability. Adoption as an unchanged observation never becomes
-// ownership. Committed clean files can be assigned normally; active foreign
-// staged/unstaged/untracked effects remain protected.
+// ownership. The same receipt-derived exclusion is consumed by integration
+// planning, conflict proposal admission and apply, including after recovery.
+// Committed clean files can be assigned normally; active foreign staged,
+// unstaged, untracked and ordinary-mode effects remain protected.
 func (w *Workspace) CheckSourceOwnership(ctx context.Context, paths []string) error {
 	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
 	if err != nil {
@@ -1471,20 +1549,37 @@ func (w *Workspace) CheckSourceOwnership(ctx context.Context, paths []string) er
 	return w.checkSourceOwnership(ctx, r, paths)
 }
 func (w *Workspace) checkSourceOwnership(ctx context.Context, r workspaceRecord, paths []string) error {
+	protected, err := w.protectedForeignPaths(ctx, r)
+	if err != nil {
+		return err
+	}
+	for path := range protected {
+		for _, endpoint := range paths {
+			if integrationPathsOverlap(endpoint, path) {
+				return fmt.Errorf("source effect targets preserved foreign work: %s", path)
+			}
+		}
+	}
+	return nil
+}
+func integrationPathsOverlap(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+func (w *Workspace) protectedForeignPaths(ctx context.Context, r workspaceRecord) (map[string]bool, error) {
 	protected := map[string]bool{}
 	seen := map[string]bool{}
 	for receipt, depth := r.Receipt, 0; receipt != ""; depth++ {
 		if depth >= 100000 {
-			return errors.New("workspace receipt chain exceeds bound")
+			return nil, errors.New("workspace receipt chain exceeds bound")
 		}
 		m, err := w.readEvidence("receipts", receipt)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, raw := range value.List(m["foreign_preserved"]) {
 			path := value.String(raw)
 			if !safeWorkspacePath(path) {
-				return errors.New("damaged preserved foreign path evidence")
+				return nil, errors.New("damaged preserved foreign path evidence")
 			}
 			if !seen[path] {
 				protected[path] = true
@@ -1500,32 +1595,27 @@ func (w *Workspace) checkSourceOwnership(ctx context.Context, r workspaceRecord,
 		receipt = value.String(m["previous"])
 	}
 	if len(protected) == 0 {
-		return nil
+		return protected, nil
 	}
 	committed, err := integrationTree(ctx, r.Directory, r.Base)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for path := range protected {
 		state := r.Expected.Files[path]
 		original, err := integrationFileState(ctx, r.Directory, committed[path])
 		if err != nil {
-			return err
+			return nil, err
 		}
-		clean := state.Kind == original.Kind && state.Hash == original.Hash && state.Executable == original.Executable && r.Expected.Staged[path] == ""
+		clean := state.Kind == original.Kind && state.Hash == original.Hash && state.Executable == original.Executable && r.Expected.Staged[path] == "" && (state.Mode == nil || *state.Mode == integrationMode(committed[path]))
 		if committed[path].Blob == "" {
-			clean = state.Kind == "missing" || state.Kind == ""
+			clean = (state.Kind == "missing" || state.Kind == "") && r.Expected.Staged[path] == "" && len(state.Index) == 0
 		}
 		if clean {
-			continue
-		}
-		for _, endpoint := range paths {
-			if endpoint == path || strings.HasPrefix(endpoint, path+"/") || strings.HasPrefix(path, endpoint+"/") {
-				return fmt.Errorf("source effect targets preserved foreign work: %s", path)
-			}
+			delete(protected, path)
 		}
 	}
-	return nil
+	return protected, nil
 }
 
 // IntegrationAdvance proves that an active scoped editor's old workspace was
