@@ -28,7 +28,10 @@ registered validation operations retain their existing capability checks.
 Go resolves both logical and physical endpoints against the original source
 selection, verifies exact before bytes/modes, and checks the shared decision gate
 and original/later authority immediately before effects. Parent creation belongs
-to the checked add/rename effect. Creation and rename targets use conditional
+to the checked add/rename effect. Newly created parents receive the intended
+`0755` mode through their verified open directory descriptors, including under a
+restrictive umask. Existing or replaced parent paths are not chmod targets.
+Creation and rename targets use conditional
 no-clobber links. Local root locking serializes cooperating controllers; endpoint
 comparisons and complete pre/post source/index observations detect other writers.
 These finite observations cannot make comparison plus filesystem replacement
@@ -50,7 +53,9 @@ observation distinguishes `not-applied`, `applied` and `uncertain`; cancellation
 a missing receipt or a late native error never proves that no effect occurred.
 Exact applied effects enter the existing workspace ownership receipt chain.
 A crash between ownership acceptance and task-receipt recording is reconciled
-idempotently against that same owned snapshot.
+idempotently against that same owned snapshot. New owned file snapshots pin full
+ordinary modes, including changes such as `0644` to `0600`. Absent optional mode
+pins preserve legacy snapshot and receipt identities.
 
 Restart reads pending/uncertain intent before workspace admission in both plugin
 and executable routes. It observes the original expected before/after states;
@@ -59,15 +64,26 @@ after-state records applied. Partial, foreign, route/mode/index/history changes
 remain uncertain and block dependent work. Restoring an exact state permits a new
 immutable reconciliation observation; older uncertainty evidence stays intact.
 Native recovery/retry remains a separate explicit transition using the original
-claim and consumed allowances. Read reconciliation starts no model or process.
+claim and consumed allowances. Read reconciliation uses read-only Git
+subprocesses. It starts no paid native/model work and does not replay edits.
 
 After accepted effects, full source-tree and index proof can project only those
 verified owned outputs to the original input capture. Original before-state,
 reports, native results, task identities and receipts stay unchanged. Unrelated
 or later foreign changes fail that proof and cannot become owned through reuse.
-Historical alternatives remain separate from current implementation, CI and
-publication evidence. This compact retained state avoids repeating native work
-and accepted edits after lost responses; fixtures establish recovery behavior,
+Current and impending effect paths participate in repository decision and typed
+knowledge selection. Owned outputs can change automatic query paths; projection
+to the original query identity requires exact source/index proof and unchanged
+selected commitments, knowledge, applicability, revisions, sources and proofs in
+both original and current scope. Newly applicable evidence blocks affected work.
+
+Alternatives retain compact pins for the setup and selected decision scope each
+stage consumed. Go revalidates those pins before implementation release, capture,
+effects and acceptance, including guidance outside the worktree. Changed inputs
+reenter existing bounded refresh admission without replacing original designs or
+resetting task allowances. Historical alternatives remain separate from current
+implementation, CI and publication evidence. This compact retained state avoids
+repeating native work and accepted edits after lost responses; fixtures establish recovery behavior,
 not measured provider-dollar savings.
 
 Offline fixtures traverse the actual managed/controller/SDK tool routes for all

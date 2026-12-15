@@ -256,6 +256,12 @@ func validateSourceEditIntent(plan value.Map) error {
 			return errors.New("partial source effect evidence")
 		}
 	}
+	if raw, exists := plan["original_decision_context"]; exists {
+		original := value.Obj(raw)
+		if len(original) != 4 || !value.Equal(original["version"], 1) || value.Obj(original["query"]) == nil || !workflowHash.MatchString(value.String(original["selection"])) || !workflowHash.MatchString(value.String(original["contents"])) {
+			return errors.New("damaged original source decision context")
+		}
+	}
 	changes := value.List(plan["changes"])
 	action := value.Obj(plan["action"])
 	if len(changes) != 1 || action["boundary"] != "apply" || value.List(action["changes"]) == nil || !workflowHash.MatchString(value.String(action["evidence"])) {

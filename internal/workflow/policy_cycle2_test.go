@@ -39,7 +39,7 @@ func TestDecisionPolicyFinalizersStayOutsideOriginalBodySlot(t *testing.T) {
 					p.Bindings[0].Policy.Scope.Tasks = []string{selector}
 					w := repairControl(t, loc, id, p)
 					request := repairPlan(id, []any{value.Map{"skill": "test:body", "role": "implementation", "required": true}})
-					request.Invocation.Options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "required": true, "options": value.Map{"reviewers": []any{value.Map{"skill": "test:final", "role": "reviewer"}}}}}
+					request.Invocation.Options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-pr-review", "required": true, "options": value.Map{"tasks": []any{value.Map{"skill": "test:final", "role": "implementation"}}, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}}
 					request.DecisionPolicies = p
 					actualRoot := id
 					if routed {

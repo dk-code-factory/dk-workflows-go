@@ -49,7 +49,12 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 	}
 	if request.implementation != nil {
 		request.implementation.workspace = r.Workspace
-		request.implementation.authority = func(ctx context.Context) error {
+		request.implementation.authority = func(ctx context.Context, action policies.Action) error {
+			if r.Engine != nil && r.Engine.DevelopmentGate != nil {
+				if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
+					return err
+				}
+			}
 			if r.Engine != nil && r.Engine.Lifecycle != nil {
 				if err := r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
 					if m["state"] == "canceled" {
@@ -70,6 +75,18 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 				}
 				if !value.Equal(fresh.Inputs["repository_setup"], consumed) {
 					return errors.New("consumed repository setup changed before source effect")
+				}
+			}
+			if consumed, exists := request.Inputs["repository_decisions"]; exists {
+				fresh, err := r.selectDecisionContext(ctx, request)
+				if err != nil {
+					return err
+				}
+				if !value.Equal(value.Obj(consumed)["selection_fingerprint"], value.Obj(fresh.Inputs["repository_decisions"])["selection_fingerprint"]) {
+					return errors.New("consumed repository decision/knowledge changed before source effect")
+				}
+				if err = r.checkSourceDecisionScope(ctx, request, action, consumed); err != nil {
+					return err
 				}
 			}
 			if r.PR != "" {

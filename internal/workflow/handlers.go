@@ -70,6 +70,12 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 }
 
 func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outcome) (Outcome, error) {
+	if request.Role == "implementation" && r.Engine.DevelopmentGate != nil {
+		if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
+			out.Complete = false
+			return out, err
+		}
+	}
 	if _, err := r.attachDevelopment(ctx, request); err != nil {
 		out.Complete, out.State = false, "blocked"
 		out.Report = value.Merge(out.Report, value.Map{"complete": false, "freshness": "needs-refresh"})
@@ -189,6 +195,11 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 }
 
 func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (Request, error) {
+	if request.Role == "implementation" && r.Engine != nil && r.Engine.DevelopmentGate != nil {
+		if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
+			return request, err
+		}
+	}
 	request, err := r.attachDevelopment(ctx, request)
 	if err != nil {
 		return request, err

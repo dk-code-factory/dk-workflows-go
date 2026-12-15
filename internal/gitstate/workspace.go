@@ -33,6 +33,9 @@ type FileState struct {
 	Kind       string   `json:"kind"`
 	Hash       string   `json:"hash"`
 	Executable bool     `json:"executable"`
+	// Mode is pinned by source-effect receipts. Its absence retains legacy
+	// snapshot identities, which recorded only Git's owner-execute semantics.
+	Mode *uint32 `json:"mode,omitempty"`
 }
 type WorkspaceSnapshot struct {
 	Head  string               `json:"head"`
@@ -315,7 +318,7 @@ func (w *Workspace) Recover(ctx context.Context) (WorkspaceInfo, error) {
 	if err = w.verifyIdentity(ctx, r); err != nil {
 		return r.info(), err
 	}
-	snap, err := InspectWorkspace(ctx, r.Directory)
+	snap, err := inspectWorkspaceWithModes(ctx, r.Directory, r.Expected)
 	if err != nil {
 		return r.info(), errors.Join(err, w.rememberUncertain(&r, err))
 	}
@@ -457,7 +460,7 @@ func (w *Workspace) Check(ctx context.Context, boundary string) error {
 	if err = w.verifyIdentity(ctx, r); err != nil {
 		return err
 	}
-	snap, err := InspectWorkspace(ctx, r.Directory)
+	snap, err := inspectWorkspaceWithModes(ctx, r.Directory, r.Expected)
 	if err != nil {
 		return errors.Join(err, w.rememberUncertain(&r, err))
 	}
@@ -493,7 +496,7 @@ func (w *Workspace) AcceptOwned(ctx context.Context, before, after WorkspaceSnap
 	// A lost task receipt may follow durable ownership acceptance. Reconcile
 	// that same exact owned snapshot without appending a second ownership receipt.
 	if r.State == "ready" && !r.Recreating && value.Equal(r.Expected, &after) {
-		current, err := InspectWorkspace(ctx, r.Directory)
+		current, err := inspectWorkspaceWithModes(ctx, r.Directory, &after)
 		if err != nil {
 			return err
 		}
@@ -517,7 +520,7 @@ func (w *Workspace) AcceptOwned(ctx context.Context, before, after WorkspaceSnap
 	if err = w.verifyIdentity(ctx, r); err != nil {
 		return err
 	}
-	current, err := InspectWorkspace(ctx, r.Directory)
+	current, err := inspectWorkspaceWithModes(ctx, r.Directory, &after)
 	if err != nil {
 		return errors.Join(err, w.rememberUncertain(&r, err))
 	}
@@ -594,6 +597,31 @@ func safeWorkspacePath(p string) bool {
 // Two identical observations bound detection; external writers do not share our
 // lock, so checks must be repeated immediately around each eventual effect.
 func InspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error) {
+	return inspectWorkspaceWithModes(ctx, dir, nil)
+}
+
+// Snapshot observes the admitted representation, including mode pins from prior
+// effects. New receipts extend it without changing historical snapshot hashes.
+func (w *Workspace) Snapshot(ctx context.Context) (WorkspaceSnapshot, error) {
+	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
+	if err != nil {
+		return WorkspaceSnapshot{}, err
+	}
+	defer unlock()
+	r, err := w.load()
+	if err != nil {
+		return WorkspaceSnapshot{}, err
+	}
+	if r.State != "ready" || r.Recreating {
+		return WorkspaceSnapshot{}, errors.New("workspace creation needs recovery")
+	}
+	if err = w.verifyIdentity(ctx, r); err != nil {
+		return WorkspaceSnapshot{}, err
+	}
+	return inspectWorkspaceWithModes(ctx, r.Directory, r.Expected)
+}
+
+func inspectWorkspaceWithModes(ctx context.Context, dir string, modes *WorkspaceSnapshot) (WorkspaceSnapshot, error) {
 	if err := workspaceEnvironment(); err != nil {
 		return WorkspaceSnapshot{}, err
 	}
@@ -602,11 +630,11 @@ func InspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 		return WorkspaceSnapshot{}, err
 	}
 	dir = physical
-	a, err := inspectWorkspace(ctx, dir)
+	a, err := inspectWorkspace(ctx, dir, modes)
 	if err != nil {
 		return a, err
 	}
-	b, err := inspectWorkspace(ctx, dir)
+	b, err := inspectWorkspace(ctx, dir, modes)
 	if err != nil {
 		return b, err
 	}
@@ -615,7 +643,7 @@ func InspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 	}
 	return b, nil
 }
-func inspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error) {
+func inspectWorkspace(ctx context.Context, dir string, modes *WorkspaceSnapshot) (WorkspaceSnapshot, error) {
 	s := WorkspaceSnapshot{Files: map[string]FileState{}, Staged: map[string]string{}}
 	var err error
 	s.Head, err = workspaceCommit(ctx, dir, "HEAD")
@@ -713,6 +741,10 @@ func inspectWorkspace(ctx context.Context, dir string) (WorkspaceSnapshot, error
 			state.Kind = "file"
 			state.Hash = value.Hash(data)
 			state.Executable = mode&0100 != 0
+			if modes != nil && modes.Files[p].Mode != nil {
+				full := uint32(mode)
+				state.Mode = &full
+			}
 		case info.Mode()&os.ModeSymlink != 0:
 			target, err := os.Readlink(path)
 			if err != nil {
@@ -799,6 +831,9 @@ func (w *Workspace) validateHistory(r workspaceRecord) error {
 		}
 		if state.Kind != "file" && state.Kind != "missing" && state.Kind != "symlink" {
 			return errors.New("invalid expected file kind")
+		}
+		if state.Mode != nil && (state.Kind != "file" || *state.Mode & ^uint32(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || state.Executable != (*state.Mode&0100 != 0)) {
+			return errors.New("invalid expected file mode")
 		}
 		if state.Kind != "missing" && !workspaceDigest.MatchString(state.Hash) {
 			return errors.New("invalid expected file fingerprint")

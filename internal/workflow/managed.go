@@ -165,6 +165,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 				return Outcome{}, err
 			}
 			out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
+			out.NativeEvidence = value.Obj(value.Obj(native["invocation"])["native_result"])
 			out.Evidence = value.String(out.NativeReceipt["taskId"])
 		}
 		if request.Validate != nil {
@@ -444,6 +445,7 @@ func restoredTerminal(saved value.Map, id string) (Outcome, error) {
 			return out, err
 		}
 		out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
+		out.NativeEvidence = value.Obj(value.Obj(native["invocation"])["native_result"])
 		out.Evidence = value.String(out.NativeReceipt["taskId"])
 	}
 	return out, nil

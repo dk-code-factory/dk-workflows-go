@@ -26,6 +26,7 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	beforeDevelop                      func(*Runtime)
 	implementationFault                func(string) error
 	implementationEffects              []fileEffect
 	implement                          bool
@@ -289,6 +290,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			definition := LeafDefinition{Store: store, Directory: in.Directory, Config: w.Config, Execution: func(request Request) (value.Map, error) {
 				return w.ExecutionIdentity(request, "offline-development-implementation-v1"), nil
 			}}
+			if f.bound {
+				definition.Refresh = r.RefreshConsumedContext
+			}
 			e.Worker = &ManagedWorker{Store: store, Worker: w, Spec: definition.Spec, Start: tasks.StartOptions{Run: id, Cycle: id}}
 			w.ToolsContext = func(ctx context.Context, request Request) ([]agents.Tool, error) {
 				if request.implementation != nil {
@@ -296,6 +300,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 				return r.RepositoryToolsContext(ctx, request.Role == "implementation", request)
 			}
+		}
+		if f.beforeDevelop != nil {
+			f.beforeDevelop(r)
 		}
 		f.last = r
 		if f.sibling {
@@ -337,10 +344,12 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	// Managed development verifies several bounded Git observations per effect.
+	// Allow full-suite race contention without changing product or CI limits.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for accepted["state"] == "queued" || accepted["state"] == "running" {
-		accepted, err = m.Wait(ctx, value.String(accepted["id"]), 5*time.Second)
+		accepted, err = m.Wait(ctx, value.String(accepted["id"]), 20*time.Second)
 		if err != nil {
 			return nil, err
 		}

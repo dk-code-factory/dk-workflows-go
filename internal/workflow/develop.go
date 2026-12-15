@@ -9,6 +9,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -33,8 +34,39 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		if err != nil {
 			return err
 		}
-		return r.RequireDevelopmentAlternatives(ctx, request.ID, value.MustDigest(fresh))
+		if err = r.RequireDevelopmentAlternatives(ctx, request.ID, value.MustDigest(fresh)); err != nil {
+			return err
+		}
+		proof, err := r.developmentProof(ctx)
+		if err != nil {
+			return err
+		}
+		return r.verifyDevelopmentGoverning(ctx, proof, request.Validation)
 	}
+	consumed := map[string]value.Map{}
+	beforeLeaf := r.Engine.BeforeLeaf
+	r.Engine.BeforeLeaf = func(ctx context.Context, child Request) (Request, error) {
+		var err error
+		if beforeLeaf != nil {
+			child, err = beforeLeaf(ctx, child)
+		}
+		if err != nil {
+			return child, err
+		}
+		if strings.HasPrefix(child.ID, request.ID+"/issue-alternatives/") {
+			// SDK workers consume setup even without a Runtime leaf hook.
+			child, err = r.RefreshSetupContext(ctx, child)
+			if err != nil {
+				return child, err
+			}
+			consumed[child.ID] = value.Map{"setup": value.MustDigest(child.Inputs["repository_setup"]), "decisions": value.MustDigest(child.Inputs["repository_decisions"]), "binding": child.Binding}
+			if child.decisionQuery != nil {
+				consumed[child.ID]["decision_query"] = child.decisionQuery
+			}
+		}
+		return child, nil
+	}
+	defer func() { r.Engine.BeforeLeaf = beforeLeaf }()
 	r.Engine.lifecycleRetryLimit = 1
 	settings, err := r.Engine.Config.Effective("dk-workflows:dk-issue-alternatives", r.Repository, r.Engine.Upstream, nil)
 	if err != nil {
@@ -63,7 +95,11 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		if err = r.verifyDevelopmentProof(ctx, prior, request.ID, target, true); err != nil {
 			return Outcome{}, err
 		}
-		return r.implementDevelopment(ctx, request, requirements, prior, current)
+		if r.verifyDevelopmentGoverning(ctx, prior, request.Validation) == nil {
+			return r.implementDevelopment(ctx, request, requirements, prior, current)
+		}
+		// Governing changes reenter ordinary checkpoint freshness/refresh admission.
+		// No new identities, budgets or automatic cycles are manufactured here.
 	}
 	priorDesigns := map[string]string{}
 	priorQuestions := map[string]alternatives.SelectionQuestion{}
@@ -138,9 +174,12 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			if row["state"] != "succeeded" || row["result"] == nil {
 				return errors.New("missing terminal alternatives checkpoint")
 			}
-			ref = value.Map{"task": id, "result": row["result"], "report": value.MustDigest(out.Report)}
+			ref = value.Map{"task": id, "result": row["result"], "report": value.MustDigest(out.Report), "governing": consumed[id]}
 			return nil
 		})
+		if err == nil {
+			err = r.verifyDevelopmentStageGoverning(ctx, ref, request.Validation)
+		}
 		if err == nil {
 			value.Obj(proof["stages"])[name] = ref
 		}
@@ -276,6 +315,9 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	fresh, err := current(ctx)
 	if err != nil || value.MustDigest(fresh) != target {
 		return developmentBlocked(request, "requirements", nil), errors.Join(err, errors.New("requirements changed during alternatives; needs-refresh"))
+	}
+	if err = r.verifyDevelopmentGoverning(ctx, proof, request.Validation); err != nil {
+		return Outcome{}, err
 	}
 	if err = r.retainDevelopmentProof(ctx, proof); err != nil {
 		return Outcome{}, err
@@ -633,6 +675,9 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 // selection. Publication/iteration remain separate controller obligations.
 func (r *Runtime) implementDevelopment(ctx context.Context, request Request, requirements, proof value.Map, current func(context.Context) (value.Map, error)) (Outcome, error) {
 	target := value.MustDigest(requirements)
+	if err := r.verifyDevelopmentGoverning(ctx, proof, request.Validation); err != nil {
+		return Outcome{}, err
+	}
 	if err := r.RequireDevelopmentAlternatives(ctx, request.ID, target); err != nil {
 		return Outcome{}, err
 	}
@@ -663,5 +708,59 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err != nil || value.MustDigest(fresh) != target {
 		return developmentBlocked(request, "requirements", nil), errors.Join(err, errors.New("requirements changed during implementation; needs-refresh"))
 	}
+	if err = r.verifyDevelopmentGoverning(ctx, proof, request.Validation); err != nil {
+		return developmentBlocked(request, "alternatives", nil), err
+	}
 	return developmentBlocked(request, "draft", value.Map{"reason": "implementation effects verified; draft publication controller is not yet available", "implementation": out, "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+}
+
+// Historical reports and native receipts remain immutable. These compact pins
+// separately prove that the setup and selected decisions consumed by those
+// reports still apply. Revalidation does not replay alternatives work.
+func (r *Runtime) verifyDevelopmentGoverning(ctx context.Context, proof value.Map, validation *config.ValidationOptions) error {
+	if len(value.Obj(proof["stages"])) == 0 {
+		return errors.New("missing alternatives governing inputs; needs-refresh")
+	}
+	for _, raw := range value.Obj(proof["stages"]) {
+		if err := r.verifyDevelopmentStageGoverning(ctx, value.Obj(raw), validation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Runtime) verifyDevelopmentStageGoverning(ctx context.Context, ref value.Map, validation *config.ValidationOptions) error {
+	pin := value.Obj(ref["governing"])
+	if pin == nil || !value.Text(pin["setup"]) || !value.Text(pin["decisions"]) {
+		return errors.New("missing consumed alternatives governing evidence; needs-refresh")
+	}
+	child := Request{ID: value.String(ref["task"]), Role: "reviewer", Invocation: config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"}, Validation: validation}
+	if pin["binding"] != nil {
+		if err := policies.Decode(pin["binding"], &child.Binding); err != nil {
+			return err
+		}
+	}
+	fresh, err := r.RefreshSetupContext(ctx, child)
+	if err != nil {
+		return err
+	}
+	if value.MustDigest(fresh.Inputs["repository_setup"]) != pin["setup"] {
+		return errors.New("consumed alternatives repository setup changed; needs-refresh")
+	}
+	if query := value.Obj(pin["decision_query"]); query != nil {
+		var q decisions.Query
+		if err = policies.Decode(query, &q); err != nil {
+			return err
+		}
+		fresh, err = r.resolveDecisionContext(ctx, child, q)
+		if err != nil {
+			return err
+		}
+		if value.MustDigest(fresh.Inputs["repository_decisions"]) != pin["decisions"] {
+			return errors.New("consumed alternatives repository decisions changed; needs-refresh")
+		}
+	} else if pin["decisions"] != value.MustDigest(nil) {
+		return errors.New("missing consumed alternatives decision query; needs-refresh")
+	}
+	return nil
 }

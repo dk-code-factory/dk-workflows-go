@@ -25,7 +25,7 @@ type implementationSession struct {
 	claim      string
 	baseline   value.Map
 	workspace  *gitstate.Workspace
-	authority  func(context.Context) error
+	authority  func(context.Context, policies.Action) error
 	ownedReads map[string]bool
 	// fault is fixture-only interruption injection at the real effect boundaries.
 	fault func(string) error
@@ -112,6 +112,7 @@ func expectedWorkspace(before gitstate.WorkspaceSnapshot, changes []policies.Cha
 			source.Kind = "missing"
 			source.Hash = ""
 			source.Executable = false
+			source.Mode = nil
 			if len(source.Index) == 0 {
 				delete(after.Files, c.PreviousPath)
 			} else {
@@ -123,6 +124,7 @@ func expectedWorkspace(before gitstate.WorkspaceSnapshot, changes []policies.Cha
 			target.Kind = "missing"
 			target.Hash = ""
 			target.Executable = false
+			target.Mode = nil
 			if len(target.Index) == 0 {
 				delete(after.Files, c.Path)
 				continue
@@ -131,6 +133,8 @@ func expectedWorkspace(before gitstate.WorkspaceSnapshot, changes []policies.Cha
 			target.Kind = "file"
 			target.Hash = c.After
 			target.Executable = c.AfterMode&0100 != 0
+			mode := c.AfterMode
+			target.Mode = &mode
 		}
 		after.Files[c.Path] = target
 	}
@@ -187,7 +191,7 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 		return nil, err
 	}
 	if s.authority != nil {
-		if err = s.authority(ctx); err != nil {
+		if err = s.authority(ctx, action); err != nil {
 			return nil, err
 		}
 	}
@@ -196,7 +200,7 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 		if err = s.workspace.Check(ctx, "editing"); err != nil {
 			return nil, err
 		}
-		snapshot, e := gitstate.InspectWorkspace(ctx, directory)
+		snapshot, e := s.workspace.Snapshot(ctx)
 		if e != nil {
 			return nil, e
 		}
@@ -204,6 +208,9 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 		workspaceAfter = expectedWorkspace(snapshot, resolved.Physical)
 	}
 	intent := value.Map{"version": 1, "directory": directory, "action": action, "routes": resolved.Routes, "changes": resolved.Physical, "before": before.Resources, "after": after, "index": index, "original_resources": s.baseline["original_resources"], "original_routes": s.baseline["original_routes"], "workspace_before": workspaceBefore, "workspace_after": workspaceAfter}
+	if original := value.Obj(s.baseline["original_decision_context"]); original != nil {
+		intent["original_decision_context"] = original
+	}
 	if s.fault != nil {
 		if err = s.fault("before-intent"); err != nil {
 			return nil, err
@@ -230,7 +237,7 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 			err = ctx.Err()
 		}
 		if err == nil && s.authority != nil {
-			err = s.authority(ctx)
+			err = s.authority(ctx, action)
 		}
 		if err == nil {
 			err = performSourceEffect(directory, effect, resolved.Physical[0], s.fault)
@@ -260,7 +267,7 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 		// independently a task failure and never becomes proof of no filesystem effect.
 		observeErr = errors.Join(observeErr, checkActionAuthorities(observeCtx, request, action))
 		if s.authority != nil {
-			observeErr = errors.Join(observeErr, s.authority(observeCtx))
+			observeErr = errors.Join(observeErr, s.authority(observeCtx, action))
 		}
 	}
 	if s.fault != nil {
@@ -270,6 +277,67 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 	}
 	return compactSourceReceipt(receipt, intent), errors.Join(err, observeErr)
 }
+
+// createSourceParents makes the exact parents covered by the retained intent.
+// Chmod uses the newly created inode, never an existing or replaced directory;
+// this makes the intended 0755 mode independent of the caller's umask.
+func createSourceParents(root, parent string, fault func(string) error) error {
+	rel, err := filepath.Rel(root, parent)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("source parent escapes checkout")
+	}
+	current := root
+	if rel == "." {
+		return nil
+	}
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		err := os.Mkdir(current, 0755)
+		if errors.Is(err, os.ErrExist) {
+			info, e := os.Lstat(current)
+			if e != nil {
+				return e
+			}
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return errors.New("source parent changed type")
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		created, err := os.Lstat(current)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(current)
+		if err != nil {
+			return err
+		}
+		opened, statErr := f.Stat()
+		if statErr != nil || !opened.IsDir() || !os.SameFile(created, opened) {
+			f.Close()
+			return errors.New("new source parent was replaced")
+		}
+		if fault != nil {
+			if err = fault("after-parent-opened"); err != nil {
+				f.Close()
+				return err
+			}
+		}
+		err = f.Chmod(0755)
+		closeErr := f.Close()
+		if err != nil || closeErr != nil {
+			return errors.Join(err, closeErr)
+		}
+		observed, err := os.Lstat(current)
+		if err != nil || !os.SameFile(created, observed) {
+			return errors.New("new source parent changed during creation")
+		}
+	}
+	return nil
+}
+
 func performSourceEffect(directory string, effect fileEffect, c policies.Change, fault func(string) error) error {
 	target := filepath.Join(directory, filepath.FromSlash(c.Path))
 	source := target
@@ -286,7 +354,7 @@ func performSourceEffect(directory string, effect fileEffect, c policies.Change,
 		}
 		return replaceSourceBytes(target, data, c)
 	case "rename":
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		if err := createSourceParents(directory, filepath.Dir(target), fault); err != nil {
 			return err
 		}
 		data, mode, err := storage.ReadRegular(source, 8<<20)
@@ -335,7 +403,7 @@ func performSourceEffect(directory string, effect fileEffect, c policies.Change,
 		}
 		return os.Remove(source)
 	case "add", "modify":
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		if err := createSourceParents(directory, filepath.Dir(target), fault); err != nil {
 			return err
 		}
 		if fault != nil {
@@ -397,6 +465,10 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 		return nil, nil, nil, err
 	}
 	baseline := value.Map{"tree": tree.Resources, "index": index, "original_resources": resources, "original_routes": routes}
+	if request.decisionQuery != nil {
+		selected := request.Inputs["repository_decisions"]
+		baseline["original_decision_context"] = value.Map{"version": 1, "query": request.decisionQuery, "selection": value.MustDigest(selected), "contents": decisionSelectionContents(selected)}
+	}
 	skill := request.Invocation.Skill
 	if skill == "" {
 		skill = "dk-workflows-go:leaf"
@@ -446,6 +518,10 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 			return nil, nil, nil, fmt.Errorf("missing original source projection")
 		}
 		baseline["original_resources"], baseline["original_routes"] = resources, routes
+		delete(baseline, "original_decision_context")
+		if original := value.Obj(latest["original_decision_context"]); original != nil {
+			baseline["original_decision_context"] = original
+		}
 	}
 	baseline["owned_reads"] = ownedReads
 	return resources, routes, baseline, nil
@@ -516,4 +592,52 @@ func (s *implementationSession) ownedAbsent(path string) bool {
 	defer s.mu.Unlock()
 	_, present := value.Obj(s.baseline["tree"])[path]
 	return s.ownedReads[path] && !present
+}
+
+// implementationOwnedSourceIntent returns original projection authority only
+// after exact current full-mode source and index/history proof. A new pending
+// intent may still be in its exact before state; it grants no output ownership.
+func (r *Runtime) implementationOwnedSourceIntent(ctx context.Context, request Request) (value.Map, error) {
+	if request.Role != "implementation" || r.Effects == nil {
+		return nil, nil
+	}
+	skill := request.Invocation.Skill
+	if skill == "" {
+		skill = "dk-workflows-go:leaf"
+	}
+	rows, err := r.Effects.SourceEdits(tasks.Key(r.Effects.Subject, request.ID, skill, nil))
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	tree, err := sourceEffectTree(ctx, r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	index, err := sourceIndexEvidence(ctx, r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	var latest value.Map
+	for _, row := range rows {
+		intent := value.Obj(value.Obj(row["envelope"])["intent"])
+		if intent["directory"] != r.Directory {
+			return nil, errors.New("source decision projection directory changed")
+		}
+		switch value.Obj(row["observation"])["disposition"] {
+		case "applied":
+			latest = intent
+		case "not-applied":
+		default:
+			if !value.Equal(tree.Resources, intent["before"]) || !value.Equal(index, intent["index"]) {
+				return nil, errors.New("pending source effect cannot project decision context")
+			}
+		}
+	}
+	if latest != nil && (!value.Equal(tree.Resources, latest["after"]) || !value.Equal(index, latest["index"])) {
+		return nil, errors.New("foreign source/index changes cannot project decision context")
+	}
+	return latest, nil
 }

@@ -30,6 +30,7 @@ type Request struct {
 	editBaseline              value.Map
 	editAllowed               bool
 	decisionAssessment        bool
+	decisionQuery             value.Map // exact controller-selected query, excluding mutable catalog generations
 	actionGate                *decisionActionBoundary
 	sourceEffectObservation   func(context.Context) (value.Map, error)
 	development               *developmentAuthority

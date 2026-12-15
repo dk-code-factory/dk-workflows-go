@@ -116,7 +116,7 @@ func (f *implementationFixture) execute() (Outcome, error) {
 }
 func allImplementationEffects() []fileEffect {
 	hash := value.Hash([]byte("before\n"))
-	return []fileEffect{{Kind: "add", Path: "new/created.go", Content: "created\n", Mode: 0644}, {Kind: "modify", Path: "modify.go", Expected: hash, ExpectedMode: 0644, Content: "after\n", Mode: 0644}, {Kind: "delete", Path: "delete.go", Expected: hash, ExpectedMode: 0644}, {Kind: "rename", Path: "renamed.go", PreviousPath: "rename.go", Expected: hash, ExpectedMode: 0644, Mode: 0644}, {Kind: "mode", Path: "mode.go", Expected: hash, ExpectedMode: 0644, Mode: 0755}}
+	return []fileEffect{{Kind: "add", Path: "new/created.go", Content: "created\n", Mode: 0644}, {Kind: "modify", Path: "modify.go", Expected: hash, ExpectedMode: 0644, Content: "after\n", Mode: 0644}, {Kind: "delete", Path: "delete.go", Expected: hash, ExpectedMode: 0644}, {Kind: "rename", Path: "renamed.go", PreviousPath: "rename.go", Expected: hash, ExpectedMode: 0644, Mode: 0644}, {Kind: "mode", Path: "mode.go", Expected: hash, ExpectedMode: 0644, Mode: 0600}}
 }
 func TestManagedImplementationSDKAllKindsAndImmutableReuse(t *testing.T) {
 	t.Parallel()
@@ -297,6 +297,7 @@ func TestDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *te
 	t.Parallel()
 	f := newIssueAlternativeFixture(t)
 	f.implement = true
+	f.bound = true
 	// Files in Git's checkout use the process umask; exact modes come from those
 	// admitted filesystem bytes rather than an assumed Git executable mode.
 	for _, name := range []string{"modify.go", "delete.go", "rename.go", "mode.go"} {
@@ -310,6 +311,11 @@ func TestDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *te
 	if _, err := tasks.Git(context.Background(), f.dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Sources"); err != nil {
 		t.Fatal(err)
 	}
+	tip, err := tasks.Git(context.Background(), f.dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.tip = strings.TrimSpace(string(tip))
 	f.policy = implementationUnrelatedPolicy()
 	effects := allImplementationEffects()
 	// Admission uses the same source bytes but Git checkout applies current umask.
@@ -324,6 +330,9 @@ func TestDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *te
 		if effects[i].Kind != "add" {
 			effects[i].ExpectedMode = uint32(mask)
 		}
+	}
+	if effects[4].Mode == effects[4].ExpectedMode {
+		effects[4].Mode = 0640
 	}
 	f.implementationEffects = effects
 	status, err := f.run(nil)
