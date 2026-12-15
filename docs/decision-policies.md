@@ -144,7 +144,9 @@ The Go controller uses `Runtime.AssessWrite` or `AssessDecisionAction` before
 assigning effects, deriving exact proposed bytes and current scope itself. These
 methods schedule a bounded semantic task through the existing engine, native
 claims/allowances and original SDK receipts. The task receives verified governing
-commitments and actual proposed content. Candidates over 32 KiB require scope
+commitments and actual proposed content through its own input contract, while
+preserving source selectors and projecting original inputs before delivery.
+Explicitly empty original input selections do not discard controller fields. Candidates over 32 KiB require scope
 subdivision; broker delivery/output limits remain binding. The editing worker
 cannot invoke an assessment tool or provide its own exemption. Every gate use
 validates the original receipt and exact action/evidence binding. Unknown,
@@ -155,9 +157,14 @@ requires an explicit sourced human permit.
 
 Source-writing callbacks declare an exact frozen `ValidationOperation.Changes`
 plan. Their current before-state is verified before entry and observed after the
-callback, including rename/delete/mode effects and newly expanded paths. Missing
+callback, including rename/delete/mode effects and newly expanded paths. Declared
+endpoints and both rename paths must satisfy the assigned source scope and captured
+tool allowlist, including physical aliases. Missing necessary parent directories
+may be created with 0755 permissions; extra resources or changed existing parents
+remain uncertain. Directory permissions participate in the observed tree. Missing
 plans remain unknown and restrictive. The existing task execution journal retains
-intent and receipts; pending/uncertain effects block replay even if visible inputs
+intent and receipts; post-callback authority failure is retained as uncertainty.
+Pending/uncertain effects block replay even if visible inputs
 are later restored. Failed/partial effects and foreign bytes remain available for
 reconciliation. The controller does not stash, reset or roll back foreign files or
 index entries. Trusted tests/build scripts remain executable project code, not an

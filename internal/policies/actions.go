@@ -379,7 +379,7 @@ func validateAssessmentProof(ctx context.Context, r Resolver, a Assessment) erro
 	if err != nil {
 		return err
 	}
-	report, err := value.Object([]byte(value.String(result["text"])))
+	report, err := value.StructuredReport(value.String(result["text"]))
 	if err != nil {
 		return err
 	}

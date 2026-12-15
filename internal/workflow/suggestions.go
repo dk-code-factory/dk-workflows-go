@@ -91,8 +91,17 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 				changes = append(changes, policies.Change{Path: value.String(change["path"]), Kind: "modify", Before: suggestionBeforeIdentity(change, head), After: value.Hash([]byte(value.String(change["after"]))), BeforeMode: 0644, AfterMode: 0644})
 			}
 		}
+		dismissalReason := approved["dismissal_reason"]
+		if kind == "dismiss-suggestion" && dismissalReason == nil {
+			dismissalReason = "WONT_FIX"
+		}
 		candidate := request
-		candidate.Inputs = value.Map{"head": head, "source_hash": approved["source_hash"], "source": value.MustDigest(snapshot), "reason": approved["reason"], "note": approved["note"], "message": message, "changes": changes, "kind": kind, "comment_id": approved["comment_id"]}
+		candidate.Inputs = value.Map{"head": head, "source_hash": approved["source_hash"], "source": value.MustDigest(snapshot), "reason": approved["reason"], "dismissal_reason": dismissalReason, "note": approved["note"], "message": message, "changes": changes, "kind": kind, "comment_id": approved["comment_id"]}
+		for _, key := range []string{"repository_decisions", "decision_scope"} {
+			if consumed, exists := request.Inputs[key]; exists {
+				candidate.Inputs[key] = consumed
+			}
+		}
 		candidate = r.bindActionGate(candidate)
 		boundaries := []string{"publication"}
 		if kind == "commit-suggestion" {

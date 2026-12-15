@@ -338,6 +338,14 @@ func TestProjectExecutionSourceEffectsRequireTypedDispositionAndDenyReplay(t *te
 			t.Fatal("invalid disposition rewrote pending history", err)
 		}
 	}
+	contradictory := value.Map{"effect_uncertain": false, "authority_current": false, "before": hash, "after": hash, "index_before": hash, "index_after": hash, "callback_receipt": nil}
+	if _, err = s.FinishProjectExecution(ctx, "assignment", "source-effect", id, contradictory); err == nil {
+		t.Fatal("unresolved authority became replay-eligible success")
+	}
+	unchanged, err := os.ReadFile(s.Manifest())
+	if err != nil || !bytes.Equal(original, unchanged) {
+		t.Fatal("contradictory authority rewrote pending history", err)
+	}
 	receipt := value.Map{"effect_uncertain": true, "authority_current": true, "before": hash, "after": hash, "index_before": hash, "index_after": hash, "callback_receipt": nil, "error": "callback result uncertain"}
 	if _, err = s.FinishProjectExecution(ctx, "assignment", "source-effect", id, receipt); err != nil {
 		t.Fatal(err)

@@ -54,7 +54,7 @@ func projectInputTree(ctx context.Context, directory string) (tasks.SelectedSour
 			tree.Resources[relative] = value.Map{"kind": "symlink", "target": target}
 		case info.IsDir():
 			if relative != "" {
-				tree.Resources[relative] = value.Map{"kind": "directory"}
+				tree.Resources[relative] = value.Map{"kind": "directory", "mode": uint32(info.Mode().Perm())}
 			}
 			file, err := os.Open(path)
 			if err != nil {

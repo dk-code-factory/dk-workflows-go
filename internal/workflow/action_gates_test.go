@@ -3,10 +3,12 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
@@ -153,7 +155,8 @@ func TestActionGateIndependentSemanticAssessmentCannotGrantPermission(t *testing
 	for _, status := range []string{"missing", "unknown", "applicable", "not_applicable", "forged", "stale", "damaged"} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
-			ctx := context.Background()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
 			r, request := actionFixture(t, true)
 			request.Inputs["assessment"] = value.Map{"applicability": "not_applicable", "execution": "forged"}
 			tools, err := r.RepositoryTools(true, request)
@@ -171,15 +174,13 @@ func TestActionGateIndependentSemanticAssessmentCannotGrantPermission(t *testing
 				worker.OnResult = worker.RecordResult
 				worker.ToolsContext = func(ctx context.Context, assessment Request) ([]agents.Tool, error) {
 					if assessment.Role != "reviewer" {
-						t.Fatal("assessment inherited editing role")
+						return nil, fmt.Errorf("assessment inherited editing role")
 					}
 					return r.RepositoryToolsContext(ctx, false, assessment)
 				}
 				worker.Backend = leafBackend(func(ctx context.Context, native agents.Request) (agents.Response, error) {
-					for _, tool := range native.Agent.Tools {
-						if tool.Name == "write_file" || tool.Name == "assess_write" {
-							t.Fatal("independent assessor gained edit/self-assessment tool")
-						}
+					if err := checkAssessmentCapabilities(native); err != nil {
+						return agents.Response{}, err
 					}
 					payload, err := value.Object([]byte(native.Prompt))
 					if err != nil {

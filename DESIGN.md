@@ -827,7 +827,9 @@ unchanged effects reuse their original answers. Changed proposed bytes, source
 routes, selected inputs, effective assignment or governing authority require
 reassessment and a fresh applicable permission; successful tests, editing-worker
 labels and silence never grant it. Original development controls and later PR
-controls are checked separately.
+controls are checked separately. Consumed repository-decision and typed-knowledge
+selections are refreshed before effects; unrelated selections preserve reuse.
+Dismissal permission includes the actual dismissal classification.
 
 Runtime source tools check immediately before effect while holding the physical
 root and parent edit locks. New parent creation is part of that checked effect;
@@ -840,8 +842,10 @@ scripts or registered Go callbacks. Necessary compilation and selected tests kee
 their existing admission independently of human source-edit gates.
 
 Semantic applicability is a separate bounded read-only engine task, scheduled by
-Go before editing. It receives actual proposed bytes and governing commitments,
-retains its original task/allowance identity and immutable SDK receipt, and is
+Go before editing. Its own input contract preserves source selection and delivers
+actual proposed bytes, governing commitments, and only the selected original
+inputs, including explicitly empty input selections. It retains its original
+task/allowance identity and immutable SDK receipt, and is
 absent from editing workers' tool catalogs. Consumption checks exact task, source,
 policy, action scope, role and native receipt; an unknown, damaged or stale
 assessment blocks. Applicable semantics still require explicit human permission.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -354,26 +353,7 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 // Only a JSON object or an exact JSON fence is accepted, never surrounding prose.
 func DecodeReport(text string) (value.Map, error) { return parseReport(text) }
 
-func parseReport(text string) (value.Map, error) {
-	s := strings.TrimSpace(text)
-	if strings.HasPrefix(s, "```json\n") && strings.HasSuffix(s, "\n```") {
-		s = strings.TrimSuffix(strings.TrimPrefix(s, "```json\n"), "\n```")
-	}
-	report, e := value.Object([]byte(s))
-	if e != nil {
-		return nil, fmt.Errorf("worker did not return a structured report: %w", e)
-	}
-	if _, ok := report["complete"].(bool); !ok {
-		return nil, errors.New("worker report lacks explicit completion")
-	}
-	if _, ok := report["findings"].([]any); !ok {
-		return nil, errors.New("worker report lacks findings array")
-	}
-	if _, ok := report["evidence"].([]any); !ok {
-		return nil, errors.New("worker report lacks evidence array")
-	}
-	return report, nil
-}
+func parseReport(text string) (value.Map, error) { return value.StructuredReport(text) }
 
 // repositoryEditLock serializes edits in the same physical parent directory.
 // Directory identity covers filename aliases and remains stable across file replacement.

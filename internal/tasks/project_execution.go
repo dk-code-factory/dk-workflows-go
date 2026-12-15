@@ -281,8 +281,12 @@ func validateSourceEffectReceipt(intent, receipt value.Map) error {
 	if !ok {
 		return errors.New("missing explicit source-effect disposition")
 	}
-	if _, ok = receipt["authority_current"].(bool); !ok {
+	authority, ok := receipt["authority_current"].(bool)
+	if !ok {
 		return errors.New("missing source-effect authority observation")
+	}
+	if !uncertain && !authority {
+		return errors.New("source effect with unresolved authority requires reconciliation")
 	}
 	if !workflowHash.MatchString(value.String(receipt["before"])) || !workflowHash.MatchString(value.String(receipt["after"])) || receipt["before"] != intent["before"] {
 		return errors.New("damaged source-effect tree evidence")

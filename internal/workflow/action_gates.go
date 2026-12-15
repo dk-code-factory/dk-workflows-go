@@ -24,6 +24,20 @@ func (r *Runtime) bindActionGate(request Request) Request {
 		control = r.Engine.Lifecycle
 	}
 	request.actionGate = &decisionActionBoundary{control: control, resolver: r.policyResolver(), evidence: func(ctx context.Context, request Request) (string, error) {
+		// Re-resolve only the consumed selection. The delivered projection is an
+		// immutable assignment input, not proof that its knowledge remains current.
+		if consumed, exists := request.Inputs["repository_decisions"]; exists {
+			if r.Engine == nil {
+				return "", errors.New("current consumed decision context authority unavailable")
+			}
+			fresh, err := r.selectDecisionContext(ctx, request)
+			if err != nil {
+				return "", err
+			}
+			if !value.Equal(value.Obj(consumed)["selection_fingerprint"], value.Obj(fresh.Inputs["repository_decisions"])["selection_fingerprint"]) {
+				return "", errors.New("consumed repository decision/knowledge selection changed before action; needs-refresh")
+			}
+		}
 		evidence := value.Map{"inputs": request.Inputs, "invocation": request.Invocation, "role": request.Role, "contract": request.Contract}
 		if r.Engine != nil {
 			assignment, err := r.Engine.policyAssignment(request)

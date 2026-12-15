@@ -129,7 +129,13 @@ func (r *Runtime) AssessDecisionAction(ctx context.Context, request Request, act
 	}
 	scope := policies.AssessmentScope(c, action, binding.Policy)
 	assessment := candidate
-	assessment.ID = request.ID + "/decision-assessment/" + scope[:24]
+	// Policy identity separates native receipts and retry allowances even when
+	// selectors coincide. Fresh consumed evidence changes the retained assignment,
+	// not its task identity: the existing engine must authorize any refresh.
+	identityContext, identityAction := c, action
+	identityContext.Evidence, identityAction.Evidence = "", ""
+	identity := value.MustDigest(value.Map{"policy": policy, "authority": binding.Authority, "original": original, "scope": policies.AssessmentScope(identityContext, identityAction, binding.Policy)})
+	assessment.ID = request.ID + "/decision-assessment/" + identity[:24]
 	assessment.decisionAssessment = true
 	assessment.Contract = candidate.Contract + "/decision-action-semantic-v1"
 	assessment.Role = "reviewer"
@@ -137,7 +143,20 @@ func (r *Runtime) AssessDecisionAction(ctx context.Context, request Request, act
 	assessment.Checklist = nil
 	assessment.Validate = nil
 	assessment.Invocation = config.Invocation{Instructions: "Independently assess ONLY whether the supplied binding human-decision rule applies to the exact proposed action. Read relevant source evidence using read-only tools. Do not edit, publish, infer permission or treat the editing worker's safe/correct labels as evidence. Return complete, findings, evidence, summary, and exact top-level policy, scope, applicability (applicable, not_applicable, unknown), reason. Unknown/unresolved evidence must be unknown. A completed assessment never grants action permission.", Agent: request.Invocation.Agent}
-	assessment.Inputs = value.Map{"policy": governingEvidence, "policy_id": policy, "scope": scope, "action": action, "consumed_evidence": evidence, "proposed_changes": proposed, "selected_inputs": candidate.Inputs}
+	selectedCandidate, err := bindStageInputs(candidate)
+	if err != nil {
+		return nil, err
+	}
+	assessment.Inputs = value.Map{"policy": governingEvidence, "policy_id": policy, "scope": scope, "action": action, "consumed_evidence": evidence, "proposed_changes": proposed, "selected_inputs": selectedCandidate.Inputs}
+	// This child has its own explicit input contract. Preserve source selection,
+	// while admitting only controller-generated fields, including the already
+	// projected original evidence; never broaden the editing assignment itself.
+	if selectedCandidate.Binding != nil {
+		childBinding := *selectedCandidate.Binding
+		keys := []string{"policy", "policy_id", "scope", "action", "consumed_evidence", "proposed_changes", "selected_inputs"}
+		childBinding.Inputs = &keys
+		assessment.Binding = &childBinding
+	}
 	// Preserve the original role/task applicability while the new worker receives
 	// only read-only capabilities from its explicit reviewer role.
 	assessment.policyOrigins = appendPolicyOrigins(assessment.policyOrigins, request.ID)

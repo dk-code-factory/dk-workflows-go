@@ -262,6 +262,9 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		if err := validateOperation(op, request); err != nil {
 			return nil, err
 		}
+		if err := validateDeclaredEffects(ctx, b.Directory, request, op.Changes); err != nil {
+			return nil, err
+		}
 		capture, err := validationSources(ctx, b.Directory, op)
 		if err != nil {
 			return nil, err
@@ -386,6 +389,9 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			if err = action.Validate(); err != nil {
 				return nil, err
 			}
+			if err = validateDeclaredEffects(ctx, b.Directory, request, op.Changes); err != nil {
+				return nil, err
+			}
 			if err = verifyPlannedSources(beforeEffect, op.Changes, false); err != nil {
 				return nil, err
 			}
@@ -410,7 +416,7 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 				proofErr = errors.Join(proofErr, errors.New("source callback changed Git index/history; preserve observed effects for reconciliation"))
 			}
 			authorityErr := checkActionAuthorities(finishCtx, request, action)
-			uncertain := executeErr != nil || proofErr != nil
+			uncertain := executeErr != nil || proofErr != nil || authorityErr != nil
 			receipt := value.Map{"effect_uncertain": uncertain, "before": value.MustDigest(beforeEffect), "after": value.MustDigest(after), "index_before": value.MustDigest(beforeIndex), "index_after": value.MustDigest(afterIndex), "callback_receipt": result, "authority_current": authorityErr == nil}
 			if failure := errors.Join(executeErr, proofErr, authorityErr); failure != nil {
 				receipt["error"] = failure.Error()

@@ -65,6 +65,15 @@ func verifySourceEffects(before, after tasks.SelectedSources, changes []policies
 			delete(expected, c.Path)
 		} else {
 			expected[c.Path] = value.Map{"kind": "file", "sha256": c.After, "mode": c.AfterMode}
+			// Only missing ancestors necessary for a declared destination may be
+			// created, with ordinary 0755 directory permissions. Existing parents
+			// remain exact resources; unrelated directories are never exempted.
+			for parent := filepath.ToSlash(filepath.Dir(c.Path)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
+				if _, exists := before.Resources[parent]; exists {
+					break
+				}
+				expected[parent] = value.Map{"kind": "directory", "mode": uint32(0755)}
+			}
 		}
 	}
 	if !value.Equal(expected, after.Resources) {
@@ -102,4 +111,45 @@ func sourceIndexEvidence(ctx context.Context, directory string) (value.Map, erro
 		}
 	}
 	return value.Map{"kind": "no-git-index"}, nil
+}
+
+// Check known effect endpoints against the same capability selection as brokered
+// source tools. Trusted project code is not an OS sandbox; this validates the
+// controller's declared plan before that code is allowed to execute.
+func validateDeclaredEffects(ctx context.Context, directory string, request Request, changes []policies.Change) error {
+	if changes == nil {
+		return nil
+	}
+	if err := (policies.Action{Boundary: "apply", Changes: changes, Evidence: value.MustDigest(changes)}).Validate(); err != nil {
+		return err
+	}
+	for _, change := range changes {
+		endpoints := []string{change.Path}
+		if change.PreviousPath != "" {
+			endpoints = append(endpoints, change.PreviousPath)
+		}
+		for _, endpoint := range endpoints {
+			if !sourceSelected(endpoint, sourcePaths(request)) {
+				return errors.New("declared source effect outside assigned source scope")
+			}
+			if request.sourceFiles != nil && !request.sourceFiles[endpoint] {
+				return errors.New("declared source effect outside captured tool allowlist")
+			}
+			selected, err := tasks.SelectSourcePaths(ctx, directory, []string{endpoint})
+			if err != nil {
+				return err
+			}
+			// Logical aliases may not broaden the captured physical capability.
+			for logical, route := range selected.Routes {
+				physical := value.String(route)
+				if !sourceSelected(physical, sourcePaths(request)) || request.sourceFiles != nil && !request.sourceFiles[physical] {
+					return errors.New("declared source effect alias outside assigned source capability")
+				}
+				if logical == endpoint && value.Obj(selected.Resources[logical])["kind"] == "symlink" {
+					return errors.New("declared source effect requires regular endpoint")
+				}
+			}
+		}
+	}
+	return nil
 }
