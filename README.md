@@ -62,8 +62,13 @@ paths, content/modes and consumed evidence; it never resumes the run. Independen
 read-only native assessments establish semantic applicability and cannot grant
 human permission. The shared gate protects enabled source edits, source-writing
 callbacks and suggestion publication; unrelated eligible work can continue. See
-[decision policies](docs/decision-policies.md) for the controller contract and
-remaining orchestration/reporting boundaries.
+[decision policies](docs/decision-policies.md) for the controller contract.
+Status, wait, list, answer and resume return stable private `decision_reports`
+with the proposal, sourced rule, consequences, options and exact answer scope.
+Accepted answers retain immutable original user text and references across
+restart. `develop answer --id ID --input answer.json` supplies the same scoped
+answer through the CLI; explicit resume remains separate. Changed applicable
+evidence requires a renewed answer, while unrelated eligible work can continue.
 
 Use `resume_workflow` with the retained `id` to continue the accepted request. It accepts no replacement instruction, options, checkout or permissions. Repeated calls while queued/running return that same run. After success, completed work stays retained; runs with captured semantic work or live CI/feedback gates re-enter the accepted run to validate consumed evidence before returning results again. A failed task without an active native claim requires explicit `retry: true`. Recovery instead requires the matching retained managed-native `recover` claim ID; an arbitrary recovery string cannot authorize a retry. A verified native terminal write can finish its checkpoint without another attempt; a retained pre-admission entry reference can continue an already authorized admission. Neither case treats missing post-admission evidence as permission to replay. Retries consume the existing PR task allowances; non-PR semantic tasks retain the configured retry ceiling (one by default) in their lifecycle record. New descendants do not consume a sibling's retry. Interrupted non-PR native work and mutating deterministic controllers remain blocked until their native/external effects can be reconciled; supplying a recovery string does not authorize their replay. Legacy runs without lifecycle checkpoints remain inspectable and cannot be resumed automatically.
 

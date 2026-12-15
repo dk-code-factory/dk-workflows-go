@@ -200,9 +200,125 @@ fresh tool delivery; unrelated source work can continue. Metadata traversal uses
 the existing node/depth bounds and the resource projection fits the existing
 16 KiB governing-evidence bound. It grants no additional source-tool capability.
 
-Reads and unrelated authorized effects remain available. The current transport
+Reads and unrelated authorized effects remain available. The transport
 records permits without resuming; explicit continuation preserves completed
-siblings, identity and consumed budgets. Complete private report/answer/resume UX
-remains E5.3. Missing/corrupt retained state stays blocked with original outcomes
+siblings, identity and consumed budgets. Missing/corrupt retained state stays blocked with original outcomes
 and budgets preserved; a new policy contract requires a separately authorized
 request. Filesystem/GitHub observations do not claim atomicity with other writers.
+
+## Private reports and continuation
+
+`workflow_status`, `wait_workflow`, `list_workflows`, `answer_workflow` and
+`resume_workflow` expose `decision_reports` for retained policy questions. Each
+report identifies its stable question/governing identity, the proposed boundary,
+the sourced rule, exact retained scope, consequences and available answers.
+Reports are derived from existing questions in stable order. Polling, waiting,
+restart and same-evidence continuation do not create a second report/question.
+Answered and unanswered history remains visible when changed applicable evidence
+requires another question. These reports are private caller output; they are never
+GitHub comments, reviews, issues or other external messages.
+
+An action's scope includes paths, aliases, rename endpoints, change kinds,
+before/after content identities and modes, boundary and consumed evidence.
+It separately pins versioned local source observations: logical/physical paths,
+content hashes, ordinary modes and explicit absence, with at most 1024 distinct
+endpoints. Go derives these facts from the current checkout; caller/model
+observation fields cannot replace them. An explicit empty set differs from
+unknown source scope. Missing, partial or newer established observations cannot
+be repinned over accepted history. Retained CLI dispatch validates all routing
+and question history first; original-answer availability is checked by selected
+consumers. A known disjoint unavailable original is reported privately and does
+not become a whole-workflow stop. Ambiguous or damaged routing blocks dispatch.
+Question IDs bind that scope and governing policy. An answer cannot cover a
+broader proposal, another boundary or changed relevant source, decision or
+knowledge evidence. Unrelated eligible work and completed siblings retain their
+own authority. An answered report is retained evidence, not proof that the
+current action is allowed: each actual consumer checks original and current
+authority again immediately before the effect.
+
+Submit exact original user answer text, rather than a model's summary of it.
+Accepted answers retain an immutable original in the existing private workflow
+artifact directory and a content-bound reference in policy control. The report
+returns that reference and exact accepted answer. New version1 controls retain
+per-question digests plus a versioned count and digest of that complete map,
+including the initial empty set. The seal and questions commit atomically in
+the same policy-control record. Removing a question and its digest together,
+even all entries, fails against the retained seal. Missing, partial, damaged
+or unsupported version1 history/seals block consumption without reconstructing
+permission, deleting history or renewing allowances. A missing/damaged answer original is
+reported as `evidence-unavailable` and blocks its affected consumer; known disjoint
+work remains eligible. If interrupted
+between original persistence and acceptance, only the same explicit answer may
+finish that acceptance; the uncommitted original alone grants no permission.
+Identical accepted submissions reconcile their original reference even after an
+effect changed the source; this never renews permission. Legacy embedded answers
+remain readable and consumable under their original version0 admission without
+migration. For filesystem actions, an exact existing version0 question or attributable
+native assessment selects its original scope representation. New proposals keep
+current observed-source scopes. This comparison does not backfill historical
+observations or change the accepted scope, answer, native identity or allowances.
+A first answer to an old action question checks current governing authority and
+resource routes; apply effects also check local preimage bytes, full modes and
+rename/add target absence where representable. Other boundaries can describe
+remote or future effects, so their producers must revalidate fresh consumed
+evidence and conditional effects at actual consumption. An answer alone releases
+no effect. Unknown source plans remain restrictive; explicit empty plans remain
+usable. Version1 records never select this legacy representation.
+Legacy controls predate the aggregate seal and do not gain its
+stronger paired-loss detection. A version1 admission cannot downgrade to legacy
+or backfill a missing seal. The seal detects partial consistency loss; it does
+not protect against coordinated rewriting of the entire private record.
+
+Each statement is at most 4096 UTF-8 bytes and its interpretation must quote that
+statement. Original JSON admission accounts for the encoded representation before
+writing: control characters and Unicode escapes can expand these two excerpts.
+Original persistence, reads and CLI input share a 64 KiB bound, which covers all
+permitted excerpts plus their identities and scope digest. CLI and MCP answer
+admission reject raw invalid UTF-8 and unpaired UTF-16 JSON escapes before decoding or deriving a
+source hash. Valid literal/escaped U+FFFD and paired supplementary Unicode remain
+valid source text. Invalid strings and oversized evidence are rejected before
+creating an immutable original.
+
+Answer admission shares the workflow ownership boundary with resume and rechecks
+current governing authority under policy control. Action answers also check
+the exact pinned source observations and selector routes. Intended effects can
+describe future work or remote Git-blob identities; neither before nor after
+effect contents substitute for the observed local source. Identical historical
+submissions still recheck current governing authority, while retaining idempotence
+after an accepted effect changes local source. Assignment and selected
+decision/knowledge freshness remain mandatory at actual consumption. These are
+finite observations; other filesystem writers can race them, so recording an
+answer never creates a transferable execution capability.
+
+Remote suggestion commits retain distinct commit/push questions before either
+effect. Their intended before-state binds the reviewed remote Git blob; local
+observations bind the unchanged checkout. The publication adapter still checks
+live PR/source/tree/mode evidence and the original head before dispatch, sends
+with `expectedHeadOid`, then verifies the exact observed commit and current
+postconditions. The expected head advance is validated through that receipt,
+not treated as a new permission question. Foreign head, source, target or other
+authority changes still block dispatch or readiness and retain uncertain/applied
+evidence without replay.
+
+| Input | Authority |
+| --- | --- |
+| Clarification answer | Resolves only the exact interpretation; cannot set `permit:true`. |
+| Action answer with `permit:true` | Permits only its exact retained action scope, subject to fresh checks and other permissions. |
+| Semantic applicability assessment | Evidence about whether a rule applies; never human permission. |
+| `resume_workflow` | Continues the accepted request with existing answers and budgets; does not answer a question. |
+| `retry:true` | Requests a separately admitted bounded retry; does not permit an action. |
+| `recover` | Must match retained recovery evidence; an arbitrary token cannot authorize replay. |
+| Cancel | Persists a whole-workflow stop; answering alone cannot clear it. |
+
+Cancellation is available while a retained request is blocked awaiting an answer,
+including from a fresh session. It preserves questions, answers, completed results
+and allowances. An explicit continuation is still required to leave that stop.
+
+The development CLI provides the same transport with
+`dk-workflows develop answer --id ID --input answer.json`. The file contains
+`question`, `governing`, `statement`, `interpretation` and, for an action permit,
+`permit:true`, as in the MCP example above. Answering does not start native work.
+Use `develop resume --id ID` separately. CLI status/wait/list/resume return the
+same private reports across processes. Full commit, push, draft and readiness
+orchestration remains subsequent work; the existing shared gates consume exact
+answers without enabling those unavailable operations.

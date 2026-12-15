@@ -1,0 +1,21 @@
+package policies
+import("context";"os";"path/filepath";"testing";"github.com/dk-code-factory/dk-workflows-go/internal/decisions";"github.com/dk-code-factory/dk-workflows-go/internal/storage";"github.com/dk-code-factory/dk-workflows-go/internal/value")
+func TestExportIssue53BaseActions(t *testing.T){
+ fixtures:=value.Map{}
+ for _,kind:=range []string{"modify","add","delete","mode","rename","unknown","empty"}{
+ r,w:=fixture(t);r.Repository="github.com/owner/repo";r.Directory=t.TempDir();if err:=os.WriteFile(filepath.Join(r.Directory,"protected"),[]byte("old"),0600);err!=nil{t.Fatal(err)}
+ rule:=Policy{ID:"security",Instruction:"Ask before changing authentication behavior",Source:Source{Kind:"request",Quote:"Ask before changing authentication behavior"},Scope:Scope{Paths:[]decisions.Selector{{Kind:"file",Path:"protected"}}},Interpretation:"structured"}
+ if kind=="empty" {rule.Scope=Scope{Tasks:[]string{"0"}}}
+ p:=admit(t,r,w,rule);var err error;r,err=r.PinResources(context.Background(),w,p);if err!=nil{t.Fatal(err)}
+ c:=Context{Task:"run/0",Evidence:value.Hash([]byte("selected original semantic inputs"))}
+ a:=Action{Boundary:"apply",Evidence:value.Hash([]byte("effect")),Changes:[]Change{{Path:"protected",Kind:"modify",Before:value.Hash([]byte("old")),After:value.Hash([]byte("new")),BeforeMode:0600,AfterMode:0600}}}
+ switch kind {case "add":if err=os.Remove(filepath.Join(r.Directory,"protected"));err!=nil{t.Fatal(err)};a.Changes[0]=Change{Path:"protected",Kind:"add",After:value.Hash([]byte("new")),AfterMode:0600};case "delete":a.Changes[0]=Change{Path:"protected",Kind:"delete",Before:value.Hash([]byte("old")),BeforeMode:0600};case "mode":a.Changes[0]=Change{Path:"protected",Kind:"mode",Before:value.Hash([]byte("old")),After:value.Hash([]byte("old")),BeforeMode:0600,AfterMode:0755};case "rename":a.Changes[0]=Change{Path:"destination",PreviousPath:"protected",Kind:"rename",Before:value.Hash([]byte("old")),After:value.Hash([]byte("old")),BeforeMode:0600,AfterMode:0600}}
+ if kind=="unknown"{a.Changes=nil;a.Paths=[]string{"protected"}};if kind=="empty"{a.Changes=[]Change{}}
+ if kind=="empty" {if err=CheckAction(context.Background(),w,p,r,c,a);err!=nil{t.Fatal(err)};empty,_:=storage.Read(filepath.Join(w.Root,"control.json"));fixtures[kind]=value.Map{"pending":empty,"accepted":empty,"context":c,"action":a};continue};if err=CheckAction(context.Background(),w,p,r,c,a);err==nil{t.Fatal(kind,"missing gate")};s,err:=Read(context.Background(),w);if err!=nil||len(s.Questions)!=1{t.Fatal(s,err)}
+ var q Question;for _,q=range s.Questions{};pending,err:=storage.Read(filepath.Join(w.Root,"control.json"));if err!=nil{t.Fatal(err)}
+ if err=AnswerQuestion(context.Background(),w,r,Answer{Question:q.ID,Governing:q.Governing,Statement:"Permit",Interpretation:"Permit",Permit:true});err!=nil{t.Fatal(err)}
+ accepted,err:=storage.Read(filepath.Join(w.Root,"control.json"));if err!=nil{t.Fatal(err)}
+ fixtures[kind]=value.Map{"pending":pending,"accepted":accepted,"context":c,"action":a,"question":q.ID}
+ }
+ if err:=storage.Write(os.Getenv("ISSUE53_BASE_EXPORT"),value.Map{"base":"c64865eeaf759b948916b53963b3b4bd0156e5cc","cases":fixtures});err!=nil{t.Fatal(err)}
+}

@@ -47,6 +47,7 @@ func policyStatusFixture(t *testing.T) (*Manager, string, *tasks.Workflow) {
 	if result := waitTerminal(t, m, id); result["state"] != "blocked" {
 		t.Fatal(result)
 	}
+	awaitWorkflowOwnerRelease(t, m, id)
 	w, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
 	if err != nil {
 		t.Fatal(err)

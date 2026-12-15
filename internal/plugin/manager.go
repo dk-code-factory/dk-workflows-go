@@ -55,22 +55,23 @@ type Input struct {
 
 type Runner func(context.Context, string, Input) (value.Map, error)
 type record struct {
-	Development       *DevelopmentAdmission     `json:"development,omitempty"`
-	DevelopmentPR     *DevelopmentPR            `json:"development_pr,omitempty"`
-	JSONNumbers       int                       `json:"json_numbers,omitempty"`
-	Schema            int                       `json:"schema"`
-	ValidationVersion int                       `json:"validation_version,omitempty"`
-	ValidationProfile *config.ValidationProfile `json:"validation_profile,omitempty"`
-	Lifecycle         int                       `json:"lifecycle,omitempty"`
-	PolicyVersion     int                       `json:"policy_version,omitempty"`
-	PolicyDigest      string                    `json:"policy_digest,omitempty"`
-	ID                string                    `json:"id"`
-	Input             Input                     `json:"input"`
-	State             string                    `json:"state"`
-	Created           time.Time                 `json:"created"`
-	Updated           time.Time                 `json:"updated"`
-	Result            value.Map                 `json:"result,omitempty"`
-	Error             string                    `json:"error,omitempty"`
+	Development           *DevelopmentAdmission     `json:"development,omitempty"`
+	DevelopmentPR         *DevelopmentPR            `json:"development_pr,omitempty"`
+	JSONNumbers           int                       `json:"json_numbers,omitempty"`
+	Schema                int                       `json:"schema"`
+	ValidationVersion     int                       `json:"validation_version,omitempty"`
+	ValidationProfile     *config.ValidationProfile `json:"validation_profile,omitempty"`
+	Lifecycle             int                       `json:"lifecycle,omitempty"`
+	PolicyVersion         int                       `json:"policy_version,omitempty"`
+	PolicyDecisionVersion int                       `json:"policy_decision_version,omitempty"`
+	PolicyDigest          string                    `json:"policy_digest,omitempty"`
+	ID                    string                    `json:"id"`
+	Input                 Input                     `json:"input"`
+	State                 string                    `json:"state"`
+	Created               time.Time                 `json:"created"`
+	Updated               time.Time                 `json:"updated"`
+	Result                value.Map                 `json:"result,omitempty"`
+	Error                 string                    `json:"error,omitempty"`
 }
 type job struct {
 	mu     sync.Mutex
@@ -310,6 +311,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	j := &job{r: record{Development: development, Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: scope.Created, Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
 	if policyProfile != nil {
 		j.r.PolicyVersion = 1
+		j.r.PolicyDecisionVersion = 1
 		j.r.PolicyDigest = value.MustDigest(policyProfile)
 	}
 	if err = m.save(j); err != nil {
@@ -500,6 +502,11 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 			return nil, &policyStatusUnavailable{cause: err}
 		}
 		result["decision_policies"] = value.Clone(state)
+		control, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
+		if err != nil {
+			return nil, err
+		}
+		result["decision_reports"] = value.Clone(policies.InspectReports(control, state))
 	}
 	if r.Development != nil {
 		w, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
@@ -562,6 +569,9 @@ func decodeRecord(data []byte, r *record) error {
 	}
 	if (r.PolicyVersion == 1) != (r.Input.DecisionPolicies != nil) {
 		return errors.New("decision policies lost their admission version")
+	}
+	if r.PolicyDecisionVersion != 0 && (r.PolicyDecisionVersion != 1 || r.PolicyVersion != 1) {
+		return errors.New("unsupported or unbound policy decision-history version")
 	}
 	if r.ValidationVersion != 0 && r.ValidationVersion != 1 {
 		return errors.New("unsupported validation profile version")
@@ -655,6 +665,13 @@ func (m *Manager) CancelContext(ctx context.Context, id string) (value.Map, erro
 	defer cancel()
 	m.mu.Lock()
 	if j := m.active[id]; j != nil {
+		j.mu.Lock()
+		completed := j.r.State == "succeeded"
+		j.mu.Unlock()
+		if completed {
+			m.mu.Unlock()
+			return m.StatusContext(ctx, id)
+		}
 		stopping, stop := context.WithTimeout(ctx, 5*time.Second)
 		control, err := tasks.OpenWorkflow(m.locations, id, j.r.Input.Directory)
 		if err == nil {
@@ -665,8 +682,11 @@ func (m *Manager) CancelContext(ctx context.Context, id string) (value.Map, erro
 		j.cancel()
 		m.mu.Unlock()
 		j.mu.Lock()
-		if j.r.State == "queued" {
-			j.r.State, j.r.Error = "canceled", "queued workflow canceled before execution"
+		if j.r.State == "queued" || terminal(j.r.State) && j.r.State != "succeeded" && j.r.State != "canceled" {
+			if j.r.State == "queued" {
+				j.r.Error = "queued workflow canceled before execution"
+			}
+			j.r.State = "canceled"
 			if saveErr := m.save(j); saveErr != nil {
 				j.mu.Unlock()
 				return nil, errors.Join(err, saveErr)
@@ -685,6 +705,40 @@ func (m *Manager) CancelContext(ctx context.Context, id string) (value.Map, erro
 	}
 	if !terminal(value.String(r["state"])) {
 		return nil, errors.New("run belongs to another plugin server; cancel it through its owning session")
+	}
+	if r["state"] != "succeeded" && r["state"] != "canceled" {
+		// A private question is normally answered while the workflow is stopped.
+		// Cancellation must remain available at that point, across sessions,
+		// rather than becoming a no-op merely because no native worker is active.
+		unlock, err := storage.TryLockExisting(filepath.Join(m.root, id, ".lock"))
+		if err != nil {
+			return nil, errors.New("workflow acquired another owner; inspect its status before canceling")
+		}
+		defer unlock()
+		path := filepath.Join(m.root, id, "run.json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		var stopped record
+		if err = decodeRecord(data, &stopped); err != nil || stopped.ID != id || !terminal(stopped.State) {
+			return nil, errors.New("workflow changed or became unavailable before cancellation")
+		}
+		if stopped.Lifecycle != 1 || stopped.State == "succeeded" || stopped.State == "canceled" {
+			return m.policyPublic(ctx, stopped, true)
+		}
+		control, err := tasks.OpenWorkflow(m.locations, id, stopped.Input.Directory)
+		if err != nil {
+			return nil, err
+		}
+		if err = control.Transition(ctx, "canceled"); err != nil {
+			return nil, err
+		}
+		stopped.State, stopped.Updated = "canceled", time.Now().UTC()
+		if err = storage.Write(path, stopped); err != nil {
+			return nil, fmt.Errorf("cancellation retained in workflow control but envelope update failed: %w", err)
+		}
+		return m.policyPublic(ctx, stopped, true)
 	}
 	return r, nil
 }
@@ -730,7 +784,7 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 				return nil, errors.New("workflow completion is still being retained; resume again after its owner releases to observe current CI and recheck consumed evidence")
 			}
 		}
-		return public(j.r, true), nil
+		return m.policyPublic(ctx, j.r, true)
 	}
 	dir := filepath.Join(m.root, id)
 	unlock, err := storage.TryLockExisting(filepath.Join(dir, ".lock"))
@@ -756,7 +810,7 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	}
 	if r.Lifecycle != 1 {
 		if r.State == "succeeded" {
-			return public(r, true), nil
+			return m.policyPublic(ctx, r, true)
 		}
 		return nil, errors.New("legacy workflow has no lifecycle checkpoints; reconcile retained effects before new work")
 	}
@@ -792,7 +846,7 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		return nil, err
 	}
 	if r.State == "succeeded" && !live {
-		return public(r, true), nil
+		return m.policyPublic(ctx, r, true)
 	}
 	if err = tasks.WorkflowTransition(r.State, "queued"); err != nil && !(r.State == "succeeded" && live) {
 		return nil, err
@@ -825,7 +879,7 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		if err = storage.Write(filepath.Join(dir, "run.json"), r); err != nil {
 			return nil, err
 		}
-		return public(r, true), nil
+		return m.policyPublic(ctx, r, true)
 	}
 	// A previous process may have vanished at any transition. Mark that active
 	// envelope interrupted without replaying its in-flight task checkpoints.
@@ -842,7 +896,7 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	m.active[id] = j
 	retained = true
 	m.queue <- j
-	return public(r, false), nil
+	return m.policyPublic(ctx, r, false)
 }
 func (m *Manager) List(directory string) ([]value.Map, error) {
 	return m.ListContext(context.Background(), directory)

@@ -66,7 +66,11 @@ func TestDecisionPolicyMergedSuggestionEffectsRemainScoped(t *testing.T) {
 				t.Fatal("unrelated authorized action/read blocked", out, err, writes)
 			}
 			state, err := policies.Read(ctx, r.Engine.Lifecycle)
-			if err != nil || !value.Equal(state.Profile, p) || len(state.Questions) != map[bool]int{true: 1, false: 0}[strings.HasPrefix(boundary, "affected-")] {
+			count := map[bool]int{true: 1, false: 0}[strings.HasPrefix(boundary, "affected-")]
+			if boundary == "affected-commit" {
+				count = 2 // commit and push have distinct exact-boundary permission
+			}
+			if err != nil || !value.Equal(state.Profile, p) || len(state.Questions) != count {
 				t.Fatal("action gate did not retain exactly one scoped question", state, err)
 			}
 		})

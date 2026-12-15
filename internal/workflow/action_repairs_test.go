@@ -725,7 +725,7 @@ func TestActionGateEditingNativeReceiptCannotSelfExempt(t *testing.T) {
 	action.Evidence = value.MustDigest(value.Map{"effect": action.Evidence, "consumed": evidence})
 	c := policyWriteContext(request, nil)
 	c.Evidence = evidence
-	scope, err := request.actionGate.resolver.AssessmentActionScope(c, action, request.DecisionPolicies.Bindings[0])
+	scope, err := request.actionGate.resolver.AssessmentActionScope(ctx, r.Engine.Lifecycle, c, action, request.DecisionPolicies.Bindings[0])
 	if err != nil {
 		t.Fatal(err)
 	}

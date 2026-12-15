@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -13,25 +14,27 @@ import (
 )
 
 type Context struct {
-	Effects            []Change `json:"effects,omitempty"`
-	Boundary           string   `json:"boundary,omitempty"`
-	Root               string   `json:"root,omitempty"`
-	Origins            []string `json:"origins,omitempty"`
-	Mode               string   `json:"mode,omitempty"`
-	Evidence           string   `json:"evidence,omitempty"`
-	Task               string   `json:"task"`
-	Paths              []string `json:"paths"` // nil means unknown, empty means no source paths
-	ChangeKinds        []string `json:"change_kinds"`
-	DecisionExceptions []string `json:"decision_exceptions"`
+	ObservedSources    *SourceObservations `json:"observed_sources,omitempty"`
+	Effects            []Change            `json:"effects,omitempty"`
+	Boundary           string              `json:"boundary,omitempty"`
+	Root               string              `json:"root,omitempty"`
+	Origins            []string            `json:"origins,omitempty"`
+	Mode               string              `json:"mode,omitempty"`
+	Evidence           string              `json:"evidence,omitempty"`
+	Task               string              `json:"task"`
+	Paths              []string            `json:"paths"` // nil means unknown, empty means no source paths
+	ChangeKinds        []string            `json:"change_kinds"`
+	DecisionExceptions []string            `json:"decision_exceptions"`
 }
 type Question struct {
-	Purpose   string  `json:"purpose,omitempty"`
-	ID        string  `json:"id"`
-	Policy    string  `json:"policy"`
-	Governing string  `json:"governing"`
-	Scope     Context `json:"scope"`
-	Text      string  `json:"text"`
-	Answer    *Answer `json:"answer,omitempty"`
+	AnswerOriginal string  `json:"answer_original,omitempty"`
+	Purpose        string  `json:"purpose,omitempty"`
+	ID             string  `json:"id"`
+	Policy         string  `json:"policy"`
+	Governing      string  `json:"governing"`
+	Scope          Context `json:"scope"`
+	Text           string  `json:"text"`
+	Answer         *Answer `json:"answer,omitempty"`
 }
 
 // Clarification is a compact controller projection for one currently applicable
@@ -54,6 +57,9 @@ type Answer struct {
 	Interpretation string `json:"interpretation"`
 }
 type State struct {
+	Version           int                            `json:"version,omitempty"`
+	QuestionHistory   *QuestionHistory               `json:"question_history,omitempty"`
+	QuestionAuthority map[string]string              `json:"question_authority"`
 	ResourceAuthority *ResourceAuthority             `json:"resource_authority,omitempty"`
 	Resources         map[string]ResourceObservation `json:"resources,omitempty"`
 	Assessments       map[string]Assessment          `json:"assessments,omitempty"`
@@ -67,6 +73,25 @@ func (s *State) validate() error {
 	}
 	if s.Questions == nil {
 		return errors.New("missing retained policy questions")
+	}
+	if s.Version != 0 && s.Version != 1 || s.Version == 0 && s.QuestionAuthority != nil {
+		return errors.New("unsupported policy decision history")
+	}
+	if s.Version == 0 && s.QuestionHistory != nil {
+		return errors.New("legacy history cannot acquire a replacement seal")
+	}
+	if s.Version == 1 {
+		if s.QuestionAuthority == nil || len(s.QuestionAuthority) != len(s.Questions) {
+			return errors.New("missing policy decision history")
+		}
+		for id, q := range s.Questions {
+			if s.QuestionAuthority[id] != value.MustDigest(q) {
+				return errors.New("changed or partial policy decision history")
+			}
+		}
+		if s.QuestionHistory == nil || s.QuestionHistory.Version != 1 || s.QuestionHistory.Count != len(s.Questions) || s.QuestionHistory.Digest != value.MustDigest(s.QuestionAuthority) {
+			return errors.New("missing, partial or unsupported policy question history seal")
+		}
 	}
 	if a := s.ResourceAuthority; a != nil {
 		if a.Version != 1 || a.Pins == nil || len(a.Pins) != len(s.Resources) {
@@ -107,6 +132,9 @@ func (s *State) validate() error {
 		}
 	}
 	for id, q := range s.Questions {
+		if err := validateSourceObservations(q.Scope.ObservedSources); err != nil {
+			return err
+		}
 		if id != q.ID || !digest.MatchString(q.Governing) || q.Text == "" || q.ID != questionID(q.Policy, q.Governing, q.Scope) {
 			return errors.New("damaged scoped policy question")
 		}
@@ -124,6 +152,11 @@ func (s *State) validate() error {
 			if err := validateAnswer(q, *q.Answer); err != nil {
 				return err
 			}
+			if s.Version == 1 && !digest.MatchString(q.AnswerOriginal) {
+				return errors.New("missing original policy answer reference")
+			}
+		} else if q.AnswerOriginal != "" {
+			return errors.New("original policy answer lost its accepted answer")
 		}
 	}
 	return nil
@@ -135,6 +168,12 @@ func Load(m value.Map) (*State, error) {
 	}
 	var state State
 	if record := value.Obj(raw); record != nil {
+		if history, exists := record["question_history"]; exists {
+			h := value.Obj(history)
+			if len(h) != 3 || h["version"] == nil || h["count"] == nil || h["digest"] == nil {
+				return nil, errors.New("partial or unsupported policy question history seal")
+			}
+		}
 		if authority, exists := record["resource_authority"]; exists {
 			a := value.Obj(authority)
 			if a == nil || value.Obj(a["pins"]) == nil {
@@ -196,7 +235,7 @@ func Bind(ctx context.Context, w *tasks.Workflow, p *Profile) error {
 			}
 			return nil
 		}
-		m["go_decision_policies"] = value.Clone(State{Profile: p, Questions: map[string]Question{}})
+		saveState(m, &State{Version: 1, Profile: p, Questions: map[string]Question{}})
 		return nil
 	})
 }
@@ -215,7 +254,7 @@ func read(ctx context.Context, w *tasks.Workflow, immediate bool) (*State, error
 		inspect = w.TryInspectPolicies
 	}
 	var s *State
-	err := inspect(ctx, func(m value.Map) error { var err error; s, err = Load(m); return err })
+	err := inspect(ctx, func(m value.Map) error { var err error; s, err = loadRetained(w, m); return err })
 	return s, err
 }
 func governing(b Binding) string { return value.MustDigest(b) }
@@ -377,8 +416,13 @@ func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 			}
 			if q.Answer == nil {
 				blocked = append(blocked, "scoped policy clarification required: "+id)
-			} else if selected != nil {
-				*selected = append(*selected, Clarification{Policy: q.Policy, Question: q.ID, Governing: q.Governing, Scope: value.MustDigest(q.Scope), Source: q.Answer.Source, Interpretation: q.Answer.Interpretation})
+			} else {
+				if err := validateQuestionOriginal(w, q); err != nil {
+					return err
+				}
+				if selected != nil {
+					*selected = append(*selected, Clarification{Policy: q.Policy, Question: q.ID, Governing: q.Governing, Scope: value.MustDigest(q.Scope), Source: q.Answer.Source, Interpretation: q.Answer.Interpretation})
+				}
 			}
 		}
 		return nil
@@ -407,7 +451,7 @@ func evaluate(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c 
 			if err = evaluate(s); err != nil {
 				return err
 			}
-			m["go_decision_policies"] = value.Clone(s)
+			saveState(m, s)
 			return nil
 		})
 		if err != nil {
@@ -423,7 +467,7 @@ func validateAnswer(q Question, a Answer) error {
 	if a.Permit && q.Purpose != "action" {
 		return errors.New("clarification cannot grant action permission")
 	}
-	if len(a.Statement) > 4096 || a.Source != value.Hash([]byte(a.Statement)) || a.Question != q.ID || a.Governing != q.Governing || strings.TrimSpace(a.Statement) == "" || strings.TrimSpace(a.Interpretation) == "" || !strings.Contains(a.Statement, a.Interpretation) {
+	if len(a.Statement) > 4096 || !utf8.ValidString(a.Statement) || !utf8.ValidString(a.Interpretation) || a.Source != value.Hash([]byte(a.Statement)) || a.Question != q.ID || a.Governing != q.Governing || strings.TrimSpace(a.Statement) == "" || strings.TrimSpace(a.Interpretation) == "" || !strings.Contains(a.Statement, a.Interpretation) {
 		return errors.New("explicit sourced clarification must match the exact question and governing scope")
 	}
 	return nil
@@ -444,6 +488,11 @@ func AnswerQuestion(ctx context.Context, w *tasks.Workflow, r Resolver, a Answer
 		if err = validateAnswer(q, a); err != nil {
 			return err
 		}
+		if r.Identity() != s.Profile.Repository {
+			return errors.New("answer policy repository changed")
+		}
+		r.resourceContext = ctx
+		r.resourcePins = s.Resources
 		for _, b := range s.Profile.Bindings {
 			if b.Policy.ID == q.Policy {
 				if err = r.Current(s.Profile.Request, b); err != nil {
@@ -452,14 +501,38 @@ func AnswerQuestion(ctx context.Context, w *tasks.Workflow, r Resolver, a Answer
 			}
 		}
 		if q.Answer != nil {
+			if err := validateQuestionOriginal(w, q); err != nil {
+				return err
+			}
 			if !value.Equal(q.Answer, a) {
 				return errors.New("clarification already answered; original answer is immutable")
 			}
+			// Reconcile an identical accepted submission without granting new
+			// authority, even after its effect has changed the before-state.
 			return nil
 		}
-		q.Answer = &a
+		for _, b := range s.Profile.Bindings {
+			if b.Policy.ID == q.Policy {
+				if q.Purpose == "action" {
+					if err = r.currentQuestionScope(b, q.Scope, s.Version == 0); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		original, err := retainAnswer(w, q, a)
+		if err != nil {
+			return err
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		q.Answer, q.AnswerOriginal = &a, original
 		s.Questions[q.ID] = q
-		m["go_decision_policies"] = value.Clone(s)
+		saveState(m, s)
 		return nil
 	})
 }

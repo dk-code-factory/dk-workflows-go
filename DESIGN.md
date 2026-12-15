@@ -891,7 +891,8 @@ unknown-scope restriction. Existing journals still own sends and reconciliation.
 The Runtime action boundary also defines stage/commit/push/readiness consumption
 for subsequent controllers, with current observed effects required at every call.
 It does not enable the still-unavailable full managed edit/commit/push/readiness
-orchestration. Complete private reporting/answer/resume UX remains E5.3. Checks
+orchestration. Private reporting and explicit answer/continuation use the same
+questions and controller boundaries. Checks
 are finite observations with pre/post validation, not atomicity against unrelated
 writers or GitHub operations. Automatic policy extraction remains unavailable.
 
@@ -903,6 +904,84 @@ Freshness follows consumed source projections and scoped source/input evidence,
 not unrelated catalog generations or routine verification dates. Offline tests
 show retained reuse and before-effect denial, without a measured provider-dollar
 savings claim or live provider/GitHub execution.
+
+Private decision reports are derived from retained policy questions, in stable
+identity order, through status/wait/list/answer/resume. They expose proposal,
+governing source, consequences, actionable options and exact answer scope without
+a second report store or external publication. Answers share the workflow owner
+boundary with continuation and the existing policy-control lock with gate
+consumption. Current structural source facts/routes and governing authority are
+checked before acceptance; the actual edit/publication/readiness consumer still
+checks current assignment, selected evidence and original/current authority.
+Clarification, action permission, semantic assessment, continuation and bounded
+retry/recovery remain separate authorities. None substitutes for another.
+
+Action questions additionally pin compact versioned local endpoint observations
+inside their exact scope: logical/physical route, content hash, ordinary mode and
+explicit absence. The controller derives at most 1024 distinct endpoints anew
+before scoping an action and ignores caller observation fields. Existing question
+IDs/digests anchor those facts; partial/newer/lost observations cannot repin old
+history. Known-empty and unknown plans remain distinct. This projection avoids
+reconstructing actual source facts from intended before/after effects, whose
+identities may instead describe future work or remote Git blobs. Original/current
+governing source checks precede even an identical answer's idempotent return.
+Remote suggestion permission pins the proposed original-head transition; the
+publication adapter's live checks, conditional send and exact post-effect receipt
+validate the head advance. Other current source/PR/policy evidence stays binding.
+
+New version1 controls retain per-question digests plus a fixed-size versioned
+seal of the complete digest map and its count, including initial empty history.
+Both maps and the seal commit in the same existing PolicyControl atomic write.
+Paired loss of a question and digest, even down to empty maps, fails validation
+against the retained seal without recreating questions. The accepted run pins the
+history version at manager and retained CLI entry; it cannot silently downgrade
+a version1 control to legacy version0. The seal is bounded consistency evidence,
+not protection against coordinated replacement of the entire record. These
+controls also retain compact content-bound references to immutable user-answer
+artifacts inside the existing workflow directory. Original answer artifacts are persisted
+before their accepted reference. An interrupted uncommitted artifact grants no
+authority and only the same explicit answer may reconcile it. Every consumer
+validates the original artifact rather than reconstructing user evidence from a
+summary. Missing/partial/newer/damaged version1 history or seal fails closed
+without rewriting questions, native results or allowances. The seal has no
+separate write window: precommit failure keeps the prior control; a committed
+replacement contains both history and seal, and uncertain replies reconcile by
+reading it. Original-artifact interruption still requires the same explicit
+answer. Missing/damaged answer originals are marked per question in reports and
+block affected consumption, preserving known disjoint eligibility. Legacy embedded
+originals stay readable and consumable without migration under their original version0 envelope.
+For filesystem actions, an exact existing version0 question or attributable
+native assessment selects its original scope representation. New proposals keep
+current observed-source scopes. This comparison does not backfill historical
+observations or change the accepted scope, answer, native identity or allowances.
+A first answer to an old action question checks current governing authority and
+resource routes; apply effects also check local preimage bytes, full modes and
+rename/add target absence where representable. Other boundaries can describe
+remote or future effects, so their producers must revalidate fresh consumed
+evidence and conditional effects at actual consumption. An answer alone releases
+no effect. Unknown source plans remain restrictive; explicit empty plans remain
+usable. Version1 records never select this legacy representation.
+Those legacy records predate the aggregate seal and do not gain its stronger
+paired-loss detection; missing version1 seals are never backfilled as legacy.
+Reports are transient projections, not persisted snapshots; originals contain only the exact answer and scope reference, without
+conversation or settings copies. These small references avoid repeated policy
+questions and reconstruction across restart. Freshness follows exact governing
+and consumed scope, not elapsed time or unrelated sibling changes. No measured
+API-dollar savings or atomicity against outside writers is claimed.
+
+Each original excerpt is bounded by 4096 UTF-8 source bytes. Canonical JSON can
+expand every control byte to six encoded bytes, so persistence validates the
+actual encoded original before writing. The 64 KiB original-reader/CLI limit
+covers both permitted excerpts plus compact identities and scope digest; invalid
+UTF-8 and oversized inputs cannot leave an unreadable immutable original. CLI
+and MCP answer admission share checks for raw UTF-8 and paired UTF-16 JSON
+escapes before the JSON
+decoder can replace malformed input or derive a source hash. Literal/escaped
+U+FFFD and valid surrogate pairs retain their exact decoded UTF-8 statement.
+Retained CLI entry validates routing/profile/question history without globally
+consuming all originals; selected clarification/action consumers still validate
+their exact original. Known disjoint loss remains a private report, whereas
+ambiguous/partial routing blocks continuation before dispatch.
 
 
 Typed validation-profile, flaky-test, external-documentation and integration-capability

@@ -293,7 +293,7 @@ func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Reso
 			if !relevant {
 				return errors.New("assessment outside selected scope")
 			}
-			scope, err := r.scopedResourceContext(b, c)
+			scope, err := r.retainedActionScope(s, b, c)
 			if err != nil {
 				return err
 			}
@@ -309,7 +309,7 @@ func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Reso
 				return errors.New("semantic assessment already retained; changed meaning requires fresh evidence")
 			}
 			s.Assessments[key] = assessment
-			m["go_decision_policies"] = value.Clone(s)
+			saveState(m, s)
 			return nil
 		}
 		return errors.New("unknown action policy")
@@ -359,7 +359,7 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 				blocked = append(blocked, "explicit whole-workflow stop: "+b.Policy.ID)
 				continue
 			}
-			scope, err := r.scopedResourceContext(b, c)
+			scope, err := r.retainedActionScope(s, b, c)
 			if err != nil {
 				return err
 			}
@@ -391,6 +391,8 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 				blocked = append(blocked, "binding human gate "+b.Policy.ID+": exact source-effect plan required; generic permission cannot authorize unknown outputs")
 			} else if q.Answer == nil || !q.Answer.Permit {
 				blocked = append(blocked, fmt.Sprintf("binding human gate %s: explicit action permission required: %s", b.Policy.ID, id))
+			} else if err := validateQuestionOriginal(w, q); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -408,7 +410,7 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 			if err = check(s); err != nil {
 				return err
 			}
-			m["go_decision_policies"] = value.Clone(s)
+			saveState(m, s)
 			return nil
 		}); err != nil {
 			return err
@@ -448,11 +450,11 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 		return nil, err
 	}
 	c = actionContext(c, a)
-	state, err := Read(ctx, w)
+	state, err := ReadReportState(ctx, w, false)
 	if err != nil {
 		return nil, err
 	}
-	if !value.Equal(state.Profile, p) {
+	if !value.Equal(state.Profile, p) || p.Repository != r.Identity() {
 		return nil, errors.New("changed assessment authority")
 	}
 	if err = r.retainedResourcePins(state); err != nil {
@@ -465,7 +467,12 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 			if err := r.Current(p.Request, binding); err != nil {
 				return nil, err
 			}
-			c, err = r.scopedResourceContext(binding, c)
+			if relevant, e := actionRelevant(r, binding, c); e != nil {
+				return nil, e
+			} else if !relevant {
+				return nil, nil
+			}
+			c, err = r.retainedActionScope(state, binding, c)
 			if err != nil {
 				return nil, err
 			}
