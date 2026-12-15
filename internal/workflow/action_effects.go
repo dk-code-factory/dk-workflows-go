@@ -67,7 +67,8 @@ func verifySourceEffects(before, after tasks.SelectedSources, changes []policies
 			expected[c.Path] = value.Map{"kind": "file", "sha256": c.After, "mode": c.AfterMode}
 			// Only missing ancestors necessary for a declared destination may be
 			// created, with ordinary 0755 directory permissions. Existing parents
-			// remain exact resources; unrelated directories are never exempted.
+			// remain exact resources, including the source-root marker; unrelated
+			// directories are never exempted.
 			for parent := filepath.ToSlash(filepath.Dir(c.Path)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
 				if _, exists := before.Resources[parent]; exists {
 					break
@@ -152,4 +153,22 @@ func validateDeclaredEffects(ctx context.Context, directory string, request Requ
 		}
 	}
 	return nil
+}
+
+// Root metadata belongs to source-effect observation only. Keep the existing
+// project/native input-tree representation and historical fingerprints intact.
+func sourceEffectTree(ctx context.Context, directory string) (tasks.SelectedSources, error) {
+	tree, err := projectInputTree(ctx, directory)
+	if err != nil {
+		return tree, err
+	}
+	info, err := os.Stat(directory)
+	if err != nil {
+		return tree, err
+	}
+	if !info.IsDir() {
+		return tree, errors.New("source-effect root is not a directory")
+	}
+	tree.Resources["."] = value.Map{"kind": "source-root", "mode": uint32(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky))}
+	return tree, ctx.Err()
 }

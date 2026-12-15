@@ -377,7 +377,7 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 				return nil, lockErr
 			}
 			defer unlock()
-			beforeEffect, err := projectInputTree(ctx, b.Directory)
+			beforeEffect, err := sourceEffectTree(ctx, b.Directory)
 			if err != nil {
 				return nil, err
 			}
@@ -409,13 +409,13 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			result, executeErr = b.executeProject(ctx, request, op, current)
 			finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer cancel()
-			after, observeErr := projectInputTree(finishCtx, b.Directory)
+			after, observeErr := sourceEffectTree(finishCtx, b.Directory)
 			afterIndex, indexErr := sourceIndexEvidence(finishCtx, b.Directory)
 			proofErr := errors.Join(observeErr, indexErr, verifySourceEffects(beforeEffect, after, op.Changes))
 			if indexErr == nil && !value.Equal(beforeIndex, afterIndex) {
 				proofErr = errors.Join(proofErr, errors.New("source callback changed Git index/history; preserve observed effects for reconciliation"))
 			}
-			authorityErr := checkActionAuthorities(finishCtx, request, action)
+			authorityErr := errors.Join(checkActionAuthorities(finishCtx, request, action), b.postValidationAuthority(finishCtx, request, op, selected.setup))
 			uncertain := executeErr != nil || proofErr != nil || authorityErr != nil
 			receipt := value.Map{"effect_uncertain": uncertain, "before": value.MustDigest(beforeEffect), "after": value.MustDigest(after), "index_before": value.MustDigest(beforeIndex), "index_after": value.MustDigest(afterIndex), "callback_receipt": result, "authority_current": authorityErr == nil}
 			if failure := errors.Join(executeErr, proofErr, authorityErr); failure != nil {
@@ -427,19 +427,13 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			}
 			result = value.Merge(result, value.Map{})
 			result["execution_receipt"] = reference
+			return result, executeErr
 		} else {
 			result, executeErr = b.executeProject(ctx, request, op, current)
 		}
 
-		if err := errors.Join(b.checkProfile(request, op.Kind != TargetedTest), checkDevelopmentValidation(ctx, request, op)); err != nil {
+		if err := b.postValidationAuthority(ctx, request, op, selected.setup); err != nil {
 			return result, errors.Join(executeErr, err)
-		}
-		after, err := b.operationSetup(ctx, request, op)
-		if err != nil {
-			return result, errors.Join(executeErr, err)
-		}
-		if !value.Equal(after, selected.setup) {
-			return result, errors.Join(executeErr, errors.New("selected setup changed during validation execution; needs-refresh"))
 		}
 		return result, executeErr
 	}})
@@ -468,4 +462,24 @@ func (b *ValidationBroker) operationSetupFrom(ctx context.Context, request Reque
 		paths = &op.Paths
 	}
 	return setupProjection(ctx, *shared, b.Directory, request, paths, false)
+}
+
+// Source effects account for every applicable validation/setup observation before
+// finalizing the immutable disposition. Ordinary read/test recipes use the same
+// authority checks without being reclassified as source-writing operations.
+func (b *ValidationBroker) postValidationAuthority(ctx context.Context, request Request, op ValidationOperation, setup value.Map) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := errors.Join(b.checkProfile(request, op.Kind != TargetedTest), checkDevelopmentValidation(ctx, request, op)); err != nil {
+		return err
+	}
+	after, err := b.operationSetup(ctx, request, op)
+	if err != nil {
+		return err
+	}
+	if !value.Equal(after, setup) {
+		return errors.New("selected setup changed during validation execution; needs-refresh")
+	}
+	return ctx.Err()
 }

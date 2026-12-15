@@ -62,8 +62,11 @@ finalizer slot `0` or its nested reviewers. `scope.modes` can select
 `implementation` or `review`. Change kinds include `add`, `modify`, `delete`,
 `rename`, `mode`, `refactor`, `behavior`, `dependency`, `configuration`,
 `documentation` and `test`. Missing semantic/change-kind facts remain potentially
-relevant; a model cannot classify its way out of a binding gate. No policy
-supplies action permission.
+relevant; a model cannot classify its way out of a binding gate. Exact structural
+kind exclusions still apply alongside semantic conditions. A known add does not
+match a modify-only trigger; mixed structural/semantic kind alternatives remain
+conservative when their semantic alternative is unresolved. No policy supplies
+action permission.
 
 An ambiguous applicable policy pauses its task and dependents. Unrelated eligible
 tasks continue. `workflow_status`/`wait_workflow` return private
@@ -161,7 +164,9 @@ callback, including rename/delete/mode effects and newly expanded paths. Declare
 endpoints and both rename paths must satisfy the assigned source scope and captured
 tool allowlist, including physical aliases. Missing necessary parent directories
 may be created with 0755 permissions; extra resources or changed existing parents
-remain uncertain. Directory permissions participate in the observed tree. Missing
+remain uncertain. Nested directory permissions and the source-root permission
+marker participate in source-effect proof. This extra root observation does not
+replace historical receipts or change project/native input fingerprints. Missing
 plans remain unknown and restrictive. The existing task execution journal retains
 intent and receipts; post-callback authority failure is retained as uncertainty.
 Pending/uncertain effects block replay even if visible inputs

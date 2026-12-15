@@ -177,10 +177,20 @@ func semanticPolicy(p Policy) bool {
 func actionRelevant(r Resolver, b Binding, c Context) (bool, error) {
 	copy := b
 	if semanticPolicy(copy.Policy) {
-		copy.Policy.Scope.ChangeKinds = nil
 		copy.Policy.Scope.DecisionExceptions = nil
+		// Semantic conditions do not erase known structural exclusions. Kinds
+		// are OR alternatives, so any unclassified semantic alternative keeps
+		// applicability unresolved even when the structural alternatives miss.
+		for _, kind := range copy.Policy.Scope.ChangeKinds {
+			switch kind {
+			case "add", "modify", "delete", "rename", "mode":
+			default:
+				copy.Policy.Scope.ChangeKinds = nil
+			}
+		}
 	}
 	if c.Effects == nil {
+		copy.Policy.Scope.ChangeKinds = nil
 		return r.Relevant(copy, c)
 	}
 	// Preserve path/kind association, including both rename endpoints.

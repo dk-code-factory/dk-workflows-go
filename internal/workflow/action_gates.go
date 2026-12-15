@@ -24,6 +24,17 @@ func (r *Runtime) bindActionGate(request Request) Request {
 		control = r.Engine.Lifecycle
 	}
 	request.actionGate = &decisionActionBoundary{control: control, resolver: r.policyResolver(), evidence: func(ctx context.Context, request Request) (string, error) {
+		// Assessing the original request and consuming its prepared editing leaf
+		// must use the same selected inputs without mutating either request.
+		var err error
+		request, err = bindStageInputs(request)
+		if err != nil {
+			return "", err
+		}
+		request, err = ResolveRole(request)
+		if err != nil {
+			return "", err
+		}
 		// Re-resolve only the consumed selection. The delivered projection is an
 		// immutable assignment input, not proof that its knowledge remains current.
 		if consumed, exists := request.Inputs["repository_decisions"]; exists {
