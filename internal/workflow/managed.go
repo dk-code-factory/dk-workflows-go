@@ -190,6 +190,9 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{ID: request.ID}, err
 		}
 	}
+	// A candidate can only affect capture preparation. Store.Start has now
+	// independently admitted the exact refresh under its original locked limits.
+	request.sourceReassessment, request.sourceReassessmentChanged = false, false
 	if request.editAllowed {
 		request.implementation = &implementationSession{store: w.Store, capture: captured, claim: value.String(claim["id"]), baseline: request.editBaseline}
 		request.implementation.ownedReads = map[string]bool{}
@@ -284,6 +287,10 @@ func (w *ManagedWorker) stale(ctx context.Context, captured tasks.Capture, claim
 func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, tasks.Capture, tasks.StartOptions, error) {
 	request, err := ResolveRole(request)
 	start := w.Start
+	if err != nil {
+		return request, tasks.Capture{}, start, err
+	}
+	request, err = w.prepareSourceReassessment(ctx, request)
 	if err != nil {
 		return request, tasks.Capture{}, start, err
 	}
@@ -734,4 +741,39 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		spec["go_reviewer_identity"] = value.MustDigest(assignment)
 	}
 	return spec, nil
+}
+
+// This is evidence preparation, not refresh authority. In particular it cannot
+// replace an unfinished claim or authorize a worker; ValidateRefresh and Start
+// still compare governing controls and charge the original retained allowances.
+func (w *ManagedWorker) prepareSourceReassessment(ctx context.Context, r Request) (Request, error) {
+	r.sourceReassessment, r.sourceReassessmentChanged = false, false
+	if r.Role != "implementation" || r.implementation != nil || !(w.Start.Retry || tasks.Continued(ctx).Retry) {
+		return r, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return r, err
+	}
+	skill := r.Invocation.Skill
+	if skill == "" {
+		skill = "dk-workflows-go:leaf"
+	}
+	key := tasks.Key(w.Store.Subject, r.ID, skill, nil)
+	manifest, err := w.Store.Read()
+	if err != nil {
+		return r, err
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[key])
+	if entry["claim"] != nil || entry["invalidated"] != nil || entry["checklist"] != nil || entry["go_reviewer_phase"] != nil || entry["result"] == nil {
+		return r, nil
+	}
+	saved, err := w.Store.Saved(entry)
+	if err != nil {
+		return r, err
+	}
+	old := tasks.Capture{Key: key, Subject: w.Store.Subject, Components: value.Obj(entry["components"]), Fingerprint: value.String(saved["fingerprint"]), Cacheable: true}
+	if w.Store.Describe(old, entry)["reusable"] == true {
+		r.sourceReassessment = true
+	}
+	return r, nil
 }

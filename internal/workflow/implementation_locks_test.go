@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,7 +53,15 @@ func TestManagedAndOrdinaryWritersSharePhysicalParentLocks(t *testing.T) {
 			}}
 			f.managed.Spec = definition.Spec
 			f.effects = []fileEffect{effect}
+			// Allocate every directory used by the worker before registering its
+			// cleanup, so LIFO cleanup joins before any fixture directory is removed.
+			alias := filepath.Join(t.TempDir(), "physical-alias")
+			if err := os.Symlink(ordinaryRoot, alias); err != nil {
+				t.Fatal(err)
+			}
 			ready, resume := make(chan struct{}), make(chan struct{})
+			var unpause sync.Once
+			releasePause := func() { unpause.Do(func() { close(resume) }) }
 			// For creation, stop after the parent exists but before the new inode's
 			// descriptor chmod/application; the preexisting path reservation still wins.
 			point := "after-intent"
@@ -73,18 +86,38 @@ func TestManagedAndOrdinaryWritersSharePhysicalParentLocks(t *testing.T) {
 				out Outcome
 				err error
 			}
-			done := make(chan result, 1)
-			go func() { out, err := f.executeContext(ctx); done <- result{out, err} }()
+			done := make(chan struct{})
+			var terminal result
+			t.Cleanup(func() {
+				cancel()
+				releasePause()
+				select {
+				case <-done:
+					if marker := os.Getenv("DK_TEST_WRITER_JOIN_MARKER"); marker != "" {
+						_, statErr := os.Stat(root)
+						raw, _ := json.Marshal(value.Map{"joined": true, "root_present_at_join": statErr == nil})
+						if err := os.WriteFile(marker, raw, 0600); err != nil {
+							t.Error(err)
+						}
+					}
+				case <-time.After(4 * recordGrace):
+					// A live worker may outlast cancellation during durable accounting. If
+					// it violates the bounded join, stop this test process before TempDir
+					// cleanup can race it; an isolated failure fixture verifies normal join.
+					fmt.Fprintln(os.Stderr, "implementation test worker failed bounded join; aborting before fixture cleanup")
+					os.Exit(2)
+				}
+			})
+			go func() { out, err := f.executeContext(ctx); terminal = result{out, err}; close(done) }()
 			select {
 			case <-ready:
-			case got := <-done:
-				t.Fatal("managed effect did not reach locked boundary", got)
+			case <-done:
+				t.Fatal("managed effect did not reach locked boundary", terminal)
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			alias := filepath.Join(t.TempDir(), "physical-alias")
-			if err := os.Symlink(ordinaryRoot, alias); err != nil {
-				t.Fatal(err)
+			if os.Getenv("DK_TEST_WRITER_EARLY_ASSERTION") == kind {
+				t.Fatal("intentional early writer assertion")
 			}
 			ordinary := &Runtime{Locations: f.loc, Directory: alias, Repository: f.runtime.Repository}
 			tools, err := ordinary.RepositoryToolsContext(ctx, true, Request{Role: "implementation"})
@@ -105,14 +138,14 @@ func TestManagedAndOrdinaryWritersSharePhysicalParentLocks(t *testing.T) {
 			_, err = write(blocked, raw)
 			stop()
 			if !errors.Is(err, context.DeadlineExceeded) {
-				close(resume)
+				releasePause()
 				t.Fatal("cooperating ordinary writer escaped physical parent lock", kind, err)
 			}
-			close(resume)
+			releasePause()
 			select {
-			case got := <-done:
-				if got.err != nil || !got.out.Complete {
-					t.Fatal(got.out, got.err)
+			case <-done:
+				if terminal.err != nil || !terminal.out.Complete {
+					t.Fatal(terminal.out, terminal.err)
 				}
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
@@ -134,5 +167,40 @@ func TestManagedAndOrdinaryWritersSharePhysicalParentLocks(t *testing.T) {
 				t.Fatal("accepted effect overwritten/replayed", string(data), err, f.calls)
 			}
 		})
+	}
+}
+
+func TestManagedWriterEarlyAssertionJoinsBeforeFixtureCleanup(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	marker := filepath.Join(t.TempDir(), "joined.json")
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestManagedAndOrdinaryWritersSharePhysicalParentLocks$/^modify$", "-test.timeout=30s")
+	cmd.Env = append(os.Environ(), "DK_TEST_WRITER_EARLY_ASSERTION=modify", "DK_TEST_WRITER_JOIN_MARKER="+marker)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = time.Second
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	defer stopImplementationChild(cmd)
+	output, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(output), "intentional early writer assertion") || cmd.ProcessState == nil {
+		t.Fatalf("failure-path child did not exit as expected: %v %s", err, output)
+	}
+	raw, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal("early fatal did not join worker", err)
+	}
+	proof, err := value.Object(raw)
+	if err != nil || proof["joined"] != true || proof["root_present_at_join"] != true {
+		t.Fatal("worker joined after fixture removal", proof, err)
 	}
 }

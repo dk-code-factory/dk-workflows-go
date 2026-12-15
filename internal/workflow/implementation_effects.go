@@ -302,8 +302,10 @@ func applyImplementationEffect(ctx context.Context, directory string, request Re
 }
 
 // createSourceParents makes the exact parents covered by the retained intent.
-// Chmod uses the newly created inode, never an existing or replaced directory;
-// this makes the intended 0755 mode independent of the caller's umask.
+// Existing directories reported by Mkdir are left unchanged. Descriptor/inode
+// comparisons reject replacements detectable between observations, but Mkdir
+// supplies no descriptor: a replacement before the first Lstat may be chmodded.
+// A successful descriptor path establishes the intended 0755 mode.
 func createSourceParents(root, parent string, fault func(string) error) error {
 	rel, err := filepath.Rel(root, parent)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -487,6 +489,19 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	for logical, raw := range resources {
+		resource := value.Obj(raw)
+		if resource["kind"] != "file" {
+			continue
+		}
+		physical := value.String(routes[logical])
+		if physical == "" {
+			physical = logical
+		}
+		if observed := value.Obj(tree.Resources[physical]); observed["kind"] == "file" {
+			resource["mode"] = observed["mode"]
+		}
+	}
 	baseline := value.Map{"tree": tree.Resources, "index": index, "original_resources": resources, "original_routes": routes}
 	if request.decisionQuery != nil {
 		selected := request.Inputs["repository_decisions"]
@@ -497,12 +512,14 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 		skill = "dk-workflows-go:leaf"
 	}
 	key := tasks.Key(d.Store.Subject, request.ID, skill, nil)
-	rows, err := d.Store.SourceEdits(key)
+	entry, rows, err := d.Store.SourceEditState(key)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	ownedReads := value.Map{}
 	var latest value.Map
+	latestCurrent := false
+	generation := value.MustDigest(entry["components"])
 	for _, row := range rows {
 		obs := value.Obj(row["observation"])
 		if obs["disposition"] != "applied" && obs["disposition"] != "not-applied" {
@@ -514,6 +531,7 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 		}
 		if obs["disposition"] == "applied" {
 			latest = intent
+			latestCurrent = value.Obj(row["envelope"])["fingerprint"] == generation
 			for _, raw := range value.List(intent["changes"]) {
 				c := value.Obj(raw)
 				ownedReads[value.String(c["path"])] = true
@@ -538,8 +556,15 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 		if err = gitstate.VerifySourceEditContinuation(ctx, d.Store, workspace, d.Directory, key, latest, tree.Resources, index); err != nil {
 			return nil, nil, nil, err
 		}
-		if err = verifyImplementationSourceScope(request, latest, tree.Resources, routes); err != nil {
-			return nil, nil, nil, err
+		scopeErr := verifyImplementationSourceScope(request, latest, tree.Resources, routes)
+		if latestCurrent && scopeErr != nil && !request.sourceReassessment {
+			return nil, nil, nil, scopeErr
+		}
+		if !latestCurrent || request.sourceReassessment && (scopeErr != nil || request.sourceReassessmentChanged) {
+			// Capture a current candidate only after complete ownership proof. The
+			// existing locked refresh path must still admit it before any invocation.
+			baseline["owned_reads"] = ownedReads
+			return resources, routes, baseline, nil
 		}
 		// Exact cumulative receipt proof preserves safety of unselected resources;
 		// the separate source scope check prevents erasing affected sibling outputs.
@@ -637,7 +662,7 @@ func (r *Runtime) implementationOwnedSourceIntent(ctx context.Context, request R
 	if skill == "" {
 		skill = "dk-workflows-go:leaf"
 	}
-	rows, err := r.Effects.SourceEdits(tasks.Key(r.Effects.Subject, request.ID, skill, nil))
+	entry, rows, err := r.Effects.SourceEditState(tasks.Key(r.Effects.Subject, request.ID, skill, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -653,6 +678,8 @@ func (r *Runtime) implementationOwnedSourceIntent(ctx context.Context, request R
 		return nil, err
 	}
 	var latest value.Map
+	latestCurrent := false
+	generation := value.MustDigest(entry["components"])
 	for _, row := range rows {
 		intent := value.Obj(value.Obj(row["envelope"])["intent"])
 		if intent["directory"] != r.Directory {
@@ -661,6 +688,7 @@ func (r *Runtime) implementationOwnedSourceIntent(ctx context.Context, request R
 		switch value.Obj(row["observation"])["disposition"] {
 		case "applied":
 			latest = intent
+			latestCurrent = value.Obj(row["envelope"])["fingerprint"] == generation
 		case "not-applied":
 		default:
 			if !value.Equal(tree.Resources, intent["before"]) || !value.Equal(index, intent["index"]) {
@@ -673,7 +701,13 @@ func (r *Runtime) implementationOwnedSourceIntent(ctx context.Context, request R
 		if err = gitstate.VerifySourceEditContinuation(ctx, r.Effects, r.Workspace, r.Directory, key, latest, tree.Resources, index); err != nil {
 			return nil, err
 		}
+		if !latestCurrent {
+			return nil, nil
+		}
 		if err = verifyImplementationSourceScope(request, latest, tree.Resources, nil); err != nil {
+			if request.sourceReassessment {
+				return nil, nil
+			}
 			return nil, err
 		}
 	}

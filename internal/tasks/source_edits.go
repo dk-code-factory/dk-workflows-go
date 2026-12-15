@@ -159,6 +159,20 @@ func (s *Store) SourceEdits(key string) ([]value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.sourceEditRows(m, key)
+}
+
+// SourceEditState observes the current admitted generation and immutable effects
+// from one validated manifest. It does not create or replace retained state.
+func (s *Store) SourceEditState(key string) (value.Map, []value.Map, error) {
+	m, err := s.Read()
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.sourceEditRows(m, key)
+	return value.Obj(value.Obj(m["entries"])[key]), rows, err
+}
+func (s *Store) sourceEditRows(m value.Map, key string) ([]value.Map, error) {
 	rows := []value.Map{}
 	for k, raw := range value.Obj(m["entries"]) {
 		if key != "" && k != key {

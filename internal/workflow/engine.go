@@ -26,6 +26,8 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 }
 
 type Request struct {
+	sourceReassessment        bool // preparation only; locked task admission still required
+	sourceReassessmentChanged bool
 	sourceEditState           string              // private shared lock namespace; never native assignment input
 	workspace                 *gitstate.Workspace // private controller capability, never assignment input
 	implementation            *implementationSession
@@ -656,6 +658,12 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	request, err = ResolveRole(request)
 	if err != nil {
 		return request, err
+	}
+	if managed, ok := e.Worker.(*ManagedWorker); ok {
+		request, err = managed.prepareSourceReassessment(ctx, request)
+		if err != nil {
+			return request, err
+		}
 	}
 	if (request.Role == "implementation" || request.Role == "coding") && e.Lifecycle != nil {
 		development := false

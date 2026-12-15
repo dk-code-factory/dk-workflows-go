@@ -30,7 +30,10 @@ selection, verifies exact before bytes/modes, and checks the shared decision gat
 and original/later authority immediately before effects. Parent creation belongs
 to the checked add/rename effect. Newly created parents receive the intended
 `0755` mode through their verified open directory descriptors, including under a
-restrictive umask. Existing or replaced parent paths are not chmod targets.
+restrictive umask. Directories already present when mkdir reports existence are
+left unchanged. Descriptor/inode comparisons reject replacements detected between
+observations. A replacement before the first inode observation may receive chmod
+because mkdir supplies no directory descriptor.
 Creation and rename targets use conditional
 no-clobber links. Shared physical root and parent locks serialize cooperating
 managed and ordinary tools across overlapping roots and aliases. Both rename
@@ -88,8 +91,17 @@ to the original query identity requires exact source/index proof and unchanged
 selected commitments, knowledge, applicability, revisions, sources and proofs in
 both original and current scope. Newly applicable evidence blocks affected work.
 
-Alternatives retain compact pins for the setup and selected decision scope each
-stage consumed. Go revalidates those pins before implementation release, capture,
+An explicit retry can reassess changed consumed sources or selected decision and
+knowledge evidence after accepted edits. Go first proves complete cumulative
+ownership, then uses the existing locked refresh admission with unchanged
+governing controls and retained allowances. Ordinary reuse still rejects these
+changes. The refreshed generation captures its current baseline; older reports,
+native identities and effect artifacts remain immutable and are never replayed.
+Missing proof, unresolved claims and foreign changes cannot authorize refresh.
+
+Alternatives retain compact pins for effective phase options and behavior,
+original agent controls, setup and the selected decision scope each stage
+consumed. Go revalidates those pins before implementation release, capture,
 effects and acceptance, including guidance outside the worktree. Changed inputs
 reenter existing bounded refresh admission without replacing original designs or
 resetting task allowances. Historical alternatives remain separate from current

@@ -68,7 +68,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	}
 	defer func() { r.Engine.BeforeLeaf = beforeLeaf }()
 	r.Engine.lifecycleRetryLimit = 1
-	settings, err := r.Engine.Config.Effective("dk-workflows:dk-issue-alternatives", r.Repository, r.Engine.Upstream, nil)
+	settings, controls, err := r.developmentControls(request.Invocation.Agent)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -78,19 +78,8 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	}
 	// Verify the immutable original outcomes before using any prior choice as
 	// continuity authority, even when current rows are mid-refresh.
-	phaseControls := value.Map{}
-	for _, phase := range []string{"assessment", "comparison", "selection"} {
-		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: request.Invocation.Agent, Required: true}, r.Repository, r.Engine.Upstream)
-		if err != nil {
-			return Outcome{}, err
-		}
-		behavior, err := r.Engine.Config.Behavior(call.Skill, phase, r.Repository, r.Engine.Upstream, call.Behavior, call.Options)
-		if err != nil {
-			return Outcome{}, err
-		}
-		phaseControls[phase] = value.Map{"invocation": call, "behavior": behavior.Fingerprint}
-	}
-	governing := value.MustDigest(value.Map{"phase_controls": phaseControls, "execution": r.Engine.ExecutionIdentity, "options": settings.Options, "invocation": request.Invocation, "validation": request.ValidationProfile, "policies": request.DecisionPolicies, "binding": request.Binding})
+	governing := value.MustDigest(value.Merge(controls, value.Map{"invocation": request.Invocation, "validation": request.ValidationProfile, "policies": request.DecisionPolicies, "binding": request.Binding}))
+
 	if prior != nil && prior["requirements"] == target && prior["implementation_governing"] == governing && r.Effects != nil {
 		if err = r.verifyDevelopmentProof(ctx, prior, request.ID, target, true); err != nil {
 			return Outcome{}, err
@@ -135,11 +124,15 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	proof := value.Map{"version": 1, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
 	selectionPolicy := value.Obj(settings.Options["selection"])
 	proof["implementation_governing"] = governing
+	proof["implementation_controls"] = value.Map{"version": 1, "agent": value.Clone(request.Invocation.Agent), "fingerprint": value.MustDigest(controls)}
 	proof["selection_policy"] = value.Map{"mode": selectionPolicy["mode"], "enabled": selectionPolicy["enabled"], "min_score_gap": selectionPolicy["min_score_gap"]}
 	inputs := value.Map{"requirements": requirements, "target_revision": target, "original_request": request.Invocation.Instructions, "parameters": request.Inputs, "alternatives_options": settings.Options}
 	// Options/instructions/agent controls are part of governing identity. Live
 	// requirement bytes and predecessor evidence are captured consumed inputs.
 	stage := func(name, instruction string, data value.Map, validate func(value.Map) error) (Outcome, error) {
+		if err := r.verifyDevelopmentControls(proof); err != nil {
+			return Outcome{}, err
+		}
 		fresh, err := current(ctx)
 		if err != nil || value.MustDigest(fresh) != target {
 			return Outcome{}, errors.Join(err, errors.New("requirements changed before alternatives stage; needs-refresh"))
@@ -718,6 +711,9 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 // separately prove that the setup and selected decisions consumed by those
 // reports still apply. Revalidation does not replay alternatives work.
 func (r *Runtime) verifyDevelopmentGoverning(ctx context.Context, proof value.Map, validation *config.ValidationOptions) error {
+	if err := r.verifyDevelopmentControls(proof); err != nil {
+		return err
+	}
 	if len(value.Obj(proof["stages"])) == 0 {
 		return errors.New("missing alternatives governing inputs; needs-refresh")
 	}
@@ -761,6 +757,43 @@ func (r *Runtime) verifyDevelopmentStageGoverning(ctx context.Context, ref value
 		}
 	} else if pin["decisions"] != value.MustDigest(nil) {
 		return errors.New("missing consumed alternatives decision query; needs-refresh")
+	}
+	return nil
+}
+
+// Only relevant alternatives options and effective phase controls participate;
+// the original agent/assignment remains pinned instead of replacing live input.
+func (r *Runtime) developmentControls(agent value.Map) (config.Effective, value.Map, error) {
+	settings, err := r.Engine.Config.Effective("dk-workflows:dk-issue-alternatives", r.Repository, r.Engine.Upstream, nil)
+	if err != nil {
+		return settings, nil, err
+	}
+	phases := value.Map{}
+	for _, phase := range []string{"assessment", "comparison", "selection"} {
+		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: agent, Required: true}, r.Repository, r.Engine.Upstream)
+		if err != nil {
+			return settings, nil, err
+		}
+		behavior, err := r.Engine.Config.Behavior(call.Skill, phase, r.Repository, r.Engine.Upstream, call.Behavior, call.Options)
+		if err != nil {
+			return settings, nil, err
+		}
+		phases[phase] = value.Map{"invocation": call, "behavior": behavior.Fingerprint}
+	}
+	return settings, value.Map{"phase_controls": phases, "execution": r.Engine.ExecutionIdentity, "options": settings.Options}, nil
+}
+func (r *Runtime) verifyDevelopmentControls(proof value.Map) error {
+	pin := value.Obj(proof["implementation_controls"])
+	_, hasAgent := pin["agent"]
+	if len(pin) != 3 || !hasAgent || !value.Equal(pin["version"], 1) || !value.Text(pin["fingerprint"]) || pin["agent"] != nil && value.Obj(pin["agent"]) == nil {
+		return errors.New("missing alternatives configuration evidence; needs-refresh")
+	}
+	_, current, err := r.developmentControls(value.Obj(pin["agent"]))
+	if err != nil {
+		return err
+	}
+	if value.MustDigest(current) != pin["fingerprint"] {
+		return errors.New("consumed alternatives options/behavior changed; needs-refresh")
 	}
 	return nil
 }

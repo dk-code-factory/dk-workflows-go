@@ -776,6 +776,10 @@ func (r *Runtime) projectImplementationDecisionContext(ctx context.Context, requ
 	}
 	selected := fresh.Inputs["repository_decisions"]
 	if value.MustDigest(selected) != original["selection"] || decisionSelectionContents(selected) != original["contents"] || decisionSelectionContents(current.Inputs["repository_decisions"]) != original["contents"] {
+		if request.sourceReassessment {
+			current.sourceReassessmentChanged = true
+			return current, nil
+		}
 		return request, errors.New("owned source output changed applicable repository decision/knowledge evidence; needs-refresh")
 	}
 	// Semantic selection may itself have taken time. Repeat the exact source/index
