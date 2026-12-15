@@ -385,14 +385,15 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			if err != nil {
 				return nil, err
 			}
-			action := policies.Action{Boundary: "apply", Changes: op.Changes, Evidence: value.MustDigest(value.Map{"recipe": validationRecipe(op), "tree": beforeEffect, "index": beforeIndex})}
+			resolved, err := resolveDeclaredEffects(ctx, b.Directory, request, op.Changes)
+			if err != nil {
+				return nil, err
+			}
+			action := policies.Action{Boundary: "apply", Changes: resolved.Gated, Evidence: value.MustDigest(value.Map{"recipe": validationRecipe(op), "tree": beforeEffect, "index": beforeIndex, "routes": resolved.Routes})}
 			if err = action.Validate(); err != nil {
 				return nil, err
 			}
-			if err = validateDeclaredEffects(ctx, b.Directory, request, op.Changes); err != nil {
-				return nil, err
-			}
-			if err = verifyPlannedSources(beforeEffect, op.Changes, false); err != nil {
+			if err = verifyPlannedSources(beforeEffect, resolved.Physical, false); err != nil {
 				return nil, err
 			}
 			if err = checkDecisionAction(ctx, request, nil, action); err != nil {
@@ -402,7 +403,7 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			if err != nil {
 				return nil, err
 			}
-			id, err := store.BeginProjectExecution(ctx, request.ID, op.ID, value.Map{"version": 1, "kind": "source-effect", "recipe": validationRecipe(op), "before": value.MustDigest(beforeEffect), "index_before": value.MustDigest(beforeIndex), "action": action, "profile": value.MustDigest(request.DecisionPolicies)})
+			id, err := store.BeginProjectExecution(ctx, request.ID, op.ID, value.Map{"version": 1, "kind": "source-effect", "recipe": validationRecipe(op), "before": value.MustDigest(beforeEffect), "index_before": value.MustDigest(beforeIndex), "action": action, "declared_changes": op.Changes, "physical_changes": resolved.Physical, "routes": resolved.Routes, "profile": value.MustDigest(request.DecisionPolicies)})
 			if err != nil {
 				return nil, err
 			}
@@ -411,7 +412,7 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			defer cancel()
 			after, observeErr := sourceEffectTree(finishCtx, b.Directory)
 			afterIndex, indexErr := sourceIndexEvidence(finishCtx, b.Directory)
-			proofErr := errors.Join(observeErr, indexErr, verifySourceEffects(beforeEffect, after, op.Changes))
+			proofErr := errors.Join(observeErr, indexErr, verifySourceEffects(beforeEffect, after, resolved.Physical))
 			if indexErr == nil && !value.Equal(beforeIndex, afterIndex) {
 				proofErr = errors.Join(proofErr, errors.New("source callback changed Git index/history; preserve observed effects for reconciliation"))
 			}

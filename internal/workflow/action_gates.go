@@ -94,10 +94,7 @@ func checkDecisionAction(ctx context.Context, request Request, paths []string, a
 			if paths == nil {
 				c.Paths = []string{}
 				for _, change := range action.Changes {
-					c.Paths = append(c.Paths, change.Path)
-					if change.PreviousPath != "" {
-						c.Paths = append(c.Paths, change.PreviousPath)
-					}
+					c.Paths = append(c.Paths, change.Endpoints()...)
 				}
 			}
 			c.ChangeKinds = []string{}
@@ -203,10 +200,7 @@ func checkActionAuthorities(ctx context.Context, request Request, action policie
 		paths = []string{}
 		kinds = []string{}
 		for _, change := range action.Changes {
-			paths = append(paths, change.Path)
-			if change.PreviousPath != "" {
-				paths = append(paths, change.PreviousPath)
-			}
+			paths = append(paths, change.Endpoints()...)
 			kinds = append(kinds, change.Kinds()...)
 		}
 	}

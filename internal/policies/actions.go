@@ -14,13 +14,24 @@ import (
 // Change describes an exact effect, including both rename endpoints. Hashes are
 // content identities, not worker assertions about safety or correctness.
 type Change struct {
-	Path         string `json:"path"`
-	PreviousPath string `json:"previous_path,omitempty"`
-	Kind         string `json:"kind"`
-	Before       string `json:"before,omitempty"`
-	After        string `json:"after,omitempty"`
-	BeforeMode   uint32 `json:"before_mode,omitempty"`
-	AfterMode    uint32 `json:"after_mode,omitempty"`
+	Path         string   `json:"path"`
+	Aliases      []string `json:"aliases,omitempty"`
+	PreviousPath string   `json:"previous_path,omitempty"`
+	Kind         string   `json:"kind"`
+	Before       string   `json:"before,omitempty"`
+	After        string   `json:"after,omitempty"`
+	BeforeMode   uint32   `json:"before_mode,omitempty"`
+	AfterMode    uint32   `json:"after_mode,omitempty"`
+}
+
+// Endpoints keeps aliases attached to their own exact effect, including both
+// rename ends. Controllers derive aliases from current filesystem routes.
+func (c Change) Endpoints() []string {
+	paths := append([]string{c.Path}, c.Aliases...)
+	if c.PreviousPath != "" {
+		paths = append(paths, c.PreviousPath)
+	}
+	return canonicalStrings(paths)
 }
 
 // Kinds derives structural changes from exact facts as well as the declared
@@ -74,6 +85,14 @@ func (a Action) Validate() error {
 		}
 		if c.PreviousPath != "" {
 			if err := preferences.RelativePath(c.PreviousPath, false); err != nil {
+				return err
+			}
+		}
+		if len(c.Aliases) > 2 {
+			return errors.New("too many source effect aliases")
+		}
+		for _, alias := range c.Aliases {
+			if err := preferences.RelativePath(alias, false); err != nil {
 				return err
 			}
 		}
@@ -146,10 +165,7 @@ func actionContext(c Context, a Action) Context {
 		c.ChangeKinds = []string{}
 	}
 	for _, change := range a.Changes {
-		c.Paths = append(c.Paths, change.Path)
-		if change.PreviousPath != "" {
-			c.Paths = append(c.Paths, change.PreviousPath)
-		}
+		c.Paths = append(c.Paths, change.Endpoints()...)
 		c.ChangeKinds = append(c.ChangeKinds, change.Kinds()...)
 	}
 	c.Paths = canonicalStrings(c.Paths)
@@ -196,10 +212,7 @@ func actionRelevant(r Resolver, b Binding, c Context) (bool, error) {
 	// Preserve path/kind association, including both rename endpoints.
 	for _, change := range c.Effects {
 		one := c
-		one.Paths = []string{change.Path}
-		if change.PreviousPath != "" {
-			one.Paths = append(one.Paths, change.PreviousPath)
-		}
+		one.Paths = change.Endpoints()
 		one.ChangeKinds = change.Kinds()
 		relevant, err := r.Relevant(copy, one)
 		if err != nil || relevant {
@@ -218,7 +231,7 @@ func actionNeedsSemantic(p Policy, c Context) bool {
 	// Deterministic matches remain binding even alongside semantic alternatives.
 	for _, change := range c.Effects {
 		one := c
-		one.Paths = []string{change.Path, change.PreviousPath}
+		one.Paths = change.Endpoints()
 		one.ChangeKinds = change.Kinds()
 		if Matches(p, one) {
 			return false

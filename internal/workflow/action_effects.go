@@ -117,42 +117,81 @@ func sourceIndexEvidence(ctx context.Context, directory string) (value.Map, erro
 // Check known effect endpoints against the same capability selection as brokered
 // source tools. Trusted project code is not an OS sandbox; this validates the
 // controller's declared plan before that code is allowed to execute.
+type declaredSourceEffects struct {
+	Physical []policies.Change
+	Gated    []policies.Change
+	Routes   value.Map
+}
+
 func validateDeclaredEffects(ctx context.Context, directory string, request Request, changes []policies.Change) error {
+	_, err := resolveDeclaredEffects(ctx, directory, request, changes)
+	return err
+}
+
+// Resolve each effect independently. Capability and human-policy scope include
+// both logical and physical endpoints; the exact tree proof uses physical names.
+// The immutable declaration/recipe is retained separately from this observation.
+func resolveDeclaredEffects(ctx context.Context, directory string, request Request, changes []policies.Change) (declaredSourceEffects, error) {
+	resolved := declaredSourceEffects{Routes: value.Map{}}
 	if changes == nil {
-		return nil
+		return resolved, nil
 	}
+	resolved.Physical, resolved.Gated = []policies.Change{}, []policies.Change{}
 	if err := (policies.Action{Boundary: "apply", Changes: changes, Evidence: value.MustDigest(changes)}).Validate(); err != nil {
-		return err
+		return resolved, err
 	}
 	for _, change := range changes {
+		if len(change.Aliases) != 0 {
+			return resolved, errors.New("declared source aliases must be derived by the controller")
+		}
+		physical := change
 		endpoints := []string{change.Path}
 		if change.PreviousPath != "" {
 			endpoints = append(endpoints, change.PreviousPath)
 		}
 		for _, endpoint := range endpoints {
 			if !sourceSelected(endpoint, sourcePaths(request)) {
-				return errors.New("declared source effect outside assigned source scope")
+				return resolved, errors.New("declared source effect outside assigned source scope")
 			}
 			if request.sourceFiles != nil && !request.sourceFiles[endpoint] {
-				return errors.New("declared source effect outside captured tool allowlist")
+				return resolved, errors.New("declared source effect outside captured tool allowlist")
 			}
 			selected, err := tasks.SelectSourcePaths(ctx, directory, []string{endpoint})
 			if err != nil {
-				return err
+				return resolved, err
 			}
-			// Logical aliases may not broaden the captured physical capability.
-			for logical, route := range selected.Routes {
-				physical := value.String(route)
-				if !sourceSelected(physical, sourcePaths(request)) || request.sourceFiles != nil && !request.sourceFiles[physical] {
-					return errors.New("declared source effect alias outside assigned source capability")
-				}
-				if logical == endpoint && value.Obj(selected.Resources[logical])["kind"] == "symlink" {
-					return errors.New("declared source effect requires regular endpoint")
-				}
+			route := value.String(selected.Routes[endpoint])
+			if route == "" {
+				return resolved, errors.New("declared source effect route unavailable")
+			}
+			if !sourceSelected(route, sourcePaths(request)) || request.sourceFiles != nil && !request.sourceFiles[route] {
+				return resolved, errors.New("declared source effect alias outside assigned source capability")
+			}
+			resolved.Routes[endpoint] = route
+			if endpoint == change.Path {
+				physical.Path = route
+			} else {
+				physical.PreviousPath = route
 			}
 		}
+		resolved.Physical = append(resolved.Physical, physical)
+		effect := physical
+		if change.Path != physical.Path {
+			effect.Aliases = append(effect.Aliases, change.Path)
+		}
+		if change.PreviousPath != physical.PreviousPath && change.PreviousPath != "" {
+			effect.Aliases = append(effect.Aliases, change.PreviousPath)
+		}
+		resolved.Gated = append(resolved.Gated, effect)
 	}
-	return nil
+	// Physical overlap or aliases resolving a rename onto itself cannot describe
+	// one exact executable plan. Reject before entering trusted callback code.
+	for _, effects := range [][]policies.Change{resolved.Physical, resolved.Gated} {
+		if err := (policies.Action{Boundary: "apply", Changes: effects, Evidence: value.MustDigest(resolved.Routes)}).Validate(); err != nil {
+			return resolved, err
+		}
+	}
+	return resolved, nil
 }
 
 // Root metadata belongs to source-effect observation only. Keep the existing
@@ -162,6 +201,21 @@ func sourceEffectTree(ctx context.Context, directory string) (tasks.SelectedSour
 	if err != nil {
 		return tree, err
 	}
+	// Only effect proof observes full directory modes. Keep ordinary project
+	// capture's historical representation, and never follow a newly replaced link.
+	for path, resource := range tree.Resources {
+		if value.Obj(resource)["kind"] != "directory" {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(directory, filepath.FromSlash(path)))
+		if err != nil {
+			return tree, err
+		}
+		if !info.IsDir() {
+			return tree, errors.New("source-effect directory changed during observation")
+		}
+		tree.Resources[path] = value.Map{"kind": "directory", "mode": sourceDirectoryMode(info)}
+	}
 	info, err := os.Stat(directory)
 	if err != nil {
 		return tree, err
@@ -169,6 +223,10 @@ func sourceEffectTree(ctx context.Context, directory string) (tasks.SelectedSour
 	if !info.IsDir() {
 		return tree, errors.New("source-effect root is not a directory")
 	}
-	tree.Resources["."] = value.Map{"kind": "source-root", "mode": uint32(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky))}
+	tree.Resources["."] = value.Map{"kind": "source-root", "mode": sourceDirectoryMode(info)}
 	return tree, ctx.Err()
+}
+
+func sourceDirectoryMode(info os.FileInfo) uint32 {
+	return uint32(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky))
 }

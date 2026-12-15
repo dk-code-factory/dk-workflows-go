@@ -854,13 +854,17 @@ Assessment references avoid repeating paid semantic work without copying native
 results or introducing another store; no measured API savings are claimed.
 
 Registered source-writing validation callbacks carry a frozen exact change plan.
-Unknown output scope stays restrictive. Pre/post tree proofs detect expanded or
-partial effects and preserve foreign source bytes and index contents. The existing
+Unknown output scope stays restrictive. Logical and physical endpoints remain
+associated with their own exact change at human gates, while physical changes
+and route evidence substantiate source-effect proof. Pre/post tree proofs detect
+expanded or partial effects and preserve foreign source bytes and index contents. The existing
 task project-execution journal retains intent before callback entry and terminal
-receipt after source-root/nested permission, index, validation-profile and setup
-observations, even on cancellation or changed authority. The source-root marker
-is specific to effect proof; historical receipts and project/native fingerprints
-retain their existing representation. Pending or uncertain effects prohibit replay. No rollback over foreign work is attempted.
+receipt after source-root/nested permission (including special mode bits), index,
+validation-profile and setup observations, even on cancellation or changed
+authority. Full directory mode observation is specific to effect proof; historical
+receipts and project/native fingerprints retain their existing representation.
+Pending or uncertain effects prohibit replay. No rollback over foreign work is
+attempted.
 
 Suggestion commit/push and finding-dismissal authorization consume the same gate
 using the reviewed payload and current source; fork-CI publication retains its

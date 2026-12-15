@@ -162,10 +162,15 @@ Source-writing callbacks declare an exact frozen `ValidationOperation.Changes`
 plan. Their current before-state is verified before entry and observed after the
 callback, including rename/delete/mode effects and newly expanded paths. Declared
 endpoints and both rename paths must satisfy the assigned source scope and captured
-tool allowlist, including physical aliases. Missing necessary parent directories
+tool allowlist, including physical aliases. The controller retains the immutable
+declaration and observed routes, attaches logical aliases to each physical effect
+for human-gate matching, and proves the actual physical file changes. Compatible
+aliases can proceed with their exact sourced permit; route changes require fresh
+evidence and applicable permission. Missing necessary parent directories
 may be created with 0755 permissions; extra resources or changed existing parents
 remain uncertain. Nested directory permissions and the source-root permission
-marker participate in source-effect proof. This extra root observation does not
+marker participate in source-effect proof, including sticky, setgid and setuid
+bits retained by the filesystem. These effect-only mode observations do not
 replace historical receipts or change project/native input fingerprints. Missing
 plans remain unknown and restrictive. The existing task execution journal retains
 intent and receipts; post-callback authority failure is retained as uncertainty.
