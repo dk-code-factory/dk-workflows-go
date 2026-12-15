@@ -950,6 +950,17 @@ reading it. Original-artifact interruption still requires the same explicit
 answer. Missing/damaged answer originals are marked per question in reports and
 block affected consumption, preserving known disjoint eligibility. Legacy embedded
 originals stay readable and consumable without migration under their original version0 envelope.
+For filesystem actions, an exact existing version0 question or attributable
+native assessment selects its original scope representation. New proposals keep
+current observed-source scopes. This comparison does not backfill historical
+observations or change the accepted scope, answer, native identity or allowances.
+A first answer to an old action question checks current governing authority and
+resource routes; apply effects also check local preimage bytes, full modes and
+rename/add target absence where representable. Other boundaries can describe
+remote or future effects, so their producers must revalidate fresh consumed
+evidence and conditional effects at actual consumption. An answer alone releases
+no effect. Unknown source plans remain restrictive; explicit empty plans remain
+usable. Version1 records never select this legacy representation.
 Those legacy records predate the aggregate seal and do not gain its stronger
 paired-loss detection; missing version1 seals are never backfilled as legacy.
 Reports are transient projections, not persisted snapshots; originals contain only the exact answer and scope reference, without

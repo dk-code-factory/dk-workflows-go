@@ -514,7 +514,7 @@ func AnswerQuestion(ctx context.Context, w *tasks.Workflow, r Resolver, a Answer
 		for _, b := range s.Profile.Bindings {
 			if b.Policy.ID == q.Policy {
 				if q.Purpose == "action" {
-					if err = r.currentQuestionScope(b, q.Scope); err != nil {
+					if err = r.currentQuestionScope(b, q.Scope, s.Version == 0); err != nil {
 						return err
 					}
 				}

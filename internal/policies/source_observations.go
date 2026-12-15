@@ -81,3 +81,35 @@ func (r Resolver) observeActionSources(c Context) (*SourceObservations, error) {
 	}
 	return observed, validateSourceObservations(observed)
 }
+
+// Legacy apply effects name local preimages, so their current bytes/modes and
+// target absence can be checked without inventing a historical observation.
+// Other boundaries may describe future/remote effects; their producers own the
+// fresh consumed evidence and conditional effect checks, not a Before/After guess.
+func (r Resolver) checkLegacyApplySources(c Context) error {
+	if r.Directory == "" || c.Boundary != "apply" || c.Effects == nil {
+		return nil
+	}
+	observed, err := r.observeActionSources(c)
+	if err != nil {
+		return err
+	}
+	entries := map[string]SourceObservation{}
+	for _, entry := range observed.Entries {
+		entries[entry.Path] = entry
+	}
+	for _, effect := range c.Effects {
+		path := effect.Path
+		if effect.Kind == "rename" {
+			path = effect.PreviousPath
+			if entries[effect.Path].Exists {
+				return errors.New("legacy rename target changed before action")
+			}
+		}
+		entry, exists := entries[path]
+		if !exists || entry.Exists != (effect.Before != "") || entry.Hash != effect.Before || entry.Mode != effect.BeforeMode {
+			return errors.New("legacy apply preimage changed; current action requires renewed evidence")
+		}
+	}
+	return nil
+}

@@ -293,7 +293,7 @@ func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Reso
 			if !relevant {
 				return errors.New("assessment outside selected scope")
 			}
-			scope, err := r.scopedResourceContext(b, c)
+			scope, err := r.retainedActionScope(s, b, c)
 			if err != nil {
 				return err
 			}
@@ -359,7 +359,7 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 				blocked = append(blocked, "explicit whole-workflow stop: "+b.Policy.ID)
 				continue
 			}
-			scope, err := r.scopedResourceContext(b, c)
+			scope, err := r.retainedActionScope(s, b, c)
 			if err != nil {
 				return err
 			}
@@ -454,7 +454,7 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 	if err != nil {
 		return nil, err
 	}
-	if !value.Equal(state.Profile, p) {
+	if !value.Equal(state.Profile, p) || p.Repository != r.Identity() {
 		return nil, errors.New("changed assessment authority")
 	}
 	if err = r.retainedResourcePins(state); err != nil {
@@ -467,7 +467,12 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 			if err := r.Current(p.Request, binding); err != nil {
 				return nil, err
 			}
-			c, err = r.scopedResourceContext(binding, c)
+			if relevant, e := r.Relevant(binding, c); e != nil {
+				return nil, e
+			} else if !relevant {
+				return nil, nil
+			}
+			c, err = r.retainedActionScope(state, binding, c)
 			if err != nil {
 				return nil, err
 			}

@@ -91,10 +91,10 @@ func TestDecisionQuestionHistoryDetectsPairedLossAndSealDamage(t *testing.T) {
 	}
 }
 
-func TestDecisionQuestionHistorySealsEmptyAdmissionAndPreservesLegacy(t *testing.T) {
+func TestDecisionQuestionHistorySealsEmptyAdmission(t *testing.T) {
 	t.Parallel()
 	r, w := fixture(t)
-	p := admit(t, r, w, requestPolicy())
+	admit(t, r, w, requestPolicy())
 	record, _ := storage.Read(filepath.Join(w.Root, "control.json"))
 	s, err := Load(record)
 	if err != nil || s.QuestionHistory == nil || s.QuestionHistory.Count != 0 {
@@ -104,30 +104,7 @@ func TestDecisionQuestionHistorySealsEmptyAdmissionAndPreservesLegacy(t *testing
 	if _, err = Load(record); err == nil {
 		t.Fatal("partial empty seal acquired implicit zero count")
 	}
-	// Genuine version0 history retains its existing inline original authority;
-	// it is not automatically upgraded or given a newly reconstructed seal.
-	r, w, p, c, action, q := reportActionFixture(t)
-	answer := Answer{Question: q.ID, Governing: q.Governing, Statement: "Permit", Interpretation: "Permit", Permit: true}
-	if err = AnswerQuestion(context.Background(), w, r, answer); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(w.Root, "control.json")
-	record, _ = storage.Read(path)
-	legacy := value.Obj(record["go_decision_policies"])
-	delete(legacy, "version")
-	delete(legacy, "question_authority")
-	delete(legacy, "question_history")
-	delete(value.Obj(value.Obj(legacy["questions"])[q.ID]), "answer_original")
-	if err = storage.Write(path, record); err != nil {
-		t.Fatal(err)
-	}
-	if err = CheckAction(context.Background(), w, p, r, c, action); err != nil {
-		t.Fatal("legacy inline permit lost its supported consumption", err)
-	}
-	s, err = Read(context.Background(), w)
-	if err != nil || s.Version != 0 || s.QuestionHistory != nil || s.Questions[q.ID].Answer.Source != value.Hash([]byte("Permit")) {
-		t.Fatal("legacy original was migrated or lost", s, err)
-	}
+
 }
 
 func TestDecisionQuestionHistoryAtomicFailureAndConcurrentUpdates(t *testing.T) {

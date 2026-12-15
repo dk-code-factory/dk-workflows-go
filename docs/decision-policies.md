@@ -253,7 +253,18 @@ finish that acceptance; the uncommitted original alone grants no permission.
 Identical accepted submissions reconcile their original reference even after an
 effect changed the source; this never renews permission. Legacy embedded answers
 remain readable and consumable under their original version0 admission without
-migration. Legacy controls predate the aggregate seal and do not gain its
+migration. For filesystem actions, an exact existing version0 question or attributable
+native assessment selects its original scope representation. New proposals keep
+current observed-source scopes. This comparison does not backfill historical
+observations or change the accepted scope, answer, native identity or allowances.
+A first answer to an old action question checks current governing authority and
+resource routes; apply effects also check local preimage bytes, full modes and
+rename/add target absence where representable. Other boundaries can describe
+remote or future effects, so their producers must revalidate fresh consumed
+evidence and conditional effects at actual consumption. An answer alone releases
+no effect. Unknown source plans remain restrictive; explicit empty plans remain
+usable. Version1 records never select this legacy representation.
+Legacy controls predate the aggregate seal and do not gain its
 stronger paired-loss detection. A version1 admission cannot downgrade to legacy
 or backfill a missing seal. The seal detects partial consistency loss; it does
 not protect against coordinated rewriting of the entire private record.

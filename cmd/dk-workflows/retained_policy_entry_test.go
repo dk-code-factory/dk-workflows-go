@@ -48,16 +48,33 @@ func awaitPolicyOwnerRelease(t *testing.T, parent context.Context, loc storage.L
 
 func waitPolicyTerminal(t *testing.T, ctx context.Context, m *plugin.Manager, id string) value.Map {
 	t.Helper()
+	out, err := awaitPolicyTerminal(ctx, m, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func awaitPolicyTerminal(ctx context.Context, m *plugin.Manager, id string) (value.Map, error) {
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
 	for {
 		if err := ctx.Err(); err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
-		out, err := m.Wait(ctx, id, 100*time.Millisecond)
+		// The fixture's existing total deadline also bounds evidence reads.
+		// Short polling must not manufacture a shorter authority-read deadline.
+		out, err := m.StatusContext(ctx, id)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		if out["state"] != "queued" && out["state"] != "running" {
-			return out
+			return out, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-tick.C:
 		}
 	}
 }
@@ -310,5 +327,112 @@ func TestRetainedCLIQuestionHistorySealAndLegacyEnvelope(t *testing.T) {
 				t.Fatal("history admission created native work", err)
 			}
 		})
+	}
+}
+
+func TestRetainedCLITerminalPollingKeepsParentEvidenceBound(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	loc := storage.Locations{Home: t.TempDir()}
+	directory := t.TempDir()
+	m, err := plugin.New(ctx, loc, workflowRunner(loc, filepath.Join(t.TempDir(), "not-installed"), "codex", "", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer closeCancel()
+		if err := m.Close(closeCtx); err != nil {
+			t.Error(err)
+		}
+	})
+	policy := cliPolicy()
+	accepted, err := m.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-config", Directory: directory, Request: policy.Source.Quote, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}, Inputs: value.Map{"action": "inspect", "skill": "dk-workflows:dk-ci"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(accepted["id"])
+	_ = waitPolicyTerminal(t, ctx, m, id)
+	awaitPolicyOwnerRelease(t, ctx, loc, id)
+	w, err := tasks.OpenWorkflow(loc, id, directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := storage.TryLock(filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { unlock() }()
+	type result struct {
+		out value.Map
+		err error
+	}
+	done := make(chan result, 1)
+	finished := make(chan struct{})
+	go func() { defer close(finished); out, e := awaitPolicyTerminal(ctx, m, id); done <- result{out, e} }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(2 * time.Second):
+			t.Error("terminal fixture reader did not join")
+		}
+	})
+	timer := time.NewTimer(150 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case early := <-done:
+		t.Fatal("evidence read inherited a short polling deadline", early.err)
+	case <-timer.C:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	unlock()
+	unlock = func() {}
+	select {
+	case got := <-done:
+		if got.err != nil || got.out["state"] != "blocked" {
+			t.Fatal("released real evidence lock was not read", got)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// Genuine caller expiry remains fatal; no unavailable-evidence retry is
+	// hidden inside the polling helper.
+	unlock, err = storage.TryLock(filepath.Join(w.Root, ".control.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, shortCancel := context.WithTimeout(ctx, 40*time.Millisecond)
+	out, err := awaitPolicyTerminal(short, m, id)
+	shortCancel()
+	if out != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("caller expiry became terminal success", out, err)
+	}
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	out, err = awaitPolicyTerminal(cancelled, m, id)
+	if out != nil || !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation became terminal success", out, err)
+	}
+	unlock()
+	unlock = func() {}
+	path := filepath.Join(w.Root, "control.json")
+	record, err := storage.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(value.Obj(record["go_decision_policies"]), "question_history")
+	if err = storage.Write(path, record); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	if out, err = awaitPolicyTerminal(ctx, m, id); err == nil || out != nil {
+		t.Fatal("damaged evidence was suppressed", out, err)
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Fatal("failed observation repaired history")
 	}
 }

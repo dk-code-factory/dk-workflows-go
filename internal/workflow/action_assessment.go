@@ -136,7 +136,7 @@ func (r *Runtime) AssessDecisionAction(ctx context.Context, request Request, act
 	if err != nil || len(encodedGoverning) > 16<<10 {
 		return nil, errors.New("governing evidence including resource identity exceeds bounded assessment context")
 	}
-	scope, err := resolver.AssessmentActionScope(c, action, *binding)
+	scope, err := resolver.AssessmentActionScope(ctx, control, c, action, *binding)
 	if err != nil {
 		return nil, err
 	}

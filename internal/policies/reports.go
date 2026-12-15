@@ -230,13 +230,21 @@ func saveState(m value.Map, s *State) {
 		}
 		s.QuestionHistory = &QuestionHistory{Version: 1, Count: len(s.Questions), Digest: value.MustDigest(s.QuestionAuthority)}
 	}
-	m["go_decision_policies"] = value.Clone(s)
+	record := value.Obj(value.Clone(s))
+	if s.Version == 0 {
+		// Base controls omitted this later field. Preserve that representation;
+		// version1 must retain an explicit map even for the initial empty set.
+		if _, present := value.Obj(m["go_decision_policies"])["question_authority"]; !present {
+			delete(record, "question_authority")
+		}
+	}
+	m["go_decision_policies"] = record
 }
 
 // Recheck structural facts under the same admission lock before retaining an
 // action answer. Assignment/knowledge freshness is rechecked by the actual
 // controller consumption boundary; a recorded answer cannot skip that boundary.
-func (r Resolver) currentQuestionScope(b Binding, c Context) error {
+func (r Resolver) currentQuestionScope(b Binding, c Context, legacy bool) error {
 	if r.Directory == "" {
 		return nil // non-filesystem gates still require current governing authority
 	}
@@ -253,6 +261,12 @@ func (r Resolver) currentQuestionScope(b Binding, c Context) error {
 		return err
 	}
 	if c.ObservedSources == nil {
+		if legacy {
+			// The exact retained v0 question predates local observations. Do
+			// not invent historical facts. Current producer/consumed evidence
+			// and remote conditional checks still precede actual consumption.
+			return r.checkLegacyApplySources(c)
+		}
 		if c.Effects == nil && c.Paths == nil {
 			// Unknown source plans retain their existing restrictive gate. An
 			// answer cannot make an unknown apply plan executable.

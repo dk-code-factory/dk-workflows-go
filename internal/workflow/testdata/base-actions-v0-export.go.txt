@@ -1,0 +1,16 @@
+package workflow
+import("context";"os";"path/filepath";"testing";"github.com/dk-code-factory/dk-workflows-go/internal/policies";"github.com/dk-code-factory/dk-workflows-go/internal/storage";"github.com/dk-code-factory/dk-workflows-go/internal/value")
+func TestExportIssue53BaseRuntimeActions(t *testing.T){
+ fixtures:=value.Map{}
+ for _,semantic:=range []bool{false,true}{
+ r,request:=actionFixture(t,semantic);action:=policies.Action{Boundary:"apply",Evidence:value.Hash([]byte("base runtime effect")),Changes:[]policies.Change{{Path:"protected.go",Kind:"modify",Before:value.Hash([]byte("old")),After:value.Hash([]byte("new")),BeforeMode:0600,AfterMode:0600}}}
+ name:="permit";pending:=value.Map{};nativeFiles:=value.Map{};outcomeFiles:=value.Map{}
+ if semantic{name="assessment";assessmentWorker(r,nil,false);if _,err:=r.AssessDecisionAction(context.Background(),request,action,map[string]string{"protected.go":"new"},"user-gate",false);err!=nil{t.Fatal(err)}} else {if err:=r.CheckDecisionAction(context.Background(),request,action);err==nil{t.Fatal("missing gate")};pending,_=storage.Read(filepath.Join(r.Engine.Lifecycle.Root,"control.json"));s,_:=policies.Read(context.Background(),r.Engine.Lifecycle);for _,q:=range s.Questions{if err:=policies.AnswerQuestion(context.Background(),r.Engine.Lifecycle,r.policyResolver(),policies.Answer{Question:q.ID,Governing:q.Governing,Statement:"Permit",Interpretation:"Permit",Permit:true});err!=nil{t.Fatal(err)}}}
+ accepted,err:=storage.Read(filepath.Join(r.Engine.Lifecycle.Root,"control.json"));if err!=nil{t.Fatal(err)}
+ s,err:=policies.Read(context.Background(),r.Engine.Lifecycle);if err!=nil{t.Fatal(err)};root,_:=r.Locations.Path("tasks");for _,a:=range s.Assessments{b,err:=os.ReadFile(filepath.Join(root,"native-results",value.String(a.Reference["file"])));if err!=nil{t.Fatal(err)};nativeFiles[value.String(a.Reference["file"])]=b}
+ if err:=r.CheckDecisionAction(context.Background(),request,action);err!=nil{t.Fatal("base consumption",err)}
+ for _,raw:=range value.Obj(accepted["tasks"]){file:=value.String(value.Obj(value.Obj(raw)["result"])["file"]);if file!=""{b,e:=os.ReadFile(filepath.Join(r.Engine.Lifecycle.Root,"outcomes",file));if e!=nil{t.Fatal(e)};outcomeFiles[file]=b}}
+ fixtures[name]=value.Map{"outcome_files":outcomeFiles,"pending":pending,"accepted":accepted,"request":request,"action":action,"native_files":nativeFiles,"original_directory":r.Directory}
+ }
+ if err:=storage.Write(os.Getenv("ISSUE53_BASE_EXPORT"),value.Map{"base":"c64865eeaf759b948916b53963b3b4bd0156e5cc","cases":fixtures});err!=nil{t.Fatal(err)}
+}

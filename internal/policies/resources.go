@@ -286,12 +286,67 @@ func (r Resolver) scopedResourceContext(b Binding, c Context) (Context, error) {
 }
 
 // AssessmentActionScope uses the same current resource proof as actual gates.
-func (r Resolver) AssessmentActionScope(c Context, a Action, b Binding) (string, error) {
-	scope, err := r.scopedResourceContext(b, actionContext(c, a))
+func (r Resolver) AssessmentActionScope(ctx context.Context, w *tasks.Workflow, c Context, a Action, b Binding) (string, error) {
+	r.resourceContext = ctx
+	if err := a.Validate(); err != nil {
+		return "", err
+	}
+	state, err := ReadReportState(ctx, w, false)
+	if err != nil {
+		return "", err
+	}
+	if state.Profile.Repository != r.Identity() {
+		return "", errors.New("assessment policy repository changed")
+	}
+	if err = r.retainedResourcePins(state); err != nil {
+		return "", err
+	}
+	found := false
+	for _, admitted := range state.Profile.Bindings {
+		found = found || value.Equal(admitted, b)
+	}
+	if !found {
+		return "", errors.New("assessment binding differs from retained authority")
+	}
+	if err = r.Current(state.Profile.Request, b); err != nil {
+		return "", err
+	}
+	current := actionContext(c, a)
+	if relevant, err := r.Relevant(b, current); err != nil {
+		return "", err
+	} else if !relevant {
+		return "", errors.New("assessment outside selected scope")
+	}
+	scope, err := r.retainedActionScope(state, b, current)
 	if err != nil {
 		return "", err
 	}
 	return value.MustDigest(scope), nil
+}
+
+// Only an exact existing version0 question or attributable assessment can select
+// the base-era scope representation. New proposals retain observed scopes. This
+// is comparison with immutable history, never observation backfill or migration.
+func (r Resolver) retainedActionScope(s *State, b Binding, c Context) (Context, error) {
+	scope, err := r.scopedResourceContext(b, c)
+	if err != nil || s.Version != 0 || scope.ObservedSources == nil {
+		return scope, err
+	}
+	legacy := scope
+	legacy.ObservedSources = nil
+	if q, ok := s.Questions[questionID(b.Policy.ID, governing(b), legacy)]; ok && q.Purpose == "action" && q.Scope.ObservedSources == nil && value.Equal(q.Scope, legacy) {
+		return legacy, r.checkLegacyApplySources(legacy)
+	}
+	if a, ok := s.Assessments[assessmentKey(b.Policy.ID, legacy)]; ok {
+		if a.Governing != governing(b) || a.Scope != value.MustDigest(legacy) {
+			return scope, errors.New("legacy assessment lost original action authority")
+		}
+		if err := validateAssessmentProof(r.resourceCallContext(), r, a); err != nil {
+			return scope, err
+		}
+		return legacy, r.checkLegacyApplySources(legacy)
+	}
+	return scope, nil
 }
 
 // PinResources retains the first admitted observation without replacing original
