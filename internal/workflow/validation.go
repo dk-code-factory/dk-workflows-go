@@ -161,6 +161,11 @@ func validateOperation(op ValidationOperation, request Request) error {
 }
 
 func (b *ValidationBroker) checkProfile(request Request, broad bool) error {
+	if request.development != nil {
+		if err := request.development.checkValidation(broad); err != nil {
+			return err
+		}
+	}
 	p := request.ValidationProfile
 	if err := p.Validate(); err != nil {
 		return err
@@ -266,7 +271,14 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		if err := b.checkProfile(request, true); err != nil {
 			return nil, err
 		}
-		return value.Map{"profile": request.ValidationProfile, "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": request.ValidationProfile.BroadLocation, "operations": ids, "project_subprocess_execution": b.GoTests}, ctx.Err()
+		route := request.ValidationProfile.BroadLocation
+		if request.development != nil {
+			original := request.development.Original.SelectedValidation
+			if original.BroadLocation == "ci" || len(original.Constraints) > 0 {
+				route = "ci"
+			}
+		}
+		return value.Map{"profile": request.ValidationProfile, "development_authority": request.development.payload(), "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": route, "operations": ids, "project_subprocess_execution": b.GoTests}, ctx.Err()
 	}}}
 	if len(operations) == 0 {
 		return tools, nil
@@ -307,6 +319,9 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		if err := admitValidation(request.ValidationProfile, op.Kind); err != nil {
 			return nil, err
 		}
+		if err := checkDevelopmentValidation(ctx, request, op); err != nil {
+			return nil, err
+		}
 		current, err := validationSources(ctx, b.Directory, op)
 		if err != nil {
 			return nil, err
@@ -338,6 +353,9 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 				}
 			}
 			if err := policies.CheckWriteSources(request.DecisionPolicies, policies.Resolver{Locations: b.Config.Locations, Repository: b.Repository, Upstream: b.Upstream, Directory: b.Directory}, policyWriteContext(request, paths)); err != nil {
+				return nil, err
+			}
+			if err := checkDevelopmentWrite(ctx, request, paths, true); err != nil {
 				return nil, err
 			}
 		}

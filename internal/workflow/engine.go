@@ -26,31 +26,33 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 }
 
 type Request struct {
-	DecisionPolicies      *policies.Profile         `json:"decision_policy_profile,omitempty"`
-	ID                    string                    `json:"id"`
-	Validation            *config.ValidationOptions `json:"validation,omitempty"`
-	ValidationProfile     *config.ValidationProfile `json:"validation_profile,omitempty"`
-	Invocation            config.Invocation         `json:"invocation"`
-	Inputs                value.Map                 `json:"inputs"`
-	Role                  string                    `json:"role"`
-	Contract              string                    `json:"contract,omitempty"`
-	BehaviorRole          string                    `json:"behavior_role,omitempty"`
-	ReviewerPhase         string                    `json:"reviewer_phase,omitempty"`
-	Binding               *StageBinding             `json:"binding,omitempty"`
-	Validate              func(value.Map) error     `json:"-"`
-	Checklist             value.Map                 `json:"-"`
-	controllerEvidence    map[string]string         // private digests of controller-generated stage fields
-	reviewersInPlan       bool
-	seenReviewers         map[string]bool
-	failedReviewers       map[string]Outcome
-	reviewerIDs           map[string]string
-	sourceFiles           map[string]bool
-	lifecycle             *github.LifecyclePin
-	policyClarifications  []policies.Clarification
-	policyDelivery        string
-	policyRoot            string
-	policyOrigins         []string
-	policyReviewerOrigins map[string][]string
+	development               *developmentAuthority
+	developmentClarifications []policies.Clarification
+	DecisionPolicies          *policies.Profile         `json:"decision_policy_profile,omitempty"`
+	ID                        string                    `json:"id"`
+	Validation                *config.ValidationOptions `json:"validation,omitempty"`
+	ValidationProfile         *config.ValidationProfile `json:"validation_profile,omitempty"`
+	Invocation                config.Invocation         `json:"invocation"`
+	Inputs                    value.Map                 `json:"inputs"`
+	Role                      string                    `json:"role"`
+	Contract                  string                    `json:"contract,omitempty"`
+	BehaviorRole              string                    `json:"behavior_role,omitempty"`
+	ReviewerPhase             string                    `json:"reviewer_phase,omitempty"`
+	Binding                   *StageBinding             `json:"binding,omitempty"`
+	Validate                  func(value.Map) error     `json:"-"`
+	Checklist                 value.Map                 `json:"-"`
+	controllerEvidence        map[string]string         // private digests of controller-generated stage fields
+	reviewersInPlan           bool
+	seenReviewers             map[string]bool
+	failedReviewers           map[string]Outcome
+	reviewerIDs               map[string]string
+	sourceFiles               map[string]bool
+	lifecycle                 *github.LifecyclePin
+	policyClarifications      []policies.Clarification
+	policyDelivery            string
+	policyRoot                string
+	policyOrigins             []string
+	policyReviewerOrigins     map[string][]string
 }
 type Outcome struct {
 	ID             string    `json:"id"`
@@ -663,7 +665,10 @@ func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, err
 	if err = e.checkPolicies(ctx, request, true, &request.policyClarifications); err != nil {
 		return request, err
 	}
-	if request.DecisionPolicies != nil {
+	if err = e.checkDevelopmentPolicies(ctx, request, true, &request.developmentClarifications); err != nil {
+		return request, err
+	}
+	if request.DecisionPolicies != nil || request.development != nil {
 		request.policyDelivery = policyDeliveryDigest(request)
 	}
 	return request, nil
@@ -821,7 +826,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					failures[n] = ctx.Err()
 					return
 				}
-				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, controllerEvidence: parent.controllerEvidence}
+				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, development: parent.development, controllerEvidence: parent.controllerEvidence}
 				child.policyRoot = parent.policyRoot
 				child.policyOrigins = policyChildOrigins(parent, index+n)
 				if role == "reviewer" {

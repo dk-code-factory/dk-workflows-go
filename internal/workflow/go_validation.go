@@ -178,6 +178,11 @@ func (r *Runtime) validationBrokerContext(ctx context.Context, request Request) 
 }
 func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, error) {
 	out := Outcome{ID: request.ID}
+	var attachErr error
+	request, attachErr = r.attachDevelopment(ctx, request)
+	if attachErr != nil {
+		return out, attachErr
+	}
 	if err := request.ValidationProfile.Validate(); err != nil {
 		return out, err
 	}
@@ -213,6 +218,11 @@ func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, 
 	return out, errors.New("selected validation operation unavailable")
 }
 func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks.Capture, error) {
+	var attachErr error
+	request, attachErr = r.attachDevelopment(ctx, request)
+	if attachErr != nil {
+		return tasks.Capture{}, attachErr
+	}
 	request, err := validationControllerRequest(request)
 	if err != nil {
 		return tasks.Capture{}, err
@@ -326,7 +336,7 @@ func (request Request) withControllerEvidence(key string, evidence any) Request 
 
 func controllerEvidenceField(key string) bool {
 	switch key {
-	case "previous", "run_start", "tasks", "review_context", "repository_decisions":
+	case "previous", "run_start", "tasks", "review_context", "repository_decisions", "development_alternatives":
 		return true
 	}
 	return false

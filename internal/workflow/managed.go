@@ -627,6 +627,10 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		invocation["schedule"] = request.Invocation.Schedule
 	}
 	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
+	if request.development != nil {
+		payload["development_authority"] = request.development.payload()
+		payload["development_policy_clarifications"] = request.developmentClarifications
+	}
 	if len(request.policyClarifications) > 0 {
 		payload["decision_policy_clarifications"] = request.policyClarifications
 	}

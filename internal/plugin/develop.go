@@ -162,6 +162,31 @@ func RetainedDevelopment(loc storage.Locations, id string) (Input, error) {
 	return in, nil
 }
 
+// RetainedDevelopmentAuthority follows the original policy digest/control. It
+// never re-admits a historical request against newer policy/settings sources.
+func RetainedDevelopmentAuthority(ctx context.Context, loc storage.Locations, id string) (Input, error) {
+	in, err := RetainedDevelopment(loc, id)
+	if err != nil || in.DecisionPolicies == nil {
+		return in, err
+	}
+	manager := Manager{locations: loc}
+	root, err := loc.Path("tasks")
+	if err != nil {
+		return Input{}, err
+	}
+	manager.root = filepath.Join(root, "plugin-runs")
+	record, err := manager.policyRecord(id)
+	if err != nil {
+		return Input{}, err
+	}
+	state, err := manager.retainedPolicies(ctx, record)
+	if err != nil {
+		return Input{}, err
+	}
+	in.SelectedPolicies = state.Profile
+	return in, nil
+}
+
 func CurrentDevelopment(ctx context.Context, loc storage.Locations, id string, api github.API) (value.Map, error) {
 	in, err := RetainedDevelopment(loc, id)
 	if err != nil {

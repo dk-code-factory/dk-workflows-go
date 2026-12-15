@@ -924,6 +924,24 @@ implementation, and automatic selection never prompts. A changed comparison
 cannot use a superseded answer or silently replace a settled choice. Independent
 eligible work retains its original checkpoints and budgets.
 
+Scoped whole-problem comparisons use local option labels only within each report.
+The producer and independent proof consumer require identical material design
+content across their selected options; matching labels cannot hide incompatible
+designs, and different labels do not reject an identical design.
+
+Linked PR execution retains a private reference to the original development
+admission, policy digest, policy control and source repository identity. Original
+policies are evaluated separately alongside the later profile, with logical task
+origins mapped back to their original scope and current source applicability
+checked. Applicable original answers stay in the original control and are
+projected separately as governing meaning. SDK delivery and reuse bind the
+original profile, validation profile and selected clarification references. They
+are not reconstructed from current settings or read from caller-supplied inputs.
+Source writes, validation recipes and suggestion effects check both sets of
+constraints; original CI restrictions and workflow stops still bind already
+delivered capabilities. Unrelated scoped work remains eligible. No profile,
+request identity, historical outcome or consumed allowance is replaced.
+
 `link_development_pr` / `develop link` is an idempotent local association under
 the existing workflow owner lock. Original local-link authorization and current
 repository/upstream scope are required; cancellation/whole-stop authority prevails.

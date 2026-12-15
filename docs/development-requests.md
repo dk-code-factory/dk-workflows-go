@@ -201,3 +201,15 @@ comparison evidence. A reused option ID cannot authorize a different design.
 Changed designs need a sourced selection bound to the previous choice and original
 proof. Source refresh with unchanged requirements retains this binding; an
 unchanged applicable answer retains its original question and evidence.
+
+Each scoped comparison defines its own option IDs. Go checks the chosen material
+design across scopes, so incompatible approaches cannot share a verified
+prerequisite by reusing a label. Identical designs may use different local labels.
+
+After PR association, original decision gates and validation constraints remain
+binding alongside the later PR request. Their original profiles, sourced answers
+and path or task scopes keep their original control and repository identity.
+Applicable original answers can be reused; an answer resolves meaning and grants
+no source-write permission. Original CI restrictions and workflow stops also
+apply to previously delivered write and validation tools. Unrelated scoped work
+can continue.

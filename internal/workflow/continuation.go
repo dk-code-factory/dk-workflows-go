@@ -70,6 +70,10 @@ func (w *SDKWorker) continuationCapture(ctx context.Context, request Request, co
 	if setup != nil {
 		consumed["repository_setup"] = setup
 	}
+	if request.development != nil {
+		consumed["development_authority"] = request.development.payload()
+		consumed["development_policy_clarifications"] = request.developmentClarifications
+	}
 	if len(request.policyClarifications) > 0 {
 		consumed["decision_policy_clarifications"] = request.policyClarifications
 	}

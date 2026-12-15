@@ -18,6 +18,11 @@ type suggestionPolicy struct {
 }
 
 func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome, error) {
+	var attachErr error
+	request, attachErr = r.attachDevelopment(ctx, request)
+	if attachErr != nil {
+		return Outcome{ID: request.ID}, attachErr
+	}
 	action := value.String(request.Inputs["action"])
 	if action == "" {
 		return r.Engine.leaf(ctx, request)
@@ -39,7 +44,7 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 		if err := authorize(ctx, kind, approved); err != nil {
 			return err
 		}
-		if request.DecisionPolicies == nil {
+		if request.DecisionPolicies == nil && request.development == nil {
 			return nil
 		}
 		// The journal invokes current authorization before preparation/dispatch
@@ -64,7 +69,10 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 				paths = []string{path}
 			}
 		}
-		return policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, paths))
+		if err := policies.CheckWriteSources(request.DecisionPolicies, r.policyResolver(), policyWriteContext(request, paths)); err != nil {
+			return err
+		}
+		return checkDevelopmentWrite(ctx, request, paths, true)
 	}}, Web: r.Web, Validate: publication.SuggestionCIValidation(r.Engine.Config, r.Repository, r.Engine.Upstream, request.Invocation.Options, request.Validation)}
 	result, err := (publication.SuggestionActions{Publisher: p, Journal: j}).Execute(ctx, strings.TrimPrefix(action, "suggestion-"), r.PR, request.Inputs)
 	if err != nil {

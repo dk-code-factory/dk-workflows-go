@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,6 +25,10 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	scopeConflict                      bool
+	secondaryID                        string
+	policy                             *policies.Policy
+	closed                             chan error
 	multiscope                         bool
 	designA, winner, savedModel        string
 	preparedModels                     map[string]string
@@ -77,17 +82,24 @@ func (f *issueAlternativeFixture) api() github.API {
 		}
 		switch path {
 		case "repos/o/r":
-			return value.Map{"default_branch": "main"}, nil
+			return value.Map{"default_branch": "main", "permissions": value.Map{"push": true}}, nil
 		case "repos/o/r/issues/7":
 			return value.Map{"number": 7, "html_url": "https://github.com/o/r/issues/7", "title": "Parser", "body": f.body, "updated_at": "2026-12-14T00:00:00Z"}, nil
 		case "repos/o/r/pulls/9":
-			return value.Map{"number": 9, "html_url": "https://github.com/o/r/pull/9", "state": "open", "draft": true, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": "head", "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": "base", "ref": "main", "repo": value.Map{"full_name": "o/r"}}}, nil
+			head, base := "head", "base"
+			if f.bound {
+				head, base = f.tip, f.tip
+			}
+			return value.Map{"number": 9, "html_url": "https://github.com/o/r/pull/9", "state": "open", "draft": true, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": base, "ref": "main", "repo": value.Map{"full_name": "o/r"}}}, nil
 		case "repos/o/r/git/ref/heads/main":
 			if f.bound {
 				return value.Map{"object": value.Map{"sha": f.tip}}, nil
 			}
 			return value.Map{"object": value.Map{"sha": "base"}}, nil
 		case "repos/o/r/git/ref/heads/topic":
+			if f.bound {
+				return value.Map{"object": value.Map{"sha": f.tip}}, nil
+			}
 			return value.Map{"object": value.Map{"sha": "head"}}, nil
 		case "user":
 			return value.Map{"id": 7}, nil
@@ -130,6 +142,17 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err := m.Close(ctx)
+		if f.closed != nil {
+			f.closed <- err
+		}
+		if err != nil {
+			f.t.Errorf("fixture manager shutdown: %v", err)
+		}
+	})
 	m.GitHub = func(string, string) github.API { return f.api() }
 	m.DevelopmentRunner = func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
 		f.id = id
@@ -176,9 +199,13 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 			case strings.Contains(assignment, "/comparison-"):
 				a, b := issueSolution("a", "alternative", 90), issueSolution("b", "smallest", 60)
-				if f.multiscope {
-					a["pros"] = value.String(a["pros"]) + " for " + value.String(inputs["rubric"])
-					b["pros"] = value.String(b["pros"]) + " for " + value.String(inputs["rubric"])
+				if inputs["rubric"] == "secondary" {
+					if f.secondaryID != "" {
+						a["id"] = f.secondaryID
+					}
+					if f.scopeConflict {
+						a["approach"] = "A mutually exclusive regex patch instead of the settled streaming design"
+					}
 				}
 				if f.designA != "" {
 					a["approach"] = f.designA
@@ -188,7 +215,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 				report = value.Merge(report, value.Map{"rubric": inputs["rubric"], "target_revision": inputs["target_revision"], "alternative_coverage": "all materially distinct whole-problem approaches", "solutions": []any{a, b}})
 			case strings.Contains(assignment, "/selection-"):
-				var choice any = "a"
+				var choice any = value.Obj(value.List(value.Obj(inputs["comparison"])["solutions"])[0])["id"]
 				rejected := "b"
 				if f.winner == "b" {
 					choice, rejected = "b", "a"
@@ -245,7 +272,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) {
 	f.t.Helper()
 	m := f.manager()
-	defer m.Close(context.Background())
+	defer closeIssueAlternativeManager(f.t, m)
 	var accepted value.Map
 	var err error
 	if c == nil {
@@ -253,7 +280,11 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 		if f.originless {
 			request, issue = "Repair parser. Ask before implementation changes.", ""
 		}
-		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{{ID: "implementation", Source: policies.Source{Kind: "request", Quote: "Ask before implementation changes."}, Instruction: "Ask before implementation changes.", Scope: policies.Scope{Modes: []string{"implementation"}}, Interpretation: "structured"}}}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
+		policy := policies.Policy{ID: "implementation", Source: policies.Source{Kind: "request", Quote: "Ask before implementation changes."}, Instruction: "Ask before implementation changes.", Scope: policies.Scope{Modes: []string{"implementation"}}, Interpretation: "structured"}
+		if f.policy != nil {
+			policy = *f.policy
+		}
+		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
 	} else {
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}
@@ -640,7 +671,7 @@ func issueAlternativesReport(status value.Map) value.Map {
 func (f *issueAlternativeFixture) answer(q value.Map, choice string) {
 	f.t.Helper()
 	m := f.manager()
-	defer m.Close(context.Background())
+	defer closeIssueAlternativeManager(f.t, m)
 	if _, err := m.Answer(context.Background(), f.id, policies.Answer{Question: value.String(q["id"]), Governing: value.String(q["governing"]), Statement: "Select " + choice + " for this evaluated design", Interpretation: choice}); err != nil {
 		f.t.Fatal(err)
 	}
@@ -813,5 +844,125 @@ func TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence
 		if f.calls[f.id+"/issue-alternatives/"+name] != 1 {
 			t.Fatal("unchanged scoped evidence repeated", f.calls)
 		}
+	}
+}
+
+func TestIssueAlternativesCrossRubricDesignIdentityAndIndependentConsumption(t *testing.T) {
+	t.Parallel()
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprintf("conflict=%v", conflict), func(t *testing.T) {
+			t.Parallel()
+			f := newIssueAlternativeFixture(t)
+			f.multiscope, f.scopeConflict = true, conflict
+			if !conflict {
+				f.secondaryID = "x"
+			}
+			status, err := f.run(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report := issueAlternativesReport(status)
+			if !conflict {
+				if report["implementation_prerequisite_verified"] != true || !value.Equal(value.Obj(report["alternatives"])["choices"], value.Map{"whole": "a", "secondary": "x"}) {
+					t.Fatal("same design with independent local labels blocked", status)
+				}
+				status, err = f.run(&tasks.Continuation{})
+				if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] != true || f.calls[f.id+"/issue-alternatives/comparison-1"] != 1 {
+					t.Fatal("compatible independent labels lost restart reuse", status, err)
+				}
+			} else {
+				if report["implementation_prerequisite_verified"] == true || report["prerequisite"] != "selection" || !strings.Contains(value.String(report["reason"]), "designs conflict") {
+					t.Fatal("same local label concealed incompatible designs", status)
+				}
+				// Reconstruct a legacy-shaped proof from actual valid native outcomes.
+				// The independent consumer must reject it even if a producer retained it.
+				control, _ := storage.Read(filepath.Join(f.last.Engine.Lifecycle.Root, "control.json"))
+				proof := value.Map{"version": 1, "request": f.id, "requirements": value.MustDigest(plugin.RequirementEvidence(*mustRetainedDevelopment(t, f).SelectedDevelopment)), "stages": value.Map{}, "choices": value.Map{"whole": "a", "secondary": "a"}, "sources": value.Map{}, "question_previous": value.Map{}, "selection_policy": value.Map{"mode": "semi-manual", "enabled": true, "min_score_gap": 5}}
+				for _, name := range []string{"assessment", "comparison-0", "comparison-1", "selection-0", "selection-1"} {
+					id := f.id + "/issue-alternatives/" + name
+					row := value.Obj(value.Obj(control["tasks"])[id])
+					raw, e := f.last.Engine.Lifecycle.Outcome(row)
+					if e != nil {
+						t.Fatal(e)
+					}
+					var out Outcome
+					if e = decodeOutcome(raw, &out); e != nil {
+						t.Fatal(e)
+					}
+					value.Obj(proof["stages"])[name] = value.Map{"task": id, "result": row["result"], "report": value.MustDigest(out.Report)}
+				}
+				if err = f.last.retainDevelopmentProof(context.Background(), proof); err != nil {
+					t.Fatal(err)
+				}
+				if err = f.last.RequireDevelopmentAlternatives(context.Background(), f.id, value.String(proof["requirements"])); err == nil || !strings.Contains(err.Error(), "designs conflict") {
+					t.Fatal("independent gate accepted incompatible native-backed proof", err)
+				}
+			}
+			m := f.manager()
+			_, err = m.LinkDevelopmentPR(context.Background(), f.id, "https://github.com/o/r/pull/9")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := Runtime{Locations: f.loc, Repository: "github.com/o/r", PR: "https://github.com/o/r/pull/9", Directory: f.dir, API: f.api()}
+			_, err = r.DevelopmentAlternatives(context.Background())
+			if conflict && (err == nil || !strings.Contains(err.Error(), "designs conflict")) || !conflict && err != nil {
+				t.Fatal("actual PR proof consumer disagreed on material identity", err)
+			}
+		})
+	}
+}
+func mustRetainedDevelopment(t *testing.T, f *issueAlternativeFixture) plugin.Input {
+	t.Helper()
+	in, err := plugin.RetainedDevelopmentAuthority(context.Background(), f.loc, f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+func TestIssueAlternativesManagerCleanupOnEarlyAssertionFailure(t *testing.T) {
+	if root := os.Getenv("DK_ALTERNATIVES_EARLY_FAILURE"); root != "" {
+		f := newIssueAlternativeFixture(t)
+		f.closed = make(chan error, 1)
+		t.Cleanup(func() {
+			select {
+			case err := <-f.closed:
+				if err == nil {
+					if e := os.WriteFile(filepath.Join(root, "joined"), []byte("manager closed and loop joined"), 0600); e != nil {
+						t.Error(e)
+					}
+				} else {
+					t.Error(err)
+				}
+			default:
+				t.Error("manager cleanup did not run before failure marker")
+			}
+		})
+		_ = f.manager()
+		t.Fatal("intentional stale-answer assertion before Serve")
+	}
+	t.Parallel()
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestIssueAlternativesManagerCleanupOnEarlyAssertionFailure$", "-test.timeout=9s")
+	child.Env = append(os.Environ(), "DK_ALTERNATIVES_EARLY_FAILURE="+root)
+	child.WaitDelay = time.Second
+	output, err := child.CombinedOutput()
+	if err == nil || ctx.Err() != nil || !strings.Contains(string(output), "intentional stale-answer assertion before Serve") {
+		t.Fatal("failure fixture did not reach intended assertion", err, string(output))
+	}
+	marker, err := os.ReadFile(filepath.Join(root, "joined"))
+	if err != nil || string(marker) != "manager closed and loop joined" {
+		t.Fatal("early assertion did not close and join manager", err, string(output))
+	}
+}
+
+func closeIssueAlternativeManager(t *testing.T, m *plugin.Manager) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.Close(ctx); err != nil {
+		t.Errorf("fixture manager shutdown: %v", err)
 	}
 }

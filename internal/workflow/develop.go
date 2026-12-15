@@ -248,15 +248,10 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		}
 		value.Obj(proof["choices"])[rubricID] = choice
 	}
-	// Scoped rubrics still describe one whole-problem implementation. Conflicting
-	// winners cannot release a composite implementation by accident.
-	winner := ""
-	for _, raw := range value.Obj(proof["choices"]) {
-		s := value.String(raw)
-		if s == "" || winner != "" && winner != s {
-			return developmentBlocked(request, "selection", value.Map{"reason": "scoped whole-problem choices conflict; explicit reassessment required"}), nil
-		}
-		winner = s
+	// Every scope describes the same whole-problem design. Compare material
+	// content across scoped winners; local option IDs have no cross-report identity.
+	if err = r.verifyDevelopmentDesigns(proof); err != nil {
+		return developmentBlocked(request, "selection", value.Map{"reason": err.Error()}), nil
 	}
 	fresh, err := current(ctx)
 	if err != nil || value.MustDigest(fresh) != target {
@@ -453,6 +448,30 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 		if err = selectionReasons(selected, compared, choice); err != nil {
 			return err
 		}
+	}
+	return r.verifyDevelopmentDesigns(proof)
+}
+
+// verifyDevelopmentDesigns is used both when producing a proof and by its
+// independent consumer. Exact material disagreement cannot release one design.
+func (r *Runtime) verifyDevelopmentDesigns(proof value.Map) error {
+	winner := ""
+	for scope, raw := range value.Obj(proof["choices"]) {
+		compared, err := r.developmentComparison(proof, scope)
+		if err != nil {
+			return err
+		}
+		design, err := developmentApproach(compared, value.String(raw))
+		if err != nil {
+			return err
+		}
+		if winner != "" && winner != design {
+			return errors.New("scoped whole-problem designs conflict; explicit reassessment required")
+		}
+		winner = design
+	}
+	if winner == "" {
+		return errors.New("missing scoped whole-problem design")
 	}
 	return nil
 }
