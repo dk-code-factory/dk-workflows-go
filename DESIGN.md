@@ -891,7 +891,8 @@ unknown-scope restriction. Existing journals still own sends and reconciliation.
 The Runtime action boundary also defines stage/commit/push/readiness consumption
 for subsequent controllers, with current observed effects required at every call.
 It does not enable the still-unavailable full managed edit/commit/push/readiness
-orchestration. Complete private reporting/answer/resume UX remains E5.3. Checks
+orchestration. Private reporting and explicit answer/continuation use the same
+questions and controller boundaries. Checks
 are finite observations with pre/post validation, not atomicity against unrelated
 writers or GitHub operations. Automatic policy extraction remains unavailable.
 
@@ -903,6 +904,33 @@ Freshness follows consumed source projections and scoped source/input evidence,
 not unrelated catalog generations or routine verification dates. Offline tests
 show retained reuse and before-effect denial, without a measured provider-dollar
 savings claim or live provider/GitHub execution.
+
+Private decision reports are derived from retained policy questions, in stable
+identity order, through status/wait/list/answer/resume. They expose proposal,
+governing source, consequences, actionable options and exact answer scope without
+a second report store or external publication. Answers share the workflow owner
+boundary with continuation and the existing policy-control lock with gate
+consumption. Current structural source facts/routes and governing authority are
+checked before acceptance; the actual edit/publication/readiness consumer still
+checks current assignment, selected evidence and original/current authority.
+Clarification, action permission, semantic assessment, continuation and bounded
+retry/recovery remain separate authorities. None substitutes for another.
+
+New controls retain versioned expected question digests, anchored by the accepted
+run, and compact content-bound references to immutable exact user-answer artifacts
+inside the existing workflow directory. Original answer artifacts are persisted
+before their accepted reference. An interrupted uncommitted artifact grants no
+authority and only the same explicit answer may reconcile it. Every consumer
+validates the original artifact rather than reconstructing user evidence from a
+summary. Partial/newer/damaged history fails closed without rewriting questions, native
+results or allowances. Missing/damaged answer originals are marked per question
+in reports and block affected consumption, preserving known disjoint eligibility. Legacy embedded originals stay
+readable without migration. Reports are transient projections, not persisted
+snapshots; originals contain only the exact answer and scope reference, without
+conversation or settings copies. These small references avoid repeated policy
+questions and reconstruction across restart. Freshness follows exact governing
+and consumed scope, not elapsed time or unrelated sibling changes. No measured
+API-dollar savings or atomicity against outside writers is claimed.
 
 
 Typed validation-profile, flaky-test, external-documentation and integration-capability

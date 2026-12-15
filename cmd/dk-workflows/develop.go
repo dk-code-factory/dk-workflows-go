@@ -13,6 +13,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -44,7 +45,8 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 		return errors.New("unexpected develop arguments")
 	}
 	allowed := map[string]map[string]bool{
-		"start": {"input": true}, "status": {"id": true}, "wait": {"id": true}, "resume": {"id": true, "retry": true, "recover": true}, "cancel": {"id": true}, "list": {"directory": true, "admission-key": true, "before": true}, "link": {"id": true, "pr": true, "repository": true},
+		"answer": {"id": true, "input": true},
+		"start":  {"input": true}, "status": {"id": true}, "wait": {"id": true}, "resume": {"id": true, "retry": true, "recover": true}, "cancel": {"id": true}, "list": {"directory": true, "admission-key": true, "before": true}, "link": {"id": true, "pr": true, "repository": true},
 	}
 	for _, op := range []string{"start", "resume"} {
 		for _, key := range []string{"runtime", "provider", "model"} {
@@ -52,7 +54,7 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 		}
 	}
 	if allowed[op] == nil {
-		return errors.New("develop [start|status|wait|resume|cancel|list|link]")
+		return errors.New("develop [start|status|wait|answer|resume|cancel|list|link]")
 	}
 	var flagErr error
 	flags.Visit(func(f *flag.Flag) {
@@ -122,6 +124,20 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 		result, err = manager.StatusContext(ctx, *id)
 	case "wait":
 		result, err = manager.Wait(ctx, *id, 20*time.Second)
+	case "answer":
+		raw, _, readErr := storage.ReadRegular(*input, 16<<10)
+		if readErr != nil {
+			return readErr
+		}
+		answer, decodeErr := value.Object(raw)
+		if decodeErr != nil {
+			return decodeErr
+		}
+		var a policies.Answer
+		if err = policies.Decode(answer, &a); err != nil {
+			return err
+		}
+		result, err = manager.Answer(ctx, *id, a)
 	case "resume":
 		result, err = manager.Resume(ctx, *id, tasks.Continuation{Retry: *retry, Recover: *recoverID})
 	case "cancel":
@@ -138,7 +154,7 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 	case "link":
 		result, err = manager.LinkDevelopmentPRToRepository(ctx, *id, *pr, *repository)
 	default:
-		return errors.New("develop [start|status|wait|resume|cancel|list|link]")
+		return errors.New("develop [start|status|wait|answer|resume|cancel|list|link]")
 	}
 	if err != nil {
 		return err

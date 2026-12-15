@@ -81,6 +81,11 @@ func TestDecisionPolicyPluginRestartAdmissionAnswerAndImmutableOriginal(t *testi
 	if result := waitTerminal(t, first, id); result["state"] != "blocked" {
 		t.Fatal(result)
 	}
+	firstStatus, err := first.StatusContext(ctx, id)
+	if err != nil || len(value.List(firstStatus["decision_reports"])) != 1 {
+		t.Fatal("missing private decision report", firstStatus, err)
+	}
+	firstReports := firstStatus["decision_reports"]
 	if err = closeManager(first); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +110,16 @@ func TestDecisionPolicyPluginRestartAdmissionAnswerAndImmutableOriginal(t *testi
 	if result["state"] != "blocked" {
 		t.Fatal("silence granted permission", result)
 	}
+	if !value.Equal(result["decision_reports"], firstReports) {
+		t.Fatal("restart/resume changed unresolved report", firstReports, result)
+	}
+	for i := 0; i < 2; i++ {
+		status, statusErr := second.Wait(ctx, id, 0)
+		rows, listErr := second.ListContext(ctx, "")
+		if statusErr != nil || listErr != nil || len(rows) != 1 || !value.Equal(status["decision_reports"], firstReports) || !value.Equal(rows[0]["decision_reports"], firstReports) {
+			t.Fatal("status/wait/list lost stable private report", status, rows, statusErr, listErr)
+		}
+	}
 	state := value.Obj(result["decision_policies"])
 	questions := value.Obj(state["questions"])
 	if len(questions) != 1 {
@@ -118,7 +133,8 @@ func TestDecisionPolicyPluginRestartAdmissionAnswerAndImmutableOriginal(t *testi
 	}
 	answer := policies.Answer{Question: q.ID, Governing: q.Governing, Statement: "Yes, includes parsing", Interpretation: "includes parsing"}
 	before := calls.Load()
-	if _, err = second.Answer(ctx, id, answer); err != nil {
+	answered, err := second.Answer(ctx, id, answer)
+	if err != nil || value.Obj(value.List(answered["decision_reports"])[0])["state"] != "answered" || value.Obj(value.List(answered["decision_reports"])[0])["answer_original"] == "" {
 		t.Fatal(err)
 	}
 	if calls.Load() != before {

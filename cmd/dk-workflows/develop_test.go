@@ -215,6 +215,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 				delete(later, "validation_profile")
 				delete(later, "policy_version")
 				delete(later, "policy_digest")
+				delete(later, "policy_decision_version")
 				later["validation_version"] = 0
 				if err := storage.Write(filepath.Join(stateRoot, "plugin-runs", laterID, "run.json"), later); err != nil {
 					t.Fatal(err)

@@ -251,6 +251,13 @@ func TestDecisionPolicyPluginForwardsRetainedProfileToCLIAndAnswers(t *testing.T
 	if result["state"] != "blocked" {
 		t.Fatal("real retained CLI did not pause ambiguity", result)
 	}
+	reports := result["decision_reports"]
+	if len(value.List(reports)) != 1 || value.Obj(value.List(reports)[0])["state"] != "unresolved" {
+		t.Fatal("production MCP/CLI omitted private report", result)
+	}
+	if status := invoke("workflow_status", value.Map{"id": id}); !value.Equal(status["decision_reports"], reports) {
+		t.Fatal("status changed unresolved decision report", status)
+	}
 	var question policies.Question
 	questions := value.Obj(value.Obj(result["decision_policies"])["questions"])
 	if len(questions) != 1 {
@@ -261,7 +268,10 @@ func TestDecisionPolicyPluginForwardsRetainedProfileToCLIAndAnswers(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	invoke("answer_workflow", value.Map{"id": id, "question": question.ID, "governing": question.Governing, "statement": "Yes, includes this task", "interpretation": "includes this task"})
+	answered := invoke("answer_workflow", value.Map{"id": id, "question": question.ID, "governing": question.Governing, "statement": "Yes, includes this task", "interpretation": "includes this task"})
+	if answered["state"] != "blocked" || value.Obj(value.List(answered["decision_reports"])[0])["state"] != "answered" {
+		t.Fatal("answer resumed or omitted report", answered)
+	}
 	// Repeated explicit continuation is idempotent even across owner release.
 	continuation, stopContinuation := context.WithTimeout(ctx, 10*time.Second)
 	defer stopContinuation()

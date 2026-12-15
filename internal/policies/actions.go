@@ -309,7 +309,7 @@ func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Reso
 				return errors.New("semantic assessment already retained; changed meaning requires fresh evidence")
 			}
 			s.Assessments[key] = assessment
-			m["go_decision_policies"] = value.Clone(s)
+			saveState(m, s)
 			return nil
 		}
 		return errors.New("unknown action policy")
@@ -391,6 +391,8 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 				blocked = append(blocked, "binding human gate "+b.Policy.ID+": exact source-effect plan required; generic permission cannot authorize unknown outputs")
 			} else if q.Answer == nil || !q.Answer.Permit {
 				blocked = append(blocked, fmt.Sprintf("binding human gate %s: explicit action permission required: %s", b.Policy.ID, id))
+			} else if err := validateQuestionOriginal(w, q); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -408,7 +410,7 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 			if err = check(s); err != nil {
 				return err
 			}
-			m["go_decision_policies"] = value.Clone(s)
+			saveState(m, s)
 			return nil
 		}); err != nil {
 			return err
@@ -448,7 +450,7 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 		return nil, err
 	}
 	c = actionContext(c, a)
-	state, err := Read(ctx, w)
+	state, err := ReadReportState(ctx, w, false)
 	if err != nil {
 		return nil, err
 	}
