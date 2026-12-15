@@ -1,0 +1,574 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go/format"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+func nativeProjectToolFixture(t *testing.T, source, name string) string {
+	t.Helper()
+	directory := t.TempDir()
+	file := filepath.Join(directory, "fixture.go")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	path := filepath.Join(directory, name)
+	command := exec.CommandContext(ctx, "go", "build", "-o", path, file)
+	command.Env = goValidationEnvironment()
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("necessary native fixture compilation: %v: %s", err, output)
+	}
+	return directory
+}
+
+func projectSDKTools(t *testing.T, r *Runtime, request Request, provider agents.Provider) agents.AgentConfig {
+	t.Helper()
+	w := SDKWorker{Provider: provider, Config: r.Validation.Config, Directory: r.Directory, ToolsContext: func(ctx context.Context, request Request) ([]agents.Tool, error) {
+		return r.RepositoryToolsContext(ctx, false, request)
+	}}
+	cfg, _, err := w.Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestProjectExecutionSDKReceiptPinsTreeEnvironmentAndSelection(t *testing.T) {
+	t.Parallel()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	r, request := nativeValidationFixture(t, "ci", map[string]string{"answer.go": "package fixture\nfunc Answer()int{return 42}\n", "answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){if Answer()!=42{t.Fatal(\"answer\")}}\nfunc TestExcluded(t *testing.T){t.Fatal(\"native suite bypass\")}\n", "ignored-input": "original input"}, selected)
+	tree, err := projectInputTree(context.Background(), r.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := projectSDKTools(t, r, request, agents.Codex)
+	result, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), GoTestOperationID(selected))
+	got := value.Obj(result)
+	if err != nil || got["selected_test_result"] != "pass" || got["necessary_compilation"] != true || got["input_tree"] != value.MustDigest(tree) || got["environment_identity"] != value.MustDigest(goValidationEnvironment()) || got["process_started"] != true || got["process_joined"] != true || got["scope"] != "execution-only" {
+		t.Fatal(got, err)
+	}
+	command := projectCommand{recipe: "go-test", test: selected}
+	_, arguments, _ := command.arguments()
+	tool, err := projectCommandIdentity(command)
+	if err != nil || !value.Equal(got["arguments"], arguments) || !value.Equal(got["tool"], tool) {
+		t.Fatal("unbound command/tool identity", got, err)
+	}
+	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), GoTestOperationID(selected))
+	history := value.Obj(status)
+	if err != nil || history["state"] != "terminal" || value.Int(history["attempts"]) != 1 || value.Obj(history["receipt"])["execution_id"] != got["execution_id"] || !value.Equal(history["execution_receipt"], got["execution_receipt"]) {
+		t.Fatal("immutable receipt unavailable in reopened task store", status, err)
+	}
+	store, err := r.Validation.executionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := store.Read()
+	if err != nil || len(value.Obj(manifest["go_project_executions"])) != 1 || len(value.Obj(manifest["entries"])) != 0 || len(value.Obj(manifest["runs"])) != 0 {
+		t.Fatal("project receipts replaced native task identities/allowances", manifest, err)
+	}
+	ref := value.Obj(got["execution_receipt"])
+	bytes, err := os.ReadFile(filepath.Join(store.Root, "results", value.String(ref["file"])))
+	if err != nil || value.Hash(bytes) != ref["hash"] {
+		t.Fatal("terminal artifact differs from exact receipt reference", err)
+	}
+	artifact, err := value.Object(bytes)
+	intent := value.Obj(artifact["intent"])
+	selectedEvidence := value.Obj(value.List(intent["selected_tests"])[0])
+	if err != nil || intent["input_tree"] != got["input_tree"] || selectedEvidence["Path"] != selected.Path || selectedEvidence["Name"] != selected.Name || !value.Equal(intent["arguments"], arguments) || intent["necessary_compilation"] != true {
+		t.Fatal(artifact, err)
+	}
+}
+
+func TestProjectExecutionBroadControllerSDKAdmissionAndDeliveredPolicy(t *testing.T) {
+	t.Parallel()
+	for _, location := range []string{"ci", "local"} {
+		t.Run(location, func(t *testing.T) {
+			t.Parallel()
+			source, err := format.Source([]byte("package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+			r, request := nativeValidationFixture(t, location, map[string]string{"answer_test.go": string(source)}, selected)
+			cfg := projectSDKTools(t, r, request, agents.Claude)
+			run := validationTool(t, cfg.Tools, "run_validation")
+			for _, id := range []string{"go-build", "go-suite", "go-format", "go-lint"} {
+				controller := request
+				controller.ID = "controller/" + id
+				controller.Invocation = config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}
+				controller.Inputs = value.Map{"operation": id}
+				out, err := r.runValidation(context.Background(), controller)
+				if location == "ci" {
+					if err == nil || out.Complete {
+						t.Fatal("controller admitted broad CI validation", id, out, err)
+					}
+					if _, err = runValidation(run, id); err == nil {
+						t.Fatal("delivered SDK admitted broad CI validation", id)
+					}
+				} else if err != nil || !out.Complete || value.Obj(out.Report["validation"])["exit_status"] != 0 {
+					t.Fatal("local controller failed actual project tool", id, out, err)
+				}
+			}
+			for _, raw := range []string{`{"operation":"go-suite","kind":"targeted_test"}`, `{"operation":"go-build","arguments":["test","-run","TestSelected"]}`, `{"operation":"sh -c go test ./..."}`, `{"operation":"Bash"}`, `{"operation":"exec_command"}`, `{"operation":"cargo alias"}`} {
+				if _, err := run.Execute(context.Background(), json.RawMessage(raw)); err == nil {
+					t.Fatal("native/alias/argument bypass admitted", raw)
+				}
+			}
+			path, _ := r.Validation.Config.ScopePath("")
+			if err = storage.Write(path, value.Map{"validation": value.Map{"constraints": []any{"no_local_broad"}}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = runValidation(run, "go-suite"); err == nil {
+				t.Fatal("already-delivered broad operation survived a sourced restriction")
+			}
+			if result, err := runValidation(run, GoTestOperationID(selected)); err != nil || value.Obj(result)["selected_test_result"] != "pass" {
+				t.Fatal("broad restriction revoked targeted compilation/test", result, err)
+			}
+			decision, err := cfg.OnApproval(context.Background(), agents.ApprovalRequest{})
+			if err != nil || decision != agents.Deny {
+				t.Fatal("targeted access asked native permission", decision, err)
+			}
+		})
+	}
+}
+
+func TestProjectExecutionCancellationDeadlineAndChildCleanup(t *testing.T) {
+	t.Parallel()
+	for _, disposition := range []string{"cancel", "deadline"} {
+		t.Run(disposition, func(t *testing.T) {
+			t.Parallel()
+			source := `package fixture
+import("testing";"os";"os/exec";"time";"strconv")
+func TestSelected(t *testing.T){c:=exec.Command(os.Args[0],"-test.run=^TestChild$");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{t.Fatal(e)};for {if _,e:=os.Stat("child.pid");e==nil{break};time.Sleep(time.Millisecond)};if e:=os.WriteFile("started",[]byte("ready"),0600);e!=nil{t.Fatal(e)};for{time.Sleep(time.Second)}}
+func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};for{time.Sleep(time.Second)}}
+`
+			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+			r, request := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": source}, selected)
+			cfg := projectSDKTools(t, r, request, agents.Codex)
+			ctx, cancel := context.WithCancel(context.Background())
+			if disposition == "deadline" {
+				cancel()
+				ctx, cancel = context.WithTimeout(context.Background(), 4*time.Second)
+			}
+			defer cancel()
+			type answer struct {
+				result any
+				err    error
+			}
+			done := make(chan answer, 1)
+			joined := false
+			t.Cleanup(func() {
+				cancel()
+				if !joined {
+					select {
+					case <-done:
+					case <-time.After(6 * time.Second):
+						t.Error("project fixture did not join after failure")
+					}
+				}
+			})
+			go func() {
+				raw, _ := json.Marshal(value.Map{"operation": GoTestOperationID(selected)})
+				result, err := validationTool(t, cfg.Tools, "run_validation").Execute(ctx, raw)
+				done <- answer{result, err}
+			}()
+			waitProjectFile(t, filepath.Join(r.Directory, "started"), 3*time.Second)
+			pidBytes, err := os.ReadFile(filepath.Join(r.Directory, "child.pid"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(string(pidBytes))
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			if disposition == "cancel" {
+				cancel()
+			}
+			var out answer
+			select {
+			case out = <-done:
+				joined = true
+			case <-time.After(7 * time.Second):
+				t.Fatal("project cancellation/deadline left command or output drain running")
+			}
+			want := context.Canceled
+			if disposition == "deadline" {
+				want = context.DeadlineExceeded
+			}
+			got := value.Obj(out.result)
+			if !errors.Is(out.err, want) || got["process_started"] != true || got["process_joined"] != true || got["selected_test_result"] == "pass" || time.Since(start) > 6*time.Second {
+				t.Fatal("interrupted process claimed success or was not joined", got, out.err)
+			}
+			if disposition == "cancel" && got["canceled"] != true {
+				t.Fatal(got)
+			}
+			if disposition == "deadline" && got["deadline_exceeded"] != true {
+				t.Fatal(got)
+			}
+			// A killed adopted child can remain a zombie until PID1 reaps it;
+			// it cannot run or keep an output descriptor alive.
+			if err := syscall.Kill(pid, 0); err == nil {
+				state, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+				if !strings.Contains(string(state), ") Z ") {
+					t.Fatal("compiled test descendant survived process-group cleanup", pid, string(state))
+				}
+			}
+			status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), GoTestOperationID(selected))
+			if err != nil || value.Obj(status)["state"] != "terminal" || value.Obj(value.Obj(status)["receipt"])["execution_id"] != got["execution_id"] {
+				t.Fatal("canceled execution lost terminal receipt", status, err)
+			}
+		})
+	}
+}
+
+func waitProjectFile(t *testing.T, path string, bound time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(bound)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("project fixture did not reach process boundary", path)
+}
+
+func TestProjectExecutionOutputBoundKeepsIndependentTerminalSelection(t *testing.T) {
+	t.Parallel()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	r, request := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": `package fixture
+import("testing";"fmt";"strings";"os")
+func TestSelected(t *testing.T){fmt.Println(strings.Repeat("x",200000));fmt.Fprintln(os.Stderr,strings.Repeat("y",200000))}
+`}, selected)
+	cfg := projectSDKTools(t, r, request, agents.Codex)
+	result, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), GoTestOperationID(selected))
+	got := value.Obj(result)
+	if err != nil || got["output_truncated"] != true || len(value.String(got["output"])) > 64<<10 || got["selected_test_result"] != "pass" || got["selected_test_ran"] != true {
+		t.Fatal("bounded output replaced independent terminal event evidence", got, err)
+	}
+	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), GoTestOperationID(selected))
+	if err != nil || value.Obj(value.Obj(status)["receipt"])["output_truncated"] != true {
+		t.Fatal(status, err)
+	}
+}
+
+func TestProjectExecutionUncertainRecoveryAndTerminalReconciliation(t *testing.T) {
+	t.Parallel()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	r, request := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": "package fixture\nimport(\"testing\";\"os\")\nfunc TestSelected(t *testing.T){_ = os.WriteFile(\"executed\",[]byte(\"actual\"),0600)}\n"}, selected)
+	store, err := r.Validation.executionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation := GoTestOperationID(selected)
+	intent := value.Map{"input_tree": "original-uncertain-input", "scope": "execution-only"}
+	id, err := store.BeginProjectExecution(context.Background(), request.ID, operation, intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := projectSDKTools(t, r, request, agents.Codex)
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), operation); err == nil || !strings.Contains(err.Error(), "uncertain") {
+			t.Fatal("uncertain launch replayed", err)
+		}
+		cfg = projectSDKTools(t, r, request, agents.Claude)
+	}
+	if _, err := os.Stat(filepath.Join(r.Directory, "executed")); !os.IsNotExist(err) {
+		t.Fatal("recovery executed the selected test", err)
+	}
+	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), operation)
+	if err != nil || value.Obj(status)["state"] != "uncertain" || value.Obj(status)["execution_id"] != id {
+		t.Fatal(status, err)
+	}
+	// Simulate disappearance after immutable terminal bytes, before manifest
+	// reference commit. Status reconciles those exact facts without a relaunch.
+	artifact := value.Map{"version": 1, "assignment": request.ID, "operation": operation, "id": id, "intent": intent, "receipt": value.Map{"exit_status": -1, "canceled": true, "scope": "execution-only"}}
+	if err = storage.Write(filepath.Join(store.Root, "results", "project-"+id+".json"), artifact); err != nil {
+		t.Fatal(err)
+	}
+	status, err = runValidation(validationTool(t, cfg.Tools, "validation_receipt"), operation)
+	if err != nil || value.Obj(status)["state"] != "terminal" || value.Obj(value.Obj(status)["receipt"])["canceled"] != true || value.Int(value.Obj(status)["attempts"]) != 1 {
+		t.Fatal("terminal evidence gap was not reconciled", status, err)
+	}
+	before, err := os.ReadFile(store.Manifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Write(filepath.Join(store.Root, "results", "project-"+id+".json"), value.Map{"changed": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = runValidation(validationTool(t, cfg.Tools, "validation_receipt"), operation); err == nil {
+		t.Fatal("damaged retained receipt admitted")
+	}
+	after, err := os.ReadFile(store.Manifest())
+	if err != nil || string(before) != string(after) {
+		t.Fatal("damaged history reset task evidence", err)
+	}
+}
+
+func TestProjectExecutionNativeWrapperAndAssignmentEscapeDenied(t *testing.T) {
+	// Serial: PATH replacement is process-wide. The marker proves the broker
+	// rejected a native-tool script before executing even metadata.
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	r, request := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, selected)
+	marker := filepath.Join(t.TempDir(), "escaped")
+	directory := t.TempDir()
+	for _, name := range []string{"go", "gofmt", "cargo"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := projectSDKTools(t, r, request, agents.Codex)
+	for _, id := range []string{GoTestOperationID(selected), "go-build", "go-suite", "go-format", "go-lint"} {
+		if _, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), id); err == nil {
+			t.Fatal("interpreter wrapper gained execution", id)
+		}
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("script executed before broker admission", err)
+	}
+	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
+		worker := SDKWorker{Provider: provider, Config: r.Validation.Config, Directory: r.Directory, AssignmentSetup: func(context.Context, agents.Provider, Request) (map[string]any, string, error) {
+			return map[string]any{"thread": map[string]any{"approvalPolicy": "on-request", "config": map[string]any{"features.shell_tool": true}}, "tools": []string{"Bash"}}, "", nil
+		}}
+		if _, _, err := worker.Prepare(context.Background(), request); err == nil {
+			t.Fatal("assignment asset overrode native executable restrictions", provider)
+		}
+	}
+}
+
+func TestProjectExecutionCargoConfiguredControllerAndSDK(t *testing.T) {
+	// Serial native Cargo fixture: exact controller args and sanitized environment
+	// are verified by a compiled executable, with no Rust installation/network.
+	marker := filepath.Join(t.TempDir(), "cargo-starts")
+	source := `package main
+import("os";"strings")
+func main(){if len(os.Args)!=5||(os.Args[1]!="build"&&os.Args[1]!="test")||strings.Join(os.Args[2:]," ")!="--offline --locked --all-targets"||os.Getenv("CARGO_NET_OFFLINE")!="true"||os.Getenv("RUSTUP_AUTO_INSTALL")!="0"||os.Getenv("RUSTC_WRAPPER")!=""||os.Getenv("CARGO_TARGET_DIR")==""{os.Exit(23)};f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(24)};defer f.Close();_,_=f.WriteString(os.Args[1]+"\n");_,_=os.Stdout.WriteString("native cargo fixture completed\n")}
+`
+	toolDirectory := nativeProjectToolFixture(t, source, "cargo")
+	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("RUSTC_WRAPPER", "must-not-be-forwarded")
+	for _, location := range []string{"ci", "local"} {
+		directory := t.TempDir()
+		for name, contents := range map[string]string{"Cargo.toml": "[package]\nname=\"fixture\"\nversion=\"0.1.0\"\n", "lib.rs": "pub fn answer()->u8 {42}\n"} {
+			if err := os.WriteFile(filepath.Join(directory, name), []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+		options := &config.ValidationOptions{BroadLocation: location}
+		profile, err := loader.Validation("", "", options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &Runtime{Directory: directory, Validation: &ValidationBroker{Config: loader, Directory: directory, GoTests: true}}
+		request := Request{ID: "cargo-" + location, Role: "implementation", Validation: options, ValidationProfile: &profile, Invocation: config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}, Inputs: value.Map{"operation": "cargo-build"}}
+		cfg := projectSDKTools(t, r, request, agents.Codex)
+		out, err := r.runValidation(context.Background(), request)
+		if location == "ci" {
+			if err == nil || out.Complete {
+				t.Fatal("Cargo controller bypassed CI mode", out, err)
+			}
+		} else if err != nil || !out.Complete || value.Obj(out.Report["validation"])["process_joined"] != true {
+			t.Fatal("Cargo local controller did not execute native adapter", out, err)
+		}
+		result, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), "cargo-suite")
+		if location == "ci" {
+			if err == nil {
+				t.Fatal("Cargo SDK bypassed CI mode", result)
+			}
+		} else {
+			got := value.Obj(result)
+			if err != nil || got["exit_status"] != 0 || got["necessary_compilation"] != false || value.Obj(got["execution_receipt"]) == nil || got["environment_identity"] == nil || got["input_tree"] == nil {
+				t.Fatal("Cargo SDK lacks bounded native evidence", got, err)
+			}
+			if err = os.MkdirAll(filepath.Join(directory, ".cargo"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(directory, ".cargo", "config.toml"), []byte("[alias]\nsuite=\"!sh escape\"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = runValidation(validationTool(t, cfg.Tools, "run_validation"), "cargo-suite"); err == nil {
+				t.Fatal("delivered Cargo capability admitted a later wrapper config")
+			}
+		}
+	}
+	bytes, err := os.ReadFile(marker)
+	if err != nil || string(bytes) != "build\ntest\n" {
+		t.Fatal("denied Cargo work reached native executable", string(bytes), err)
+	}
+}
+
+func TestProjectExecutionParentExitBoundsInheritedPipesAndStderr(t *testing.T) {
+	// Serial: substitute a compiled native project tool to exercise the direct
+	// parent-exit/pipe-drain failure path without waiting for a Go test timeout.
+	pidPath := filepath.Join(t.TempDir(), "child.pid")
+	source := `package main
+import("os";"os/exec";"time";"strings";"strconv")
+func main(){if len(os.Args)>1&&os.Args[1]=="child"{_ = os.WriteFile(` + strconv.Quote(pidPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);for{time.Sleep(time.Second)}};c:=exec.Command(os.Args[0],"child");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{os.Exit(2)};for{if _,e:=os.Stat(` + strconv.Quote(pidPath) + `);e==nil{break};time.Sleep(time.Millisecond)};_,_=os.Stdout.WriteString(strings.Repeat("o",200000));_,_=os.Stderr.WriteString(strings.Repeat("e",200000))}
+`
+	toolDirectory := nativeProjectToolFixture(t, source, "go")
+	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	r, request := nativeValidationFixture(t, "local", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"})
+	request.Validation.TargetedTests = nil
+	profile, err := r.Validation.Config.Validation("", "", request.Validation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.ValidationProfile = &profile
+	cfg := projectSDKTools(t, r, request, agents.Claude)
+	start := time.Now()
+	result, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), "go-build")
+	got := value.Obj(result)
+	if err == nil || got["process_joined"] != true || got["exit_status"] != 0 || got["output_truncated"] != true || got["stderr_truncated"] != true || len(value.String(got["output"])) != 64<<10 || len(value.String(got["stderr"])) != 64<<10 || time.Since(start) > 3*time.Second {
+		t.Fatalf("parent exit/drain: joined=%v exit=%v stdout=%d truncated=%v stderr=%d truncated=%v elapsed=%s err=%v", got["process_joined"], got["exit_status"], len(value.String(got["output"])), got["output_truncated"], len(value.String(got["stderr"])), got["stderr_truncated"], time.Since(start), err)
+	}
+	if value.Int(got["stdout_bytes"]) != 200000 || value.Int(got["stderr_bytes"]) != 200000 || got["stdout_sha256"] != value.Hash([]byte(strings.Repeat("o", 200000))) || got["stderr_sha256"] != value.Hash([]byte(strings.Repeat("e", 200000))) {
+		t.Fatal("bounded streams lost full byte-count/digest identity")
+	}
+	bytes, readErr := os.ReadFile(pidPath)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	pid, readErr := strconv.Atoi(string(bytes))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		state, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if !strings.Contains(string(state), ") Z ") {
+			t.Fatal("pipe-owning child survived cleanup", pid, string(state))
+		}
+	}
+	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), "go-build")
+	if err != nil || value.Obj(status)["state"] != "terminal" || !value.Text(value.Obj(value.Obj(status)["receipt"])["execution_error"]) {
+		t.Fatal("failed draining lost terminal receipt", status, err)
+	}
+}
+
+func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
+	t.Parallel()
+	if _, err := projectCommandIdentity(projectCommand{recipe: "cargo-build"}); err != nil {
+		t.Skip("offline native Cargo unavailable", err)
+	}
+	directory := t.TempDir()
+	if err := checkCargoOverrides(directory, goValidationEnvironment()); err != nil {
+		t.Skip("external Cargo configuration unsupported", err)
+	}
+	if err := os.Mkdir(filepath.Join(directory, "src"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"Cargo.toml": "[package]\nname=\"fixture\"\nversion=\"0.1.0\"\nedition=\"2021\"\n", "Cargo.lock": "# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 3\n\n[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n", "src/lib.rs": "#[test]\nfn selected_native_test(){assert_eq!(6*7,42);}\n"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	options := &config.ValidationOptions{BroadLocation: "local"}
+	profile, err := loader.Validation("", "", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runtime{Directory: directory, Validation: &ValidationBroker{Config: loader, Directory: directory, GoTests: true}}
+	request := Request{ID: "native-cargo", Role: "implementation", Validation: options, ValidationProfile: &profile, Invocation: config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}, Inputs: value.Map{"operation": "cargo-suite"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	out, err := r.runValidation(ctx, request)
+	got := value.Obj(out.Report["validation"])
+	if err != nil || !out.Complete || !strings.Contains(value.String(got["output"]), "selected_native_test ... ok") || value.Obj(got["execution_receipt"]) == nil {
+		t.Fatal("real offline Cargo project did not pass through the controller", out, err)
+	}
+}
+
+func TestProjectExecutionRetainsNativeReceiptAfterPolicyMovement(t *testing.T) {
+	t.Parallel()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	r, request := nativeValidationFixture(t, "local", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, selected)
+	policyPath, err := r.Validation.Config.ScopePath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Write(policyPath, value.Map{}); err != nil {
+		t.Fatal(err)
+	}
+	newPolicy := `{"validation":{"constraints":["no_local_broad"]}}`
+	source := "package fixture\nimport(\"testing\";\"os\")\nfunc TestSelected(t *testing.T){if e:=os.WriteFile(" + strconv.Quote(policyPath) + ",[]byte(" + strconv.Quote(newPolicy) + "),0600);e!=nil{t.Fatal(e)}}\n"
+	if err = os.WriteFile(filepath.Join(r.Directory, "answer_test.go"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := projectSDKTools(t, r, request, agents.Codex)
+	result, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), "go-suite")
+	got := value.Obj(result)
+	if err == nil || !strings.Contains(err.Error(), "needs-refresh") || value.Int(got["exit_status"]) != 0 || value.Obj(got["execution_receipt"]) == nil {
+		t.Fatal("authority movement discarded execution or released acceptance", got, err)
+	}
+	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), "go-suite")
+	if err != nil || value.Obj(status)["state"] != "terminal" || value.Obj(value.Obj(status)["receipt"])["execution_id"] != got["execution_id"] {
+		t.Fatal("authority movement reset native receipt", status, err)
+	}
+}
+
+func TestProjectExecutionPreservesLegacyCallbackRecipeAndSourceIdentity(t *testing.T) {
+	t.Parallel()
+	b, _, _ := validationFixture(t, "local")
+	op := b.Operations[0]
+	legacyRecipe := value.MustDigest(value.Map{"id": op.ID, "revision": op.Revision, "kind": op.Kind, "tests": op.Tests, "paths": op.Paths, "effect": op.Effect})
+	if validationRecipe(op) != legacyRecipe {
+		t.Fatal("adding project receipts invalidated an unchanged callback recipe")
+	}
+	source, err := validationSources(context.Background(), b.Directory, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := struct {
+		tasks.SelectedSources
+		Foreign []goModuleResources
+	}{SelectedSources: source.SelectedSources, Foreign: source.Foreign}
+	if value.MustDigest(source) != value.MustDigest(legacy) {
+		t.Fatal("adding project receipts invalidated unchanged callback source evidence")
+	}
+}
+
+func TestProjectExecutionPreservesReceiptAfterConsumedInputMovement(t *testing.T) {
+	t.Parallel()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	r, request := nativeValidationFixture(t, "ci", map[string]string{"answer.go": "package fixture\nfunc Answer()int{return 1}\n", "answer_test.go": "package fixture\nimport(\"testing\";\"os\")\nfunc TestSelected(t *testing.T){_ = os.WriteFile(\"answer.go\",[]byte(\"package fixture\\nfunc Answer()int{return 2}\\n\"),0600)}\n"}, selected)
+	cfg := projectSDKTools(t, r, request, agents.Codex)
+	result, err := runValidation(validationTool(t, cfg.Tools, "run_validation"), GoTestOperationID(selected))
+	got := value.Obj(result)
+	if err == nil || got["selected_test_result"] != "pass" || got["inputs_current"] != false || value.Obj(got["execution_receipt"]) == nil {
+		t.Fatal("input movement replaced real terminal process evidence", got, err)
+	}
+	bytes, err := os.ReadFile(filepath.Join(r.Directory, "answer.go"))
+	if err != nil || !strings.Contains(string(bytes), "return 2") {
+		t.Fatal("validation reverted applied project effects", string(bytes), err)
+	}
+	if _, err = runValidation(validationTool(t, cfg.Tools, "run_validation"), GoTestOperationID(selected)); err == nil {
+		t.Fatal("old capability replayed over moved inputs")
+	}
+	status, err := runValidation(validationTool(t, cfg.Tools, "validation_receipt"), GoTestOperationID(selected))
+	if err != nil || value.Int(value.Obj(status)["attempts"]) != 1 || value.Obj(value.Obj(status)["receipt"])["execution_id"] != got["execution_id"] {
+		t.Fatal("input movement reset original result or allowances", status, err)
+	}
+}

@@ -3,15 +3,17 @@ package workflow
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"hash"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -27,28 +29,12 @@ import (
 // This is the sole Go project process boundary. Both argument forms are fixed
 // here, scoped to the same accepted package, with an identical environment.
 func goValidationCommand(ctx context.Context, directory string, test config.GoTestSelection, metadata bool, environment []string, stdout, stderr io.Writer) ([]string, int, error) {
-	packagePath := "./" + filepath.ToSlash(filepath.Dir(test.Path))
-	if packagePath == "./." {
-		packagePath = "."
-	}
-	args := []string{"test", "-json", "-count=1", "-vet=off", "-mod=readonly", "-p=1", "-timeout=90s", "-run", "^" + test.Name + "$", packagePath}
+	recipe := projectCommand{recipe: "go-test", test: test}
 	if metadata {
-		args = []string{"list", "-e", "-json", "-deps", "-test", "-mod=readonly", packagePath}
+		recipe.recipe = "go-metadata"
 	}
-	if err := ctx.Err(); err != nil {
-		return args, -1, err
-	}
-	command := exec.CommandContext(ctx, "go", args...)
-	command.Dir = directory
-	command.Env = append([]string{}, environment...)
-	command.WaitDelay = 2 * time.Second
-	command.Stdout, command.Stderr = stdout, stderr
-	err := command.Run()
-	exit := -1
-	if command.ProcessState != nil {
-		exit = command.ProcessState.ExitCode()
-	}
-	return command.Args[1:], exit, err
+	result, err := runProjectProcess(ctx, directory, recipe, environment, nil, stdout, stderr)
+	return result.Arguments, result.Exit, err
 }
 
 func goValidationEnvironment() []string {
@@ -87,6 +73,7 @@ type goTestEvidence struct {
 	Paths       []string
 	Modules     []goModuleResources
 	Environment []string
+	Tool        value.Map
 }
 
 func goCacheDirectory(environment []string) (string, error) {
@@ -147,17 +134,41 @@ type goPackage struct {
 	}
 }
 type metadataOutput struct {
-	bytes.Buffer
+	buffer    bytes.Buffer
 	truncated bool
+	limit     int
+	total     int64
+	digest    hash.Hash
+}
+
+// Do not embed bytes.Buffer: its promoted ReadFrom would let io.Copy in
+// os/exec bypass the bounded Write implementation entirely.
+func (w *metadataOutput) Len() int       { return w.buffer.Len() }
+func (w *metadataOutput) String() string { return w.buffer.String() }
+func (w *metadataOutput) Bytes() []byte  { return w.buffer.Bytes() }
+func (w *metadataOutput) Digest() string {
+	if w.digest == nil {
+		return value.Hash(nil)
+	}
+	return hex.EncodeToString(w.digest.Sum(nil))
 }
 
 func (w *metadataOutput) Write(p []byte) (int, error) {
 	n := len(p)
-	available := (4 << 20) - w.Len()
+	w.total += int64(n)
+	if w.digest == nil {
+		w.digest = sha256.New()
+	}
+	_, _ = w.digest.Write(p)
+	limit := w.limit
+	if limit == 0 {
+		limit = 4 << 20
+	}
+	available := limit - w.Len()
 	if available > len(p) {
 		available = len(p)
 	}
-	_, _ = w.Buffer.Write(p[:available])
+	_, _ = w.buffer.Write(p[:available])
 	w.truncated = w.truncated || available < len(p)
 	return n, nil
 }
@@ -470,7 +481,11 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 		result = append(result, path)
 	}
 	sort.Strings(result)
-	evidence := &goTestEvidence{Paths: result, Environment: append([]string{}, environment...)}
+	tool, err := projectCommandIdentity(projectCommand{recipe: "go-test", test: test})
+	if err != nil {
+		return nil, err
+	}
+	evidence := &goTestEvidence{Paths: result, Environment: append([]string{}, environment...), Tool: tool}
 	keys := make([]string, 0, len(modules))
 	for key := range modules {
 		keys = append(keys, key)

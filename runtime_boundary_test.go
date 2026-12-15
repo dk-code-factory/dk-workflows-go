@@ -12,7 +12,7 @@ import (
 )
 
 // Workflow logic must stay in Go. Native model processes belong to the SDK;
-// this module may invoke git/gh and the single fixed Go metadata/test constructor,
+// this module may invoke git/gh and the closed project-tool recipe constructor,
 // with argument arrays and no shell. Setup may inspect PATH with LookPath,
 // which does not start a subprocess. All process constructors keep the same gate.
 func TestProductionProcessBoundary(t *testing.T) {
@@ -38,7 +38,7 @@ func TestProductionProcessBoundary(t *testing.T) {
 		execAlias := ""
 		for _, i := range file.Imports {
 			p, _ := strconv.Unquote(i.Path.Value)
-			if p == "syscall" && filepath.ToSlash(path) != "internal/storage/storage.go" {
+			if p == "syscall" && filepath.ToSlash(path) != "internal/storage/storage.go" && filepath.ToSlash(path) != "internal/workflow/project_process.go" {
 				t.Errorf("%s: process syscalls must not bypass the command boundary", path)
 			}
 			if p == "os/exec" {
@@ -63,7 +63,17 @@ func TestProductionProcessBoundary(t *testing.T) {
 			if id.Name == "os" && s.Sel.Name == "StartProcess" {
 				t.Errorf("%s: os.StartProcess bypasses runtime boundary", fset.Position(s.Pos()))
 			}
+			if id.Name == "syscall" && filepath.ToSlash(path) == "internal/workflow/project_process.go" {
+				switch s.Sel.Name {
+				case "SysProcAttr", "Kill", "SIGKILL", "ESRCH":
+				default:
+					t.Errorf("%s: project lifecycle may only signal its process group", fset.Position(s.Pos()))
+				}
+			}
 			if execAlias == "" || id.Name != execAlias {
+				return true
+			}
+			if s.Sel.Name == "Cmd" && filepath.ToSlash(path) == "internal/workflow/project_process.go" {
 				return true
 			}
 			if s.Sel.Name == "LookPath" && filepath.ToSlash(path) == "internal/config/setup.go" {
@@ -75,13 +85,13 @@ func TestProductionProcessBoundary(t *testing.T) {
 			}
 			return true
 		})
-		allowedGo := map[token.Pos]bool{}
-		if filepath.ToSlash(path) == "internal/workflow/go_validation_metadata.go" {
+		allowedProject := map[token.Pos]bool{}
+		if filepath.ToSlash(path) == "internal/workflow/project_process.go" {
 			for _, decl := range file.Decls {
-				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "goValidationCommand" {
+				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "projectProcessCommand" {
 					ast.Inspect(fn.Body, func(n ast.Node) bool {
 						if call, ok := n.(*ast.CallExpr); ok {
-							allowedGo[call.Pos()] = true
+							allowedProject[call.Pos()] = true
 						}
 						return true
 					})
@@ -117,7 +127,7 @@ func TestProductionProcessBoundary(t *testing.T) {
 				return true
 			}
 			name, _ := strconv.Unquote(literal.Value)
-			if name == "go" && allowedGo[call.Pos()] {
+			if (name == "go" || name == "gofmt" || name == "cargo") && allowedProject[call.Pos()] {
 				return true
 			}
 			if name != "git" && name != "gh" {

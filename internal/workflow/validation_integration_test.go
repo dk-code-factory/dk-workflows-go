@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,11 +30,8 @@ func TestValidationSDKPreparationCancellationStopsMetadataAdmission(t *testing.T
 	original := value.MustDigest(request)
 	marker := filepath.Join(t.TempDir(), "metadata-starts")
 	stop := filepath.Join(t.TempDir(), "stop")
-	directory := t.TempDir()
-	script := "#!/bin/sh\nprintf 'started\\n' >> '" + strings.ReplaceAll(marker, "'", "'\"'\"'") + "'\nwhile [ ! -f '" + strings.ReplaceAll(stop, "'", "'\"'\"'") + "' ]; do :; done\nexit 1\n"
-	if err = os.WriteFile(filepath.Join(directory, "go"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	source := "package main\nimport(\"os\";\"time\")\nfunc main(){f,e:=os.OpenFile(" + strconv.Quote(marker) + ",os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString(\"started\\n\");_=f.Close();for{if _,e:=os.Stat(" + strconv.Quote(stop) + ");e==nil{os.Exit(1)};time.Sleep(time.Millisecond)}}\n"
+	directory := nativeProjectToolFixture(t, source, "go")
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	backend := &preparationBackend{}
 	worker := SDKWorker{Config: r.Validation.Config, Directory: r.Directory, Backend: backend, ToolsContext: func(ctx context.Context, request Request) ([]agents.Tool, error) {

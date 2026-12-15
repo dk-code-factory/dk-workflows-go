@@ -56,12 +56,23 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	}
 
 	original := map[string]ValidationOperation{}
+	projects := map[string]bool{}
 	counts := map[string]int{}
 	for _, op := range r.Validation.Operations {
 		op.Paths = append([]string{}, op.Paths...)
 		op.Tests = append([]SelectedTest(nil), op.Tests...)
 		original[op.ID] = op
 		counts[op.ID]++
+	}
+	projectCatalog, projectErr := projectOperations(ctx, r.Directory, r.Validation.Config.Locations)
+	if projectErr != nil && ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	for _, op := range projectCatalog {
+		original[op.ID] = op
+		projects[op.ID] = true
+		counts[op.ID]++
+		effects[op.ID] = op.Effect
 	}
 	native := map[string]config.GoTestSelection{}
 	for _, test := range profile.TargetedTests {
@@ -80,6 +91,9 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 	recipeFresh := func(id string) error {
 		if counts[id] != 1 {
 			return errors.New("duplicate original validation operation identity")
+		}
+		if projects[id] {
+			return nil
 		}
 		found := 0
 		for _, op := range r.Validation.Operations {
@@ -105,8 +119,22 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 			return err
 		}
 		b := *r.Validation
+		b.PR = r.PR
 		b.Operations = nil
-		if test, ok := native[id]; ok {
+		if projects[id] {
+			catalog, err := projectOperations(ctx, r.Directory, r.Validation.Config.Locations)
+			if err != nil {
+				return err
+			}
+			for _, op := range catalog {
+				if op.ID == id {
+					b.Operations = append(b.Operations, op)
+				}
+			}
+			if len(b.Operations) != 1 {
+				return errors.New("original project adapter unavailable")
+			}
+		} else if test, ok := native[id]; ok {
 			ops, err := goTestOperations(ctx, r.Directory, []config.GoTestSelection{test})
 			if err != nil {
 				return err
@@ -187,6 +215,20 @@ func (r *Runtime) validationTools(ctx context.Context, request Request) ([]agent
 		return status(), err
 	}}}
 	if len(ids) > 0 {
+		tools = append(tools, agents.Tool{Name: "validation_receipt", Description: "Inspect the latest historical execution receipt or uncertain intent for an originally registered operation. Reconcile already written terminal evidence without executing anything.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": ids}}, "required": []string{"operation"}, "additionalProperties": false}, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			args, err := value.Object(raw)
+			id := value.String(args["operation"])
+			if err != nil || len(args) != 1 || counts[id] == 0 {
+				return nil, errors.New("receipt inspection requires one originally registered operation")
+			}
+			b := *r.Validation
+			b.PR = r.PR
+			store, err := b.executionStore()
+			if err != nil {
+				return nil, err
+			}
+			return store.ProjectExecutionStatus(ctx, request.ID, id)
+		}})
 		tools = append(tools, agents.Tool{Name: "run_validation", Description: "Run one originally accepted controller operation against its currently admitted evidence; refresh after repair.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": ids}}, "required": []string{"operation"}, "additionalProperties": false}, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			args, err := value.Object(raw)
 			id := value.String(args["operation"])

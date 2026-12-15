@@ -133,7 +133,7 @@ func TestExcluded(t *testing.T){_ = os.WriteFile("excluded-ran",[]byte("must not
 			write("answer.go", "package fixture\nfunc Answer() int { return unknownIdentifier }\n")
 			compilation := launch("TestSelected")
 			compileReport := value.Obj(value.Obj(value.Obj(compilation["result"])["report"])["validation"])
-			if compilation["state"] != "blocked" || value.Int(compileReport["exit_status"]) == 0 || compileReport["selected_test_ran"] != false || !strings.Contains(value.String(compileReport["output"]), "unknownIdentifier") {
+			if compilation["state"] != "blocked" || value.Int(compileReport["exit_status"]) == 0 || compileReport["selected_test_ran"] != false || !strings.Contains(value.String(compileReport["output"])+value.String(compileReport["stderr"]), "unknownIdentifier") {
 				t.Fatal("necessary compilation failure was hidden", compilation)
 			}
 			t.Logf("profile=%s compile-failure exit=%d selected-ran=%v unknownIdentifier diagnostic verified", location, value.Int(compileReport["exit_status"]), compileReport["selected_test_ran"])

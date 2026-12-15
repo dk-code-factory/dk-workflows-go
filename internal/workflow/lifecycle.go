@@ -122,8 +122,8 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 
 				workspaceErr := r.CheckWorkspace(ctx, "validation")
 				var permissionErr error
-				if writes && r.PR != "" {
-					permissionErr = r.CheckBoundary(ctx, "editing", *request.lifecycle)
+				if r.PR != "" {
+					permissionErr = r.CheckBoundary(ctx, boundary, *request.lifecycle)
 				}
 				if workspaceErr != nil || permissionErr != nil || (writes && executeErr != nil) {
 					disposition := "validation-needs-reconciliation"

@@ -519,11 +519,10 @@ paths and callback. Models may submit only its operation ID, never command bytes
 classification, selection, callback or permission. Targeted tests and necessary
 compilation are one operation and need no approval in either profile. CI profiles
 and accumulated user restrictions reject broad local build/suite/formatter/linter
-operations before execution. The production CLI registers only AST-verified
-exact Go test recipes, including
-necessary compilation, on ordinary implementation tools and a deterministic
-`dk-validation` controller. Other project executors and durable validation receipts
-remain E4.2 work. Routing metadata grants neither a CI scheduler nor full develop/edit/draft/ready control.
+operations before execution. The production CLI registers AST-verified exact Go
+test recipes with necessary compilation, plus manifest-selected closed project
+adapters, on ordinary implementation tools and the deterministic `dk-validation`
+controller. Routing metadata grants neither a CI scheduler nor full develop/edit/draft/ready control.
 
 Delivered capabilities freeze their accepted profile and recipe. Each execution
 checks the current consumed policy projection, the current registered recipe
@@ -557,8 +556,10 @@ traversal disables authoritative warm reuse while retaining historical outcomes
 and allowances; a completed test is not replayed to replace missing evidence.
 Fresh targeted execution does not require a reuse assertion.
 
-The sole Go project process boundary is `goValidationCommand`: literal executable
-`go` and two fixed controller-owned argument forms. Read-only
+The sole project process constructor is `projectProcessCommand`: a private closed
+recipe switch selects literal `go`, `gofmt` or `cargo` and controller-owned argv.
+There is no executable/argument configuration, shell, helper or native-worker
+fallback. Read-only
 `list -e -json -deps -test` inspects exactly the accepted package under the same
 sanitized environment as `test -json` with one exact accepted function name.
 Native package metadata establishes active test membership, including platform
@@ -600,10 +601,11 @@ lookup and compilation with cgo disabled bound the supported environment. Metada
 the active workflow context through initial metadata preparation. Cancellation
 propagates as cancellation and prevents later per-selection launches instead of
 becoming an availability diagnostic. Context-free compatibility helpers remain
-for trusted callers; production metadata does not use them. These commands provide
-neither OS isolation for selected test code nor complete descendant-process
-recovery. The process-policy AST fixture permits literal `go` only in that single
-fixed-command constructor, without a generic command or model argument escape.
+for trusted callers; production metadata does not use them. Project code executes
+with the invoking user's OS access; this is not OS isolation of tests/build scripts.
+The process-policy AST fixture permits literal project tools only in the closed
+constructor and only process-group lifecycle signals in its supervisor, without
+a generic command or model argument escape.
 
 Validation unavailability does not withhold independent source read/write
 capabilities. An explicit `refresh_validation` re-inspects and captures only the
@@ -633,11 +635,77 @@ winning provenance beside existing compact profile references. Its retained
 controller checkpoint captures consumed sources/recipe/selection, rechecks before
 reuse and acceptance, and preserves historical originals on changes or uncertain
 launches. It does not replay interrupted test processes or claim current CI or
-readiness from a historical validation result. These bounded outcomes are not the
-full environment/input-tree execution receipts owned by E4.2. Offline native
+readiness from a historical validation result. Offline native
 fixtures prove exact selected pass/failure, compile failure, excluded tests and
-local repair in both profiles without provider calls. Generalized commands,
-durable execution receipts/recovery and full local/CI rounds remain separate.
+local repair in both profiles without provider calls. Full local/CI rounds remain separate.
+
+Project adapters are typed Go code, not repository-supplied command declarations.
+`go.mod` enables fixed `go-build`, `go-suite`, `go-format` and `go-lint` recipes;
+the formatter reports unformatted captured Go files without writing them.
+`Cargo.toml` enables fixed offline/locked/all-targets `cargo-build` and
+`cargo-suite`. Cargo configuration/alias/tool overrides are unsupported, including
+new overrides after capability delivery; automatic toolchain installation is
+disabled and build artifacts stay in a private task-state cache. Missing native
+tools cannot fall back to an interpreter. Native executable files must be bounded
+ELF/Mach-O files; their resolved path and bytes are pinned before dispatch and
+checked afterward. Models choose only an admitted operation ID. Additional
+ecosystems and exact Cargo selection require another verified adapter. Broad
+adapters require a regular source tree without symlinks; exact Go selections
+retain their narrower active-compilation resource rules.
+All four broad kinds use the same original/effective profile and source/role/
+setup/development/lifecycle guards as exact tests. CI denial happens before any
+validation process; local broad requests use the same production dispatch as
+targeted tests, without model/helper execution. Assignment asset settings cannot
+override native executable restrictions.
+
+Before a project launch the existing task manifest retains a schema-1
+`go_project_executions` row keyed by assignment/operation, with its original
+input/authority intent and bounded attempts. PR and repository subject identities
+remain unchanged; originless checkout receipts use a deterministic private local
+subject. Native entries, originals, claims, run/cycle/retry limits and completion
+records remain under their existing owners. Each terminal execution has one
+immutable artifact in the same results directory and a compact hash/reference
+on its attempt. No settings snapshot, conversation, duplicate outcome store or
+native authority is added. Intent/receipt fields identify command/argv, selected
+tests and compilation, exact native executable, sanitized-environment digest,
+observed checkout-tree digest and consumed-resource digest. Tree observation
+hashes ignored/untracked regular files, names, modes and link destinations without
+following links, excluding Git administration, with 100,000 nodes/256 levels,
+8 MiB per file and 128 MiB total. New tree observation does not change compatible
+semantic source captures. Relevant sources/tool/environment participate in
+existing validation capture, reuse and acceptance; unrelated source changes do
+not revoke a selected compilation. The original external-input reuse assertion
+remains necessary for toolchain resources and arbitrary test inputs.
+
+Execution runs in a new process group. Workflow cancellation/deadlines kill that
+group, command wait and pipe copiers are joined with bounded draining, and final
+group cleanup runs after parent exit too. Metadata keeps its 30-second/4 MiB
+limits; validation keeps its two-minute limit and Go tests their 90-second timeout.
+Stdout/stderr each retain at most 64 KiB, separately reporting complete-stream
+byte totals/hashes and truncation. Bounded writers expose no promoted copy method
+that bypasses the cap. Full selected-event parsing continues beyond retained
+output. Truncation is not proof of success or an automatic failure: independent
+run/pass events and successful joined execution remain required. Cancellation,
+deadlines, failed draining and missing/skip/fail evidence cannot establish success.
+Terminal accounting has a separate bounded cancellation-independent context.
+Post-execution source/tool/setup/authority/PR movement retains actual output,
+terminal receipts and applied project effects while refusing acceptance. Finite
+pre/post observations cannot exclude an outside write after the final read.
+
+An uncertain/pending project intent blocks replay under the same assignment and
+operation, including after changed source or native recovery. Receipt inspection
+through `validation_receipt` can reconcile an already-written immutable terminal
+artifact after a lost manifest commit; absent terminal evidence stays uncertain,
+never inferred from process disappearance. History/version/identity/hash failures
+remain blocked and byte-preserved. Terminal records are execution-only historical
+evidence; a native model report cannot replace them or grant fresh CI/readiness.
+The 64-execution cap bounds each assignment/operation history without resetting
+existing native allowances. These compact references avoid reconstruction or
+duplicate validation after interruption; no measured API-dollar savings are
+claimed. Offline fixtures exercise actual controller/SDK/plugin delivery, native
+selected tests, all broad gates, native Cargo and compiled tool fixtures, separate
+stream bounds, inherited-pipe cleanup and immutable recovery, without provider
+quota or external mutations.
 
 Scoped human-decision admission is an additive Go policy contract, separate from
 configuration precedence. `start_workflow.decision_policies` and direct `run`

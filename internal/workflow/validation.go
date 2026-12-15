@@ -33,7 +33,6 @@ type SelectedTest struct {
 
 // ValidationOperation is a trusted Go recipe. The model can select its ID but
 // cannot supply a command, classification, source scope, or execution callback.
-// E4.2 supplies controlled project execution/receipts; E4.1 admits callbacks.
 type ValidationEffect string
 
 const (
@@ -43,14 +42,18 @@ const (
 )
 
 type ValidationOperation struct {
-	ID         string
-	Revision   string // controller-owned version of the callback and all its external inputs
-	Kind       ValidationKind
-	Effect     ValidationEffect
-	Tests      []SelectedTest
-	Paths      []string
-	Execute    func(context.Context) (value.Map, error)
-	goEvidence *goTestEvidence // private compiler inputs; never repository tool scope
+	ID          string
+	Revision    string // controller-owned version of the callback and all its external inputs
+	Kind        ValidationKind
+	Effect      ValidationEffect
+	Tests       []SelectedTest
+	Paths       []string
+	Execute     func(context.Context) (value.Map, error)
+	goEvidence  *goTestEvidence // private compiler inputs; never repository tool scope
+	command     *projectCommand // closed production adapter; no worker-supplied executable/argv
+	environment []string
+	tool        value.Map
+	project     bool
 }
 
 type ValidationBroker struct {
@@ -59,6 +62,7 @@ type ValidationBroker struct {
 	Operations                      []ValidationOperation
 	GoTests                         bool
 	ReuseContract                   string // immutable caller assertion covering uncaptured execution inputs
+	PR                              string
 }
 
 // ValidationRoute keeps implementation and repair local. A CI profile sends
@@ -100,7 +104,12 @@ func admitValidation(profile *config.ValidationProfile, kind ValidationKind) err
 }
 
 func validationRecipe(op ValidationOperation) string {
-	return value.MustDigest(value.Map{"id": op.ID, "revision": op.Revision, "kind": op.Kind, "tests": op.Tests, "paths": op.Paths, "effect": op.Effect})
+	recipe := value.Map{"id": op.ID, "revision": op.Revision, "kind": op.Kind, "tests": op.Tests, "paths": op.Paths, "effect": op.Effect}
+	if op.command != nil {
+		name, args, _ := op.command.arguments()
+		recipe["command"] = value.Map{"executable": name, "arguments": args, "tool": op.tool, "environment": value.MustDigest(op.environment)}
+	}
+	return value.MustDigest(recipe)
 }
 
 var testIdentity = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:/-]*$`)
@@ -359,11 +368,9 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 				return nil, err
 			}
 		}
-		result, executeErr := op.Execute(ctx)
-		if request.development != nil {
-			if err := request.development.Current(ctx); err != nil {
-				return result, errors.Join(executeErr, err)
-			}
+		result, executeErr := b.executeProject(ctx, request, op, current)
+		if err := errors.Join(b.checkProfile(request, op.Kind != TargetedTest), checkDevelopmentValidation(ctx, request, op)); err != nil {
+			return result, errors.Join(executeErr, err)
 		}
 		after, err := b.operationSetup(ctx, request, op)
 		if err != nil {
