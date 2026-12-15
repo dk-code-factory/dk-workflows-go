@@ -8,6 +8,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -33,6 +34,9 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 	pr := flags.String("pr", "", "actual canonical PR URL for local association")
 	retry := flags.Bool("retry", false, "explicit continuation retry")
 	recoverID := flags.String("recover", "", "matching native recovery claim")
+	runtimeDir := flags.String("runtime", filepath.Join(loc.Home, ".local", "share", "dk-workflows-go", "native"), "private native runtime")
+	provider := flags.String("provider", "codex", "native provider")
+	model := flags.String("model", "", "explicit native model or saved agent model")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -41,6 +45,11 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 	}
 	allowed := map[string]map[string]bool{
 		"start": {"input": true}, "status": {"id": true}, "wait": {"id": true}, "resume": {"id": true, "retry": true, "recover": true}, "cancel": {"id": true}, "list": {"directory": true, "admission-key": true, "before": true}, "link": {"id": true, "pr": true, "repository": true},
+	}
+	for _, op := range []string{"start", "resume"} {
+		for _, key := range []string{"runtime", "provider", "model"} {
+			allowed[op][key] = true
+		}
 	}
 	if allowed[op] == nil {
 		return errors.New("develop [start|status|wait|resume|cancel|list|link]")
@@ -54,6 +63,9 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 	if flagErr != nil {
 		return flagErr
 	}
+	if (op == "start" || op == "resume") && (!filepath.IsAbs(*runtimeDir) || (*provider != "codex" && *provider != "claude")) {
+		return errors.New("develop native execution requires an absolute runtime and provider codex or claude")
+	}
 	manager, err := plugin.New(ctx, loc, func(context.Context, string, plugin.Input) (value.Map, error) {
 		return nil, errors.New("develop never delegates unavailable controllers to a model")
 	})
@@ -65,6 +77,7 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 		defer cancel()
 		_ = manager.Close(grace)
 	}()
+	manager.DevelopmentRunner = workflowRunner(loc, *runtimeDir, *provider, *model, 4)
 	if op != "start" && op != "list" {
 		retained, statusErr := manager.StatusContext(ctx, *id)
 		if statusErr != nil {
@@ -130,8 +143,8 @@ func developCommand(ctx context.Context, args []string, out, diagnostics io.Writ
 	if err != nil {
 		return err
 	}
-	// This entry's admission controller is deterministic and stops at E2.2. Wait
-	// for its durable blocked result before closing this one-shot manager.
+	// Wait for the prerequisite's durable disposition before closing this
+	// one-shot manager. Missing implementation/draft controllers remain explicit.
 	if op == "start" || op == "resume" {
 		for result["state"] == "queued" || result["state"] == "running" {
 			result, err = manager.Wait(ctx, value.String(result["id"]), 20*time.Second)

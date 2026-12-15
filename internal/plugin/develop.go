@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
@@ -123,6 +124,59 @@ func developmentCriteria(a DevelopmentAdmission) []DevelopmentCriterion {
 	return criteria(a.Text, a.Source+"#body")
 }
 func admissionDigest(a DevelopmentAdmission) string { a.Digest = ""; return value.MustDigest(a) }
+
+// RequirementEvidence deliberately excludes GitHub's update timestamp. Changes
+// to unrelated issue metadata do not repeat paid purpose/approach analysis.
+func RequirementEvidence(a DevelopmentAdmission) value.Map {
+	return value.Map{"source": a.Source, "title": a.Title, "text": a.Text, "criteria": a.Criteria}
+}
+
+// RetainedDevelopment validates the immutable envelope before a runtime uses
+// its original authority. It never creates or reconstructs missing admissions.
+func RetainedDevelopment(loc storage.Locations, id string) (Input, error) {
+	var r record
+	if !runID.MatchString(id) {
+		return Input{}, errors.New("invalid development ID")
+	}
+	root, err := loc.Path("tasks")
+	if err != nil {
+		return Input{}, err
+	}
+	b, err := os.ReadFile(filepath.Join(root, "plugin-runs", id, "run.json"))
+	if err != nil {
+		return Input{}, err
+	}
+	if err = decodeRecord(b, &r); err != nil {
+		return Input{}, err
+	}
+	if r.ID != id || r.Development == nil {
+		return Input{}, errors.New("retained development admission required")
+	}
+	in := r.Input
+	in.SelectedDevelopment = r.Development
+	in.SelectedValidation = r.ValidationProfile
+	if r.DevelopmentPR != nil {
+		in.LinkedPR = r.DevelopmentPR.URL
+		in.LinkedRepository = r.DevelopmentPR.Repository
+	}
+	return in, nil
+}
+
+func CurrentDevelopment(ctx context.Context, loc storage.Locations, id string, api github.API) (value.Map, error) {
+	in, err := RetainedDevelopment(loc, id)
+	if err != nil {
+		return nil, err
+	}
+	m := Manager{locations: loc}
+	if api != nil {
+		m.GitHub = func(string, string) github.API { return api }
+	}
+	a, err := m.admitDevelopment(ctx, in, in.SelectedDevelopment.Repository, in.SelectedDevelopment.Upstream)
+	if err != nil {
+		return nil, err
+	}
+	return RequirementEvidence(*a), nil
+}
 func (m *Manager) admitDevelopment(ctx context.Context, in Input, repository, upstream string) (*DevelopmentAdmission, error) {
 	if repository == "" {
 		return nil, errors.New("develop requires an identifiable repository checkout")
@@ -323,7 +377,7 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 	if err = control.Admit(ctx, value.MustDigest(value.Map{"input": in, "admission": a.Digest})); err != nil {
 		return nil, err
 	}
-	report := value.Map{"workflow_state": "blocked", "request_id": id, "pr": in.LinkedPR, "prerequisite": "dk-workflows:dk-issue-alternatives", "reason": "development request admitted; issue-alternatives controller is not yet available"}
+	report := value.Map{"workflow_state": "blocked", "request_id": id, "pr": in.LinkedPR, "prerequisite": "dk-workflows:dk-issue-alternatives", "reason": "development request admitted; this transport has no native prerequisite runner"}
 	if in.SelectedPolicies != nil {
 		if gateErr := policies.CheckAdmission(ctx, control, in.SelectedPolicies, policies.Resolver{Locations: m.locations, Repository: a.Repository, Upstream: a.Upstream, Directory: in.Directory}, policies.Context{Task: id, Paths: []string{}, ChangeKinds: []string{}}); gateErr != nil {
 			report["reason"] = gateErr.Error()
@@ -353,10 +407,51 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 			return nil, err
 		}
 	}
+	if report["prerequisite"] == "dk-workflows:dk-issue-alternatives" && m.DevelopmentRunner != nil {
+		result, runErr := m.DevelopmentRunner(ctx, id, in)
+		if result != nil {
+			report := value.Obj(result["report"])
+			if report != nil {
+				report["pr"] = in.LinkedPR
+				report["request_id"] = id
+			}
+		}
+		return result, runErr
+	}
 	if err = control.Transition(ctx, "blocked"); err != nil {
 		return nil, err
 	}
 	return value.Map{"complete": false, "report": report}, nil
+}
+
+func (m *Manager) answerDevelopment(ctx context.Context, id string, a policies.Answer) (value.Map, error) {
+	in, err := RetainedDevelopment(m.locations, id)
+	if err != nil {
+		return nil, err
+	}
+	repository, upstream, err := github.RepositoryContext(ctx, in.Directory, "", "", "")
+	if err != nil {
+		return nil, err
+	}
+	var bound *DevelopmentPR
+	if in.LinkedPR != "" {
+		bound = &DevelopmentPR{Repository: in.LinkedRepository, URL: in.LinkedPR}
+	}
+	if _, err = developmentRepository(*in.SelectedDevelopment, bound, repository, upstream, ""); err != nil {
+		return nil, err
+	}
+	current, err := CurrentDevelopment(ctx, m.locations, id, m.api(in.SelectedDevelopment.Repository, in.Directory))
+	if err != nil {
+		return nil, err
+	}
+	w, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
+	if err != nil {
+		return nil, err
+	}
+	if err = alternatives.AnswerSelection(ctx, w, value.MustDigest(current), a); err != nil {
+		return nil, err
+	}
+	return m.StatusContext(ctx, id)
 }
 
 // LinkDevelopmentPR changes local association only, under the same ownership lock
@@ -441,6 +536,15 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 	}
 	pin, err := github.ObserveLifecycle(ctx, m.api(repository, r.Input.Directory), repository, pr)
 	if err != nil {
+		return nil, err
+	}
+	store, err := tasks.New(m.locations, repository, pr, r.Input.Directory)
+	if err != nil {
+		return nil, err
+	}
+	// Bind before saving the receipt: competing development requests cannot both
+	// claim this PR. A lost local receipt reconciles to this same retained ID.
+	if err = store.BindDevelopment(ctx, id, r.Development.Repository); err != nil {
 		return nil, err
 	}
 	if r.DevelopmentPR == nil {

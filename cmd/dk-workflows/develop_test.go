@@ -303,7 +303,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 					break
 				}
 			}
-			if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "dk-workflows:dk-issue-alternatives" {
+			if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "native-model" {
 				t.Fatal(status)
 			}
 			// A link may race only the owner's final release; wait is terminal before
@@ -367,6 +367,40 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 				t.Fatal("admission launched model runtime", err)
 			}
 		})
+	}
+}
+
+func TestDevelopmentCLIPreservesRepositoryPreparationBeforeNativeLaunch(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := developmentCheckout(t, root)
+	input := filepath.Join(root, "request.json")
+	if err := storage.Write(input, plugin.Input{Directory: dir, Request: "Repair parser", ReuseContract: "offline unavailable source fixture v1", Development: &plugin.DevelopmentOptions{}}); err != nil {
+		t.Fatal(err)
+	}
+	// The fake gh rejects unavailable repository metadata before any native launch.
+	// Production dispatch must preserve this prerequisite, never bypass it to run
+	// the alternatives assignment or an enabled implementation task.
+	status := developmentCLI(t, root, "--input", input, "--runtime", filepath.Join(root, "unprepared"), "--model", "gpt-fixture")
+	id := value.String(status["id"])
+	if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "assessment" || !strings.Contains(value.String(status["error"]), "GitHub GET request failed") {
+		t.Fatal(status)
+	}
+	reads, err := os.ReadFile(filepath.Join(root, "gh-reads"))
+	if err != nil || !strings.Contains(string(reads), "repos/o/r\n") {
+		t.Fatal("runtime did not preserve repository source preparation", string(reads), err)
+	}
+	loc := storage.Locations{Home: filepath.Join(root, "private")}
+	stateRoot, _ := loc.Path("tasks")
+	control, err := storage.Read(filepath.Join(stateRoot, "plugin-runs", id, "control.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(value.Obj(control["tasks"])) != 0 {
+		t.Fatal("source failure launched native or implementation work", control)
+	}
+	if _, err = os.Stat(filepath.Join(stateRoot, "native-results")); !os.IsNotExist(err) {
+		t.Fatal("offline source failure reached native submission", err)
 	}
 }
 

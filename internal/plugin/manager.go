@@ -79,18 +79,21 @@ type job struct {
 	unlock func()
 }
 type Manager struct {
-	GitHub        func(repository, directory string) github.API
-	ReadDecisions func(context.Context, string, json.RawMessage) (value.Map, error)
-	locations     storage.Locations
-	root          string
-	runner        Runner
-	ctx           context.Context
-	cancel        context.CancelFunc
-	mu            sync.Mutex
-	active        map[string]*job
-	queue         chan *job
-	done          chan struct{}
-	closed        bool
+	// DevelopmentRunner executes only the admitted semantic prerequisite through
+	// the normal runtime. A transport without native execution remains blocked.
+	DevelopmentRunner Runner
+	GitHub            func(repository, directory string) github.API
+	ReadDecisions     func(context.Context, string, json.RawMessage) (value.Map, error)
+	locations         storage.Locations
+	root              string
+	runner            Runner
+	ctx               context.Context
+	cancel            context.CancelFunc
+	mu                sync.Mutex
+	active            map[string]*job
+	queue             chan *job
+	done              chan struct{}
+	closed            bool
 }
 
 // New serializes workflows; each workflow retains the CLI's leaf concurrency.
@@ -496,6 +499,27 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 			return nil, &policyStatusUnavailable{cause: err}
 		}
 		result["decision_policies"] = value.Clone(state)
+	}
+	if r.Development != nil {
+		w, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
+		if err != nil {
+			return nil, err
+		}
+		inspect := w.InspectPolicies
+		if immediate {
+			inspect = w.TryInspectPolicies
+		}
+		if err = inspect(ctx, func(state value.Map) error {
+			if q := state["go_issue_alternatives_questions"]; q != nil {
+				result["alternatives_questions"] = value.Clone(q)
+			}
+			return nil
+		}); err != nil {
+			// A damaged/missing control remains inspectable; it never becomes
+			// permission to reconstruct questions or resume semantic work.
+			result["alternatives_status"] = "unavailable"
+			result["alternatives_error"] = err.Error()
+		}
 	}
 	return result, nil
 }

@@ -52,7 +52,31 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 	if flags.NArg() != 0 || *runtimeDir == "" || !filepath.IsAbs(*runtimeDir) || (*provider != "codex" && *provider != "claude") || *concurrency < 1 || *concurrency > 64 {
 		return errors.New("plugin serve requires an absolute runtime, provider codex|claude and concurrency 1..64")
 	}
-	manager, err := plugin.New(ctx, loc, func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
+	runner := workflowRunner(loc, *runtimeDir, *provider, *model, *concurrency)
+	manager, err := plugin.New(ctx, loc, runner)
+	if err != nil {
+		return err
+	}
+	manager.DevelopmentRunner = runner
+	manager.ReadDecisions = func(ctx context.Context, name string, raw json.RawMessage) (value.Map, error) {
+		base := &workflow.SDKWorker{Backend: &agents.SDKRuntime{Directory: *runtimeDir}, Provider: agents.Provider(*provider), Model: *model, Config: config.Loader{Locations: loc}}
+		return workflow.ReadDecisionTool(ctx, loc, base, name, raw)
+	}
+	return plugin.Serve(ctx, input, out, manager)
+}
+
+func workflowRunner(loc storage.Locations, runtimeDir, provider, model string, concurrency int) plugin.Runner {
+	return func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
+		if in.SelectedDevelopment != nil && model == "" && value.String(in.Agent["model"]) == "" {
+			w, err := tasks.OpenWorkflow(loc, id, in.Directory)
+			if err != nil {
+				return nil, err
+			}
+			if err = w.Transition(ctx, "blocked"); err != nil {
+				return nil, err
+			}
+			return value.Map{"complete": false, "report": value.Map{"workflow_state": "blocked", "request_id": id, "pr": in.LinkedPR, "prerequisite": "native-model", "reason": "issue alternatives require an explicit native model and prepared runtime"}}, nil
+		}
 		root, err := loc.Path("tasks")
 		if err != nil {
 			return nil, err
@@ -77,15 +101,21 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 		if err = storage.Write(requestFile, request); err != nil {
 			return nil, err
 		}
-		argv := []string{"run", "--input", requestFile, "--runtime", *runtimeDir, "--provider", *provider, "--directory", in.Directory, "--run", id, "--cycle", id, "--concurrency", strconv.Itoa(*concurrency)}
+		argv := []string{"run", "--input", requestFile, "--runtime", runtimeDir, "--provider", provider, "--directory", in.Directory, "--run", id, "--cycle", id, "--concurrency", strconv.Itoa(concurrency)}
+		if in.SelectedDevelopment != nil {
+			argv = append(argv, "--repository", in.SelectedDevelopment.Repository)
+			if in.SelectedDevelopment.Upstream != "" {
+				argv = append(argv, "--upstream", in.SelectedDevelopment.Upstream)
+			}
+		}
 		if in.PR != "" {
 			argv = append(argv, "--pr", in.PR)
 		}
 		if in.ReuseContract != "" {
 			argv = append(argv, "--reuse-contract", in.ReuseContract)
 		}
-		if *model != "" {
-			argv = append(argv, "--model", *model)
+		if model != "" {
+			argv = append(argv, "--model", model)
 		}
 		continuation := tasks.Continued(ctx)
 		if continuation.Retry {
@@ -105,13 +135,5 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 			}
 		}
 		return normalized, err
-	})
-	if err != nil {
-		return err
 	}
-	manager.ReadDecisions = func(ctx context.Context, name string, raw json.RawMessage) (value.Map, error) {
-		base := &workflow.SDKWorker{Backend: &agents.SDKRuntime{Directory: *runtimeDir}, Provider: agents.Provider(*provider), Model: *model, Config: config.Loader{Locations: loc}}
-		return workflow.ReadDecisionTool(ctx, loc, base, name, raw)
-	}
-	return plugin.Serve(ctx, input, out, manager)
 }

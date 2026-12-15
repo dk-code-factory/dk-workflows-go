@@ -49,6 +49,15 @@ func (r *Runtime) Bind() {
 }
 
 func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request, error) {
+	if (request.Role == "implementation" || request.Role == "coding") && r.PR != "" {
+		development, err := r.DevelopmentAlternatives(ctx)
+		if err != nil {
+			return request, err
+		}
+		if development != nil {
+			request.Inputs = value.Merge(request.Inputs, value.Map{"development_alternatives": development})
+		}
+	}
 	request, err := r.RefreshStageContext(ctx, request)
 	if err != nil {
 		return request, err
@@ -61,6 +70,13 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 }
 
 func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outcome) (Outcome, error) {
+	if (request.Role == "implementation" || request.Role == "coding") && r.PR != "" {
+		if _, err := r.DevelopmentAlternatives(ctx); err != nil {
+			out.Complete = false
+			out.State = "blocked"
+			return out, err
+		}
+	}
 	if _, err := r.RefreshStageContext(ctx, request); err != nil {
 		out.Complete, out.State = false, "blocked"
 		out.Report = value.Merge(out.Report, value.Map{"complete": false, "freshness": "needs-refresh", "lifecycle": github.LifecycleDisposition(err)})
@@ -278,6 +294,13 @@ func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
 		return Outcome{}, errors.New("recursive ownership route")
 	}
 	inputs := value.Merge(request.Inputs, value.Map{"ownership": value.Map{"author_id": p.AuthorID, "active_id": account, "route": selected, "pr": p.URL}, "head": p.Head, "base": p.Base, "target": p.BaseTip})
+	development, err := r.DevelopmentAlternatives(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if development != nil {
+		inputs["development_alternatives"] = development
+	}
 	return r.Engine.Execute(ctx, Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: append([]string{}, request.policyOrigins...)})
 }
 func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error) {

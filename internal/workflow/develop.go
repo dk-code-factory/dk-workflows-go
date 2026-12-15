@@ -1,0 +1,431 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// Develop runs under the existing plugin admission and owner lock. Semantic
+// children use the engine's ordinary checkpoints, native receipts, completion
+// validation and retained retry/refresh allowances; no new agent loop is added.
+// The returned prerequisite is consumed at the implementation boundary below.
+func (r *Runtime) Develop(ctx context.Context, request Request, current func(context.Context) (value.Map, error)) (Outcome, error) {
+	if r.Engine.Lifecycle == nil || request.Invocation.Skill != config.DevelopSkill {
+		return Outcome{}, errors.New("development requires retained Go admission")
+	}
+	requirements, err := current(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	target := value.MustDigest(requirements)
+	r.Engine.DevelopmentGate = func(ctx context.Context, _ Request) error {
+		fresh, err := current(ctx)
+		if err != nil {
+			return err
+		}
+		return r.RequireDevelopmentAlternatives(ctx, request.ID, value.MustDigest(fresh))
+	}
+	r.Engine.lifecycleRetryLimit = 1
+	settings, err := r.Engine.Config.Effective("dk-workflows:dk-issue-alternatives", r.Repository, r.Engine.Upstream, nil)
+	if err != nil {
+		return Outcome{}, err
+	}
+	prior, err := r.developmentProof(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	proof := value.Map{"version": 1, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
+	selectionPolicy := value.Obj(settings.Options["selection"])
+	proof["selection_policy"] = value.Map{"mode": selectionPolicy["mode"], "enabled": selectionPolicy["enabled"], "min_score_gap": selectionPolicy["min_score_gap"]}
+	inputs := value.Map{"requirements": requirements, "target_revision": target, "original_request": request.Invocation.Instructions, "parameters": request.Inputs, "alternatives_options": settings.Options}
+	// Options/instructions/agent controls are part of governing identity. Live
+	// requirement bytes and predecessor evidence are captured consumed inputs.
+	stage := func(name, instruction string, data value.Map, validate func(value.Map) error) (Outcome, error) {
+		fresh, err := current(ctx)
+		if err != nil || value.MustDigest(fresh) != target {
+			return Outcome{}, errors.Join(err, errors.New("requirements changed before alternatives stage; needs-refresh"))
+		}
+		id := request.ID + "/issue-alternatives/" + name
+		behavior, _, _ := strings.Cut(name, "-")
+		if behavior == "resolution" {
+			behavior = "selection"
+		}
+		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Instructions: instruction, Agent: request.Invocation.Agent, Required: true}, r.Repository, r.Engine.Upstream)
+		if err != nil {
+			return Outcome{}, err
+		}
+		child := Request{ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
+		out, err := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
+		if err != nil || !outcomeSatisfied(out) {
+			return out, errors.Join(err, fmt.Errorf("required issue-alternatives %s is unfinished", name))
+		}
+		fresh, err = current(ctx)
+		if err != nil || value.MustDigest(fresh) != target {
+			return out, errors.Join(err, errors.New("requirements changed during alternatives stage; needs-refresh"))
+		}
+		if err = validate(out.Report); err != nil {
+			return out, err
+		}
+		if err = tasks.ValidateChecklistReport(tasks.CompletionChecklist(), out.Report); err != nil {
+			return out, err
+		}
+		var ref value.Map
+		err = r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+			row := value.Obj(value.Obj(m["tasks"])[id])
+			if row["state"] != "succeeded" || row["result"] == nil {
+				return errors.New("missing terminal alternatives checkpoint")
+			}
+			ref = value.Map{"task": id, "result": row["result"], "report": value.MustDigest(out.Report)}
+			return nil
+		})
+		if err == nil {
+			value.Obj(proof["stages"])[name] = ref
+		}
+		return out, err
+	}
+	assessment, err := stage("assessment", "Assess the complete issue purpose and requirements before implementation. Use the supplied assessment_prompt and scoring guidance. Return purpose, scope, rationale, work_type, mandatory_constraints and scoped rubrics with positive weights totaling 100 and 0/50/100 anchors, evidence and the required completion checklist. Do no implementation or external mutations.", nil, alternatives.Assessment)
+	if err != nil {
+		return developmentBlocked(request, "assessment", nil), err
+	}
+	for n, raw := range value.List(assessment.Report["rubrics"]) {
+		rubric := value.Obj(raw)
+		rubricID := value.String(rubric["id"])
+		name := fmt.Sprintf("comparison-%d", n)
+		var compared value.Map
+		comparison, err := stage(name, "Compare materially distinct whole-problem approaches against the supplied accepted assessment and this scoped rubric. Include the smallest viable approach and alternatives; cover the complete requirements and mandatory constraints, supported feasibility, edges, production LOC bounds, complexity, intrusiveness, all anchored ratings/evidence and reasonable alternative coverage. Bind rubric and target_revision exactly. Return evidence and the completion checklist; do not implement or select without supplied authority.", value.Map{"assessment": assessment.Report, "rubric": rubricID}, func(report value.Map) error {
+			var e error
+			compared, e = alternatives.AssessedComparison(report, assessment.Report, rubricID, target, false)
+			return e
+		})
+		if err != nil {
+			return developmentBlocked(request, name, nil), err
+		}
+		// Recompute after execution/reuse; worker-supplied totals never govern.
+		compared, err = alternatives.AssessedComparison(comparison.Report, assessment.Report, rubricID, target, false)
+		if err != nil {
+			return Outcome{}, err
+		}
+		policy := value.Obj(settings.Options["selection"])
+		old := value.String(value.Obj(prior["choices"])[rubricID])
+		var choice any
+		selectionCheck := func(report value.Map) error {
+			if err := alternatives.Evidence(report); err != nil {
+				return err
+			}
+			// Models cannot manufacture a sourced user answer. The resolution
+			// assignment below is the only manual-selection path.
+			if report["mode"] != "auto" {
+				return errors.New("selection requires Go-supplied sourced authority for manual choices")
+			}
+			var e error
+			choice, e = alternatives.AssessedSelection(compared, policy, report)
+			if e != nil {
+				return e
+			}
+			if !value.Equal(choice, report["choice"]) {
+				return errors.New("selection disagrees with Go scoring")
+			}
+			return selectionReasons(report, compared, choice)
+		}
+		selected, err := stage(fmt.Sprintf("selection-%d", n), "Assess selection confidence, sensitivity and material doubts using supplied selection policy and Go-calculated comparison. Use mode auto; if policy or evidence cannot settle selection return choice null, never invent a human source. A settled choice needs a reason and rejection_reasons for every other option. Return evidence and completion checklist.", value.Map{"assessment": assessment.Report, "comparison": compared}, selectionCheck)
+		if err != nil {
+			return developmentBlocked(request, "selection", nil), err
+		}
+		if err = selectionCheck(selected.Report); err != nil {
+			return Outcome{}, err
+		}
+		if choice == nil || old != "" && old != value.String(choice) {
+			if policy["mode"] == "automatic" {
+				return developmentBlocked(request, "selection", value.Map{"reason": "automatic selection is unresolved; no permission or new choice is inferred"}), nil
+			}
+			previous := old
+			if prior["requirements"] == target {
+				previous = value.String(value.Obj(prior["question_previous"])[rubricID])
+			}
+			value.Obj(proof["question_previous"])[rubricID] = previous
+			q, err := alternatives.SelectionAnswer(ctx, r.Engine.Lifecycle, request.ID+"/issue-alternatives/"+rubricID, target, compared, previous)
+			if err != nil {
+				return Outcome{}, err
+			}
+			if q.Answer == nil {
+				return developmentBlocked(request, "selection", value.Map{"question": q, "reason": "explicit sourced approach choice required; affected implementation is paused"}), nil
+			}
+			answer := value.Map{"choice": q.Answer.Interpretation, "user_source": q.Answer.Source}
+			_, err = stage(fmt.Sprintf("resolution-%d", n), "Apply only the supplied explicit scoped human answer to the evaluated feasible option. Return mode manual, its exact choice and user_source (also in evidence), reason and rejection_reasons for every other option, plus the completion checklist. The answer grants no editing/publication permission.", value.Map{"comparison": compared, "answer": answer}, func(report value.Map) error {
+				if report["mode"] != "manual" || report["choice"] != answer["choice"] || report["user_source"] != answer["user_source"] {
+					return errors.New("manual selection differs from sourced answer")
+				}
+				found := false
+				for _, ref := range value.List(report["evidence"]) {
+					found = found || ref == answer["user_source"]
+				}
+				if !found {
+					return errors.New("manual selection omitted original answer source")
+				}
+				var e error
+				choice, e = alternatives.AssessedSelection(compared, value.Merge(policy, value.Map{"mode": "semi-manual"}), report)
+				if e != nil {
+					return e
+				}
+				return selectionReasons(report, compared, choice)
+			})
+			if err != nil {
+				return developmentBlocked(request, "selection", nil), err
+			}
+			value.Obj(proof["sources"])[rubricID] = value.Map{"question": q.ID, "governing": q.Governing, "source": q.Answer.Source}
+		}
+		value.Obj(proof["choices"])[rubricID] = choice
+	}
+	// Scoped rubrics still describe one whole-problem implementation. Conflicting
+	// winners cannot release a composite implementation by accident.
+	winner := ""
+	for _, raw := range value.Obj(proof["choices"]) {
+		s := value.String(raw)
+		if s == "" || winner != "" && winner != s {
+			return developmentBlocked(request, "selection", value.Map{"reason": "scoped whole-problem choices conflict; explicit reassessment required"}), nil
+		}
+		winner = s
+	}
+	fresh, err := current(ctx)
+	if err != nil || value.MustDigest(fresh) != target {
+		return developmentBlocked(request, "requirements", nil), errors.Join(err, errors.New("requirements changed during alternatives; needs-refresh"))
+	}
+	if err = r.retainDevelopmentProof(ctx, proof); err != nil {
+		return Outcome{}, err
+	}
+	// This is the actual downstream boundary. Future edit/draft controllers must
+	// consume this verified proof; their absence is a separate truthful blocker.
+	if err = r.RequireDevelopmentAlternatives(ctx, request.ID, target); err != nil {
+		return Outcome{}, err
+	}
+	return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation and first-draft controllers are not yet available", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+}
+
+func selectionReasons(report, compared value.Map, choice any) error {
+	if choice == nil {
+		return nil
+	}
+	if !value.Text(report["reason"]) || len(value.Obj(report["rejection_reasons"])) != len(value.List(compared["solutions"]))-1 {
+		return errors.New("settled selection requires reason and every rejection rationale")
+	}
+	for _, raw := range value.List(compared["solutions"]) {
+		m := value.Obj(raw)
+		if m["id"] != choice && !value.Text(value.Obj(report["rejection_reasons"])[value.String(m["id"])]) {
+			return errors.New("missing rejected alternative rationale")
+		}
+	}
+	return nil
+}
+
+func developmentBlocked(request Request, stage string, extra value.Map) Outcome {
+	return Outcome{ID: request.ID, State: "blocked", Report: value.Merge(value.Map{"complete": false, "workflow_state": "blocked", "request_id": request.ID, "prerequisite": stage}, extra)}
+}
+
+func (r *Runtime) developmentProof(ctx context.Context) (value.Map, error) {
+	var proof value.Map
+	err := r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+		state := value.Obj(m["go_issue_alternatives"])
+		if state == nil {
+			return nil
+		}
+		for hash, raw := range value.Obj(state["history"]) {
+			p := value.Obj(raw)
+			if p == nil || !value.Equal(p["version"], 1) || value.MustDigest(p) != hash {
+				return errors.New("damaged or newer alternatives history; preserve original evidence")
+			}
+		}
+		proof = value.Obj(value.Obj(state["history"])[value.String(state["current"])])
+		if proof == nil || value.MustDigest(proof) != state["current"] {
+			return errors.New("damaged original alternatives proof")
+		}
+		return nil
+	})
+	return proof, err
+}
+func (r *Runtime) retainDevelopmentProof(ctx context.Context, proof value.Map) error {
+	return r.Engine.Lifecycle.PolicyControl(ctx, func(m value.Map) error {
+		state := value.Obj(m["go_issue_alternatives"])
+		if state == nil {
+			state = value.Map{"history": value.Map{}}
+		}
+		history := value.Obj(state["history"])
+		if history == nil {
+			return errors.New("damaged alternatives history")
+		}
+		hash := value.MustDigest(proof)
+		history[hash] = proof
+		state["current"] = hash
+		m["go_issue_alternatives"] = state
+		return nil
+	})
+}
+
+// RequireDevelopmentAlternatives is also enforced by the engine on enabled
+// implementation leaves in this development tree, including direct bypasses.
+func (r *Runtime) RequireDevelopmentAlternatives(ctx context.Context, id, requirements string) error {
+	proof, err := r.developmentProof(ctx)
+	if err != nil {
+		return err
+	}
+	if proof["request"] != id || proof["requirements"] != requirements || len(value.Obj(proof["choices"])) == 0 {
+		return errors.New("implementation requires current verified issue alternatives")
+	}
+	reports := map[string]value.Map{}
+	questions := value.Map{}
+	err = r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+		if m["state"] == "canceled" {
+			return errors.New("whole-workflow stop prevents alternatives release")
+		}
+		questions = value.Obj(m["go_issue_alternatives_questions"])
+		for name, raw := range value.Obj(proof["stages"]) {
+			ref := value.Obj(raw)
+			row := value.Obj(value.Obj(m["tasks"])[value.String(ref["task"])])
+			if row["state"] != "succeeded" || !value.Equal(row["result"], ref["result"]) {
+				return errors.New("alternatives terminal evidence changed")
+			}
+			original, err := r.Engine.Lifecycle.Outcome(row)
+			if err != nil {
+				return err
+			}
+			var out Outcome
+			if err = decodeOutcome(original, &out); err != nil {
+				return err
+			}
+			if !outcomeSatisfied(out) || value.MustDigest(out.Report) != ref["report"] {
+				return errors.New("invalid alternatives original outcome")
+			}
+			if err = tasks.ValidateChecklistReport(tasks.CompletionChecklist(), out.Report); err != nil {
+				return err
+			}
+			if out.NativeEvidence == nil {
+				return errors.New("alternatives require original native terminal receipts")
+			}
+			native, err := tasks.ValidateNativeReceipt(ctx, r.Locations, out.ID, out.NativeEvidence)
+			if err != nil {
+				return err
+			}
+			parsed, err := DecodeReport(value.String(native["text"]))
+			if err != nil || !value.Equal(parsed, out.Report) {
+				return errors.New("alternatives original differs from native semantic evidence")
+			}
+			reports[name] = out.Report
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	assessment := reports["assessment"]
+	if err = alternatives.Assessment(assessment); err != nil {
+		return err
+	}
+	if len(value.Obj(proof["choices"])) != len(value.List(assessment["rubrics"])) {
+		return errors.New("alternatives proof omits scoped choices")
+	}
+	for i, raw := range value.List(assessment["rubrics"]) {
+		rubric := value.String(value.Obj(raw)["id"])
+		compared, err := alternatives.AssessedComparison(reports[fmt.Sprintf("comparison-%d", i)], assessment, rubric, requirements, false)
+		if err != nil {
+			return err
+		}
+		selected := reports[fmt.Sprintf("selection-%d", i)]
+		policy := value.Obj(proof["selection_policy"])
+		if source := value.Obj(value.Obj(proof["sources"])[rubric]); source != nil {
+			var q alternatives.SelectionQuestion
+			if err = policies.Decode(questions[value.String(source["question"])], &q); err != nil {
+				return err
+			}
+			if q.Answer == nil || q.Requirements != requirements || q.Governing != source["governing"] || q.Answer.Source != source["source"] {
+				return errors.New("alternatives selection lost original human authority")
+			}
+			if err = alternatives.VerifySelectionAuthority(q, id+"/issue-alternatives/"+rubric, requirements, compared, value.String(value.Obj(proof["question_previous"])[rubric])); err != nil {
+				return err
+			}
+			selected = reports[fmt.Sprintf("resolution-%d", i)]
+			if selected["mode"] != "manual" || selected["choice"] != q.Answer.Interpretation || selected["user_source"] != q.Answer.Source {
+				return errors.New("manual alternatives evidence differs from original answer")
+			}
+			policy = value.Merge(policy, value.Map{"mode": "semi-manual"})
+		} else if selected["mode"] != "auto" {
+			return errors.New("missing sourced manual alternatives choice")
+		}
+		choice, err := alternatives.AssessedSelection(compared, policy, selected)
+		if err != nil {
+			return err
+		}
+		if choice == nil || choice != value.Obj(proof["choices"])[rubric] || choice != selected["choice"] {
+			return errors.New("alternatives choice differs from verified original")
+		}
+		if err = selectionReasons(selected, compared, choice); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DevelopmentAlternatives is consumed by the actual PR routing controller. It
+// follows the manifest's origin reference without moving task keys or treating
+// historical alternatives as fresh CI, implementation alignment or permission.
+func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error) {
+	if r.PR == "" {
+		return nil, nil
+	}
+	store, err := tasks.New(r.Locations, r.Repository, r.PR, r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	origin, err := store.DevelopmentOrigin()
+	if err != nil || origin == nil {
+		return nil, err
+	}
+	original, err := plugin.RetainedDevelopment(r.Locations, value.String(origin["request"]))
+	if err != nil {
+		return nil, err
+	}
+	if original.LinkedPR == "" || original.SelectedDevelopment.Repository != origin["repository"] {
+		return nil, errors.New("development association requires reconciliation of its original local receipt")
+	}
+	bound := original.LinkedRepository
+	if bound == "" {
+		bound = original.SelectedDevelopment.Repository
+	}
+	linked, err := tasks.Identity(bound, original.LinkedPR)
+	if err != nil {
+		return nil, err
+	}
+	if !value.Equal(linked, store.Subject) {
+		return nil, errors.New("development origin belongs to another PR")
+	}
+	w, err := tasks.OpenWorkflow(r.Locations, value.String(origin["request"]), r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	historical := Runtime{Locations: r.Locations, Engine: &Engine{Lifecycle: w}}
+	proof, err := historical.developmentProof(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if proof == nil {
+		return nil, errors.New("linked development has no verified issue alternatives")
+	}
+	current, err := plugin.CurrentDevelopment(ctx, r.Locations, value.String(origin["request"]), r.API)
+	if err != nil {
+		return nil, err
+	}
+	if value.MustDigest(current) != proof["requirements"] {
+		return nil, errors.New("development requirements changed; resume the original alternatives with explicit reassessment")
+	}
+	if err = historical.RequireDevelopmentAlternatives(ctx, value.String(origin["request"]), value.String(proof["requirements"])); err != nil {
+		return nil, err
+	}
+	return value.Map{"origin": origin, "proof": proof, "historical": true}, nil
+}

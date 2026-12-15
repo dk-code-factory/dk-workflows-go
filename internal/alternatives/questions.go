@@ -1,0 +1,121 @@
+package alternatives
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// SelectionQuestion lives in the existing Workflow control. Its governing hash
+// binds requirements, compared options and the original settled choice. It is
+// private evidence, separate from the immutable admitted decision-policy profile.
+type SelectionQuestion struct {
+	ID           string           `json:"id"`
+	Governing    string           `json:"governing"`
+	Requirements string           `json:"requirements"`
+	Task         string           `json:"task"`
+	Options      []string         `json:"options"`
+	Previous     string           `json:"previous,omitempty"`
+	Answer       *policies.Answer `json:"answer,omitempty"`
+}
+
+func selectionQuestion(task, requirements string, compared value.Map, previous string) SelectionQuestion {
+	q := SelectionQuestion{Requirements: requirements, Task: task, Options: []string{}, Previous: previous}
+	for _, raw := range value.List(compared["solutions"]) {
+		m := value.Obj(raw)
+		if m["feasible"] == true {
+			q.Options = append(q.Options, value.String(m["id"]))
+		}
+	}
+	q.Governing = value.MustDigest(value.Map{"task": task, "requirements": requirements, "comparison": compared, "previous": previous})
+	q.ID = "alternatives-" + q.Governing[:32]
+	return q
+}
+
+func VerifySelectionAuthority(q SelectionQuestion, task, requirements string, compared value.Map, previous string) error {
+	expected := selectionQuestion(task, requirements, compared, previous)
+	answer := q.Answer
+	q.Answer = nil
+	if !value.Equal(q, expected) || answer == nil {
+		return errors.New("selection lost its original applicable question")
+	}
+	return validateSelectionAnswer(expected, *answer)
+}
+
+func SelectionAnswer(ctx context.Context, w *tasks.Workflow, task, requirements string, compared value.Map, previous string) (SelectionQuestion, error) {
+	q := selectionQuestion(task, requirements, compared, previous)
+	err := w.PolicyControl(ctx, func(m value.Map) error {
+		questions := value.Obj(m["go_issue_alternatives_questions"])
+		if questions == nil {
+			questions = value.Map{}
+		}
+		if raw, ok := questions[q.ID]; ok {
+			var old SelectionQuestion
+			if err := policies.Decode(raw, &old); err != nil {
+				return err
+			}
+			answer := old.Answer
+			old.Answer = nil
+			if !value.Equal(old, q) {
+				return errors.New("damaged alternatives question")
+			}
+			q.Answer = answer
+			if answer != nil {
+				if err := validateSelectionAnswer(q, *answer); err != nil {
+					return err
+				}
+			}
+		} else {
+			questions[q.ID] = q
+			m["go_issue_alternatives_questions"] = questions
+		}
+		return nil
+	})
+	return q, err
+}
+
+func validateSelectionAnswer(q SelectionQuestion, a policies.Answer) error {
+	if a.Question != q.ID || a.Governing != q.Governing || a.Source != value.Hash([]byte(a.Statement)) || len(a.Statement) > 4096 || strings.TrimSpace(a.Statement) == "" || !strings.Contains(a.Statement, a.Interpretation) {
+		return errors.New("selection answer requires the exact sourced question and governing evidence")
+	}
+	for _, id := range q.Options {
+		if id == a.Interpretation {
+			return nil
+		}
+	}
+	return errors.New("selection answer must name one feasible compared option exactly")
+}
+
+func AnswerSelection(ctx context.Context, w *tasks.Workflow, requirements string, a policies.Answer) error {
+	if a.Source == "" {
+		a.Source = value.Hash([]byte(a.Statement))
+	}
+	return w.PolicyControl(ctx, func(m value.Map) error {
+		questions := value.Obj(m["go_issue_alternatives_questions"])
+		raw, ok := questions[a.Question]
+		if !ok {
+			return errors.New("unknown alternatives selection question")
+		}
+		var q SelectionQuestion
+		if err := policies.Decode(raw, &q); err != nil {
+			return err
+		}
+		if q.Requirements != requirements {
+			return errors.New("selection requirements changed; reassess before answering")
+		}
+		if err := validateSelectionAnswer(q, a); err != nil {
+			return err
+		}
+		if q.Answer != nil && !value.Equal(q.Answer, a) {
+			return errors.New("selection answer is immutable; reassess changed requirements explicitly")
+		}
+		q.Answer = &a
+		questions[q.ID] = q
+		m["go_issue_alternatives_questions"] = questions
+		return nil
+	})
+}

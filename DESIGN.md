@@ -882,12 +882,38 @@ is created.
 
 Admission source snapshots avoid re-fetching/reinterpreting an issue after a lost
 response; they establish original requirements, not current issue freshness for
-future semantic work. The initial deterministic development controller rechecks
-repository scope, original decision-policy stops and live setup blockers, then
-blocks at the unavailable E2.2 issue-alternatives prerequisite without native
-execution. It does not claim implementation/draft publication/iteration readiness.
-Future stages must consume the retained admission and apply their own selected
-source freshness, task/native and publication gates.
+semantic work. The deterministic development controller rechecks repository
+scope, original decision-policy stops and live setup blockers, then dispatches
+the issue-alternatives prerequisite through the existing runtime. Go traverses
+purpose assessment, each scoped whole-problem comparison and selection. The
+existing skill behaviors, assessment/scoring/selection rules, engine task
+checkpoints, SDK terminal receipts and completion checklist validators establish
+completion. Every enabled implementation leaf under a development control must
+pass the current Go gate. Verified alternatives reach the explicit unavailable
+managed-implementation/first-draft boundary; they do not claim edit/publication
+or full iteration readiness.
+
+The existing control retains compact `go_issue_alternatives` proofs: requirement
+digest, original task/outcome references, option IDs and sourced selection
+references, plus the small original selection rule projection needed to validate
+historical arithmetic. Immutable history is indexed by proof hash; reports and
+native outputs stay in existing outcome/receipt artifacts. The freshness boundary
+is the current issue title/body/criteria and selected repository/runtime evidence,
+with checks before capture and acceptance. The GitHub update timestamp is omitted
+from requirement identity. Explicit retry uses existing semantic refresh and
+retained allowances, preserving original request/source identity and historical
+results. This avoids repeating completed native analysis after restart or PR
+association; offline call counts demonstrate avoided work, not measured savings.
+
+Private selection questions use the same control transaction and answer transport
+as policy questions, under `go_issue_alternatives_questions`, without modifying
+the immutable policy profile. Their hashes bind task, requirements, comparison
+and previous settled option. Answers retain exact sourced statements and one
+feasible option ID. A separate native resolution assignment must substantiate the
+answer with evidence/checklist/rejection rationale. Missing answers pause affected
+implementation, and automatic selection never prompts. A changed comparison
+cannot use a superseded answer or silently replace a settled choice. Independent
+eligible work retains its original checkpoints and budgets.
 
 `link_development_pr` / `develop link` is an idempotent local association under
 the existing workflow owner lock. Original local-link authorization and current
@@ -897,6 +923,11 @@ open/unmerged state and branch availability. Conflicting replacement is rejected
 The link retains only URL and historical head/base/time evidence in the existing
 run envelope. Original Input.PR stays empty, control/task IDs and immutable
 outcomes stay byte-identical, and PR task manifests are neither moved nor renamed.
+The PR manifest retains only its original development request/repository reference;
+the actual ownership router and implementation preparation consume the validated
+alternatives proof through that reference. No transcript, duplicate report store
+or new publication authority is introduced. Links made before alternatives finish
+remain associations and cannot manufacture prerequisite evidence.
 Lost local-write responses reconcile through status or the same link; no external
 mutation occurs. GitHub reads are not an atomic snapshot; subsequent development
 continuation observes the linked PR lifecycle again and cannot reuse the link as
