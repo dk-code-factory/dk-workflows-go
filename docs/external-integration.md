@@ -89,7 +89,17 @@ PR and permission reads still run before and after.
 Its bounded native execution receipt retains argv, PID, exit, output prefixes,
 complete-stream counts and hashes, including when the response is uncertain.
 Recovery observes the exact remote commit or proves it is an ancestor of a newer
-remote head before another attempt. It never resends an unresolved push. A later
+remote head before another attempt. It never resends an unresolved push. A separate
+no-effect outcome requires the original versioned native receipt: the exact
+single-ref lease command, terminal exit, complete byte-validated streams and the
+specific porcelain stale-lease rejection. Current lifecycle, permission and fetched
+ref observations remain mandatory. Generic errors, partial or unknown receipts
+and lost controller replies stay uncertain. A proven rejection is retained as
+`not_applied` with its original intent and native response sealed; it cannot be
+sent again. Compatible current heads then use ordinary three-way planning and a
+fresh authorized conditional publication, including compatible divergence. Missing
+retained no-effect proof blocks later preparation. This adds no internal retry loop
+and does not renew task identity, native work or consumed allowances. A later
 head still requires fresh integration and head-bound CI/readiness proof. An
 unpublished local merge cannot pass CI for the older remote head. GitHub APIs and
 Git transport do not share an atomic transaction. The conditional Git update

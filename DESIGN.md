@@ -1354,8 +1354,11 @@ execution evidence even on uncertain sends, and observes reachability before any
 retry. New local integration revisions cannot inherit old remote-head CI/ready
 proof. Publication requires a descendant of the retained expected remote OID and
 an exact existing-ref Git lease; deletion or movement at negotiation rejects the
-send. GitHub pre/post observations remain separate: they can detect observed
-mismatches but cannot detect every ABA change or provide an atomic transaction
+send. Complete versioned native stale-lease rejection plus current lifecycle/ref
+proof can retire that exact intent as sealed not-applied, enabling fresh compatible
+head integration without replay. Ambiguous or missing evidence stays pending;
+original task authority and allowances remain binding. GitHub pre/post observations
+remain separate: they can detect observed mismatches but cannot detect every ABA change or provide an atomic transaction
 across Git, GitHub and outside writers. Full commit-series,
 draft and iteration orchestration remain later work. See
 [external integration](docs/external-integration.md) for bounds and recovery.

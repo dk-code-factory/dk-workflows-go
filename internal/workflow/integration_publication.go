@@ -178,12 +178,16 @@ func (p *integrationPublisher) Send(ctx context.Context, operation value.Map) (a
 	}
 	receipt, err := tasks.ControllerPush(ctx, r.Directory, remote, value.String(a["commit"]), "refs/heads/"+value.String(expected["head_ref"]), value.String(expected["head"]))
 	if r.integrationFault != nil {
-		err = errors.Join(err, r.integrationFault("after-push"))
+		postErr := r.integrationFault("after-push")
+		if postErr != nil && receipt != nil {
+			receipt["post_send_error"] = postErr.Error()
+		}
+		err = errors.Join(err, postErr)
 	}
 	return receipt, err
 }
 func (p *integrationPublisher) Observe(ctx context.Context, operation value.Map) (any, error) {
-	a, _, err := integrationOperation(operation)
+	a, expected, err := integrationOperation(operation)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +195,22 @@ func (p *integrationPublisher) Observe(ctx context.Context, operation value.Map)
 	if err != nil {
 		return nil, err
 	}
-	if pin.Pull.Head != a["commit"] {
+	if err := github.RequireWriteAccess(ctx, p.runtime.API, pin.Pull); err != nil {
+		return nil, err
+	}
+	remote := "https://" + pin.Pull.Host + "/" + pin.Pull.HeadRepository + ".git"
+	rejected := tasks.ControllerPushRejected(value.Obj(operation["response"]), p.runtime.Directory, remote, value.String(a["commit"]), "refs/heads/"+value.String(expected["head_ref"]), value.String(expected["head"]))
+	if rejected {
+		wanted := value.Merge(expected, value.Map{"head": pin.Pull.Head, "base": pin.Pull.Base, "target": pin.Pull.BaseTip})
+		if !value.Equal(integrationExpected(pin), wanted) || pin.Pull.Head == expected["head"] {
+			return nil, errors.New("conditional rejection requires current unchanged identity and a newly observed head")
+		}
+		plan, e := p.runtime.Workspace.RetainedIntegration(value.String(a["integration"]))
+		if e != nil || plan.Commit != a["commit"] || plan.Tree != a["tree"] {
+			return nil, errors.Join(e, errors.New("rejected publication lost original task/integration attribution"))
+		}
+	}
+	if pin.Pull.Head != a["commit"] || rejected {
 		ref := "refs/dk-workflows/integration-observation/" + value.Hash([]byte(p.runtime.PR)) + "/" + pin.Pull.Head
 		remote := "https://" + pin.Pull.Host + "/" + pin.Pull.HeadRepository + ".git"
 		if _, err = github.RemoteIdentity(remote); err != nil {
@@ -210,6 +229,9 @@ func (p *integrationPublisher) Observe(ctx context.Context, operation value.Map)
 		}
 		if e = pin.Check(fresh, true, true, true); e != nil {
 			return nil, e
+		}
+		if rejected {
+			return nil, &publication.NoEffectError{Evidence: value.Map{"disposition": "not_applied", "reason": "complete original native stale-lease rejection", "response": value.MustDigest(operation["response"]), "request_hash": operation["request_hash"], "task": a["task"], "remote_head": actual, "lifecycle": value.MustDigest(fresh)}}
 		}
 		if _, e = tasks.Git(ctx, p.runtime.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", value.String(a["commit"]), actual); e != nil {
 			return nil, errors.New("integration push outcome uncertain; remote does not prove the original commit applied")

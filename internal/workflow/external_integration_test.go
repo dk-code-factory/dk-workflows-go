@@ -1609,11 +1609,40 @@ func TestExternalIntegrationPublicationExactRefLeaseRejectsDeletionAndMovement(t
 			if !found || response["state"] != "terminal" || value.Int(response["exit_code"]) == 0 {
 				t.Fatal("exact native failure receipt missing", response)
 			}
-			if _, err = r.ObserveBoundary(ctx, "publication", request); err == nil {
-				t.Fatal("unresolved conditional failure allowed a new attempt")
+			original := value.Clone(operations[0]).(value.Map)
+			if _, err = r.ObserveBoundary(ctx, "publication", request); deleted && err == nil || !deleted && err != nil {
+				t.Fatal("conditional outcome did not preserve deletion/advance compatible head", err)
 			}
-			if pushes != 1 {
-				t.Fatal("unresolved push replayed", pushes)
+			want := 2
+			if deleted {
+				want = 1
+			}
+			if pushes != want {
+				t.Fatal("conditional rejection replayed old send or failed fresh publication", pushes)
+			}
+			old, err := journal.Load(value.String(original["operation"]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"intent", "request", "request_hash", "response"} {
+				if !value.Equal(old[field], original[field]) {
+					t.Fatal("retirement rewrote original", field)
+				}
+			}
+			if !deleted {
+				if old["status"] != "not_applied" {
+					t.Fatal("rejected native outcome remained uncertain", old["status"])
+				}
+				actual, err = gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = tasks.Git(ctx, r.Directory, "merge-base", "--is-ancestor", merged, actual); err != nil {
+					t.Fatal("candidate ancestry lost", err)
+				}
+				if _, err = r.ObserveBoundary(ctx, "publication", request); err != nil || pushes != 2 {
+					t.Fatal("repeat reconciliation sent again", pushes, err)
+				}
 			}
 			if deleted {
 				if _, err = gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit"); err == nil {
@@ -1699,5 +1728,354 @@ func TestExternalIntegrationFormerOwnedForeignRemainsProtectedAtEveryBoundary(t 
 	}
 	if native != 0 {
 		t.Fatal("foreign work consumed semantic allowance", native)
+	}
+}
+
+// This retains the real failed-send stimulus and observer across a restarted
+// runtime. No journal disposition is edited to make the positive route proceed.
+func integrationRejectedPublication(t *testing.T, divergent bool, lostReply ...bool) (*Runtime, *integrationLiveFixture, Request, string, map[string]int, publication.Journal, value.Map) {
+	t.Helper()
+	ctx := integrationTestContext(t)
+	r, f, request, merged := integrationDiverged(t)
+	counts := map[string]int{}
+	moved := false
+	r.integrationFault = func(point string) error {
+		if point == "after-push" {
+			head, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+			if err != nil {
+				return err
+			}
+			counts[head]++
+			if len(lostReply) > 0 && lostReply[0] {
+				return errors.New("lost controller reply after rejected native send")
+			}
+		}
+		if point != "before-push" || moved {
+			return nil
+		}
+		moved = true
+		if divergent {
+			if _, err := tasks.Git(ctx, f.source, "checkout", "--quiet", "--detach", f.base); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(f.source, "later"), []byte("compatible divergent foreign successor\n"), 0644); err != nil {
+				return err
+			}
+			for _, args := range [][]string{{"add", "later"}, {"-c", "user.name=Foreign Author", "-c", "user.email=foreign@example.invalid", "commit", "--quiet", "-m", "Compatible divergent branch\n\nSigned-off-by: Foreign Author <foreign@example.invalid>"}, {"push", "--quiet", "--force", "file://" + f.remote, "HEAD:refs/heads/topic"}} {
+				if _, err := tasks.Git(ctx, f.source, args...); err != nil {
+					return err
+				}
+			}
+			// The outside writer replaces its ref; controller never does.
+		} else if err := pushIntegration(ctx, f, "later", "compatible foreign successor\n"); err != nil {
+			return err
+		}
+		if len(lostReply) > 1 && lostReply[1] {
+			if _, err := tasks.Git(ctx, f.source, "checkout", "--quiet", "main"); err != nil {
+				return err
+			}
+			if err := pushIntegration(ctx, f, "b", "new current base tip\n"); err != nil {
+				return err
+			}
+			f.base, f.target = f.head, f.head
+		}
+		return nil
+	}
+	if _, err := r.ObserveBoundary(ctx, "publication", request); err == nil {
+		t.Fatal("initial rejected lease became success")
+	}
+	j, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := j.Operations(r.PR)
+	if err != nil || len(ops) != 1 || ops[0]["status"] != "pending" {
+		t.Fatal("original rejection missing", err)
+	}
+	if counts[merged] != 1 {
+		t.Fatal("original send count", counts[merged])
+	}
+	return r, f, request, merged, counts, j, value.Clone(ops[0]).(value.Map)
+}
+
+func TestExternalIntegrationRejectedPushAutomaticallyRefreshesAllBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, boundary := range []string{"editing", "ci", "publication", "mark-ready"} {
+		for _, divergent := range []bool{false, true} {
+			t.Run(boundary+fmt.Sprint(divergent), func(t *testing.T) {
+				t.Parallel()
+				ctx := integrationTestContext(t)
+				r, f, request, merged, counts, j, original := integrationRejectedPublication(t, divergent)
+				foreign, err := gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit")
+				if err != nil {
+					t.Fatal(err)
+				}
+				author, err := tasks.Git(ctx, r.Directory, "show", "-s", "--format=%an%n%ae%n%B", foreign)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(filepath.Join(r.Directory, "foreign"), []byte("foreign staged\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = tasks.Git(ctx, r.Directory, "add", "foreign"); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(filepath.Join(r.Directory, "foreign"), []byte("foreign unstaged\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Chmod(filepath.Join(r.Directory, "foreign"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				before, err := gitstate.InspectWorkspace(ctx, r.Directory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				workspace, err := gitstate.OpenWorkspace(r.Locations, strings.Repeat("c", 32), f.source, value.Hash([]byte(t.Name())))
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The fixture identity is set by this same subtest's native name.
+				r.Workspace = workspace
+				r.Engine = &Engine{Config: r.Engine.Config, Repository: r.Repository}
+				r.Bind()
+				observing := request
+				if boundary == "editing" && !divergent {
+					observing.ID = "eligible-scoped-sibling"
+				}
+				if _, err = r.ObserveBoundary(ctx, boundary, observing); err != nil {
+					t.Fatal("compatible current head failed automatic progress", err)
+				}
+				if boundary == "editing" {
+					if _, err = r.ObserveBoundary(ctx, "publication", request); err != nil {
+						t.Fatal(err)
+					}
+				}
+				current, err := gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit")
+				if err != nil || current == merged || current == foreign {
+					t.Fatal("fresh integrated revision not published", err)
+				}
+				for _, ancestor := range []string{merged, foreign} {
+					if _, err = tasks.Git(ctx, r.Directory, "merge-base", "--is-ancestor", ancestor, current); err != nil {
+						t.Fatal("foreign ancestry lost", err)
+					}
+				}
+				after, err := gitstate.InspectWorkspace(ctx, r.Directory)
+				if err != nil || !value.Equal(after.Files["foreign"], before.Files["foreign"]) || after.Staged["foreign"] != before.Staged["foreign"] {
+					t.Fatal("foreign work/index changed", err)
+				}
+				info, err := os.Stat(filepath.Join(r.Directory, "foreign"))
+				if err != nil || info.Mode().Perm() != 0600 {
+					t.Fatal("foreign mode lost", err)
+				}
+				retainedAuthor, err := tasks.Git(ctx, r.Directory, "show", "-s", "--format=%an%n%ae%n%B", foreign)
+				if err != nil || string(retainedAuthor) != string(author) {
+					t.Fatal("foreign author/trailers changed", err)
+				}
+				old, err := j.Load(value.String(original["operation"]))
+				if err != nil || old["status"] != "not_applied" {
+					t.Fatal("no-effect not durable", err)
+				}
+				for _, field := range []string{"intent", "request", "request_hash", "response"} {
+					if !value.Equal(old[field], original[field]) {
+						t.Fatal("original rejected operation rewritten", field)
+					}
+				}
+				ops, err := j.Operations(r.PR)
+				if err != nil || len(ops) != 2 {
+					t.Fatal("fresh operation missing", err)
+				}
+				for _, op := range ops {
+					if op["status"] == "verified" {
+						req := value.Obj(op["request"])
+						if value.Obj(req["expected"])["head"] != foreign || value.Obj(req["approved"])["task"] != request.ID {
+							t.Fatal("fresh expectation/task authority lost")
+						}
+					}
+				}
+				for round := 0; round < 2; round++ {
+					if _, err = r.ObserveBoundary(ctx, "mark-ready", request); err != nil {
+						t.Fatal("repeat/restart not reusable", err)
+					}
+				}
+				if counts[merged] != 1 || counts[current] != 1 || len(counts) != 2 {
+					t.Fatal("obsolete send replayed", counts)
+				}
+				ci := request
+				ci.Invocation = config.Invocation{Skill: "dk-workflows:dk-ci"}
+				ci.Inputs = value.Map{"head": foreign}
+				if out, err := r.waitCI(ctx, ci); err == nil || out.Complete {
+					t.Fatal("stale head CI certified new revision")
+				}
+				ci.Inputs["head"] = current
+				if out, err := r.waitCI(ctx, ci); err != nil || !out.Complete {
+					t.Fatal("current published-head CI unavailable", err)
+				}
+			})
+		}
+	}
+}
+
+func TestExternalIntegrationRejectedPushKeepsAmbiguousReceiptsAndLifecycleRestrictive(t *testing.T) {
+	t.Parallel()
+	ctx := integrationTestContext(t)
+	r, f, request, merged, counts, j, original := integrationRejectedPublication(t, false)
+	path := value.String(original["operation"])
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutations := []struct {
+		name   string
+		change func(value.Map)
+	}{
+		{"missing", func(m value.Map) { delete(m, "response") }},
+		{"legacy", func(m value.Map) { delete(value.Obj(m["response"]), "controller_push_version") }},
+		{"newer", func(m value.Map) { value.Obj(m["response"])["controller_push_version"] = 2 }},
+		{"unknown", func(m value.Map) { value.Obj(m["response"])["unknown_disposition"] = "uncertain" }},
+		{"exit", func(m value.Map) { value.Obj(m["response"])["exit_code"] = 2 }},
+		{"lost_response", func(m value.Map) { value.Obj(m["response"])["post_send_error"] = "lost response after native window" }},
+		{"hash", func(m value.Map) { value.Obj(m["response"])["output_sha256"] = value.Hash([]byte("different output")) }},
+		{"truncated", func(m value.Map) { value.Obj(m["response"])["output_truncated"] = true }},
+		{"stderr_loss", func(m value.Map) { delete(value.Obj(m["response"]), "stderr_base64") }},
+		{"argv", func(m value.Map) { value.Obj(m["response"])["argv"] = []any{"git", "push"} }},
+	}
+	for _, tc := range mutations {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := value.Clone(original).(value.Map)
+			delete(changed, "operation")
+			tc.change(changed)
+			if err := storage.Write(path, changed); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.ObserveBoundary(ctx, "publication", request); err == nil {
+				t.Fatal("ambiguous receipt retired as no-effect")
+			}
+			retained, err := j.Load(path)
+			if err != nil || retained["status"] != "pending" {
+				t.Fatal("ambiguous outcome left pending state", err)
+			}
+			if counts[merged] != 1 || len(counts) != 1 {
+				t.Fatal("uncertain native replay", counts)
+			}
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	for _, event := range []string{"closed", "merged", "permission", "unavailable"} {
+		t.Run(event, func(t *testing.T) {
+			f.event = event
+			if _, err := r.ObserveBoundary(ctx, "publication", request); err == nil {
+				t.Fatal("unavailable lifecycle advanced rejected publication")
+			}
+			f.event = ""
+			retained, err := j.Load(path)
+			if err != nil || retained["status"] != "pending" || counts[merged] != 1 {
+				t.Fatal("unavailable authority changed pending original", err)
+			}
+		})
+	}
+	if _, err = r.ObserveBoundary(ctx, "publication", request); err != nil {
+		t.Fatal("restoring exact original proof did not permit fresh progress", err)
+	}
+	retired, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := value.Clone(original).(value.Map)
+	delete(missing, "operation")
+	missing["status"] = "not_applied"
+	missing["no_effect"] = value.Map{"version": 1, "digest": value.Hash([]byte("not the original seal"))}
+	if err = storage.Write(path, missing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.ObserveBoundary(ctx, "publication", request); err == nil {
+		t.Fatal("lost no-effect proof allowed later preparation")
+	}
+	if err = os.WriteFile(path, retired, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.ObserveBoundary(ctx, "publication", request); err != nil {
+		t.Fatal(err)
+	}
+	if counts[merged] != 1 || len(counts) != 2 {
+		t.Fatal("proof restoration replayed obsolete send", counts)
+	}
+}
+
+func TestExternalIntegrationRejectedPushFreshPublicationConsumesCurrentPermission(t *testing.T) {
+	t.Parallel()
+	ctx := integrationTestContext(t)
+	r, f, request, merged, counts, j, original := integrationRejectedPublication(t, false)
+	remote, err := gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := request
+	blocked.Invocation.Options = value.Map{"permissions": value.Map{"push_commits": false}}
+	if _, err = r.ObserveBoundary(ctx, "publication", blocked); err == nil {
+		t.Fatal("known rejection waived current push permission")
+	}
+	if current, err := gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit"); err != nil || current != remote || counts[merged] != 1 || len(counts) != 1 {
+		t.Fatal("permission denial changed remote", err)
+	}
+	old, err := j.Load(value.String(original["operation"]))
+	if err != nil || old["status"] != "not_applied" {
+		t.Fatal("no-effect outcome lost", err)
+	}
+	if _, err = r.ObserveBoundary(ctx, "publication", request); err != nil {
+		t.Fatal("current original permit did not resume fresh operation", err)
+	}
+	if counts[merged] != 1 || len(counts) != 2 {
+		t.Fatal("fresh permission replayed original native", counts)
+	}
+}
+
+func TestExternalIntegrationRejectedNativeWithLostControllerReplyRemainsUncertain(t *testing.T) {
+	t.Parallel()
+	ctx := integrationTestContext(t)
+	r, _, request, merged, counts, j, original := integrationRejectedPublication(t, false, true)
+	if value.Obj(original["response"])["post_send_error"] == nil {
+		t.Fatal("actual post-send loss not retained")
+	}
+	for round := 0; round < 2; round++ {
+		if _, err := r.ObserveBoundary(ctx, "publication", request); err == nil {
+			t.Fatal("ambiguous post-send reply became no-effect")
+		}
+	}
+	old, err := j.Load(value.String(original["operation"]))
+	if err != nil || old["status"] != "pending" || !value.Equal(old["response"], original["response"]) || counts[merged] != 1 || len(counts) != 1 {
+		t.Fatal("ambiguous outcome replayed or original changed", err)
+	}
+}
+
+func TestExternalIntegrationRejectedPushRefreshesConcurrentBaseMovement(t *testing.T) {
+	t.Parallel()
+	ctx := integrationTestContext(t)
+	// The second fixture option advances the real base ref in the same native
+	// window as the head, and exposes its current PR base/target identities.
+	r, f, request, merged, counts, j, original := integrationRejectedPublication(t, false, false, true)
+	target := f.target
+	if _, err := r.ObserveBoundary(ctx, "publication", request); err != nil {
+		t.Fatal("proven rejection blocked compatible base/head movement", err)
+	}
+	current, err := gitstate.Resolve(ctx, f.remote, "refs/heads/topic", "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ancestor := range []string{merged, target} {
+		if _, err = tasks.Git(ctx, r.Directory, "merge-base", "--is-ancestor", ancestor, current); err != nil {
+			t.Fatal("base/head ancestry lost", err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(r.Directory, "b")); err != nil || string(data) != "new current base tip\n" {
+		t.Fatal("new base tree not integrated", err)
+	}
+	old, err := j.Load(value.String(original["operation"]))
+	if err != nil || old["status"] != "not_applied" || !value.Equal(old["request"], original["request"]) || counts[merged] != 1 || counts[current] != 1 {
+		t.Fatal("base refresh rewrote or resent original", err)
+	}
+	if _, err = r.ObserveBoundary(ctx, "mark-ready", request); err != nil || len(counts) != 2 {
+		t.Fatal("base refresh repeated publication", err)
 	}
 }

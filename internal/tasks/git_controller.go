@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -79,7 +80,7 @@ func ControllerPush(ctx context.Context, directory, remote, commit, ref, expecte
 	command := exec.CommandContext(ctx, "git", argv...)
 	stdout, stderr := &controllerGitOutput{digest: sha256.New()}, &controllerGitOutput{digest: sha256.New()}
 	command.Stdout, command.Stderr = stdout, stderr
-	receipt := value.Map{"executable": "git", "argv": argv, "directory": directory, "started_at": time.Now().UTC().Format(time.RFC3339Nano)}
+	receipt := value.Map{"controller_push_version": 1, "executable": "git", "argv": argv, "directory": directory, "started_at": time.Now().UTC().Format(time.RFC3339Nano)}
 	err := command.Run()
 	receipt["ended_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	receipt["state"] = "not-started"
@@ -98,4 +99,51 @@ func ControllerPush(ctx context.Context, directory, remote, commit, ref, expecte
 		receipt["error"] = err.Error()
 	}
 	return receipt, err
+}
+
+// ControllerPushRejected proves only an exact, complete native stale-lease
+// rejection. Missing, legacy, newer, changed or partial observations remain
+// uncertain. Exit status alone never establishes non-application.
+func ControllerPushRejected(receipt value.Map, directory, remote, commit, ref, expected string) bool {
+	if !value.Equal(receipt["controller_push_version"], 1) || receipt["executable"] != "git" || receipt["directory"] != directory || receipt["state"] != "terminal" || !value.Equal(receipt["exit_code"], 1) || receipt["error"] != "exit status 1" || (value.Int(receipt["pid"]) <= 0 || !value.Equal(receipt["pid"], value.Int(receipt["pid"]))) {
+		return false
+	}
+	known := map[string]bool{}
+	for _, key := range []string{"controller_push_version", "executable", "argv", "directory", "started_at", "ended_at", "state", "pid", "exit_code", "error"} {
+		known[key] = true
+	}
+	for _, field := range []string{"output", "stderr"} {
+		for _, suffix := range []string{"", "_base64", "_retained_bytes", "_retained_sha256", "_presentation_replaced", "_presentation_truncated", "_bytes", "_sha256", "_truncated"} {
+			known[field+suffix] = true
+		}
+	}
+	for key := range receipt {
+		if !known[key] {
+			return false
+		}
+	}
+	start, e := time.Parse(time.RFC3339Nano, value.String(receipt["started_at"]))
+	end, e2 := time.Parse(time.RFC3339Nano, value.String(receipt["ended_at"]))
+	if e != nil || e2 != nil || end.Before(start) {
+		return false
+	}
+	argv := []string{"-C", directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "push", "--porcelain", "--force-with-lease=" + ref + ":" + expected, remote, commit + ":" + ref}
+	if !value.Equal(receipt["argv"], argv) {
+		return false
+	}
+	if _, err := projectReceipt(receipt); err != nil {
+		return false
+	}
+	var output []byte
+	for _, field := range []string{"output", "stderr"} {
+		raw, err := base64.StdEncoding.Strict().DecodeString(value.String(receipt[field+"_base64"]))
+		if err != nil || receipt[field+"_truncated"] != false || !value.Equal(receipt[field+"_bytes"], len(raw)) || receipt[field+"_sha256"] != value.Hash(raw) {
+			return false
+		}
+		if field == "output" {
+			output = raw
+		}
+	}
+	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+	return len(lines) == 3 && strings.HasPrefix(lines[0], "To ") && len(lines[0]) > 3 && lines[1] == "!\t"+commit+":"+ref+"\t[rejected] (stale info)" && lines[2] == "Done"
 }
