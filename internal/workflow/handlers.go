@@ -41,6 +41,8 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers["dk-workflows:dk-repo-onboard"] = r.setup
 	r.Engine.Handlers["dk-workflows:dk-preferences"] = r.preference
 	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
+	r.Engine.Handlers["dk-workflows:dk-ci-approve"] = r.approveForkCI
+	r.Engine.BeginIncomingReview = r.beginIncomingReview
 	r.Engine.Handlers[config.ValidationSkill] = r.runValidation
 	r.Engine.Handlers[config.RepoDecisions] = r.decisions
 	r.Engine.Handlers["dk-workflows:dk-pr-decisions"] = r.decisions

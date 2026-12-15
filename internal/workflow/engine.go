@@ -53,6 +53,7 @@ type Request struct {
 	policyRoot                string
 	policyOrigins             []string
 	policyReviewerOrigins     map[string][]string
+	forkReview                *forkReviewEvidence
 }
 type Outcome struct {
 	ID             string    `json:"id"`
@@ -69,6 +70,7 @@ type Outcome struct {
 	Optional       bool      `json:"optional,omitempty"`
 	Historical     bool      `json:"historical,omitempty"`
 	LiveCheck      string    `json:"live_check,omitempty"`
+	currentReview  bool
 }
 type Worker interface {
 	Execute(context.Context, Request) (Outcome, error)
@@ -95,6 +97,7 @@ type Engine struct {
 	Concurrency          int
 	BeforeLeaf           func(context.Context, Request) (Request, error)
 	AfterLeaf            func(context.Context, Request, Outcome) (Outcome, error)
+	BeginIncomingReview  func(context.Context, Request) (*forkReviewEvidence, error)
 	// Dependencies optionally selects the completed predecessors delivered to a
 	// child. The default delivers every earlier group, preserving custom task
 	// contracts. Selectors must be safe for parallel sibling calls and must not
@@ -237,6 +240,8 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			// The action journal owns send-once admission and recovery. Reentry
 			// must observe that journal, never return cached current readiness.
 			liveKind = "suggestion"
+		case "dk-workflows:dk-ci-approve":
+			liveKind = "fork-ci"
 		}
 	}
 	liveCheck := liveKind != ""
@@ -735,6 +740,23 @@ func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.
 }
 
 func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	var approval *forkReviewEvidence
+	if request.Invocation.Skill == "dk-workflows:dk-pr-review" && e.BeginIncomingReview != nil {
+		finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		for _, group := range finals {
+			for _, call := range group {
+				if call.Skill == "dk-workflows:dk-ci-approve" {
+					approval, err = e.BeginIncomingReview(ctx, request)
+					if err != nil {
+						return Outcome{ID: request.ID}, err
+					}
+				}
+			}
+		}
+	}
 	prefix, tasks, err := e.planGroups(request)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
@@ -775,6 +797,15 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 		return aggregate(request.ID, outcomes), err
 	}
 	finalRequest := request
+	if approval != nil {
+		if err := cleanIncomingReview(outcomes); err != nil {
+			out := aggregate(request.ID, outcomes)
+			out.Complete, out.Report["complete"] = false, false
+			return out, err
+		}
+		approval.evidence = value.MustDigest(dependencyOutcomes(outcomes))
+		finalRequest.forkReview = approval
+	}
 	finalRequest.ID += "/finalizers"
 	finalRequest.policyOrigins = nil
 	for _, origin := range request.policyOrigins {
@@ -827,6 +858,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					return
 				}
 				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, development: parent.development, controllerEvidence: parent.controllerEvidence}
+				child.forkReview = parent.forkReview
 				child.policyRoot = parent.policyRoot
 				child.policyOrigins = policyChildOrigins(parent, index+n)
 				if role == "reviewer" {

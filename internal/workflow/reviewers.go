@@ -257,7 +257,11 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			}
 		}
 	}
-	return aggregate(request.ID, outcomes), err
+	out := aggregate(request.ID, outcomes)
+	if phase == "each_cycle" && len(outcomes) > 0 && err == nil {
+		out.currentReview = true
+	}
+	return out, err
 }
 
 func hasReviewerPhase(groups [][]config.Invocation, phase string) bool {
