@@ -35,15 +35,14 @@ func TestDevelopmentDraftAutomaticallyRunsSelectedIterationAndFinalizers(t *test
 	x := newInitialFixture(t)
 	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Inspect the published implementation.", "role": "reviewer"}}, []any{value.Map{"instructions": "Verify selected completion evidence.", "role": "verifier"}})
 	observedAssociation := false
-	x.f.semanticReport = func(id string, report value.Map) value.Map {
+	x.f.semanticResult = func(id string, report value.Map) (value.Map, error) {
 		if strings.Contains(id, "/pr-iteration/") {
-			original, err := plugin.RetainedDevelopment(x.f.loc, x.f.id)
-			if err != nil || original.LinkedPR != "https://github.com/o/r/pull/9" || x.creates != 1 {
-				t.Fatal("iteration started before durable association", original, err)
+			if err := requireDevelopmentIterationAssociation(x, x.creates); err != nil {
+				return nil, err
 			}
 			observedAssociation = true
 		}
-		return report
+		return report, nil
 	}
 	status, err := x.f.run(nil)
 	if err != nil || iterationReport(status)["iteration_complete"] != true || iterationReport(status)["prerequisite"] != "readiness" || !observedAssociation {

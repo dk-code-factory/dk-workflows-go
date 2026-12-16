@@ -682,6 +682,18 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}}
 			controller.Effects = store
 			engine.Worker = &workflow.ManagedWorker{Recovery: recovery, Store: store, Worker: worker, Spec: definition.Spec, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
+			if effectivePR != "" && request.Invocation.Skill == config.DevelopSkill {
+				originalStore, err := tasks.NewImplementationStore(loc, developmentRepository, "", *directory)
+				if err != nil {
+					return err
+				}
+				originalDefinition := definition
+				originalDefinition.Store = originalStore
+				originalDefinition.Repository = developmentRepository
+				original := *engine.Worker.(*workflow.ManagedWorker)
+				original.Store, original.Spec = originalStore, originalDefinition.Spec
+				engine.Worker.(*workflow.ManagedWorker).OriginalComparisons = &original
+			}
 		}
 		if input["retained_workflow"] == true {
 			control, err := tasks.OpenWorkflow(loc, request.ID, *directory)

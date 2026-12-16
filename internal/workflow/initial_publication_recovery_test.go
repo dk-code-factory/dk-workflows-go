@@ -266,7 +266,9 @@ func TestInitialPublicationSourceMovesBeforeCreateResponse(t *testing.T) {
 					}
 				}
 				after, err := x.implementationStore(t).Read()
-				if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) {
+				expected := value.Clone(before)
+				value.Obj(expected)["go_development_budget_links"] = value.Map{x.f.id: value.Map{"subject": x.f.last.Effects.Subject, "repository": x.f.last.Repository}}
+				if err != nil || !value.Equal(expected, after) || !value.Equal(calls, x.f.calls) {
 					t.Fatal("recovery replaced original tasks or consumed allowances", err)
 				}
 				found := false
@@ -464,7 +466,9 @@ func TestInitialPublicationTargetMovementAfterRetainedPush(t *testing.T) {
 				}
 			}
 			after, err := x.implementationStore(t).Read()
-			if err != nil || !value.Equal(before, after) {
+			expected := value.Clone(before)
+			value.Obj(expected)["go_development_budget_links"] = value.Map{x.f.id: value.Map{"subject": x.f.last.Effects.Subject, "repository": x.f.last.Repository}}
+			if err != nil || !value.Equal(expected, after) {
 				t.Fatal("target reconciliation replaced original tasks", err)
 			}
 			if !value.Equal(calls, x.f.calls) {

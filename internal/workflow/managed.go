@@ -22,12 +22,15 @@ import (
 const recordGrace = 5 * time.Second
 
 type ManagedWorker struct {
-	captureAdmission func(tasks.Capture) error // private controller pin, before any task mutation
-	Worker           Worker
-	Store            *tasks.Store
-	Spec             func(context.Context, Request) (value.Map, error)
-	Start            tasks.StartOptions
-	Recovery         *RecoveryState
+	// OriginalComparisons is immutable routing for Go-owned pre-PR reassessment.
+	// Ordinary PR leaves retain this worker and its PR-native result subject.
+	OriginalComparisons *ManagedWorker
+	captureAdmission    func(tasks.Capture) error // private controller pin, before any task mutation
+	Worker              Worker
+	Store               *tasks.Store
+	Spec                func(context.Context, Request) (value.Map, error)
+	Start               tasks.StartOptions
+	Recovery            *RecoveryState
 }
 
 // RecoveryState shares consumption of one explicit recovery request across the
@@ -669,7 +672,15 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		payload["source_write_contract"] = "source-effects-v1"
 	}
 	if request.development != nil {
-		payload["development_authority"] = request.development.payload()
+		authority := request.development.payload()
+		// The complete current comparison proof is already a captured semantic
+		// input. Its duplicate digest is not an immutable permission profile:
+		// explicit refresh may replace that evidence, never original authority.
+		if value.MustDigest(request.Inputs["development_alternatives"]) != authority["alternatives_evidence"] {
+			return nil, errors.New("original development proof differs from captured semantic input")
+		}
+		delete(authority, "alternatives_evidence")
+		payload["development_authority"] = authority
 		payload["development_policy_clarifications"] = request.developmentClarifications
 	}
 	if len(request.policyClarifications) > 0 {

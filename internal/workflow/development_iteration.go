@@ -31,7 +31,7 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	}
 	pin, err := r.ObserveBoundary(ctx, "semantic", request)
 	if err != nil {
-		return blocked(nil), plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, err)
+		return blocked(nil), plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, err)
 	}
 	if !pin.Pull.Draft {
 		return blocked(nil), errors.New("development iteration requires an open draft; readiness has not been established")
@@ -49,7 +49,7 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	}
 	before, observe := r.Engine.BeforeWorkspace, r.Engine.ObserveFailure
 	r.Engine.BeforeWorkspace = func(ctx context.Context, child Request) error {
-		if err := plugin.CheckInitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication); err != nil {
+		if err := plugin.CheckDevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original); err != nil {
 			return err
 		}
 		if before != nil {
@@ -63,7 +63,7 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 		if observe != nil {
 			cause = joinObservedFailure(cause, observe(ctx, child, cause))
 		}
-		return plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, cause)
+		return plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, cause)
 	}
 	defer func() {
 		// execute joins every child before returning; no child retains these hooks.
@@ -72,7 +72,7 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	out, runErr := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
 	// Child failures were observed before aggregation, including optional work.
 	// Also retain any terminal cause in the aggregate's wrapped or joined tree.
-	runErr = plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, runErr)
+	runErr = plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, runErr)
 	// Observe again even after failure. Historical receipts never establish the
 	// current PR lifecycle, and unavailable readback cannot release readiness.
 	fresh, boundaryErr := r.ObserveBoundary(ctx, "semantic", child)
@@ -83,7 +83,7 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 		boundaryErr = errors.New("PR left draft before development readiness was established")
 	}
 	if boundaryErr != nil {
-		boundaryErr = plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, boundaryErr)
+		boundaryErr = plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, boundaryErr)
 	}
 	done := runErr == nil && boundaryErr == nil && iterationObligationsSatisfied(out)
 	report := value.Map{"iteration": out, "iteration_complete": done, "ready": false, "pr": r.PR}

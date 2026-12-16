@@ -96,10 +96,10 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	governing := value.MustDigest(value.Merge(controls, value.Map{"invocation": request.Invocation, "validation": request.ValidationProfile, "policies": request.DecisionPolicies, "binding": request.Binding}))
 
 	if prior != nil && prior["requirements"] == target && prior["implementation_governing"] == governing && r.Effects != nil {
-		if err = r.verifyDevelopmentProof(ctx, prior, request.ID, target, true); err != nil {
-			return Outcome{}, err
-		}
 		if r.verifyDevelopmentGoverning(ctx, prior, request.Validation) == nil {
+			if err = r.verifyDevelopmentProof(ctx, prior, request.ID, target, true); err != nil {
+				return Outcome{}, err
+			}
 			return r.implementDevelopment(ctx, request, requirements, prior, current)
 		}
 		// Governing changes reenter ordinary checkpoint freshness/refresh admission.
@@ -697,6 +697,10 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 		return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation requires its task store and owned workspace", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
 	}
 	if original.LinkedPR != "" {
+		original, err = plugin.RetainedDevelopmentAuthority(ctx, r.Locations, request.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
 		return r.continueDevelopmentIteration(ctx, request, original)
 	}
 	if recovered, available, err := r.resumeInitialDevelopment(ctx, request, requirements, proof); available || err != nil {

@@ -202,6 +202,21 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (out Outcome, err error) {
+	if request.originalComparison {
+		if managed, ok := e.Worker.(*ManagedWorker); ok && managed.Store != nil && managed.Store.Subject["pr"] != nil {
+			original := managed.OriginalComparisons
+			expected, storeErr := tasks.NewImplementationStore(e.Config.Locations, e.Repository, "", e.PolicyDirectory)
+			if storeErr != nil || original == nil || original.Store == nil || original.Worker == nil || original.Spec == nil || original.Store.Root != expected.Root || !value.Equal(original.Store.Subject, expected.Subject) {
+				return Outcome{ID: request.ID}, errors.Join(storeErr, errors.New("original managed comparison store binding unavailable"))
+			}
+			// Select before any checkpoint, capture, admission or native work. The
+			// repository-subject worker terminates selection on the copied engine;
+			// concurrent PR children never observe a Store/Spec mutation.
+			selected := *e
+			selected.Worker = original
+			return selected.execute(ctx, request, ancestors)
+		}
+	}
 	defer func() {
 		if err != nil && e.ObserveFailure != nil {
 			err = joinObservedFailure(err, e.ObserveFailure(ctx, request, err))
