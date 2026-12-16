@@ -37,7 +37,9 @@ def check(report_dir):
     profiles = {
         "race": (["-race", "-count=1", "-timeout=240s", "-parallel=8"], 240),
         "nonrace": (["-count=1", "-timeout=120s"], 120),
+        "darwin-race": (["-race", "-count=1", "-timeout=600s", "-parallel=3", "-p=1"], 600),
     }
+    expected_profiles = {"race": "linux-race", "nonrace": "linux-nonrace", "darwin-race": "darwin-race"}
     manifests = {}
     with tempfile.TemporaryDirectory(prefix="ci-go-coverage-") as temporary:
         fixture = Path(temporary) / "module"
@@ -70,10 +72,10 @@ def check(report_dir):
                     manifest = json.loads((report_dir / profile / kind / "manifest.json").read_text())
                     manifests[profile + "/" + kind] = manifest
                     assert manifest["args"] == args and manifest["per_command_timeout_seconds"] == timeout
-                    assert manifest["race"] == (profile == "race")
-                    assert manifest["profile"] == ("linux-race" if profile == "race" else "linux-nonrace")
+                    assert manifest["race"] == (profile != "nonrace")
+                    assert manifest["profile"] == expected_profiles[profile]
                     assert observed_waits and all(bound == timeout for bound in observed_waits)
-                    assert manifest["commands"][0]["argv"] == ["go", "list", *(["-race"] if profile == "race" else []), "-json", "./..."]
+                    assert manifest["commands"][0]["argv"] == ["go", "list", *(["-race"] if profile != "nonrace" else []), "-json", "./..."]
                     if kind == "command-failure":
                         assert code != 0 and not manifest["complete"] and manifest["state"] == "failed"
                         assert any(command["exit"] != 0 for command in manifest["commands"])
@@ -167,13 +169,17 @@ def check(report_dir):
         "count-two": ["-count=2", "-timeout=120s"],
         "duplicate-count": [*profiles["nonrace"][0], "-count=1"],
         "explicit-filter": [*profiles["nonrace"][0], "-run=TestRoot"],
+        "darwin-missing-package-bound": ["-race", "-count=1", "-timeout=600s", "-parallel=3"],
+        "darwin-package-parallel": ["-race", "-count=1", "-timeout=600s", "-parallel=3", "-p=2"],
+        "darwin-test-parallel": ["-race", "-count=1", "-timeout=600s", "-parallel=8", "-p=1"],
+        "darwin-duplicate-package-bound": [*profiles["darwin-race"][0], "-p=1"],
     }
     for name, args in bad_args.items():
         rejected_profile(name, args)
     for profile, (args, _) in profiles.items():
         for flag in ("-race", "-race=false", "-race=true", "-run=TestRoot", "-skip=TestRoot", "-list=.",
                      "-fuzz=FuzzRoundTrip", "-short", "-bench=.", "-count=2", "-timeout=1s", "-parallel=2",
-                     "-cpu=1,2", "-shuffle=on", "-test.run=TestRoot"):
+                     "-cpu=1,2", "-shuffle=on", "-test.run=TestRoot", "-p=2"):
             rejected_profile(profile + "-ambient-" + flag.split("=", 1)[0].lstrip("-") + ("-" + flag.split("=", 1)[1] if flag.startswith("-race=") else ""), args, flag)
 
     result = {"runner_sha256": hashlib.sha256(script.read_bytes()).hexdigest(), "fixture_command_wall_bound_seconds": 30, "isolated_whole_parents": list(isolated),

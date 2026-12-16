@@ -27,8 +27,8 @@ jobs:
   test:
     name: Go ${{ matrix.go }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Full non-PR Linux race coverage needs time for every bounded partition.
-    timeout-minutes: ${{ github.event_name != 'pull_request' && (matrix.os == 'ubuntu-latest' || matrix.os == 'ubuntu-24.04-arm') && 45 || matrix.os == 'ubuntu-latest' && (matrix.go == 'stable' || matrix.go == '1.22.x') && 30 || 15 }}
+    # Full race coverage needs time for every bounded partition.
+    timeout-minutes: ${{ (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 45 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -54,7 +54,6 @@ jobs:
       - run: go mod verify
       - name: Run tests
         env:
-          PARTITION_NONRACE: ${{ (matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x') || matrix.os == 'ubuntu-24.04-arm' }}
           RUN_RACE: ${{ github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable') }}
         run: |
           test_timeout=120s
@@ -70,21 +69,30 @@ jobs:
             # Overlap bounded Git/storage fixtures within the existing timeout.
             if [ "$RUNNER_OS" = Linux ]; then
               args+=(-parallel=8)
+            else
+              # Avoid competing package fixtures on native macOS runners.
+              args+=(-parallel=3 -p=1)
             fi
           fi
-          if [ "$RUNNER_OS" = Linux ] && { [ "$RUN_RACE" = true ] || [ "$PARTITION_NONRACE" = true ]; }; then
+          if [ "$RUNNER_OS" = Linux ] || [ "$RUN_RACE" = true ]; then
             # Reconcile the complete current Go inventory across bounded commands.
-            python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
+            if [ "$RUNNER_OS" = Linux ]; then
+              python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
+            fi
             partition_args=()
             if [ "$RUN_RACE" = true ]; then
               partition_args=(--target-size 24)
             fi
             python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" "${partition_args[@]}" -- "${args[@]}"
+            if [ "$RUNNER_OS" = macOS ]; then
+              # Warm project compilation before checking the bounded fixture.
+              python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
+            fi
           else
             go test "${args[@]}" ./...
           fi
-      - name: Retain partitioned Linux coverage evidence
-        if: ${{ always() && runner.os == 'Linux' && (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && (matrix.go == 'stable' || matrix.go == '1.22.x')) || matrix.os == 'ubuntu-24.04-arm') }}
+      - name: Retain partitioned Go coverage evidence
+        if: ${{ always() && (runner.os == 'Linux' || github.event_name != 'pull_request') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-test-coverage-${{ matrix.os }}-${{ matrix.go }}-${{ github.run_id }}-${{ github.run_attempt }}
