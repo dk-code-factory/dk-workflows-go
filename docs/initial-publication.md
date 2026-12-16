@@ -36,12 +36,17 @@ tests and necessary compilation remain available; broad validation follows the
 retained CI policy. See [decision policies](decision-policies.md).
 
 The first push uses an exact absent-ref Git lease. A branch collision is not an
-invitation to adopt or overwrite it. Once the branch was observed, deletion
-cannot become permission to recreate it. Later updates require both an exact
+invitation to adopt or overwrite it. Each observed source existence stays in the
+original workflow control, including a collision before any publication intent.
+Later deletion cannot become permission to recreate it. Later updates require both an exact
 existing-ref lease and an independently verified descendant of the expected
-remote commit. Compatible head or base movement enters the existing
-[integration controller](external-integration.md), preserving both ancestries
-and foreign work. Conflicts require bounded native semantic repair and current
+remote commit. Retained push effects reconcile against their original base
+before a newer target is integrated. Compatible head or base movement enters
+the existing [integration controller](external-integration.md), preserving both
+ancestries and foreign work. An attributable pending draft creation can retain
+its original effect before the separately leased merge push; completion still
+requires current exact draft/head/base readback. Foreign PR operations in the
+shared journal remain untouched before this request has a PR identity. Conflicts require bounded native semantic repair and current
 human permission. The controller refreshes affected head/base proofs before
 publishing; prior CI or readiness evidence cannot cover a new revision.
 
@@ -81,7 +86,8 @@ receipt reconciliation. A changed selected revision or live source proof blocks
 acceptance even if alternatives consumed different evidence. Missing query or
 native attribution stays restrictive. Accepted commit and integration receipts
 remain separate source-continuity proofs; they do not create new implementation
-inputs or reset reassessment allowances. Provider success, a branch push, a PR number or a closed,
+inputs or reset reassessment allowances. Provider success, a branch push,
+a PR number or a closed,
 merged, ready or mismatched PR cannot establish completion.
 
 Complete, valid metadata for the original PR establishes an observed closure,
@@ -107,3 +113,11 @@ the separate `iteration` prerequisite. It does not automatically start a full
 development iteration, establish CI success or mark the PR ready. Ordinary tests
 use isolated native Git, simulated APIs and real child-process death at retained
 intent/result boundaries; they spend no provider quota or external writes.
+
+GitHub's documented pull-request response requires a body field whose value is
+string or null. For an explicitly empty requested body, either empty string or
+explicit null satisfies the payload comparison. A missing field, another type,
+or null for a nonempty requested body remains uncertain. This handles a legal
+response shape; it does not claim that GitHub always normalizes empty input.
+The exact string request and original raw native response remain unchanged.
+See the [official response schema](https://github.com/github/rest-api-description/blob/fddae8c95c0817701db0f59f0dcfdc90a7a0fab9/descriptions/api.github.com/api.github.com.json).

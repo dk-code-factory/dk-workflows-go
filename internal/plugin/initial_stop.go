@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -52,4 +53,55 @@ func CheckInitialPublicationStop(ctx context.Context, control *tasks.Workflow, i
 		}
 		return fmt.Errorf("%s: original initial publication stopped; replacement/reopening needs a new authorized action", old["code"])
 	})
+}
+
+// ObserveInitialPublicationBranch retains first observed existence in the same
+// original workflow control. It grants no ownership or publication permission.
+func ObserveInitialPublicationBranch(ctx context.Context, control *tasks.Workflow, id string, publication *InitialPublication, repository, branch, head string) (bool, error) {
+	if control == nil || publication == nil || id == "" || repository == "" || branch == "" {
+		return false, errors.New("initial branch observation authority unavailable")
+	}
+	expected := value.Map{"version": 1, "request": id, "publication": value.MustDigest(publication), "repository": repository, "branch": branch}
+	known := false
+	inspect := func(m value.Map) error {
+		raw, present := m["go_initial_publication_branch"]
+		if !present {
+			return nil
+		}
+		old := value.Obj(raw)
+		if len(old) != 6 {
+			return errors.New("initial branch observation damaged or newer")
+		}
+		for key, want := range expected {
+			if !value.Equal(old[key], want) {
+				return errors.New("initial branch observation authority changed")
+			}
+		}
+		prior := value.String(old["head"])
+		if len(prior) != 40 || strings.Trim(prior, "0123456789abcdef") != "" {
+			return errors.New("initial branch observation identity damaged")
+		}
+		known = true
+		return nil
+	}
+	if err := control.InspectPolicies(ctx, inspect); err != nil {
+		return false, err
+	}
+	if known || head == "" {
+		return known, nil
+	}
+	if len(head) != 40 || strings.Trim(head, "0123456789abcdef") != "" {
+		return false, errors.New("invalid initial observed branch identity")
+	}
+	err := control.PolicyControl(context.WithoutCancel(ctx), func(m value.Map) error {
+		if err := inspect(m); err != nil {
+			return err
+		}
+		if !known {
+			m["go_initial_publication_branch"] = value.Merge(expected, value.Map{"head": head})
+			known = true
+		}
+		return nil
+	})
+	return known, err
 }

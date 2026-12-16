@@ -27,6 +27,7 @@ type initialPublication struct {
 	plan                                             gitstate.CommitPlan
 	journal                                          publication.Journal
 	path, target, remote, branch, intended, base, pr string
+	reconcileCreate                                  bool
 	consume                                          map[string]func(context.Context) error
 }
 
@@ -35,6 +36,20 @@ type initialMovementError struct{ reason string }
 func (e *initialMovementError) Error() string { return e.reason }
 
 func initialTarget(repository, id string) string { return "initial:" + repository + ":" + id }
+
+// Accepted integration changes the current gate evidence. Discard only cached
+// preparation closures so the original scope/answers are checked against it anew.
+func (p *initialPublication) refreshIntended(ctx context.Context) error {
+	head, err := gitstate.Resolve(ctx, p.runtime.Directory, "HEAD", "commit")
+	if err != nil {
+		return err
+	}
+	if head != p.intended {
+		p.consume = map[string]func(context.Context) error{}
+		p.intended = head
+	}
+	return nil
+}
 func (p *initialPublication) fault(phase string) error {
 	if p.runtime.initialPublicationFault != nil {
 		return p.runtime.initialPublicationFault(phase)
@@ -58,11 +73,18 @@ func (p *initialPublication) remoteHead(ctx context.Context) (string, error) {
 }
 func (p *initialPublication) observe(ctx context.Context, allowAbsent bool) (github.LifecyclePin, error) {
 	var pin github.LifecyclePin
+	if p.runtime.Engine == nil {
+		return pin, errors.New("initial publication control unavailable")
+	}
 	head, err := p.remoteHead(ctx)
 	if err != nil {
 		return pin, err
 	}
-	if head == "" && !allowAbsent {
+	known, err := plugin.ObserveInitialPublicationBranch(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, p.runtime.Repository, p.branch, head)
+	if err != nil {
+		return pin, err
+	}
+	if head == "" && (!allowAbsent || known) {
 		return pin, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, &github.LifecycleError{Code: "branch_deleted", Recovery: "original observed branch cannot be recreated"})
 	}
 	if p.pr != "" {
@@ -82,6 +104,9 @@ func (p *initialPublication) observe(ctx context.Context, allowAbsent bool) (git
 		return pin, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, err)
 	}
 	fresh, err := p.remoteHead(ctx)
+	if err == nil && fresh != "" {
+		_, err = plugin.ObserveInitialPublicationBranch(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, p.runtime.Repository, p.branch, fresh)
+	}
 	if err == nil && head != "" && fresh == "" {
 		return pin, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, &github.LifecycleError{Code: "branch_deleted", Recovery: "original observed branch cannot be recreated"})
 	}
@@ -139,7 +164,10 @@ func (p *initialPublication) authority(ctx context.Context, operation value.Map)
 	if governing != p.plan.Governing || !value.Equal(rules, p.plan.Rules) {
 		return errors.New("initial publication commit policy changed; needs-refresh")
 	}
-	if _, err = gitstate.ValidateCommitSeries(ctx, r.Directory, p.base, p.intended, rules); err != nil {
+	// Reconcile a retained effect against its original base before integrating
+	// a newer target. New push intents bind that newer base independently.
+	seriesBase := value.String(value.Obj(value.Obj(operation["request"])["expected"])["base_head"])
+	if _, err = gitstate.ValidateCommitSeries(ctx, r.Directory, seriesBase, p.intended, rules); err != nil {
 		return err
 	}
 
@@ -202,12 +230,7 @@ func (p *initialPublication) authority(ctx context.Context, operation value.Map)
 			proposed[c.Path] = string(data)
 		}
 	}
-	candidate := p.request
-	candidate.ID = p.request.ID + "/initial-publication"
-	candidate.policyRoot = p.request.ID
-	candidate.policyOrigins = []string{p.request.ID, candidate.ID}
-	candidate.Role = "implementation"
-	candidate.Invocation.Skill = "dk-workflows:dk-commit-message"
+	candidate := p.integrationRequest()
 	candidate.Inputs = value.Merge(candidate.Inputs, value.Map{"initial_publication": value.Map{"request_hash": operation["request_hash"], "commit": p.intended, "plan": p.plan.ID}})
 	candidate = r.bindActionGate(candidate, ctx)
 	consume, err := r.prepareIntegrationAction(ctx, candidate, policies.Action{Boundary: boundary, Changes: effects, Evidence: value.MustDigest(candidate.Inputs["initial_publication"])}, proposed)
@@ -432,7 +455,7 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 	if _, err = github.ObservePullMetadata(p.runtime.Repository, pr, current); err != nil {
 		return nil, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, err)
 	}
-	if current["title"] != response["title"] || current["body"] != response["body"] {
+	if current["title"] != response["title"] || !initialBodyMatches(current, p.original.Development.InitialPublication.Body) {
 		return nil, errors.New("original PR payload changed")
 	}
 	pin, err := github.ObserveLifecycle(ctx, p.runtime.API, p.runtime.Repository, pr)
@@ -442,10 +465,24 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 	if err = github.RequireWriteAccess(ctx, p.runtime.API, pin.Pull); err != nil {
 		return nil, err
 	}
-	if !pin.Pull.Draft || pin.Pull.Head != p.intended || pin.Pull.HeadRef != p.branch || pin.Pull.HeadRepository != repo || pin.Pull.BaseRef != e["base"] || pin.Pull.BaseTip != p.base {
+	if !pin.Pull.Draft || (!p.reconcileCreate && pin.Pull.Head != p.intended) || pin.Pull.HeadRef != p.branch || pin.Pull.HeadRepository != repo || pin.Pull.BaseRef != e["base"] || pin.Pull.BaseTip != p.base {
 		return nil, errors.New("initial publication requires exact open draft source/base and intended first-code head")
 	}
 	return value.Map{"pr": pr, "id": response["id"], "request": a["request"], "created_head": a["commit"], "head": pin.Pull.Head, "base": pin.Pull.BaseTip, "draft": true, "residual_race": "GitHub create has no atomic head/base guard or idempotency key; native result attribution and current readback are separate"}, nil
+}
+
+// GitHub's required pull-request body response is a nullable string. Only an
+// explicitly requested empty body permits null; missing or other types do not.
+// Raw native output and the exact string request remain unchanged evidence.
+func initialBodyMatches(raw value.Map, wanted string) bool {
+	body, present := raw["body"]
+	if !present {
+		return false
+	}
+	if text, ok := body.(string); ok {
+		return text == wanted
+	}
+	return wanted == "" && body == nil
 }
 func (p *initialPublication) createIdentity(operation value.Map) (value.Map, string, error) {
 	kind, a, e, err := initialRecord(operation)
@@ -477,8 +514,11 @@ func (p *initialPublication) createIdentity(operation value.Map) (value.Map, str
 	if _, err := github.ObservePullMetadata(p.runtime.Repository, pr, response); err != nil {
 		return nil, "", err
 	}
-	wanted := value.Map{"url": pr, "actor": e["actor"], "title": p.original.Development.InitialPublication.Title, "body": p.original.Development.InitialPublication.Body, "head": a["commit"], "branch": p.branch, "source": repo, "base": e["base"], "repository": repo}
-	observed := value.Map{"url": response["html_url"], "actor": value.Obj(response["user"])["id"], "title": response["title"], "body": response["body"], "head": value.Obj(response["head"])["sha"], "branch": value.Obj(response["head"])["ref"], "source": value.Obj(value.Obj(response["head"])["repo"])["full_name"], "base": value.Obj(response["base"])["ref"], "repository": value.Obj(value.Obj(response["base"])["repo"])["full_name"]}
+	if !initialBodyMatches(response, p.original.Development.InitialPublication.Body) {
+		return nil, "", errors.New("original create response body differs")
+	}
+	wanted := value.Map{"url": pr, "actor": e["actor"], "title": p.original.Development.InitialPublication.Title, "head": a["commit"], "branch": p.branch, "source": repo, "base": e["base"], "repository": repo}
+	observed := value.Map{"url": response["html_url"], "actor": value.Obj(response["user"])["id"], "title": response["title"], "head": value.Obj(response["head"])["sha"], "branch": value.Obj(response["head"])["ref"], "source": value.Obj(value.Obj(response["head"])["repo"])["full_name"], "base": value.Obj(response["base"])["ref"], "repository": value.Obj(value.Obj(response["base"])["repo"])["full_name"]}
 	for key, want := range wanted {
 		if !value.Equal(observed[key], want) {
 			return nil, "", fmt.Errorf("original create response %s differs: got %v wanted %v", key, observed[key], want)
@@ -534,7 +574,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 		return nil, err
 	}
 	p := &initialPublication{runtime: r, request: request, original: original, plan: plan, journal: journal, target: initialTarget(r.Repository, request.ID), remote: remote, branch: strings.TrimPrefix(info.Branch, "refs/heads/"), intended: plan.After.Head, consume: map[string]func(context.Context) error{}}
-	p.intended, err = gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	err = p.refreshIntended(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -624,11 +664,32 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 	if !owned && pin.Pull.Head != "" {
 		return nil, errors.New("foreign initial branch collision; no adoption or overwrite")
 	}
+	if owned && draft != nil && draft["status"] == "pending" {
+		// Attribute the original create before preparing a required merge push.
+		// A moved current head cannot erase its native effect. The ordinary
+		// postcheck still blocks completion until integration is published.
+		p.path = value.String(draft["operation"])
+		p.reconcileCreate = true
+		_, reconcileErr := journal.Execute(ctx, p.path, p, true)
+		p.reconcileCreate = false
+		retained, readErr := journal.Load(p.path)
+		if reconcileErr != nil {
+			var movement *initialMovementError
+			if !errors.As(reconcileErr, &movement) || readErr != nil || retained["status"] != "verified" {
+				return nil, reconcileErr
+			}
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+		retained["operation"] = p.path
+		draft = retained
+	}
 	if owned {
 		if _, err = r.ReconcileExternal(ctx, "editing", p.integrationRequest()); err != nil {
 			return nil, err
 		}
-		p.intended, err = gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+		err = p.refreshIntended(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -661,7 +722,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 		if _, err = r.ReconcileExternal(ctx, "editing", p.integrationRequest()); err != nil {
 			return nil, err
 		}
-		p.intended, err = gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+		err = p.refreshIntended(ctx)
 		if err != nil {
 			return nil, err
 		}

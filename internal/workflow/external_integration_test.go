@@ -96,7 +96,7 @@ func (f *integrationLiveFixture) api(_ context.Context, method, path string, _ v
 	}
 	return nil, errors.New("unexpected route " + path)
 }
-func integrationRuntime(t *testing.T) (*Runtime, *integrationLiveFixture, Request) {
+func integrationRuntime(t *testing.T, shared ...storage.Locations) (*Runtime, *integrationLiveFixture, Request) {
 	t.Helper()
 	ctx := integrationTestContext(t)
 	source := t.TempDir()
@@ -120,6 +120,9 @@ func integrationRuntime(t *testing.T) (*Runtime, *integrationLiveFixture, Reques
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	git("clone", "--quiet", "--bare", source, remote)
 	loc := storage.Locations{Home: t.TempDir()}
+	if len(shared) > 0 {
+		loc = shared[0]
+	}
 	w, e := gitstate.PrepareWorkspace(ctx, loc, strings.Repeat("c", 32), source, value.Hash([]byte(t.Name())))
 	if e != nil {
 		t.Fatal(e)
@@ -594,10 +597,10 @@ func TestExternalIntegrationConflictKeepsIndependentTaskEligible(t *testing.T) {
 	}
 }
 
-func integrationDiverged(t *testing.T) (*Runtime, *integrationLiveFixture, Request, string) {
+func integrationDiverged(t *testing.T, shared ...storage.Locations) (*Runtime, *integrationLiveFixture, Request, string) {
 	t.Helper()
 	ctx := integrationTestContext(t)
-	r, f, request := integrationRuntime(t)
+	r, f, request := integrationRuntime(t, shared...)
 	integrationPush(t, f, "a", "external head\n")
 	head := f.head
 	if _, e := tasks.Git(ctx, f.source, "checkout", "--quiet", "main"); e != nil {

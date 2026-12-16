@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
@@ -33,8 +34,25 @@ type initialFixture struct {
 	mutate                                func(value.Map) error
 }
 
+// Keep expensive native fixtures admitted within the original workflow bounds
+// even on a two-CPU runner. All cases and Go's parallel8 profile still execute.
+var initialFixtureAdmission = make(chan struct{}, 2)
+
 func newInitialFixture(t *testing.T) *initialFixture {
 	t.Helper()
+	deadline, ok := t.Deadline()
+	if !ok {
+		deadline = time.Now().Add(30 * time.Second)
+	}
+	admission, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	select {
+	case initialFixtureAdmission <- struct{}{}:
+		// Registered before construction/manager cleanups: their joins run first.
+		t.Cleanup(func() { <-initialFixtureAdmission })
+	case <-admission.Done():
+		t.Fatal("initial fixture admission expired", admission.Err())
+	}
 	f := newIssueAlternativeFixture(t)
 	f.implement = true
 	f.bound = true

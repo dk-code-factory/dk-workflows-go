@@ -1403,6 +1403,14 @@ the actual integration controller and scoped repair/apply/stage/commit/push
 gates. It never invents a PR identity to enter those controllers. Go verifies
 current open-draft source/base/head readback before manager association, retaining
 the original development ID, native task proofs and consumed allowances.
+Observed source existence is retained in that original workflow control before
+collision or read failures can end an attempt; later absence remains deletion.
+Pre-PR integration never enumerates unrelated PR publication operations.
+Retained effects validate their original base before compatible current-target
+integration. Attributable pending draft creation is reconciled before preparing
+its required merge push; exact current readback still controls completion.
+Integration and publication derive their permission-bearing request scope from
+one helper, preserving original task/root/origin policy matching.
 
 Publication authority also revalidates the exact captured implementation setup
 and its original decision/knowledge query at send and reconciliation boundaries.
@@ -1428,7 +1436,9 @@ known stops. An empty source ref with a non-null repository is malformed; a
 validated explicit null source repository is deletion evidence. General PR
 evidence callers retain metadata-plus-target semantics.
 Restoring external state cannot revive stopped authority. Original authorized
-first-ref absence remains distinct.
+first-ref absence remains distinct. A required nullable body response permits
+explicit null only for the originally requested empty string; missing/other
+types and nonempty mismatches deny. Native request/raw proof stays exact.
 Current reads and Git leases cannot create a cross-service transaction or exclude
 every ABA race. See [initial publication](docs/initial-publication.md) for input,
 record bounds, recovery, supported repository scope and residual uncertainty.
