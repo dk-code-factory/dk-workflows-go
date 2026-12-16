@@ -47,6 +47,11 @@ func TestLeafReuseIdentityAndInvalidation(t *testing.T) {
 		}
 		return c
 	}
+	publicSpec, err := definition.Spec(ctx, request)
+	executable, executableErr := os.Executable()
+	if err != nil || executableErr != nil || value.Obj(value.Obj(publicSpec["skill"])["resources"])["go_runtime"] != executable {
+		t.Fatal("public definition lost actual executable capture", err, executableErr)
+	}
 	original := capture(request)
 	if !original.Cacheable {
 		t.Fatal("explicit model and execution contract were not cacheable")

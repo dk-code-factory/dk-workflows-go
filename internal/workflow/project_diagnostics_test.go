@@ -16,9 +16,10 @@ import (
 	"time"
 )
 
-// Cargo diagnostics observe only the one process group started by this fixture.
-// They read no environment, argv, source or unrelated process details. They do
-// not establish tool identity, permission, freshness or validation success.
+// Cargo diagnostics emit only the process group started by this fixture.
+// They read bounded process stat records to determine group membership, then
+// emit details only for matching members. They read no environment, argv or
+// source and establish no tool identity, permission, freshness or success.
 func cargoExecutionDiagnostics(t *testing.T, parent context.Context) (context.Context, func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(parent)
