@@ -10,8 +10,10 @@ selection, native terminal receipts and required completion checklists before
 the implementation boundary. With `managed_workspace: true`, Go then assigns
 a managed implementation child with journaled source effects. After verified
 implementation it assigns a read-only whole-series commit assessment and prepares
-owned commits through Go. It then reports the explicit `draft` blocker: first-code
-draft publication remains subsequent work. See [commit preparation](commit-preparation.md)
+owned commits through Go. Original `development.initial_publication` authority
+can then publish the first branch and verify its open draft PR; without it,
+the controller reports the explicit `draft` blocker. See
+[initial publication](initial-publication.md) and [commit preparation](commit-preparation.md)
 for configuration, separate rewrite permission and interruption recovery. Without an owned workspace it reports the
 `implementation` blocker with `implementation_prerequisite_verified: true`.
 See [implementation effects](implementation-effects.md) for exact tools and recovery.

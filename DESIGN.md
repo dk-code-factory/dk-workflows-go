@@ -169,7 +169,9 @@ required predecessors and continues independent eligible tasks. Composite
 progress is derived from child results. A final immutable output reference closes
 the gap before the transport envelope is saved, avoiding controller replay if the
 process disappears after success.
-Full managed develop/edit/draft/iteration orchestration remains unavailable.
+Full managed iteration orchestration remains unavailable. Managed implementation,
+commit preparation and explicit initial draft publication have separate verified
+controller boundaries.
 
 Task continuation first validates deterministic identity, legal state, authorization
 and retained allowances, including a matching native claim when recovering. These
@@ -434,7 +436,8 @@ custom managed definitions keep their own captured contracts; definitions withou
 These compact references avoid paying for repeated primary analysis or reconstructing
 uncertain accepted work in a fresh session. The expected avoided native analysis
 cost exceeds creating and validating small checklist artifacts; fixture execution
-counts are proxies, with no measured API-dollar savings claimed. Full development, draft/readiness dispatch and automatic integration remain blocked.
+counts are proxies, with no measured API-dollar savings claimed. Full iteration and readiness dispatch remain blocked; managed integration and
+explicit initial draft publication have separate controller boundaries.
 Managed implementation effects are described below.
 
 Managed workspace admission is an explicit immutable plugin request option.
@@ -1127,8 +1130,9 @@ existing skill behaviors, assessment/scoring/selection rules, engine task
 checkpoints, SDK terminal receipts and completion checklist validators establish
 completion. Every enabled implementation leaf under a development control must
 pass the current Go gate. Verified alternatives can release an owned managed implementation child. Verified
-implementation reaches the explicit unavailable first-draft boundary; alternatives
-and edit receipts do not claim publication or full iteration readiness.
+implementation enters commit preparation, then explicit initial publication
+when authorized by the original request. Alternatives and edit receipts alone
+do not claim publication or full iteration readiness.
 
 The existing control retains compact `go_issue_alternatives` proofs: requirement
 digest, original task/outcome references, option IDs and sourced selection
@@ -1321,8 +1325,8 @@ repeated native work after interruption, while original requests, reports,
 claims and consumed allowances remain authoritative. See
 [implementation effects](docs/implementation-effects.md) for bounds and residual
 filesystem races. Development now reaches an actual implementation child after
-verified alternatives and stops at the still-unavailable draft publication
-controller; this does not complete the later iteration lifecycle.
+verified alternatives, then commit preparation and explicitly authorized initial
+draft publication; this does not complete the later iteration lifecycle.
 
 
 Managed PR boundaries extend lifecycle reconciliation with controller-owned Git
@@ -1359,8 +1363,9 @@ proof can retire that exact intent as sealed not-applied, enabling fresh compati
 head integration without replay. Ambiguous or missing evidence stays pending;
 original task authority and allowances remain binding. GitHub pre/post observations
 remain separate: they can detect observed mismatches but cannot detect every ABA change or provide an atomic transaction
-across Git, GitHub and outside writers. Full commit-series,
-draft and iteration orchestration remain later work. See
+across Git, GitHub and outside writers. Full iteration orchestration remains
+later work. Commit-series preparation and explicit initial publication retain
+their own separate gates. See
 [external integration](docs/external-integration.md) for bounds and recovery.
 
 Inner managed-effect lifecycle checks never re-enter integration while holding
@@ -1387,5 +1392,25 @@ Every source commit maps to a resulting author/date/trailer identity, and the
 final tree equals the original plus accepted owned changes. Original/candidate
 private refs preserve recovery objects; receipts do not adopt unchanged foreign
 source paths. See [commit preparation](docs/commit-preparation.md) for supported
-policy syntax and explicit restrictive cases. Draft/publication/iteration
-controllers remain separate work.
+policy syntax and explicit restrictive cases. Initial publication then uses
+the existing publication journal; full iteration and readiness remain separate.
+
+
+Initial publication extends the existing operation adapter with original
+`development.initial_publication` authority, exact absent-ref/existing-ref Git
+leases and independent ancestry checks. Its before-PR lifecycle observer reuses
+the actual integration controller and scoped repair/apply/stage/commit/push
+gates. It never invents a PR identity to enter those controllers. Go verifies
+current open-draft source/base/head readback before manager association, retaining
+the original development ID, native task proofs and consumed allowances.
+
+The journal owns immutable dispatch intent and a bounded original native-result
+artifact; compact response references and a sealed original receipt avoid
+reconstructing or repeating uncertain sends. Missing attribution cannot be
+replaced by discovery of a matching PR. Only an undispatched stale draft
+preparation can retire after accepted integration. Pending sends preserve their
+original uncertainty; closure, merge and branch deletion retain explicit stops.
+Current reads and Git leases cannot create a cross-service transaction or exclude
+every ABA race. See [initial publication](docs/initial-publication.md) for input,
+record bounds, recovery, supported repository scope and residual uncertainty.
+Initial publication alone does not establish full iteration, CI success or ready.

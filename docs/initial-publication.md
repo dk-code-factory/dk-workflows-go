@@ -1,0 +1,87 @@
+# Initial branch and draft publication
+
+After accepted managed implementation and commit preparation, Go can publish the
+first branch and create its draft PR. The original development request must opt
+in before work starts:
+
+```json
+{
+  "managed_workspace": true,
+  "development": {
+    "link_pr": true,
+    "initial_publication": {
+      "version": 1,
+      "base": "main",
+      "title": "Fix parser",
+      "body": "Fixes #7\n"
+    }
+  }
+}
+```
+
+These fields extend the complete [development input](development-requests.md).
+The title, body and base are exact original authority; issue text, model output,
+external knowledge and a later answer cannot invent that authority. Unknown,
+partial or newer publication objects are rejected. The supported source is the
+managed `dk-workflows/<original-workflow-id>` branch in the original repository.
+Fork creation and an arbitrary existing source branch are outside this path.
+Without the opt-in, verified commits stop at the explicit `draft` prerequisite.
+
+Go rechecks the original admission, accepted implementation and whole commit
+series, current repository write permission, lifecycle, policy sources and scoped
+human gates before each mutation. Push and PR creation have distinct action
+answers. Integration also checks its apply, stage and commit gates. An answer
+records a choice; it does not resume work or replace stale evidence. Targeted
+tests and necessary compilation remain available; broad validation follows the
+retained CI policy. See [decision policies](decision-policies.md).
+
+The first push uses an exact absent-ref Git lease. A branch collision is not an
+invitation to adopt or overwrite it. Once the branch was observed, deletion
+cannot become permission to recreate it. Later updates require both an exact
+existing-ref lease and an independently verified descendant of the expected
+remote commit. Compatible head or base movement enters the existing
+[integration controller](external-integration.md), preserving both ancestries
+and foreign work. Conflicts require bounded native semantic repair and current
+human permission. The controller refreshes affected head/base proofs before
+publishing; prior CI or readiness evidence cannot cover a new revision.
+
+The existing publication journal retains an immutable request and intent before
+dispatch. A sibling immutable native-result artifact binds the operation and
+request hash to the original command or API result. Journal responses contain
+compact digest references, and the first observed receipt stays sealed alongside
+later current readback. These references avoid repeating native work or
+reconstructing a send after interruption; they are not transcripts, settings
+snapshots or measured API-cost savings. GitHub CLI evidence retains actual argv,
+directory, payload hash, process outcome, bounded raw stdout/stderr and complete
+stream counts/hashes. Each stream retains at most 64 KiB, and a native-result
+artifact is bounded to 2 MiB. Truncated output cannot establish a create result.
+
+Restart reconciles the original operation before another send. An attributable
+successful push or original PR-create response can close a receipt gap through
+exact current reads. GitHub has no atomic idempotency key for PR creation: if the
+original response is missing, finding a matching PR does not prove this request
+created it. The operation stays uncertain and is never resent or replaced.
+Missing, changed, null, partial or newer proof remains restrictive. A prepared
+draft superseded by accepted integration can retire only before any intent or
+native result exists; the original preparation remains in history. Pending
+operations cannot use that path.
+
+Completion requires current readback of the original **open draft**, exact
+repository/source branch, base branch and verified first-code head. The manager
+then binds that PR to the original development identity and task history. The
+original request still has no invented earlier PR. Original native results,
+commit receipts and consumed retry/cycle allowances survive association and
+repeated continuation. Provider success, a branch push, a PR number or a closed,
+merged, ready or mismatched PR cannot establish completion.
+
+Closure, merge and deletion retain a stop that reopening or recreation cannot
+erase. Permission loss and unavailable API/readback remain blocked or uncertain.
+They do not renew publication authority. Git leases protect the ref update, but
+Git and GitHub do not share a transaction. Current pre/post reads expose observed
+races; they cannot exclude every change and restoration between reads.
+
+Initial publication leaves `iteration_complete` and `ready` false and reports
+the separate `iteration` prerequisite. It does not automatically start a full
+development iteration, establish CI success or mark the PR ready. Ordinary tests
+use isolated native Git, simulated APIs and real child-process death at retained
+intent/result boundaries; they spend no provider quota or external writes.

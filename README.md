@@ -49,7 +49,9 @@ Preparation failures retain routing IDs for status/list inspection; missing acce
 envelopes remain non-resumable uncertainty and never reset existing history.
 Managed implementation now runs after verified alternatives in an owned workspace,
 with durable source-effect receipts and read-only interruption reconciliation.
-First-code draft publication remains unavailable. See
+Original explicit authority can publish the first branch and verify its open
+draft PR, with interruption recovery and compatible head/base integration. See
+[initial publication](docs/initial-publication.md) and
 [development requests](docs/development-requests.md) for inputs, recovery and linking.
 
 Scoped human-decision gates can be supplied as `decision_policies`, including
@@ -315,8 +317,8 @@ The runtime's repository write broker checks lifecycle and current repository
 write permission before and after each PR write. A race after a local write keeps
 the edit and returns `applied-needs-reconciliation` with its receipt. Editing and
 mark-ready boundary gates are independently exercisable foundations;
-automatic external-push integration, draft creation, readiness
-dispatch and full development/fix cycles remain unavailable.
+compatible external-push integration and explicit initial draft creation are
+enabled. Readiness dispatch and full development/fix cycles remain unavailable.
 
 Plugin manifests and thin skills are generated in Go from the embedded catalog:
 
@@ -548,8 +550,9 @@ must repeat its checks immediately before and after the operation.
 This opt-in admission also supports managed development implementation after
 verified issue alternatives. Source effects use durable task intents and observed
 receipts before entering the workspace ownership chain. Interrupted application
-is reconciled by reads before workspace admission. General commit, first-code draft and readiness
-publication remain separate unavailable controllers. Linked PR workspaces now
+is reconciled by reads before workspace admission. Owned commit preparation and
+explicit initial draft publication have their own controller boundaries;
+readiness and general publication orchestration remain unavailable. Linked PR workspaces now
 integrate compatible external head/base changes at editing, CI, publication and
 readiness boundaries, with scoped conflict repair and journaled integration-merge
 pushes under original permissions. See [external integration](docs/external-integration.md)
