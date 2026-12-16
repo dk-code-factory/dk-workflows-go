@@ -23,10 +23,12 @@ type CommitGroup struct {
 	Message string   `json:"message"`
 }
 type CommitScope struct {
-	Task, Base, Governing      string
-	Assessment                 value.Map
-	Rules                      CommitRules
-	RewriteSources             map[string]string
+	Task, Base, Governing string
+	Assessment            value.Map
+	Rules                 CommitRules
+	RewriteSources        map[string]string
+	// PlanningFault is a Go-only interruption hook; it is never a model input or persisted authority.
+	PlanningFault              func(string, CommitPlan) error
 	PublishedHead, PullRequest string
 }
 type CommitPlan struct {
@@ -577,9 +579,10 @@ func (w *Workspace) acceptCommits(ctx context.Context, r *workspaceRecord, recor
 	return storage.Write(filepath.Join(w.root, "workspace.json"), *r)
 }
 
-// ReconcileCommits never changes refs, index bytes or working files. It may
-// retire a proven dead controller lock after an exact pre/postimage; mixed
-// ref/index effects remain uncertain and retain their lock evidence.
+// ReconcileCommits never changes source refs, index bytes or working files. It
+// may fill missing private recovery refs for an exact known prepared preimage,
+// or retire a proven dead controller lock after an exact pre/postimage. Mixed
+// effects and changed or unknown recovery proof remain restrictive.
 func (w *Workspace) ReconcileCommits(ctx context.Context) (CommitPlan, string, error) {
 	var p CommitPlan
 	unlock, e := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
@@ -599,6 +602,11 @@ func (w *Workspace) ReconcileCommits(ctx context.Context) (CommitPlan, string, e
 		return p, "", e
 	}
 	p = record.Plan
+	if record.State == "prepared" || record.State == "not-applied" {
+		if e = w.recoverRewritePreparation(ctx, r, p); e != nil {
+			return p, "uncertain", e
+		}
+	}
 	if record.State == "applied" || record.State == "prepared" || record.State == "not-applied" {
 		if _, err := os.Lstat(commitIndexOwner(filepath.Join(r.GitDirectory, "index"), p.ID)); errors.Is(err, os.ErrNotExist) {
 			return p, record.State, nil

@@ -147,7 +147,7 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 		base = pin.Pull.BaseTip
 		publishedHead = pin.Pull.Head
 	}
-	scope := gitstate.CommitScope{Task: request.ID + "/commit-preparation", Base: base, Governing: governing, Rules: rules, PublishedHead: publishedHead, PullRequest: r.PR}
+	scope := gitstate.CommitScope{Task: request.ID + "/commit-preparation", Base: base, Governing: governing, Rules: rules, PublishedHead: publishedHead, PullRequest: r.PR, PlanningFault: r.commitPlanningFault}
 	if retained.Task == scope.Task && (state == "applied" || state == "prepared" || state == "not-applied") {
 		if retained.Governing != governing || !value.Equal(retained.Rules, rules) || retained.Base != base {
 			return plan, errors.New("retained commit policy/base changed; needs-refresh")
@@ -352,9 +352,32 @@ func (r *Runtime) commitAction(ctx context.Context, request Request, scope gitst
 		return candidate, policies.Action{}, e
 	}
 	candidate = r.bindActionGate(candidate, ctx)
-	steps, e := r.rewriteStepChanges(ctx, p)
-	if e != nil {
-		return candidate, policies.Action{}, e
+	var steps [][]policies.Change
+	if len(p.RewriteGroups) > 0 {
+		steps, e = r.rewriteStepChanges(ctx, p)
+		if e != nil {
+			return candidate, policies.Action{}, e
+		}
+	} else {
+		// Each ordinary path is assigned once. Its exact HEAD-to-accepted effect
+		// occurs in that group's commit; aggregate rename classification alone
+		// cannot represent a deletion and later addition in separate commits.
+		byPath := map[string]policies.Change{}
+		for _, c := range changes {
+			byPath[c.Path] = c
+		}
+		steps = [][]policies.Change{}
+		for _, group := range p.Groups {
+			step := []policies.Change{}
+			for _, path := range group.Paths {
+				c, ok := byPath[path]
+				if !ok {
+					return candidate, policies.Action{}, errors.New("commit group has no accepted path effect")
+				}
+				step = append(step, c)
+			}
+			steps = append(steps, commitRenameChanges(step))
+		}
 	}
 	return candidate, policies.Action{Boundary: boundary, Changes: filtered, Steps: steps, Evidence: value.MustDigest(candidate.Inputs["commit_preparation"])}, nil
 }
@@ -440,33 +463,7 @@ func (r *Runtime) prepareCommitActions(ctx context.Context, request Request, sco
 }
 
 func (r *Runtime) verifyCommitAssessment(ctx context.Context, p gitstate.CommitPlan) error {
-	if len(p.Assessment) == 0 {
-		return errors.New("commit preparation lost original semantic evidence")
-	}
-	original, e := tasks.ValidateNativeReceipt(ctx, r.Locations, p.Task, p.Assessment)
-	if e != nil {
-		return e
-	}
-	report, e := value.StructuredReport(value.String(original["text"]))
-	if e != nil {
-		return e
-	}
-	if e = tasks.ValidateChecklistReport(tasks.CompletionChecklist(), report); e != nil {
-		return e
-	}
-	if report["complete"] != true || len(value.List(report["concerns"])) > 0 {
-		return errors.New("commit assessment incomplete")
-	}
-	var selected any = p.Groups
-	if len(p.RewriteGroups) > 0 {
-		selected = p.RewriteGroups
-		if !value.Equal(report["rewrite_groups"], value.Clone(selected)) {
-			return errors.New("rewrite groups differ from original native assessment")
-		}
-	} else if !value.Equal(report["groups"], value.Clone(selected)) {
-		return errors.New("commit groups differ from original native assessment")
-	}
-	return nil
+	return gitstate.VerifyCommitAssessment(ctx, r.Locations, p)
 }
 
 func (r *Runtime) checkCommitRepository(ctx context.Context, base string) error {

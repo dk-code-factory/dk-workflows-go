@@ -138,3 +138,48 @@ func TestExistingOwnershipLockNeverCreatesAndRetainsExclusion(t *testing.T) {
 	}
 	unlock()
 }
+
+func TestOpenLockedRegularPreservesInodeAndRejectsSymlinkOrLiveOwner(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "owned-lock")
+	if e := os.WriteFile(path, []byte("original"), 0640); e != nil {
+		t.Fatal(e)
+	}
+	first, e := OpenLockedRegular(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer first.Close()
+	if next, e := OpenLockedRegular(path); e == nil {
+		next.Close()
+		t.Fatal("live inode owner was bypassed")
+	}
+	link := path + "-alias"
+	if e = os.Symlink(path, link); e != nil {
+		t.Fatal(e)
+	}
+	if next, e := OpenLockedRegular(link); e == nil {
+		next.Close()
+		t.Fatal("symlink ownership was followed")
+	}
+	original, e := first.Stat()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = first.Close(); e != nil {
+		t.Fatal(e)
+	}
+	resumed, e := OpenLockedRegular(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer resumed.Close()
+	current, e := resumed.Stat()
+	if e != nil || !os.SameFile(original, current) || current.Mode().Perm() != 0640 {
+		t.Fatal("inode/mode changed", e)
+	}
+	raw, e := os.ReadFile(path)
+	if e != nil || string(raw) != "original" {
+		t.Fatal("content changed", string(raw), e)
+	}
+}

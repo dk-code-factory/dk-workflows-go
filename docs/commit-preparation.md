@@ -57,7 +57,9 @@ Go resolves it to a retained physical source commit. The final candidate tree
 must equal the intended original-plus-owned tree exactly. Plans cannot expand
 into unrelated paths. Each intermediate creation/deletion/rename/mode/content
 change participates in the same compound action's path/kind and semantic gates;
-final tree equality cannot conceal an intermediate gated change.
+final tree equality cannot conceal an intermediate gated change. Ordinary path
+groups also expose each group's actual effects, including a rename split into
+deletion and creation, while retaining the aggregate rename for applicable gates.
 
 ## Separate rewrite permission
 
@@ -96,6 +98,12 @@ analysis and distinguish an applied commit from an interrupted response. They
 are not a second workflow store or a settings/transcript snapshot. Admission and
 all recovery states share a 32 MiB encoded-record bound, including JSON escaping;
 a raw payload that would exceed it is rejected before a workspace pointer is saved.
+
+If planning stops after the durable intent pointer or between its two recovery
+refs, reopening validates the same native result, accepted preimage, retained
+indices, object identities, mapping and rules before installing only missing
+private refs with an absent-ref comparison. Existing foreign refs and missing or
+unknown proof remain restrictive; recovery does not repeat semantic work.
 
 The controller takes the native index lock and updates the branch with exact old
 OID comparison. A private hard link beside the actual Git index retains the

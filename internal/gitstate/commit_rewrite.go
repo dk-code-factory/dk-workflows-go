@@ -319,11 +319,13 @@ func (w *Workspace) PlanRewrite(ctx context.Context, scope CommitScope, groups [
 	if e = storage.Write(filepath.Join(w.root, "workspace.json"), r); e != nil {
 		return p, e
 	}
-	for suffix, object := range map[string]string{"before": p.OriginalHead, "after": p.After.Head} {
-		ref := "refs/dk-workflows/commit-preparation/" + p.ID + "/" + suffix
-		if _, e = controllerGit(ctx, r.Directory, "", nil, "update-ref", ref, object, strings.Repeat("0", len(object))); e != nil {
+	if scope.PlanningFault != nil {
+		if e = scope.PlanningFault("after-plan-pointer", p); e != nil {
 			return p, e
 		}
+	}
+	if e = installRewriteRecoveryRefs(ctx, r.Directory, p, scope.PlanningFault); e != nil {
+		return p, e
 	}
 	return p, nil
 }
@@ -340,6 +342,9 @@ func verifyPreparedRewrite(ctx context.Context, directory string, p CommitPlan) 
 			return errors.New("rewrite original/candidate recovery ref unavailable or changed")
 		}
 	}
+	return verifyRewriteObjects(ctx, directory, p)
+}
+func verifyRewriteObjects(ctx context.Context, directory string, p CommitPlan) error {
 	original, e := Series(ctx, directory, p.Base, p.OriginalHead)
 	if e != nil {
 		return e

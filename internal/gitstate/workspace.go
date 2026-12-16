@@ -20,7 +20,10 @@ import (
 
 // Workspace is a controller capability, never a model tool. Its private ledger
 // records exact accepted bytes/index entries, not a blanket claim on a directory.
-type Workspace struct{ root, source, identity, id string }
+type Workspace struct {
+	root, source, identity, id string
+	locations                  storage.Locations
+}
 type WorkspaceInfo struct {
 	Directory     string   `json:"directory"`
 	Branch        string   `json:"branch"`
@@ -104,7 +107,7 @@ func OpenWorkspace(loc storage.Locations, id, source, identity string) (*Workspa
 			return nil, errors.New("workspace ledger must remain outside repositories")
 		}
 	}
-	return &Workspace{root: root, source: source, identity: identity, id: id}, nil
+	return &Workspace{root: root, source: source, identity: identity, id: id, locations: loc}, nil
 }
 func workspaceGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
 	if err := workspaceEnvironment(); err != nil {

@@ -6,8 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -55,7 +55,7 @@ func (w *Workspace) createCommitIndexLock(index string, p CommitPlan, post []byt
 			_ = f.Close()
 		}
 	}()
-	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+	if e = storage.TryLockRegularFile(f); e != nil {
 		return nil, e
 	}
 	if e = f.Chmod(os.FileMode(p.IndexMode)); e != nil {
@@ -98,18 +98,14 @@ func (w *Workspace) retireCommitIndexLock(ctx context.Context, index string, p C
 		return e
 	}
 	owner := commitIndexOwner(index, p.ID)
-	fd, e := syscall.Open(owner, syscall.O_RDWR|syscall.O_NOFOLLOW, 0)
+	f, e := storage.OpenLockedRegular(owner)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil
 	}
 	if e != nil {
 		return e
 	}
-	f := os.NewFile(uintptr(fd), owner)
 	defer f.Close()
-	if e = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
-		return errors.New("commit index writer still owns its lock")
-	}
 	original, e := f.Stat()
 	if e != nil {
 		return e

@@ -369,3 +369,31 @@ func RegularIdentity(info os.FileInfo) (string, error) {
 // RemoveEmptyDirectory cannot unlink a regular file substituted at the final
 // endpoint. The controller owns current parent/inode and empty-inventory checks.
 func RemoveEmptyDirectory(path string) error { return syscall.Rmdir(path) }
+
+// TryLockRegularFile holds the supplied inode until its descriptor is closed.
+// It never creates or replaces a path and exposes no process syscall capability.
+func TryLockRegularFile(f *os.File) error {
+	info, e := f.Stat()
+	if e != nil {
+		return e
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("regular file required for inode lock")
+	}
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+}
+
+// OpenLockedRegular opens an existing non-symlink inode and locks it without
+// waiting. Callers must compare its identity/content with their retained proof.
+func OpenLockedRegular(path string) (*os.File, error) {
+	fd, e := syscall.Open(path, syscall.O_RDWR|syscall.O_NOFOLLOW, 0)
+	if e != nil {
+		return nil, e
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if e = TryLockRegularFile(f); e != nil {
+		_ = f.Close()
+		return nil, e
+	}
+	return f, nil
+}

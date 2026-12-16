@@ -40,8 +40,8 @@ func preparedCommitFixture(t *testing.T) (*Workspace, WorkspaceInfo, CommitPlan)
 	return w, info, p
 }
 
-// The child is killed while holding the real native index inode. os.Exit and
-// returned errors cannot exercise this window because they run different cleanup.
+// The child is killed while holding the real native index inode. SIGKILL skips
+// deferred cleanup, unlike returned-error fault hooks. os.Exit(1) also skips defers.
 func TestCommitProcessDeathLockRecovery(t *testing.T) {
 	type childInput struct{ Root, Source, Identity, ID, Plan, Phase, Ready string }
 	if raw := os.Getenv("DK_COMMIT_DEATH_CHILD"); raw != "" {
