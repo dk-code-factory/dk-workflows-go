@@ -355,6 +355,25 @@ func TestDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *te
 	if status["state"] != "blocked" || report["prerequisite"] != "draft" || f.calls[f.id+"/implementation"] != 1 {
 		t.Fatal(status, f.calls)
 	}
+	plan, disposition, e := f.last.Workspace.ReconcileCommits(context.Background())
+	if e != nil || disposition != "applied" || len(plan.Paths) != 6 {
+		t.Fatal("all accepted kinds must enter real prepared commit", plan, disposition, e)
+	}
+	for path, wanted := range map[string]string{"modify.go": "after\n", "renamed.go": "before\n", "new/created.go": "created\n", "mode.go": "before\n"} {
+		data, e := tasks.Git(context.Background(), f.last.Directory, "show", plan.After.Head+":"+path)
+		if e != nil || string(data) != wanted {
+			t.Fatal("prepared Git blob differs", path, string(data), e)
+		}
+	}
+	for _, path := range []string{"delete.go", "rename.go"} {
+		if _, e := tasks.Git(context.Background(), f.last.Directory, "cat-file", "-e", plan.After.Head+":"+path); e == nil {
+			t.Fatal("owned deletion/rename source retained in commit", path)
+		}
+	}
+	modeInfo, e := os.Stat(filepath.Join(f.last.Directory, "mode.go"))
+	if e != nil || uint32(modeInfo.Mode().Perm()) != effects[4].Mode {
+		t.Fatal("physical full ordinary mode lost", modeInfo, e)
+	}
 	before, err := f.last.Effects.Read()
 	if err != nil {
 		t.Fatal(err)

@@ -68,6 +68,8 @@ type workspaceRecord struct {
 	Foreign           string             `json:"foreign,omitempty"`
 	ForeignPending    bool               `json:"foreign_pending,omitempty"`
 	Integration       string             `json:"integration,omitempty"`
+	Commit            string             `json:"commit_preparation,omitempty"`
+	SeriesBase        string             `json:"series_base,omitempty"`
 }
 
 const workspaceSchema = 2
@@ -163,7 +165,7 @@ func PrepareWorkspace(ctx context.Context, loc storage.Locations, id, source, id
 	if err != nil {
 		return nil, err
 	}
-	r := workspaceRecord{Schema: workspaceSchema, ID: id, Identity: identity, Source: source, Common: common, CommonIdentity: commonIdentity, Directory: filepath.Join(w.root, "checkout"), Branch: "refs/heads/dk-workflows/" + id, Base: snap.Head, SourceFingerprint: value.MustDigest(snap), SourceChanges: changes, State: "prepared", Owned: []string{}}
+	r := workspaceRecord{Schema: workspaceSchema, ID: id, Identity: identity, Source: source, Common: common, CommonIdentity: commonIdentity, Directory: filepath.Join(w.root, "checkout"), Branch: "refs/heads/dk-workflows/" + id, Base: snap.Head, SourceFingerprint: value.MustDigest(snap), SeriesBase: snap.Head, SourceChanges: changes, State: "prepared", Owned: []string{}}
 	if err = storage.Write(filepath.Join(w.root, "workspace.json"), r); err != nil {
 		return nil, err
 	}
@@ -244,6 +246,9 @@ func (r workspaceRecord) info() WorkspaceInfo {
 // Recover reconciles an interrupted create by exact branch reflog ownership and
 // native worktree registration. It never resets, stashes, cleans or imports dirt.
 func (w *Workspace) Recover(ctx context.Context, integrationAdmission ...bool) (WorkspaceInfo, error) {
+	if _, _, err := w.ReconcileCommits(ctx); err != nil {
+		return WorkspaceInfo{}, err
+	}
 	if _, err := w.ReconcileIntegration(ctx); err != nil {
 		var conflict *IntegrationConflictError
 		if !errors.As(err, &conflict) {
@@ -428,6 +433,17 @@ func (w *Workspace) verifyIdentity(ctx context.Context, r workspaceRecord) error
 		id = record.Plan.Previous
 	}
 
+	if r.Commit != "" {
+		cr, e := w.loadCommit(r.Commit)
+		if e != nil {
+			return e
+		}
+		p := cr.Plan
+		if (cr.State == "applying" || cr.State == "applied" || cr.State == "uncertain") && (r.Base == p.Before.Head || r.Base == p.After.Head) && strings.TrimSpace(string(raw)) == p.After.Head+"\x00dk-workflows commit "+p.ID {
+			marker = p.After.Head + "\x00dk-workflows commit " + p.ID
+		}
+	}
+
 	if err != nil || strings.TrimSpace(string(raw)) != marker {
 		return errors.New("workspace branch ownership changed")
 	}
@@ -487,6 +503,15 @@ func (w *Workspace) checkedSnapshot(ctx context.Context, boundary string) (Works
 	r, err := w.load()
 	if err != nil {
 		return WorkspaceSnapshot{}, err
+	}
+	if r.Commit != "" {
+		record, e := w.loadCommit(r.Commit)
+		if e != nil {
+			return WorkspaceSnapshot{}, e
+		}
+		if record.State == "applying" || record.State == "uncertain" {
+			return WorkspaceSnapshot{}, errors.New("commit preparation requires reconciliation")
+		}
 	}
 	if r.Integration != "" {
 		record, e := w.loadIntegration(r.Integration)
@@ -900,6 +925,16 @@ func (w *Workspace) validateHistory(r workspaceRecord) error {
 		m, err := w.readEvidence("receipts", receipt)
 		if err != nil {
 			return err
+		}
+		if raw, present := m["commit_preparation"]; present {
+			cr, e := w.loadCommit(value.String(raw))
+			if e != nil {
+				return e
+			}
+			p := cr.Plan
+			if (cr.State != "applied" && cr.State != "applying") || m["after"] != value.MustDigest(p.After) || m["before"] != value.MustDigest(p.Before) || m["previous"] != p.ReceiptBefore || !value.Equal(m["paths"], p.ReceiptPaths) {
+				return errors.New("commit receipt lost original provenance")
+			}
 		}
 		if raw, present := m["integration"]; present {
 			planRecord, e := w.loadIntegration(value.String(raw))

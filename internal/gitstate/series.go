@@ -163,7 +163,17 @@ func Series(ctx context.Context, directory, base, head string) (value.Map, error
 		if len(parts) != 7 || !utf8.Valid(data) {
 			return nil, errors.New("malformed commit evidence")
 		}
-		commits = append(commits, value.Map{"commit": string(parts[0]), "tree": string(parts[1]), "parents": strings.Fields(string(parts[2])), "author": value.Map{"name": string(parts[3]), "email": string(parts[4]), "date": string(parts[5])}, "message": string(parts[6])})
+		trailers, e := tasks.ControllerGit(ctx, directory, "", parts[6], "interpret-trailers", "--only-trailers", "--only-input")
+		if e != nil {
+			return nil, e
+		}
+		rawBlock := ""
+		if len(trailers) > 0 {
+			blocks := strings.Split(strings.TrimRight(string(parts[6]), "\n"), "\n\n")
+			rawBlock = blocks[len(blocks)-1]
+		}
+
+		commits = append(commits, value.Map{"commit": string(parts[0]), "tree": string(parts[1]), "parents": value.Clone(strings.Fields(string(parts[2]))), "author": value.Map{"name": string(parts[3]), "email": string(parts[4]), "date": string(parts[5])}, "message": string(parts[6]), "trailers": string(trailers), "trailer_block": rawBlock})
 	}
 	tree, err := Resolve(ctx, directory, h, "tree")
 	if err != nil {
@@ -181,5 +191,41 @@ func VerifyRewrite(original, candidate value.Map) error {
 	if len(value.List(original["commits"])) == 0 || len(value.List(candidate["commits"])) == 0 {
 		return errors.New("complete original and candidate series required")
 	}
+	before, after := value.List(original["commits"]), value.List(candidate["commits"])
+	if len(before) != len(after) {
+		return errors.New("rewrite requires complete one-to-one authorship/trailer mapping")
+	}
+	mapping := map[string]string{value.String(original["base"]): value.String(candidate["base"])}
+	for i, raw := range before {
+		a, b := value.Obj(raw), value.Obj(after[i])
+		if !oid.MatchString(value.String(a["commit"])) || !oid.MatchString(value.String(b["commit"])) || !value.Equal(a["author"], b["author"]) || !sameSeriesTrailers(a, b) {
+			return errors.New("rewrite changed authorship or exact trailer mapping")
+		}
+		mapping[value.String(a["commit"])] = value.String(b["commit"])
+	}
+	for i, raw := range before {
+		a, b := value.Obj(raw), value.Obj(after[i])
+		ap, bp := value.List(a["parents"]), value.List(b["parents"])
+		if len(ap) != len(bp) {
+			return errors.New("rewrite changed parent topology")
+		}
+		for j, p := range ap {
+			expected := mapping[value.String(p)]
+			if expected == "" {
+				expected = value.String(p)
+			}
+			if bp[j] != expected {
+				return errors.New("rewrite lost inherited parent mapping")
+			}
+		}
+	}
 	return nil
+}
+
+func sameSeriesTrailers(a, b value.Map) bool {
+	av, exists := a["trailers"]
+	if exists {
+		return value.Equal(av, b["trailers"]) && value.Equal(a["trailer_block"], b["trailer_block"])
+	}
+	return value.Equal(commitTrailers(value.String(a["message"])), commitTrailers(value.String(b["message"])))
 }

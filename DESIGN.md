@@ -1371,3 +1371,21 @@ repeating native work. Original captures, current gates and consumed allowances
 remain unchanged. Stale unapplied conflicts/resolutions use a separate
 superseded disposition, preserving incomplete originals and accepted proposals
 without treating them as complete postimages or authorizing stale output reuse.
+
+Commit preparation extends the existing workspace ledger with content-addressed
+plans, native assessment references and exact index/ref receipts. A HEAD-derived
+private index contains only current accepted owned postimages; the checkout
+index copy retains foreign entries. Whole-series validation precedes an exact
+ref CAS and owned-only index installation. Recovery observes original physical
+parents, file/index bytes and commit objects before another attempt. Mixed
+outcomes remain uncertain without replay or renewed task budgets.
+
+Bounded intermediate rewrite steps participate in compound action applicability
+without replacing current physical source observations. A dedicated sourced
+history-rewrite action permit is independent of ordinary commit authority.
+Every source commit maps to a resulting author/date/trailer identity, and the
+final tree equals the original plus accepted owned changes. Original/candidate
+private refs preserve recovery objects; receipts do not adopt unchanged foreign
+source paths. See [commit preparation](docs/commit-preparation.md) for supported
+policy syntax and explicit restrictive cases. Draft/publication/iteration
+controllers remain separate work.

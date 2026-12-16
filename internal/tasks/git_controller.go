@@ -147,3 +147,31 @@ func ControllerPushRejected(receipt value.Map, directory, remote, commit, ref, e
 	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
 	return len(lines) == 3 && strings.HasPrefix(lines[0], "To ") && len(lines[0]) > 3 && lines[1] == "!\t"+commit+":"+ref+"\t[rejected] (stale info)" && lines[2] == "Done"
 }
+
+// ControllerCommitTree constructs one immutable commit with its exact original
+// author identity. Git syntax/header injection is rejected before execution.
+func ControllerCommitTree(ctx context.Context, directory, tree, parent, message string, author value.Map) (string, error) {
+	name, email, date := value.String(author["name"]), value.String(author["email"]), value.String(author["date"])
+	for _, s := range []string{name, email, date} {
+		if !value.Text(s) || strings.ContainsAny(s, "\x00\r\n<>") {
+			return "", errors.New("invalid exact commit author identity")
+		}
+	}
+	if _, err := time.Parse(time.RFC3339, date); err != nil {
+		return "", err
+	}
+	command := exec.CommandContext(ctx, "git", "-C", directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "commit-tree", tree, "-p", parent)
+	command.Env = append(os.Environ(), "GIT_AUTHOR_NAME="+name, "GIT_AUTHOR_EMAIL="+email, "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_NAME=dk-workflows", "GIT_COMMITTER_EMAIL=commits@dk-workflows.invalid", "GIT_COMMITTER_DATE="+date)
+	command.Stdin = strings.NewReader(message)
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	raw, err := command.Output()
+	if err != nil {
+		return "", fmt.Errorf("commit-tree: %w: %s", err, stderr.String())
+	}
+	id := strings.TrimSpace(string(raw))
+	if !regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`).MatchString(id) {
+		return "", errors.New("invalid commit object result")
+	}
+	return id, nil
+}

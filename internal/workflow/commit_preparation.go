@@ -1,0 +1,609 @@
+package workflow
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// commitSettings consumes the existing scoped commit-policy/message settings.
+// An unsupported prose/provider policy is an explicit blocker; never fall back
+// to built-in behavior after configuration selected an unknown language.
+func (r *Runtime) commitSettings() (gitstate.CommitRules, string, error) {
+	var rules gitstate.CommitRules
+	if r.Engine == nil {
+		return rules, "", errors.New("commit preparation needs its owning engine")
+	}
+	split, e := r.Engine.Config.Effective("dk-workflows:dk-commit-split", r.Repository, r.Engine.Upstream, nil)
+	if e != nil {
+		return rules, "", e
+	}
+	message, e := r.Engine.Config.Effective("dk-workflows:dk-commit-message", r.Repository, r.Engine.Upstream, nil)
+	if e != nil {
+		return rules, "", e
+	}
+	rules = gitstate.CommitRules{MaxMessageLine: value.Int(message.Options["max_line_length"]), RequiredTrailers: []string{}, Grouping: "semantic"}
+	if raw := split.Options["policy"]; raw != nil {
+		policy := value.Obj(raw)
+		text := value.String(policy["prompt"])
+		if len(policy) != 1 || text == "" || len(text) > 64<<10 {
+			return rules, "", errors.New("commit policy requires supported bounded deterministic rules; provider/prose policy unresolved")
+		}
+		d := json.NewDecoder(strings.NewReader(text))
+		d.DisallowUnknownFields()
+		if e = d.Decode(&rules); e != nil {
+			return rules, "", fmt.Errorf("unsupported commit policy rules: %w", e)
+		}
+		if d.Decode(new(any)) != io.EOF {
+			return rules, "", errors.New("commit policy trailing/unknown data")
+		}
+	}
+	if e = rules.Validate(); e != nil {
+		return rules, "", e
+	}
+	return rules, value.MustDigest(value.Map{"split": split, "message": message, "rules": rules}), nil
+}
+func (r *Runtime) commitPreparationGate(request Request, scope gitstate.CommitScope) gitstate.CommitGate {
+	return func(ctx context.Context, p gitstate.CommitPlan, boundary string) error {
+		if e := r.verifyCommitAssessment(ctx, p); e != nil {
+			return e
+		}
+		rules, governing, e := r.commitSettings()
+		if e != nil {
+			return e
+		}
+		if !value.Equal(rules, scope.Rules) || governing != scope.Governing {
+			return errors.New("configured commit policy changed before effect; needs-refresh")
+		}
+		if r.Engine.DevelopmentGate != nil {
+			if e = r.Engine.DevelopmentGate(ctx, request); e != nil {
+				return e
+			}
+		}
+		if r.PR == "" {
+			if e = r.checkCommitRepository(ctx, scope.Base); e != nil {
+				return e
+			}
+		}
+		if r.PR != "" {
+			if _, e = r.ReconcileExternal(context.WithValue(ctx, sourceEffectLockedKey{}, true), "editing", request); e != nil {
+				return e
+			}
+		}
+		candidate, action, e := r.commitAction(ctx, request, scope, p, boundary)
+		if e != nil {
+			return e
+		}
+		if e = r.CheckDecisionAction(ctx, candidate, action); e != nil {
+			return e
+		}
+
+		if len(p.RewriteGroups) > 0 {
+			source, e := r.commitRewritePermit(ctx, candidate, action)
+			if e != nil {
+				return e
+			}
+			if p.RewriteSource != "" && p.RewriteSource != source {
+				return errors.New("rewrite source answer changed")
+			}
+		}
+		return nil
+	}
+}
+
+// PrepareDevelopmentCommits is reached after verified implementation, using a
+// read-only semantic child to propose groups/messages. Go owns every Git effect.
+func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request) (gitstate.CommitPlan, error) {
+	var plan gitstate.CommitPlan
+	if r.Workspace == nil || r.Engine == nil || r.Engine.Lifecycle == nil {
+		return plan, errors.New("owned retained workspace required for commit preparation")
+	}
+	retained, state, e := r.Workspace.ReconcileCommits(ctx)
+	if e != nil {
+		return plan, e
+	}
+	rules, governing, e := r.commitSettings()
+	if e != nil {
+		return plan, e
+	}
+	base, e := r.Workspace.CommitBase()
+	if e != nil {
+		return plan, e
+	}
+	if r.PR == "" && r.API != nil && !strings.HasPrefix(r.Repository, "path:") {
+		base, e = r.defaultRevision(ctx)
+		if e != nil {
+			return plan, e
+		}
+	}
+	if r.PR != "" {
+		pin, e := r.ReconcileExternal(ctx, "editing", request)
+		if e != nil {
+			return plan, e
+		}
+		base = pin.Pull.BaseTip
+	}
+	scope := gitstate.CommitScope{Task: request.ID + "/commit-preparation", Base: base, Governing: governing, Rules: rules}
+	if retained.Task == scope.Task && (state == "applied" || state == "prepared" || state == "not-applied") {
+		if retained.Governing != governing || !value.Equal(retained.Rules, rules) || retained.Base != base {
+			return plan, errors.New("retained commit policy/base changed; needs-refresh")
+		}
+		if state == "applied" {
+			if e = r.verifyCommitAssessment(ctx, retained); e != nil {
+				return plan, e
+			}
+			if e = r.Workspace.Check(ctx, "staging"); e != nil {
+				return plan, e
+			}
+			_, e = gitstate.ValidateCommitSeries(ctx, r.Directory, base, retained.After.Head, rules)
+			if e != nil {
+				return retained, e
+			}
+			return retained, r.checkPreparedCommitResult(ctx, request, scope, retained)
+		}
+		return r.applyPreparedCommits(ctx, request, scope, retained.ID)
+	}
+	before, paths, e := r.Workspace.CommitChanges(ctx)
+	if e != nil {
+		return plan, e
+	}
+	if len(paths) == 0 && base == before.Head {
+		return plan, nil
+	}
+	series := value.Map{"base": base, "head": before.Head, "commits": []any{}}
+	if base != before.Head {
+		series, e = gitstate.Series(ctx, r.Directory, base, before.Head)
+		if e != nil {
+			return plan, e
+		}
+	}
+	inputs := value.Map{"owned_changes": paths, "workspace": before, "whole_series": series, "commit_rules": rules, "configuration": governing}
+	child := Request{ID: scope.Task, Role: "reviewer", Invocation: config.Invocation{Skill: "dk-workflows:dk-commit-message", Instructions: "Assess the complete supplied existing commit series and exact accepted owned paths. Return complete groups [{paths:[exact owned paths],message:string}] covering each owned path exactly once. Apply every configured grouping/size/message/trailer rule, preserve authorship/trailers and inherited commits. If the existing whole series needs splitting/grouping/message repair, return rewrite_groups [{sources:[original commit IDs],changes:[{path,content,mode,delete}],message}] covering every original author/date/trailer and identical intended final tree. Use source accepted-owned for current accepted uncommitted changes; preserve all original source mappings as well. This requires separate sourced history-rewrite permission. Do not execute Git or modify files. Return evidence, concerns and required completion checklist. Unsupported or contradictory rules must remain incomplete.", Agent: request.Invocation.Agent, Required: true}, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, Checklist: tasks.CompletionChecklist(), policyRoot: request.ID, policyOrigins: []string{request.ID, scope.Task}}
+	var groups []gitstate.CommitGroup
+	var rewrite []gitstate.RewriteGroup
+	child.Validate = func(report value.Map) error {
+		if len(value.List(report["concerns"])) > 0 {
+			return errors.New("commit assessment has unresolved concerns")
+		}
+		if raw, ok := report["rewrite_groups"]; ok {
+			data, e := json.Marshal(raw)
+			if e != nil {
+				return e
+			}
+			d := json.NewDecoder(bytes.NewReader(data))
+			d.DisallowUnknownFields()
+			if e = d.Decode(&rewrite); e != nil {
+				return e
+			}
+			if len(rewrite) == 0 {
+				return errors.New("empty rewrite proposal")
+			}
+
+			return nil
+		}
+		if len(paths) == 0 && report["groups"] != nil && len(value.List(report["groups"])) == 0 {
+			return nil
+		}
+		if len(value.List(report["groups"])) == 0 {
+			return errors.New("commit assessment requires groups")
+		}
+		raw, e := json.Marshal(report["groups"])
+		if e != nil {
+			return e
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		return d.Decode(&groups)
+	}
+	out, e := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
+	if e != nil || !outcomeSatisfied(out) {
+		return plan, errors.Join(e, errors.New("whole-series commit assessment unfinished"))
+	}
+	if e = child.Validate(out.Report); e != nil {
+		return plan, e
+	}
+	current, e := r.Workspace.Snapshot(ctx)
+	if e != nil || !value.Equal(before, current) {
+		return plan, errors.New("consumed commit evidence changed during assessment")
+	}
+	scope.Assessment = value.Obj(value.Clone(out.NativeEvidence))
+	if len(scope.Assessment) == 0 {
+		return plan, errors.New("commit assessment lacks original native evidence")
+	}
+	preview := gitstate.CommitPlan{Assessment: scope.Assessment, Task: scope.Task, Base: base, Before: before, Paths: paths, Groups: groups, RewriteGroups: rewrite}
+	if len(rewrite) > 0 {
+		preview.Groups = []gitstate.CommitGroup{}
+		set := map[string]bool{}
+		for _, path := range paths {
+			set[path] = true
+		}
+		for _, g := range rewrite {
+			for _, c := range g.Changes {
+				set[c.Path] = true
+			}
+		}
+		preview.Paths = []string{}
+		for path := range set {
+			preview.Paths = append(preview.Paths, path)
+		}
+		sort.Strings(preview.Paths)
+	}
+	if e = r.prepareCommitActions(ctx, request, scope, preview); e != nil {
+		return plan, e
+	}
+	gate := r.commitPreparationGate(request, scope)
+	if len(rewrite) > 0 {
+		candidate, action, e := r.commitAction(ctx, request, scope, preview, "commit")
+		if e != nil {
+			return plan, e
+		}
+		source, e := r.commitRewritePermit(ctx, candidate, action)
+		if e != nil {
+			return plan, e
+		}
+		plan, e = r.Workspace.PlanRewrite(ctx, scope, rewrite, source, gate)
+		if e != nil {
+			return plan, e
+		}
+		return r.applyPreparedCommits(ctx, request, scope, plan.ID)
+	}
+	if len(paths) == 0 {
+		_, e = gitstate.ValidateCommitSeries(ctx, r.Directory, base, before.Head, rules)
+		return plan, e
+	}
+	plan, e = r.Workspace.PlanCommits(ctx, scope, groups, gate)
+	if e != nil {
+		return plan, e
+	}
+	return r.applyPreparedCommits(ctx, request, scope, plan.ID)
+}
+
+func (r *Runtime) commitAction(ctx context.Context, request Request, scope gitstate.CommitScope, p gitstate.CommitPlan, boundary string) (Request, policies.Action, error) {
+	changes := []policies.Change{}
+	modes := map[string]uint32{}
+	raw, e := tasks.Git(ctx, r.Directory, "--no-replace-objects", "ls-tree", "-r", "-z", p.Before.Head)
+	if e != nil {
+		return request, policies.Action{}, e
+	}
+	for _, entry := range bytes.Split(raw, []byte{0}) {
+		header, path, ok := bytes.Cut(entry, []byte{'\t'})
+		if !ok {
+			continue
+		}
+		mode := uint32(0644)
+		if strings.HasPrefix(string(header), "100755 ") {
+			mode = 0755
+		}
+		modes[string(path)] = mode
+	}
+	for _, path := range p.Paths {
+		old, e := tasks.Git(ctx, r.Directory, "--no-replace-objects", "show", p.Before.Head+":"+path)
+		c := policies.Change{Path: path, Kind: "modify"}
+		if e == nil {
+			c.Before = value.Hash(old)
+			c.BeforeMode = modes[path]
+		} else {
+			if _, present := modes[path]; present {
+				return request, policies.Action{}, errors.New("tracked commit blob unavailable")
+			}
+			c.Kind = "add"
+		}
+		file := p.Before.Files[path]
+		if file.Kind == "" || file.Kind == "missing" {
+			c.Kind = "delete"
+		} else {
+			c.After = file.Hash
+			c.AfterMode = 0644
+			if file.Mode != nil {
+				c.AfterMode = *file.Mode
+			} else if file.Executable {
+				c.AfterMode = 0755
+			}
+		}
+		if c.Before == c.After && c.BeforeMode != c.AfterMode {
+			c.Kind = "mode"
+		}
+		changes = append(changes, c)
+	}
+	filtered := commitRenameChanges(changes)
+	candidate := request
+	candidate.ID = scope.Task
+	if candidate.policyRoot == "" {
+		candidate.policyRoot = request.ID
+	}
+	candidate.policyOrigins = appendPolicyOrigins(candidate.policyOrigins, request.ID, scope.Task)
+	if candidate.Invocation.Skill == config.DevelopSkill {
+		candidate.Invocation.Skill = "dk-workflows:dk-commit-message"
+		candidate.Role = "implementation"
+	}
+	candidate.Inputs = value.Merge(request.Inputs, value.Map{"commit_preparation": value.Map{"task": scope.Task, "base": scope.Base, "governing": scope.Governing, "groups": p.Groups, "paths": p.Paths, "before": value.MustDigest(p.Before), "rewrite_groups": p.RewriteGroups}})
+	candidate, e = r.attachDevelopment(ctx, candidate)
+	if e != nil {
+		return candidate, policies.Action{}, e
+	}
+	candidate = r.bindActionGate(candidate, ctx)
+	steps, e := r.rewriteStepChanges(ctx, p)
+	if e != nil {
+		return candidate, policies.Action{}, e
+	}
+	return candidate, policies.Action{Boundary: boundary, Changes: filtered, Steps: steps, Evidence: value.MustDigest(candidate.Inputs["commit_preparation"])}, nil
+}
+func (r *Runtime) commitRewritePermit(ctx context.Context, request Request, action policies.Action) (string, error) {
+	g := request.actionGate
+	if g == nil {
+		return "", errors.New("rewrite lacks current action authority")
+	}
+	evidence, e := g.evidence(ctx, request)
+	if e != nil {
+		return "", e
+	}
+	action.Evidence = value.MustDigest(value.Map{"effect": action.Evidence, "consumed": evidence})
+	c := policyWriteContext(request, nil)
+	c.Evidence = evidence
+	source, err := policies.RequiredActionPermit(ctx, g.control, request.DecisionPolicies, g.resolver, c, action, "history-rewrite")
+	if err == nil {
+		return source, nil
+	}
+	if request.DecisionPolicies != nil {
+		for _, b := range request.DecisionPolicies.Bindings {
+			if b.Policy.ID == "history-rewrite" {
+				return "", err
+			}
+		}
+	}
+	if a := request.development; a != nil && g.originalResolver != nil {
+		original := a.request(request)
+		c = policyWriteContext(original, nil)
+		c.Evidence = evidence
+		return policies.RequiredActionPermit(ctx, a.Control, a.Original.SelectedPolicies, *g.originalResolver, c, action, "history-rewrite")
+	}
+	return "", err
+}
+func (r *Runtime) prepareCommitActions(ctx context.Context, request Request, scope gitstate.CommitScope, p gitstate.CommitPlan) error {
+	for _, phase := range []string{"stage", "commit"} {
+		candidate, action, e := r.commitAction(ctx, request, scope, p, phase)
+		if e != nil {
+			return e
+		}
+		g := candidate.actionGate
+		for _, original := range []bool{false, true} {
+			profile, resolver, selected := candidate.DecisionPolicies, g.resolver, candidate
+			if original {
+				if candidate.development == nil {
+					continue
+				}
+				profile, resolver = candidate.development.Original.SelectedPolicies, *g.originalResolver
+				selected = candidate.development.request(candidate)
+			}
+			ids, e := policies.ActionAssessmentPolicies(profile, resolver, policyWriteContext(selected, nil), action)
+			if e != nil {
+				return e
+			}
+			proposed := map[string]string{}
+			if len(ids) > 0 {
+				for _, c := range action.Changes {
+					if c.After != "" {
+						data, _, e := storage.ReadRegular(filepath.Join(r.Directory, c.Path), 8<<20)
+						if e != nil {
+							return e
+						}
+						proposed[c.Path] = string(data)
+					}
+				}
+			}
+			for _, id := range ids {
+				if _, e = r.AssessDecisionAction(ctx, candidate, action, proposed, id, original); e != nil {
+					return e
+				}
+			}
+		}
+		if e = r.CheckDecisionAction(ctx, candidate, action); e != nil {
+			return e
+		}
+		if len(p.RewriteGroups) > 0 {
+			if _, e = r.commitRewritePermit(ctx, candidate, action); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Runtime) verifyCommitAssessment(ctx context.Context, p gitstate.CommitPlan) error {
+	if len(p.Assessment) == 0 {
+		return errors.New("commit preparation lost original semantic evidence")
+	}
+	original, e := tasks.ValidateNativeReceipt(ctx, r.Locations, p.Task, p.Assessment)
+	if e != nil {
+		return e
+	}
+	report, e := value.StructuredReport(value.String(original["text"]))
+	if e != nil {
+		return e
+	}
+	if e = tasks.ValidateChecklistReport(tasks.CompletionChecklist(), report); e != nil {
+		return e
+	}
+	if report["complete"] != true || len(value.List(report["concerns"])) > 0 {
+		return errors.New("commit assessment incomplete")
+	}
+	var selected any = p.Groups
+	if len(p.RewriteGroups) > 0 {
+		selected = p.RewriteGroups
+		if !value.Equal(report["rewrite_groups"], value.Clone(selected)) {
+			return errors.New("rewrite groups differ from original native assessment")
+		}
+	} else if !value.Equal(report["groups"], value.Clone(selected)) {
+		return errors.New("commit groups differ from original native assessment")
+	}
+	return nil
+}
+
+func (r *Runtime) checkCommitRepository(ctx context.Context, base string) error {
+	if strings.HasPrefix(r.Repository, "path:") {
+		return nil
+	}
+	if r.API == nil {
+		return errors.New("current repository write permission unavailable")
+	}
+	parts := strings.Split(strings.TrimPrefix(r.Repository, "remote:"), "/")
+	if len(parts) != 3 {
+		return errors.New("commit repository identity unavailable")
+	}
+	metadata, e := r.API.Call(ctx, "GET", "repos/"+parts[1]+"/"+parts[2], nil)
+	if e != nil {
+		return e
+	}
+	if value.Obj(value.Obj(metadata)["permissions"])["push"] != true {
+		return errors.New("current repository write permission unavailable")
+	}
+	actual, e := r.defaultRevision(ctx)
+	if e != nil {
+		return e
+	}
+	if actual != base {
+		return errors.New("commit target moved; refresh affected preparation")
+	}
+	return nil
+}
+
+func (r *Runtime) rewriteStepChanges(ctx context.Context, p gitstate.CommitPlan) ([][]policies.Change, error) {
+	result := [][]policies.Change{}
+	if len(p.RewriteGroups) == 0 {
+		return result, nil
+	}
+	type state struct {
+		hash string
+		mode uint32
+	}
+	states := map[string]state{}
+	raw, e := tasks.Git(ctx, r.Directory, "--no-replace-objects", "ls-tree", "-r", "-z", p.Base)
+	if e != nil {
+		return nil, e
+	}
+	modes := map[string]uint32{}
+	for _, entry := range bytes.Split(raw, []byte{0}) {
+		header, path, ok := bytes.Cut(entry, []byte{'\t'})
+		if !ok {
+			continue
+		}
+		modes[string(path)] = 0644
+		if strings.HasPrefix(string(header), "100755 ") {
+			modes[string(path)] = 0755
+		}
+	}
+	for _, path := range p.Paths {
+		if mode, exists := modes[path]; exists {
+			data, e := tasks.Git(ctx, r.Directory, "--no-replace-objects", "show", p.Base+":"+path)
+			if e != nil {
+				return nil, e
+			}
+			states[path] = state{value.Hash(data), mode}
+		}
+	}
+	for _, group := range p.RewriteGroups {
+		changes := []policies.Change{}
+		for _, edit := range group.Changes {
+			old := states[edit.Path]
+			c := policies.Change{Path: edit.Path, Kind: "modify", Before: old.hash, BeforeMode: old.mode}
+			if edit.Delete {
+				if old.hash == "" {
+					return nil, errors.New("rewrite deletes absent intermediate resource")
+				}
+				c.Kind = "delete"
+				delete(states, edit.Path)
+			} else {
+				c.After = value.Hash([]byte(edit.Content))
+				c.AfterMode = edit.Mode
+				if old.hash == "" {
+					c.Kind = "add"
+				} else if old.hash == c.After && old.mode != c.AfterMode {
+					c.Kind = "mode"
+				}
+				states[edit.Path] = state{c.After, c.AfterMode}
+			}
+			changes = append(changes, c)
+		}
+		result = append(result, commitRenameChanges(changes))
+	}
+	return result, nil
+}
+
+func commitRenameChanges(changes []policies.Change) []policies.Change {
+	removed := map[int]bool{}
+	for i := range changes {
+		if changes[i].Kind != "add" {
+			continue
+		}
+		for j := range changes {
+			if changes[j].Kind == "delete" && !removed[j] && changes[j].Before == changes[i].After {
+				changes[i].Kind = "rename"
+				changes[i].PreviousPath = changes[j].Path
+				changes[i].Before = changes[j].Before
+				changes[i].BeforeMode = changes[j].BeforeMode
+				removed[j] = true
+				break
+			}
+		}
+	}
+	filtered := []policies.Change{}
+	for i, c := range changes {
+		if !removed[i] {
+			filtered = append(filtered, c)
+		}
+	}
+	return filtered
+}
+
+func (r *Runtime) applyPreparedCommits(ctx context.Context, request Request, scope gitstate.CommitScope, id string) (gitstate.CommitPlan, error) {
+	p, e := r.Workspace.ApplyCommits(ctx, id, r.commitPreparationGate(request, scope), nil)
+	if e != nil {
+		return p, e
+	}
+	return p, r.checkPreparedCommitResult(ctx, request, scope, p)
+}
+func (r *Runtime) checkPreparedCommitResult(ctx context.Context, request Request, scope gitstate.CommitScope, p gitstate.CommitPlan) error {
+	if e := gitstate.VerifyPreparedCommit(ctx, r.Directory, p); e != nil {
+		return e
+	}
+	head, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if e != nil || head != p.After.Head {
+		return errors.New("prepared commit head advanced; refresh whole-series evidence")
+	}
+	if r.PR != "" {
+		pin, e := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+		if e != nil {
+			return e
+		}
+		if e = github.RequireWriteAccess(ctx, r.API, pin.Pull); e != nil {
+			return e
+		}
+		if pin.Pull.BaseTip != scope.Base {
+			return errors.New("target moved after local commit; refresh whole-series evidence")
+		}
+		if _, e = tasks.Git(ctx, r.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", pin.Pull.Head, head); e != nil {
+			return errors.New("remote moved after local commit; reconcile original accepted effect before dependent work")
+		}
+	} else if e = r.checkCommitRepository(ctx, scope.Base); e != nil {
+		return e
+	}
+	candidate, action, e := r.commitAction(ctx, request, scope, p, "commit")
+	if e != nil {
+		return e
+	}
+	return checkActionAuthorities(ctx, candidate, action)
+}

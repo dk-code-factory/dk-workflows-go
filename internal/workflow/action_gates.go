@@ -214,7 +214,7 @@ func checkActionAuthorities(ctx context.Context, request Request, action policie
 	if action.Changes != nil {
 		paths = []string{}
 		kinds = []string{}
-		for _, change := range action.Changes {
+		for _, change := range action.Effects() {
 			paths = append(paths, change.Endpoints()...)
 			kinds = append(kinds, change.Kinds()...)
 		}

@@ -48,13 +48,44 @@ func (c Change) Kinds() []string {
 }
 
 type Action struct {
-	Paths    []string `json:"paths,omitempty"` // current targets for non-source publications
-	Boundary string   `json:"boundary"`
-	Changes  []Change `json:"changes"` // nil is unknown, empty is known no source effects
-	Evidence string   `json:"evidence"`
+	Steps    [][]Change `json:"steps,omitempty"` // controller-owned intermediate index/commit effects
+	Paths    []string   `json:"paths,omitempty"` // current targets for non-source publications
+	Boundary string     `json:"boundary"`
+	Changes  []Change   `json:"changes"` // nil is unknown, empty is known no source effects
+	Evidence string     `json:"evidence"`
+}
+
+// Effects keeps intermediate content identities separate from current physical
+// source observations while matching every path/kind in the complete operation.
+func (a Action) Effects() []Change {
+	if len(a.Steps) == 0 {
+		return a.Changes
+	}
+	out := append([]Change{}, a.Changes...)
+	for _, step := range a.Steps {
+		out = append(out, step...)
+	}
+	return out
 }
 
 func (a Action) Validate() error {
+	if len(a.Steps) > 128 {
+		return errors.New("action exceeds bounded intermediate steps")
+	}
+	total := len(a.Changes)
+	for _, step := range a.Steps {
+		total += len(step)
+		if total > 256 {
+			return errors.New("intermediate action requires bounded subdivision")
+		}
+		if step == nil {
+			return errors.New("unknown intermediate change set")
+		}
+		if e := (Action{Boundary: a.Boundary, Changes: step, Evidence: a.Evidence}).Validate(); e != nil {
+			return e
+		}
+	}
+
 	switch a.Boundary {
 	case "apply", "stage", "commit", "push", "ready", "publication":
 	default:
@@ -155,7 +186,7 @@ func (a Assessment) validate() error {
 	return errors.New("unresolved semantic action assessment")
 }
 func actionContext(c Context, a Action) Context {
-	c.Effects = a.Changes
+	c.Effects = a.Effects()
 	c.Boundary = a.Boundary
 	c.Evidence = value.MustDigest(value.Map{"consumed": c.Evidence, "action": a})
 	c.Paths = a.Paths
@@ -164,7 +195,7 @@ func actionContext(c Context, a Action) Context {
 		c.Paths = []string{}
 		c.ChangeKinds = []string{}
 	}
-	for _, change := range a.Changes {
+	for _, change := range c.Effects {
 		c.Paths = append(c.Paths, change.Endpoints()...)
 		c.ChangeKinds = append(c.ChangeKinds, change.Kinds()...)
 	}
@@ -493,4 +524,55 @@ func SelectedAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Re
 // AssessmentScope is supplied only by a controller after deriving the action.
 func AssessmentScope(c Context, a Action, p Policy) string {
 	return value.MustDigest(scopedActionContext(p, actionContext(c, a)))
+}
+
+// RequiredActionPermit consumes a dedicated sourced action permission. Generic
+// workflow/commit permission and semantic non-applicability cannot satisfy it.
+// The caller must still check all other currently applicable policies.
+func RequiredActionPermit(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, a Action, policyID string) (string, error) {
+	if p == nil || w == nil {
+		return "", errors.New("separate sourced " + policyID + " permission required")
+	}
+	found := false
+	for _, b := range p.Bindings {
+		if b.Policy.ID == policyID {
+			found = true
+		}
+	}
+	if !found {
+		return "", errors.New("separate sourced " + policyID + " permission required")
+	}
+	if err := CheckAction(ctx, w, p, r, c, a); err != nil {
+		return "", err
+	}
+	c = actionContext(c, a)
+	s, err := Read(ctx, w)
+	if err != nil {
+		return "", err
+	}
+	for _, b := range p.Bindings {
+		if b.Policy.ID != policyID {
+			continue
+		}
+		relevant, err := actionRelevant(r, b, c)
+		if err != nil {
+			return "", err
+		}
+		if !relevant {
+			continue
+		}
+		scope, err := r.retainedActionScope(s, b, c)
+		if err != nil {
+			return "", err
+		}
+		q, ok := s.Questions[questionID(b.Policy.ID, governing(b), scope)]
+		if !ok || q.Purpose != "action" || q.Answer == nil || !q.Answer.Permit {
+			return "", errors.New("exact sourced " + policyID + " action permission required")
+		}
+		if err = validateQuestionOriginal(w, q); err != nil {
+			return "", err
+		}
+		return q.Answer.Source, nil
+	}
+	return "", errors.New("dedicated permission does not cover this exact action")
 }

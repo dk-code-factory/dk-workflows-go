@@ -26,6 +26,8 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	commitReport                       func(value.Map) value.Map
+	requestText                        string
 	beforeDevelop                      func(*Runtime)
 	implementationFault                func(string) error
 	implementationEffects              []fileEffect
@@ -220,6 +222,12 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 					second["id"], second["scope"] = "secondary", "whole issue secondary evidence"
 					report["rubrics"] = append(value.List(report["rubrics"]), second)
 				}
+			case strings.HasSuffix(assignment, "/commit-preparation"):
+				paths := value.List(inputs["owned_changes"])
+				report = value.Merge(report, value.Map{"groups": []any{value.Map{"paths": paths, "message": "Prepare accepted implementation\n"}}, "concerns": []any{}})
+				if f.commitReport != nil {
+					report = value.Merge(report, f.commitReport(inputs))
+				}
 			case strings.Contains(assignment, "/comparison-"):
 				a, b := issueSolution("a", "alternative", 90), issueSolution("b", "smallest", 60)
 				if inputs["rubric"] == "secondary" {
@@ -332,6 +340,9 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 		request, issue := "Implement https://github.com/o/r/issues/7. Ask before implementation changes.", "https://github.com/o/r/issues/7"
 		if f.originless {
 			request, issue = "Repair parser. Ask before implementation changes.", ""
+		}
+		if f.requestText != "" {
+			request = f.requestText
 		}
 		policy := policies.Policy{ID: "implementation", Source: policies.Source{Kind: "request", Quote: "Ask before implementation changes."}, Instruction: "Ask before implementation changes.", Scope: policies.Scope{Modes: []string{"implementation"}}, Interpretation: "structured"}
 		if f.policy != nil {

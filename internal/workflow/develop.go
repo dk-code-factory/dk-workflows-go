@@ -677,6 +677,15 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if r.Effects == nil || r.Workspace == nil {
 		return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation requires its task store and owned workspace", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
 	}
+	if plan, state, e := r.Workspace.ReconcileCommits(ctx); e != nil {
+		return developmentBlocked(request, "commit-preparation", nil), e
+	} else if plan.Task == request.ID+"/commit-preparation" && (state == "applied" || state == "prepared" || state == "not-applied") {
+		prepared, e := r.PrepareDevelopmentCommits(ctx, request)
+		if e != nil {
+			return developmentBlocked(request, "commit-preparation", nil), e
+		}
+		return developmentBlocked(request, "draft", value.Map{"reason": "owned commits verified; draft publication controller is not yet available", "commits": prepared, "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+	}
 	if err := r.ReconcileImplementationEffects(ctx); err != nil {
 		return developmentBlocked(request, "implementation", nil), err
 	}
@@ -704,7 +713,11 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err = r.verifyDevelopmentGoverning(ctx, proof, request.Validation); err != nil {
 		return developmentBlocked(request, "alternatives", nil), err
 	}
-	return developmentBlocked(request, "draft", value.Map{"reason": "implementation effects verified; draft publication controller is not yet available", "implementation": out, "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+	prepared, err := r.PrepareDevelopmentCommits(ctx, request)
+	if err != nil {
+		return developmentBlocked(request, "commit-preparation", value.Map{"implementation": out}), err
+	}
+	return developmentBlocked(request, "draft", value.Map{"reason": "owned commits verified; draft publication controller is not yet available", "implementation": out, "commits": prepared, "alternatives": proof, "implementation_prerequisite_verified": true}), nil
 }
 
 // Historical reports and native receipts remain immutable. These compact pins

@@ -556,3 +556,8 @@ pushes under original permissions. See [external integration](docs/external-inte
 and [implementation effects](docs/implementation-effects.md). Submodules, unsupported file types, non-UTF-8 paths and
 files over 64 MiB fail closed. The controller bounds its inventory to 100,000
 files; ordinary fixtures use native temporary Git repositories and no providers.
+
+Owned development edits now pass through [commit preparation](docs/commit-preparation.md)
+before the draft boundary. Go stages through private indexes, validates the whole
+series and journals exact ref/index outcomes. Separately authorized bounded
+rewrites preserve the intended tree and original author/trailer mapping.
