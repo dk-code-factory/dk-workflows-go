@@ -101,7 +101,34 @@ func (r Resolver) resolveResource(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	physical, err := storage.ResolveExisting(filepath.Join(root, filepath.FromSlash(name)))
+	candidate := filepath.Join(root, filepath.FromSlash(name))
+	physical, err := storage.ResolveExisting(candidate)
+	// A bounded selector can name a future child of an ordinary file. Resolve
+	// the existing ancestor, retaining the suffix and every alias check; this
+	// establishes a route, never permission to replace that parent.
+	if storage.IsNotDirectory(err) {
+		probe := filepath.Dir(candidate)
+		for {
+			resolved, e := storage.ResolveExisting(probe)
+			if e == nil {
+				suffix, re := filepath.Rel(probe, candidate)
+				if re != nil {
+					return "", re
+				}
+				physical = filepath.Join(resolved, suffix)
+				err = nil
+				break
+			}
+			if !storage.IsNotDirectory(e) {
+				return "", e
+			}
+			next := filepath.Dir(probe)
+			if next == probe {
+				return "", e
+			}
+			probe = next
+		}
+	}
 	if err != nil {
 		return "", err
 	}

@@ -25,19 +25,34 @@ import (
 type integrationLiveFixture struct {
 	head, target, base, event, source, remote string
 	onRead                                    func(string)
+	refReads                                  map[string]int
 }
 
 func (f *integrationLiveFixture) api(_ context.Context, method, path string, _ value.Map) (any, error) {
+	// Refresh exactly the ref consumed by this response. Repository permission,
+	// status and unsupported routes do not consume either ref. All observation
+	// hooks still run at the same boundary, after its current ref read.
 	if f.remote != "" {
-		head, e := gitstate.Resolve(context.Background(), f.remote, "refs/heads/topic", "commit")
-		if e != nil {
-			return nil, e
+		read := func(ref string) (string, error) {
+			if f.refReads != nil {
+				f.refReads[ref]++
+			}
+			return gitstate.Resolve(context.Background(), f.remote, ref, "commit")
 		}
-		target, e := gitstate.Resolve(context.Background(), f.remote, "refs/heads/main", "commit")
-		if e != nil {
-			return nil, e
+		if path == "repos/o/r/pulls/1" || path == "repos/o/r/git/ref/heads/topic" || strings.Contains(path, "/check-runs?") {
+			head, e := read("refs/heads/topic")
+			if e != nil {
+				return nil, e
+			}
+			f.head = head
 		}
-		f.head, f.target = head, target
+		if path == "repos/o/r/git/ref/heads/main" {
+			target, e := read("refs/heads/main")
+			if e != nil {
+				return nil, e
+			}
+			f.target = target
+		}
 	}
 	if f.onRead != nil {
 		f.onRead(path)
@@ -2077,5 +2092,119 @@ func TestExternalIntegrationRejectedPushRefreshesConcurrentBaseMovement(t *testi
 	}
 	if _, err = r.ObserveBoundary(ctx, "mark-ready", request); err != nil || len(counts) != 2 {
 		t.Fatal("base refresh repeated publication", err)
+	}
+}
+
+func TestExternalIntegrationTrackedTopologyFourBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, boundary := range []string{"editing", "ci", "publication", "mark-ready"} {
+		t.Run(boundary, func(t *testing.T) {
+			t.Parallel()
+			ctx := integrationTestContext(t)
+			r, f, request := integrationRuntime(t)
+			if boundary == "editing" {
+				request.ID = tasks.ID()
+				request.DecisionPolicies = policyFixture(t, r.Locations, r.Repository, "a", false)
+				r.Engine.Lifecycle = repairControl(t, r.Locations, request.ID, request.DecisionPolicies)
+				if err := r.Engine.Lifecycle.Admit(ctx, "original topology workflow"); err != nil {
+					t.Fatal(err)
+				}
+				integrationDecisionWorker(r)
+			}
+			git := func(args ...string) string {
+				t.Helper()
+				raw, err := tasks.Git(ctx, f.source, args...)
+				if err != nil {
+					t.Fatal(args, err)
+				}
+				return strings.TrimSpace(string(raw))
+			}
+			publish := func() {
+				t.Helper()
+				git("add", ".")
+				git("-c", "user.name=Foreign Author", "-c", "user.email=foreign@example.invalid", "commit", "--quiet", "-m", "External topology\n\nSigned-off-by: Foreign Author <foreign@example.invalid>")
+				git("push", "--quiet", "file://"+f.remote, "HEAD:refs/heads/topic")
+			}
+			// Two consecutive observations exercise both directions in each actual route.
+			for _, reverse := range []bool{false, true} {
+				pin, err := r.ObserveBoundary(ctx, boundary, request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if reverse {
+					git("rm", "-r", "a")
+					if err = os.WriteFile(filepath.Join(f.source, "a"), []byte("replacement file\n"), 0644); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					git("rm", "a")
+					if err = os.MkdirAll(filepath.Join(f.source, "a", "nested"), 0755); err != nil {
+						t.Fatal(err)
+					}
+					if err = os.WriteFile(filepath.Join(f.source, "a", "nested", "b"), []byte("replacement nested\n"), 0644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				publish()
+				err = r.CheckBoundary(ctx, boundary, pin, request)
+				if boundary == "editing" {
+					if err == nil {
+						t.Fatal("topology bypassed current permission")
+					}
+					if n := permitActionQuestions(t, r); n != 3 {
+						t.Fatal("missing topology phase permission", reverse, n, err)
+					}
+					err = r.CheckBoundary(ctx, boundary, pin, request)
+				}
+				if err == nil || !strings.Contains(err.Error(), "head_changed") {
+					t.Fatal("old evidence or compatible integration failure", reverse, err)
+				}
+				if _, err = r.ObserveBoundary(ctx, boundary, request); err != nil {
+					t.Fatal("current boundary did not progress", reverse, err)
+				}
+				head, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+				if err != nil || head != f.head {
+					t.Fatal(head, f.head, err)
+				}
+				if err = r.Workspace.Check(ctx, "publication"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestExternalIntegrationFixtureReadsEachConsumedRef(t *testing.T) {
+	t.Parallel()
+	ctx := integrationTestContext(t)
+	_, f, _ := integrationRuntime(t)
+	f.refReads = map[string]int{}
+	calls := []string{}
+	f.onRead = func(path string) { calls = append(calls, path) }
+	for _, path := range []string{"repos/o/r", "repos/o/r/pulls?state=all", "repos/o/r/commits/old/status?per_page=100"} {
+		if _, e := f.api(ctx, "GET", path, nil); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if len(f.refReads) != 0 || len(calls) != 3 {
+		t.Fatal("unconsumed ref work or lost observation stimulus", f.refReads, calls)
+	}
+	integrationPush(t, f, "a", "current first head\n")
+	first := f.head
+	pull, e := f.api(ctx, "GET", "repos/o/r/pulls/1", nil)
+	if e != nil || value.Obj(value.Obj(pull)["head"])["sha"] != first {
+		t.Fatal("pull consumed cached head", e)
+	}
+	integrationPush(t, f, "b", "current second head\n")
+	second := f.head
+	ref, e := f.api(ctx, "GET", "repos/o/r/git/ref/heads/topic", nil)
+	if e != nil || value.Obj(value.Obj(ref)["object"])["sha"] != second || second == first {
+		t.Fatal("ref consumed cached head", e)
+	}
+	if _, e = f.api(ctx, "GET", "repos/o/r/git/ref/heads/main", nil); e != nil {
+		t.Fatal(e)
+	}
+	if f.refReads["refs/heads/topic"] != 2 || f.refReads["refs/heads/main"] != 1 || len(calls) != 6 {
+		t.Fatal("exact consumed refs/hooks lost", f.refReads, calls)
 	}
 }

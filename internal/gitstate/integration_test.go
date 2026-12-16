@@ -1062,3 +1062,428 @@ func TestIntegrationForeignChangeBlocksPendingOriginalRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func integrationTopologyFixture(t *testing.T, reverse bool) (*Workspace, string, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	r, err := w.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		out, e := tasks.Git(ctx, r.Source, args...)
+		if e != nil {
+			t.Fatal(args, e)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if reverse {
+		git("rm", "a")
+		if err = os.MkdirAll(filepath.Join(r.Source, "a", "nested"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(r.Source, "a", "nested", "b"), []byte("original nested\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", ".")
+		git("-c", "user.name=Original", "-c", "user.email=original@example.invalid", "commit", "--quiet", "-m", "Nested original")
+		base = git("rev-parse", "HEAD")
+		// Prepare a new managed checkout from the nested original.
+		w, err = PrepareWorkspace(ctx, storage.Locations{Home: t.TempDir()}, strings.Repeat("f", 32), r.Source, value.Hash([]byte(t.Name())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, e := w.Recover(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		dir = info.Directory
+		git("rm", "-r", "a")
+		if err = os.WriteFile(filepath.Join(r.Source, "a"), []byte("replacement file\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		git("rm", "a")
+		if err = os.MkdirAll(filepath.Join(r.Source, "a", "nested"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"b", "c"} {
+			if err = os.WriteFile(filepath.Join(r.Source, "a", "nested", name), []byte(name+" replacement\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	git("add", ".")
+	git("-c", "user.name=Foreign Author", "-c", "user.email=foreign@example.invalid", "commit", "--quiet", "-m", "External topology\n\nCo-authored-by: Peer <peer@example.invalid>")
+	head := git("rev-parse", "HEAD")
+	return w, dir, base, head
+}
+
+func TestIntegrationTrackedTopologyReplacement(t *testing.T) {
+	t.Parallel()
+	for _, reverse := range []bool{false, true} {
+		t.Run(fmt.Sprint("reverse=", reverse), func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			w, dir, base, head := integrationTopologyFixture(t, reverse)
+			ours := base
+			if reverse {
+				ours = integrationExternal(t, w, base, "b", "committed own branch\n")
+				first, e := w.PlanIntegration(ctx, integrationSource(ours, base))
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, e = w.ApplyIntegration(ctx, first.ID, integrationAllow, nil); e != nil {
+					t.Fatal(e)
+				}
+			}
+			// Foreign index/working bytes and a separately owned dirty overlay
+			// remain separate from the external topology commit.
+			before, e := w.Snapshot(ctx)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = os.WriteFile(filepath.Join(dir, "b"), []byte("owned staged\n"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if _, e = tasks.Git(ctx, dir, "add", "b"); e != nil {
+				t.Fatal(e)
+			}
+			if e = os.WriteFile(filepath.Join(dir, "b"), []byte("owned working\n"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e = os.Chmod(filepath.Join(dir, "b"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			after, e := inspectWorkspaceWithModes(ctx, dir, &before)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = w.AcceptOwned(ctx, before, after, []string{"b"}); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.WriteFile(filepath.Join(dir, "foreign"), []byte("foreign staged\n"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if _, e := tasks.Git(ctx, dir, "add", "foreign"); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.WriteFile(filepath.Join(dir, "foreign"), []byte("foreign unstaged\n"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.WriteFile(filepath.Join(dir, "untracked"), []byte("foreign untracked\n"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e = os.Chmod(filepath.Join(dir, "foreign"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			originalIndex, e := tasks.Git(ctx, dir, "ls-files", "--stage", "-v", "--", "b", "foreign")
+			if e != nil {
+				t.Fatal(e)
+			}
+
+			plan, e := w.PlanIntegration(ctx, integrationSource(head, base))
+			if e != nil {
+				t.Fatal("compatible tracked topology planning", e)
+			}
+			result, e := w.ApplyIntegration(ctx, plan.ID, integrationAllow, nil)
+			if e != nil || result.Head != plan.Commit {
+				t.Fatal("compatible tracked topology apply", result, e)
+			}
+			got, e := Resolve(ctx, dir, "HEAD", "commit")
+			if e != nil || got != plan.Commit {
+				t.Fatal(got, e)
+			}
+			if reverse {
+				parents, e := tasks.Git(ctx, dir, "rev-list", "--parents", "-n", "1", "HEAD")
+				if e != nil || len(strings.Fields(string(parents))) != 3 {
+					t.Fatal("topology fixture did not integrate real divergence", string(parents), e)
+				}
+				for _, ancestor := range []string{ours, head} {
+					if _, e = tasks.Git(ctx, dir, "merge-base", "--is-ancestor", ancestor, "HEAD"); e != nil {
+						t.Fatal("divergent topology ancestry lost", e)
+					}
+				}
+				data, e := os.ReadFile(filepath.Join(dir, "a"))
+				if e != nil || string(data) != "replacement file\n" {
+					t.Fatal(string(data), e)
+				}
+			} else {
+				for _, name := range []string{"b", "c"} {
+					data, e := os.ReadFile(filepath.Join(dir, "a", "nested", name))
+					if e != nil || string(data) != name+" replacement\n" {
+						t.Fatal(string(data), e)
+					}
+				}
+			}
+			currentIndex, e := tasks.Git(ctx, dir, "ls-files", "--stage", "-v", "--", "b", "foreign")
+			if e != nil || string(currentIndex) != string(originalIndex) {
+				t.Fatal("topology adopted foreign/owned index", e)
+			}
+			for path, want := range map[string]string{"foreign": "foreign unstaged\n", "untracked": "foreign untracked\n", "b": "owned working\n"} {
+				data, e := os.ReadFile(filepath.Join(dir, path))
+				info, se := os.Stat(filepath.Join(dir, path))
+				if e != nil || se != nil || string(data) != want || info.Mode().Perm() != 0600 {
+					t.Fatal("lost unrelated bytes/mode", path, e, se)
+				}
+			}
+			message, e := tasks.Git(ctx, dir, "show", "-s", "--format=%an%n%B", head)
+			if e != nil || !strings.Contains(string(message), "Foreign Author") || !strings.Contains(string(message), "Co-authored-by: Peer") {
+				t.Fatal("foreign authorship/trailer lost", e)
+			}
+			if _, e = tasks.Git(ctx, dir, "merge-base", "--is-ancestor", base, head); e != nil {
+				t.Fatal("original DAG lost", e)
+			}
+			if e = w.Check(ctx, "publication"); e != nil {
+				t.Fatal(e)
+			}
+		})
+	}
+}
+
+func TestIntegrationTopologyInterruptionAndPhysicalProof(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		reverse bool
+		point   string
+		damage  bool
+		want    string
+	}{
+		{"no-effect", false, "before-effects", false, "not-applied"},
+		{"created-parent", false, "after-directory:a", false, "uncertain"},
+		{"removed-parent", true, "after-directory:a/nested", false, "uncertain"},
+		{"complete-forward", false, "after-ref", false, "applied"},
+		{"complete-reverse", true, "after-ref", false, "applied"},
+		{"replaced-parent", false, "after-ref", true, "uncertain"},
+		{"mode-parent", false, "after-ref", false, "uncertain"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			w, dir, base, head := integrationTopologyFixture(t, test.reverse)
+			plan, e := w.PlanIntegration(ctx, integrationSource(head, base))
+			if e != nil {
+				t.Fatal(e)
+			}
+			hits := 0
+			_, e = w.ApplyIntegration(ctx, plan.ID, integrationAllow, func(point string) error {
+				if point != test.point {
+					return nil
+				}
+				hits++
+				return errors.New("lost topology response")
+			})
+			if e == nil || hits != 1 {
+				t.Fatal("fault missed", hits, e)
+			}
+			if test.damage {
+				if e = os.Rename(filepath.Join(dir, "a"), filepath.Join(t.TempDir(), "original")); e != nil {
+					t.Fatal(e)
+				}
+				if e = os.MkdirAll(filepath.Join(dir, "a", "nested"), 0755); e != nil {
+					t.Fatal(e)
+				}
+				for _, name := range []string{"b", "c"} {
+					if e = os.WriteFile(filepath.Join(dir, "a", "nested", name), []byte(name+" replacement\n"), 0644); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
+			if test.name == "mode-parent" {
+				if e = os.Chmod(filepath.Join(dir, "a"), 0700); e != nil {
+					t.Fatal(e)
+				}
+			}
+			// Reopen the retained workspace without executing a source or Git effect.
+			reopened := *w
+			result, e := reopened.ReconcileIntegration(ctx)
+			if result.State != test.want || (e != nil) != (test.want == "uncertain") {
+				t.Fatal(result, e)
+			}
+			before, readErr := os.ReadFile(filepath.Join(w.root, "integrations", plan.ID+".json"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			again, againErr := reopened.ReconcileIntegration(ctx)
+			if again.State != test.want || (againErr != nil) != (test.want == "uncertain") {
+				t.Fatal(again, againErr)
+			}
+			after, readErr := os.ReadFile(filepath.Join(w.root, "integrations", plan.ID+".json"))
+			if readErr != nil || string(before) != string(after) {
+				t.Fatal("recovery rewrote original effect proof", readErr)
+			}
+			if test.want == "uncertain" {
+				if _, e = reopened.ApplyIntegration(ctx, plan.ID, integrationAllow, nil); e == nil {
+					t.Fatal("partial/unproven topology replayed")
+				}
+			}
+			if test.want == "applied" {
+				if e = reopened.Check(ctx, "publication"); e != nil {
+					t.Fatal(e)
+				}
+				if got, e := Resolve(ctx, dir, "HEAD", "commit"); e != nil || got != head {
+					t.Fatal(got, e)
+				}
+			}
+		})
+	}
+}
+
+func TestIntegrationTopologyRejectsForeignDirectoryContents(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"untracked", "ignored", "empty-directory", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			w, dir, base, head := integrationTopologyFixture(t, true)
+			path := filepath.Join(dir, "a", "nested", "blocked")
+			switch kind {
+			case "empty-directory":
+				if e := os.Mkdir(path, 0700); e != nil {
+					t.Fatal(e)
+				}
+			case "symlink":
+				if e := os.Symlink(t.TempDir(), path); e != nil {
+					t.Fatal(e)
+				}
+			default:
+				if e := os.WriteFile(path, []byte("foreign content"), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if kind == "ignored" {
+				raw, e := tasks.Git(ctx, dir, "rev-parse", "--git-path", "info/exclude")
+				if e != nil {
+					t.Fatal(e)
+				}
+				exclude := strings.TrimSpace(string(raw))
+				if !filepath.IsAbs(exclude) {
+					exclude = filepath.Join(dir, exclude)
+				}
+				if e = os.MkdirAll(filepath.Dir(exclude), 0700); e != nil {
+					t.Fatal(e)
+				}
+				if e = os.WriteFile(exclude, []byte("blocked\n"), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			original, e := os.Lstat(path)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = w.PlanIntegration(ctx, integrationSource(head, base)); e == nil {
+				t.Fatal("foreign directory endpoint adopted", kind)
+			}
+			current, e := os.Lstat(path)
+			if e != nil || !os.SameFile(original, current) || original.Mode() != current.Mode() {
+				t.Fatal("foreign blocker changed", e)
+			}
+			if got, e := Resolve(ctx, dir, "HEAD", "commit"); e != nil || got != base {
+				t.Fatal(got, e)
+			}
+		})
+	}
+}
+
+func TestIntegrationTopologyParentFileReplacementBlocksBeforeEffects(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base, head := integrationTopologyFixture(t, false)
+	plan, e := w.PlanIntegration(ctx, integrationSource(head, base))
+	if e != nil {
+		t.Fatal(e)
+	}
+	original := filepath.Join(t.TempDir(), "original-parent")
+	path := filepath.Join(dir, "a")
+	info, e := os.Stat(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Rename(path, original); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(path, []byte("a\n"), info.Mode().Perm()); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chmod(path, info.Mode().Perm()); e != nil {
+		t.Fatal(e)
+	}
+	gates := 0
+	_, e = w.ApplyIntegration(ctx, plan.ID, func(context.Context, IntegrationPlan, string) error { gates++; return nil }, nil)
+	if e == nil || gates != 0 {
+		t.Fatal("same-byte foreign parent replacement admitted", gates, e)
+	}
+	if got, e := Resolve(ctx, dir, "HEAD", "commit"); e != nil || got != base {
+		t.Fatal(got, e)
+	}
+	// Restoring the original inode restores its original evidence; the foreign
+	// replacement remains retained separately instead of being discarded.
+	foreign := filepath.Join(t.TempDir(), "foreign-parent")
+	if e = os.Rename(path, foreign); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Rename(original, path); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = w.ApplyIntegration(ctx, plan.ID, integrationAllow, nil); e != nil {
+		t.Fatal(e)
+	}
+	data, e := os.ReadFile(foreign)
+	if e != nil || string(data) != "a\n" {
+		t.Fatal("foreign replacement discarded", e)
+	}
+}
+
+func TestIntegrationLegacyParentPlanRetainsIdentityAndRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	head := integrationExternal(t, w, base, "a", "legacy external\n")
+	plan, e := w.PlanIntegration(ctx, integrationSource(head, base))
+	if e != nil {
+		t.Fatal(e)
+	}
+	// The shipped original v1 format used raw device:inode directory identities.
+	// Retain that exact older representation, without inventing mode knowledge.
+	for path := range plan.Parents {
+		identity, e := storage.DirectoryIdentity(filepath.Join(dir, filepath.FromSlash(path)))
+		if e != nil {
+			t.Fatal(e)
+		}
+		plan.Parents[path] = identity
+	}
+	r, e := w.load()
+	if e != nil {
+		t.Fatal(e)
+	}
+	plan, e = w.retainIntegrationPlan(ctx, &r, plan, "prepared")
+	if e != nil {
+		t.Fatal(e)
+	}
+	original, e := os.ReadFile(w.integrationPath(plan.ID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(string(original), "Directories") {
+		t.Fatal("legacy optional topology field was synthesized")
+	}
+	if _, e = w.ApplyIntegration(ctx, plan.ID, integrationAllow, func(point string) error {
+		if point == "after-ref" {
+			return errors.New("lost legacy response")
+		}
+		return nil
+	}); e == nil {
+		t.Fatal("fault missed")
+	}
+	result, e := w.ReconcileIntegration(ctx)
+	if e != nil || result.State != "applied" || result.Head != head {
+		t.Fatal(result, e)
+	}
+	if e = w.Check(ctx, "publication"); e != nil {
+		t.Fatal(e)
+	}
+}

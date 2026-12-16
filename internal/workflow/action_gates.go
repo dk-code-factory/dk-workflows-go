@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -291,7 +292,7 @@ func prepareActionTransition(ctx context.Context, request Request, action polici
 				allowed[path] = true
 			}
 			for parent := filepath.ToSlash(filepath.Dir(c.Path)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
-				if _, exists := before.Resources[parent]; !exists {
+				if _, exists := before.Resources[parent]; !exists || integrationRemovedDirectory(parent, before.Resources[parent], effects) {
 					allowed[parent] = true
 				}
 			}
@@ -325,7 +326,7 @@ func prepareActionTransition(ctx context.Context, request Request, action polici
 					break
 				}
 			}
-			if !value.Equal(expected, current.Resources[path]) {
+			if !value.Equal(expected, current.Resources[path]) && !integrationTopologyResource(path, before.Resources[path], current.Resources[path], effects) {
 				return nil, errors.New("source differs from authorized transition postimage")
 			}
 		}
@@ -364,4 +365,41 @@ func prepareActionTransition(ctx context.Context, request Request, action polici
 		}
 		return nil
 	}, nil
+}
+
+// Structural transitions are derived from the same exact file endpoints. The
+// workspace separately pins original inodes and inventories and records its own
+// directory effects. This capability only recognizes their bounded intermediate
+// absence or planned directory postimage; other resources remain exact.
+func integrationRemovedDirectory(path string, before any, effects []policies.Change) bool {
+	if value.Obj(before)["kind"] != "directory" {
+		return false
+	}
+	for _, effect := range effects {
+		if effect.Before == "" && effect.After != "" && strings.HasPrefix(path+"/", effect.Path+"/") {
+			return true
+		}
+	}
+	return false
+}
+func integrationTopologyResource(path string, before, current any, effects []policies.Change) bool {
+	if integrationRemovedDirectory(path, before, effects) && current == nil {
+		return true
+	}
+	for _, effect := range effects {
+		if effect.Path != path {
+			continue
+		}
+		if effect.After == "" {
+			for _, child := range effects {
+				if child.Before == "" && child.After != "" && strings.HasPrefix(child.Path, path+"/") {
+					return current == nil || value.Equal(current, value.Map{"kind": "directory", "mode": uint32(0755)})
+				}
+			}
+		}
+		if effect.Before == "" && effect.After != "" && value.Obj(before)["kind"] == "directory" && current == nil {
+			return true
+		}
+	}
+	return false
 }

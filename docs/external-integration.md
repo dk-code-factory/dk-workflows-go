@@ -29,6 +29,18 @@ conditional link. Existing directory modes remain untouched; new parents use
 `0755`. Observations and cooperating locks cannot exclude arbitrary outside
 writers between filesystem operations.
 
+Ordinary tracked file/directory replacements also integrate: `a` can become
+`a/nested/b`, and the reverse can replace that tracked subtree with `a`.
+Deletions run before creations. The retained intent includes original directory
+identities, ordinary modes and exact child inventories. A directory can be
+removed only when every leaf is an exact planned deletion and it is empty at
+removal; unrelated empty directories, ignored/untracked children and aliases
+block the transition. Created and removed parent observations are retained before
+later effects. Recovery checks final parent identities and modes as well as the
+files, index and ref. Partial topology effects remain uncertain and cannot replay.
+Original and final snapshots each retain their own full-mode pins, including
+endpoints deleted by the topology change. Existing plan formats remain readable.
+
 Changed consumed source, PR evidence, decisions, setup and knowledge invalidate
 only affected assignments and dependents. Explicit source-local tasks with no
 moving PR inputs can reuse unchanged original work. An active SDK editor can

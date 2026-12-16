@@ -264,6 +264,13 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 			}
 			return nil
 		}
+		// The immutable phase intent is already captured by this controller-only
+		// token. Consume it only after all fresh lifecycle, permission, original
+		// repair/source and development checks above; do not rederive Git blobs
+		// merely to discard them when the exact existing intent is consumed.
+		if consume := transitions[phase]; consume != nil {
+			return consume(call)
+		}
 		changes := []policies.Change{}
 		proposed := map[string]string{}
 		phaseChanges, e := gitstate.IntegrationPhaseChanges(call, r.Directory, plan, phase)
@@ -295,9 +302,6 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 		}
 		candidate := request
 		candidate.Inputs = value.Merge(request.Inputs, value.Map{"external_integration": value.Map{"id": plan.ID, "ours": plan.Ours, "theirs": plan.Theirs, "target": plan.Target, "base": plan.Base, "tree": plan.Tree, "repair_evidence": plan.RepairEvidence, "repair_history": plan.RepairHistory, "remote": plan.Evidence}})
-		if consume := transitions[phase]; consume != nil {
-			return consume(call)
-		}
 		var prepareErr error
 		candidate, prepareErr = r.attachDevelopment(call, candidate)
 		if prepareErr != nil {
@@ -308,7 +312,10 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 		if prepareErr == nil {
 			transitions[phase] = consume
 		}
-		return prepareErr
+		if prepareErr != nil {
+			return fmt.Errorf("integration %s authority: %w", phase, prepareErr)
+		}
+		return nil
 	}
 	// Every sourced phase permit must exist before the first active effect.
 	var permissionErr error

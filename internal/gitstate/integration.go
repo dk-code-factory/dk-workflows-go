@@ -59,6 +59,7 @@ type IntegrationPlan struct {
 	RepairOutputs                                                               map[string]IntegrationFile
 	RepairHistory                                                               []string `json:",omitempty"`
 	ForeignPreserved                                                            []string
+	Directories                                                                 map[string]IntegrationDirectory `json:",omitempty"`
 	Parents                                                                     map[string]string
 }
 type IntegrationResult struct {
@@ -781,6 +782,13 @@ func filePermission(f FileState) uint32 {
 	return 0644
 }
 func (w *Workspace) retainIntegrationPlan(ctx context.Context, r *workspaceRecord, plan IntegrationPlan, state string) (IntegrationPlan, error) {
+	if plan.Directories == nil {
+		var err error
+		plan.Directories, err = integrationDirectories(r.Directory, plan.Changes)
+		if err != nil {
+			return plan, err
+		}
+	}
 	if plan.Parents == nil {
 		var err error
 		plan.Parents, err = integrationParents(r.Directory, plan.Changes)
@@ -847,7 +855,20 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 	if err != nil {
 		return result, err
 	}
-	release, err := LockSourceEdits(ctx, filepath.Dir(filepath.Dir(w.root)), r.Directory, paths)
+	lockPaths := []string{}
+	for _, path := range paths {
+		blocked := false
+		for _, other := range paths {
+			if strings.HasPrefix(path, other+"/") {
+				blocked = true
+				break
+			}
+		}
+		if !blocked {
+			lockPaths = append(lockPaths, path)
+		}
+	}
+	release, err := LockSourceEdits(ctx, filepath.Dir(filepath.Dir(w.root)), r.Directory, lockPaths)
 	if err != nil {
 		return result, err
 	}
@@ -892,9 +913,26 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 	if err != nil || !value.Equal(current, plan.Before) {
 		return result, errors.Join(err, errors.New("integration preimage changed"))
 	}
-	parents, parentErr := integrationParents(r.Directory, plan.Changes)
-	if parentErr != nil || !value.Equal(parents, plan.Parents) {
+	observedParents, parentErr := integrationParents(r.Directory, plan.Changes)
+	sameKeys := len(observedParents) == len(plan.Parents)
+	for path := range observedParents {
+		if _, ok := plan.Parents[path]; !ok {
+			sameKeys = false
+		}
+	}
+	if parentErr != nil || !sameKeys {
 		return result, errors.Join(parentErr, errors.New("integration original parent identities changed"))
+	}
+	if err = verifyIntegrationParents(r.Directory, plan.Parents); err != nil {
+		return result, err
+	}
+	parents := map[string]string{}
+	for path, identity := range plan.Parents {
+		parents[path] = identity
+	}
+	directories, directoryErr := integrationDirectories(r.Directory, plan.Changes)
+	if directoryErr != nil || !value.Equal(directories, plan.Directories) {
+		return result, errors.Join(directoryErr, errors.New("integration original directory topology changed"))
 	}
 	if err = gate(ctx, plan, "apply"); err != nil {
 		return result, err
@@ -913,7 +951,25 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 			return fail(err)
 		}
 	}
-	for _, c := range plan.Changes {
+	topologyObserved := func(point string) error {
+		record.AfterParents = parents
+		if e := w.saveIntegration(record); e != nil {
+			return e
+		}
+		if fault != nil {
+			return fault(point)
+		}
+		return nil
+	}
+	ordered := integrationEffectOrder(plan.Changes)
+	directoriesRemoved := false
+	for _, c := range ordered {
+		if c.AfterHash != "" && !directoriesRemoved {
+			if err = removeIntegrationDirectories(ctx, r.Directory, plan, parents, gate, topologyObserved); err != nil {
+				return fail(err)
+			}
+			directoriesRemoved = true
+		}
 		if err = ctx.Err(); err != nil {
 			return fail(err)
 		}
@@ -921,7 +977,7 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 			return fail(err)
 		}
 		if c.BeforeHash != c.AfterHash || c.BeforeMode != c.AfterMode {
-			if err = applyIntegrationFile(ctx, r.Directory, c, parents); err != nil {
+			if err = applyIntegrationFile(ctx, r.Directory, c, parents, topologyObserved); err != nil {
 				return fail(err)
 			}
 		}
@@ -931,13 +987,14 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 			}
 		}
 	}
+
 	// Preserve every unrelated index entry, flag and staged blob. Input records
 	// replace only the explicitly planned paths.
 	if err = gate(ctx, plan, "stage"); err != nil {
 		return fail(err)
 	}
 	var input bytes.Buffer
-	for _, c := range plan.Changes {
+	for _, c := range ordered {
 		state := plan.After.Files[c.Path]
 		mode, blob := "0", strings.Repeat("0", len(plan.Ours))
 		if len(state.Index) > 0 {
@@ -1012,7 +1069,7 @@ func integrationParents(dir string, changes []IntegrationChange) (map[string]str
 	parents := map[string]string{}
 	for _, c := range changes {
 		for p := filepath.Dir(filepath.Join(dir, filepath.FromSlash(c.Path))); ; p = filepath.Dir(p) {
-			resolved, err := storage.ResolveExisting(p)
+			resolved, err := integrationPhysicalParent(p)
 			if err != nil || resolved != p {
 				return nil, errors.Join(err, errors.New("integration parent aliases are restrictive"))
 			}
@@ -1020,9 +1077,21 @@ func integrationParents(dir string, changes []IntegrationChange) (map[string]str
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				return nil, errors.New("integration parent escapes workspace")
 			}
-			id, err := storage.DirectoryIdentity(p)
+			id, err := integrationParentIdentity(p)
 			if err != nil && !os.IsNotExist(err) {
 				return nil, err
+			}
+			if strings.HasPrefix(id, "file:") {
+				planned := false
+				for _, effect := range changes {
+					if effect.Path == filepath.ToSlash(rel) && effect.BeforeHash != "" && effect.AfterHash == "" {
+						planned = true
+						break
+					}
+				}
+				if !planned {
+					return nil, errors.New("integration parent file is not a planned deletion")
+				}
 			}
 			parents[filepath.ToSlash(rel)] = id
 			if p == dir {
@@ -1035,18 +1104,22 @@ func integrationParents(dir string, changes []IntegrationChange) (map[string]str
 func verifyIntegrationParents(dir string, parents map[string]string) error {
 	for rel, expected := range parents {
 		path := filepath.Join(dir, filepath.FromSlash(rel))
-		current, err := storage.DirectoryIdentity(path)
-		if expected == "" && os.IsNotExist(err) {
+		current, err := integrationParentIdentity(path)
+		// Retained pre-topology plans used the original device:inode shape.
+		if expected != "" && !strings.HasPrefix(expected, "file:") && !strings.HasPrefix(expected, "dir:") {
+			current, err = storage.DirectoryIdentity(path)
+		}
+		if expected == "" && current == "" && err == nil {
 			continue
 		}
-		resolved, resolveErr := storage.ResolveExisting(path)
+		resolved, resolveErr := integrationPhysicalParent(path)
 		if err != nil || resolveErr != nil || resolved != path || current != expected {
 			return errors.Join(err, resolveErr, errors.New("integration parent identity changed"))
 		}
 	}
 	return nil
 }
-func applyIntegrationFile(ctx context.Context, dir string, c IntegrationChange, parents map[string]string) error {
+func applyIntegrationFile(ctx context.Context, dir string, c IntegrationChange, parents map[string]string, observed func(string) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1083,7 +1156,13 @@ func applyIntegrationFile(ctx context.Context, dir string, c IntegrationChange, 
 		if err := verifyIntegrationParents(dir, parents); err != nil {
 			return err
 		}
-		return os.Remove(path)
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+		if _, ok := parents[c.Path]; ok {
+			parents[c.Path] = ""
+		}
+		return nil
 	}
 	raw, err := integrationBlob(ctx, dir, c.After)
 	if err != nil || value.Hash(raw) != c.AfterHash {
@@ -1118,8 +1197,8 @@ func applyIntegrationFile(ctx context.Context, dir string, c IntegrationChange, 
 		if e != nil {
 			return e
 		}
-		observed, e := opened.Stat()
-		if e == nil && observed.IsDir() && os.SameFile(created, observed) {
+		openedInfo, e := opened.Stat()
+		if e == nil && openedInfo.IsDir() && os.SameFile(created, openedInfo) {
 			e = opened.Chmod(0755)
 		} else {
 			e = errors.Join(e, errors.New("integration created parent replaced"))
@@ -1129,8 +1208,11 @@ func applyIntegrationFile(ctx context.Context, dir string, c IntegrationChange, 
 			return errors.Join(e, closeErr)
 		}
 		rel, _ := filepath.Rel(dir, missing[i])
-		parents[filepath.ToSlash(rel)], err = storage.DirectoryIdentity(missing[i])
+		parents[filepath.ToSlash(rel)], err = integrationParentIdentity(missing[i])
 		if err != nil {
+			return err
+		}
+		if err = observed("after-directory:" + filepath.ToSlash(rel)); err != nil {
 			return err
 		}
 	}
@@ -1167,9 +1249,16 @@ func applyIntegrationFile(ctx context.Context, dir string, c IntegrationChange, 
 		if err = os.Link(temp.Name(), path); err != nil {
 			return err
 		}
-		return os.Remove(temp.Name())
+		if err = os.Remove(temp.Name()); err != nil {
+			return err
+		}
+	} else if err = os.Rename(temp.Name(), path); err != nil {
+		return err
 	}
-	return os.Rename(temp.Name(), path)
+	if _, ok := parents[c.Path]; ok {
+		parents[c.Path], err = integrationParentIdentity(path)
+	}
+	return err
 }
 func (w *Workspace) acceptIntegration(ctx context.Context, r *workspaceRecord, record integrationRecord) error {
 	plan := record.Plan
@@ -1245,21 +1334,24 @@ func (w *Workspace) ReconcileIntegration(ctx context.Context) (IntegrationResult
 	if record.State == "prepared" || record.State == "not-applied" || record.State == "resolved" || record.State == "superseded" {
 		return result, nil
 	}
-	current, err := inspectWorkspaceWithModes(ctx, r.Directory, &p.After)
-	if err != nil {
-		return result, err
-	}
-	if value.Equal(current, p.After) && record.AfterParents != nil && verifyIntegrationParents(r.Directory, record.AfterParents) == nil {
+	current, afterErr := inspectWorkspaceWithModes(ctx, r.Directory, &p.After)
+	if afterErr == nil && value.Equal(current, p.After) && record.AfterParents != nil && verifyIntegrationParents(r.Directory, record.AfterParents) == nil {
 		if err = w.acceptIntegration(ctx, &r, record); err != nil {
 			return result, err
 		}
 		record.State = "applied"
 		record.Error = ""
-	} else if value.Equal(current, p.Before) && r.Base == p.Ours && verifyIntegrationParents(r.Directory, p.Parents) == nil {
-		record.State = "not-applied"
 	} else {
-		record.State = "uncertain"
-		record.Error = "integration files/index/ref differ from both original preimage and intended postimage; no replay"
+		// Deleted endpoints need their original full-mode pins for a no-effect
+		// observation; postimage pins intentionally no longer contain them.
+		before, beforeErr := inspectWorkspaceWithModes(ctx, r.Directory, &p.Before)
+		if beforeErr == nil && value.Equal(before, p.Before) && r.Base == p.Ours && verifyIntegrationParents(r.Directory, p.Parents) == nil {
+			record.State = "not-applied"
+			record.Error = ""
+		} else {
+			record.State = "uncertain"
+			record.Error = "integration files/topology/index/ref differ from both original preimage and intended postimage; no replay"
+		}
 	}
 	if err = w.saveIntegration(record); err != nil {
 		return result, err

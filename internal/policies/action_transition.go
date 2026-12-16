@@ -3,6 +3,7 @@ package policies
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -98,11 +99,13 @@ func (a *ActionTransition) observed(binding Binding, current *SourceObservations
 				expected.Exists = effect.After != ""
 				expected.Hash = effect.After
 				expected.Mode = effect.AfterMode
+				expected.Kind = ""
+				expected.Children = nil
 				found = true
 				break
 			}
 		}
-		if !found || !value.Equal(expected, now) {
+		if (!found || !value.Equal(expected, now)) && !topologySourceTransition(before, now, a.effects) {
 			return nil, errors.New("source differs from exact authorized transaction preimage/postimage")
 		}
 	}
@@ -138,4 +141,104 @@ func ActionAssessmentPolicies(p *Profile, r Resolver, c Context, a Action) ([]st
 		}
 	}
 	return selected, nil
+}
+
+func topologySourceTransition(before, now SourceObservation, effects []Change) bool {
+	if before.Path != now.Path || before.Physical != now.Physical || !topologyEndpoint(effects, before.Path) {
+		return false
+	}
+	if now.Kind == "directory" {
+		if before.Kind != "directory" {
+			valid := false
+			for _, effect := range effects {
+				if effect.Path == before.Path && effect.After == "" && effect.Before == before.Hash && effect.BeforeMode == before.Mode {
+					valid = true
+				}
+			}
+			if !valid {
+				return false
+			}
+		}
+		if before.Kind == "directory" {
+			if now.Mode != before.Mode {
+				return false
+			}
+		} else if now.Mode != 0755 {
+			return false
+		}
+		old := map[string]bool{}
+		for _, child := range before.Children {
+			old[child] = true
+		}
+		current := map[string]bool{}
+		for _, child := range now.Children {
+			current[child] = true
+		}
+		for child := range old {
+			if current[child] {
+				continue
+			}
+			allowed := false
+			for _, effect := range effects {
+				if effect.Before != "" && effect.After == "" && (strings.HasPrefix(effect.Path, before.Path+"/"+child+"/") || effect.Path == before.Path+"/"+child) {
+					allowed = true
+				}
+			}
+			if !allowed {
+				return false
+			}
+		}
+		for child := range current {
+			if old[child] {
+				continue
+			}
+			allowed := false
+			for _, effect := range effects {
+				if effect.After != "" && (effect.Path == before.Path+"/"+child || strings.HasPrefix(effect.Path, before.Path+"/"+child+"/")) {
+					allowed = true
+				}
+			}
+			if !allowed {
+				return false
+			}
+		}
+		return true
+	}
+	if !now.Exists && before.Kind == "directory" {
+		for _, effect := range effects {
+			if effect.After != "" && effect.Path == before.Path {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *ActionTransition) permitsBlockedDeletion(parent, path, hash string, mode uint32) bool {
+	created, deleted := false, false
+	for _, effect := range a.effects {
+		if effect.Path == parent && effect.Before == "" && effect.After == hash && effect.AfterMode == mode {
+			created = true
+		}
+		if effect.Path == path && effect.Before != "" && effect.After == "" {
+			deleted = true
+		}
+	}
+	if !created || !deleted {
+		return false
+	}
+	for _, sources := range a.original {
+		if sources == nil {
+			continue
+		}
+		directory, leaf := false, false
+		for _, entry := range sources.Entries {
+			directory = directory || entry.Path == parent && entry.Kind == "directory"
+			leaf = leaf || entry.Path == path && entry.Exists && entry.Kind == ""
+		}
+		if directory && leaf {
+			return true
+		}
+	}
+	return false
 }
