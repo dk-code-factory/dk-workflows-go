@@ -525,9 +525,11 @@ func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
 	// fixture builds. On two-CPU race runners that contention can consume its
 	// entire 20-second execution bound before the tiny test reaches completion.
 	// Scheduling changes neither the broker path nor any deadline/receipt check.
+	fixtureStarted := time.Now()
 	if _, err := projectCommandIdentity(context.Background(), projectCommand{recipe: "cargo-build"}); err != nil {
 		t.Skip("offline native Cargo unavailable", err)
 	}
+	t.Logf("cargo_fixture_tool_available=%s", time.Since(fixtureStarted))
 	directory := t.TempDir()
 	if err := checkCargoOverrides(directory, goValidationEnvironment()); err != nil {
 		t.Skip("external Cargo configuration unsupported", err)
@@ -553,9 +555,14 @@ func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
 	request := Request{ID: "native-cargo", Role: "implementation", Validation: options, ValidationProfile: &profile, Invocation: config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}, Inputs: value.Map{"operation": "cargo-suite"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	t.Logf("cargo_fixture_setup=%s deadline=20s", time.Since(fixtureStarted))
+	ctx, joinDiagnostics := cargoExecutionDiagnostics(t, ctx)
+	defer joinDiagnostics()
 	started := time.Now()
 	out, err := r.runValidation(ctx, request)
+	joinDiagnostics()
 	got := value.Obj(out.Report["validation"])
+	t.Logf("cargo_controller_finished=%s execution_id=%s", time.Since(started), value.String(got["execution_id"]))
 	if err != nil || !out.Complete || !strings.Contains(value.String(got["output"]), "selected_native_test ... ok") || value.Obj(got["execution_receipt"]) == nil {
 		t.Fatal("real offline Cargo project did not pass through the controller", out, err)
 	}

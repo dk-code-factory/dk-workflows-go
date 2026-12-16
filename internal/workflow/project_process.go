@@ -124,12 +124,24 @@ type projectProcessResult struct {
 	Canceled        bool
 }
 
+// projectProcessObservationKey is a private Go-only diagnostic hook. It is not
+// serialized into requests, recipes, captures or receipts and grants no authority.
+// Tests can observe the existing checkpoints without changing their decisions.
+type projectProcessObservationKey struct{}
+
+func observeProjectProcess(ctx context.Context, phase string, pid int) {
+	if observe, ok := ctx.Value(projectProcessObservationKey{}).(func(string, int)); ok && observe != nil {
+		observe(phase, pid)
+	}
+}
+
 // This is the sole project subprocess constructor. Each literal executable is
 // selected by a private closed recipe, with no shell and no generic fallback.
 // A process group includes Go's compiled test/compile children. Cancellation
 // kills the group, Wait joins the command and pipe copiers, and final cleanup
 // kills lingering group members even after an otherwise successful parent exit.
 func runProjectProcess(ctx context.Context, directory string, recipe projectCommand, environment []string, expected value.Map, stdout, stderr io.Writer) (result projectProcessResult, err error) {
+	observeProjectProcess(ctx, "entered", 0)
 	result = projectProcessResult{Exit: -1}
 	defer func() {
 		result.Deadline = errors.Is(ctx.Err(), context.DeadlineExceeded)
@@ -151,6 +163,7 @@ func runProjectProcess(ctx context.Context, directory string, recipe projectComm
 	if err = projectTextInputs(directory, environment); err != nil {
 		return result, err
 	}
+	observeProjectProcess(ctx, "inputs-checked", 0)
 	command, err := projectProcessCommand(ctx, recipe)
 	if err != nil {
 		return result, err
@@ -159,6 +172,7 @@ func runProjectProcess(ctx context.Context, directory string, recipe projectComm
 	if err != nil {
 		return result, err
 	}
+	observeProjectProcess(ctx, "tool-identified", 0)
 	result.Tool = identity
 	if expected != nil && !value.Equal(expected, identity) {
 		return result, errors.New("project tool identity changed; needs-refresh")
@@ -182,12 +196,15 @@ func runProjectProcess(ctx context.Context, directory string, recipe projectComm
 		return result, err
 	}
 	result.Started = true
+	observeProjectProcess(ctx, "started", command.Process.Pid)
 	err = command.Wait()
 	result.Joined = true
+	observeProjectProcess(ctx, "joined", command.Process.Pid)
 	cleanup := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
 	if cleanup != nil && !errors.Is(cleanup, syscall.ESRCH) {
 		err = errors.Join(err, fmt.Errorf("project child cleanup: %w", cleanup))
 	}
+	observeProjectProcess(ctx, "cleaned", command.Process.Pid)
 	if command.ProcessState != nil {
 		result.Exit = command.ProcessState.ExitCode()
 	}
