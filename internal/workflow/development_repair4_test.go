@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -230,6 +231,23 @@ func requireDevelopmentIterationAssociation(x *initialFixture, creates int) erro
 
 func TestDevelopmentIterationSDKCallbackFailureRetiresOwner(t *testing.T) {
 	x := newInitialFixture(t)
+	failureMode := os.Getenv("DK_DEVELOP_CALLBACK_FAILURE_MODE")
+	blockedEntered := make(chan struct{}, 1)
+	if failureMode == "early-runner" {
+		x.f.runtimeSetup = func(*Runtime) error { return errors.New("runner failed before expected SDK callback") }
+	}
+	if failureMode == "blocked-before-callback" {
+		x.f.beforeDevelop = func(r *Runtime) {
+			r.Engine.BeforeWorkspace = func(ctx context.Context, _ Request) error {
+				select {
+				case blockedEntered <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}
+		}
+	}
 	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Inspect existing draft.", "role": "reviewer"}}, []any{})
 	type returned struct {
 		normal bool
@@ -238,13 +256,11 @@ func TestDevelopmentIterationSDKCallbackFailureRetiresOwner(t *testing.T) {
 	completion := make(chan returned, 1)
 	nativeResult := make(chan value.Map, 1)
 	x.f.nativeResult = func(request Request, result value.Map) error {
-		if strings.Contains(request.ID, "/pr-iteration/") {
+		if strings.Contains(request.ID, "/pr-iteration/") && failureMode != "missing-native-result" {
 			nativeResult <- result
 		}
 		return nil
 	}
-	manager := make(chan *plugin.Manager, 1)
-	x.f.managerReady = func(m *plugin.Manager) { manager <- m }
 	x.f.backendReturned = func(id string, normal bool, err error) {
 		if strings.Contains(id, "/pr-iteration/") {
 			completion <- returned{normal, err}
@@ -258,28 +274,84 @@ func TestDevelopmentIterationSDKCallbackFailureRetiresOwner(t *testing.T) {
 		}
 		return report, nil
 	}
-	finished := make(chan error, 1)
+	// Construct on the owning test goroutine; no unobserved manager-ready
+	// callback is needed before this test can cancel and join its own runner.
+	m := x.f.manager()
+	finished := make(chan struct{})
+	var run developmentFixtureRun
 	go func() {
-		_, err := x.f.run(nil)
-		finished <- err
+		defer close(finished)
+		run.status, run.err = x.f.runWithManager(m, nil)
+		run.returned = true
 	}()
-	m := <-manager
-	observed := <-completion
-	if !observed.normal {
-		t.Error("SDK callback exited without returning through the native result boundary")
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer func() {
+		closeIssueAlternativeManager(t, m)
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = m.Close(ctx)
-		<-finished
-		return
+		select {
+		case <-finished:
+		case <-cleanup.Done():
+			t.Error("asynchronous callback fixture did not join after bounded manager shutdown", cleanup.Err())
+		}
+	}()
+	if marker := os.Getenv("DK_DEVELOP_CALLBACK_JOIN_MARKER"); marker != "" {
+		t.Cleanup(func() {
+			select {
+			case <-finished:
+			default:
+				t.Error("failed parent observation did not join fixture")
+				return
+			}
+			control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			unlock, err := storage.TryLockExisting(filepath.Join(control.Root, ".lock"))
+			if err != nil {
+				t.Error("failed parent observation retained workflow owner", err)
+				return
+			}
+			unlock()
+			if err := storage.Atomic(marker, []byte("async fixture joined; workflow owner retired")); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if failureMode == "blocked-before-callback" {
+		// Establish actual entry before testing failure of a short observation.
+		// Cancellation must release this live blocked assignment and its owner.
+		if _, err := awaitDevelopmentObservation(ctx, blockedEntered, finished, &run); err != nil {
+			cancel()
+			t.Fatal("SDK callback blocking stimulus was not entered", err)
+		}
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
+	}
+	defer cancel()
+	observed, err := awaitDevelopmentObservation(ctx, completion, finished, &run)
+	if err != nil {
+		t.Fatal("SDK callback observation failed", err)
+	}
+	if !observed.normal {
+		t.Fatal("SDK callback exited without returning through the native result boundary")
 	}
 	if observed.err == nil || !strings.Contains(observed.err.Error(), "iteration started before durable association") {
 		t.Fatal("callback did not return its actual assertion failure", observed.err)
 	}
-	if err := <-finished; err != nil {
-		t.Fatal(err)
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("callback runner observation failed", ctx.Err())
 	}
-	native := <-nativeResult
+	if !run.returned || run.err != nil {
+		t.Fatal("callback runner did not return its actual result", run.returned, run.err)
+	}
+	native, err := awaitDevelopmentObservation(ctx, nativeResult, finished, &run)
+	if err != nil {
+		t.Fatal("native SDK result observation failed", err)
+	}
 	if !value.Text(native["taskId"]) || value.Obj(native["cost"])["status"] != "failed" {
 		t.Fatal("SDK did not complete the original failed callback task", native)
 	}
@@ -410,5 +482,60 @@ func TestDevelopmentManualAssociationOriginalGateAndPermission(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDevelopmentSDKCallbackObservationFailurePaths(t *testing.T) {
+	for _, mode := range []string{"early-runner", "blocked-before-callback", "missing-native-result"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDevelopmentIterationSDKCallbackFailureRetiresOwner$", "-test.timeout=44s")
+			marker := filepath.Join(root, "joined")
+			child.Env = append(os.Environ(), "DK_DEVELOP_CALLBACK_FAILURE_MODE="+mode, "DK_DEVELOP_CALLBACK_JOIN_MARKER="+marker)
+			child.WaitDelay = time.Second
+			output, err := child.CombinedOutput()
+			message := "SDK callback observation failed"
+			if mode == "missing-native-result" {
+				message = "native SDK result observation failed"
+			}
+			if err == nil || ctx.Err() != nil || !strings.Contains(string(output), message) || strings.Contains(string(output), "test timed out") {
+				t.Fatal("parent observation did not report the actual absent callback and retire normally", err, ctx.Err(), string(output))
+			}
+			raw, err := os.ReadFile(marker)
+			if err != nil || string(raw) != "async fixture joined; workflow owner retired" {
+				t.Fatal("failed observation stranded asynchronous fixture or owner", string(raw), err, string(output))
+			}
+		})
+	}
+}
+
+// Closing finished publishes the genuine returned status, including failures
+// before SDK entry. A missing delivery stays a failure even after runner exit.
+type developmentFixtureRun struct {
+	status   value.Map
+	err      error
+	returned bool
+}
+
+func awaitDevelopmentObservation[T any](ctx context.Context, event <-chan T, finished <-chan struct{}, run *developmentFixtureRun) (T, error) {
+	var zero T
+	select {
+	case observed := <-event:
+		return observed, nil
+	case <-finished:
+		// An event sent before termination can race selection of finished.
+		select {
+		case observed := <-event:
+			return observed, nil
+		default:
+		}
+		if !run.returned {
+			return zero, errors.New("fixture runner exited without returning an outcome")
+		}
+		return zero, errors.Join(fmt.Errorf("runner finished before expected observation: state=%s error=%s", run.status["state"], run.status["error"]), run.err)
+	case <-ctx.Done():
+		return zero, ctx.Err()
 	}
 }

@@ -33,7 +33,6 @@ type issueAlternativeFixture struct {
 	semanticResult                     func(string, value.Map) (value.Map, error)
 	nativeResult                       func(Request, value.Map) error
 	backendReturned                    func(string, bool, error)
-	managerReady                       func(*plugin.Manager)
 	runtimeSetup                       func(*Runtime) error
 	afterDevelop                       func(*Runtime, Outcome) error
 	joinJob                            bool
@@ -437,15 +436,17 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		result, _ := value.Object(raw)
 		return result, runErr
 	}
-	if f.managerReady != nil {
-		f.managerReady(m)
-	}
 	return m
 }
 func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) {
 	f.t.Helper()
 	m := f.manager()
 	defer closeIssueAlternativeManager(f.t, m)
+	return f.runWithManager(m, c)
+}
+
+func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Continuation) (value.Map, error) {
+	f.t.Helper()
 	var accepted value.Map
 	var err error
 	if c == nil {

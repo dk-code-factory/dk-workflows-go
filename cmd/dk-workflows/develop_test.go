@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -615,7 +616,28 @@ func TestDevelopmentAsyncDecodeFailureJoinsDiagnosticWriter(t *testing.T) {
 	}
 }
 
+func developmentNativeRuntimeSupported(goos, goarch string) bool {
+	return goos == "linux" && (goarch == "amd64" || goarch == "arm64")
+}
+
+func TestDevelopmentNativeRuntimeFixtureHostAdmission(t *testing.T) {
+	t.Parallel()
+	for _, host := range []struct {
+		os, arch string
+		allowed  bool
+	}{{"linux", "amd64", true}, {"linux", "arm64", true}, {"darwin", "amd64", false}, {"darwin", "arm64", false}, {"linux", "386", false}, {"windows", "amd64", false}} {
+		t.Run(host.os+"-"+host.arch, func(t *testing.T) {
+			if got := developmentNativeRuntimeSupported(host.os, host.arch); got != host.allowed {
+				t.Fatal("fixture admission differs from pinned SDK Linux runtime contract", got, host)
+			}
+		})
+	}
+}
+
 func TestDevelopmentOriginlessLinkedProductionRunnerKeepsOriginalScopes(t *testing.T) {
+	if !developmentNativeRuntimeSupported(runtime.GOOS, runtime.GOARCH) {
+		t.Skip("pinned SDK native fixture requires Linux amd64 or arm64")
+	}
 	t.Parallel()
 	for _, managed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("managed-%t", managed), func(t *testing.T) {

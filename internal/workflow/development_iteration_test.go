@@ -238,6 +238,9 @@ func TestDevelopmentDraftIterationRechecksLifecycleAndPermission(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
 			x := newInitialFixture(t)
+			// Observe the complete progressing race fixture; native authority and
+			// controller budgets retain their original independent deadlines.
+			x.f.observationTimeout = 60 * time.Second
 			x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Inspect current code.", "role": "reviewer"}}, []any{})
 			x.f.semanticReport = func(id string, report value.Map) value.Map {
 				if strings.Contains(id, "/pr-iteration/") {
