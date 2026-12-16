@@ -184,6 +184,113 @@ func testCommitControllerRewrite(t *testing.T, associated bool, planning ...stri
 	if e != nil {
 		t.Fatal(e)
 	}
+	verify := func(t *testing.T) {
+		if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "draft" {
+			t.Fatal(status)
+		}
+		p, state, e := f.last.Workspace.ReconcileCommits(context.Background())
+		if e != nil || state != "applied" || len(p.Commits) != 2 || p.Tree != originalTree || p.RewriteSource == "" {
+			t.Fatal(p, state, e)
+		}
+		if pending.ID != "" {
+			if !faultSeen || p.ID != pending.ID || p.After.Head != pending.After.Head || !value.Equal(p.Assessment, pending.Assessment) || !value.Equal(p.Mapping, pending.Mapping) {
+				t.Fatal("planning recovery changed original identities", p.ID, pending.ID)
+			}
+			afterNative, err := f.last.Effects.Read()
+			if err != nil || !value.Equal(pendingNative, afterNative) {
+				t.Fatal("planning recovery changed native originals or allowances", err)
+			}
+		}
+		if len(p.RewriteSources) != 2 || p.RewriteSources["stage"] == p.RewriteSources["commit"] {
+			t.Fatal("distinct boundary answer sources lost", p.RewriteSources)
+		}
+		final, e := gitstate.Series(context.Background(), f.last.Directory, p.Base, p.After.Head)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, raw := range value.List(final["commits"]) {
+			if value.Obj(value.Obj(raw)["author"])["email"] != "original@example.invalid" {
+				t.Fatal("author lost")
+			}
+		}
+		if f.calls[f.id+"/commit-preparation"] != 1 {
+			t.Fatal("permission waiting repeated native work", f.calls)
+		}
+		if _, e = os.Stat(filepath.Join(f.last.Directory, "split")); e != nil {
+			t.Fatal(e)
+		}
+		if associated {
+			originalNative, err := f.last.Effects.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.PublishedHead != original || p.PullRequest != f.last.PR {
+				t.Fatal("published rewrite identity not retained", p.PublishedHead, p.PullRequest)
+			}
+			if _, err := tasks.Git(context.Background(), f.last.Directory, "merge-base", "--is-ancestor", original, p.After.Head); err == nil {
+				t.Fatal("fixture failed to replace original published history")
+			}
+			status, e = f.run(&tasks.Continuation{})
+			if e != nil || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "draft" {
+				t.Fatal("unchanged associated PR did not resume", status, e)
+			}
+			if got, err := gitstate.Resolve(context.Background(), f.last.Directory, "HEAD", "commit"); err != nil || got != p.After.Head {
+				t.Fatal("unchanged published head was reintegrated", got, err)
+			}
+			currentNative, err := f.last.Effects.Read()
+			if err != nil || !value.Equal(originalNative, currentNative) {
+				t.Fatal("unchanged PR reopen mutated native originals or allowances", err)
+			}
+			// An actual later push based on the original published series is different
+			// authority. Fetch and preserve it through the ordinary integration route.
+			ctx := context.Background()
+			index := filepath.Join(t.TempDir(), "index")
+			run := func(input []byte, args ...string) string {
+				raw, err := tasks.ControllerGit(ctx, f.last.Directory, index, input, args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return strings.TrimSpace(string(raw))
+			}
+			run(nil, "read-tree", original)
+			blob := run([]byte("later foreign change\n"), "hash-object", "-w", "--stdin")
+			run([]byte("100644 "+blob+"\tforeign-after-rewrite\x00"), "update-index", "-z", "--index-info")
+			tree := run(nil, "write-tree")
+			published, e = tasks.ControllerCommitTree(ctx, f.last.Directory, tree, original, "Later foreign push\n\nSigned-off-by: Foreign <foreign@example.invalid>\n", value.Map{"name": "Foreign", "email": "foreign@example.invalid", "date": "2026-12-15T01:00:00Z"})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = tasks.Git(ctx, remote, "fetch", "--quiet", f.last.Directory, published); e != nil {
+				t.Fatal(e)
+			}
+			if _, e = tasks.Git(ctx, remote, "update-ref", "refs/heads/topic", published, original); e != nil {
+				t.Fatal(e)
+			}
+			pin := "refs/dk-workflows/integration-fetch/" + value.Hash([]byte(f.last.PR)) + "/" + published
+			if _, e = tasks.Git(ctx, f.last.Directory, "fetch", "--quiet", "--no-write-fetch-head", "file://"+remote, "refs/heads/topic:"+pin); e != nil {
+				t.Fatal(e)
+			}
+			status, e = f.run(&tasks.Continuation{})
+			// Downstream series evidence can require refresh; the foreign push itself
+			// must have been integrated, while the accepted replacement remains intact.
+			if e != nil {
+				t.Fatal(status, e)
+			}
+			for _, required := range []string{published, p.After.Head} {
+				if _, e = tasks.Git(ctx, f.last.Directory, "merge-base", "--is-ancestor", required, "HEAD"); e != nil {
+					t.Fatal("new remote movement bypassed reconciliation", required, status, e)
+				}
+			}
+			if f.calls[f.id+"/commit-preparation"] != 1 || f.calls[f.id+"/implementation"] != 1 {
+				t.Fatal("associated continuation replayed original native work", f.calls)
+			}
+			raw, e := tasks.Git(ctx, f.last.Directory, "show", "HEAD:foreign-after-rewrite")
+			if e != nil || string(raw) != "later foreign change\n" {
+				t.Fatal("foreign push lost", string(raw), e)
+			}
+		}
+
+	}
 	for i := 0; i < 4; i++ {
 		if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] == "draft" {
 			break
@@ -194,58 +301,18 @@ func testCommitControllerRewrite(t *testing.T, associated bool, planning ...stri
 			if e != nil {
 				t.Fatal(e)
 			}
-			variant := planning[1]
-			if variant != "resume" {
-				root, err := f.loc.Path("tasks")
-				if err != nil {
-					t.Fatal(err)
-				}
-				missingSuffix := "after"
-				if planning[0] == "after-plan-pointer" {
-					missingSuffix = "before"
-				}
-				foreignRef := "refs/dk-workflows/commit-preparation/" + pending.ID + "/" + missingSuffix
-				switch variant {
-				case "foreign-ref":
-					if _, err = tasks.ControllerGit(context.Background(), f.last.Directory, "", nil, "update-ref", foreignRef, pending.Base, strings.Repeat("0", len(pending.Base))); err != nil {
-						t.Fatal(err)
-					}
-				case "native-lost":
-					if err = os.Remove(filepath.Join(root, "native-results", value.String(pending.Assessment["file"]))); err != nil {
-						t.Fatal(err)
-					}
-				case "unknown-record":
-					path := filepath.Join(root, "managed-workspaces", f.id, "commits", pending.ID+".json")
-					record, err := storage.Read(path)
-					if err != nil {
-						t.Fatal(err)
-					}
-					record["version"] = 2
-					if err = storage.Write(path, record); err != nil {
-						t.Fatal(err)
-					}
-				}
-				status, e = f.run(&tasks.Continuation{})
-				if e == nil && value.Obj(value.Obj(status["result"])["report"])["prerequisite"] == "draft" {
-					t.Fatal("unproven planning state resumed", variant, status)
-				}
-				if head, err := gitstate.Resolve(context.Background(), f.last.Directory, "HEAD", "commit"); err != nil || head != pending.Before.Head {
-					t.Fatal("unproven plan changed source head", head, err)
-				}
-				if variant == "foreign-ref" {
-					if object, err := gitstate.Resolve(context.Background(), f.last.Directory, foreignRef, "commit"); err != nil || object != pending.Base {
-						t.Fatal("foreign recovery ref overwritten", object, err)
-					}
-				} else {
-					if _, err := gitstate.Resolve(context.Background(), f.last.Directory, foreignRef, "commit"); err == nil {
-						t.Fatal("missing proof still installed a recovery ref", variant)
-					}
-				}
-				if f.calls[f.id+"/commit-preparation"] != 1 || f.calls[f.id+"/implementation"] != 1 {
-					t.Fatal("unproven plan repeated native work", f.calls)
-				}
-				return
+			if planning[1] != "combined" {
+				t.Fatal("unknown planning fixture scenario")
 			}
+			verifyPlanningFaultAttempts(t, f, pending, planning[0])
+			t.Run("resume", func(t *testing.T) {
+				status, e = f.run(&tasks.Continuation{})
+				if e != nil {
+					t.Fatal(e)
+				}
+				verify(t)
+			})
+			return
 		} else if permitDistinctCommitQuestions(t, f.last) == 0 {
 			t.Fatal("no dedicated current rewrite question", status)
 		}
@@ -254,111 +321,7 @@ func testCommitControllerRewrite(t *testing.T, associated bool, planning ...stri
 			t.Fatal(e)
 		}
 	}
-	if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "draft" {
-		t.Fatal(status)
-	}
-	p, state, e := f.last.Workspace.ReconcileCommits(context.Background())
-	if e != nil || state != "applied" || len(p.Commits) != 2 || p.Tree != originalTree || p.RewriteSource == "" {
-		t.Fatal(p, state, e)
-	}
-	if pending.ID != "" {
-		if !faultSeen || p.ID != pending.ID || p.After.Head != pending.After.Head || !value.Equal(p.Assessment, pending.Assessment) || !value.Equal(p.Mapping, pending.Mapping) {
-			t.Fatal("planning recovery changed original identities", p.ID, pending.ID)
-		}
-		afterNative, err := f.last.Effects.Read()
-		if err != nil || !value.Equal(pendingNative, afterNative) {
-			t.Fatal("planning recovery changed native originals or allowances", err)
-		}
-	}
-	if len(p.RewriteSources) != 2 || p.RewriteSources["stage"] == p.RewriteSources["commit"] {
-		t.Fatal("distinct boundary answer sources lost", p.RewriteSources)
-	}
-	final, e := gitstate.Series(context.Background(), f.last.Directory, p.Base, p.After.Head)
-	if e != nil {
-		t.Fatal(e)
-	}
-	for _, raw := range value.List(final["commits"]) {
-		if value.Obj(value.Obj(raw)["author"])["email"] != "original@example.invalid" {
-			t.Fatal("author lost")
-		}
-	}
-	if f.calls[f.id+"/commit-preparation"] != 1 {
-		t.Fatal("permission waiting repeated native work", f.calls)
-	}
-	if _, e = os.Stat(filepath.Join(f.last.Directory, "split")); e != nil {
-		t.Fatal(e)
-	}
-	if associated {
-		originalNative, err := f.last.Effects.Read()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.PublishedHead != original || p.PullRequest != f.last.PR {
-			t.Fatal("published rewrite identity not retained", p.PublishedHead, p.PullRequest)
-		}
-		if _, err := tasks.Git(context.Background(), f.last.Directory, "merge-base", "--is-ancestor", original, p.After.Head); err == nil {
-			t.Fatal("fixture failed to replace original published history")
-		}
-		status, e = f.run(&tasks.Continuation{})
-		if e != nil || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "draft" {
-			t.Fatal("unchanged associated PR did not resume", status, e)
-		}
-		if got, err := gitstate.Resolve(context.Background(), f.last.Directory, "HEAD", "commit"); err != nil || got != p.After.Head {
-			t.Fatal("unchanged published head was reintegrated", got, err)
-		}
-		currentNative, err := f.last.Effects.Read()
-		if err != nil || !value.Equal(originalNative, currentNative) {
-			t.Fatal("unchanged PR reopen mutated native originals or allowances", err)
-		}
-		// An actual later push based on the original published series is different
-		// authority. Fetch and preserve it through the ordinary integration route.
-		ctx := context.Background()
-		index := filepath.Join(t.TempDir(), "index")
-		run := func(input []byte, args ...string) string {
-			raw, err := tasks.ControllerGit(ctx, f.last.Directory, index, input, args...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return strings.TrimSpace(string(raw))
-		}
-		run(nil, "read-tree", original)
-		blob := run([]byte("later foreign change\n"), "hash-object", "-w", "--stdin")
-		run([]byte("100644 "+blob+"\tforeign-after-rewrite\x00"), "update-index", "-z", "--index-info")
-		tree := run(nil, "write-tree")
-		published, e = tasks.ControllerCommitTree(ctx, f.last.Directory, tree, original, "Later foreign push\n\nSigned-off-by: Foreign <foreign@example.invalid>\n", value.Map{"name": "Foreign", "email": "foreign@example.invalid", "date": "2026-12-15T01:00:00Z"})
-		if e != nil {
-			t.Fatal(e)
-		}
-		if _, e = tasks.Git(ctx, remote, "fetch", "--quiet", f.last.Directory, published); e != nil {
-			t.Fatal(e)
-		}
-		if _, e = tasks.Git(ctx, remote, "update-ref", "refs/heads/topic", published, original); e != nil {
-			t.Fatal(e)
-		}
-		pin := "refs/dk-workflows/integration-fetch/" + value.Hash([]byte(f.last.PR)) + "/" + published
-		if _, e = tasks.Git(ctx, f.last.Directory, "fetch", "--quiet", "--no-write-fetch-head", "file://"+remote, "refs/heads/topic:"+pin); e != nil {
-			t.Fatal(e)
-		}
-		status, e = f.run(&tasks.Continuation{})
-		// Downstream series evidence can require refresh; the foreign push itself
-		// must have been integrated, while the accepted replacement remains intact.
-		if e != nil {
-			t.Fatal(status, e)
-		}
-		for _, required := range []string{published, p.After.Head} {
-			if _, e = tasks.Git(ctx, f.last.Directory, "merge-base", "--is-ancestor", required, "HEAD"); e != nil {
-				t.Fatal("new remote movement bypassed reconciliation", required, status, e)
-			}
-		}
-		if f.calls[f.id+"/commit-preparation"] != 1 || f.calls[f.id+"/implementation"] != 1 {
-			t.Fatal("associated continuation replayed original native work", f.calls)
-		}
-		raw, e := tasks.Git(ctx, f.last.Directory, "show", "HEAD:foreign-after-rewrite")
-		if e != nil || string(raw) != "later foreign change\n" {
-			t.Fatal("foreign push lost", string(raw), e)
-		}
-	}
-
+	verify(t)
 }
 
 func TestCommitControllerUnknownPolicyBlocks(t *testing.T) {
@@ -578,8 +541,159 @@ func TestCommitControllerOrdinaryGroupsGateIntermediateRenameDeletion(t *testing
 func TestCommitControllerPlanningReferenceRecoveryKeepsNativeIdentity(t *testing.T) {
 	t.Parallel()
 	for _, phase := range []string{"after-plan-pointer", "after-before-ref"} {
-		for _, variant := range []string{"resume", "foreign-ref", "native-lost", "unknown-record"} {
-			t.Run(phase+"/"+variant, func(t *testing.T) { t.Parallel(); testCommitControllerRewrite(t, false, phase, variant) })
+		t.Run(phase, func(t *testing.T) { t.Parallel(); testCommitControllerRewrite(t, false, phase, "combined") })
+	}
+}
+
+// Each phase owns one actual retained intent. Fault restoration belongs only to
+// this isolated fixture, after the real controller has rejected that fault.
+func verifyPlanningFaultAttempts(t *testing.T, f *issueAlternativeFixture, p gitstate.CommitPlan, phase string) {
+	t.Helper()
+	ctx := context.Background()
+	root, e := f.loc.Path("tasks")
+	if e != nil {
+		t.Fatal(e)
+	}
+	missing := "after"
+	if phase == "after-plan-pointer" {
+		missing = "before"
+	}
+	ref := "refs/dk-workflows/commit-preparation/" + p.ID + "/" + missing
+	nativePath := filepath.Join(root, "native-results", value.String(p.Assessment["file"]))
+	recordPath := filepath.Join(root, "managed-workspaces", f.id, "commits", p.ID+".json")
+	record, e := storage.Read(filepath.Join(root, "managed-workspaces", f.id, "workspace.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	indexPath := filepath.Join(value.String(record["git_directory"]), "index")
+	observe := func() value.Map {
+		snap, e := gitstate.InspectWorkspace(ctx, f.last.Directory)
+		if e != nil {
+			t.Fatal(e)
+		}
+		index, mode, e := storage.ReadRegular(indexPath, 16<<20)
+		if e != nil {
+			t.Fatal(e)
+		}
+		modes := value.Map{}
+		for path := range snap.Files {
+			info, e := os.Lstat(filepath.Join(f.last.Directory, path))
+			if e == nil {
+				modes[path] = uint32(info.Mode().Perm())
+			} else if !errors.Is(e, os.ErrNotExist) {
+				t.Fatal(e)
+			}
+		}
+		refs, e := tasks.ControllerGit(ctx, f.last.Directory, "", nil, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dk-workflows/commit-preparation/"+p.ID+"/")
+		if e != nil {
+			t.Fatal(e)
+		}
+		return value.Map{"source": snap, "modes": modes, "index_hash": value.Hash(index), "index_mode": uint32(mode), "refs": string(refs)}
+	}
+	before := observe()
+	manifest, e := f.last.Effects.Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, variant := range []string{"foreign-ref", "native-lost", "unknown-record"} {
+		ok := t.Run(variant, func(t *testing.T) {
+			var restore func()
+			switch variant {
+			case "foreign-ref":
+				if _, e := tasks.ControllerGit(ctx, f.last.Directory, "", nil, "update-ref", ref, p.Base, strings.Repeat("0", len(p.Base))); e != nil {
+					t.Fatal(e)
+				}
+				restore = func() {
+					if _, e := tasks.ControllerGit(ctx, f.last.Directory, "", nil, "update-ref", "-d", ref, p.Base); e != nil {
+						t.Error("fixture foreign owner cleanup failed", e)
+					}
+				}
+			case "native-lost":
+				raw, mode, e := storage.ReadRegular(nativePath, 32<<20)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if mode != 0600 {
+					t.Fatal("unexpected native mode", mode)
+				}
+				if e = os.Remove(nativePath); e != nil {
+					t.Fatal(e)
+				}
+				restore = func() {
+					if _, e := os.Lstat(nativePath); !errors.Is(e, os.ErrNotExist) {
+						t.Error("lost proof unexpectedly replaced", e)
+						return
+					}
+					if e := storage.Atomic(nativePath, raw); e != nil {
+						t.Error(e)
+					}
+				}
+			case "unknown-record":
+				raw, mode, e := storage.ReadRegular(recordPath, 32<<20)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if mode != 0600 {
+					t.Fatal("unexpected record mode", mode)
+				}
+				changed, e := value.Object(raw)
+				if e != nil {
+					t.Fatal(e)
+				}
+				changed["version"] = 2
+				if e = storage.Write(recordPath, changed); e != nil {
+					t.Fatal(e)
+				}
+				faulted, e := os.ReadFile(recordPath)
+				if e != nil {
+					t.Fatal(e)
+				}
+				restore = func() {
+					current, e := os.ReadFile(recordPath)
+					if e != nil || value.Hash(current) != value.Hash(faulted) {
+						t.Error("newer record unexpectedly changed", e)
+						return
+					}
+					if e = storage.Atomic(recordPath, raw); e != nil {
+						t.Error(e)
+					}
+				}
+			}
+			defer restore()
+			status, e := f.run(&tasks.Continuation{})
+			if e == nil && value.Obj(value.Obj(status["result"])["report"])["prerequisite"] == "draft" {
+				t.Fatal("unproven planning state resumed", variant, status)
+			}
+			if head, e := gitstate.Resolve(ctx, f.last.Directory, "HEAD", "commit"); e != nil || head != p.Before.Head {
+				t.Fatal("unproven plan changed source head", head, e)
+			}
+			if variant == "foreign-ref" {
+				if object, e := gitstate.Resolve(ctx, f.last.Directory, ref, "commit"); e != nil || object != p.Base {
+					t.Fatal("foreign ref overwritten", object, e)
+				}
+			} else if _, e := gitstate.Resolve(ctx, f.last.Directory, ref, "commit"); e == nil {
+				t.Fatal("missing proof installed recovery ref", variant)
+			}
+			if f.calls[f.id+"/commit-preparation"] != 1 || f.calls[f.id+"/implementation"] != 1 {
+				t.Fatal("unproven plan repeated native work", f.calls)
+			}
+			after, e := f.last.Effects.Read()
+			if e != nil || !value.Equal(manifest, after) {
+				t.Fatal("failed attempt changed originals or budgets", e)
+			}
+		})
+		if !ok {
+			t.Fatal("planning fault rejection failed", variant)
+		}
+		if !value.Equal(before, observe()) {
+			t.Fatal("failed attempt or fault restoration changed source/index/refs", variant)
+		}
+		retained, state, e := f.last.Workspace.RetainedCommits(p.ID)
+		if e != nil || state != "prepared" || !value.Equal(retained, p) {
+			t.Fatal("original intent changed across failed attempt", state, e)
+		}
+		if object, e := gitstate.Resolve(ctx, f.last.Directory, p.After.Head, "commit"); e != nil || object != p.After.Head {
+			t.Fatal("candidate object lost", e)
 		}
 	}
 }

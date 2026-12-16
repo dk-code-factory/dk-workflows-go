@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -103,7 +104,9 @@ func TestCommitRewritePlanningProcessDeathRecovery(t *testing.T) {
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatal("child did not reach planning window", logs.String())
+					waitErr, output := stopPlanningChild(cmd, &logs)
+					joined = true
+					t.Fatal("child did not reach planning window", waitErr, output)
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
@@ -193,4 +196,65 @@ func TestCommitRewriteIncompletePlanningRejectsLostRetainedIndex(t *testing.T) {
 	if got := gitWorkspace(t, info.Directory, "rev-parse", "HEAD"); got != p.Before.Head {
 		t.Fatal("lost proof changed HEAD", got)
 	}
+}
+
+// Wait joins os/exec's output copy before diagnostics read its buffer.
+func stopPlanningChild(cmd *exec.Cmd, logs *bytes.Buffer) (error, string) {
+	_ = cmd.Process.Kill()
+	e := cmd.Wait()
+	return e, logs.String()
+}
+func TestCommitPlanningTimeoutJoinsDiagnosticWriter(t *testing.T) {
+	if ready := os.Getenv("DK_COMMIT_PLANNING_DIAGNOSTIC_CHILD"); ready != "" {
+		_, _ = os.Stderr.WriteString("planning failure diagnostic\n")
+		if e := storage.Atomic(ready, []byte("started")); e != nil {
+			t.Fatal(e)
+		}
+		for {
+			_, _ = os.Stderr.WriteString(strings.Repeat("diagnostic ", 1000))
+			time.Sleep(time.Millisecond)
+		}
+	}
+	t.Parallel()
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCommitPlanningTimeoutJoinsDiagnosticWriter$")
+	cmd.Env = append(os.Environ(), "DK_COMMIT_PLANNING_DIAGNOSTIC_CHILD="+ready)
+	var logs bytes.Buffer
+	cmd.Stdout = &logs
+	cmd.Stderr = &logs
+	if e := cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	joined := false
+	defer func() {
+		if !joined {
+			_, _ = stopPlanningChild(cmd, &logs)
+		}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, e := os.Stat(ready); e == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			e, output := stopPlanningChild(cmd, &logs)
+			joined = true
+			t.Fatal("diagnostic child not ready", e, output)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	e, output := stopPlanningChild(cmd, &logs)
+	joined = true
+	var exit *exec.ExitError
+	if !errors.As(e, &exit) {
+		t.Fatal("child was not killed", e)
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		t.Fatal("expected real SIGKILL", e)
+	}
+	if !strings.Contains(output, "planning failure diagnostic") {
+		t.Fatal("joined diagnostics missing")
+	}
+	t.Logf("joined diagnostic writer pid=%d signal=%s bytes=%d", cmd.Process.Pid, status.Signal(), len(output))
 }
