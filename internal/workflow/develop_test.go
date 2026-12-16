@@ -29,6 +29,7 @@ type issueAlternativeFixture struct {
 	runtimeSetup                       func(*Runtime) error
 	afterDevelop                       func(*Runtime, Outcome) error
 	joinJob                            bool
+	observationTimeout                 time.Duration
 	apiOverride                        func() github.API
 	publication                        *plugin.InitialPublication
 	commitReport                       func(value.Map) value.Map
@@ -379,9 +380,13 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 	if err != nil {
 		return nil, err
 	}
-	// Managed development verifies several bounded Git observations per effect.
-	// Allow full-suite race contention without changing product or CI limits.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// One test monitor covers retirement and validated status. It does not
+	// change the admitted controller/native budgets or Start/Resume contexts.
+	observationTimeout := f.observationTimeout
+	if observationTimeout == 0 {
+		observationTimeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), observationTimeout)
 	defer cancel()
 	if f.joinJob {
 		// The accepted generation owns this lock until its result is saved and its
