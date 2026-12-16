@@ -78,6 +78,9 @@ func (r *Runtime) Bind() {
 }
 
 func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request, error) {
+	if original := r.originalComparisonRuntime(request); original != nil {
+		return original.beforeStageLeaf(ctx, request)
+	}
 	request, err := r.attachDevelopment(ctx, request)
 	if err != nil {
 		return request, err
@@ -94,6 +97,9 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 }
 
 func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outcome) (Outcome, error) {
+	if original := r.originalComparisonRuntime(request); original != nil {
+		return original.afterStageLeaf(ctx, request, out)
+	}
 	if request.Role == "implementation" && r.Engine.DevelopmentGate != nil {
 		if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
 			out.Complete = false
@@ -233,6 +239,9 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 }
 
 func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (Request, error) {
+	if original := r.originalComparisonRuntime(request); original != nil {
+		return original.RefreshConsumedContext(ctx, request)
+	}
 	if request.Role == "implementation" && r.Engine != nil && r.Engine.DevelopmentGate != nil {
 		if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
 			return request, err

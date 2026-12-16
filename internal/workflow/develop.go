@@ -76,6 +76,21 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if err != nil {
 		return Outcome{}, err
 	}
+	if prior == nil && r.PR != "" {
+		original, err := plugin.RetainedDevelopment(r.Locations, request.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if original.LinkedPR != "" {
+			// Reassessment can replace retained original evidence; a linked PR
+			// cannot create missing original authority through a semantic leaf.
+			_, err := r.DevelopmentAlternatives(ctx)
+			if err == nil {
+				err = errors.New("linked development has no verified issue alternatives")
+			}
+			return developmentBlocked(request, "assessment", nil), err
+		}
+	}
 	// Verify the immutable original outcomes before using any prior choice as
 	// continuity authority, even when current rows are mid-refresh.
 	governing := value.MustDigest(value.Merge(controls, value.Map{"invocation": request.Invocation, "validation": request.ValidationProfile, "policies": request.DecisionPolicies, "binding": request.Binding}))
@@ -146,7 +161,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		if err != nil {
 			return Outcome{}, err
 		}
-		child := Request{ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
+		child := Request{originalComparison: true, ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
 		out, err := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
 		if err != nil || !outcomeSatisfied(out) {
 			return out, errors.Join(err, fmt.Errorf("required issue-alternatives %s is unfinished", name))
@@ -678,11 +693,11 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err != nil {
 		return Outcome{}, err
 	}
-	if original.LinkedPR != "" {
-		return r.continueDevelopmentIteration(ctx, request, original)
-	}
 	if r.Effects == nil || r.Workspace == nil {
 		return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation requires its task store and owned workspace", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+	}
+	if original.LinkedPR != "" {
+		return r.continueDevelopmentIteration(ctx, request, original)
 	}
 	if recovered, available, err := r.resumeInitialDevelopment(ctx, request, requirements, proof); available || err != nil {
 		return recovered, err

@@ -25,6 +25,15 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 	return d.Decode(out)
 }
 
+// Preserve the original error exactly once when an observer already wraps it.
+// An independent observer failure joins the cause rather than replacing it.
+func joinObservedFailure(cause, observation error) error {
+	if errors.Is(observation, cause) {
+		return observation
+	}
+	return errors.Join(cause, observation)
+}
+
 type Request struct {
 	commitController          *Request  // Go-only originating development action, not a native input
 	commitImplementation      value.Map // Go-only completed native implementation generation
@@ -40,6 +49,7 @@ type Request struct {
 	actionGate                *decisionActionBoundary
 	actionSources             func(context.Context, any) (any, error) // transient controller-only original source projection
 	sourceEffectObservation   func(context.Context) (value.Map, error)
+	originalComparison        bool
 	development               *developmentAuthority
 	developmentClarifications []policies.Clarification
 	DecisionPolicies          *policies.Profile         `json:"decision_policy_profile,omitempty"`
@@ -97,6 +107,7 @@ type Engine struct {
 	DevelopmentGate  func(context.Context, Request) error
 	ReconcileEffects func(context.Context) error
 	BeforeWorkspace  func(context.Context, Request) error
+	ObserveFailure   func(context.Context, Request, error) error
 	// Lifecycle is enabled by the plugin for a retained request. ExecutionIdentity
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
@@ -190,7 +201,12 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	}
 	return out, errors.Join(err, finishErr)
 }
-func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (out Outcome, err error) {
+	defer func() {
+		if err != nil && e.ObserveFailure != nil {
+			err = joinObservedFailure(err, e.ObserveFailure(ctx, request, err))
+		}
+	}()
 	// Source scopes must precede controller reconciliation, so pending conflicts
 	// cannot poison independently bound siblings before ordinary leaf preparation.
 	if raw, exists := value.Obj(request.Inputs["task_bindings"])[request.ID]; exists {
@@ -215,7 +231,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 			return Outcome{ID: request.ID, State: "blocked"}, err
 		}
 	}
-	out, err := e.executeUnchecked(ctx, request, ancestors)
+	out, err = e.executeUnchecked(ctx, request, ancestors)
 	if e.Workspace != nil {
 		if checkErr := e.Workspace.Check(ctx, "acceptance"); checkErr != nil {
 			out.Complete = false
@@ -742,12 +758,16 @@ func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.
 	// Alternatives and simplification are explicit Go-controlled stages, never a
 	// second agent deciding whether to invoke the selected workflow plan.
 	var prefix [][]config.Invocation
-	if alternatives := value.Obj(settings.Options["alternatives"]); value.Bool(alternatives["enabled"]) && request.development == nil {
+	if alternatives := value.Obj(settings.Options["alternatives"]); value.Bool(alternatives["enabled"]) {
 		skill := value.String(alternatives["review_skill"])
 		if skill == "" {
 			return nil, nil, errors.New("enabled alternatives need a configured skill")
 		}
-		prefix = append(prefix, []config.Invocation{{Skill: skill, Role: "reviewer", Options: value.Map{}, Required: true}})
+		// Only the already consumed whole-issue comparison is reusable. PR
+		// architecture and custom comparisons remain independent obligations.
+		if request.development == nil || config.CanonicalSkill(skill) != "dk-workflows:dk-issue-alternatives" {
+			prefix = append(prefix, []config.Invocation{{Skill: skill, Role: "reviewer", Options: value.Map{}, Required: true}})
+		}
 	}
 	if simplification := value.Obj(settings.Options["simplification"]); value.Bool(simplification["enabled"]) {
 		i, err := config.ParseInvocation(simplification["reviewer"])

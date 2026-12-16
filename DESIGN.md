@@ -1467,7 +1467,12 @@ query scope, while each later assignment separately consumes current PR overlays
 
 Freshness follows current requirements, selected setup/decision evidence, source
 and native captures, original permissions and live PR lifecycle. A historical
-association or initial receipt never supplies current readiness. Missing or
+association or initial receipt never supplies current readiness. Only the
+applicable original issue comparison reuses its proof; independent PR architecture
+and custom comparisons remain selected obligations in preflight and execution.
+Typed child terminal failures are retained before optional aggregation, including
+all branches of joined errors, and stop further work under original authority
+even after restoration. Missing or
 unsuccessful selected tasks, optional obligations, validation, human decisions
 or finalizers leave iteration incomplete and the PR draft. Successful selected
 iteration still stops at the separate readiness boundary; automatic CI repair,

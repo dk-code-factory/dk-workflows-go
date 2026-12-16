@@ -24,6 +24,18 @@ type developmentAuthority struct {
 	Current  func(context.Context) error
 }
 
+// The original controller may reassess its issue after association. Its own
+// repository comparison cannot consume the PR proof it is currently replacing.
+// The private stage flag is never supplied by native input or ordinary PR work.
+func (r *Runtime) originalComparisonRuntime(request Request) *Runtime {
+	if !request.originalComparison || r.PR == "" && r.Repository == r.developmentRepository() {
+		return nil
+	}
+	original := *r
+	original.PR, original.Repository = "", r.developmentRepository()
+	return &original
+}
+
 func (r *Runtime) attachDevelopment(ctx context.Context, request Request) (Request, error) {
 	if request.development != nil {
 		if request.development.Current == nil {

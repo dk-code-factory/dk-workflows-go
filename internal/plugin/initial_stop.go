@@ -15,17 +15,33 @@ func initialPublicationTerminal(code string) bool {
 	return code == "pr_closed" || code == "pr_merged" || code == "branch_deleted"
 }
 
+// Inspect every joined branch rather than only the first errors.As match.
+func initialPublicationTerminalCause(cause error) string {
+	if cause == nil {
+		return ""
+	}
+	if lifecycle, ok := cause.(*github.LifecycleError); ok && initialPublicationTerminal(lifecycle.Code) {
+		return lifecycle.Code
+	}
+	if joined, ok := cause.(interface{ Unwrap() []error }); ok {
+		for _, child := range joined.Unwrap() {
+			if code := initialPublicationTerminalCause(child); code != "" {
+				return code
+			}
+		}
+	} else if wrapped, ok := cause.(interface{ Unwrap() error }); ok {
+		return initialPublicationTerminalCause(wrapped.Unwrap())
+	}
+	return ""
+}
+
 // InitialPublicationStop retains a terminal lifecycle observation in the existing
 // workflow control. Reopening/recreation cannot revive this original authority.
 func InitialPublicationStop(ctx context.Context, control *tasks.Workflow, id string, publication *InitialPublication, cause error) error {
 	if control == nil || publication == nil {
 		return cause
 	}
-	var lifecycle *github.LifecycleError
-	code := ""
-	if errors.As(cause, &lifecycle) {
-		code = lifecycle.Code
-	}
+	code := initialPublicationTerminalCause(cause)
 	if !initialPublicationTerminal(code) {
 		return cause
 	}

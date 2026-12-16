@@ -29,6 +29,9 @@ func (r *Runtime) RepositoryToolsContext(ctx context.Context, write bool, reques
 // A deterministic validation controller prepares only its already selected ID;
 // SDK delivery uses the complete original catalog through RepositoryToolsContext.
 func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, request Request, selectedOperation string) ([]agents.Tool, error) {
+	if original := r.originalComparisonRuntime(request); original != nil {
+		return original.repositoryToolsContext(ctx, write, request, selectedOperation)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

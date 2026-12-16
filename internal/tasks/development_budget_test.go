@@ -165,6 +165,29 @@ func TestDevelopmentBudgetMissingOrChangedBindingsFailClosed(t *testing.T) {
 	}
 }
 
+func decodeDevelopmentBudgetGapCapture(raw []byte) (Capture, error) {
+	var c Capture
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	err := decoder.Decode(&c)
+	return c, err
+}
+
+func TestDevelopmentBudgetGapCapturePreservesImmutableNumbers(t *testing.T) {
+	t.Parallel()
+	_, _, spec, _ := developmentBudgetFixture(t)
+	value.Obj(spec["options"])["exact_integer"] = json.Number("9007199254740993")
+	c := developmentBudgetCapture(t, spec, "exact-capture")
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeDevelopmentBudgetGapCapture(raw)
+	if err != nil || decoded.Fingerprint != c.Fingerprint || value.MustDigest(decoded.Components) != c.Fingerprint {
+		t.Fatal("child decoding changed original immutable capture", err, c.Fingerprint, value.MustDigest(decoded.Components))
+	}
+}
+
 func TestDevelopmentBudgetGapChild(t *testing.T) {
 	path := os.Getenv("DK_DEVELOPMENT_BUDGET_GAP")
 	if path == "" {
@@ -178,8 +201,8 @@ func TestDevelopmentBudgetGapChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var c Capture
-	if err = json.Unmarshal(raw, &c); err != nil {
+	c, err := decodeDevelopmentBudgetGapCapture(raw)
+	if err != nil {
 		t.Fatal(err)
 	}
 	store := &Store{value.String(m["root"]), value.Obj(m["subject"])}

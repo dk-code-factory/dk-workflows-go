@@ -47,10 +47,31 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	if err = r.Engine.Preflight(child); err != nil {
 		return blocked(nil), err
 	}
+	before, observe := r.Engine.BeforeWorkspace, r.Engine.ObserveFailure
+	r.Engine.BeforeWorkspace = func(ctx context.Context, child Request) error {
+		if err := plugin.CheckInitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication); err != nil {
+			return err
+		}
+		if before != nil {
+			return before(ctx, child)
+		}
+		return nil
+	}
+	r.Engine.ObserveFailure = func(ctx context.Context, child Request, cause error) error {
+		// Observe typed failures before optional children become outcome text,
+		// including any error returned by the previously installed observer.
+		if observe != nil {
+			cause = joinObservedFailure(cause, observe(ctx, child, cause))
+		}
+		return plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, cause)
+	}
+	defer func() {
+		// execute joins every child before returning; no child retains these hooks.
+		r.Engine.BeforeWorkspace, r.Engine.ObserveFailure = before, observe
+	}()
 	out, runErr := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
-	// A child can observe a terminal lifecycle before it creates a checkpoint.
-	// Persist that observation even if an external actor restores the PR before
-	// the independent final read below.
+	// Child failures were observed before aggregation, including optional work.
+	// Also retain any terminal cause in the aggregate's wrapped or joined tree.
 	runErr = plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, runErr)
 	// Observe again even after failure. Historical receipts never establish the
 	// current PR lifecycle, and unavailable readback cannot release readiness.

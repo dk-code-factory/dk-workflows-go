@@ -479,7 +479,7 @@ func TestDevelopmentDraftEngineOnlyTerminalObservationSurvivesRestoration(t *tes
 func TestDevelopmentDraftNestedReviewUsesOriginalAlternatives(t *testing.T) {
 	t.Parallel()
 	x := newInitialFixture(t)
-	nested := value.Map{"skill": "dk-workflows:dk-pr-review", "options": value.Map{"tasks": []any{value.Map{"instructions": "Review the current implementation.", "role": "reviewer"}}, "finalizers": []any{}, "simplification": value.Map{"enabled": false}}}
+	nested := value.Map{"skill": "dk-workflows:dk-pr-review", "options": value.Map{"tasks": []any{value.Map{"instructions": "Review the current implementation.", "role": "reviewer"}}, "finalizers": []any{}, "alternatives": value.Map{"enabled": true, "review_skill": "dk-workflows:dk-issue-alternatives"}, "simplification": value.Map{"enabled": false}}}
 	x.f.iterationOptions = developmentIterationOptions([]any{nested}, []any{})
 	status, err := x.f.run(nil)
 	if err != nil || iterationReport(status)["iteration_complete"] != true || x.f.calls[x.f.id+"/pr-iteration/own_pr/0/0"] != 1 {
@@ -487,31 +487,40 @@ func TestDevelopmentDraftNestedReviewUsesOriginalAlternatives(t *testing.T) {
 	}
 }
 
+func developmentIterationConsumedBudget(x *initialFixture, r *Runtime) error {
+	if r.PR == "" {
+		return nil
+	}
+	owner, err := tasks.NewImplementationStore(x.f.loc, r.Repository, "", r.Directory)
+	if err != nil {
+		return err
+	}
+	m, err := owner.Read()
+	if err != nil {
+		return err
+	}
+	state := value.Obj(value.Obj(m["runs"])[x.f.id])
+	if len(value.List(state["cycles"])) != 1 {
+		return errors.New("original semantic budget not retained")
+	}
+	state["cycles"] = []any{x.f.id, "review-2", "review-3", "review-4", "review-5"}
+	if err = storage.Write(owner.Manifest(), m); err != nil {
+		return err
+	}
+	r.Engine.Worker.(*ManagedWorker).Start.Cycle = "review-6"
+	return nil
+}
+
 func TestDevelopmentDraftIterationUsesOriginalConsumedBudget(t *testing.T) {
 	t.Parallel()
 	x := newInitialFixture(t)
 	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Inspect current code within the original allowance.", "role": "reviewer"}}, []any{})
-	x.f.beforeDevelop = func(r *Runtime) {
-		if r.PR == "" {
-			return
+	setup := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := setup(r); err != nil {
+			return err
 		}
-		owner, err := tasks.NewImplementationStore(x.f.loc, r.Repository, "", r.Directory)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m, err := owner.Read()
-		if err != nil {
-			t.Fatal(err)
-		}
-		state := value.Obj(value.Obj(m["runs"])[x.f.id])
-		if len(value.List(state["cycles"])) != 1 {
-			t.Fatal("original semantic budget not retained", state)
-		}
-		state["cycles"] = []any{x.f.id, "review-2", "review-3", "review-4", "review-5"}
-		if err = storage.Write(owner.Manifest(), m); err != nil {
-			t.Fatal(err)
-		}
-		r.Engine.Worker.(*ManagedWorker).Start.Cycle = "review-6"
+		return developmentIterationConsumedBudget(x, r)
 	}
 	status, err := x.f.run(nil)
 	if err != nil || x.creates != 1 || iterationReport(status)["iteration_complete"] != false || !strings.Contains(value.String(status["error"]), "review cycle budget exhausted") || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 0 {
