@@ -26,7 +26,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // Input preserves the user's instruction separately from structured parameters.
 // The plugin namespace maps to the existing configuration namespace in Go.

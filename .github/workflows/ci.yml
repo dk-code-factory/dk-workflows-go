@@ -27,8 +27,8 @@ jobs:
   test:
     name: Go ${{ matrix.go }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Full partitioned Linux coverage runs multiple bounded commands and verification steps.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (matrix.go == 'stable' || matrix.go == '1.22.x') && 30 || 15 }}
+    # Full non-PR Linux race coverage needs time for every bounded partition.
+    timeout-minutes: ${{ github.event_name != 'pull_request' && (matrix.os == 'ubuntu-latest' || matrix.os == 'ubuntu-24.04-arm') && 45 || matrix.os == 'ubuntu-latest' && (matrix.go == 'stable' || matrix.go == '1.22.x') && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
