@@ -4,13 +4,17 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -22,6 +26,18 @@ type API interface {
 type CLI struct{ Host, Directory string }
 
 func (c CLI) Call(ctx context.Context, method, path string, body value.Map) (any, error) {
+	return c.call(ctx, method, path, body, nil)
+}
+
+// CallRecorded hands actual native result evidence to its journal owner before
+// returning. No response or API error implies that a request was never sent.
+func (c CLI) CallRecorded(ctx context.Context, method, path string, body value.Map, retain func(value.Map) error) (any, error) {
+	if retain == nil {
+		return nil, errors.New("native result retention required")
+	}
+	return c.call(ctx, method, path, body, retain)
+}
+func (c CLI) call(ctx context.Context, method, path string, body value.Map, retain func(value.Map) error) (any, error) {
 	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.ContainsAny(path, "\x00\r\n") {
 		return nil, errors.New("invalid GitHub host or API path")
 	}
@@ -38,14 +54,74 @@ func (c CLI) Call(ctx context.Context, method, path string, body value.Map) (any
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = c.Directory
 	cmd.Stdin = bytes.NewReader(input)
-	output, e := cmd.Output()
+	start := time.Now().UTC().Format(time.RFC3339Nano)
+	var output []byte
+	var stdout, stderr *nativeAPIOutput
+	if retain == nil {
+		output, e = cmd.Output()
+	} else {
+		stdout = &nativeAPIOutput{digest: sha256.New()}
+		stderr = &nativeAPIOutput{digest: sha256.New()}
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		e = cmd.Run()
+		output = stdout.prefix
+	}
+	var result any
+	var decodeErr error
+	if len(bytes.TrimSpace(output)) != 0 {
+		result, decodeErr = value.Decode(output)
+	}
+	if retain != nil {
+		receipt := value.Map{"native_api_version": 1, "executable": "gh", "argv": args, "directory": c.Directory, "request_body_hash": value.Hash(input), "started_at": start, "ended_at": time.Now().UTC().Format(time.RFC3339Nano), "state": "not-started", "result": result}
+		if cmd.ProcessState != nil {
+			receipt["state"] = "terminal"
+			receipt["pid"] = cmd.Process.Pid
+			receipt["exit_code"] = cmd.ProcessState.ExitCode()
+		}
+		for name, stream := range map[string]*nativeAPIOutput{"output": stdout, "stderr": stderr} {
+			_ = tasks.RetainProjectOutput(receipt, name, stream.prefix)
+			receipt[name+"_bytes"] = stream.count
+			receipt[name+"_sha256"] = hex.EncodeToString(stream.digest.Sum(nil))
+			receipt[name+"_truncated"] = stream.count > int64(len(stream.prefix))
+		}
+		if stdout.count > 64<<10 {
+			result = nil
+			receipt["result"] = nil
+			decodeErr = errors.New("native API result exceeds retained byte bound")
+		}
+		if e != nil {
+			receipt["error"] = e.Error()
+		}
+		if err := retain(receipt); err != nil {
+			return result, errors.Join(e, decodeErr, err)
+		}
+	}
 	if e != nil {
-		return nil, fmt.Errorf("GitHub %s request failed; check native gh authentication and access: %w", method, e)
+		if retain == nil {
+			result = nil
+		}
+		return result, fmt.Errorf("GitHub %s request failed; check native gh authentication and access: %w", method, e)
 	}
-	if len(bytes.TrimSpace(output)) == 0 {
-		return nil, nil
+	return result, decodeErr
+}
+
+type nativeAPIOutput struct {
+	prefix []byte
+	count  int64
+	digest hash.Hash
+}
+
+func (b *nativeAPIOutput) Write(data []byte) (int, error) {
+	b.count += int64(len(data))
+	_, _ = b.digest.Write(data)
+	remaining := (64 << 10) - len(b.prefix)
+	if remaining > len(data) {
+		remaining = len(data)
 	}
-	return value.Decode(output)
+	if remaining > 0 {
+		b.prefix = append(b.prefix, data[:remaining]...)
+	}
+	return len(data), nil
 }
 
 type Pull struct {

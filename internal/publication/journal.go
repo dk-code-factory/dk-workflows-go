@@ -85,10 +85,31 @@ func (j Journal) Load(path string) (value.Map, error) {
 	if !value.Equal(m["schema_version"], 1) || !value.Text(m["operation_id"]) || len(request) != 4 || !value.Text(request["kind"]) || !value.Text(request["target"]) || value.Obj(request["expected"]) == nil || value.Obj(request["approved"]) == nil || m["request_hash"] != value.MustDigest(request) || (status != "prepared" && status != "pending" && status != "verified" && status != "not_applied") {
 		return nil, errors.New("invalid or changed prepared publication")
 	}
-	if status == "not_applied" && request["kind"] == "integration-push" {
+	if status == "not_applied" && (request["kind"] == "integration-push" || request["kind"] == "initial-push") {
 		proof := value.Obj(m["no_effect"])
 		if !value.Equal(proof["version"], 1) || len(proof) != 2 || m["response"] == nil || m["receipt"] == nil || proof["digest"] != value.MustDigest(value.Map{"intent": m["intent"], "response": m["response"], "receipt": m["receipt"]}) {
 			return nil, errors.New("integration no-effect evidence missing or changed")
+		}
+	}
+	if kind := request["kind"]; kind == "initial-push" || kind == "initial-draft" {
+		if raw, present := m["response"]; present && raw != nil {
+			ref := value.Obj(raw)
+			if len(ref) != 2 || !value.Equal(ref["native_result_version"], 1) || !value.Text(ref["digest"]) {
+				return nil, errors.New("initial native response reference malformed or newer")
+			}
+		}
+
+		if status == "verified" {
+			original := value.Obj(m["original_receipt"])
+			if m["receipt"] == nil || len(original) != 3 || !value.Equal(original["version"], 1) || original["receipt"] == nil || original["digest"] != value.MustDigest(original["receipt"]) {
+				return nil, errors.New("initial publication original receipt missing or changed")
+			}
+		}
+		if status == "not_applied" && kind == "initial-draft" {
+			retired := value.Obj(m["unsent_retirement"])
+			if len(retired) != 3 || !value.Equal(retired["version"], 1) || retired["request_hash"] != m["request_hash"] || retired["reason"] != "intended head/base superseded before dispatch" || m["intent"] != nil || m["response"] != nil {
+				return nil, errors.New("initial draft retirement proof missing or changed")
+			}
 		}
 	}
 	argv := value.List(m["reconcile_argv"])
@@ -235,6 +256,31 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return nil, e
 	}
 	status := value.String(m["status"])
+	var nativeResponse any
+	if kind := value.Obj(m["request"])["kind"]; (kind == "initial-push" || kind == "initial-draft") && status != "prepared" {
+		result, err := j.nativeResult(path, m)
+		if err != nil {
+			return nil, &Diagnostic{"publication_uncertain", path, err}
+		}
+		if result == nil && m["response"] != nil {
+			return nil, &Diagnostic{"publication_uncertain", path, errors.New("initial original native response proof missing")}
+		}
+		if result != nil {
+			if m["response"] != nil && !value.Equal(m["response"], nativeReference(result)) {
+				return nil, &Diagnostic{"publication_uncertain", path, errors.New("original native response changed")}
+			}
+			nativeResponse = result
+			m["response"] = nativeReference(result)
+		}
+	}
+	adapterOperation := func() value.Map {
+		if nativeResponse == nil {
+			return m
+		}
+		copy := value.Clone(m).(value.Map)
+		copy["response"] = nativeResponse
+		return copy
+	}
 	if reconcile && status == "prepared" {
 		return nil, &Diagnostic{"publication_not_dispatched", path, nil}
 	}
@@ -267,10 +313,10 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return nil, &Diagnostic{code, path, err}
 	}
 	receipt := func(reused bool) (value.Map, error) {
-		observed, e := p.Observe(ctx, m)
+		observed, e := p.Observe(ctx, adapterOperation())
 		if e != nil {
 			noEffect, proven := e.(*NoEffectError)
-			if m["status"] == "pending" && value.Obj(m["request"])["kind"] == "integration-push" && m["response"] != nil && proven && noEffect.Evidence != nil {
+			if m["status"] == "pending" && (value.Obj(m["request"])["kind"] == "integration-push" || value.Obj(m["request"])["kind"] == "initial-push") && m["response"] != nil && proven && noEffect.Evidence != nil {
 				m["receipt"] = noEffect.Evidence
 				m["no_effect"] = value.Map{"version": 1, "digest": value.MustDigest(value.Map{"intent": m["intent"], "response": m["response"], "receipt": m["receipt"]})}
 				m["status"] = "not_applied"
@@ -283,6 +329,9 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 				return fail("publication_not_ready", "reconcile", e)
 			}
 			return fail("publication_uncertain", "reconcile", e)
+		}
+		if kind := value.Obj(m["request"])["kind"]; (kind == "initial-push" || kind == "initial-draft") && m["original_receipt"] == nil {
+			m["original_receipt"] = value.Map{"version": 1, "digest": value.MustDigest(observed), "receipt": observed}
 		}
 		m["receipt"] = observed
 		m["status"] = "verified"
@@ -306,6 +355,16 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return nil, &Diagnostic{"artifact_storage", path, e}
 	}
 	response, e := p.Send(ctx, m)
+	if kind := value.Obj(m["request"])["kind"]; kind == "initial-push" || kind == "initial-draft" {
+		native, readErr := j.nativeResult(path, m)
+		if readErr != nil {
+			return nil, &Diagnostic{"publication_uncertain", path, errors.Join(e, readErr)}
+		}
+		if native != nil {
+			nativeResponse = native
+			response = nativeReference(native)
+		}
+	}
 	// Native failures can still return authoritative command/response evidence.
 	// Retain it before reporting uncertainty; a failed send never authorizes replay.
 	if response != nil {

@@ -66,15 +66,27 @@ func (b *controllerGitOutput) Write(data []byte) (int, error) {
 // ControllerPush retains bounded byte-accurate native execution evidence. The
 // publication journal persists intent before this function can be reached.
 func ControllerPush(ctx context.Context, directory, remote, commit, ref, expected string) (value.Map, error) {
+	return controllerPush(ctx, directory, remote, commit, ref, expected, false)
+}
+
+// ControllerCreateBranch uses an explicit absent-ref lease. It is admitted only
+// for the original first publication, never to recreate an observed deletion.
+func ControllerCreateBranch(ctx context.Context, directory, remote, commit, ref string) (value.Map, error) {
+	return controllerPush(ctx, directory, remote, commit, ref, "", true)
+}
+
+func controllerPush(ctx context.Context, directory, remote, commit, ref, expected string, absent bool) (value.Map, error) {
 	validOID := regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
-	if !validOID.MatchString(expected) || !validOID.MatchString(commit) || len(commit) != len(expected) || strings.Trim(expected, "0") == "" || strings.Trim(commit, "0") == "" || !strings.HasPrefix(ref, "refs/heads/") {
+	if !validOID.MatchString(commit) || strings.Trim(commit, "0") == "" || !strings.HasPrefix(ref, "refs/heads/") || (!absent && (!validOID.MatchString(expected) || len(commit) != len(expected) || strings.Trim(expected, "0") == "")) || (absent && expected != "") {
 		return nil, errors.New("existing-ref push requires exact valid expected and descendant commit identities")
 	}
 	if _, err := ControllerGit(ctx, directory, "", nil, "check-ref-format", ref); err != nil {
 		return nil, err
 	}
-	if _, err := ControllerGit(ctx, directory, "", nil, "merge-base", "--is-ancestor", expected, commit); err != nil {
-		return nil, errors.New("controller push would replace expected ancestry")
+	if !absent {
+		if _, err := ControllerGit(ctx, directory, "", nil, "merge-base", "--is-ancestor", expected, commit); err != nil {
+			return nil, errors.New("controller push would replace expected ancestry")
+		}
 	}
 	argv := []string{"-C", directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "push", "--porcelain", "--force-with-lease=" + ref + ":" + expected, remote, commit + ":" + ref}
 	command := exec.CommandContext(ctx, "git", argv...)
@@ -104,9 +116,9 @@ func ControllerPush(ctx context.Context, directory, remote, commit, ref, expecte
 // ControllerPushRejected proves only an exact, complete native stale-lease
 // rejection. Missing, legacy, newer, changed or partial observations remain
 // uncertain. Exit status alone never establishes non-application.
-func ControllerPushRejected(receipt value.Map, directory, remote, commit, ref, expected string) bool {
-	if !value.Equal(receipt["controller_push_version"], 1) || receipt["executable"] != "git" || receipt["directory"] != directory || receipt["state"] != "terminal" || !value.Equal(receipt["exit_code"], 1) || receipt["error"] != "exit status 1" || (value.Int(receipt["pid"]) <= 0 || !value.Equal(receipt["pid"], value.Int(receipt["pid"]))) {
-		return false
+func controllerPushEvidence(receipt value.Map, directory, remote, commit, ref, expected string, exitCode int) ([]byte, bool) {
+	if !value.Equal(receipt["controller_push_version"], 1) || receipt["executable"] != "git" || receipt["directory"] != directory || receipt["state"] != "terminal" || !value.Equal(receipt["exit_code"], exitCode) || (exitCode == 0 && receipt["error"] != nil) || (exitCode == 1 && receipt["error"] != "exit status 1") || (value.Int(receipt["pid"]) <= 0 || !value.Equal(receipt["pid"], value.Int(receipt["pid"]))) {
+		return nil, false
 	}
 	known := map[string]bool{}
 	for _, key := range []string{"controller_push_version", "executable", "argv", "directory", "started_at", "ended_at", "state", "pid", "exit_code", "error"} {
@@ -119,33 +131,62 @@ func ControllerPushRejected(receipt value.Map, directory, remote, commit, ref, e
 	}
 	for key := range receipt {
 		if !known[key] {
-			return false
+			return nil, false
 		}
 	}
 	start, e := time.Parse(time.RFC3339Nano, value.String(receipt["started_at"]))
 	end, e2 := time.Parse(time.RFC3339Nano, value.String(receipt["ended_at"]))
 	if e != nil || e2 != nil || end.Before(start) {
-		return false
+		return nil, false
 	}
 	argv := []string{"-C", directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "push", "--porcelain", "--force-with-lease=" + ref + ":" + expected, remote, commit + ":" + ref}
 	if !value.Equal(receipt["argv"], argv) {
-		return false
+		return nil, false
 	}
 	if _, err := projectReceipt(receipt); err != nil {
-		return false
+		return nil, false
 	}
 	var output []byte
 	for _, field := range []string{"output", "stderr"} {
 		raw, err := base64.StdEncoding.Strict().DecodeString(value.String(receipt[field+"_base64"]))
 		if err != nil || receipt[field+"_truncated"] != false || !value.Equal(receipt[field+"_bytes"], len(raw)) || receipt[field+"_sha256"] != value.Hash(raw) {
-			return false
+			return nil, false
 		}
 		if field == "output" {
 			output = raw
 		}
 	}
+	return output, true
+}
+func ControllerPushRejected(receipt value.Map, directory, remote, commit, ref, expected string) bool {
+	output, ok := controllerPushEvidence(receipt, directory, remote, commit, ref, expected, 1)
+	if !ok {
+		return false
+	}
 	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
 	return len(lines) == 3 && strings.HasPrefix(lines[0], "To ") && len(lines[0]) > 3 && lines[1] == "!\t"+commit+":"+ref+"\t[rejected] (stale info)" && lines[2] == "Done"
+}
+
+// ControllerPushApplied recognizes a complete original native success, even if
+// another writer subsequently replaces the branch. Unknown/partial receipts do
+// not authorize foreign adoption or a fresh send.
+func ControllerPushApplied(receipt value.Map, directory, remote, commit, ref, expected string) bool {
+	output, ok := controllerPushEvidence(receipt, directory, remote, commit, ref, expected, 0)
+	if !ok {
+		return false
+	}
+	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "To ") || lines[2] != "Done" {
+		return false
+	}
+	parts := strings.Split(lines[1], "\t")
+	if len(parts) != 3 || parts[1] != commit+":"+ref {
+		return false
+	}
+	if expected == "" {
+		return parts[0] == "*" && parts[2] == "[new branch]"
+	}
+	return parts[0] == " " && strings.Contains(parts[2], "..") && !strings.Contains(parts[2], "...")
 }
 
 // ControllerCommitTree constructs one immutable commit with its exact original
