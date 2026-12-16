@@ -110,7 +110,9 @@ func TestDevelopmentBudgetRetainsStrictLimitsAndExplicitAllowance(t *testing.T) 
 		state := value.Obj(value.Obj(m["runs"])[id])
 		state["review_allowances"] = []any{value.Map{"request_id": "original-human-answer", "authorization": "Continue one more original cycle", "source": "original-answer:1", "cycles": 1, "previous_limit": 2, "cycle_limit": 3}}
 		return nil
-	}); err != nil { t.Fatal(err) }
+	}); err != nil {
+		t.Fatal(err)
+	}
 	pr = &Store{pr.Root, pr.Subject}
 	if _, err := pr.Start(ctx, c, StartOptions{Run: id, Cycle: "3"}); err != nil {
 		t.Fatal(err)

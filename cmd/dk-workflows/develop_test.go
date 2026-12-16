@@ -628,7 +628,7 @@ func TestDevelopmentOriginlessLinkedProductionRunnerKeepsOriginalScopes(t *testi
 				}
 			}
 			remote := filepath.Join(root, "remote.git")
-			for _, args := range [][]string{{"branch", "-M", "main"}, {"branch", "topic"}, {"clone", "--quiet", "--bare", dir, remote}, {"config", "url.file://"+remote+".insteadOf", "https://github.com/o/r.git"}} {
+			for _, args := range [][]string{{"branch", "-M", "main"}, {"branch", "topic"}, {"clone", "--quiet", "--bare", dir, remote}, {"config", "url.file://" + remote + ".insteadOf", "https://github.com/o/r.git"}} {
 				if _, err := tasks.Git(context.Background(), dir, args...); err != nil {
 					t.Fatal(err)
 				}
