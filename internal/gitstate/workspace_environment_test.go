@@ -99,7 +99,7 @@ func TestWorkspaceAmbientGitRoutingCannotChangeSourceIndex(t *testing.T) {
 		t.Run(override.key, func(t *testing.T) {
 			// Keep serial: cases share one workspace, which the parent recovers after all rejection checks.
 			path := filepath.Join(t.TempDir(), "fixture.json")
-			if err := storage.Write(path, routingFixture{loc.Home, source, w.root, id, identity, override.key}); err != nil {
+			if err := storage.Write(path, routingFixture{loc.Home, w.source, w.root, id, identity, override.key}); err != nil {
 				t.Fatal(err)
 			}
 			childCtx, cancel := context.WithTimeout(ctx, 20*time.Second)

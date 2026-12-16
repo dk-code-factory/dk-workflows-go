@@ -8,7 +8,7 @@
       "description": "Go-managed workflows with thin entry-point skills",
       "name": "dk-workflows-go",
       "source": "./",
-      "version": "0.3.0"
+      "version": "0.4.0"
     }
   ]
 }

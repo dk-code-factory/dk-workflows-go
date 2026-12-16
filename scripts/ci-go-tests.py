@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the complete CI Go inventory, partitioning the workflow package only."""
+"""Run the complete CI Go inventory with bounded workflow and package commands."""
 import argparse
 from collections import Counter
 import hashlib
@@ -97,7 +97,7 @@ def validate_execution(expected, rows):
 
 
 def validated_profile(args):
-    # Only the two audited Linux flag bundles may reach discovery/execution.
+    # Only the audited Linux and native macOS flag bundles may reach execution.
     # The nonrace bundle applies to Go 1.22 x86 and stable ARM; it does not
     # identify a Go version or architecture. Actual provenance is in CI logs.
     # Normalization accepts the workflow's separated timeout argument without
@@ -106,7 +106,7 @@ def validated_profile(args):
     index = 0
     while index < len(args):
         token = args[index]
-        if token in ("-count", "-timeout", "-parallel"):
+        if token in ("-count", "-timeout", "-parallel", "-p"):
             index += 1
             if index == len(args):
                 raise CoverageError("missing CI test control value")
@@ -116,13 +116,14 @@ def validated_profile(args):
     profiles = {
         "linux-race": (["-race", "-count=1", "-timeout=240s", "-parallel=8"], True, 240),
         "linux-nonrace": (["-count=1", "-timeout=120s"], False, 120),
+        "darwin-race": (["-race", "-count=1", "-timeout=600s", "-parallel=3", "-p=1"], True, 600),
     }
     selected = next(((name, race, timeout) for name, (flags, race, timeout) in profiles.items()
                      if sorted(normalized) == sorted(flags)), None)
     if selected is None:
         raise CoverageError("unsupported CI test controls")
     forbidden = {"-run", "-skip", "-list", "-fuzz", "-fuzztime", "-fuzzminimizetime",
-                 "-short", "-bench", "-benchtime", "-count", "-timeout", "-parallel",
+                 "-short", "-bench", "-benchtime", "-count", "-timeout", "-parallel", "-p",
                  "-race", "-cpu", "-shuffle", "-failfast", "-json", "-vet",
                  "-cover", "-covermode", "-coverpkg"}
     for flag in shlex.split(os.environ.get("GOFLAGS", "")):
@@ -209,6 +210,10 @@ def run_ci(report_dir, args, target_size=48):
             raise CoverageError("incomplete Go package discovery dispositions")
         catalog = {package: sorted(names) for package, names in catalog.items()}
         plan = make_plan(catalog, split[0], target_size)
+        if profile == "darwin-race":
+            # Serial packages need separate command deadlines on native macOS.
+            plan = [{package: names} for group in plan for package, names in sorted(group.items())]
+            validate_assignment(catalog, plan)
         report.update(inventory=catalog, plan=plan, state="running", results=[])
         save()
         for group in plan:

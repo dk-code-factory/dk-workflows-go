@@ -211,7 +211,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 				laterID := tasks.ID()
 				later["id"] = laterID
 				later["created"] = time.Now().UTC()
-				later["input"] = value.Map{"skill": "dk-workflows:dk-code-simplify", "directory": dir, "request": "Later unrelated fixture"}
+				later["input"] = value.Map{"skill": "dk-workflows:dk-code-simplify", "directory": value.Obj(later["input"])["directory"], "request": "Later unrelated fixture"}
 				delete(later, "development")
 				delete(later, "development_pr")
 				delete(later, "validation_profile")

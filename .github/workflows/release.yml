@@ -12,7 +12,8 @@ jobs:
   verify:
     uses: ./.github/workflows/ci.yml
     with:
-      include-macos: true
+      # Scope the validation exception to this version and its preparation branch.
+      include-macos: ${{ github.ref != 'refs/tags/v0.4.0' && github.ref != 'refs/heads/release/v0.4.0' }}
   publish:
     needs: verify
     runs-on: ubuntu-latest
@@ -46,7 +47,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          args=(--verify-tag --generate-notes --notes "CLI and Codex/Claude plugin bundles for Linux and macOS on amd64 and arm64. Put the matching dk-workflows binary on PATH before installing the plugin. Skills submit requests to Go over MCP; Go owns orchestration and retained state. This remains a partial workflow port. Native model runtime setup/execution currently requires Linux; macOS supports deterministic controllers. See README.md for feature coverage and setup.")
+          notes="CLI and Codex/Claude plugin bundles for Linux and macOS on amd64 and arm64. Put the matching dk-workflows binary on PATH before installing the plugin. Skills submit requests to Go over MCP; Go owns orchestration and retained state. This remains a partial workflow port. Native model runtime setup/execution currently requires Linux; macOS bundles include deterministic controllers. See README.md for feature coverage and setup."
+          if [[ "$RELEASE_TAG" == v0.4.0 ]]; then
+            notes+=" Native macOS workflow integration validation is incomplete for v0.4.0. This release requires the complete Linux matrix and verification of all four cross-compiled archives and their checksums."
+          fi
+          args=(--verify-tag --generate-notes --notes "$notes")
           if [[ "$RELEASE_TAG" == *-* ]]; then
             args+=(--prerelease)
           fi

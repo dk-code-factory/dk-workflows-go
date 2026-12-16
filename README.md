@@ -477,7 +477,13 @@ go test -count=1 -run '^TestLiveRestrictedLeaves$' -v ./internal/workflow
 
 Pull requests run Go 1.22 and stable on Linux, plus stable Go on native Linux ARM64. Stable Linux runs the race detector; the other PR jobs run ordinary tests. Pushes to main, nightly checks and standalone manual CI runs use the same Linux matrix with the race detector on every job. Release verification adds native Intel and Apple Silicon macOS checks before publication, with the race detector on every job. Checks also cover formatting, vet, dependency consistency and native CLI smoke tests. Every pull request builds and verifies all four release archives.
 
-Linux race, Linux Go 1.22 and Linux ARM nonrace checks discover the current platform/build-context package and top-level test, example and fuzz inventory, then partition only the workflow package into deterministic groups in the same required job: up to 24 parents per race group and 48 per nonrace group. Race commands keep count one, parallel eight and the existing 240-second limit. Linux nonrace commands on Go 1.22 x86 and stable ARM keep count one and the existing 120-second limit without a parallel override. The `linux-nonrace` manifest profile names this flag bundle; the setup and command logs record the actual Go version and architecture. Discovery uses the selected race mode, each command has the corresponding wall bound, and the stable `ubuntu-latest` test job has a 30-minute aggregate limit; other jobs retain 15 minutes. macOS paths remain unchanged. The runner fails on command failure or missing/duplicate assignment, execution or terminal evidence. All dynamic subtests and fuzz seeds execute through their selected top-level parent. Per-command logs, dispositions and the coverage manifest are retained for every run attempt. This partitioning preserves coverage; its completion on a particular head still requires that head's CI result. The isolated runner checks can be repeated with `python3 scripts/test_ci_go_tests.py --report-dir /tmp/new-ci-fixture-report`.
+For v0.4.0, the release tag and its `release/v0.4.0` preparation branch require the complete Linux matrix and verification of all four cross-compiled archives and checksums. Native macOS workflow integration validation is incomplete for this version. Other release versions require the native macOS matrix before publication.
+
+Linux race, Linux Go 1.22 and Linux ARM nonrace checks discover the current platform/build-context package and top-level test, example and fuzz inventory, then partition only the workflow package into deterministic groups in the same required job: up to 24 parents per race group and 48 per nonrace group. Linux race commands keep count one, parallel eight and the existing 240-second limit. Linux nonrace commands on Go 1.22 x86 and stable ARM keep count one and the existing 120-second limit without a parallel override. The `linux-nonrace` manifest profile names this flag bundle; the setup and command logs record the actual Go version and architecture.
+
+Native macOS race checks use the same complete-inventory runner with up to 24 workflow parents per group. Each other package has its own command, so serial package execution does not share one command deadline. The `darwin-race` profile runs one package at a time, count one and parallel three, with the existing 600-second command limit. Race test jobs have a 45-minute aggregate limit. On pull requests, Go 1.22 x86 nonrace jobs have 30 minutes; other nonrace jobs have 15 minutes.
+
+Discovery uses the selected race mode, and each command has the corresponding wall bound. The runner fails on command failure or missing/duplicate assignment, execution or terminal evidence. All dynamic subtests and fuzz seeds execute through their selected top-level parent. Per-command logs, dispositions and the coverage manifest are retained for every partitioned run attempt. This partitioning preserves coverage; its completion on a particular head still requires that head's CI result. The isolated runner checks can be repeated with `python3 scripts/test_ci_go_tests.py --report-dir /tmp/new-ci-fixture-report`.
 
 Compilation caches follow Go source and embedded contract inputs, so prose and workflow edits can reuse the same cache. Tests still execute on every run; compilation cache hits do not skip validation.
 
@@ -495,11 +501,11 @@ Verify downloads against the release's `SHA256SUMS` using `sha256sum -c SHA256SU
 Maintainers publish a release by pushing a version tag after merging its code:
 
 ```sh
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
-The release workflow reruns the complete CI matrix before building, checking and publishing the four archives and checksums. Tags containing a hyphen, such as `v0.3.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.
+The release workflow builds and checks the four archives in a separate CI job. It publishes the verified archives and checksums only after the complete CI matrix passes. Tags containing a hyphen, such as `v0.4.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.
 
 Weekly compatibility reports read upstream source as data; they do not execute its scripts or automatically upgrade the supported contract.
 
