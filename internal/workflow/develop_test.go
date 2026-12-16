@@ -26,12 +26,15 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	commitReport                       func(value.Map) value.Map
+	requestText                        string
 	beforeDevelop                      func(*Runtime)
 	implementationFault                func(string) error
 	implementationEffects              []fileEffect
 	implement                          bool
 	scopeConflict                      bool
 	secondaryID                        string
+	additionalPolicies                 []policies.Policy // optional isolated compound-policy fixture
 	policy                             *policies.Policy
 	closed                             chan error
 	multiscope                         bool
@@ -97,7 +100,7 @@ func (f *issueAlternativeFixture) api() github.API {
 			}
 			return value.Map{"number": 9, "html_url": "https://github.com/o/r/pull/9", "state": "open", "draft": true, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": base, "ref": "main", "repo": value.Map{"full_name": "o/r"}}}, nil
 		case "repos/o/r/git/ref/heads/main":
-			if f.bound {
+			if f.bound || f.implement {
 				return value.Map{"object": value.Map{"sha": f.tip}}, nil
 			}
 			return value.Map{"object": value.Map{"sha": "base"}}, nil
@@ -220,6 +223,12 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 					second["id"], second["scope"] = "secondary", "whole issue secondary evidence"
 					report["rubrics"] = append(value.List(report["rubrics"]), second)
 				}
+			case strings.HasSuffix(assignment, "/commit-preparation"):
+				paths := value.List(inputs["owned_changes"])
+				report = value.Merge(report, value.Map{"groups": []any{value.Map{"paths": paths, "message": "Prepare accepted implementation\n"}}, "concerns": []any{}})
+				if f.commitReport != nil {
+					report = value.Merge(report, f.commitReport(inputs))
+				}
 			case strings.Contains(assignment, "/comparison-"):
 				a, b := issueSolution("a", "alternative", 90), issueSolution("b", "smallest", 60)
 				if inputs["rubric"] == "secondary" {
@@ -271,7 +280,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		}
 		r := &Runtime{Engine: e, Locations: f.loc, Repository: w.Repository, Directory: in.Directory, API: f.api()}
 		if f.bound {
-			r.DecisionWorker = &DecisionInvestigator{Base: w, Locations: f.loc, Directory: in.Directory, API: f.api(), Start: tasks.StartOptions{Run: id, Cycle: id}}
+			r.DecisionWorker = &DecisionInvestigator{runtimeResource: filepath.Join(f.runtime, ".universal-runtime"), Base: w, Locations: f.loc, Directory: in.Directory, API: f.api(), Start: tasks.StartOptions{Run: id, Cycle: id}}
 			r.Bind()
 		}
 		if f.implement {
@@ -293,7 +302,11 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			if f.bound {
 				definition.Refresh = r.RefreshConsumedContext
 			}
-			e.Worker = &ManagedWorker{Store: store, Worker: w, Spec: definition.Spec, Start: tasks.StartOptions{Run: id, Cycle: id}}
+			e.Worker = &ManagedWorker{Store: store, Worker: w, Spec: func(ctx context.Context, request Request) (value.Map, error) {
+				// This backend executes in memory. Capture its immutable runtime
+				// resource on every preparation, just as continuationCapture does.
+				return definition.spec(ctx, request, filepath.Join(f.runtime, ".universal-runtime"))
+			}, Start: tasks.StartOptions{Run: id, Cycle: id}}
 			w.ToolsContext = func(ctx context.Context, request Request) ([]agents.Tool, error) {
 				if request.implementation != nil {
 					request.implementation.fault = f.implementationFault
@@ -333,11 +346,14 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 		if f.originless {
 			request, issue = "Repair parser. Ask before implementation changes.", ""
 		}
+		if f.requestText != "" {
+			request = f.requestText
+		}
 		policy := policies.Policy{ID: "implementation", Source: policies.Source{Kind: "request", Quote: "Ask before implementation changes."}, Instruction: "Ask before implementation changes.", Scope: policies.Scope{Modes: []string{"implementation"}}, Interpretation: "structured"}
 		if f.policy != nil {
 			policy = *f.policy
 		}
-		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
+		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
 	} else {
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}

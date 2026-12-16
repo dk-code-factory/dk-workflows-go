@@ -197,11 +197,8 @@ func ReconcileSourceEdits(ctx context.Context, store *tasks.Store, workspace *Wo
 // applied task observation and its exact receipt in the workspace ownership
 // chain. Neither observed dirt nor the cumulative Owned list supplies a step.
 func VerifySourceEditContinuation(ctx context.Context, store *tasks.Store, workspace *Workspace, directory, activeKey string, anchor, tree, index value.Map) error {
-	if !value.Equal(index, anchor["index"]) {
-		return errors.New("source continuation index/history changed")
-	}
 	// Exact task-local proof retains existing non-workspace compatibility.
-	if value.Equal(tree, anchor["after"]) {
+	if value.Equal(index, anchor["index"]) && value.Equal(tree, anchor["after"]) {
 		return nil
 	}
 	if workspace == nil {
@@ -310,6 +307,7 @@ func VerifySourceEditContinuation(ctx context.Context, store *tasks.Store, works
 	}
 	targetHash, currentHash := value.MustDigest(target), value.MustDigest(current)
 	observed := tree
+	workingIndex := index
 	for _, receipt := range receipts {
 		if currentHash == targetHash && value.Equal(observed, anchor["after"]) {
 			break
@@ -317,9 +315,17 @@ func VerifySourceEditContinuation(ctx context.Context, store *tasks.Store, works
 		if receipt["after"] != currentHash {
 			return errors.New("source continuation receipt chain changed")
 		}
+		if value.Text(receipt["commit_preparation"]) {
+			workingIndex, err = workspace.rewindSourceCommit(ctx, receipt, workingIndex)
+			if err != nil {
+				return err
+			}
+			currentHash = value.String(receipt["before"])
+			continue
+		}
 		var selected value.Map
 		for _, intent := range steps[receiptKey(receipt["before"], receipt["after"], receipt["paths"])] {
-			if value.Equal(observed, intent["after"]) && value.Equal(index, intent["index"]) {
+			if value.Equal(observed, intent["after"]) && value.Equal(workingIndex, intent["index"]) {
 				if selected != nil && !value.Equal(selected["before"], intent["before"]) {
 					return errors.New("ambiguous cumulative source receipt")
 				}
@@ -332,7 +338,7 @@ func VerifySourceEditContinuation(ctx context.Context, store *tasks.Store, works
 		observed = value.Obj(selected["before"])
 		currentHash = value.String(receipt["before"])
 	}
-	if currentHash != targetHash || !value.Equal(observed, anchor["after"]) {
+	if currentHash != targetHash || !value.Equal(observed, anchor["after"]) || !value.Equal(workingIndex, anchor["index"]) {
 		return errors.New("source continuation does not reach original task output")
 	}
 	fresh, err := tasks.SourceEffectTree(ctx, directory)

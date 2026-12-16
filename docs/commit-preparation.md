@@ -1,0 +1,138 @@
+# Commit preparation
+
+After accepted development edits, Go assigns one read-only message/grouping task
+and prepares commits itself. The task receives the current owned changes, exact
+workspace snapshot, complete relevant existing series and selected rules. Native
+completion and its original checklist/receipt are required. A message proposal
+cannot stage files, choose a Git command or move a ref.
+
+For an associated PR, preparation uses its observed target and the existing
+lifecycle/integration controller. Before a PR exists, a remote repository uses
+its current default-branch tip, verified against a local complete-history ref.
+An originless request retains its workspace baseline. Current unavailable
+metadata, lost write access or target movement blocks affected writes. PR
+closure, merge, deletion and external movement retain the existing lifecycle
+rules. GitHub metadata and local Git effects are separately observed; they do
+not form an atomic cross-service transaction.
+
+Only currently accepted owned postimages enter the prepared tree. Historical
+owned path names do not override preserved-foreign receipts. Preparation reads
+owned creation, modification, deletion, rename and executable/full ordinary mode
+receipts; full filesystem modes remain in ownership evidence even when Git can
+represent only the executable bit. A HEAD-derived private index excludes foreign
+staging. A separate copy of the original checkout index updates only owned
+entries, retaining foreign blobs and flags. Working files, ignored/untracked
+files and the source checkout are not cleaned, reset or stashed.
+
+## Rules and scope
+
+The existing `dk-commit-split` and `dk-commit-message` scoped configuration readers
+retain user, upstream, repository and invocation precedence. Default message line
+limits apply to every resulting commit. A supported deterministic policy can be
+stored in the existing commit policy's `prompt` as this JSON object:
+
+```json
+{
+  "max_added_lines": 100,
+  "max_files": 5,
+  "max_message_line": 80,
+  "subject_prefix": "fix: ",
+  "required_trailers": ["Signed-off-by"],
+  "grouping": "semantic"
+}
+```
+
+Zero size limits mean no configured size ceiling. `grouping` accepts `semantic`,
+`one-per-path` or `single`. The controller checks the entire resulting series,
+including inherited commits and each merge parent, rather than only the latest
+commit or final diff. Unknown fields, malformed values, unsupported prose/provider
+policies and contradictory requirements remain explicit blockers. They do not
+silently select defaults. Required trailer keys use canonical `Key: value` syntax.
+
+Semantic plans cover each accepted owned path once for ordinary commits. A
+bounded rewrite proposal can instead supply intermediate full-file versions to
+split a file into several commits, group existing work or repair messages.
+`accepted-owned` names the current accepted uncommitted changes in that proposal;
+Go resolves it to a retained physical source commit. The final candidate tree
+must equal the intended original-plus-owned tree exactly. Plans cannot expand
+into unrelated paths. Each intermediate creation/deletion/rename/mode/content
+change participates in the same compound action's path/kind and semantic gates;
+final tree equality cannot conceal an intermediate gated change. Ordinary path
+groups derive deletion and creation effects from the original per-path changes.
+Aggregate rename detection uses a separate copy, so destination add-kind gates
+and deletion-kind gates both remain binding when a rename spans two commits.
+
+## Separate rewrite permission
+
+Ordinary implementation, commit, push or merge permission does not authorize a
+rewrite. A rewrite needs an original sourced decision policy with the dedicated
+ID `history-rewrite`, an explicit instruction to ask before rewriting history,
+and a current exact action answer with `permit: true`. Existing `answer_workflow`
+records its original statement and source; answering does not resume the workflow.
+The stage and commit actions bind the full plan, source identities, physical
+observations, configuration and intermediate changes. Changed inputs require a
+current answer rather than reinterpreting an old one. Original development
+permissions remain binding after PR association.
+
+Every original commit must appear in the source mapping. Splits repeat the
+original identity; grouping requires matching author name/email/date and exact
+trailer blocks for all combined sources. Distinct authors retain distinct
+commits. Native Git trailer interpretation and the original trailer paragraph bytes
+(including spacing and folded lines before a Git patch divider) are captured and
+rechecked. Message rules separately check canonical final-paragraph trailer keys. Merge rewrites and incompatible author/trailer groupings
+remain restrictive outcomes; merge commits can still be assessed and retained
+without rewriting their topology. Private object refs preserve original and
+candidate series. A separately authorized rewrite does not grant ownership of
+unchanged foreign working files. An associated PR retains its exact observed
+published head and target in the rewrite plan. Reopening recognizes that unchanged
+published head through the accepted replacement receipt, rather than reintegrating
+it. A different external push still requires ordinary integration. Publication of
+the replacement needs a separate exact lease and remains a later controller.
+
+## Interruption and reuse
+
+Commit intents and observations extend the existing workspace ledger and receipt
+chain. They retain compact native-evidence references, configuration fingerprints,
+original/candidate object IDs, full snapshots, physical parent identities and
+content-addressed index pre/postimages. These records avoid repeated native
+analysis and distinguish an applied commit from an interrupted response. They
+are not a second workflow store or a settings/transcript snapshot. Admission and
+all recovery states share a 32 MiB encoded-record bound, including JSON escaping;
+a raw payload that would exceed it is rejected before a workspace pointer is saved.
+
+Each development resume first checks the current implementation assignment,
+including requirements and selected alternatives, before reusing a commit plan.
+Plans bind the completed implementation generation. Unchanged assignments retain
+the original native work and consumed allowances. Changed assignments require
+explicit reassessment under the existing refresh permissions and budgets; a new
+human design choice does not itself authorize implementation reassessment.
+Applied controller commits can supply index/history continuity only through their
+exact retained ownership receipt, original native assessment, indices and series.
+A wholly unapplied superseded plan can be retired only during explicit
+reassessment with its exact physical preimage and original recovery proof.
+Its immutable plan and native references remain in bounded workspace history;
+foreign locks, changed indices and missing or unknown proof block retirement.
+
+If planning stops after the durable intent pointer or between its two recovery
+refs, reopening validates the same native result, accepted preimage, retained
+indices, object identities, mapping and rules before installing only missing
+private refs with an absent-ref comparison. Existing foreign refs and missing or
+unknown proof remain restrictive; recovery does not repeat semantic work.
+
+The controller takes the native index lock and updates the branch with exact old
+OID comparison. A private hard link beside the actual Git index retains the
+controller lock's inode and prepared bytes; a flock identifies a live writer.
+After process death, exact pre/postimage recovery can remove only that matching
+owned lock. Foreign, live, replaced or modified locks remain untouched. The XDG
+journal can be on a different filesystem from Git's index. Before retry it observes original refs, trees, files, modes and
+index identities. An exact preimage is not-applied; an exact postimage can close a
+receipt gap. A mixed ref/index state remains uncertain and is never replayed.
+Repeated reopening retains original commits, native work, requests and consumed
+allowances. Missing, partial, damaged or newer records stay restrictive. No reset
+or guessed receipt repairs ambiguity. Cooperative physical-path/index locks and
+pre/post comparisons bound races; outside writers that ignore those locks can
+still cause an uncertain outcome.
+
+Development currently stops at the explicit draft-publication boundary after
+verified commit preparation. Initial push/draft creation and complete iteration,
+readiness and publication orchestration remain subsequent controllers.

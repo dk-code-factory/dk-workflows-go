@@ -18,6 +18,7 @@ import (
 )
 
 type Runtime struct {
+	commitPlanningFault       func(string, gitstate.CommitPlan) error
 	integrationFault          func(string) error // fixture-only interruption at controller effect boundaries
 	Engine                    *Engine
 	API                       github.API

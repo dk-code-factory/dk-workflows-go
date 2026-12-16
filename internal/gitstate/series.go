@@ -163,7 +163,19 @@ func Series(ctx context.Context, directory, base, head string) (value.Map, error
 		if len(parts) != 7 || !utf8.Valid(data) {
 			return nil, errors.New("malformed commit evidence")
 		}
-		commits = append(commits, value.Map{"commit": string(parts[0]), "tree": string(parts[1]), "parents": strings.Fields(string(parts[2])), "author": value.Map{"name": string(parts[3]), "email": string(parts[4]), "date": string(parts[5])}, "message": string(parts[6])})
+		trailers, e := tasks.ControllerGit(ctx, directory, "", parts[6], "interpret-trailers", "--only-trailers", "--only-input")
+		if e != nil {
+			return nil, e
+		}
+		rawBlock := ""
+		if len(trailers) > 0 {
+			rawBlock, e = rawSeriesTrailerBlock(ctx, directory, string(parts[6]))
+			if e != nil {
+				return nil, e
+			}
+		}
+
+		commits = append(commits, value.Map{"commit": string(parts[0]), "tree": string(parts[1]), "parents": value.Clone(strings.Fields(string(parts[2]))), "author": value.Map{"name": string(parts[3]), "email": string(parts[4]), "date": string(parts[5])}, "message": string(parts[6]), "trailers": string(trailers), "trailer_block": rawBlock})
 	}
 	tree, err := Resolve(ctx, directory, h, "tree")
 	if err != nil {
@@ -181,5 +193,92 @@ func VerifyRewrite(original, candidate value.Map) error {
 	if len(value.List(original["commits"])) == 0 || len(value.List(candidate["commits"])) == 0 {
 		return errors.New("complete original and candidate series required")
 	}
+	before, after := value.List(original["commits"]), value.List(candidate["commits"])
+	if len(before) != len(after) {
+		return errors.New("rewrite requires complete one-to-one authorship/trailer mapping")
+	}
+	mapping := map[string]string{value.String(original["base"]): value.String(candidate["base"])}
+	for i, raw := range before {
+		a, b := value.Obj(raw), value.Obj(after[i])
+		if !oid.MatchString(value.String(a["commit"])) || !oid.MatchString(value.String(b["commit"])) || !value.Equal(a["author"], b["author"]) || !sameSeriesTrailers(a, b) {
+			return errors.New("rewrite changed authorship or exact trailer mapping")
+		}
+		mapping[value.String(a["commit"])] = value.String(b["commit"])
+	}
+	for i, raw := range before {
+		a, b := value.Obj(raw), value.Obj(after[i])
+		ap, bp := value.List(a["parents"]), value.List(b["parents"])
+		if len(ap) != len(bp) {
+			return errors.New("rewrite changed parent topology")
+		}
+		for j, p := range ap {
+			expected := mapping[value.String(p)]
+			if expected == "" {
+				expected = value.String(p)
+			}
+			if bp[j] != expected {
+				return errors.New("rewrite lost inherited parent mapping")
+			}
+		}
+	}
 	return nil
+}
+
+func sameSeriesTrailers(a, b value.Map) bool {
+	av, exists := a["trailers"]
+	if exists {
+		return value.Equal(av, b["trailers"]) && value.Equal(a["trailer_block"], b["trailer_block"])
+	}
+	return value.Equal(commitTrailers(value.String(a["message"])), commitTrailers(value.String(b["message"])))
+}
+
+// rawSeriesTrailerBlock keeps original paragraph bytes, including folded
+// lines and spacing. Native stripspace identifies Git's ignored comments without
+// guessing the configured comment character. A patch divider ends the message
+// portion that Git examines for trailers.
+func rawSeriesTrailerBlock(ctx context.Context, directory, message string) (string, error) {
+	lines := strings.Split(message, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "---") && (len(line) == 3 || strings.IndexByte(" \t\r\v\f", line[3]) >= 0) {
+			lines = lines[:i]
+			break
+		}
+	}
+	stripped, e := tasks.ControllerGit(ctx, directory, "", []byte(strings.Join(lines, "\n")), "stripspace", "--strip-comments")
+	if e != nil {
+		return "", e
+	}
+	normalized := strings.Split(strings.TrimRight(string(stripped), "\n"), "\n")
+	start := len(normalized)
+	for start > 0 && normalized[start-1] != "" {
+		start--
+	}
+	first, last, cursor := -1, -1, 0
+	for n, line := range normalized {
+		if line == "" {
+			continue
+		}
+		matched := -1
+		for cursor < len(lines) {
+			i := cursor
+			cursor++
+			if strings.TrimRight(lines[i], " \t\r\v\f") == line {
+				matched = i
+				break
+			}
+		}
+		if matched < 0 {
+			return "", errors.New("native trailer paragraph could not be mapped to exact message bytes")
+		}
+		if n >= start {
+			if first < 0 {
+				first = matched
+			}
+			last = matched
+		}
+	}
+	if first < 0 || last < first {
+		return "", errors.New("native trailer paragraph missing")
+	}
+	return strings.Join(lines[first:last+1], "\n"), nil
 }

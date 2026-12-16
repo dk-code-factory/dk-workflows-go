@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -236,6 +237,14 @@ func TestDevelopmentImplementationSingleSlotNonemptySemanticCatalog(t *testing.T
 	if err != nil || len(rows) != 1 || value.Obj(rows[0]["observation"])["disposition"] != "applied" {
 		t.Fatal(rows, err)
 	}
+	manifest, err := f.last.Effects.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = checkDevelopmentRuntimeClaims(manifest, value.Map{"kind": "file", "sha256": value.Hash([]byte("universal-ai-sdk-native-v2\n")), "executable": false, "link": nil}); err != nil {
+		t.Fatal(err)
+	}
+
 }
 
 func TestManagedImplementationCanceledDeferredSemanticDoesNotStartNative(t *testing.T) {
@@ -313,5 +322,85 @@ func TestImplementationFixtureRuntimeChangeInvalidatesReuse(t *testing.T) {
 	out, err := f.execute()
 	if err == nil || out.Complete || out.Reused || f.calls != 1 {
 		t.Fatal("changed explicit runtime reused/replayed", out, err, f.calls)
+	}
+}
+
+// Check the required descriptor for each expected native claim, not only any
+// descriptor that happens to remain present in the manifest.
+func checkDevelopmentRuntimeClaims(manifest value.Map, want value.Map) error {
+	seen := map[string]bool{"semantic": false, "implementation": false, "preparation": false}
+	for _, raw := range value.Obj(manifest["entries"]) {
+		components := value.Obj(value.Obj(raw)["components"])
+		task := value.String(value.Obj(components["task"])["id"])
+		kind, key := "", "go_runtime"
+		switch {
+		case strings.Contains(task, "semantic-search"):
+			kind, key = "semantic", "runtime"
+		case strings.HasSuffix(task, "/implementation"):
+			kind = "implementation"
+		case strings.HasSuffix(task, "/commit-preparation"):
+			kind = "preparation"
+		default:
+			continue
+		}
+		resources := value.Obj(value.Obj(components["skill"])["resources"])
+		descriptor, exists := resources[key]
+		if !exists || len(value.Obj(descriptor)) == 0 || !value.Equal(descriptor, want) {
+			return fmt.Errorf("%s native claim lacks its exact %s descriptor", kind, key)
+		}
+		seen[kind] = true
+	}
+	for kind, exists := range seen {
+		if !exists {
+			return fmt.Errorf("missing %s native claim", kind)
+		}
+	}
+	return nil
+}
+func TestDevelopmentRuntimeClaimAssertionRejectsMissingAndMismatchedDescriptors(t *testing.T) {
+	t.Parallel()
+	want := value.Map{"kind": "file", "sha256": value.Hash([]byte("fixture runtime")), "executable": false, "link": nil}
+	entries := value.Map{}
+	for kind, task := range map[string]string{"semantic": "repository-decisions/semantic-search", "implementation": "request/implementation", "preparation": "request/commit-preparation"} {
+		key := "go_runtime"
+		if kind == "semantic" {
+			key = "runtime"
+		}
+		entries[kind] = value.Map{"components": value.Map{"task": value.Map{"id": task}, "skill": value.Map{"resources": value.Map{key: want}}}}
+	}
+	good := value.Map{"entries": entries}
+	if e := checkDevelopmentRuntimeClaims(good, want); e != nil {
+		t.Fatal(e)
+	}
+	for kind := range entries {
+		for _, change := range []string{"missing", "empty", "mismatch", "wrong-key", "missing-claim"} {
+			t.Run(kind+"/"+change, func(t *testing.T) {
+				bad := value.Obj(value.Clone(good))
+				badEntries := value.Obj(bad["entries"])
+				if change == "missing-claim" {
+					delete(badEntries, kind)
+				} else {
+					resources := value.Obj(value.Obj(value.Obj(value.Obj(badEntries[kind])["components"])["skill"])["resources"])
+					key := "go_runtime"
+					if kind == "semantic" {
+						key = "runtime"
+					}
+					switch change {
+					case "missing":
+						delete(resources, key)
+					case "empty":
+						resources[key] = value.Map{}
+					case "mismatch":
+						resources[key] = value.Map{"kind": "file", "sha256": value.Hash([]byte("different"))}
+					case "wrong-key":
+						delete(resources, key)
+						resources[map[string]string{"runtime": "go_runtime", "go_runtime": "runtime"}[key]] = want
+					}
+				}
+				if e := checkDevelopmentRuntimeClaims(bad, want); e == nil {
+					t.Fatal("broken native descriptor passed", kind, change)
+				}
+			})
+		}
 	}
 }

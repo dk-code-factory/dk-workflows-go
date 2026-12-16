@@ -26,7 +26,9 @@ func decodeOutcome(raw []byte, out *Outcome) error {
 }
 
 type Request struct {
-	sourceReassessment        bool // preparation only; locked task admission still required
+	commitController          *Request  // Go-only originating development action, not a native input
+	commitImplementation      value.Map // Go-only completed native implementation generation
+	sourceReassessment        bool      // preparation only; locked task admission still required
 	sourceReassessmentChanged bool
 	sourceEditState           string              // private shared lock namespace; never native assignment input
 	workspace                 *gitstate.Workspace // private controller capability, never assignment input

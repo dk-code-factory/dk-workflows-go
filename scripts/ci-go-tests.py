@@ -88,7 +88,9 @@ def validate_execution(expected, rows):
 
 
 def validated_profile(args):
-    # Only the two existing Linux job profiles may reach discovery/execution.
+    # Only the two audited Linux flag bundles may reach discovery/execution.
+    # The nonrace bundle applies to Go 1.22 x86 and stable ARM; it does not
+    # identify a Go version or architecture. Actual provenance is in CI logs.
     # Normalization accepts the workflow's separated timeout argument without
     # accepting extra flags, duplicate controls or a mismatched race mode.
     normalized = []
@@ -104,7 +106,7 @@ def validated_profile(args):
         index += 1
     profiles = {
         "linux-race": (["-race", "-count=1", "-timeout=240s", "-parallel=8"], True, 240),
-        "linux-go122": (["-count=1", "-timeout=120s"], False, 120),
+        "linux-nonrace": (["-count=1", "-timeout=120s"], False, 120),
     }
     selected = next(((name, race, timeout) for name, (flags, race, timeout) in profiles.items()
                      if sorted(normalized) == sorted(flags)), None)

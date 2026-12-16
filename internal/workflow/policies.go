@@ -158,6 +158,15 @@ func (e *Engine) policyAssignment(request Request) (value.Map, error) {
 		options = selected.Options
 		for _, known := range config.Catalog() {
 			if known == config.CanonicalSkill(request.Invocation.Skill) {
+				// Go controllers have no upstream semantic prompt directory.
+				// Their concrete invocation/options remain in this assignment;
+				// unknown prompt overrides cannot manufacture controller behavior.
+				if known == config.DevelopSkill || known == config.ValidationSkill {
+					if len(request.Invocation.Behavior) > 0 || request.BehaviorRole != "" && request.BehaviorRole != "default" {
+						return nil, errors.New("native controller has no semantic behavior override")
+					}
+					break
+				}
 				selectedBehavior, err := e.Config.Behavior(request.Invocation.Skill, request.BehaviorRole, e.Repository, e.Upstream, request.Invocation.Behavior, request.Invocation.Options)
 				if err != nil {
 					return nil, err

@@ -774,6 +774,20 @@ func (w *ManagedWorker) prepareSourceReassessment(ctx context.Context, r Request
 	old := tasks.Capture{Key: key, Subject: w.Store.Subject, Components: value.Obj(entry["components"]), Fingerprint: value.String(saved["fingerprint"]), Cacheable: true}
 	if w.Store.Describe(old, entry)["reusable"] == true {
 		r.sourceReassessment = true
+		assignment, err := w.Store.CapturedAssignment(old)
+		if err != nil {
+			return r, err
+		}
+		originalInputs := value.Merge(value.Obj(value.Obj(assignment["request"])["inputs"]), value.Map{})
+		currentInputs := value.Merge(r.Inputs, value.Map{})
+		for _, key := range []string{"repository_decisions", "repository_setup"} {
+			delete(originalInputs, key)
+			delete(currentInputs, key)
+		}
+		// A changed semantic assignment must capture its current source/query,
+		// not the previous generation's original projection. Locked refresh
+		// admission still validates controls and spends retained allowances.
+		r.sourceReassessmentChanged = !value.Equal(originalInputs, currentInputs)
 	}
 	return r, nil
 }
