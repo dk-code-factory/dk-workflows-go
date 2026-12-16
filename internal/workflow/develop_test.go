@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,8 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	nativeMu                           sync.Mutex
+	nativeCall                         func(context.Context, string, agents.Request) error
 	iterationOptions                   value.Map
 	iterationValidation                string
 	iterationEffects                   []fileEffect
@@ -205,6 +208,8 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			return err
 		}
 		w.OnPrepared = func(request Request, agent agents.AgentConfig, _ string) error {
+			f.nativeMu.Lock()
+			defer f.nativeMu.Unlock()
 			if f.preparedModels == nil {
 				f.preparedModels = map[string]string{}
 			}
@@ -227,8 +232,16 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return agents.Response{}, err
 			}
 			assignment = value.String(payload["assignment"])
+			f.nativeMu.Lock()
 			f.calls[assignment]++
 			f.observed[assignment] = payload
+			f.nativeMu.Unlock()
+			if f.nativeCall != nil {
+				if err := f.nativeCall(ctx, assignment, native); err != nil {
+					returned = true
+					return agents.Response{}, err
+				}
+			}
 			if strings.Contains(assignment, "/pr-iteration/") && f.iterationValidation != "" {
 				found := false
 				for _, tool := range native.Agent.Tools {

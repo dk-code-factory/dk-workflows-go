@@ -66,6 +66,9 @@ func (r *Runtime) attachDevelopment(ctx context.Context, request Request) (Reque
 	request.development = &developmentAuthority{Evidence: value.MustDigest(evidence), ID: id, Original: original, Control: control, Resolver: policies.Resolver{Locations: locations, Repository: original.SelectedDevelopment.Repository, Upstream: original.SelectedDevelopment.Upstream, Directory: r.Directory}}
 	authority := request.development
 	authority.Current = func(ctx context.Context) error {
+		if err := plugin.CheckDevelopmentIterationStop(ctx, authority.Control, authority.ID, authority.Original); err != nil {
+			return err
+		}
 		current, err := r.DevelopmentAlternatives(ctx)
 		if err != nil {
 			return err

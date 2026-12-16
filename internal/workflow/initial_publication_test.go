@@ -54,6 +54,8 @@ func newInitialFixture(t *testing.T) *initialFixture {
 		t.Fatal("initial fixture admission expired", admission.Err())
 	}
 	f := newIssueAlternativeFixture(t)
+	// First publication now also observes the selected post-draft iteration.
+	f.observationTimeout = 60 * time.Second
 	f.implement = true
 	f.bound = true
 	f.policy = implementationUnrelatedPolicy()

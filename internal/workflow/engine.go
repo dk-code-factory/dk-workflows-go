@@ -218,6 +218,12 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 	}
 	defer func() {
+		if err == nil {
+			if stopErr := checkDevelopmentStop(ctx, request); stopErr != nil {
+				out.Complete, out.State = false, "blocked"
+				err = stopErr
+			}
+		}
 		if err != nil && e.ObserveFailure != nil {
 			err = joinObservedFailure(err, e.ObserveFailure(ctx, request, err))
 		}
@@ -578,6 +584,12 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 	}
 
+	// Check outside lifecycle transactions, before accepting/recording output.
+	// A semantic backend can return a result even after sibling cancellation.
+	if stopErr := checkDevelopmentStop(ctx, prepared); stopErr != nil {
+		out.Complete = false
+		workErr = joinObservedFailure(workErr, stopErr)
+	}
 	if validationController {
 		fresh, freshErr := e.ValidationCapture(ctx, prepared)
 		if freshErr != nil || fresh.Fingerprint != captured.Fingerprint {

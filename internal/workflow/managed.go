@@ -205,6 +205,10 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	}
 	result, workErr := w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), request)
 	result.Historical = request.ReviewerPhase != ""
+	if stopErr := checkDevelopmentStop(ctx, request); stopErr != nil {
+		result.Complete = false
+		workErr = joinObservedFailure(workErr, stopErr)
+	}
 	if workErr == nil && result.Complete && request.Validate != nil {
 		workErr = request.Validate(result.Report)
 	}

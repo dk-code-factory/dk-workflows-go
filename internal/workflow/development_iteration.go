@@ -47,6 +47,10 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	if err = r.Engine.Preflight(child); err != nil {
 		return blocked(nil), err
 	}
+	workCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	guard := &developmentStopGuard{control: r.Engine.Lifecycle, id: request.ID, original: original, cancel: cancel}
+	workCtx = context.WithValue(workCtx, developmentStopKey{}, guard)
 	before, observe := r.Engine.BeforeWorkspace, r.Engine.ObserveFailure
 	r.Engine.BeforeWorkspace = func(ctx context.Context, child Request) error {
 		if err := plugin.CheckDevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original); err != nil {
@@ -63,13 +67,13 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 		if observe != nil {
 			cause = joinObservedFailure(cause, observe(ctx, child, cause))
 		}
-		return plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, cause)
+		return guard.observe(ctx, cause)
 	}
 	defer func() {
 		// execute joins every child before returning; no child retains these hooks.
 		r.Engine.BeforeWorkspace, r.Engine.ObserveFailure = before, observe
 	}()
-	out, runErr := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
+	out, runErr := r.Engine.execute(workCtx, child, []string{config.DevelopSkill})
 	// Child failures were observed before aggregation, including optional work.
 	// Also retain any terminal cause in the aggregate's wrapped or joined tree.
 	runErr = plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, runErr)

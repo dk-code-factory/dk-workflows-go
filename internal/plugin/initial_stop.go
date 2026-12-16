@@ -35,6 +35,12 @@ func initialPublicationTerminalCause(cause error) string {
 	return ""
 }
 
+// DevelopmentIterationTerminal classifies wrapped/joined typed observations;
+// ordinary optional errors do not cancel a live development iteration.
+func DevelopmentIterationTerminal(cause error) bool {
+	return initialPublicationTerminalCause(cause) != ""
+}
+
 // InitialPublicationStop retains a terminal lifecycle observation in the existing
 // workflow control. Reopening/recreation cannot revive this original authority.
 func InitialPublicationStop(ctx context.Context, control *tasks.Workflow, id string, publication *InitialPublication, cause error) error {

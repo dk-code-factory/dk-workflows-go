@@ -1472,8 +1472,11 @@ applicable original issue comparison reuses its proof; independent PR architectu
 and custom comparisons remain selected obligations in preflight and execution.
 Typed child terminal failures are retained before optional aggregation, including
 all branches of joined errors, and stop further work under original authority
-even after restoration. Missing or
-unsuccessful selected tasks, optional obligations, validation, human decisions
+even after restoration. A stop-only guard cancels the live joined iteration;
+already delivered source/validation capabilities independently recheck the
+original durable stop, and stopped SDK results cannot establish completion.
+Original applied-effect receipts still reconcile under bounded recording grace.
+Missing or unsuccessful selected tasks, optional obligations, validation, human decisions
 or finalizers leave iteration incomplete and the PR draft. Successful selected
 iteration still stops at the separate readiness boundary; automatic CI repair,
 later general publication and mark-ready dispatch remain separate ports. Existing

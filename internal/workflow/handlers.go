@@ -128,7 +128,11 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 // ObserveBoundary is shared by current native/CI controllers and future edit
 // and readiness controllers. An accepted Request enters the gated integration
 // controller. Each caller effect still needs its own current boundary checks.
-func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string, requests ...Request) (github.LifecyclePin, error) {
+func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string, requests ...Request) (pin github.LifecyclePin, err error) {
+	if err := checkDevelopmentStop(ctx, requests...); err != nil {
+		return github.LifecyclePin{}, err
+	}
+	defer func() { err = observeDevelopmentStop(ctx, err) }()
 	if r.Workspace != nil && len(requests) > 0 && r.PR != "" {
 		if _, err := r.ReconcileExternal(ctx, boundary, requests[0]); err != nil {
 			return github.LifecyclePin{}, err
@@ -151,7 +155,7 @@ func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string, requests
 	default:
 		return github.LifecyclePin{}, errors.New("unknown lifecycle boundary")
 	}
-	pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	pin, err = github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
 	if err == nil && (boundary == "editing" || boundary == "mark-ready") {
 		err = github.RequireWriteAccess(ctx, r.API, pin.Pull)
 	}

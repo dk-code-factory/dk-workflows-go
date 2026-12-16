@@ -44,9 +44,18 @@ def validate_assignment(catalog, plan):
 def make_plan(catalog, split_package, target_size):
     rest = {package: names for package, names in catalog.items() if package != split_package}
     plan = [rest] if rest else []
-    names = catalog[split_package]
-    count = max(1, math.ceil(len(names) / target_size))
-    plan.extend({split_package: names[index::count]} for index in range(count))
+    isolated = (
+        "TestInitialPublicationOneShotTerminalAndAncillaryStops",
+        "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
+        "TestInitialPublicationUnsentRetirementAfterMovement",
+    )
+    # These measured serial parents delayed every paused sibling until the
+    # command deadline. Keep each whole parent (and all subtests) independent.
+    names = [name for name in catalog[split_package] if name not in isolated]
+    plan.extend({split_package: [name]} for name in isolated if name in catalog[split_package])
+    if names or not catalog[split_package]:
+        count = max(1, math.ceil(len(names) / target_size))
+        plan.extend({split_package: names[index::count]} for index in range(count))
     validate_assignment(catalog, plan)
     return plan
 
