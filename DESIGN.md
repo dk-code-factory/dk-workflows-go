@@ -1443,3 +1443,25 @@ Current reads and Git leases cannot create a cross-service transaction or exclud
 every ABA race. See [initial publication](docs/initial-publication.md) for input,
 record bounds, recovery, supported repository scope and residual uncertainty.
 Initial publication alone does not establish full iteration, CI success or ready.
+
+First-code development now continues automatically after verified publication.
+The manager saves the existing development PR association and original result
+before re-entering its same admitted runner. This write uses the original run
+envelope and existing PR-origin reference: it avoids repeating paid implementation
+or losing uncertain publication attribution on restart, without another store or
+derived completion marker. The stable `original-id/pr-iteration` child executes
+the actual `dk-pr-iter` ownership handler and configured task/finalizer plan in
+the original workflow control and budget namespace. Pre-PR native originals keep
+their original subject; post-draft managed effects recover in the associated PR
+subject before admission. Original alternatives recheck their original repository
+query scope, while each later assignment separately consumes current PR overlays.
+
+Freshness follows current requirements, selected setup/decision evidence, source
+and native captures, original permissions and live PR lifecycle. A historical
+association or initial receipt never supplies current readiness. Missing or
+unsuccessful selected tasks, optional obligations, validation, human decisions
+or finalizers leave iteration incomplete and the PR draft. Successful selected
+iteration still stops at the separate readiness boundary; automatic CI repair,
+later general publication and mark-ready dispatch remain separate ports. Existing
+checkpoints and journal receipts retain uncertainty and consumed allowances;
+offline fixtures prove recovery behavior, not measured API-dollar savings.

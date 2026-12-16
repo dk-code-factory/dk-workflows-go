@@ -674,6 +674,13 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err := r.RequireDevelopmentAlternatives(ctx, request.ID, target); err != nil {
 		return Outcome{}, err
 	}
+	original, err := plugin.RetainedDevelopment(r.Locations, request.ID)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if original.LinkedPR != "" {
+		return r.continueDevelopmentIteration(ctx, request, original)
+	}
 	if r.Effects == nil || r.Workspace == nil {
 		return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation requires its task store and owned workspace", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
 	}
@@ -716,7 +723,7 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err != nil {
 		return developmentBlocked(request, "commit-preparation", value.Map{"implementation": out}), err
 	}
-	original, err := plugin.RetainedDevelopment(r.Locations, request.ID)
+	original, err = plugin.RetainedDevelopment(r.Locations, request.ID)
 	if err != nil {
 		return developmentBlocked(request, "draft", nil), err
 	}
@@ -749,6 +756,14 @@ func (r *Runtime) verifyDevelopmentGoverning(ctx context.Context, proof value.Ma
 }
 
 func (r *Runtime) verifyDevelopmentStageGoverning(ctx context.Context, ref value.Map, validation *config.ValidationOptions) error {
+	// These stages consumed repository evidence before a PR existed. Recheck
+	// that original scope; the later PR overlay is selected separately by each
+	// iteration assignment, rather than changing an accepted query's subject.
+	if r.PR != "" {
+		original := *r
+		original.PR = ""
+		return original.verifyDevelopmentStageGoverning(ctx, ref, validation)
+	}
 	pin := value.Obj(ref["governing"])
 	if pin == nil || !value.Text(pin["setup"]) || !value.Text(pin["decisions"]) {
 		return errors.New("missing consumed alternatives governing evidence; needs-refresh")

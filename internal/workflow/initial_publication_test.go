@@ -84,6 +84,18 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 					return nil, err
 				}
 			}
+			if f.iterationOptions != nil {
+				if method == "GET" && (strings.HasPrefix(path, "repos/o/r/issues/9/comments?") || strings.HasPrefix(path, "repos/o/r/pulls/9/reviews?") || strings.HasPrefix(path, "repos/o/r/pulls/9/comments?")) {
+					return []any{}, nil
+				}
+				if method == "POST" && path == "graphql" {
+					head, err := gitstate.Resolve(ctx, remote, "refs/heads/dk-workflows/"+f.id, "commit")
+					if err != nil {
+						return nil, err
+					}
+					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": "https://github.com/o/r/pull/9", "headRefOid": head, "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false, "endCursor": nil}}}}}}, nil
+				}
+			}
 			if method == "POST" && path == "repos/o/r/pulls" {
 				x.creates++
 				head, err := gitstate.Resolve(ctx, remote, "refs/heads/dk-workflows/"+f.id, "commit")
@@ -157,6 +169,14 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 func initialReport(status value.Map) value.Map {
 	return value.Obj(value.Obj(value.Obj(status["result"])["report"])["initial_publication"])
 }
+func (x *initialFixture) implementationStore(t *testing.T) *tasks.Store {
+	t.Helper()
+	s, err := tasks.NewImplementationStore(x.f.loc, "github.com/o/r", "", x.f.last.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
 func (x *initialFixture) operations(t *testing.T) []value.Map {
 	t.Helper()
 	j, err := publication.New(x.f.loc, x.f.last.Directory)
@@ -178,14 +198,17 @@ func TestInitialPublicationControllerExactDraftAndRestart(t *testing.T) {
 	if status["pr"] != "" || value.Obj(status["development_pr"])["url"] != "https://github.com/o/r/pull/9" || initialReport(status)["ready"] != false || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "iteration" {
 		t.Fatal(status)
 	}
-	before, _ := x.f.last.Effects.Read()
+	// Initial implementation originals remain in their original pre-PR store;
+	// subsequent PR tasks have a distinct subject without moving those entries.
+	implementationStore := x.implementationStore(t)
+	before, _ := implementationStore.Read()
 	for i := 0; i < 2; i++ {
 		status, err = x.f.run(&tasks.Continuation{})
 		if err != nil || initialReport(status)["initial_publication_complete"] != true {
 			t.Fatal(status, err)
 		}
 	}
-	after, _ := x.f.last.Effects.Read()
+	after, _ := implementationStore.Read()
 	if x.creates != 1 || len(x.operations(t)) != 2 || !value.Equal(before, after) || x.f.calls[x.f.id+"/implementation"] != 1 || x.f.calls[x.f.id+"/commit-preparation"] != 1 {
 		t.Fatal("publication replayed original work", x.creates, x.f.calls)
 	}
@@ -717,7 +740,7 @@ func TestInitialPublicationRecoveryRevalidatesImplementationSelections(t *testin
 				t.Fatal("live source stimulus changed catalogue")
 			}
 
-			before, err := x.f.last.Effects.Read()
+			before, err := x.implementationStore(t).Read()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -732,7 +755,7 @@ func TestInitialPublicationRecoveryRevalidatesImplementationSelections(t *testin
 					t.Fatal("denial did not revalidate original implementation", status)
 				}
 			}
-			after, err := x.f.last.Effects.Read()
+			after, err := x.implementationStore(t).Read()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -784,7 +807,7 @@ func TestInitialPublicationRechecksConsumedSourceAtNativeBoundaries(t *testing.T
 			if err != nil || !fired || x.creates != expected || initialReport(status)["initial_publication_complete"] == true || !strings.Contains(value.String(status["error"]), "original publication implementation") {
 				t.Fatal("native boundary ignored consumed live source", status, err, x.creates)
 			}
-			before, err := x.f.last.Effects.Read()
+			before, err := x.implementationStore(t).Read()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -796,7 +819,7 @@ func TestInitialPublicationRechecksConsumedSourceAtNativeBoundaries(t *testing.T
 					t.Fatal("stale native-boundary evidence became accepted", status, err)
 				}
 			}
-			after, err := x.f.last.Effects.Read()
+			after, err := x.implementationStore(t).Read()
 			if err != nil {
 				t.Fatal(err)
 			}

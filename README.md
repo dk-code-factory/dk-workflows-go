@@ -50,7 +50,10 @@ envelopes remain non-resumable uncertainty and never reset existing history.
 Managed implementation now runs after verified alternatives in an owned workspace,
 with durable source-effect receipts and read-only interruption reconciliation.
 Original explicit authority can publish the first branch and verify its open
-draft PR, with interruption recovery and compatible head/base integration. See
+draft PR, with interruption recovery and compatible head/base integration. The
+manager retains that association before automatically running the configured
+`dk-pr-iter` ownership route, tasks and finalizers under the original workflow ID.
+Incomplete or unavailable selected work keeps the PR draft. See
 [initial publication](docs/initial-publication.md) and
 [development requests](docs/development-requests.md) for inputs, recovery and linking.
 
@@ -318,7 +321,9 @@ write permission before and after each PR write. A race after a local write keep
 the edit and returns `applied-needs-reconciliation` with its receipt. Editing and
 mark-ready boundary gates are independently exercisable foundations;
 compatible external-push integration and explicit initial draft creation are
-enabled. Readiness dispatch and full development/fix cycles remain unavailable.
+enabled. First-draft development now schedules the existing iteration plan;
+automatic validation/repair rounds, later general publication and readiness
+dispatch remain unavailable and block selected obligations that need them.
 
 Plugin manifests and thin skills are generated in Go from the embedded catalog:
 

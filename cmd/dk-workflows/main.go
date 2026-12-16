@@ -634,8 +634,19 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		worker.AssignmentReader = func(name string) (agents.Tool, error) { return workflow.AssignmentReader(*runtimeDir, name) }
 		worker.OnResult = worker.RecordResult
 		engine := workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream, Worker: worker, Concurrency: *concurrency}
+		// The eventual PR comes only from the original manager association. Keep
+		// the original develop invocation and admission; do not manufacture a new
+		// PR workflow or accept a caller-supplied continuation identity.
+		effectivePR := *pr
+		if request.Invocation.Skill == config.DevelopSkill {
+			original, err := plugin.RetainedDevelopment(loc, request.ID)
+			if err != nil {
+				return err
+			}
+			effectivePR = original.LinkedPR
+		}
 		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
-		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: effectivePR, Directory: *directory}
 		controller.Workspace = managedWorkspace
 		controller.Validation = &workflow.ValidationBroker{Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, GoTests: true, ReuseContract: *reuseContract}
 		recovery := &workflow.RecoveryState{}
@@ -649,11 +660,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 		}
-		if *pr != "" || request.Invocation.Skill == config.DevelopSkill {
+		if effectivePR != "" || request.Invocation.Skill == config.DevelopSkill {
 			var store *tasks.Store
 			var e error
-			if *pr != "" {
-				store, e = tasks.New(loc, *repo, *pr, *directory)
+			if effectivePR != "" {
+				store, e = tasks.New(loc, *repo, effectivePR, *directory)
 			} else {
 				store, e = tasks.NewImplementationStore(loc, *repo, "", *directory)
 			}

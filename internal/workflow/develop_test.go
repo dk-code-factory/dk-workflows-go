@@ -26,6 +26,10 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	iterationOptions                   value.Map
+	iterationValidation                string
+	iterationEffects                   []fileEffect
+	semanticReport                     func(string, value.Map) value.Map
 	runtimeSetup                       func(*Runtime) error
 	afterDevelop                       func(*Runtime, Outcome) error
 	joinJob                            bool
@@ -153,6 +157,16 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			f.t.Fatal(err)
 		}
 	}
+	if f.iterationOptions != nil {
+		settings, err := storage.Read(path)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		value.Obj(settings["skill_defaults"])["dk-workflows:dk-pr-iter"] = value.Map{"options": f.iterationOptions}
+		if err = storage.Write(path, settings); err != nil {
+			f.t.Fatal(err)
+		}
+	}
 	m, err := plugin.New(context.Background(), f.loc, func(context.Context, string, plugin.Input) (value.Map, error) {
 		return nil, errors.New("unrelated runner")
 	})
@@ -198,8 +212,27 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			assignment := value.String(payload["assignment"])
 			f.calls[assignment]++
 			f.observed[assignment] = payload
-			if strings.HasSuffix(assignment, "/implementation") && f.implement {
-				for _, effect := range f.implementationEffects {
+			if strings.Contains(assignment, "/pr-iteration/") && f.iterationValidation != "" {
+				found := false
+				for _, tool := range native.Agent.Tools {
+					if tool.Name == "run_validation" {
+						found = true
+						raw, _ := json.Marshal(value.Map{"operation": f.iterationValidation})
+						if _, err := tool.Execute(ctx, raw); err != nil {
+							return agents.Response{}, err
+						}
+					}
+				}
+				if !found {
+					return agents.Response{}, errors.New("selected validation capability unavailable")
+				}
+			}
+			effects := f.implementationEffects
+			if strings.Contains(assignment, "/pr-iteration/") {
+				effects = f.iterationEffects
+			}
+			if payload["role"] == "implementation" && f.implement {
+				for _, effect := range effects {
 					found := false
 					for _, tool := range native.Agent.Tools {
 						if tool.Name != "apply_file_effect" {
@@ -279,6 +312,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			if f.move != "" && strings.HasSuffix(assignment, f.move) {
 				f.body += "\n- [ ] Changed during assessment"
 			}
+			if f.semanticReport != nil {
+				report = f.semanticReport(assignment, report)
+			}
 			report = completionFixtureReport(report)
 			raw, _ := value.Canonical(report)
 			return agents.Response{Text: string(raw)}, nil
@@ -287,7 +323,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		e.Freshness = func(ctx context.Context, r Request) (tasks.Capture, error) {
 			return w.continuationCapture(ctx, r, "offline bounded tools v1", filepath.Join(f.runtime, ".universal-runtime"))
 		}
-		r := &Runtime{Engine: e, Locations: f.loc, Repository: w.Repository, Directory: in.Directory, API: f.api()}
+		r := &Runtime{Engine: e, Locations: f.loc, Repository: w.Repository, PR: in.LinkedPR, Directory: in.Directory, API: f.api()}
 		if f.bound {
 			r.DecisionWorker = &DecisionInvestigator{runtimeResource: filepath.Join(f.runtime, ".universal-runtime"), Base: w, Locations: f.loc, Directory: in.Directory, API: f.api(), Start: tasks.StartOptions{Run: id, Cycle: id}}
 			r.Bind()
@@ -298,6 +334,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return nil, err
 			}
 			store, err := tasks.NewImplementationStore(f.loc, w.Repository, "", in.Directory)
+			if in.LinkedPR != "" {
+				store, err = tasks.New(f.loc, w.Repository, in.LinkedPR, in.Directory)
+			}
 			if err != nil {
 				return nil, err
 			}

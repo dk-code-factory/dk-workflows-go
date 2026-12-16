@@ -78,7 +78,7 @@ func TestInitialPublicationSharedHomePreservesForeignPendingIntegration(t *testi
 		t.Fatal(status, err)
 	}
 	x.f.beforeDevelop = nil
-	before, err := x.f.last.Effects.Read()
+	before, err := x.implementationStore(t).Read()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestInitialPublicationSharedHomePreservesForeignPendingIntegration(t *testi
 			t.Fatal("foreign pending integration blocked original initial workflow", status, err)
 		}
 	}
-	after, err := x.f.last.Effects.Read()
+	after, err := x.implementationStore(t).Read()
 	if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) {
 		t.Fatal("shared-home recovery replaced original tasks", err)
 	}
@@ -128,7 +128,7 @@ func TestInitialPublicationPendingDraftIntegratesDivergentSource(t *testing.T) {
 	if draft == nil || draft["status"] != "pending" || draft["response"] == nil {
 		t.Fatal("fixture did not retain attributable dispatched draft", draft)
 	}
-	before, err := x.f.last.Effects.Read()
+	before, err := x.implementationStore(t).Read()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestInitialPublicationPendingDraftIntegratesDivergentSource(t *testing.T) {
 			t.Fatal("lost original/external ancestry", ancestor, remote, err)
 		}
 	}
-	after, err := x.f.last.Effects.Read()
+	after, err := x.implementationStore(t).Read()
 	if err != nil || !value.Equal(before, after) {
 		t.Fatal("divergent create recovery replaced original tasks", err)
 	}
@@ -230,7 +230,7 @@ func TestInitialPublicationSourceMovesBeforeCreateResponse(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				before, err := x.f.last.Effects.Read()
+				before, err := x.implementationStore(t).Read()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -257,7 +257,7 @@ func TestInitialPublicationSourceMovesBeforeCreateResponse(t *testing.T) {
 						t.Fatal("lost original/observed source ancestry", ancestor, remote, err)
 					}
 				}
-				after, err := x.f.last.Effects.Read()
+				after, err := x.implementationStore(t).Read()
 				if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) {
 					t.Fatal("recovery replaced original tasks or consumed allowances", err)
 				}
@@ -325,7 +325,7 @@ func TestInitialPublicationOriginalResponseHeadMustRemainSourceHistory(t *testin
 			if err != nil || x.creates != 1 || initialReport(status)["initial_publication_complete"] == true {
 				t.Fatal(status, err)
 			}
-			before, err := x.f.last.Effects.Read()
+			before, err := x.implementationStore(t).Read()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -338,7 +338,7 @@ func TestInitialPublicationOriginalResponseHeadMustRemainSourceHistory(t *testin
 					t.Fatal("unproven original head adopted or resent", status, err)
 				}
 			}
-			after, err := x.f.last.Effects.Read()
+			after, err := x.implementationStore(t).Read()
 			if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) || !value.Equal(ops, x.operations(t)) {
 				t.Fatal("invalid original proof replaced original work", err)
 			}
@@ -369,7 +369,7 @@ func TestInitialPublicationMovedResponseDeletionRemainsStopped(t *testing.T) {
 	if err != nil || x.creates != 1 || initialReport(status)["initial_publication_complete"] == true {
 		t.Fatal(status, err)
 	}
-	before, err := x.f.last.Effects.Read()
+	before, err := x.implementationStore(t).Read()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +392,7 @@ func TestInitialPublicationMovedResponseDeletionRemainsStopped(t *testing.T) {
 			t.Fatal("restoration revived deleted moved-response authority", status, err)
 		}
 	}
-	after, err := x.f.last.Effects.Read()
+	after, err := x.implementationStore(t).Read()
 	if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) {
 		t.Fatal("terminal recovery replayed original work", err)
 	}
@@ -434,7 +434,7 @@ func TestInitialPublicationTargetMovementAfterRetainedPush(t *testing.T) {
 				t.Fatal("wrong retained push schedule", state, ops)
 			}
 			original := value.Clone(ops[0]["request"])
-			before, err := x.f.last.Effects.Read()
+			before, err := x.implementationStore(t).Read()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -455,7 +455,7 @@ func TestInitialPublicationTargetMovementAfterRetainedPush(t *testing.T) {
 					t.Fatal(ancestor, remote, err)
 				}
 			}
-			after, err := x.f.last.Effects.Read()
+			after, err := x.implementationStore(t).Read()
 			if err != nil || !value.Equal(before, after) {
 				t.Fatal("target reconciliation replaced original tasks", err)
 			}
@@ -501,7 +501,7 @@ func TestInitialPublicationCollisionThenDeletionRetainsObservation(t *testing.T)
 	if err != nil || collision == "" || !strings.Contains(value.String(status["error"]), "collision") || len(x.operations(t)) != 0 || x.creates != 0 {
 		t.Fatal("initial collision schedule not reached", status, err)
 	}
-	before, err := x.f.last.Effects.Read()
+	before, err := x.implementationStore(t).Read()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +516,7 @@ func TestInitialPublicationCollisionThenDeletionRetainsObservation(t *testing.T)
 			t.Fatal("prior collision deletion allowed original branch recreation", status, err)
 		}
 	}
-	after, err := x.f.last.Effects.Read()
+	after, err := x.implementationStore(t).Read()
 	if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) || len(x.operations(t)) != 0 {
 		t.Fatal("deletion changed original work", err)
 	}
@@ -566,7 +566,7 @@ func TestInitialPublicationNullableEmptyBodyContract(t *testing.T) {
 				t.Fatal("legal nullable empty-body contract mismatch", shape, status, err)
 			}
 			calls := value.Clone(x.f.calls)
-			before, err := x.f.last.Effects.Read()
+			before, err := x.implementationStore(t).Read()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -576,7 +576,7 @@ func TestInitialPublicationNullableEmptyBodyContract(t *testing.T) {
 					t.Fatal("nullable-body recovery changed attribution", shape, status, err)
 				}
 			}
-			after, err := x.f.last.Effects.Read()
+			after, err := x.implementationStore(t).Read()
 			if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) {
 				t.Fatal("nullable response replayed semantics", err)
 			}

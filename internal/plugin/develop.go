@@ -32,7 +32,7 @@ type DevelopmentOptions struct {
 }
 
 // InitialPublication is exact original push/create authority. It never authorizes
-// ready, replacement, branch recreation, history rewrite or an iteration.
+// ready, replacement, branch recreation, history rewrite or later publication.
 type InitialPublication struct {
 	Version int    `json:"version"`
 	Base    string `json:"base"`

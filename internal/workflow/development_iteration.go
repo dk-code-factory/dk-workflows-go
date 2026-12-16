@@ -1,0 +1,88 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// The manager saves the association before re-entering Develop. This child uses
+// the original control and native budget namespace; it is never a new admission.
+// Its selected route, tasks, validation and finalizers run through the ordinary
+// engine, including unsupported-controller and native recovery boundaries.
+func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Request, original plugin.Input) (Outcome, error) {
+	blocked := func(detail value.Map) Outcome {
+		return developmentBlocked(request, "iteration", value.Merge(value.Map{"pr": original.LinkedPR, "iteration_complete": false, "ready": false}, detail))
+	}
+	if original.LinkedPR == "" || r.PR != original.LinkedPR || r.Workspace == nil || r.Effects == nil {
+		return blocked(nil), errors.New("development iteration requires its associated PR runtime and owned workspace")
+	}
+	subject, err := tasks.Identity(r.Repository, r.PR)
+	if err != nil || !value.Equal(r.Effects.Subject, subject) {
+		return blocked(nil), errors.Join(err, errors.New("development iteration requires the associated PR task store"))
+	}
+	if _, err = r.DevelopmentAlternatives(ctx); err != nil {
+		return blocked(nil), err
+	}
+	pin, err := r.ObserveBoundary(ctx, "semantic", request)
+	if err != nil {
+		return blocked(nil), plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, err)
+	}
+	if !pin.Pull.Draft {
+		return blocked(nil), errors.New("development iteration requires an open draft; readiness has not been established")
+	}
+	if err = github.RequireWriteAccess(ctx, r.API, pin.Pull); err != nil {
+		return blocked(nil), err
+	}
+	call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-pr-iter", Instructions: request.Invocation.Instructions, Agent: request.Invocation.Agent, Required: true}, r.Repository, r.Engine.Upstream)
+	if err != nil {
+		return blocked(nil), err
+	}
+	child := Request{ID: request.ID + "/pr-iteration", Invocation: call, Inputs: value.Merge(request.Inputs, value.Map{}), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/pr-iteration"}}
+	if err = r.Engine.Preflight(child); err != nil {
+		return blocked(nil), err
+	}
+	out, runErr := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
+	// Observe again even after failure. Historical receipts never establish the
+	// current PR lifecycle, and unavailable readback cannot release readiness.
+	fresh, boundaryErr := r.ObserveBoundary(ctx, "semantic", child)
+	if boundaryErr == nil {
+		boundaryErr = pin.Check(fresh, true, true, true)
+	}
+	if boundaryErr == nil && !fresh.Pull.Draft {
+		boundaryErr = errors.New("PR left draft before development readiness was established")
+	}
+	if boundaryErr != nil {
+		boundaryErr = plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, boundaryErr)
+	}
+	done := runErr == nil && boundaryErr == nil && iterationObligationsSatisfied(out)
+	report := value.Map{"iteration": out, "iteration_complete": done, "ready": false, "pr": r.PR}
+	if done {
+		// This issue schedules the real lifecycle. Mark-ready needs its separate
+		// current-head controller proof and authority, never just this outcome.
+		return developmentBlocked(request, "readiness", report), nil
+	}
+	return blocked(report), errors.Join(runErr, boundaryErr)
+}
+
+// Optional incomplete work also prevents a development completion claim. Engine
+// aggregates may satisfy their parent's required-only sequencing contract, but
+// draft/readiness evidence must account for every selected obligation.
+func iterationObligationsSatisfied(out Outcome) bool {
+	if !outcomeSatisfied(out) || value.Obj(out.Report)["complete"] == false || len(value.List(out.Report["findings"])) != 0 {
+		return false
+	}
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			if !iterationObligationsSatisfied(child) {
+				return false
+			}
+		}
+	}
+	return true
+}

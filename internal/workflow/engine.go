@@ -742,7 +742,7 @@ func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.
 	// Alternatives and simplification are explicit Go-controlled stages, never a
 	// second agent deciding whether to invoke the selected workflow plan.
 	var prefix [][]config.Invocation
-	if alternatives := value.Obj(settings.Options["alternatives"]); value.Bool(alternatives["enabled"]) {
+	if alternatives := value.Obj(settings.Options["alternatives"]); value.Bool(alternatives["enabled"]) && request.development == nil {
 		skill := value.String(alternatives["review_skill"])
 		if skill == "" {
 			return nil, nil, errors.New("enabled alternatives need a configured skill")

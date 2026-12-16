@@ -81,8 +81,8 @@ type job struct {
 	unlock func()
 }
 type Manager struct {
-	// DevelopmentRunner executes only the admitted semantic prerequisite through
-	// the normal runtime. A transport without native execution remains blocked.
+	// DevelopmentRunner executes the original development admission, including
+	// continuation after its verified PR association. No replacement run is made.
 	DevelopmentRunner Runner
 	GitHub            func(repository, directory string) github.API
 	ReadDecisions     func(context.Context, string, json.RawMessage) (value.Map, error)
@@ -369,6 +369,7 @@ func (m *Manager) loop() {
 			}
 		}
 		id, in := j.r.ID, j.r.Input
+		initial := value.Clone(value.Obj(value.Obj(j.r.Result["report"])["initial_publication"]))
 		in.SelectedDevelopment = j.r.Development
 		if j.r.DevelopmentPR != nil {
 			in.LinkedPR = j.r.DevelopmentPR.URL
@@ -402,7 +403,7 @@ func (m *Manager) loop() {
 					result, err = m.runner(j.ctx, id, in)
 				}
 			}
-			if err == nil && in.SelectedDevelopment != nil && value.Obj(value.Obj(result["report"])["initial_publication"])["initial_publication_complete"] == true {
+			if err == nil && in.SelectedDevelopment != nil && in.LinkedPR == "" && value.Obj(value.Obj(result["report"])["initial_publication"])["initial_publication_complete"] == true {
 				var linked *DevelopmentPR
 				linked, err = m.initialDevelopmentPR(j.ctx, id, in, result)
 				if err == nil {
@@ -412,7 +413,43 @@ func (m *Manager) loop() {
 					} else if j.r.DevelopmentPR.URL != linked.URL || j.r.DevelopmentPR.Repository != linked.Repository {
 						err = errors.New("original development association changed")
 					}
+					// Retain association and the original publication before any PR
+					// semantic work. A process death resumes this same development ID.
+					if err == nil {
+						j.r.Result = result
+						err = m.save(j)
+					}
 					j.mu.Unlock()
+					if err == nil {
+						initial = value.Clone(value.Obj(value.Obj(result["report"])["initial_publication"]))
+						in.LinkedPR, in.LinkedRepository = linked.URL, linked.Repository
+						control, openErr := tasks.OpenWorkflow(m.locations, id, in.Directory)
+						err = openErr
+						if err == nil {
+							err = control.PolicyControl(j.ctx, func(state value.Map) error {
+								if state["state"] != "blocked" {
+									return errors.New("initial draft handoff requires its blocked original development control")
+								}
+								state["state"] = "queued"
+								return nil
+							})
+						}
+						if err == nil {
+							result, err = m.runDevelopment(j.ctx, id, in)
+							if err != nil && result == nil {
+								result = value.Map{"complete": false, "report": value.Map{"workflow_state": "blocked", "prerequisite": "iteration", "pr": in.LinkedPR, "iteration_complete": false, "ready": false}}
+							}
+						}
+					}
+				}
+			}
+			if in.SelectedDevelopment != nil && in.LinkedPR != "" && initial != nil {
+				if result == nil {
+					result = value.Map{"complete": false, "report": value.Map{"workflow_state": "blocked", "prerequisite": "iteration", "pr": in.LinkedPR}}
+				}
+				report := value.Obj(result["report"])
+				if report != nil {
+					report["initial_publication"] = initial
 				}
 			}
 			if in.ManagedWorkspace && in.WorkspaceSource != "" {
@@ -422,7 +459,7 @@ func (m *Manager) loop() {
 				}
 				err = errors.Join(err, openErr)
 			}
-			if err != nil {
+			if err != nil && in.LinkedPR == "" {
 				if initial := value.Obj(value.Obj(result["report"])["initial_publication"]); initial != nil {
 					initial["initial_publication_complete"] = false
 					initial["reconciliation_required"] = true
@@ -1070,22 +1107,34 @@ func (m *Manager) Close(ctx context.Context) error {
 // the controller-owned worktree. Restart derives the same capability and path.
 func (m *Manager) workspaceInput(ctx context.Context, id string, in Input) (Input, error) {
 	identity := value.MustDigest(in)
+	if in.Skill == config.DevelopSkill {
+		original, err := RetainedDevelopment(m.locations, id)
+		if err != nil {
+			return in, err
+		}
+		in.LinkedPR, in.LinkedRepository = original.LinkedPR, original.LinkedRepository
+		in.SelectedDevelopment = original.SelectedDevelopment
+	}
+	effectivePR := in.PR
+	if in.Skill == config.DevelopSkill {
+		effectivePR = in.LinkedPR
+	}
 	workspace, err := gitstate.OpenWorkspace(m.locations, id, in.Directory, identity)
 	if err != nil {
 		return in, err
 	}
-	info, err := workspace.Recover(ctx, in.PR != "" || in.LinkedPR != "")
+	info, err := workspace.Recover(ctx, effectivePR != "")
 	// An interrupted source application can precede workspace ownership acceptance.
 	// Reconcile its original task intent by observation before admission; never
 	// create a replacement task, rewrite files or infer ownership from dirt.
 	if info.Directory != "" {
-		repository, _, resolveErr := github.RepositoryContext(ctx, in.Directory, "", in.PR, "")
+		repository, _, resolveErr := github.RepositoryContext(ctx, in.Directory, "", effectivePR, "")
 		if resolveErr != nil {
 			return in, errors.Join(err, resolveErr)
 		}
 		var store *tasks.Store
-		if in.PR != "" {
-			store, resolveErr = tasks.New(m.locations, repository, in.PR, info.Directory)
+		if effectivePR != "" {
+			store, resolveErr = tasks.New(m.locations, repository, effectivePR, info.Directory)
 		} else if in.Skill == config.DevelopSkill {
 			if in.SelectedDevelopment != nil {
 				repository = in.SelectedDevelopment.Repository
@@ -1099,7 +1148,7 @@ func (m *Manager) workspaceInput(ctx context.Context, id string, in Input) (Inpu
 			if reconcileErr := gitstate.ReconcileSourceEdits(ctx, store, workspace, info.Directory); reconcileErr != nil {
 				return in, errors.Join(err, reconcileErr)
 			}
-			info, err = workspace.Recover(ctx, in.PR != "" || in.LinkedPR != "")
+			info, err = workspace.Recover(ctx, effectivePR != "")
 		}
 	}
 	if err != nil {

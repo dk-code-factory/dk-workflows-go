@@ -30,6 +30,19 @@ func TestInitialPublicationProcessDeathRecovery(t *testing.T) {
 		root := os.Getenv("DK_INITIAL_PUBLICATION_ROOT")
 		x := newInitialFixture(t)
 		x.f.beforeDevelop = func(r *Runtime) {
+			if window == "association" && r.PR != "" {
+				state := initialDeathState{x.f.loc.Home, x.f.dir, x.f.runtime, x.f.id, x.f.tip, x.f.body, x.remote, x.created, x.creates, x.f.calls}
+				raw, err := json.Marshal(state)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if err = storage.Atomic(filepath.Join(root, "ready.json"), raw); err != nil {
+					t.Error(err)
+					return
+				}
+				select {}
+			}
 			r.initialPublicationFault = func(phase string) error {
 				reached := window == "before-send" && phase == "before-send" || window == "push" && phase == "after-native-result" && x.creates == 0 || window == "create" && phase == "after-native-result" && x.creates == 1
 				if !reached {
@@ -50,7 +63,7 @@ func TestInitialPublicationProcessDeathRecovery(t *testing.T) {
 		t.Fatal("child left native interruption boundary", status, err)
 		return
 	}
-	for _, window := range []string{"before-send", "push", "create"} {
+	for _, window := range []string{"before-send", "push", "create", "association"} {
 		t.Run(window, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
