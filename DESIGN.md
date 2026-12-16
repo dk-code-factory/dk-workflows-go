@@ -1409,7 +1409,10 @@ artifact; compact response references and a sealed original receipt avoid
 reconstructing or repeating uncertain sends. Missing attribution cannot be
 replaced by discovery of a matching PR. Only an undispatched stale draft
 preparation can retire after accepted integration. Pending sends preserve their
-original uncertainty; closure, merge and branch deletion retain explicit stops.
+original uncertainty. Every observed closure, merge and branch deletion retains
+an original stop, including post-create receipt, final association, later
+metadata and second native ref reads. Restoring the external state cannot revive
+that authority. Original authorized first-ref absence remains distinct.
 Current reads and Git leases cannot create a cross-service transaction or exclude
 every ABA race. See [initial publication](docs/initial-publication.md) for input,
 record bounds, recovery, supported repository scope and residual uncertainty.

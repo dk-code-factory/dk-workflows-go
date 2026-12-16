@@ -10,6 +10,8 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+const nativeResultBytes = 4 << 20
+
 // RetainNativeResult closes the native-result / journal-receipt gap. It is a
 // single immutable original under the existing operation directory, not another
 // workflow store. The original request/intent owns its dispatch and authority.
@@ -37,7 +39,7 @@ func (j Journal) RetainNativeResult(path string, operation value.Map, result any
 		return err
 	}
 	raw, err := value.Canonical(envelope)
-	if err != nil || len(raw) > 2<<20 {
+	if err != nil || len(raw) > nativeResultBytes {
 		return errors.New("native publication result exceeds bound")
 	}
 	return storage.Write(nativePath, envelope)
@@ -54,6 +56,9 @@ func (j Journal) nativeResult(path string, operation value.Map) (any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if raw, err := value.Canonical(m); err != nil || len(raw) > nativeResultBytes {
+		return nil, errors.New("native publication result exceeds bound")
 	}
 	if len(m) != 5 || !value.Equal(m["version"], 1) || m["operation_id"] != operation["operation_id"] || m["request_hash"] != operation["request_hash"] || m["result"] == nil || m["digest"] != value.MustDigest(m["result"]) {
 		return nil, errors.New("native publication result proof missing or changed")

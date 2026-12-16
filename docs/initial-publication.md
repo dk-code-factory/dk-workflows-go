@@ -53,8 +53,12 @@ later current readback. These references avoid repeating native work or
 reconstructing a send after interruption; they are not transcripts, settings
 snapshots or measured API-cost savings. GitHub CLI evidence retains actual argv,
 directory, payload hash, process outcome, bounded raw stdout/stderr and complete
-stream counts/hashes. Each stream retains at most 64 KiB, and a native-result
-artifact is bounded to 2 MiB. Truncated output cannot establish a create result.
+stream counts/hashes. Native API stdout retains at most 1 MiB; stderr and each
+display retain at most 64 KiB. A native-result artifact is bounded to 4 MiB.
+This accommodates the admitted 64 KiB body, JSON escape expansion and ordinary
+response metadata without changing shared project-output limits. Unexpected
+responses beyond those bounds remain uncertain; truncated output cannot
+establish a create result.
 
 Restart reconciles the original operation before another send. An attributable
 successful push or original PR-create response can close a receipt gap through
@@ -74,8 +78,11 @@ commit receipts and consumed retry/cycle allowances survive association and
 repeated continuation. Provider success, a branch push, a PR number or a closed,
 merged, ready or mismatched PR cannot establish completion.
 
-Closure, merge and deletion retain a stop that reopening or recreation cannot
-erase. Permission loss and unavailable API/readback remain blocked or uncertain.
+Observed closure, merge and deletion retain a stop that reopening or recreation
+cannot erase. This includes direct post-create receipt and final association
+reads, later metadata reads, and a second native ref read that sees a previously
+present branch disappear. Original first-push absence remains separate.
+Permission loss and unavailable API/readback remain blocked or uncertain.
 They do not renew publication authority. Git leases protect the ref update, but
 Git and GitHub do not share a transaction. Current pre/post reads expose observed
 races; they cannot exclude every change and restoration between reads.

@@ -81,6 +81,9 @@ func (p *initialPublication) observe(ctx context.Context, allowAbsent bool) (git
 		return pin, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, err)
 	}
 	fresh, err := p.remoteHead(ctx)
+	if err == nil && head != "" && fresh == "" {
+		return pin, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, &github.LifecycleError{Code: "branch_deleted", Recovery: "original observed branch cannot be recreated"})
+	}
 	if err != nil || fresh != head {
 		return pin, errors.Join(err, errors.New("source ref moved during initial observation"))
 	}
@@ -424,7 +427,7 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 	}
 	pin, err := github.ObserveLifecycle(ctx, p.runtime.API, p.runtime.Repository, pr)
 	if err != nil {
-		return nil, err
+		return nil, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, err)
 	}
 	if err = github.RequireWriteAccess(ctx, p.runtime.API, pin.Pull); err != nil {
 		return nil, err

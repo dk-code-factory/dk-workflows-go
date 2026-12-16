@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -48,12 +47,19 @@ func ValidateRecordedCall(receipt value.Map, host, directory, method, path strin
 	}
 	var result value.Map
 	for _, field := range []string{"output", "stderr"} {
+		limit := nativeAPIResponseBytes
+		if field == "stderr" {
+			limit = nativeAPIDisplayBytes
+		}
+		if len(value.String(receipt[field+"_base64"])) > base64.StdEncoding.EncodedLen(limit) {
+			return fail()
+		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(value.String(receipt[field+"_base64"]))
 		if err != nil || receipt[field+"_truncated"] != false || !value.Equal(receipt[field+"_bytes"], len(raw)) || receipt[field+"_sha256"] != value.Hash(raw) {
 			return fail()
 		}
 		expected := value.Map{}
-		if tasks.RetainProjectOutput(expected, field, raw) != nil {
+		if retainNativeAPIOutput(expected, field, raw) != nil {
 			return fail()
 		}
 		for key, want := range expected {

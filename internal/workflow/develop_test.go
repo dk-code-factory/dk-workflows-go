@@ -26,7 +26,9 @@ import (
 )
 
 type issueAlternativeFixture struct {
-	runtimeSetup                       func(*Runtime)
+	runtimeSetup                       func(*Runtime) error
+	afterDevelop                       func(*Runtime, Outcome) error
+	joinJob                            bool
 	apiOverride                        func() github.API
 	publication                        *plugin.InitialPublication
 	commitReport                       func(value.Map) value.Map
@@ -320,8 +322,11 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return r.RepositoryToolsContext(ctx, request.Role == "implementation", request)
 			}
 		}
+		f.last = r
 		if f.runtimeSetup != nil {
-			f.runtimeSetup(r)
+			if err := f.runtimeSetup(r); err != nil {
+				return nil, err
+			}
 		}
 		if f.beforeDevelop != nil {
 			f.beforeDevelop(r)
@@ -335,6 +340,11 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		out, runErr := r.Develop(ctx, Request{ID: id, Invocation: config.Invocation{Skill: config.DevelopSkill, Instructions: in.Request, Agent: in.Agent}, Inputs: in.Inputs, Validation: in.Validation, ValidationProfile: in.SelectedValidation, DecisionPolicies: in.SelectedPolicies}, func(ctx context.Context) (value.Map, error) {
 			return plugin.CurrentDevelopment(ctx, f.loc, id, f.api())
 		})
+		if f.afterDevelop != nil {
+			if err := f.afterDevelop(r, out); err != nil {
+				return nil, errors.Join(runErr, err)
+			}
+		}
 		if err = control.Transition(context.WithoutCancel(ctx), "blocked"); err != nil {
 			return nil, errors.Join(runErr, err)
 		}
@@ -373,6 +383,27 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 	// Allow full-suite race contention without changing product or CI limits.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if f.joinJob {
+		// The accepted generation owns this lock until its result is saved and its
+		// active job retires, including failures before DevelopmentRunner starts.
+		// Do not compete for its policy transaction while it is doing native work.
+		control, openErr := tasks.OpenWorkflow(f.loc, value.String(accepted["id"]), "")
+		if openErr != nil {
+			return nil, openErr
+		}
+		unlock, joinErr := storage.Lock(ctx, filepath.Join(control.Root, ".lock"))
+		if joinErr != nil {
+			return nil, joinErr
+		}
+		unlock()
+		// Lock retirement alone is no outcome. Validate the actual retained status
+		// with the same original deadline, then join manager shutdown below.
+		accepted, err = m.StatusContext(ctx, value.String(accepted["id"]))
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	for accepted["state"] == "queued" || accepted["state"] == "running" {
 		accepted, err = m.Wait(ctx, value.String(accepted["id"]), 20*time.Second)
 		if err != nil {

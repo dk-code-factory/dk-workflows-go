@@ -44,7 +44,11 @@ func (m *Manager) initialDevelopmentPR(ctx context.Context, id string, in Input,
 	repository := in.SelectedDevelopment.Repository
 	pin, err := github.ObserveLifecycle(ctx, m.api(repository, in.Directory), repository, pr)
 	if err != nil {
-		return nil, err
+		control, openErr := tasks.OpenWorkflow(m.locations, id, in.Directory)
+		if openErr != nil {
+			return nil, errors.Join(err, openErr)
+		}
+		return nil, InitialPublicationStop(ctx, control, id, in.Development.InitialPublication, err)
 	}
 	if !pin.Pull.Draft || pin.Pull.Head != receipt["head"] || pin.Pull.BaseTip != receipt["base"] || pin.Pull.BaseRef != in.Development.InitialPublication.Base || pin.Pull.HeadRef != "dk-workflows/"+id || pin.Pull.HeadRepository != strings.SplitN(repository, "/", 2)[1] {
 		return nil, errors.New("initial association requires exact open draft/head/source/base")

@@ -92,6 +92,9 @@ func ObserveSelectedLifecycle(ctx context.Context, api API, repository, pr strin
 	if err = active(fresh); err != nil {
 		return pin, err
 	}
+	if fresh.HeadRepository == "" || fresh.HeadRef == "" {
+		return pin, lifecycleError("branch_deleted", "block dependent work; branch recreation requires a new authorized action", nil)
+	}
 	pin.Pull = p
 	if err = pin.Check(LifecyclePin{Pull: fresh}, head, base, target); err != nil {
 		return LifecyclePin{}, err

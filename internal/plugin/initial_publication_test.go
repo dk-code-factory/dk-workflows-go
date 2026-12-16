@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -24,5 +25,14 @@ func TestInitialPublicationAuthorityRequiresExactOriginalShape(t *testing.T) {
 	}
 	if p.Version != 1 || p.Base != "main" || p.Title != "Fix" || p.Body != "" {
 		t.Fatal(p)
+	}
+	p.Body = strings.Repeat("\x00", 64<<10)
+	p.Title = strings.Repeat("t", 256)
+	if err := p.Validate(); err != nil {
+		t.Fatal("supported maximum body/title rejected", err)
+	}
+	p.Body += "a"
+	if err := p.Validate(); err == nil {
+		t.Fatal("unsupported body boundary accepted")
 	}
 }

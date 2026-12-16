@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,18 +16,20 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 type initialFixture struct {
-	readMutation                          func(value.Map)
+	readMutation                          func(value.Map) error
+	apiMutation                           func(string, string) error
 	f                                     *issueAlternativeFixture
 	remote                                string
 	created                               value.Map
 	creates                               int
 	lost, deny, unavailable, hideResponse bool
-	mutate                                func(value.Map)
+	mutate                                func(value.Map) error
 }
 
 func newInitialFixture(t *testing.T) *initialFixture {
@@ -37,6 +40,7 @@ func newInitialFixture(t *testing.T) *initialFixture {
 	f.policy = implementationUnrelatedPolicy()
 	f.implementationEffects = []fileEffect{{Kind: "add", Path: "first.go", Content: "package first\n", Mode: 0644}}
 	f.publication = &plugin.InitialPublication{Version: 1, Base: "main", Title: "Fix parser", Body: "Fixes #7\n"}
+	f.joinJob = true
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	if _, err := tasks.Git(context.Background(), f.dir, "clone", "--quiet", "--bare", f.dir, remote); err != nil {
 		t.Fatal(err)
@@ -44,10 +48,9 @@ func newInitialFixture(t *testing.T) *initialFixture {
 	if _, err := tasks.Git(context.Background(), f.dir, "config", "extensions.worktreeConfig", "true"); err != nil {
 		t.Fatal(err)
 	}
-	f.runtimeSetup = func(r *Runtime) {
-		if _, err := tasks.Git(context.Background(), r.Directory, "config", "--worktree", "url.file://"+remote+".insteadOf", "https://github.com/o/r.git"); err != nil {
-			t.Fatal(err)
-		}
+	f.runtimeSetup = func(r *Runtime) error {
+		_, err := tasks.Git(context.Background(), r.Directory, "config", "--worktree", "url.file://"+remote+".insteadOf", "https://github.com/o/r.git")
+		return err
 	}
 	x := &initialFixture{f: f, remote: remote}
 	bindInitialFixture(x, f.api())
@@ -57,6 +60,11 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 	f, remote := x.f, x.remote
 	f.apiOverride = func() github.API {
 		return issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			if x.apiMutation != nil {
+				if err := x.apiMutation(method, path); err != nil {
+					return nil, err
+				}
+			}
 			if method == "POST" && path == "repos/o/r/pulls" {
 				x.creates++
 				head, err := gitstate.Resolve(ctx, remote, "refs/heads/dk-workflows/"+f.id, "commit")
@@ -65,7 +73,9 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 				}
 				x.created = value.Map{"id": 91, "number": 9, "html_url": "https://github.com/o/r/pull/9", "state": "open", "merged": false, "draft": true, "title": body["title"], "body": body["body"], "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "dk-workflows/" + f.id, "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": f.tip, "ref": "main", "repo": value.Map{"full_name": "o/r"}}}
 				if x.mutate != nil {
-					x.mutate(x.created)
+					if err := x.mutate(x.created); err != nil {
+						return nil, err
+					}
 				}
 				result := value.Clone(x.created)
 				if x.hideResponse {
@@ -93,7 +103,9 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 				}
 				value.Obj(result["head"])["sha"] = head
 				if x.readMutation != nil {
-					x.readMutation(result)
+					if err := x.readMutation(result); err != nil {
+						return nil, err
+					}
 				}
 				return result, nil
 			}
@@ -152,6 +164,191 @@ func TestInitialPublicationControllerExactDraftAndRestart(t *testing.T) {
 	after, _ := x.f.last.Effects.Read()
 	if x.creates != 1 || len(x.operations(t)) != 2 || !value.Equal(before, after) || x.f.calls[x.f.id+"/implementation"] != 1 || x.f.calls[x.f.id+"/commit-preparation"] != 1 {
 		t.Fatal("publication replayed original work", x.creates, x.f.calls)
+	}
+}
+
+func TestInitialPublicationTerminalObservationWindowsRetainStop(t *testing.T) {
+	for _, window := range []string{"receipt", "association", "second-ref"} {
+		states := []string{"closed", "merged", "deleted", "deleted-late"}
+		if window == "second-ref" {
+			states = []string{"deleted"}
+		}
+		for _, state := range states {
+			t.Run(window+"/"+state, func(t *testing.T) {
+				t.Parallel()
+				x := newInitialFixture(t)
+				fired := false
+				originalHead := ""
+				terminal := func(raw value.Map) {
+					if strings.HasPrefix(state, "deleted") {
+						value.Obj(raw["head"])["repo"] = nil
+					} else {
+						raw["state"] = "closed"
+						raw["merged"] = state == "merged"
+					}
+				}
+				switch window {
+				case "receipt":
+					reads := 0
+					x.readMutation = func(raw value.Map) error {
+						reads++
+						if state == "deleted-late" && reads < 3 {
+							return nil
+						}
+						fired = true
+						terminal(raw)
+						terminal(x.created)
+						return nil
+					}
+				case "association":
+					x.f.afterDevelop = func(_ *Runtime, out Outcome) error {
+						if value.Obj(out.Report["initial_publication"])["initial_publication_complete"] != true {
+							return errors.New("association fixture did not reach verified draft")
+						}
+						if state == "deleted-late" {
+							reads := 0
+							x.readMutation = func(raw value.Map) error {
+								reads++
+								if reads < 2 {
+									return nil
+								}
+								fired = true
+								terminal(raw)
+								terminal(x.created)
+								return nil
+							}
+						} else {
+							fired = true
+							terminal(x.created)
+						}
+						return nil
+					}
+				case "second-ref":
+					armed := false
+					x.f.beforeDevelop = func(r *Runtime) {
+						r.initialPublicationFault = func(phase string) error {
+							if phase == "after-native-result" && x.creates == 0 {
+								armed = true
+							}
+							return nil
+						}
+					}
+					x.apiMutation = func(method, path string) error {
+						if !armed || fired || method != "GET" || path != "repos/o/r/git/ref/heads/main" {
+							return nil
+						}
+						fired = true
+						var err error
+						originalHead, err = gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+						if err != nil {
+							return err
+						}
+						_, err = tasks.Git(context.Background(), x.remote, "update-ref", "-d", "refs/heads/dk-workflows/"+x.f.id, originalHead)
+						return err
+					}
+				}
+				status, err := x.f.run(nil)
+				if err != nil || !fired || initialReport(status)["initial_publication_complete"] == true {
+					t.Fatal(status, err)
+				}
+				if window == "association" && initialReport(status)["reconciliation_required"] != true {
+					t.Fatal("association retained false completion", status)
+				}
+				control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				before, err := storage.Read(filepath.Join(control.Root, "control.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				stop := value.Obj(before["go_initial_publication_stop"])
+				code := map[string]string{"closed": "pr_closed", "merged": "pr_merged", "deleted": "branch_deleted"}[strings.TrimSuffix(state, "-late")]
+				if stop["code"] != code || stop["request"] != x.f.id {
+					t.Fatal("terminal observation lost original stop", stop, status)
+				}
+				ops, calls, creates := value.Clone(x.operations(t)), value.Clone(x.f.calls), x.creates
+				x.f.afterDevelop = nil
+				x.f.beforeDevelop = nil
+				x.readMutation = nil
+				x.apiMutation = nil
+				if x.created != nil {
+					x.created["state"] = "open"
+					x.created["merged"] = false
+					value.Obj(x.created["head"])["repo"] = value.Map{"full_name": "o/r"}
+				}
+				if originalHead != "" {
+					if _, err = tasks.Git(context.Background(), x.remote, "update-ref", "refs/heads/dk-workflows/"+x.f.id, originalHead, strings.Repeat("0", 40)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for i := 0; i < 2; i++ {
+					status, err = x.f.run(&tasks.Continuation{})
+					if err != nil || initialReport(status)["initial_publication_complete"] == true {
+						t.Fatal("restoration revived original authority", status, err)
+					}
+				}
+				after, err := storage.Read(filepath.Join(control.Root, "control.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !value.Equal(after["go_initial_publication_stop"], stop) || !value.Equal(after["tasks"], before["tasks"]) || !value.Equal(x.operations(t), ops) || !value.Equal(x.f.calls, calls) || x.creates != creates {
+					t.Fatal("stop recovery changed original work or resent publication")
+				}
+			})
+		}
+	}
+}
+
+func TestInitialPublicationCallbackFailuresRetireManager(t *testing.T) {
+	for _, callback := range []string{"setup", "fault", "api", "external-commit"} {
+		t.Run(callback, func(t *testing.T) {
+			x := newInitialFixture(t)
+			marker := "injected original callback failure"
+			fired := false
+			switch callback {
+			case "setup":
+				x.f.runtimeSetup = func(*Runtime) error { fired = true; return errors.New(marker) }
+			case "fault":
+				x.f.beforeDevelop = func(r *Runtime) {
+					r.initialPublicationFault = func(string) error { fired = true; return errors.New(marker) }
+				}
+			case "api":
+				x.mutate = func(value.Map) error { fired = true; return errors.New(marker) }
+			case "external-commit":
+				x.f.beforeDevelop = func(r *Runtime) {
+					r.initialPublicationFault = func(string) error {
+						fired = true
+						_, err := initialExternalCommit(r, "missing-original-parent", "file", "content")
+						if err == nil {
+							return errors.New("invalid helper parent succeeded")
+						}
+						return fmt.Errorf("%s: %w", marker, err)
+					}
+				}
+			}
+			status, err := x.f.run(nil)
+			if err != nil || !fired || initialReport(status)["initial_publication_complete"] == true || !strings.Contains(value.String(status["error"]), marker) {
+				t.Fatal("callback failure escaped normal outcome", status, err)
+			}
+			control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{".lock", ".control.lock"} {
+				unlock, err := storage.TryLockExisting(filepath.Join(control.Root, name))
+				if err != nil {
+					t.Fatal("callback failed without retiring worker locks", name, err)
+				}
+				unlock()
+			}
+			m := x.f.manager()
+			again, err := m.StatusContext(context.Background(), x.f.id)
+			closeIssueAlternativeManager(t, m)
+			if err != nil || again["state"] != status["state"] || again["error"] != status["error"] {
+				t.Fatal("failed outcome not durable after manager join", again, err)
+			}
+		})
 	}
 }
 func TestInitialPublicationNativeReceiptGapRecovery(t *testing.T) {
@@ -217,26 +414,33 @@ func TestInitialPublicationLostCreateResponseAndUnknownAttribution(t *testing.T)
 	}
 }
 
-func initialExternalCommit(t *testing.T, r *Runtime, parent, path, content string) string {
-	t.Helper()
+func initialExternalCommit(r *Runtime, parent, path, content string) (string, error) {
 	ctx := context.Background()
-	index := filepath.Join(t.TempDir(), "index")
-	git := func(input []byte, args ...string) string {
-		raw, err := tasks.ControllerGit(ctx, r.Directory, index, input, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.TrimSpace(string(raw))
-	}
-	git(nil, "read-tree", parent)
-	blob := git([]byte(content), "hash-object", "-w", "--stdin")
-	git([]byte("100644 "+blob+"\t"+path+"\x00"), "update-index", "-z", "--index-info")
-	tree := git(nil, "write-tree")
-	commit, err := tasks.ControllerCommitTree(ctx, r.Directory, tree, parent, "External compatible work\n", value.Map{"name": "External Author", "email": "external@example.invalid", "date": "2026-12-16T00:00:00Z"})
+	directory, err := os.MkdirTemp("", "initial-external-")
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
-	return commit
+	defer os.RemoveAll(directory)
+	index := filepath.Join(directory, "index")
+	git := func(input []byte, args ...string) (string, error) {
+		raw, err := tasks.ControllerGit(ctx, r.Directory, index, input, args...)
+		return strings.TrimSpace(string(raw)), err
+	}
+	if _, err = git(nil, "read-tree", parent); err != nil {
+		return "", err
+	}
+	blob, err := git([]byte(content), "hash-object", "-w", "--stdin")
+	if err != nil {
+		return "", err
+	}
+	if _, err = git([]byte("100644 "+blob+"\t"+path+"\x00"), "update-index", "-z", "--index-info"); err != nil {
+		return "", err
+	}
+	tree, err := git(nil, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	return tasks.ControllerCommitTree(ctx, r.Directory, tree, parent, "External compatible work\n", value.Map{"name": "External Author", "email": "external@example.invalid", "date": "2026-12-16T00:00:00Z"})
 }
 func TestInitialPublicationCompatibleMovementAndOriginalAttribution(t *testing.T) {
 	for _, window := range []string{"after-push", "diverged-after-push", "after-create", "target-before-prepare"} {
@@ -253,9 +457,13 @@ func TestInitialPublicationCompatibleMovementAndOriginalAttribution(t *testing.T
 					}
 					if window == "target-before-prepare" && phase == "before-prepare" {
 						fired = true
-						external = initialExternalCommit(t, r, x.f.tip, "external.txt", "target work\n")
+						var err error
+						external, err = initialExternalCommit(r, x.f.tip, "external.txt", "target work\n")
+						if err != nil {
+							return err
+						}
 						if _, err := tasks.ControllerPush(context.Background(), r.Directory, "file://"+x.remote, external, "refs/heads/main", x.f.tip); err != nil {
-							t.Fatal(err)
+							return err
 						}
 						return nil
 					}
@@ -264,19 +472,22 @@ func TestInitialPublicationCompatibleMovementAndOriginalAttribution(t *testing.T
 						var err error
 						original, err = gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
 						if err != nil {
-							t.Fatal(err)
+							return err
 						}
 						parent := original
 						if window == "diverged-after-push" {
 							parent = x.f.tip
 						}
-						external = initialExternalCommit(t, r, parent, "external.txt", "external branch work\n")
+						external, err = initialExternalCommit(r, parent, "external.txt", "external branch work\n")
+						if err != nil {
+							return err
+						}
 						if window == "diverged-after-push" {
 							if _, err = tasks.Git(context.Background(), r.Directory, "push", "--porcelain", "--force-with-lease=refs/heads/dk-workflows/"+x.f.id+":"+original, "file://"+x.remote, external+":refs/heads/dk-workflows/"+x.f.id); err != nil {
-								t.Fatal(err)
+								return err
 							}
 						} else if _, err = tasks.ControllerPush(context.Background(), r.Directory, "file://"+x.remote, external, "refs/heads/dk-workflows/"+x.f.id, original); err != nil {
-							t.Fatal(err)
+							return err
 						}
 						return errors.New("lost original push reply with compatible movement")
 					}
@@ -284,13 +495,18 @@ func TestInitialPublicationCompatibleMovementAndOriginalAttribution(t *testing.T
 				}
 			}
 			if window == "after-create" {
-				x.mutate = func(created value.Map) {
+				x.mutate = func(created value.Map) error {
+					var err error
 					fired = true
 					original = value.String(value.Obj(created["head"])["sha"])
-					external = initialExternalCommit(t, x.f.last, original, "external.txt", "after create work\n")
-					if _, err := tasks.ControllerPush(context.Background(), x.f.last.Directory, "file://"+x.remote, external, "refs/heads/dk-workflows/"+x.f.id, original); err != nil {
-						t.Fatal(err)
+					external, err = initialExternalCommit(x.f.last, original, "external.txt", "after create work\n")
+					if err != nil {
+						return err
 					}
+					if _, err := tasks.ControllerPush(context.Background(), x.f.last.Directory, "file://"+x.remote, external, "refs/heads/dk-workflows/"+x.f.id, original); err != nil {
+						return err
+					}
+					return nil
 				}
 			}
 			// The runner sets last after beforeDevelop and before any publication effect.
@@ -338,11 +554,14 @@ func TestInitialPublicationUnsentRetirementAfterMovement(t *testing.T) {
 				fired = true
 				head, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
 				if err != nil {
-					t.Fatal(err)
+					return err
 				}
-				external = initialExternalCommit(t, r, head, "external.txt", "before dispatch\n")
+				external, err = initialExternalCommit(r, head, "external.txt", "before dispatch\n")
+				if err != nil {
+					return err
+				}
 				if _, err = tasks.ControllerPush(context.Background(), r.Directory, "file://"+x.remote, external, "refs/heads/dk-workflows/"+x.f.id, head); err != nil {
-					t.Fatal(err)
+					return err
 				}
 			}
 			return nil
@@ -390,11 +609,14 @@ func TestInitialPublicationConflictingExternalWorkRemainsBlocked(t *testing.T) {
 				fired = true
 				head, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
 				if err != nil {
-					t.Fatal(err)
+					return err
 				}
-				external = initialExternalCommit(t, r, x.f.tip, "first.go", "package external\n")
+				external, err = initialExternalCommit(r, x.f.tip, "first.go", "package external\n")
+				if err != nil {
+					return err
+				}
 				if _, err = tasks.Git(context.Background(), r.Directory, "push", "--porcelain", "--force-with-lease=refs/heads/dk-workflows/"+x.f.id+":"+head, "file://"+x.remote, external+":refs/heads/dk-workflows/"+x.f.id); err != nil {
-					t.Fatal(err)
+					return err
 				}
 				return errors.New("original push result interrupted before conflicting rewrite observed")
 			}
@@ -464,7 +686,7 @@ func TestInitialPublicationLifecycleStopAndReadbackUncertainty(t *testing.T) {
 			case "wrong-source":
 				value.Obj(value.Obj(x.created["head"])["repo"])["full_name"] = "foreign/r"
 			case "wrong-head":
-				x.readMutation = func(raw value.Map) { value.Obj(raw["head"])["sha"] = x.f.tip }
+				x.readMutation = func(raw value.Map) error { value.Obj(raw["head"])["sha"] = x.f.tip; return nil }
 			}
 			for i := 0; i < 2; i++ {
 				status, err = x.f.run(&tasks.Continuation{})

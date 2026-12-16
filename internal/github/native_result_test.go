@@ -25,8 +25,80 @@ func init() {
 		if err = os.WriteFile(os.Getenv("DK_INITIAL_GH_INPUT"), raw, 0600); err != nil {
 			os.Exit(4)
 		}
+		if response := os.Getenv("DK_INITIAL_GH_RESPONSE"); response != "" {
+			data, err := os.ReadFile(response)
+			if err != nil {
+				os.Exit(5)
+			}
+			_, _ = os.Stdout.Write(data)
+			os.Exit(0)
+		}
 		fmt.Print(`{"id":91,"number":9,"body":"original"}`)
 		os.Exit(0)
+	}
+}
+
+func TestInitialNativeAPIAdmittedBodyBoundary(t *testing.T) {
+	root := t.TempDir()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(binary, filepath.Join(root, "gh")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DK_INITIAL_GH_FIXTURE", "1")
+	t.Setenv("DK_INITIAL_GH_INPUT", filepath.Join(root, "input.json"))
+	t.Setenv("DK_INITIAL_GH_RESPONSE", filepath.Join(root, "response.json"))
+	for _, scenario := range []string{"ascii", "escaped-and-metadata", "over-bound"} {
+		t.Run(scenario, func(t *testing.T) {
+			text := strings.Repeat("a", 64<<10)
+			if scenario == "escaped-and-metadata" {
+				text = strings.Repeat("\x00", 64<<10)
+			}
+			body := value.Map{"draft": true, "head": "branch", "base": "main", "title": "Title", "body": text}
+			response := value.Map{"id": 91, "number": 9, "body": text}
+			if scenario == "escaped-and-metadata" {
+				response["metadata"] = strings.Repeat("m", 256<<10)
+			}
+			if scenario == "over-bound" {
+				response["metadata"] = strings.Repeat("m", 2<<20)
+			}
+			raw, err := json.Marshal(response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(root, "response.json"), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			var original value.Map
+			result, err := (CLI{Host: "github.com", Directory: root}).CallRecorded(context.Background(), "POST", "repos/o/r/pulls", body, func(receipt value.Map) error { original = value.Clone(receipt).(value.Map); return nil })
+			if scenario == "over-bound" {
+				if err == nil || result != nil || original["output_truncated"] != true {
+					t.Fatal("oversized output established original identity", result, err)
+				}
+				if _, err = ValidateRecordedCall(original, "github.com", root, "POST", "repos/o/r/pulls", body); err == nil {
+					t.Fatal("truncated proof accepted")
+				}
+				return
+			}
+			if err != nil || !value.Equal(result, response) {
+				t.Fatalf("accepted body lost original native result: encoded_response=%d error=%v", len(raw), err)
+			}
+			if _, err = ValidateRecordedCall(original, "github.com", root, "POST", "repos/o/r/pulls", body); err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := value.Canonical(value.Map{"version": 1, "operation_id": "operation", "request_hash": "request", "result": original, "digest": value.MustDigest(original)})
+			if err != nil || len(encoded) > 4<<20 {
+				t.Fatal("native result cannot fit publication artifact", len(encoded), err)
+			}
+			input, err := os.ReadFile(filepath.Join(root, "input.json"))
+			wanted, _ := json.Marshal(body)
+			if err != nil || string(input) != string(wanted) {
+				t.Fatal("native payload changed", err)
+			}
+		})
 	}
 }
 func TestInitialNativeAPIResultBeforeLostTransportAndStrictProof(t *testing.T) {

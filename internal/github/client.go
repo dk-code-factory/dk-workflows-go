@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -60,8 +62,8 @@ func (c CLI) call(ctx context.Context, method, path string, body value.Map, reta
 	if retain == nil {
 		output, e = cmd.Output()
 	} else {
-		stdout = &nativeAPIOutput{digest: sha256.New()}
-		stderr = &nativeAPIOutput{digest: sha256.New()}
+		stdout = &nativeAPIOutput{digest: sha256.New(), limit: nativeAPIResponseBytes}
+		stderr = &nativeAPIOutput{digest: sha256.New(), limit: nativeAPIDisplayBytes}
 		cmd.Stdout, cmd.Stderr = stdout, stderr
 		e = cmd.Run()
 		output = stdout.prefix
@@ -79,12 +81,14 @@ func (c CLI) call(ctx context.Context, method, path string, body value.Map, reta
 			receipt["exit_code"] = cmd.ProcessState.ExitCode()
 		}
 		for name, stream := range map[string]*nativeAPIOutput{"output": stdout, "stderr": stderr} {
-			_ = tasks.RetainProjectOutput(receipt, name, stream.prefix)
+			if err := retainNativeAPIOutput(receipt, name, stream.prefix); err != nil {
+				return nil, err
+			}
 			receipt[name+"_bytes"] = stream.count
 			receipt[name+"_sha256"] = hex.EncodeToString(stream.digest.Sum(nil))
 			receipt[name+"_truncated"] = stream.count > int64(len(stream.prefix))
 		}
-		if stdout.count > 64<<10 {
+		if stdout.count > nativeAPIResponseBytes {
 			result = nil
 			receipt["result"] = nil
 			decodeErr = errors.New("native API result exceeds retained byte bound")
@@ -109,12 +113,46 @@ type nativeAPIOutput struct {
 	prefix []byte
 	count  int64
 	digest hash.Hash
+	limit  int
+}
+
+// Initial bodies can expand sixfold in JSON, and API responses include metadata.
+// This API-specific raw bound does not change the shared project-output limit.
+const nativeAPIResponseBytes = 1 << 20
+const nativeAPIDisplayBytes = 64 << 10
+
+func retainNativeAPIOutput(result value.Map, field string, raw []byte) error {
+	limit := nativeAPIResponseBytes
+	if field == "stderr" {
+		limit = nativeAPIDisplayBytes
+	} else if field != "output" {
+		return errors.New("unknown native API stream")
+	}
+	if len(raw) > limit {
+		return errors.New("native API raw output exceeds bound")
+	}
+	text := strings.ToValidUTF8(string(raw), "\ufffd")
+	shortened := len(text) > nativeAPIDisplayBytes
+	if shortened {
+		end := nativeAPIDisplayBytes
+		for !utf8.ValidString(text[:end]) {
+			end--
+		}
+		text = text[:end]
+	}
+	result[field] = text
+	result[field+"_base64"] = base64.StdEncoding.EncodeToString(raw)
+	result[field+"_retained_bytes"] = len(raw)
+	result[field+"_retained_sha256"] = value.Hash(raw)
+	result[field+"_presentation_replaced"] = !utf8.Valid(raw)
+	result[field+"_presentation_truncated"] = shortened
+	return nil
 }
 
 func (b *nativeAPIOutput) Write(data []byte) (int, error) {
 	b.count += int64(len(data))
 	_, _ = b.digest.Write(data)
-	remaining := (64 << 10) - len(b.prefix)
+	remaining := b.limit - len(b.prefix)
 	if remaining > len(data) {
 		remaining = len(data)
 	}
