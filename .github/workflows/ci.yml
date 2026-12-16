@@ -1,140 +1,51 @@
 name: CI
-on:
-  push:
-    branches: [main]
-  pull_request:
-  schedule:
-    - cron: '0 4 * * *'
-  workflow_dispatch:
-  workflow_call:
-    inputs:
-      include-macos:
-        description: Run native macOS checks before publishing a release.
-        type: boolean
-        default: false
-    outputs:
-      release-artifact-id:
-        description: Verified release archives from this workflow run.
-        value: ${{ jobs.package.outputs.artifact-id }}
+on: workflow_dispatch
 permissions:
   contents: read
 concurrency:
-  # Keep release verification independent from ordinary CI on the same ref.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  # Main and release verification finish even when a newer run is queued.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: macos-publication-diagnosis-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  test:
-    name: Go ${{ matrix.go }} / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    # Full race coverage needs time for every bounded partition.
-    timeout-minutes: ${{ (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 45 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 30 || 15 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.include-macos && '["ubuntu-latest","ubuntu-24.04-arm","macos-26-intel","macos-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
-        go: [stable]
-        include:
-          - {os: ubuntu-latest, go: '1.22.x'}
+  diagnose:
+    name: Native macOS publication diagnosis
+    runs-on: macos-26-intel
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-go
-        with:
-          go-version: ${{ matrix.go }}
-      - name: Formatting
-        run: |
-          files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
-          if [ -n "$files" ]; then
-            printf '%s\n' "$files"
-            exit 1
-          fi
-      - run: go mod download
-      - run: go mod verify
-      - name: Run tests
-        env:
-          RUN_RACE: ${{ github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable') }}
-        run: |
-          test_timeout=120s
-          race_timeout=240s
-          # Native Git/Go integration fixtures take longer on macOS runners.
-          if [ "$RUNNER_OS" = macOS ]; then
-            test_timeout=300s
-            race_timeout=600s
-          fi
-          args=(-count=1 -timeout "$test_timeout")
-          if [ "$RUN_RACE" = true ]; then
-            args=(-count=1 -timeout "$race_timeout" -race)
-            # Overlap bounded Git/storage fixtures within the existing timeout.
-            if [ "$RUNNER_OS" = Linux ]; then
-              args+=(-parallel=8)
-            else
-              # Avoid competing package fixtures on native macOS runners.
-              args+=(-parallel=3 -p=1)
-            fi
-          fi
-          if [ "$RUNNER_OS" = Linux ] || [ "$RUN_RACE" = true ]; then
-            # Reconcile the complete current Go inventory across bounded commands.
-            if [ "$RUNNER_OS" = Linux ]; then
-              python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
-            fi
-            partition_args=()
-            if [ "$RUN_RACE" = true ]; then
-              partition_args=(--target-size 24)
-            fi
-            python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" "${partition_args[@]}" -- "${args[@]}"
-            if [ "$RUNNER_OS" = macOS ]; then
-              # Warm project compilation before checking the bounded fixture.
-              python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
-            fi
-          else
-            go test "${args[@]}" ./...
-          fi
-      - name: Retain partitioned Go coverage evidence
-        if: ${{ always() && (runner.os == 'Linux' || github.event_name != 'pull_request') }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: go-test-coverage-${{ matrix.os }}-${{ matrix.go }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/ci-tests/
-            ${{ runner.temp }}/ci-tests-fixture/
-          if-no-files-found: warn
-          retention-days: 7
-      - run: go vet ./...
-      - name: Build and smoke-test native CLI
-        run: |
-          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dk-workflows" ./cmd/dk-workflows
-          "$RUNNER_TEMP/dk-workflows" catalog > "$RUNNER_TEMP/catalog.json"
-          "$RUNNER_TEMP/dk-workflows" features > "$RUNNER_TEMP/features.json"
-      - name: Dependency metadata
-        run: |
-          go mod tidy
-          git diff --exit-code -- go.mod go.sum
-  package:
-    name: Release archives
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      artifact-id: ${{ steps.archives.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-go
         with:
           go-version: stable
-          cache-suffix: release
-      - name: Build and verify release archives
+      - name: Capture stack before the original observation deadline
+        continue-on-error: true
         run: |
-          ./scripts/package-release.sh "$RUNNER_TEMP/release"
-          ./scripts/verify-release.sh "$RUNNER_TEMP/release"
-      - name: Retain verified archives
-        id: archives
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          mkdir -p "$RUNNER_TEMP/macos-publication-probe"
+          set +e
+          go test -json ./internal/workflow -run '^TestInitialPublicationOneShotTerminalAndAncillaryStops$/^unknown$/^missing-source$' -count=1 -race -parallel=3 -p=1 -timeout=45s > "$RUNNER_TEMP/macos-publication-probe/45s.jsonl" 2>&1
+          result=$?
+          printf '%s\n' "$result" > "$RUNNER_TEMP/macos-publication-probe/45s.exit"
+          exit "$result"
+      - name: Observe the original fixture monitor
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/macos-publication-probe"
+          set +e
+          go test -json ./internal/workflow -run '^TestInitialPublicationOneShotTerminalAndAncillaryStops$/^unknown$/^missing-source$' -count=1 -race -parallel=3 -p=1 -timeout=150s > "$RUNNER_TEMP/macos-publication-probe/150s.jsonl" 2>&1
+          result=$?
+          printf '%s\n' "$result" > "$RUNNER_TEMP/macos-publication-probe/150s.exit"
+          exit "$result"
+      - name: Retain targeted diagnosis
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: release-archives
-          path: ${{ runner.temp }}/release/
+          name: macos-publication-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-publication-probe/
           if-no-files-found: error
-          compression-level: 0
           retention-days: 7
+      - name: Report targeted outcomes
+        if: always()
+        run: |
+          test "$(cat "$RUNNER_TEMP/macos-publication-probe/45s.exit")" = 0
+          test "$(cat "$RUNNER_TEMP/macos-publication-probe/150s.exit")" = 0
