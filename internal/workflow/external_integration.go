@@ -71,11 +71,18 @@ func integrationUnrelated(request Request, plan gitstate.IntegrationPlan) bool {
 	return true
 }
 
+func (r *Runtime) observeExternal(ctx context.Context) (github.LifecyclePin, error) {
+	if r.PR == "" && r.initialLifecycle != nil {
+		return r.initialLifecycle(ctx)
+	}
+	return github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+}
+
 // ReconcileExternal is the shared controller boundary for editing, CI waiting,
 // publication and readiness. The accepted Request supplies original policy and
 // task authority; lifecycle observations alone never manufacture permission.
 func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, request Request) (github.LifecyclePin, error) {
-	pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	pin, err := r.observeExternal(ctx)
 	if err != nil {
 		return pin, err
 	}
@@ -192,7 +199,7 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 			}
 		}
 	}
-	current, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	current, err := r.observeExternal(ctx)
 	if err != nil {
 		return pin, err
 	}
@@ -238,7 +245,7 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 	}
 	transitions := map[string]func(context.Context) error{}
 	gate := func(call context.Context, plan gitstate.IntegrationPlan, phase string) error {
-		live, e := github.ObserveLifecycle(call, r.API, r.Repository, r.PR)
+		live, e := r.observeExternal(call)
 		if e != nil {
 			return e
 		}

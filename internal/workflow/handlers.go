@@ -18,6 +18,8 @@ import (
 )
 
 type Runtime struct {
+	initialLifecycle          func(context.Context) (github.LifecyclePin, error)
+	initialPublicationFault   func(string) error // fixture-only native/journal boundaries
 	commitPlanningFault       func(string, gitstate.CommitPlan) error
 	integrationFault          func(string) error // fixture-only interruption at controller effect boundaries
 	Engine                    *Engine

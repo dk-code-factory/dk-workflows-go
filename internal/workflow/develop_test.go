@@ -26,6 +26,9 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	runtimeSetup                       func(*Runtime)
+	apiOverride                        func() github.API
+	publication                        *plugin.InitialPublication
 	commitReport                       func(value.Map) value.Map
 	requestText                        string
 	beforeDevelop                      func(*Runtime)
@@ -84,6 +87,9 @@ func (f issueAlternativeAPI) Call(ctx context.Context, m, p string, b value.Map)
 	return f(ctx, m, p, b)
 }
 func (f *issueAlternativeFixture) api() github.API {
+	if f.apiOverride != nil {
+		return f.apiOverride()
+	}
 	return issueAlternativeAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
 		if method != "GET" {
 			return nil, errors.New("fixture prohibits external mutations")
@@ -314,6 +320,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return r.RepositoryToolsContext(ctx, request.Role == "implementation", request)
 			}
 		}
+		if f.runtimeSetup != nil {
+			f.runtimeSetup(r)
+		}
 		if f.beforeDevelop != nil {
 			f.beforeDevelop(r)
 		}
@@ -353,7 +362,7 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 		if f.policy != nil {
 			policy = *f.policy
 		}
-		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
+		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true, InitialPublication: f.publication}})
 	} else {
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}
