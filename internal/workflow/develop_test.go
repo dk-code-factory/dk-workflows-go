@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,15 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	nativeMu                           sync.Mutex
+	nativeCall                         func(context.Context, string, agents.Request) error
+	iterationOptions                   value.Map
+	iterationValidation                string
+	iterationEffects                   []fileEffect
+	semanticReport                     func(string, value.Map) value.Map
+	semanticResult                     func(string, value.Map) (value.Map, error)
+	nativeResult                       func(Request, value.Map) error
+	backendReturned                    func(string, bool, error)
 	runtimeSetup                       func(*Runtime) error
 	afterDevelop                       func(*Runtime, Outcome) error
 	joinJob                            bool
@@ -153,6 +163,16 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			f.t.Fatal(err)
 		}
 	}
+	if f.iterationOptions != nil {
+		settings, err := storage.Read(path)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		value.Obj(settings["skill_defaults"])["dk-workflows:dk-pr-iter"] = value.Map{"options": f.iterationOptions}
+		if err = storage.Write(path, settings); err != nil {
+			f.t.Fatal(err)
+		}
+	}
 	m, err := plugin.New(context.Background(), f.loc, func(context.Context, string, plugin.Input) (value.Map, error) {
 		return nil, errors.New("unrelated runner")
 	})
@@ -178,8 +198,18 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			return nil, err
 		}
 		w := &SDKWorker{Provider: agents.Codex, Model: "gpt-fixture", Directory: in.Directory, Config: config.Loader{Locations: f.loc}, Repository: in.SelectedDevelopment.Repository}
-		w.OnResult = w.RecordResult
+		w.OnResult = func(request Request, result agents.Result) error {
+			err := w.RecordResult(request, result)
+			if f.nativeResult != nil {
+				raw, _ := json.Marshal(result)
+				native, parseErr := value.Object(raw)
+				return errors.Join(err, parseErr, f.nativeResult(request, native))
+			}
+			return err
+		}
 		w.OnPrepared = func(request Request, agent agents.AgentConfig, _ string) error {
+			f.nativeMu.Lock()
+			defer f.nativeMu.Unlock()
 			if f.preparedModels == nil {
 				f.preparedModels = map[string]string{}
 			}
@@ -190,16 +220,49 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			return InstallAssignment(ctx, f.runtime, p, r, w.Config, w.Repository, "")
 		}
 		w.AssignmentReader = func(name string) (agents.Tool, error) { return AssignmentReader(f.runtime, name) }
-		w.Backend = leafBackend(func(ctx context.Context, native agents.Request) (agents.Response, error) {
+		w.Backend = leafBackend(func(ctx context.Context, native agents.Request) (response agents.Response, runErr error) {
+			assignment, returned := "", false
+			defer func() {
+				if f.backendReturned != nil {
+					f.backendReturned(assignment, returned, runErr)
+				}
+			}()
 			payload, err := value.Object([]byte(native.Prompt[strings.IndexByte(native.Prompt, '{'):]))
 			if err != nil {
 				return agents.Response{}, err
 			}
-			assignment := value.String(payload["assignment"])
+			assignment = value.String(payload["assignment"])
+			f.nativeMu.Lock()
 			f.calls[assignment]++
 			f.observed[assignment] = payload
-			if strings.HasSuffix(assignment, "/implementation") && f.implement {
-				for _, effect := range f.implementationEffects {
+			f.nativeMu.Unlock()
+			if f.nativeCall != nil {
+				if err := f.nativeCall(ctx, assignment, native); err != nil {
+					returned = true
+					return agents.Response{}, err
+				}
+			}
+			if strings.Contains(assignment, "/pr-iteration/") && f.iterationValidation != "" {
+				found := false
+				for _, tool := range native.Agent.Tools {
+					if tool.Name == "run_validation" {
+						found = true
+						raw, _ := json.Marshal(value.Map{"operation": f.iterationValidation})
+						if _, err := tool.Execute(ctx, raw); err != nil {
+							return agents.Response{}, err
+						}
+					}
+				}
+				if !found {
+					return agents.Response{}, errors.New("selected validation capability unavailable")
+				}
+			}
+			effects := f.implementationEffects
+			if strings.Contains(assignment, "/pr-iteration/") {
+				effects = f.iterationEffects
+			}
+			if payload["role"] == "implementation" && f.implement {
+				for _, effect := range effects {
 					found := false
 					for _, tool := range native.Agent.Tools {
 						if tool.Name != "apply_file_effect" {
@@ -279,15 +342,31 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			if f.move != "" && strings.HasSuffix(assignment, f.move) {
 				f.body += "\n- [ ] Changed during assessment"
 			}
+			if f.semanticReport != nil {
+				report = f.semanticReport(assignment, report)
+			}
+			if f.semanticResult != nil {
+				var err error
+				report, err = f.semanticResult(assignment, report)
+				if err != nil {
+					returned = true
+					return agents.Response{}, err
+				}
+			}
 			report = completionFixtureReport(report)
 			raw, _ := value.Canonical(report)
+			returned = true
 			return agents.Response{Text: string(raw)}, nil
 		})
 		e := &Engine{Config: w.Config, Repository: w.Repository, Worker: w, Lifecycle: control, ExecutionIdentity: "offline development v1"}
 		e.Freshness = func(ctx context.Context, r Request) (tasks.Capture, error) {
 			return w.continuationCapture(ctx, r, "offline bounded tools v1", filepath.Join(f.runtime, ".universal-runtime"))
 		}
-		r := &Runtime{Engine: e, Locations: f.loc, Repository: w.Repository, Directory: in.Directory, API: f.api()}
+		runtimeRepository := w.Repository
+		if in.LinkedPR != "" {
+			runtimeRepository = in.LinkedRepository
+		}
+		r := &Runtime{Engine: e, Locations: f.loc, Repository: runtimeRepository, DevelopmentRepository: w.Repository, PR: in.LinkedPR, Directory: in.Directory, API: f.api()}
 		if f.bound {
 			r.DecisionWorker = &DecisionInvestigator{runtimeResource: filepath.Join(f.runtime, ".universal-runtime"), Base: w, Locations: f.loc, Directory: in.Directory, API: f.api(), Start: tasks.StartOptions{Run: id, Cycle: id}}
 			r.Bind()
@@ -298,6 +377,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return nil, err
 			}
 			store, err := tasks.NewImplementationStore(f.loc, w.Repository, "", in.Directory)
+			if in.LinkedPR != "" {
+				store, err = tasks.New(f.loc, runtimeRepository, in.LinkedPR, in.Directory)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -305,7 +387,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			e.Workspace = workspace
 			e.ReconcileEffects = r.ReconcileImplementationEffects
 			e.PolicyDirectory = in.Directory
-			definition := LeafDefinition{Store: store, Directory: in.Directory, Config: w.Config, Execution: func(request Request) (value.Map, error) {
+			definition := LeafDefinition{Store: store, Directory: in.Directory, Config: w.Config, Repository: w.Repository, Execution: func(request Request) (value.Map, error) {
 				return w.ExecutionIdentity(request, "offline-development-implementation-v1"), nil
 			}}
 			if f.bound {
@@ -315,7 +397,21 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				// This backend executes in memory. Capture its immutable runtime
 				// resource on every preparation, just as continuationCapture does.
 				return definition.spec(ctx, request, filepath.Join(f.runtime, ".universal-runtime"))
-			}, Start: tasks.StartOptions{Run: id, Cycle: id}}
+			}, Start: tasks.StartOptions{Run: id, Cycle: id}, Recovery: &RecoveryState{}}
+			if in.LinkedPR != "" {
+				originalStore, err := tasks.NewImplementationStore(f.loc, w.Repository, "", in.Directory)
+				if err != nil {
+					return nil, err
+				}
+				originalDefinition := definition
+				originalDefinition.Store = originalStore
+				original := *e.Worker.(*ManagedWorker)
+				original.Store = originalStore
+				original.Spec = func(ctx context.Context, request Request) (value.Map, error) {
+					return originalDefinition.spec(ctx, request, filepath.Join(f.runtime, ".universal-runtime"))
+				}
+				e.Worker.(*ManagedWorker).OriginalComparisons = &original
+			}
 			w.ToolsContext = func(ctx context.Context, request Request) ([]agents.Tool, error) {
 				if request.implementation != nil {
 					request.implementation.fault = f.implementationFault
@@ -359,6 +455,11 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 	f.t.Helper()
 	m := f.manager()
 	defer closeIssueAlternativeManager(f.t, m)
+	return f.runWithManager(m, c)
+}
+
+func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Continuation) (value.Map, error) {
+	f.t.Helper()
 	var accepted value.Map
 	var err error
 	if c == nil {

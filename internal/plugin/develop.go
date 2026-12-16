@@ -32,7 +32,7 @@ type DevelopmentOptions struct {
 }
 
 // InitialPublication is exact original push/create authority. It never authorizes
-// ready, replacement, branch recreation, history rewrite or an iteration.
+// ready, replacement, branch recreation, history rewrite or later publication.
 type InitialPublication struct {
 	Version int    `json:"version"`
 	Base    string `json:"base"`
@@ -472,7 +472,11 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 			}
 		}
 	}
-	if in.Development.InitialPublication != nil {
+	if in.LinkedPR != "" {
+		if err = CheckDevelopmentIterationStop(ctx, control, id, in); err != nil {
+			return nil, err
+		}
+	} else if in.Development.InitialPublication != nil {
 		if err = CheckInitialPublicationStop(ctx, control, id, in.Development.InitialPublication); err != nil {
 			return nil, err
 		}
@@ -489,7 +493,7 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 					err = &github.LifecycleError{Code: "branch_deleted", Recovery: "original observed branch cannot be recreated", Err: err}
 				}
 			}
-			return nil, InitialPublicationStop(ctx, control, id, in.Development.InitialPublication, err)
+			return nil, DevelopmentIterationStop(ctx, control, id, in, err)
 		}
 	}
 	if report["prerequisite"] == "dk-workflows:dk-issue-alternatives" && m.DevelopmentRunner != nil {

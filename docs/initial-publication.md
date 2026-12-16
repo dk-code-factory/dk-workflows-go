@@ -114,9 +114,48 @@ They do not renew publication authority. Git leases protect the ref update, but
 Git and GitHub do not share a transaction. Current pre/post reads expose observed
 races; they cannot exclude every change and restoration between reads.
 
-Initial publication leaves `iteration_complete` and `ready` false and reports
-the separate `iteration` prerequisite. It does not automatically start a full
-development iteration, establish CI success or mark the PR ready. Ordinary tests
+Initial publication leaves `iteration_complete` and `ready` false. The manager
+then saves the verified association and original publication receipt in the same
+development envelope before automatically continuing through `dk-pr-iter`. The
+configured ownership route schedules its actual tasks and finalizers under the
+stable `<original-id>/pr-iteration` namespace in the original workflow control.
+PR tasks use the existing PR manifest and original development-origin reference;
+the pre-PR implementation and alternatives originals stay in their original store.
+The original repository manifest owns the consumed run allowances. The PR
+manifest binds that owner through its retained development origin; its native
+claims reserve against the original manifest before they are saved. Compact
+reservation receipts reconcile interruption between those writes without charging
+the same attempt twice. Original limits and explicit allowance history remain
+binding across restart. No second request or alternatives comparison is created.
+
+Configure the selected route and its tasks/finalizers through the ordinary
+`dk-pr-iter` and `dk-pr-fix` settings. Only the applicable original whole-issue
+comparison reuses its retained proof. Independently selected PR architecture and
+custom comparisons remain required stages in preflight and execution; an
+unavailable selected comparison blocks native work. The original development
+validation profile, decision gates and current PR/setup evidence remain binding. A missing controller,
+failed validation, unresolved human gate, incomplete optional task or unsuccessful
+finalizer leaves iteration incomplete and the PR draft. The default plan can
+therefore remain blocked by an unavailable later controller; it is never replaced
+by a shorter successful plan. Targeted tests remain available; CI mode prohibits
+broad local validation. Later automatic validation/repair rounds and publication
+of further edits retain their separate implementation boundaries.
+
+Restart after association enters that same iteration directly, reusing verified
+native/checkpoint originals and consumed allowances. Interrupted post-draft source
+effects reconcile in the PR subject before workspace admission. Push/create
+interruption still reconciles the original journal before association, without a
+second send or PR. Current lifecycle and permission are observed again; the
+historical initial-publication receipt grants no current-head readiness. Actual
+terminal child failures are retained before optional-outcome aggregation, and
+wrapped or joined errors are inspected for terminal observations. Restoration
+cannot release that original authority for later work or resume.
+
+`iteration_complete` requires successful completion of the complete selected
+graph, including independent comparisons and optional work. Even then the
+development result remains blocked at `readiness`, with `ready:false`: current-head
+mark-ready proof and its separate authority are still required. This transition
+does not establish CI success or mark the PR ready. Ordinary tests
 use isolated native Git, simulated APIs and real child-process death at retained
 intent/result boundaries; they spend no provider quota or external writes.
 

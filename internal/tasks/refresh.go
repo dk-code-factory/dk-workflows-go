@@ -77,7 +77,11 @@ func (s *Store) validateRefresh(m, entry value.Map, c Capture, cycle string) err
 	}
 	// A retry may join its retained refresh cycle; movement of an already
 	// assigned task requires the controller to reserve a new shared cycle.
-	for _, raw := range value.Obj(m["runs"]) {
+	runs, err := s.budgetRuns(m)
+	if err != nil {
+		return err
+	}
+	for _, raw := range runs {
 		state := value.Obj(raw)
 		group := value.Obj(value.Obj(state["review_tasks"])[cycle])
 		if prior, ok := group[c.Key]; ok && prior != c.Fingerprint {

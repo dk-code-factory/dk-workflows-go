@@ -27,8 +27,8 @@ jobs:
   test:
     name: Go ${{ matrix.go }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Full race coverage runs multiple bounded commands and verification steps.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && matrix.go == 'stable' && 30 || 15 }}
+    # Full partitioned Linux coverage runs multiple bounded commands and verification steps.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (matrix.go == 'stable' || matrix.go == '1.22.x') && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:

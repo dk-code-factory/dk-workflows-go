@@ -31,6 +31,10 @@ type Runtime struct {
 	Workspace                 *gitstate.Workspace
 	Effects                   *tasks.Store
 	Validation                *ValidationBroker
+
+	// DevelopmentRepository preserves the immutable pre-PR settings scope when
+	// an originless checkout acquires a canonical PR runtime binding.
+	DevelopmentRepository string
 }
 
 func (r *Runtime) Bind() {
@@ -74,6 +78,9 @@ func (r *Runtime) Bind() {
 }
 
 func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request, error) {
+	if original := r.originalComparisonRuntime(request); original != nil {
+		return original.beforeStageLeaf(ctx, request)
+	}
 	request, err := r.attachDevelopment(ctx, request)
 	if err != nil {
 		return request, err
@@ -90,6 +97,9 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 }
 
 func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outcome) (Outcome, error) {
+	if original := r.originalComparisonRuntime(request); original != nil {
+		return original.afterStageLeaf(ctx, request, out)
+	}
 	if request.Role == "implementation" && r.Engine.DevelopmentGate != nil {
 		if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
 			out.Complete = false
@@ -118,7 +128,11 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 // ObserveBoundary is shared by current native/CI controllers and future edit
 // and readiness controllers. An accepted Request enters the gated integration
 // controller. Each caller effect still needs its own current boundary checks.
-func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string, requests ...Request) (github.LifecyclePin, error) {
+func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string, requests ...Request) (pin github.LifecyclePin, err error) {
+	if err := checkDevelopmentStop(ctx, requests...); err != nil {
+		return github.LifecyclePin{}, err
+	}
+	defer func() { err = observeDevelopmentStop(ctx, err) }()
 	if r.Workspace != nil && len(requests) > 0 && r.PR != "" {
 		if _, err := r.ReconcileExternal(ctx, boundary, requests[0]); err != nil {
 			return github.LifecyclePin{}, err
@@ -141,7 +155,7 @@ func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string, requests
 	default:
 		return github.LifecyclePin{}, errors.New("unknown lifecycle boundary")
 	}
-	pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	pin, err = github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
 	if err == nil && (boundary == "editing" || boundary == "mark-ready") {
 		err = github.RequireWriteAccess(ctx, r.API, pin.Pull)
 	}
@@ -229,6 +243,9 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 }
 
 func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (Request, error) {
+	if original := r.originalComparisonRuntime(request); original != nil {
+		return original.RefreshConsumedContext(ctx, request)
+	}
 	if request.Role == "implementation" && r.Engine != nil && r.Engine.DevelopmentGate != nil {
 		if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
 			return request, err
@@ -486,7 +503,7 @@ func (r *Runtime) RefreshSetupContext(ctx context.Context, request Request) (Req
 	if r.Directory == "" {
 		return request, nil
 	}
-	inventory, err := r.Engine.Config.InspectGoverningSetup(ctx, r.Directory, r.Repository, r.Engine.Upstream, request.Validation)
+	inventory, err := r.Engine.Config.InspectGoverningSetup(ctx, r.Directory, r.developmentRepository(), r.Engine.Upstream, request.Validation)
 	if err != nil {
 		return request, err
 	}

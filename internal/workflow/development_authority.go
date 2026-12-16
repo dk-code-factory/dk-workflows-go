@@ -24,6 +24,18 @@ type developmentAuthority struct {
 	Current  func(context.Context) error
 }
 
+// The original controller may reassess its issue after association. Its own
+// repository comparison cannot consume the PR proof it is currently replacing.
+// The private stage flag is never supplied by native input or ordinary PR work.
+func (r *Runtime) originalComparisonRuntime(request Request) *Runtime {
+	if !request.originalComparison || r.PR == "" && r.Repository == r.developmentRepository() {
+		return nil
+	}
+	original := *r
+	original.PR, original.Repository = "", r.developmentRepository()
+	return &original
+}
+
 func (r *Runtime) attachDevelopment(ctx context.Context, request Request) (Request, error) {
 	if request.development != nil {
 		if request.development.Current == nil {
@@ -54,6 +66,9 @@ func (r *Runtime) attachDevelopment(ctx context.Context, request Request) (Reque
 	request.development = &developmentAuthority{Evidence: value.MustDigest(evidence), ID: id, Original: original, Control: control, Resolver: policies.Resolver{Locations: locations, Repository: original.SelectedDevelopment.Repository, Upstream: original.SelectedDevelopment.Upstream, Directory: r.Directory}}
 	authority := request.development
 	authority.Current = func(ctx context.Context) error {
+		if err := plugin.CheckDevelopmentIterationStop(ctx, authority.Control, authority.ID, authority.Original); err != nil {
+			return err
+		}
 		current, err := r.DevelopmentAlternatives(ctx)
 		if err != nil {
 			return err

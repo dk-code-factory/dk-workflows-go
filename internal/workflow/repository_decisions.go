@@ -378,7 +378,17 @@ func decisionDependent(r Request) bool {
 	return r.Role == "implementation" || r.Role == "reviewer" || r.Role == "coding"
 }
 func (r *Runtime) decisionStore(overrides ...value.Map) (*decisions.Store, error) {
-	s, err := decisions.New(r.Locations, r.Repository, r.Directory)
+	repository := r.Repository
+	if strings.HasPrefix(repository, "path:") {
+		// Use the original task namespace's exact local source identity. This
+		// changes only storage subject, never settings scope or remote evidence.
+		owner, err := tasks.NewImplementationStore(r.Locations, repository, "", r.Directory)
+		if err != nil {
+			return nil, err
+		}
+		repository = value.String(owner.Subject["repository"])
+	}
+	s, err := decisions.New(r.Locations, repository, r.Directory)
 	if err != nil {
 		return nil, err
 	}

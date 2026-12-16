@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 // Separate OS processes exercise the production CLI and plugin server with a
@@ -611,5 +613,100 @@ func TestDevelopmentAsyncDecodeFailureJoinsDiagnosticWriter(t *testing.T) {
 	}
 	if first, second := wait(), wait(); fmt.Sprint(first) != fmt.Sprint(second) {
 		t.Fatal("diagnostic observation changed single Wait result", first, second)
+	}
+}
+
+func developmentNativeRuntimeSupported(goos, goarch string) bool {
+	return goos == "linux" && (goarch == "amd64" || goarch == "arm64")
+}
+
+func TestDevelopmentNativeRuntimeFixtureHostAdmission(t *testing.T) {
+	t.Parallel()
+	for _, host := range []struct {
+		os, arch string
+		allowed  bool
+	}{{"linux", "amd64", true}, {"linux", "arm64", true}, {"darwin", "amd64", false}, {"darwin", "arm64", false}, {"linux", "386", false}, {"windows", "amd64", false}} {
+		t.Run(host.os+"-"+host.arch, func(t *testing.T) {
+			if got := developmentNativeRuntimeSupported(host.os, host.arch); got != host.allowed {
+				t.Fatal("fixture admission differs from pinned SDK Linux runtime contract", got, host)
+			}
+		})
+	}
+}
+
+func TestDevelopmentOriginlessLinkedProductionRunnerKeepsOriginalScopes(t *testing.T) {
+	if !developmentNativeRuntimeSupported(runtime.GOOS, runtime.GOARCH) {
+		t.Skip("pinned SDK native fixture requires Linux amd64 or arm64")
+	}
+	t.Parallel()
+	for _, managed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("managed-%t", managed), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := developmentCheckout(t, root)
+			for _, args := range [][]string{{"remote", "remove", "origin"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "base"}} {
+				if _, err := tasks.Git(context.Background(), dir, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			remote := filepath.Join(root, "remote.git")
+			for _, args := range [][]string{{"branch", "-M", "main"}, {"branch", "topic"}, {"clone", "--quiet", "--bare", dir, remote}, {"config", "url.file://" + remote + ".insteadOf", "https://github.com/o/r.git"}} {
+				if _, err := tasks.Git(context.Background(), dir, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tip, err := tasks.Git(context.Background(), dir, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			scriptPath := filepath.Join(root, "gh")
+			script, err := os.ReadFile(scriptPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepared := strings.ReplaceAll(string(script), `"sha":"head"`, `"sha":"`+strings.TrimSpace(string(tip))+`"`)
+			prepared = strings.ReplaceAll(prepared, `"sha":"base"`, `"sha":"`+strings.TrimSpace(string(tip))+`"`)
+			prepared = strings.Replace(prepared, "case \"$6\" in", "case \"$6\" in\n repos/o/r) printf '%s\\n' '{\"default_branch\":\"master\",\"permissions\":{\"push\":true}}' ;;", 1)
+			if err = os.WriteFile(scriptPath, []byte(prepared), 0700); err != nil {
+				t.Fatal(err)
+			}
+			runtime := filepath.Join(root, "prepared")
+			if err := agents.PrepareRuntime(runtime); err != nil {
+				t.Fatal(err)
+			}
+			in := plugin.Input{Directory: dir, Request: "Repair parser", ManagedWorkspace: managed, Development: &plugin.DevelopmentOptions{LinkPR: true}, Validation: &config.ValidationOptions{BroadLocation: "ci"}}
+			input := filepath.Join(root, "input.json")
+			if err := storage.Write(input, in); err != nil {
+				t.Fatal(err)
+			}
+			first := developmentCLI(t, root, "--input", input, "--runtime", runtime)
+			id := value.String(first["id"])
+			loc := storage.Locations{Home: filepath.Join(root, "private")}
+			original, err := plugin.RetainedDevelopment(loc, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			developmentCLI(t, root, "link", "--id", id, "--pr", "https://github.com/o/r/pull/9", "--repository", "github.com/o/r")
+			status := developmentCLI(t, root, "resume", "--id", id, "--runtime", runtime, "--model", "gpt-offline-fixture")
+			expected := "linked development has no verified issue alternatives"
+			if !strings.Contains(value.String(status["error"]), expected) {
+				t.Fatal("production runner failed before canonical PR runtime setup", status)
+			}
+			current, err := plugin.RetainedDevelopment(loc, id)
+			if err != nil || !value.Equal(original.SelectedDevelopment, current.SelectedDevelopment) || !value.Equal(original.SelectedValidation, current.SelectedValidation) || current.LinkedRepository != "github.com/o/r" {
+				t.Fatal("PR runtime replaced original admission scopes", original, current, err)
+			}
+			store, err := tasks.New(loc, "github.com/o/r", current.LinkedPR, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if origin, err := store.DevelopmentOrigin(); err != nil || origin["repository"] != original.SelectedDevelopment.Repository {
+				t.Fatal(origin, err)
+			}
+			stateRoot, _ := loc.Path("tasks")
+			if _, err = os.Stat(filepath.Join(stateRoot, "native-results")); !os.IsNotExist(err) {
+				t.Fatal("missing original comparison must stop before native submission", err)
+			}
+		})
 	}
 }

@@ -1443,3 +1443,42 @@ Current reads and Git leases cannot create a cross-service transaction or exclud
 every ABA race. See [initial publication](docs/initial-publication.md) for input,
 record bounds, recovery, supported repository scope and residual uncertainty.
 Initial publication alone does not establish full iteration, CI success or ready.
+
+First-code development now continues automatically after verified publication.
+The manager saves the existing development PR association and original result
+before re-entering its same admitted runner. This write uses the original run
+envelope and existing PR-origin reference: it avoids repeating paid implementation
+or losing uncertain publication attribution on restart, without another store or
+derived completion marker. The stable `original-id/pr-iteration` child executes
+the actual `dk-pr-iter` ownership handler and configured task/finalizer plan in
+the original workflow control. The original repository manifest remains the sole
+budget authority: the PR manifest retains a controller-owned reference derived
+from its development origin, and the original owner retains the matching PR
+subject. Claims lock the PR destination before the original owner; the owner never
+locks destinations. Reservation receipts in the original manifest bind subject,
+task, fingerprint, attempt ordinal and all process options. A failed PR claim write
+can replay only that exact reservation, while distinct retries, refreshes and CI
+work remain charged. Continuation and refresh consult the same original runs,
+including stricter limits and explicit allowance history. Missing or damaged
+bindings fail closed; counters and run snapshots are never copied. Pre-PR originals keep
+their original subject; post-draft managed effects recover in the associated PR
+subject before admission. Original alternatives recheck their original repository
+query scope, while each later assignment separately consumes current PR overlays.
+
+Freshness follows current requirements, selected setup/decision evidence, source
+and native captures, original permissions and live PR lifecycle. A historical
+association or initial receipt never supplies current readiness. Only the
+applicable original issue comparison reuses its proof; independent PR architecture
+and custom comparisons remain selected obligations in preflight and execution.
+Typed child terminal failures are retained before optional aggregation, including
+all branches of joined errors, and stop further work under original authority
+even after restoration. A stop-only guard cancels the live joined iteration;
+already delivered source/validation capabilities independently recheck the
+original durable stop, and stopped SDK results cannot establish completion.
+Original applied-effect receipts still reconcile under bounded recording grace.
+Missing or unsuccessful selected tasks, optional obligations, validation, human decisions
+or finalizers leave iteration incomplete and the PR draft. Successful selected
+iteration still stops at the separate readiness boundary; automatic CI repair,
+later general publication and mark-ready dispatch remain separate ports. Existing
+checkpoints and journal receipts retain uncertainty and consumed allowances;
+offline fixtures prove recovery behavior, not measured API-dollar savings.

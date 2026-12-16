@@ -42,6 +42,15 @@ def check(report_dir):
     with tempfile.TemporaryDirectory(prefix="ci-go-coverage-") as temporary:
         fixture = Path(temporary) / "module"
         shutil.copytree(script.parent / "testdata/ci-go-fixture", fixture)
+        isolated = (
+            "TestInitialPublicationOneShotTerminalAndAncillaryStops",
+            "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
+            "TestInitialPublicationUnsentRetirementAfterMovement",
+        )
+        source = 'package workflow\nimport "testing"\n'
+        for name in isolated:
+            source += 'func ' + name + '(t *testing.T) { for _, name := range []string{"first", "second"} { t.Run(name, func(t *testing.T) { if Value() != 1 { t.Fatal("value") } }) } }\n'
+        (fixture / "internal/workflow/isolated_test.go").write_text(source)
         try:
             os.chdir(fixture)
             for profile, (args, timeout) in profiles.items():
@@ -72,17 +81,38 @@ def check(report_dir):
                     assert code == 0 and manifest["complete"] and manifest["state"] == "passed"
                     names = manifest["inventory"]["example.invalid/ci-fixture/internal/workflow"]
                     assert "Example" in names and "FuzzRoundTrip" in names
+                    split = "example.invalid/ci-fixture/internal/workflow"
+                    for name in isolated:
+                        assert sum(group == {split: [name]} for group in manifest["plan"]) == 1, (name, manifest["plan"])
+                        commands = [command for command in manifest["commands"] if "-run=^(?:" + name + ")$" in command["argv"]]
+                        assert len(commands) == 1, (name, commands)
                     assert ("TestLinuxPlatform" in names) == (os.uname().sysname == "Linux")
                     assert "TestWindowsPlatform" not in names
                     assert ("TestOptinTag" in names) == (kind == "tagged")
                     assert manifest["inventory"]["example.invalid/ci-fixture/empty"] == []
                     dispositions = [row for result in manifest["results"] for row in result["dispositions"]]
                     assert any(row["test"] == "TestSkipped" and row["action"] == "skip" for row in dispositions)
-                    for name in ("TestDynamic/first", "TestDynamic/second", "FuzzRoundTrip/seed#0", "FuzzRoundTrip/seed#1"):
-                        assert any(row["test"] == name and row["action"] == "run" for row in dispositions)
+                    for name in ("TestDynamic/first", "TestDynamic/second", "FuzzRoundTrip/seed#0", "FuzzRoundTrip/seed#1", *[parent + "/" + child for parent in isolated for child in ("first", "second")]):
+                        assert sum(row["test"] == name and row["action"] == "run" for row in dispositions) == 1
+                        assert sum(row["test"] == name and row["action"] == "pass" for row in dispositions) == 1
         finally:
             os.chdir(original_cwd)
 
+    # Unknown/absent heavy parents never create synthetic test commands.
+    absent = {"example.invalid/rest": [], "example.invalid/workflow": ["TestOrdinary"]}
+    assert runner.make_plan(absent, "example.invalid/workflow", 48) == [{"example.invalid/rest": []}, {"example.invalid/workflow": ["TestOrdinary"]}]
+    partial = {"example.invalid/workflow": [isolated[1], "TestOrdinary"]}
+    assert runner.make_plan(partial, "example.invalid/workflow", 48) == [{"example.invalid/workflow": [isolated[1]]}, {"example.invalid/workflow": ["TestOrdinary"]}]
+    only_isolated = {"example.invalid/workflow": list(isolated)}
+    assert runner.make_plan(only_isolated, "example.invalid/workflow", 48) == [{"example.invalid/workflow": [name]} for name in isolated]
+    empty = {"example.invalid/workflow": []}
+    assert runner.make_plan(empty, "example.invalid/workflow", 48) == [{"example.invalid/workflow": []}]
+    for size in (24, 48):
+        catalog = {"example.invalid/workflow": [*isolated, *["TestOrdinary%d" % n for n in range(201)]]}
+        plan = runner.make_plan(catalog, "example.invalid/workflow", size)
+        assert all(len(group["example.invalid/workflow"]) <= size for group in plan)
+        assert plan[:3] == [{"example.invalid/workflow": [name]} for name in isolated]
+        runner.validate_assignment(catalog, plan)
     rejected_cases = []
 
     def rejected(name, function):
@@ -146,7 +176,8 @@ def check(report_dir):
                      "-cpu=1,2", "-shuffle=on", "-test.run=TestRoot"):
             rejected_profile(profile + "-ambient-" + flag.split("=", 1)[0].lstrip("-") + ("-" + flag.split("=", 1)[1] if flag.startswith("-race=") else ""), args, flag)
 
-    result = {"runner_sha256": hashlib.sha256(script.read_bytes()).hexdigest(), "fixture_command_wall_bound_seconds": 30,
+    result = {"runner_sha256": hashlib.sha256(script.read_bytes()).hexdigest(), "fixture_command_wall_bound_seconds": 30, "isolated_whole_parents": list(isolated),
+              "plan_edge_cases": ["absent", "partial", "only-isolated", "empty", "remainder-24", "remainder-48"],
               "runs": {kind: {"state": manifest["state"], "complete": manifest["complete"]} for kind, manifest in manifests.items()},
               "rejected_coverage_mutations": rejected_cases, "rejected_profiles": rejected_profiles}
     (report_dir / "fixture-proof.json").write_text(json.dumps(result, indent=2) + "\n")

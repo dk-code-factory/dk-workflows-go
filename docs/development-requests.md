@@ -11,7 +11,9 @@ the implementation boundary. With `managed_workspace: true`, Go then assigns
 a managed implementation child with journaled source effects. After verified
 implementation it assigns a read-only whole-series commit assessment and prepares
 owned commits through Go. Original `development.initial_publication` authority
-can then publish the first branch and verify its open draft PR; without it,
+can then automatically publish the first branch, verify and retain its open draft
+PR association, and continue its actual configured `dk-pr-iter` tasks and
+finalizers under the same workflow identity; without it,
 the controller reports the explicit `draft` blocker. See
 [initial publication](initial-publication.md) and [commit preparation](commit-preparation.md)
 for configuration, separate rewrite permission and interruption recovery. Without an owned workspace it reports the

@@ -76,15 +76,30 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if err != nil {
 		return Outcome{}, err
 	}
+	if prior == nil && r.PR != "" {
+		original, err := plugin.RetainedDevelopment(r.Locations, request.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if original.LinkedPR != "" {
+			// Reassessment can replace retained original evidence; a linked PR
+			// cannot create missing original authority through a semantic leaf.
+			_, err := r.DevelopmentAlternatives(ctx)
+			if err == nil {
+				err = errors.New("linked development has no verified issue alternatives")
+			}
+			return developmentBlocked(request, "assessment", nil), err
+		}
+	}
 	// Verify the immutable original outcomes before using any prior choice as
 	// continuity authority, even when current rows are mid-refresh.
 	governing := value.MustDigest(value.Merge(controls, value.Map{"invocation": request.Invocation, "validation": request.ValidationProfile, "policies": request.DecisionPolicies, "binding": request.Binding}))
 
 	if prior != nil && prior["requirements"] == target && prior["implementation_governing"] == governing && r.Effects != nil {
-		if err = r.verifyDevelopmentProof(ctx, prior, request.ID, target, true); err != nil {
-			return Outcome{}, err
-		}
 		if r.verifyDevelopmentGoverning(ctx, prior, request.Validation) == nil {
+			if err = r.verifyDevelopmentProof(ctx, prior, request.ID, target, true); err != nil {
+				return Outcome{}, err
+			}
 			return r.implementDevelopment(ctx, request, requirements, prior, current)
 		}
 		// Governing changes reenter ordinary checkpoint freshness/refresh admission.
@@ -142,11 +157,11 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		if behavior == "resolution" {
 			behavior = "selection"
 		}
-		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Instructions: instruction, Agent: request.Invocation.Agent, Required: true}, r.Repository, r.Engine.Upstream)
+		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Instructions: instruction, Agent: request.Invocation.Agent, Required: true}, r.developmentRepository(), r.Engine.Upstream)
 		if err != nil {
 			return Outcome{}, err
 		}
-		child := Request{ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
+		child := Request{originalComparison: true, ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
 		out, err := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
 		if err != nil || !outcomeSatisfied(out) {
 			return out, errors.Join(err, fmt.Errorf("required issue-alternatives %s is unfinished", name))
@@ -674,8 +689,19 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err := r.RequireDevelopmentAlternatives(ctx, request.ID, target); err != nil {
 		return Outcome{}, err
 	}
+	original, err := plugin.RetainedDevelopment(r.Locations, request.ID)
+	if err != nil {
+		return Outcome{}, err
+	}
 	if r.Effects == nil || r.Workspace == nil {
 		return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation requires its task store and owned workspace", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+	}
+	if original.LinkedPR != "" {
+		original, err = plugin.RetainedDevelopmentAuthority(ctx, r.Locations, request.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		return r.continueDevelopmentIteration(ctx, request, original)
 	}
 	if recovered, available, err := r.resumeInitialDevelopment(ctx, request, requirements, proof); available || err != nil {
 		return recovered, err
@@ -716,7 +742,7 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err != nil {
 		return developmentBlocked(request, "commit-preparation", value.Map{"implementation": out}), err
 	}
-	original, err := plugin.RetainedDevelopment(r.Locations, request.ID)
+	original, err = plugin.RetainedDevelopment(r.Locations, request.ID)
 	if err != nil {
 		return developmentBlocked(request, "draft", nil), err
 	}
@@ -749,6 +775,15 @@ func (r *Runtime) verifyDevelopmentGoverning(ctx context.Context, proof value.Ma
 }
 
 func (r *Runtime) verifyDevelopmentStageGoverning(ctx context.Context, ref value.Map, validation *config.ValidationOptions) error {
+	// These stages consumed repository evidence before a PR existed. Recheck
+	// that original scope; the later PR overlay is selected separately by each
+	// iteration assignment, rather than changing an accepted query's subject.
+	if r.PR != "" {
+		original := *r
+		original.PR = ""
+		original.Repository = r.developmentRepository()
+		return original.verifyDevelopmentStageGoverning(ctx, ref, validation)
+	}
 	pin := value.Obj(ref["governing"])
 	if pin == nil || !value.Text(pin["setup"]) || !value.Text(pin["decisions"]) {
 		return errors.New("missing consumed alternatives governing evidence; needs-refresh")
@@ -787,17 +822,17 @@ func (r *Runtime) verifyDevelopmentStageGoverning(ctx context.Context, ref value
 // Only relevant alternatives options and effective phase controls participate;
 // the original agent/assignment remains pinned instead of replacing live input.
 func (r *Runtime) developmentControls(agent value.Map) (config.Effective, value.Map, error) {
-	settings, err := r.Engine.Config.Effective("dk-workflows:dk-issue-alternatives", r.Repository, r.Engine.Upstream, nil)
+	settings, err := r.Engine.Config.Effective("dk-workflows:dk-issue-alternatives", r.developmentRepository(), r.Engine.Upstream, nil)
 	if err != nil {
 		return settings, nil, err
 	}
 	phases := value.Map{}
 	for _, phase := range []string{"assessment", "comparison", "selection"} {
-		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: agent, Required: true}, r.Repository, r.Engine.Upstream)
+		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: agent, Required: true}, r.developmentRepository(), r.Engine.Upstream)
 		if err != nil {
 			return settings, nil, err
 		}
-		behavior, err := r.Engine.Config.Behavior(call.Skill, phase, r.Repository, r.Engine.Upstream, call.Behavior, call.Options)
+		behavior, err := r.Engine.Config.Behavior(call.Skill, phase, r.developmentRepository(), r.Engine.Upstream, call.Behavior, call.Options)
 		if err != nil {
 			return settings, nil, err
 		}
@@ -819,4 +854,11 @@ func (r *Runtime) verifyDevelopmentControls(proof value.Map) error {
 		return errors.New("consumed alternatives options/behavior changed; needs-refresh")
 	}
 	return nil
+}
+
+func (r *Runtime) developmentRepository() string {
+	if r.DevelopmentRepository != "" {
+		return r.DevelopmentRepository
+	}
+	return r.Repository
 }
