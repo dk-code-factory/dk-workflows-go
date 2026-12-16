@@ -1323,3 +1323,51 @@ claims and consumed allowances remain authoritative. See
 filesystem races. Development now reaches an actual implementation child after
 verified alternatives and stops at the still-unavailable draft publication
 controller; this does not complete the later iteration lifecycle.
+
+
+Managed PR boundaries extend lifecycle reconciliation with controller-owned Git
+integration. Plans in the existing workspace ledger bind original source,
+ownership and parent identities to exact committed/index/working trees. Private
+object refs retain original conflict and candidate evidence. Native Git computes
+three-way trees off-checkout; bounded file effects and per-path index updates
+preserve unrelated foreign work. Ref CAS retains every original ancestor. Applied
+integration receipts extend the existing ownership chain. Receipt-derived foreign
+exclusions override historical owned-path names in later plans, conflict proposal
+admission and apply, including recovery; advancing Expected never grants authority
+over preserved foreign bytes.
+
+Actual editing, CI, publication and readiness routes supply the current accepted
+Request. Conflicts use bounded path- and phase-specific read-only semantic children, native
+originals and current setup/decision proof. Independent applicability assignments
+never replace human permission. All apply/stage/commit permits are prepared before
+effects; a transient controller-only transition rechecks original authority while
+recognizing only exact already permitted physical postimages separately from
+stage/index and committed action content. Immutable phase repair references
+preserve successive head/target and working/index outcomes. Missing or partial evidence
+cannot reconstruct that capability. Proven disjoint assignments retain original
+native work and allowances; unknown or changed consumed inputs remain restrictive.
+
+Recovery compares exact files, index, refs and parent identities before another
+attempt. Partial effects are uncertain and never replayed. Narrow integration
+publication uses the existing journal and original push authority, retains native
+execution evidence even on uncertain sends, and observes reachability before any
+retry. New local integration revisions cannot inherit old remote-head CI/ready
+proof. Publication requires a descendant of the retained expected remote OID and
+an exact existing-ref Git lease; deletion or movement at negotiation rejects the
+send. Complete versioned native stale-lease rejection plus current lifecycle/ref
+proof can retire that exact intent as sealed not-applied, enabling fresh compatible
+head integration without replay. Ambiguous or missing evidence stays pending;
+original task authority and allowances remain binding. GitHub pre/post observations
+remain separate: they can detect observed mismatches but cannot detect every ABA change or provide an atomic transaction
+across Git, GitHub and outside writers. Full commit-series,
+draft and iteration orchestration remain later work. See
+[external integration](docs/external-integration.md) for bounds and recovery.
+
+Inner managed-effect lifecycle checks never re-enter integration while holding
+physical source locks. Newly observed remote movement returns to the outer
+controller after lock release; compatible, proven disjoint integration can then
+continue a not-applied effect or preserve an already accepted one without
+repeating native work. Original captures, current gates and consumed allowances
+remain unchanged. Stale unapplied conflicts/resolutions use a separate
+superseded disposition, preserving incomplete originals and accepted proposals
+without treating them as complete postimages or authorizing stale output reuse.

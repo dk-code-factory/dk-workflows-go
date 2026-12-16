@@ -18,6 +18,7 @@ import (
 )
 
 type Runtime struct {
+	integrationFault          func(string) error // fixture-only interruption at controller effect boundaries
 	Engine                    *Engine
 	API                       github.API
 	Web                       github.AutomatedComments
@@ -31,6 +32,22 @@ type Runtime struct {
 
 func (r *Runtime) Bind() {
 	r.Engine.Workspace = r.Workspace
+	r.Engine.BeforeWorkspace = func(ctx context.Context, request Request) error {
+		if r.Workspace == nil || r.PR == "" || ctx.Value(integrationRepairKey{}) == true {
+			return nil
+		}
+
+		if isComposite(request.Invocation.Skill) {
+			ctx = context.WithValue(ctx, integrationDeferRepairKey{}, true)
+		}
+		_, err := r.ReconcileExternal(ctx, "semantic", request)
+		var scoped *integrationBlockedError
+		if isComposite(request.Invocation.Skill) && errors.As(err, &scoped) {
+			return nil
+		}
+		return err
+	}
+
 	r.Engine.ReconcileEffects = r.ReconcileImplementationEffects
 	r.Engine.PolicyDirectory = r.Directory
 	r.Engine.ValidationCapture = r.captureValidation
@@ -96,9 +113,14 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 }
 
 // ObserveBoundary is shared by current native/CI controllers and future edit
-// and readiness controllers. Calling it grants no mutation capability. Each
-// effect must use CheckBoundary immediately before and after its own boundary.
-func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string) (github.LifecyclePin, error) {
+// and readiness controllers. An accepted Request enters the gated integration
+// controller. Each caller effect still needs its own current boundary checks.
+func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string, requests ...Request) (github.LifecyclePin, error) {
+	if r.Workspace != nil && len(requests) > 0 && r.PR != "" {
+		if _, err := r.ReconcileExternal(ctx, boundary, requests[0]); err != nil {
+			return github.LifecyclePin{}, err
+		}
+	}
 	workspaceBoundary := "admission"
 	switch boundary {
 	case "ci":
@@ -123,10 +145,14 @@ func (r *Runtime) ObserveBoundary(ctx context.Context, boundary string) (github.
 	return pin, err
 }
 
-func (r *Runtime) CheckBoundary(ctx context.Context, boundary string, pin github.LifecyclePin) error {
-	current, err := r.ObserveBoundary(ctx, boundary)
+func (r *Runtime) CheckBoundary(ctx context.Context, boundary string, pin github.LifecyclePin, requests ...Request) error {
+	current, err := r.ObserveBoundary(ctx, boundary, requests...)
 	if err != nil {
 		return err
+	}
+	if len(requests) > 0 && (boundary == "editing" || boundary == "semantic") {
+		request := requests[0]
+		return pin.Check(current, inputSelected(request, "head"), inputSelected(request, "base"), inputSelected(request, "target"))
 	}
 	return pin.Check(current, true, true, true)
 }
@@ -135,6 +161,11 @@ func (r *Runtime) CheckBoundary(ctx context.Context, boundary string, pin github
 // by default; explicit input selections can omit them for source-local analysis.
 // Feedback selection uses the complete paginated conversation/thread collector.
 func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Request, error) {
+	if r.PR != "" && r.Workspace != nil && ctx.Value(integrationRepairKey{}) != true {
+		if _, err := r.ReconcileExternal(ctx, "semantic", request); err != nil {
+			return request, err
+		}
+	}
 	if err := r.CheckWorkspace(ctx, "admission"); err != nil {
 		return request, err
 	}
@@ -171,7 +202,7 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 			return request, err
 		}
 		inputs["feedback"] = out.Report["conversation"]
-		if err := r.CheckBoundary(ctx, "semantic", pin); err != nil {
+		if err := r.CheckBoundary(ctx, "semantic", pin, request); err != nil {
 			return request, err
 		}
 	}
@@ -215,7 +246,7 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	return r.RefreshDecisionContext(ctx, request)
 }
 func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) {
-	pin, e := r.ObserveBoundary(ctx, "ci")
+	pin, e := r.ObserveBoundary(ctx, "ci", request)
 	if e != nil {
 		return Outcome{}, e
 	}
@@ -241,15 +272,13 @@ func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) 
 	result, e := ci.Wait(ctx, o, func(ctx context.Context) (value.Map, error) {
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if e := r.CheckBoundary(call, "ci", pin); e != nil {
+		if e := r.CheckBoundary(call, "ci", pin, request); e != nil {
 			return nil, e
 		}
-		snapshot, e := github.CheckSnapshot(call, r.API, p)
-		if e != nil {
-			return nil, e
-		}
-		if e := r.CheckBoundary(call, "ci", pin); e != nil {
-			return nil, e
+		snapshot, snapshotErr := github.CheckSnapshot(call, r.API, p)
+		boundaryErr := r.CheckBoundary(call, "ci", pin, request)
+		if snapshotErr != nil || boundaryErr != nil {
+			return nil, errors.Join(snapshotErr, boundaryErr)
 		}
 		return snapshot, nil
 	}, ci.WaitOptions{Poll: time.Duration(value.Int(settings.Options["poll_interval_seconds"])) * time.Second, NoChecksGrace: time.Duration(value.Int(settings.Options["no_checks_grace_seconds"])) * time.Second})

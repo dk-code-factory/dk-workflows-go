@@ -348,3 +348,24 @@ func HashRegular(ctx context.Context, path string, limit int64, inspect func(io.
 	}
 	return hex.EncodeToString(digest.Sum(nil)), total, nil
 }
+
+// IsNotDirectory distinguishes a blocked future descendant from ordinary
+// nonexistence. Callers must prove its exact regular-file ancestor separately.
+func IsNotDirectory(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
+
+// RegularIdentity pins an already observed ordinary file without following a
+// replacement pathname. It conveys physical evidence, never write authority.
+func RegularIdentity(info os.FileInfo) (string, error) {
+	if info == nil || !info.Mode().IsRegular() {
+		return "", errors.New("regular file identity unavailable")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", errors.New("regular file identity unavailable")
+	}
+	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino), nil
+}
+
+// RemoveEmptyDirectory cannot unlink a regular file substituted at the final
+// endpoint. The controller owns current parent/inode and empty-inventory checks.
+func RemoveEmptyDirectory(path string) error { return syscall.Rmdir(path) }

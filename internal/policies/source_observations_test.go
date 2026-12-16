@@ -84,3 +84,43 @@ func TestDecisionSourceObservationsAreCurrentControllerFacts(t *testing.T) {
 		t.Fatal("changed source repinned or deleted original question", state, err)
 	}
 }
+
+func TestDecisionSourceObservationsTopologyRequiresOriginalAncestor(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"exact", "missing-deletion", "unrelated-deletion", "alias"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "a")
+			if kind == "alias" {
+				if e := os.WriteFile(filepath.Join(dir, "real"), []byte("actual current parent"), 0600); e != nil {
+					t.Fatal(e)
+				}
+				if e := os.Symlink("real", path); e != nil {
+					t.Fatal(e)
+				}
+			} else {
+				if e := os.WriteFile(path, []byte("actual current parent"), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			effects := []Change{{Path: "a", Kind: "delete", Before: value.Hash([]byte("remote committed preimage")), BeforeMode: 0644}, {Path: "a/b", Kind: "add", After: value.Hash([]byte("future child")), AfterMode: 0644}}
+			if kind == "missing-deletion" {
+				effects = effects[1:]
+			}
+			if kind == "unrelated-deletion" {
+				effects[0].Path = "elsewhere"
+			}
+			observed, e := (Resolver{Directory: dir}).observeActionSources(Context{Boundary: "stage", Effects: effects})
+			if kind != "exact" {
+				if e == nil {
+					t.Fatal("unproven/aliased file parent became empty source", kind, observed)
+				}
+				return
+			}
+			if e != nil || len(observed.Entries) != 2 || observed.Entries[0].Hash != value.Hash([]byte("actual current parent")) || observed.Entries[0].Mode != 0600 || observed.Entries[1].Exists {
+				t.Fatal("remote intended content replaced actual ancestor attribution", observed, e)
+			}
+		})
+	}
+}

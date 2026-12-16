@@ -529,7 +529,7 @@ it. Recovery reconciles branch/worktree creation and retains the same assignment
 branch, ownership receipts and existing task allowances. A deleted clean worktree
 can be recreated on its original branch. Missing owned effects, previously
 observed foreign changes, changed history, collisions or damaged/missing ledgers
-block recovery and preserve the remaining evidence. Recovery does not stash,
+block ordinary recovery and preserve the remaining evidence. Recovery does not stash,
 reset, clean, force-remove dirty worktrees or discard branches.
 
 Ownership gates compare native Git index entries and all working file hashes,
@@ -540,16 +540,19 @@ this evidence; older ledgers or missing staged evidence block recovery while
 preserving existing owned history.
 Controllers check admission and acceptance as well as CI, staging and publication
 boundaries. A directory alone never establishes ownership: only exact controller
-before/after effect receipts can add owned changes. Foreign/concurrent edits block
-these gates and stay untouched. Repeated observations detect changes across the
+before/after effect receipts can add owned changes. Foreign/concurrent edits remain untouched. Managed PR admission routes disjoint
+foreign work through the integration controller; it does not grant ownership. Repeated observations detect changes across the
 reads; they do not lock out unrelated Git processes or writers. Each later effect
 must repeat its checks immediately before and after the operation.
 
 This opt-in admission also supports managed development implementation after
 verified issue alternatives. Source effects use durable task intents and observed
 receipts before entering the workspace ownership chain. Interrupted application
-is reconciled by reads before workspace admission. Commit, push and draft/readiness
-publication remain separate unavailable controllers. See
-[implementation effects](docs/implementation-effects.md). Submodules, unsupported file types, non-UTF-8 paths and
+is reconciled by reads before workspace admission. General commit, first-code draft and readiness
+publication remain separate unavailable controllers. Linked PR workspaces now
+integrate compatible external head/base changes at editing, CI, publication and
+readiness boundaries, with scoped conflict repair and journaled integration-merge
+pushes under original permissions. See [external integration](docs/external-integration.md)
+and [implementation effects](docs/implementation-effects.md). Submodules, unsupported file types, non-UTF-8 paths and
 files over 64 MiB fail closed. The controller bounds its inventory to 100,000
 files; ordinary fixtures use native temporary Git repositories and no providers.

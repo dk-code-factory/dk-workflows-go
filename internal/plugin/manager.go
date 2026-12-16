@@ -508,10 +508,16 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 		}
 		result["decision_reports"] = value.Clone(policies.InspectReports(control, state))
 	}
+	if err := m.developmentStatus(ctx, r, result, immediate); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+func (m *Manager) developmentStatus(ctx context.Context, r record, result value.Map, immediate bool) error {
 	if r.Development != nil {
 		w, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		inspect := w.InspectPolicies
 		if immediate {
@@ -533,11 +539,23 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 			// permission to reconstruct questions or resume semantic work.
 			result["alternatives_status"] = "unavailable"
 			result["alternatives_error"] = err.Error()
+			// The settled outcome remains historical evidence, not current
+			// authority. This projection never edits run/checkpoint/native bytes.
+			if prior, ok := result["result"]; ok {
+				result["retained_result"] = value.Clone(prior)
+			}
+			result["result"] = value.Map{"complete": false, "report": value.Map{"workflow_state": "blocked", "prerequisite": "selection", "implementation_prerequisite_verified": false, "reason": err.Error()}}
+			result["error"] = err.Error()
 		}
 	}
-	return result, nil
+	return nil
 }
 func decodeRecord(data []byte, r *record) error {
+	// Re-reading a newer envelope must replace absent optional fields. Decoding
+	// into the previous snapshot would retain its omitted historical result.
+	target := r
+	var fresh record
+	r = &fresh
 	var encoding struct {
 		JSONNumbers int `json:"json_numbers"`
 	}
@@ -586,7 +604,11 @@ func decodeRecord(data []byte, r *record) error {
 	} else if r.ValidationProfile != nil || r.Input.Validation != nil {
 		return errors.New("validation profile missing its version")
 	}
-	return validateDevelopmentRecord(*r)
+	if err := validateDevelopmentRecord(*r); err != nil {
+		return err
+	}
+	*target = *r
+	return nil
 }
 func validState(s string) bool {
 	switch s {
@@ -1033,7 +1055,7 @@ func (m *Manager) workspaceInput(ctx context.Context, id string, in Input) (Inpu
 	if err != nil {
 		return in, err
 	}
-	info, err := workspace.Recover(ctx)
+	info, err := workspace.Recover(ctx, in.PR != "" || in.LinkedPR != "")
 	// An interrupted source application can precede workspace ownership acceptance.
 	// Reconcile its original task intent by observation before admission; never
 	// create a replacement task, rewrite files or infer ownership from dirt.
@@ -1058,13 +1080,13 @@ func (m *Manager) workspaceInput(ctx context.Context, id string, in Input) (Inpu
 			if reconcileErr := gitstate.ReconcileSourceEdits(ctx, store, workspace, info.Directory); reconcileErr != nil {
 				return in, errors.Join(err, reconcileErr)
 			}
-			info, err = workspace.Recover(ctx)
+			info, err = workspace.Recover(ctx, in.PR != "" || in.LinkedPR != "")
 		}
 	}
 	if err != nil {
 		return in, err
 	}
-	if err = workspace.Check(ctx, "admission"); err != nil {
+	if err = workspace.Check(ctx, "admission"); err != nil && in.PR == "" && in.LinkedPR == "" {
 		return in, err
 	}
 	in.WorkspaceSource, in.WorkspaceIdentity = in.Directory, identity

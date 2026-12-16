@@ -85,6 +85,12 @@ func (j Journal) Load(path string) (value.Map, error) {
 	if !value.Equal(m["schema_version"], 1) || !value.Text(m["operation_id"]) || len(request) != 4 || !value.Text(request["kind"]) || !value.Text(request["target"]) || value.Obj(request["expected"]) == nil || value.Obj(request["approved"]) == nil || m["request_hash"] != value.MustDigest(request) || (status != "prepared" && status != "pending" && status != "verified" && status != "not_applied") {
 		return nil, errors.New("invalid or changed prepared publication")
 	}
+	if status == "not_applied" && request["kind"] == "integration-push" {
+		proof := value.Obj(m["no_effect"])
+		if !value.Equal(proof["version"], 1) || len(proof) != 2 || m["response"] == nil || m["receipt"] == nil || proof["digest"] != value.MustDigest(value.Map{"intent": m["intent"], "response": m["response"], "receipt": m["receipt"]}) {
+			return nil, errors.New("integration no-effect evidence missing or changed")
+		}
+	}
 	argv := value.List(m["reconcile_argv"])
 	if len(argv) == 0 {
 		return nil, errors.New("publication reconciliation command missing")
@@ -194,6 +200,12 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 	return m, nil
 }
 
+// NoEffectError is a trusted adapter observation of an authoritative no-effect
+// outcome. It never authorizes replay; a later effect requires fresh preparation.
+type NoEffectError struct{ Evidence value.Map }
+
+func (e *NoEffectError) Error() string { return "original conditional publication proved not applied" }
+
 type Publisher interface {
 	Check(context.Context, value.Map, bool) error
 	Send(context.Context, value.Map) (any, error)
@@ -257,6 +269,16 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 	receipt := func(reused bool) (value.Map, error) {
 		observed, e := p.Observe(ctx, m)
 		if e != nil {
+			noEffect, proven := e.(*NoEffectError)
+			if m["status"] == "pending" && value.Obj(m["request"])["kind"] == "integration-push" && m["response"] != nil && proven && noEffect.Evidence != nil {
+				m["receipt"] = noEffect.Evidence
+				m["no_effect"] = value.Map{"version": 1, "digest": value.MustDigest(value.Map{"intent": m["intent"], "response": m["response"], "receipt": m["receipt"]})}
+				m["status"] = "not_applied"
+				if err := storage.Write(path, m); err != nil {
+					return nil, &Diagnostic{"artifact_storage", path, err}
+				}
+				return value.Map{"operation": path, "status": "not_applied", "reused": true, "receipt": noEffect.Evidence}, nil
+			}
 			if m["status"] == "verified" {
 				return fail("publication_not_ready", "reconcile", e)
 			}
@@ -284,6 +306,14 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return nil, &Diagnostic{"artifact_storage", path, e}
 	}
 	response, e := p.Send(ctx, m)
+	// Native failures can still return authoritative command/response evidence.
+	// Retain it before reporting uncertainty; a failed send never authorizes replay.
+	if response != nil {
+		m["response"] = response
+		if saveErr := storage.Write(path, m); saveErr != nil {
+			return nil, &Diagnostic{"publication_uncertain", path, errors.Join(e, saveErr)}
+		}
+	}
 	if e != nil {
 		return fail("publication_uncertain", "send", e)
 	}

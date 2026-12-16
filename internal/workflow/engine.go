@@ -36,6 +36,7 @@ type Request struct {
 	decisionAssessment        bool
 	decisionQuery             value.Map // exact controller-selected query, excluding mutable catalog generations
 	actionGate                *decisionActionBoundary
+	actionSources             func(context.Context, any) (any, error) // transient controller-only original source projection
 	sourceEffectObservation   func(context.Context) (value.Map, error)
 	development               *developmentAuthority
 	developmentClarifications []policies.Clarification
@@ -93,6 +94,7 @@ type invocationAncestorsKey struct{}
 type Engine struct {
 	DevelopmentGate  func(context.Context, Request) error
 	ReconcileEffects func(context.Context) error
+	BeforeWorkspace  func(context.Context, Request) error
 	// Lifecycle is enabled by the plugin for a retained request. ExecutionIdentity
 	// binds permissions/runtime controls; Freshness validates consumed leaf inputs.
 	Lifecycle            *tasks.Workflow
@@ -187,6 +189,20 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	// Source scopes must precede controller reconciliation, so pending conflicts
+	// cannot poison independently bound siblings before ordinary leaf preparation.
+	if raw, exists := value.Obj(request.Inputs["task_bindings"])[request.ID]; exists {
+		binding, err := parseStageBinding(raw)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		request.Binding = binding
+	}
+	if e.BeforeWorkspace != nil {
+		if err := e.BeforeWorkspace(ctx, request); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+	}
 	if e.ReconcileEffects != nil {
 		if err := e.ReconcileEffects(ctx); err != nil {
 			return Outcome{ID: request.ID, State: "blocked"}, err

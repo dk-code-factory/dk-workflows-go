@@ -67,6 +67,7 @@ type workspaceRecord struct {
 	Receipt           string             `json:"receipt,omitempty"`
 	Foreign           string             `json:"foreign,omitempty"`
 	ForeignPending    bool               `json:"foreign_pending,omitempty"`
+	Integration       string             `json:"integration,omitempty"`
 }
 
 const workspaceSchema = 2
@@ -242,7 +243,13 @@ func (r workspaceRecord) info() WorkspaceInfo {
 
 // Recover reconciles an interrupted create by exact branch reflog ownership and
 // native worktree registration. It never resets, stashes, cleans or imports dirt.
-func (w *Workspace) Recover(ctx context.Context) (WorkspaceInfo, error) {
+func (w *Workspace) Recover(ctx context.Context, integrationAdmission ...bool) (WorkspaceInfo, error) {
+	if _, err := w.ReconcileIntegration(ctx); err != nil {
+		var conflict *IntegrationConflictError
+		if !errors.As(err, &conflict) {
+			return WorkspaceInfo{}, err
+		}
+	}
 	if err := workspaceEnvironment(); err != nil {
 		return WorkspaceInfo{}, err
 	}
@@ -345,7 +352,13 @@ func (w *Workspace) Recover(ctx context.Context) (WorkspaceInfo, error) {
 			return r.info(), err
 		}
 	} else if !value.Equal(*r.Expected, snap) {
-		return r.info(), errors.Join(errors.New("workspace has foreign or concurrent changes; preserve content for reconciliation"), w.rememberForeign(&r, snap))
+		evidenceErr := w.rememberForeign(&r, snap)
+		// This grants only routing into the live controller, whose integration gate
+		// precedes ordinary workspace admission. It grants no ownership or editing.
+		if len(integrationAdmission) > 0 && integrationAdmission[0] && evidenceErr == nil && snap.Head == r.Base && snap.Ref == r.Branch {
+			return r.info(), nil
+		}
+		return r.info(), errors.Join(errors.New("workspace has foreign or concurrent changes; preserve content for reconciliation"), evidenceErr)
 	}
 	if r.Recreating {
 		r.WorktreeIdentity, err = storage.DirectoryIdentity(r.Directory)
@@ -398,8 +411,24 @@ func (w *Workspace) verifyIdentity(ctx context.Context, r workspaceRecord) error
 	if err != nil || commonIdentity != r.CommonIdentity {
 		return errors.New("workspace repository was replaced")
 	}
-	raw, err := workspaceGit(ctx, r.Source, "reflog", "show", "--format=%H%x00%gs", r.Branch)
-	if err != nil || strings.TrimSpace(string(raw)) != r.Base+"\x00dk-workflows workspace "+r.ID {
+	raw, err := workspaceGit(ctx, r.Source, "reflog", "show", "--max-count=1", "--format=%H%x00%gs", r.Branch)
+	marker := r.Base + "\x00dk-workflows workspace " + r.ID
+	for id, depth := r.Integration, 0; id != ""; depth++ {
+		if depth >= 100000 {
+			return errors.New("integration ownership history exceeds bound")
+		}
+		record, e := w.loadIntegration(id)
+		if e != nil {
+			return e
+		}
+		if record.Plan.Commit == r.Base && record.Plan.Commit != record.Plan.Ours && (record.State == "applied" || record.State == "applying") {
+			marker = r.Base + "\x00dk-workflows integration " + record.Plan.ID
+			break
+		}
+		id = record.Plan.Previous
+	}
+
+	if err != nil || strings.TrimSpace(string(raw)) != marker {
 		return errors.New("workspace branch ownership changed")
 	}
 	if r.State == "ready" && !r.Recreating {
@@ -458,6 +487,15 @@ func (w *Workspace) checkedSnapshot(ctx context.Context, boundary string) (Works
 	r, err := w.load()
 	if err != nil {
 		return WorkspaceSnapshot{}, err
+	}
+	if r.Integration != "" {
+		record, e := w.loadIntegration(r.Integration)
+		if e != nil {
+			return WorkspaceSnapshot{}, e
+		}
+		if record.State == "applying" || record.State == "uncertain" {
+			return WorkspaceSnapshot{}, errors.New("integration requires reconciliation")
+		}
 	}
 	if r.State != "ready" || r.Recreating {
 		return WorkspaceSnapshot{}, errors.New("workspace creation needs recovery")
@@ -540,6 +578,9 @@ func (w *Workspace) AcceptOwned(ctx context.Context, before, after WorkspaceSnap
 			return errors.Join(errors.New("invalid effect path"), w.rememberForeign(&r, current))
 		}
 		allowed[p] = true
+	}
+	if err = w.checkSourceOwnership(ctx, r, paths); err != nil {
+		return err
 	}
 	changed := changedWorkspacePaths(before, after)
 	if len(changed) != len(allowed) {
@@ -859,6 +900,20 @@ func (w *Workspace) validateHistory(r workspaceRecord) error {
 		m, err := w.readEvidence("receipts", receipt)
 		if err != nil {
 			return err
+		}
+		if raw, present := m["integration"]; present {
+			planRecord, e := w.loadIntegration(value.String(raw))
+			if e != nil {
+				return e
+			}
+			plan := planRecord.Plan
+			paths := []string{}
+			for _, c := range plan.Changes {
+				paths = append(paths, c.Path)
+			}
+			if (planRecord.State != "applied" && planRecord.State != "applying") || m["after"] != value.MustDigest(plan.After) || m["before"] != plan.OwnershipBefore || m["previous"] != plan.ReceiptBefore || !value.Equal(paths, m["paths"]) || !value.Equal(plan.ForeignPreserved, m["foreign_preserved"]) {
+				return errors.New("integration receipt lost original intent or ownership provenance")
+			}
 		}
 		if m["after"] != expected || !workspaceDigest.MatchString(value.String(m["before"])) {
 			return errors.New("workspace receipt provenance mismatch")

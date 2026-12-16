@@ -123,7 +123,7 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 	if request.Inputs["analysis_only"] == true {
 		return nil, errors.New("analysis-only review cannot approve fork CI")
 	}
-	pin, err := r.ObserveBoundary(ctx, "publication")
+	pin, err := r.ObserveBoundary(ctx, "publication", request)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 	}
 	// Incoming review cannot grant execution based on a different local source.
 	read := func(ctx context.Context) (string, error) {
-		current, err := r.ObserveBoundary(ctx, "publication")
+		current, err := r.ObserveBoundary(ctx, "publication", request)
 		if err != nil {
 			return "", err
 		}

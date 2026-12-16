@@ -77,7 +77,12 @@ func productionSiblingRunnerContext(t *testing.T, f *implementationFixture, ctx 
 			return f.sdk.ExecutionIdentity(request, "implementation-offline-fixture-v1"), nil
 		}}
 		managed := *f.managed
-		managed.Spec = definition.Spec
+		// The backend is the same in-memory SDK fixture created above. Retain its
+		// explicit immutable runtime resource through rebuilt preparations too;
+		// public LeafDefinition.Spec still captures the actual executable.
+		managed.Spec = func(ctx context.Context, request Request) (value.Map, error) {
+			return definition.spec(ctx, request, f.fixtureRuntime)
+		}
 		f.managed = &managed
 		e.Worker = &managed
 		return e.Execute(ctx, request)
@@ -279,5 +284,66 @@ func TestManagedImplementationActiveScopedSiblingAdvancesBeforeNextEffect(t *tes
 	current, err := f.store.Read()
 	if err != nil || !value.Equal(current, retained) {
 		t.Fatal("continued reuse changed identities/history/allowances", err)
+	}
+}
+
+func TestImplementationSiblingFixtureRuntimeRemainsConsumed(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"bytes", "executable-mode", "resource", "missing"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			f := newImplementationFixture(t)
+			run := productionSiblingRunner(t, f)
+			request := siblingRequest(f, "runtime-capture", "modify.go")
+			first, err := run(request, nil)
+			if err != nil || !first.Complete {
+				t.Fatal(first.State, err)
+			}
+			spec, err := f.managed.Spec(context.Background(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if value.Obj(value.Obj(spec["skill"])["resources"])["go_runtime"] != f.fixtureRuntime {
+				t.Fatal("offline runtime was replaced by the test executable")
+			}
+			manifest, err := f.store.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := value.Obj(value.Obj(manifest["entries"])[refreshKey(f, request)])
+			runtime := value.Obj(value.Obj(value.Obj(entry["components"])["skill"])["resources"])["go_runtime"]
+			want := value.Map{"kind": "file", "sha256": value.Hash([]byte("offline-implementation-runtime-v1\n")), "executable": false, "link": nil}
+			if !value.Equal(runtime, want) {
+				t.Fatal("claim omitted original runtime", runtime)
+			}
+			if err := f.sdk.validateEvidence(context.Background(), request.ID, first.NativeEvidence); err != nil {
+				t.Fatal("worker evidence lost capture", err)
+			}
+			switch change {
+			case "bytes":
+				if err = os.Chmod(f.fixtureRuntime, 0644); err == nil {
+					err = os.WriteFile(f.fixtureRuntime, []byte("changed-offline-runtime\n"), 0444)
+				}
+			case "executable-mode":
+				err = os.Chmod(f.fixtureRuntime, 0544)
+			case "resource":
+				f.fixtureRuntime = filepath.Join(t.TempDir(), "different-runtime")
+				err = os.WriteFile(f.fixtureRuntime, []byte("different-offline-runtime\n"), 0444)
+			case "missing":
+				err = os.Remove(f.fixtureRuntime)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, native := f.calls, f.nativeCalls
+			out, err := run(request, nil)
+			if err == nil || out.Complete || out.Reused || f.calls != calls || f.nativeCalls != native {
+				t.Fatal("changed runtime reused or replayed work", change, out.State, err, f.calls, f.nativeCalls)
+			}
+			after, err := f.store.Read()
+			if err != nil || !value.Equal(after, manifest) {
+				t.Fatal("runtime rejection changed original history", err)
+			}
+		})
 	}
 }

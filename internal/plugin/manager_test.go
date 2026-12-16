@@ -633,3 +633,45 @@ func TestRetainedJSONNumbersPreserveNewPrecisionAndLegacyIdentity(t *testing.T) 
 		t.Fatal("newer number representation accepted")
 	}
 }
+
+func TestRetainedRunRereadDoesNotMergeOptionalHistoricalFields(t *testing.T) {
+	t.Parallel()
+	original := record{Schema: 1, JSONNumbers: 1, ID: tasks.ID(), Input: inputFixture(t), State: "blocked", Result: value.Map{"complete": false, "report": value.Map{"implementation_prerequisite_verified": true}}, Error: "historical reason"}
+	path := filepath.Join(t.TempDir(), "run.json")
+	if err := storage.Write(path, original); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var observed record
+	if err = decodeRecord(first, &observed); err != nil {
+		t.Fatal(err)
+	}
+	newer := original
+	newer.State = "failed"
+	newer.Result = nil
+	newer.Error = "damaged alternatives question collection"
+	if err = storage.Write(path, newer); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Status reuses its local snapshot when the owner releases between the
+	// initial read and lock acquisition. Omitted fields belong to latest only.
+	if err = decodeRecord(latest, &observed); err != nil {
+		t.Fatal(err)
+	}
+	if observed.Result != nil || observed.State != "failed" || observed.Error != newer.Error {
+		t.Fatal("reread retained obsolete authority", observed.State, observed.Result)
+	}
+	if err = decodeRecord(first, &observed); err != nil || value.Obj(observed.Result["report"])["implementation_prerequisite_verified"] != true {
+		t.Fatal("original historical result changed", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(latest) {
+		t.Fatal("inspection rewrote durable result", err)
+	}
+}

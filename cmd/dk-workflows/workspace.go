@@ -29,7 +29,7 @@ func runWorkspace(ctx context.Context, loc storage.Locations, input value.Map, r
 	if err != nil {
 		return nil, "", err
 	}
-	info, err := workspace.Recover(ctx)
+	info, err := workspace.Recover(ctx, len(subjects) == 2 && subjects[1] != "")
 	if info.Directory != "" && len(subjects) == 2 {
 		repository, _, resolveErr := github.RepositoryContext(ctx, source, subjects[0], subjects[1], "")
 		if resolveErr != nil {
@@ -47,7 +47,7 @@ func runWorkspace(ctx context.Context, loc storage.Locations, input value.Map, r
 		if reconcileErr := gitstate.ReconcileSourceEdits(ctx, store, workspace, info.Directory); reconcileErr != nil {
 			return nil, "", errors.Join(err, reconcileErr)
 		}
-		info, err = workspace.Recover(ctx)
+		info, err = workspace.Recover(ctx, len(subjects) == 2 && subjects[1] != "")
 	}
 	if err != nil {
 		return nil, "", err

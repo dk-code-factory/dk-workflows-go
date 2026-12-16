@@ -2,8 +2,10 @@ package policies
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -19,11 +21,13 @@ type SourceObservations struct {
 }
 
 type SourceObservation struct {
-	Path     string `json:"path"`
-	Physical string `json:"physical"`
-	Exists   bool   `json:"exists"`
-	Hash     string `json:"hash"`
-	Mode     uint32 `json:"mode"`
+	Path     string   `json:"path"`
+	Physical string   `json:"physical"`
+	Exists   bool     `json:"exists"`
+	Hash     string   `json:"hash"`
+	Mode     uint32   `json:"mode"`
+	Kind     string   `json:"kind,omitempty"`
+	Children []string `json:"children,omitempty"`
 }
 
 func validateSourceObservations(observed *SourceObservations) error {
@@ -37,6 +41,16 @@ func validateSourceObservations(observed *SourceObservations) error {
 	for _, entry := range observed.Entries {
 		if preferences.RelativePath(entry.Path, false) != nil || preferences.RelativePath(entry.Physical, false) != nil || entry.Path <= last || entry.Mode&^0777 != 0 || entry.Exists && !digest.MatchString(entry.Hash) || !entry.Exists && (entry.Hash != "" || entry.Mode != 0) {
 			return errors.New("damaged action source observation")
+		}
+		if entry.Kind != "" && entry.Kind != "directory" || entry.Kind == "directory" && (!entry.Exists || entry.Hash != sourceDirectoryHash(entry.Children)) || entry.Kind == "" && len(entry.Children) != 0 {
+			return errors.New("damaged structural source observation")
+		}
+		childLast := ""
+		for _, child := range entry.Children {
+			if child <= childLast || child == "." || child == ".." || strings.ContainsAny(child, "/\\") {
+				return errors.New("damaged source directory inventory")
+			}
+			childLast = child
 		}
 		last = entry.Path
 	}
@@ -69,12 +83,34 @@ func (r Resolver) observeActionSources(c Context) (*SourceObservations, error) {
 		}
 		entry := SourceObservation{Path: path, Physical: physical}
 		bytes, mode, err := storage.ReadRegular(filepath.Join(r.Directory, filepath.FromSlash(physical)), 64<<20)
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || storage.IsNotDirectory(err) && r.topologyBlockedEndpoint(c.Effects, path, observed.Entries) {
 			observed.Entries = append(observed.Entries, entry)
 			continue
 		}
+		if err != nil && topologyEndpoint(c.Effects, path) {
+			info, e := os.Lstat(filepath.Join(r.Directory, filepath.FromSlash(physical)))
+			if e == nil && info.IsDir() && info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0 {
+				children, e := os.ReadDir(filepath.Join(r.Directory, filepath.FromSlash(physical)))
+				if e != nil {
+					return nil, e
+				}
+				if len(children) > 1024 {
+					return nil, errors.New("source directory inventory exceeds bound")
+				}
+				entry.Kind = "directory"
+				entry.Exists = true
+				entry.Mode = uint32(info.Mode().Perm())
+				entry.Children = []string{}
+				for _, child := range children {
+					entry.Children = append(entry.Children, child.Name())
+				}
+				entry.Hash = sourceDirectoryHash(entry.Children)
+				observed.Entries = append(observed.Entries, entry)
+				continue
+			}
+		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("observe current action source %s: %w", path, err)
 		}
 		entry.Exists, entry.Hash, entry.Mode = true, value.Hash(bytes), uint32(mode)
 		observed.Entries = append(observed.Entries, entry)
@@ -112,4 +148,61 @@ func (r Resolver) checkLegacyApplySources(c Context) error {
 		}
 	}
 	return nil
+}
+
+func topologyEndpoint(effects []Change, path string) bool {
+	own, related := false, false
+	for _, effect := range effects {
+		if effect.Path == path {
+			own = true
+		}
+		if strings.HasPrefix(effect.Path, path+"/") || strings.HasPrefix(path, effect.Path+"/") {
+			related = true
+		}
+	}
+	return own && related
+}
+
+// ENOTDIR is absence only beneath an exact observed regular-file deletion in
+// this same action, and its current original bytes/mode are already retained
+// as a separate source observation. Remote index/commit preimages do not stand
+// in for this physical evidence. Arbitrary unobserved or aliased ancestors never
+// become a known-empty source merely because another endpoint was proposed.
+func (r Resolver) topologyBlockedEndpoint(effects []Change, path string, observed []SourceObservation) bool {
+	for parent := filepath.ToSlash(filepath.Dir(path)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
+		raw, mode, err := storage.ReadRegular(filepath.Join(r.Directory, filepath.FromSlash(parent)), 64<<20)
+		if err != nil {
+			continue
+		}
+		physical, err := r.resolveResource(parent)
+		if err != nil || physical != parent {
+			return false
+		}
+		retained := false
+		for _, entry := range observed {
+			if entry.Path == parent && entry.Physical == parent && entry.Kind == "" && entry.Exists && entry.Hash == value.Hash(raw) && entry.Mode == uint32(mode) {
+				retained = true
+			}
+		}
+		if !retained {
+			return false
+		}
+		for _, effect := range effects {
+			if effect.Path == parent && effect.Before != "" && effect.After == "" {
+				return true
+			}
+		}
+		if r.actionTransition != nil && r.actionTransition.permitsBlockedDeletion(parent, path, value.Hash(raw), uint32(mode)) {
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+func sourceDirectoryHash(children []string) string {
+	if len(children) == 0 {
+		children = nil
+	}
+	return value.MustDigest(children)
 }

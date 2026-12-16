@@ -99,7 +99,9 @@ func TestManagedImplementationOrdinaryModeRecoveryAndOwnershipGap(t *testing.T) 
 // observe a changed process-wide setting. The same race-instrumented binary runs.
 func TestManagedImplementationRestrictiveUmask(t *testing.T) {
 	if os.Getenv("DK_TEST_IMPLEMENTATION_UMASK") != "child" {
-		t.Parallel()
+		// This isolated child includes the whole-development native fixture. Run
+		// it before the package parallel wave, as that fixture does directly;
+		// its existing 30/45/55/60-second bounds and child concurrency stay intact.
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		cmd := implementationUmaskCommand(ctx, "-test.run=^TestManagedImplementationRestrictiveUmask$", "-test.timeout=55s", "-test.v")
