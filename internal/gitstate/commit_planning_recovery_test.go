@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -55,7 +56,8 @@ func TestCommitRewritePlanningProcessDeathRecovery(t *testing.T) {
 				if e != nil {
 					return e
 				}
-				if e = os.WriteFile(in.Ready, raw, 0600); e != nil {
+				// Publish complete JSON before the readiness pathname becomes visible.
+				if e = storage.Atomic(in.Ready, raw); e != nil {
 					return e
 				}
 				for {

@@ -43,6 +43,13 @@ func (r *Runtime) commitSettings() (gitstate.CommitRules, string, error) {
 		if len(policy) != 1 || text == "" || len(text) > 64<<10 {
 			return rules, "", errors.New("commit policy requires supported bounded deterministic rules; provider/prose policy unresolved")
 		}
+		// JSON null leaves an initialized struct unchanged. Only an explicit
+		// object may select deterministic rules; raw absent/null policy above
+		// remains the separate default-selection case.
+		trimmed := strings.TrimSpace(text)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			return rules, "", errors.New("commit policy rules require a JSON object root")
+		}
 		d := json.NewDecoder(strings.NewReader(text))
 		d.DisallowUnknownFields()
 		if e = d.Decode(&rules); e != nil {

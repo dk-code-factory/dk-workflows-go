@@ -380,6 +380,7 @@ func TestCommitControllerCurrentPermissionAndTargetChangesBlock(t *testing.T) {
 	t.Parallel()
 	for _, movement := range []string{"permission", "api-unknown", "target"} {
 		t.Run(movement, func(t *testing.T) {
+			t.Parallel()
 			f := newIssueAlternativeFixture(t)
 			f.implement = true
 			f.bound = true
@@ -487,6 +488,7 @@ func TestCommitControllerNativeAuthorityKeepsInvocationAndRejectsPromptOverride(
 }
 
 func TestCommitControllerOrdinaryGroupsGateIntermediateRenameDeletion(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"delete", "rename"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
@@ -574,9 +576,76 @@ func TestCommitControllerOrdinaryGroupsGateIntermediateRenameDeletion(t *testing
 }
 
 func TestCommitControllerPlanningReferenceRecoveryKeepsNativeIdentity(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"after-plan-pointer", "after-before-ref"} {
 		for _, variant := range []string{"resume", "foreign-ref", "native-lost", "unknown-record"} {
 			t.Run(phase+"/"+variant, func(t *testing.T) { t.Parallel(); testCommitControllerRewrite(t, false, phase, variant) })
 		}
+	}
+}
+
+func TestCommitControllerPolicyRootShapeAndNullDefaults(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name   string
+		policy any
+		valid  bool
+	}{
+		{"raw-null", nil, true},
+		{"empty-object", value.Map{"prompt": "{}"}, true},
+		{"prompt-null", value.Map{"prompt": "null"}, false},
+		{"prompt-whitespace-null", value.Map{"prompt": " \nnull\t"}, false},
+		{"prompt-array", value.Map{"prompt": "[]"}, false},
+		{"prompt-number", value.Map{"prompt": "3"}, false},
+		{"prompt-boolean", value.Map{"prompt": "true"}, false},
+		{"prompt-string", value.Map{"prompt": `"rules"`}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			r, _ := actionFixture(t, false)
+			path, e := r.Engine.Config.ScopePath(r.Repository)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-commit-split": value.Map{"options": value.Map{"policy": test.policy}}}}); e != nil {
+				t.Fatal(e)
+			}
+			rules, _, e := r.commitSettings()
+			if test.valid {
+				if e != nil || rules.Grouping != "semantic" || rules.MaxMessageLine == 0 {
+					t.Fatal("legitimate defaults lost", rules, e)
+				}
+			} else if e == nil {
+				t.Fatal("unsupported explicit policy root selected defaults", test.policy, rules)
+			}
+		})
+	}
+}
+func TestCommitControllerNullPolicyRootBlocksEffects(t *testing.T) {
+	t.Parallel()
+	f := newIssueAlternativeFixture(t)
+	f.implement, f.bound = true, true
+	f.policy = implementationUnrelatedPolicy()
+	f.beforeDevelop = func(r *Runtime) {
+		path, e := r.Engine.Config.ScopePath(r.Repository)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": value.Map{"dk-workflows:dk-commit-split": value.Map{"options": value.Map{"policy": value.Map{"prompt": "null"}}}}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	status, e := f.run(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "commit-preparation" {
+		t.Fatal("explicit unsupported root did not block preparation", status)
+	}
+	if head, e := gitstate.Resolve(context.Background(), f.last.Directory, "HEAD", "commit"); e != nil || head != f.tip {
+		t.Fatal("unsupported policy committed changes", head, e)
+	}
+	if f.calls[f.id+"/commit-preparation"] != 0 {
+		t.Fatal("unsupported root started native preparation", f.calls)
 	}
 }
