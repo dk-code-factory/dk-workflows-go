@@ -3,6 +3,7 @@ package workflow
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,6 +125,9 @@ func (r *Runtime) commitPreparationGate(request Request, scope gitstate.CommitSc
 // read-only semantic child to propose groups/messages. Go owns every Git effect.
 func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request) (gitstate.CommitPlan, error) {
 	var plan gitstate.CommitPlan
+	if len(request.commitImplementation) == 0 {
+		return plan, errors.New("commit preparation requires current completed implementation evidence")
+	}
 	if r.Workspace == nil || r.Engine == nil || r.Engine.Lifecycle == nil {
 		return plan, errors.New("owned retained workspace required for commit preparation")
 	}
@@ -154,8 +158,8 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 		base = pin.Pull.BaseTip
 		publishedHead = pin.Pull.Head
 	}
-	scope := gitstate.CommitScope{Task: request.ID + "/commit-preparation", Base: base, Governing: governing, Rules: rules, PublishedHead: publishedHead, PullRequest: r.PR, PlanningFault: r.commitPlanningFault}
-	if retained.Task == scope.Task && (state == "applied" || state == "prepared" || state == "not-applied") {
+	scope := gitstate.CommitScope{Implementation: request.commitImplementation, Task: request.ID + "/commit-preparation", Base: base, Governing: governing, Rules: rules, PublishedHead: publishedHead, PullRequest: r.PR, PlanningFault: r.commitPlanningFault}
+	if retained.Task == scope.Task && value.Equal(retained.Implementation, scope.Implementation) && (state == "applied" || state == "prepared" || state == "not-applied") {
 		if retained.Governing != governing || !value.Equal(retained.Rules, rules) || retained.Base != base {
 			return plan, errors.New("retained commit policy/base changed; needs-refresh")
 		}
@@ -188,7 +192,7 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			return plan, e
 		}
 	}
-	inputs := value.Map{"owned_changes": paths, "workspace": before, "whole_series": series, "commit_rules": rules, "configuration": governing}
+	inputs := value.Map{"owned_changes": paths, "workspace": before, "whole_series": series, "commit_rules": rules, "configuration": governing, "implementation": scope.Implementation}
 	child := Request{ID: scope.Task, Role: "reviewer", Invocation: config.Invocation{Skill: "dk-workflows:dk-commit-message", Instructions: "Assess the complete supplied existing commit series and exact accepted owned paths. Return complete groups [{paths:[exact owned paths],message:string}] covering each owned path exactly once. Apply every configured grouping/size/message/trailer rule, preserve authorship/trailers and inherited commits. If the existing whole series needs splitting/grouping/message repair, return rewrite_groups [{sources:[original commit IDs],changes:[{path,content,mode,delete}],message}] covering every original author/date/trailer and identical intended final tree. Use source accepted-owned for current accepted uncommitted changes; preserve all original source mappings as well. This requires separate sourced history-rewrite permission. Do not execute Git or modify files. Return evidence, concerns and required completion checklist. Unsupported or contradictory rules must remain incomplete.", Agent: request.Invocation.Agent, Required: true}, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, Checklist: tasks.CompletionChecklist(), policyRoot: request.ID, policyOrigins: []string{request.ID, scope.Task}}
 	var groups []gitstate.CommitGroup
 	var rewrite []gitstate.RewriteGroup
@@ -241,7 +245,7 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 	if len(scope.Assessment) == 0 {
 		return plan, errors.New("commit assessment lacks original native evidence")
 	}
-	preview := gitstate.CommitPlan{Assessment: scope.Assessment, Task: scope.Task, Base: base, Before: before, Paths: paths, Groups: groups, RewriteGroups: rewrite}
+	preview := gitstate.CommitPlan{Implementation: scope.Implementation, Assessment: scope.Assessment, Task: scope.Task, Base: base, Before: before, Paths: paths, Groups: groups, RewriteGroups: rewrite}
 	if len(rewrite) > 0 {
 		preview.Groups = []gitstate.CommitGroup{}
 		set := map[string]bool{}
@@ -564,6 +568,7 @@ func (r *Runtime) rewriteStepChanges(ctx context.Context, p gitstate.CommitPlan)
 }
 
 func commitRenameChanges(changes []policies.Change) []policies.Change {
+	changes = append([]policies.Change{}, changes...)
 	removed := map[int]bool{}
 	for i := range changes {
 		if changes[i].Kind != "add" {
@@ -659,6 +664,15 @@ func (r *Runtime) acceptPublishedRewrite(ctx context.Context, request Request, p
 	if e = r.verifyCommitAssessment(ctx, p); e != nil {
 		return false, e
 	}
+	// Recognition of a retained rewrite consumes the development controller's
+	// original exact action, even when current implementation freshness reaches
+	// this observer through its child. Child assignment/permissions stay separate.
+	if request.commitController != nil {
+		if request.commitController.ID+"/commit-preparation" != p.Task {
+			return false, errors.New("rewrite originating controller changed")
+		}
+		request = *request.commitController
+	}
 	scope := gitstate.CommitScope{Task: p.Task, Base: p.Base, Governing: p.Governing, Rules: p.Rules}
 	for _, boundary := range []string{"stage", "commit"} {
 		candidate, action, err := r.commitAction(ctx, request, scope, p, boundary)
@@ -681,4 +695,57 @@ func (r *Runtime) acceptPublishedRewrite(ctx context.Context, request Request, p
 		}
 	}
 	return true, nil
+}
+
+// A changed explicit reassessment may supersede an exact unapplied preparation;
+// its original plan/native evidence remains in the workspace's retired history.
+func (r *Runtime) retireSupersededCommitPreparation(ctx context.Context, child Request) error {
+	p, state, e := r.Workspace.ReconcileCommits(ctx)
+	if e != nil {
+		return e
+	}
+	if (state != "prepared" && state != "not-applied") || p.Task != strings.TrimSuffix(child.ID, "/implementation")+"/commit-preparation" || !tasks.Continued(ctx).Retry {
+		return nil
+	}
+	key := tasks.Key(r.Effects.Subject, child.ID, "dk-workflows-go:leaf", nil)
+	manifest, e := r.Effects.Read()
+	if e != nil {
+		return e
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[key])
+	saved, e := r.Effects.Saved(entry)
+	if e != nil {
+		return e
+	}
+	capture := tasks.Capture{Key: key, Subject: r.Effects.Subject, Components: value.Obj(entry["components"]), Fingerprint: value.String(saved["fingerprint"]), Cacheable: true}
+	if r.Effects.Describe(capture, entry)["reusable"] != true {
+		return errors.New("superseded preparation requires terminal original implementation")
+	}
+	bindingRaw, e := base64.StdEncoding.Strict().DecodeString(value.String(value.Obj(saved["native_execution"])["evidence"]))
+	if e != nil {
+		return e
+	}
+	binding, e := value.Object(bindingRaw)
+	if e != nil {
+		return e
+	}
+	if len(p.Implementation) == 0 || !value.Equal(value.Obj(binding["invocation"])["native_result"], p.Implementation) {
+		return errors.New("superseded preparation lost original implementation binding")
+	}
+	if _, e = tasks.ValidateNativeReceipt(ctx, r.Locations, child.ID, p.Implementation); e != nil {
+		return e
+	}
+	old, e := r.Effects.CapturedAssignment(capture)
+	if e != nil {
+		return e
+	}
+	inputs := value.Obj(value.Obj(old["request"])["inputs"])
+	changed := false
+	for _, field := range []string{"requirements", "selected_designs", "alternatives_evidence", "original_request"} {
+		changed = changed || !value.Equal(inputs[field], child.Inputs[field])
+	}
+	if !changed {
+		return nil
+	}
+	return r.Workspace.RetirePreparedCommits(ctx, p.ID)
 }

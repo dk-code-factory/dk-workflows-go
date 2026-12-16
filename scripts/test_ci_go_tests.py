@@ -36,7 +36,7 @@ def check(report_dir):
 
     profiles = {
         "race": (["-race", "-count=1", "-timeout=240s", "-parallel=8"], 240),
-        "go122": (["-count=1", "-timeout=120s"], 120),
+        "nonrace": (["-count=1", "-timeout=120s"], 120),
     }
     manifests = {}
     with tempfile.TemporaryDirectory(prefix="ci-go-coverage-") as temporary:
@@ -62,6 +62,7 @@ def check(report_dir):
                     manifests[profile + "/" + kind] = manifest
                     assert manifest["args"] == args and manifest["per_command_timeout_seconds"] == timeout
                     assert manifest["race"] == (profile == "race")
+                    assert manifest["profile"] == ("linux-race" if profile == "race" else "linux-nonrace")
                     assert observed_waits and all(bound == timeout for bound in observed_waits)
                     assert manifest["commands"][0]["argv"] == ["go", "list", *(["-race"] if profile == "race" else []), "-json", "./..."]
                     if kind == "command-failure":
@@ -130,12 +131,12 @@ def check(report_dir):
         "empty": [], "missing-value": ["-count=1", "-timeout"],
         "nonrace-240": ["-count=1", "-timeout=240s"],
         "race-120": ["-race", "-count=1", "-timeout=120s", "-parallel=8"],
-        "nonrace-parallel": [*profiles["go122"][0], "-parallel=8"],
+        "nonrace-parallel": [*profiles["nonrace"][0], "-parallel=8"],
         "race-missing-parallel": ["-race", "-count=1", "-timeout=240s"],
-        "race-false": [*profiles["go122"][0], "-race=false"],
+        "race-false": [*profiles["nonrace"][0], "-race=false"],
         "count-two": ["-count=2", "-timeout=120s"],
-        "duplicate-count": [*profiles["go122"][0], "-count=1"],
-        "explicit-filter": [*profiles["go122"][0], "-run=TestRoot"],
+        "duplicate-count": [*profiles["nonrace"][0], "-count=1"],
+        "explicit-filter": [*profiles["nonrace"][0], "-run=TestRoot"],
     }
     for name, args in bad_args.items():
         rejected_profile(name, args)

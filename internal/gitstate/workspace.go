@@ -72,6 +72,7 @@ type workspaceRecord struct {
 	ForeignPending    bool               `json:"foreign_pending,omitempty"`
 	Integration       string             `json:"integration,omitempty"`
 	Commit            string             `json:"commit_preparation,omitempty"`
+	RetiredCommits    []string           `json:"retired_commit_preparations,omitempty"`
 	SeriesBase        string             `json:"series_base,omitempty"`
 }
 
@@ -235,6 +236,20 @@ func (w *Workspace) load() (workspaceRecord, error) {
 	for i, p := range r.Owned {
 		if !safeWorkspacePath(p) || i > 0 && r.Owned[i-1] >= p {
 			return r, errors.New("invalid owned workspace path")
+		}
+	}
+	if len(r.RetiredCommits) > 256 {
+		return r, errors.New("retired commit history exceeds bound")
+	}
+	retired := map[string]bool{}
+	for _, id := range r.RetiredCommits {
+		if !workspaceDigest.MatchString(id) || retired[id] || id == r.Commit {
+			return r, errors.New("damaged retired commit history")
+		}
+		retired[id] = true
+		old, e := w.loadCommit(id)
+		if e != nil || old.State != "not-applied" {
+			return r, errors.New("retired commit lost original record")
 		}
 	}
 	if err := w.validateHistory(r); err != nil {
@@ -447,6 +462,15 @@ func (w *Workspace) verifyIdentity(ctx context.Context, r workspaceRecord) error
 		}
 	}
 
+	if err == nil && strings.TrimSpace(string(raw)) != marker && r.Receipt != "" {
+		previous, e := w.previousCommitOwner(r)
+		if e != nil {
+			return e
+		}
+		if previous != "" && strings.TrimSpace(string(raw)) == previous {
+			marker = previous
+		}
+	}
 	if err != nil || strings.TrimSpace(string(raw)) != marker {
 		return errors.New("workspace branch ownership changed")
 	}

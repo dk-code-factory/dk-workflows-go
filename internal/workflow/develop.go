@@ -677,15 +677,6 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if r.Effects == nil || r.Workspace == nil {
 		return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation requires its task store and owned workspace", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
 	}
-	if plan, state, e := r.Workspace.ReconcileCommits(ctx); e != nil {
-		return developmentBlocked(request, "commit-preparation", nil), e
-	} else if plan.Task == request.ID+"/commit-preparation" && (state == "applied" || state == "prepared" || state == "not-applied") {
-		prepared, e := r.PrepareDevelopmentCommits(ctx, request)
-		if e != nil {
-			return developmentBlocked(request, "commit-preparation", nil), e
-		}
-		return developmentBlocked(request, "draft", value.Map{"reason": "owned commits verified; draft publication controller is not yet available", "commits": prepared, "alternatives": proof, "implementation_prerequisite_verified": true}), nil
-	}
 	if err := r.ReconcileImplementationEffects(ctx); err != nil {
 		return developmentBlocked(request, "implementation", nil), err
 	}
@@ -702,6 +693,10 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 		}
 	}
 	child := Request{ID: request.ID + "/implementation", Role: "implementation", Invocation: config.Invocation{Instructions: "Implement the complete supplied requirements using the selected whole-issue design. Use only supplied source-effect and validation capabilities. Preserve foreign work and original authority; report incomplete when a binding gate or reconciliation blocks work. Go owns task recovery, validation scheduling and publication. Return original evidence and the required completion checklist.", Agent: request.Invocation.Agent, Required: true}, Inputs: value.Map{"requirements": requirements, "selected_designs": designs, "alternatives_evidence": proof, "original_request": request.Invocation.Instructions}, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/implementation"}}
+	child.commitController = &request
+	if err := r.retireSupersededCommitPreparation(ctx, child); err != nil {
+		return developmentBlocked(request, "commit-preparation", nil), err
+	}
 	out, err := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
 	if err != nil || !outcomeSatisfied(out) {
 		return developmentBlocked(request, "implementation", value.Map{"implementation": out}), err
@@ -713,6 +708,7 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err = r.verifyDevelopmentGoverning(ctx, proof, request.Validation); err != nil {
 		return developmentBlocked(request, "alternatives", nil), err
 	}
+	request.commitImplementation = out.NativeEvidence
 	prepared, err := r.PrepareDevelopmentCommits(ctx, request)
 	if err != nil {
 		return developmentBlocked(request, "commit-preparation", value.Map{"implementation": out}), err

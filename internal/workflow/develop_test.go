@@ -34,6 +34,7 @@ type issueAlternativeFixture struct {
 	implement                          bool
 	scopeConflict                      bool
 	secondaryID                        string
+	additionalPolicies                 []policies.Policy // optional isolated compound-policy fixture
 	policy                             *policies.Policy
 	closed                             chan error
 	multiscope                         bool
@@ -352,7 +353,7 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 		if f.policy != nil {
 			policy = *f.policy
 		}
-		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: []policies.Policy{policy}}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
+		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
 	} else {
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}

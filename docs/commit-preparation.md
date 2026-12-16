@@ -58,8 +58,9 @@ must equal the intended original-plus-owned tree exactly. Plans cannot expand
 into unrelated paths. Each intermediate creation/deletion/rename/mode/content
 change participates in the same compound action's path/kind and semantic gates;
 final tree equality cannot conceal an intermediate gated change. Ordinary path
-groups also expose each group's actual effects, including a rename split into
-deletion and creation, while retaining the aggregate rename for applicable gates.
+groups derive deletion and creation effects from the original per-path changes.
+Aggregate rename detection uses a separate copy, so destination add-kind gates
+and deletion-kind gates both remain binding when a rename spans two commits.
 
 ## Separate rewrite permission
 
@@ -98,6 +99,19 @@ analysis and distinguish an applied commit from an interrupted response. They
 are not a second workflow store or a settings/transcript snapshot. Admission and
 all recovery states share a 32 MiB encoded-record bound, including JSON escaping;
 a raw payload that would exceed it is rejected before a workspace pointer is saved.
+
+Each development resume first checks the current implementation assignment,
+including requirements and selected alternatives, before reusing a commit plan.
+Plans bind the completed implementation generation. Unchanged assignments retain
+the original native work and consumed allowances. Changed assignments require
+explicit reassessment under the existing refresh permissions and budgets; a new
+human design choice does not itself authorize implementation reassessment.
+Applied controller commits can supply index/history continuity only through their
+exact retained ownership receipt, original native assessment, indices and series.
+A wholly unapplied superseded plan can be retired only during explicit
+reassessment with its exact physical preimage and original recovery proof.
+Its immutable plan and native references remain in bounded workspace history;
+foreign locks, changed indices and missing or unknown proof block retirement.
 
 If planning stops after the durable intent pointer or between its two recovery
 refs, reopening validates the same native result, accepted preimage, retained

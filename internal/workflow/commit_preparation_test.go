@@ -31,7 +31,6 @@ func saveCommitPolicy(t *testing.T, r *Runtime, rules gitstate.CommitRules) {
 	}
 }
 func TestCommitControllerConfiguredGroupsAndAllOwnedKinds(t *testing.T) {
-	t.Parallel()
 	f := newIssueAlternativeFixture(t)
 	f.implement = true
 	f.bound = true
@@ -80,11 +79,9 @@ func TestCommitControllerConfiguredGroupsAndAllOwnedKinds(t *testing.T) {
 	}
 }
 func TestCommitControllerSeparatelyAuthorizedRewriteActualGit(t *testing.T) {
-	t.Parallel()
 	testCommitControllerRewrite(t, false)
 }
 func TestCommitControllerAssociatedPRRewriteAndExternalMovement(t *testing.T) {
-	t.Parallel()
 	testCommitControllerRewrite(t, true)
 }
 func testCommitControllerRewrite(t *testing.T, associated bool, planning ...string) {
@@ -340,10 +337,8 @@ func TestCommitControllerUnknownPolicyBlocks(t *testing.T) {
 }
 
 func TestCommitControllerCurrentPermissionAndTargetChangesBlock(t *testing.T) {
-	t.Parallel()
 	for _, movement := range []string{"permission", "api-unknown", "target"} {
 		t.Run(movement, func(t *testing.T) {
-			t.Parallel()
 			f := newIssueAlternativeFixture(t)
 			f.implement = true
 			f.bound = true
@@ -451,97 +446,164 @@ func TestCommitControllerNativeAuthorityKeepsInvocationAndRejectsPromptOverride(
 }
 
 func TestCommitControllerOrdinaryGroupsGateIntermediateRenameDeletion(t *testing.T) {
-	t.Parallel()
-	for _, kind := range []string{"delete", "rename"} {
-		t.Run(kind, func(t *testing.T) {
-			t.Parallel()
-			ctx := context.Background()
-			f := newIssueAlternativeFixture(t)
-			f.implement, f.bound = true, true
-			quote := "Ask before changing old.txt while preparing commits."
-			f.requestText = "Implement https://github.com/o/r/issues/7. " + quote
-			f.policy = &policies.Policy{ID: "group-kind-gate", Source: policies.Source{Kind: "request", Quote: quote}, Instruction: quote, Interpretation: "structured", Scope: policies.Scope{Tasks: []string{"commit-preparation"}, Modes: []string{"implementation"}, ChangeKinds: []string{kind}, Paths: []decisions.Selector{{Kind: "file", Path: "old.txt"}}}}
-			if e := os.WriteFile(filepath.Join(f.dir, "old.txt"), []byte("original rename bytes\n"), 0644); e != nil {
-				t.Fatal(e)
+	ctx := context.Background()
+	f := newIssueAlternativeFixture(t)
+	f.implement, f.bound = true, true
+	f.requestText = "Implement https://github.com/o/r/issues/7."
+	kinds := []string{"delete", "rename", "add"}
+	for _, kind := range kinds {
+		path := "old.txt"
+		if kind == "add" {
+			path = "new.txt"
+		}
+		quote := "Ask before " + kind + " changes to " + path + " while preparing commits."
+		f.requestText += " " + quote
+		policy := policies.Policy{ID: "group-kind-" + kind, Source: policies.Source{Kind: "request", Quote: quote}, Instruction: quote, Interpretation: "structured", Scope: policies.Scope{Tasks: []string{"commit-preparation"}, Modes: []string{"implementation"}, ChangeKinds: []string{kind}, Paths: []decisions.Selector{{Kind: "file", Path: path}}}}
+		if f.policy == nil {
+			f.policy = &policy
+		} else {
+			f.additionalPolicies = append(f.additionalPolicies, policy)
+		}
+	}
+	if e := os.WriteFile(filepath.Join(f.dir, "old.txt"), []byte("original rename bytes\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	for _, args := range [][]string{{"add", "old.txt"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Original file"}} {
+		if _, e := tasks.Git(ctx, f.dir, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var e error
+	f.tip, e = gitstate.Resolve(ctx, f.dir, "HEAD", "commit")
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.implementationEffects = []fileEffect{{Kind: "rename", Path: "new.txt", PreviousPath: "old.txt", Expected: value.Hash([]byte("original rename bytes\n")), ExpectedMode: 0644, Mode: 0644}}
+	f.beforeDevelop = func(r *Runtime) {
+		if info, e := os.Stat(filepath.Join(r.Directory, "old.txt")); e == nil {
+			f.implementationEffects[0].ExpectedMode = uint32(info.Mode().Perm())
+		}
+		saveCommitPolicy(t, r, gitstate.CommitRules{Grouping: "one-per-path", MaxFiles: 1, MaxMessageLine: 80, RequiredTrailers: []string{}})
+	}
+	f.commitReport = func(value.Map) value.Map {
+		return value.Map{"groups": value.Clone([]gitstate.CommitGroup{{Paths: []string{"old.txt"}, Message: "Remove old path\n"}, {Paths: []string{"new.txt"}, Message: "Add renamed path\n"}})}
+	}
+	status, e := f.run(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	original, e := f.last.Workspace.Snapshot(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	native, e := f.last.Effects.Read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	unchanged := func(t *testing.T) {
+		t.Helper()
+		if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "commit-preparation" {
+			t.Fatal("group effect bypassed binding kind gate", status)
+		}
+		current, e := f.last.Workspace.Snapshot(ctx)
+		if e != nil || !value.Equal(original, current) || current.Head != f.tip {
+			t.Fatal("unanswered gate changed source/index/history", current, e)
+		}
+		currentNative, e := f.last.Effects.Read()
+		if e != nil || !value.Equal(native, currentNative) || f.calls[f.id+"/implementation"] != 1 || f.calls[f.id+"/commit-preparation"] != 1 {
+			t.Fatal("permission waits changed native evidence/budgets", e, f.calls)
+		}
+	}
+	unchanged(t)
+	status, e = f.run(&tasks.Continuation{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	unchanged(t)
+	stageIDs := map[string]string{}
+	// One accepted rename intent has three independently scoped original policies.
+	// Each named case requires its own exact action question; other binding kinds
+	// cannot make a missing add/delete classification pass unnoticed.
+	for _, boundary := range []string{"stage", "commit"} {
+		state, e := policies.Read(ctx, f.last.Engine.Lifecycle)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, kind := range kinds {
+			name := kind
+			if boundary == "commit" {
+				name += "/commit"
 			}
-			for _, args := range [][]string{{"add", "old.txt"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Original file"}} {
-				if _, e := tasks.Git(ctx, f.dir, args...); e != nil {
-					t.Fatal(e)
-				}
-			}
-			var e error
-			f.tip, e = gitstate.Resolve(ctx, f.dir, "HEAD", "commit")
-			if e != nil {
-				t.Fatal(e)
-			}
-			f.implementationEffects = []fileEffect{{Kind: "rename", Path: "new.txt", PreviousPath: "old.txt", Expected: value.Hash([]byte("original rename bytes\n")), ExpectedMode: 0644, Mode: 0644}}
-			f.beforeDevelop = func(r *Runtime) {
-				if info, e := os.Stat(filepath.Join(r.Directory, "old.txt")); e == nil {
-					f.implementationEffects[0].ExpectedMode = uint32(info.Mode().Perm())
-				}
-				saveCommitPolicy(t, r, gitstate.CommitRules{Grouping: "one-per-path", MaxFiles: 1, MaxMessageLine: 80, RequiredTrailers: []string{}})
-			}
-			f.commitReport = func(value.Map) value.Map {
-				return value.Map{"groups": value.Clone([]gitstate.CommitGroup{{Paths: []string{"old.txt"}, Message: "Remove old path\n"}, {Paths: []string{"new.txt"}, Message: "Add renamed path\n"}})}
-			}
-			status, e := f.run(nil)
-			if e != nil {
-				t.Fatal(e)
-			}
-			for i := 0; i < 2; i++ {
-				if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "commit-preparation" {
-					t.Fatal("group effect bypassed binding kind gate", status)
-				}
-				if head, err := gitstate.Resolve(ctx, f.last.Directory, "HEAD", "commit"); err != nil || head != f.tip {
-					t.Fatal("unanswered group gate moved HEAD", head, err)
-				}
-				if i == 0 {
-					status, e = f.run(&tasks.Continuation{})
-					if e != nil {
-						t.Fatal(e)
+			t.Run(name, func(t *testing.T) {
+				unchanged(t)
+				var pending *policies.Question
+				for _, q := range state.Questions {
+					if q.Policy == "group-kind-"+kind && q.Purpose == "action" && q.Scope.Boundary == boundary && q.Answer == nil {
+						copy := q
+						if pending != nil {
+							t.Fatal("ambiguous current kind question")
+						}
+						pending = &copy
 					}
 				}
-			}
-			for i := 0; i < 4; i++ {
-				if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] == "draft" {
-					break
+				if pending == nil {
+					t.Fatal("missing separately binding kind/path question", kind, boundary)
 				}
-				if permitDistinctCommitQuestions(t, f.last) == 0 {
-					t.Fatal("no exact group kind question", status)
+				path := "old.txt"
+				if kind == "add" {
+					path = "new.txt"
 				}
-				status, e = f.run(&tasks.Continuation{})
-				if e != nil {
+				matched := false
+				for _, change := range pending.Scope.Effects {
+					for _, k := range change.Kinds() {
+						for _, endpoint := range change.Endpoints() {
+							matched = matched || k == kind && endpoint == path
+						}
+					}
+				}
+				if !matched {
+					t.Fatal("question does not bind actual intermediate kind/path", pending)
+				}
+				if boundary == "stage" {
+					stageIDs[kind] = pending.ID
+				} else if stageIDs[kind] == pending.ID {
+					t.Fatal("stage and commit permission conflated")
+				}
+				if e = policies.AnswerQuestion(ctx, f.last.Engine.Lifecycle, f.last.policyResolver(), policies.Answer{Question: pending.ID, Governing: pending.Governing, Statement: "I explicitly permit this exact action " + pending.ID + " for " + kind + " " + boundary, Interpretation: "permit this exact action", Permit: true}); e != nil {
 					t.Fatal(e)
 				}
-			}
-			if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "draft" {
-				t.Fatal(status)
-			}
-			p, state, e := f.last.Workspace.ReconcileCommits(ctx)
-			if e != nil || state != "applied" || len(p.Commits) != 2 || len(p.RewriteGroups) != 0 {
-				t.Fatal("ordinary grouping not applied", p, state, e)
-			}
-			for i, want := range []string{"D\told.txt", "A\tnew.txt"} {
-				raw, err := tasks.Git(ctx, f.last.Directory, "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", p.Commits[i])
-				if err != nil || strings.TrimSpace(string(raw)) != want {
-					t.Fatal("actual intermediate Git effect differs", string(raw), err)
-				}
-			}
-			raw, e := tasks.Git(ctx, f.last.Directory, "show", "HEAD:new.txt")
-			if e != nil || string(raw) != "original rename bytes\n" {
-				t.Fatal(string(raw), e)
-			}
-			if f.calls[f.id+"/commit-preparation"] != 1 || f.calls[f.id+"/implementation"] != 1 {
-				t.Fatal("permission waits repeated native work", f.calls)
-			}
-		})
+			})
+		}
+		status, e = f.run(&tasks.Continuation{})
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "draft" {
+		t.Fatal(status)
+	}
+	p, state, e := f.last.Workspace.ReconcileCommits(ctx)
+	if e != nil || state != "applied" || len(p.Commits) != 2 || len(p.RewriteGroups) != 0 {
+		t.Fatal("ordinary grouping not applied", p, state, e)
+	}
+	for i, want := range []string{"D\told.txt", "A\tnew.txt"} {
+		raw, e := tasks.Git(ctx, f.last.Directory, "diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-r", p.Commits[i])
+		if e != nil || strings.TrimSpace(string(raw)) != want {
+			t.Fatal("actual intermediate Git effect differs", string(raw), e)
+		}
+	}
+	raw, e := tasks.Git(ctx, f.last.Directory, "show", "HEAD:new.txt")
+	if e != nil || string(raw) != "original rename bytes\n" {
+		t.Fatal(string(raw), e)
+	}
+	if f.calls[f.id+"/commit-preparation"] != 1 || f.calls[f.id+"/implementation"] != 1 {
+		t.Fatal("permission waits repeated native work", f.calls)
 	}
 }
 
 func TestCommitControllerPlanningReferenceRecoveryKeepsNativeIdentity(t *testing.T) {
-	t.Parallel()
 	for _, phase := range []string{"after-plan-pointer", "after-before-ref"} {
-		t.Run(phase, func(t *testing.T) { t.Parallel(); testCommitControllerRewrite(t, false, phase, "combined") })
+		t.Run(phase, func(t *testing.T) { testCommitControllerRewrite(t, false, phase, "combined") })
 	}
 }
 
@@ -736,7 +798,6 @@ func TestCommitControllerPolicyRootShapeAndNullDefaults(t *testing.T) {
 	}
 }
 func TestCommitControllerNullPolicyRootBlocksEffects(t *testing.T) {
-	t.Parallel()
 	f := newIssueAlternativeFixture(t)
 	f.implement, f.bound = true, true
 	f.policy = implementationUnrelatedPolicy()

@@ -53,7 +53,7 @@ jobs:
       - run: go mod verify
       - name: Run tests
         env:
-          PARTITION_GO122: ${{ matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' }}
+          PARTITION_NONRACE: ${{ (matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x') || matrix.os == 'ubuntu-24.04-arm' }}
           RUN_RACE: ${{ github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable') }}
         run: |
           test_timeout=120s
@@ -71,7 +71,7 @@ jobs:
               args+=(-parallel=8)
             fi
           fi
-          if [ "$RUNNER_OS" = Linux ] && { [ "$RUN_RACE" = true ] || [ "$PARTITION_GO122" = true ]; }; then
+          if [ "$RUNNER_OS" = Linux ] && { [ "$RUN_RACE" = true ] || [ "$PARTITION_NONRACE" = true ]; }; then
             # Reconcile the complete current Go inventory across bounded commands.
             python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
             python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" -- "${args[@]}"
@@ -79,7 +79,7 @@ jobs:
             go test "${args[@]}" ./...
           fi
       - name: Retain partitioned Linux coverage evidence
-        if: ${{ always() && runner.os == 'Linux' && (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && (matrix.go == 'stable' || matrix.go == '1.22.x'))) }}
+        if: ${{ always() && runner.os == 'Linux' && (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && (matrix.go == 'stable' || matrix.go == '1.22.x')) || matrix.os == 'ubuntu-24.04-arm') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-test-coverage-${{ matrix.os }}-${{ matrix.go }}-${{ github.run_id }}-${{ github.run_attempt }}

@@ -758,6 +758,9 @@ func decisionSelectionContents(selected any) string {
 }
 
 func (r *Runtime) projectImplementationDecisionContext(ctx context.Context, request, current Request) (Request, error) {
+	if request.sourceReassessment && request.sourceReassessmentChanged {
+		return current, nil
+	}
 	intent, err := r.implementationOwnedSourceIntent(ctx, request)
 	if err != nil {
 		return request, err

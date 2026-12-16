@@ -23,6 +23,7 @@ type CommitGroup struct {
 	Message string   `json:"message"`
 }
 type CommitScope struct {
+	Implementation        value.Map
 	Task, Base, Governing string
 	Assessment            value.Map
 	Rules                 CommitRules
@@ -32,6 +33,7 @@ type CommitScope struct {
 	PublishedHead, PullRequest string
 }
 type CommitPlan struct {
+	Implementation      value.Map         `json:"implementation,omitempty"`
 	Assessment          value.Map         `json:"assessment,omitempty"`
 	Version             int               `json:"version"`
 	ID                  string            `json:"id"`
@@ -289,7 +291,7 @@ func (w *Workspace) PlanCommits(ctx context.Context, scope CommitScope, groups [
 	if e != nil {
 		return p, e
 	}
-	p = CommitPlan{Assessment: scope.Assessment, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, Commits: []string{}, ReceiptBefore: r.Receipt, IndexBefore: ih, IndexMode: uint32(mode)}
+	p = CommitPlan{Implementation: scope.Implementation, Assessment: scope.Assessment, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, Commits: []string{}, ReceiptBefore: r.Receipt, IndexBefore: ih, IndexMode: uint32(mode)}
 	p.Parents, e = integrationParents(r.Directory, func() []IntegrationChange {
 		out := []IntegrationChange{}
 		for _, path := range paths {
@@ -394,6 +396,11 @@ func (w *Workspace) PlanCommits(ctx context.Context, scope CommitScope, groups [
 	r.Commit = p.ID
 	if e = storage.Write(filepath.Join(w.root, "workspace.json"), r); e != nil {
 		return p, e
+	}
+	if scope.PlanningFault != nil {
+		if e = scope.PlanningFault("after-plan-pointer", p); e != nil {
+			return p, e
+		}
 	}
 	return p, nil
 }
