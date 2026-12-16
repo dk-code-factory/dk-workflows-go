@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the complete CI Go inventory, partitioning the workflow package only."""
+"""Run the complete CI Go inventory with bounded workflow and package commands."""
 import argparse
 from collections import Counter
 import hashlib
@@ -210,6 +210,10 @@ def run_ci(report_dir, args, target_size=48):
             raise CoverageError("incomplete Go package discovery dispositions")
         catalog = {package: sorted(names) for package, names in catalog.items()}
         plan = make_plan(catalog, split[0], target_size)
+        if profile == "darwin-race":
+            # Serial packages need separate command deadlines on native macOS.
+            plan = [{package: names} for group in plan for package, names in sorted(group.items())]
+            validate_assignment(catalog, plan)
         report.update(inventory=catalog, plan=plan, state="running", results=[])
         save()
         for group in plan:

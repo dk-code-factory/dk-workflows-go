@@ -74,6 +74,10 @@ def check(report_dir):
                     assert manifest["args"] == args and manifest["per_command_timeout_seconds"] == timeout
                     assert manifest["race"] == (profile != "nonrace")
                     assert manifest["profile"] == expected_profiles[profile]
+                    if profile == "darwin-race":
+                        assert all(len(group) == 1 for group in manifest["plan"])
+                    else:
+                        assert any(len(group) > 1 for group in manifest["plan"])
                     assert observed_waits and all(bound == timeout for bound in observed_waits)
                     assert manifest["commands"][0]["argv"] == ["go", "list", *(["-race"] if profile != "nonrace" else []), "-json", "./..."]
                     if kind == "command-failure":
@@ -132,7 +136,8 @@ def check(report_dir):
         missing[-1][next(iter(missing[-1]))].pop()
         rejected("missing-assignment", lambda: runner.validate_assignment(catalog, missing))
         duplicate = copy.deepcopy(plan)
-        duplicate[-1][next(iter(duplicate[-1]))].append(duplicate[1][next(iter(duplicate[1]))][0])
+        duplicate_names = duplicate[-1][next(iter(duplicate[-1]))]
+        duplicate_names.append(duplicate_names[0])
         rejected("duplicate-assignment", lambda: runner.validate_assignment(catalog, duplicate))
         expected = plan[-1]
         last = [command for command in normal["commands"] if any(arg.startswith("-run=") for arg in command["argv"])][-1]
