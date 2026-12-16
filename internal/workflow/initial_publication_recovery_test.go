@@ -90,7 +90,11 @@ func TestInitialPublicationSharedHomePreservesForeignPendingIntegration(t *testi
 		}
 	}
 	after, err := x.implementationStore(t).Read()
-	if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) {
+	// Association adds only its exact controller-owned budget provenance. Native
+	// entries, consumed runs, originals and foreign progress must remain exact.
+	expected := value.Clone(before).(value.Map)
+	expected["go_development_budget_links"] = value.Map{x.f.id: value.Map{"subject": x.f.last.Effects.Subject, "repository": x.f.last.Repository}}
+	if err != nil || !value.Equal(expected, after) || !value.Equal(calls, x.f.calls) {
 		t.Fatal("shared-home recovery replaced original tasks", err)
 	}
 	if !value.Equal(foreign, initialOperationBytes(t, foreignPath)) {
@@ -151,7 +155,11 @@ func TestInitialPublicationPendingDraftIntegratesDivergentSource(t *testing.T) {
 		}
 	}
 	after, err := x.implementationStore(t).Read()
-	if err != nil || !value.Equal(before, after) {
+	// Association adds only its exact controller-owned budget provenance. Native
+	// entries, consumed runs, originals and foreign progress must remain exact.
+	expected := value.Clone(before).(value.Map)
+	expected["go_development_budget_links"] = value.Map{x.f.id: value.Map{"subject": x.f.last.Effects.Subject, "repository": x.f.last.Repository}}
+	if err != nil || !value.Equal(expected, after) {
 		t.Fatal("divergent create recovery replaced original tasks", err)
 	}
 	if remote == original || remote == external || !value.Equal(calls, x.f.calls) {

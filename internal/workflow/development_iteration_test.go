@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -264,6 +266,12 @@ func TestDevelopmentDraftIterationRechecksLifecycleAndPermission(t *testing.T) {
 func TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration(t *testing.T) {
 	t.Parallel()
 	x := newInitialFixture(t)
+	var entries atomic.Int32
+	x.f.beforeDevelop = func(r *Runtime) {
+		if r.PR != "" {
+			entries.Add(1)
+		}
+	}
 	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Inspect published code through the selected route.", "role": "reviewer"}}, []any{value.Map{"instructions": "Check final evidence.", "role": "verifier"}})
 	m := x.f.manager()
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -321,12 +329,24 @@ func TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration(t *testing.T
 	if iterationReport(status)["iteration_complete"] != true || x.creates != 1 || value.Obj(status["development_pr"])["url"] != "https://github.com/o/r/pull/9" || status["pr"] != "" {
 		t.Fatal("exposed develop transport stopped before actual iteration", status, x.f.calls)
 	}
+	control, err := tasks.OpenWorkflow(x.f.loc, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := storage.Lock(ctx, filepath.Join(control.Root, ".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if entries.Load() != 1 {
+		t.Fatal("first linked transport entry missing", entries.Load())
+	}
 	before := value.Clone(x.f.calls)
 	status = call("resume_workflow", value.Map{"id": id})
 	for status["state"] == "queued" || status["state"] == "running" {
 		status = call("wait_workflow", value.Map{"id": id, "wait_seconds": 20})
 	}
-	if iterationReport(status)["iteration_complete"] != true || !value.Equal(before, x.f.calls) || x.creates != 1 || status["id"] != id {
+	if entries.Load() != 2 || iterationReport(status)["iteration_complete"] != true || !value.Equal(before, x.f.calls) || x.creates != 1 || status["id"] != id {
 		t.Fatal("exposed resume replaced original work", status, before, x.f.calls)
 	}
 }
@@ -403,5 +423,101 @@ func TestDevelopmentDraftTerminalIterationObservationSurvivesRestoration(t *test
 				}
 			}
 		})
+	}
+}
+
+func TestDevelopmentDraftEngineOnlyTerminalObservationSurvivesRestoration(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"closed", "merged", "deleted"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			x := newInitialFixture(t)
+			x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Inspect current implementation.", "role": "reviewer"}}, []any{})
+			observed := false
+			x.f.beforeDevelop = func(r *Runtime) {
+				if r.PR == "" || observed {
+					return
+				}
+				original := r.Engine.BeforeWorkspace
+				r.Engine.BeforeWorkspace = func(ctx context.Context, request Request) error {
+					if !observed && strings.Contains(request.ID, "/pr-iteration") {
+						observed = true
+						open := value.Clone(x.created).(value.Map)
+						switch change {
+						case "closed":
+							x.created["state"] = "closed"
+						case "merged":
+							x.created["state"], x.created["merged"] = "closed", true
+						case "deleted":
+							value.Obj(x.created["head"])["repo"] = nil
+						}
+						err := original(ctx, request)
+						x.created = open
+						if err == nil {
+							t.Error("engine did not observe terminal lifecycle")
+						}
+						return err
+					}
+					return original(ctx, request)
+				}
+			}
+			status, err := x.f.run(nil)
+			if err != nil || !observed || iterationReport(status)["iteration_complete"] != false {
+				t.Fatal(status, err, observed)
+			}
+			before := value.Clone(x.f.calls)
+			for i := 0; i < 2; i++ {
+				status, err = x.f.run(&tasks.Continuation{})
+				if err != nil || !value.Equal(before, x.f.calls) || !strings.Contains(value.String(status["error"]), "original initial publication stopped") {
+					t.Fatal("engine terminal observation was erased by restoration", status, err, before, x.f.calls)
+				}
+			}
+		})
+	}
+}
+
+func TestDevelopmentDraftNestedReviewUsesOriginalAlternatives(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	nested := value.Map{"skill": "dk-workflows:dk-pr-review", "options": value.Map{"tasks": []any{value.Map{"instructions": "Review the current implementation.", "role": "reviewer"}}, "finalizers": []any{}, "simplification": value.Map{"enabled": false}}}
+	x.f.iterationOptions = developmentIterationOptions([]any{nested}, []any{})
+	status, err := x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || x.f.calls[x.f.id+"/pr-iteration/own_pr/0/0"] != 1 {
+		t.Fatal("nested selected review lost original development authority", status, err, x.f.calls)
+	}
+}
+
+func TestDevelopmentDraftIterationUsesOriginalConsumedBudget(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Inspect current code within the original allowance.", "role": "reviewer"}}, []any{})
+	x.f.beforeDevelop = func(r *Runtime) {
+		if r.PR == "" {
+			return
+		}
+		owner, err := tasks.NewImplementationStore(x.f.loc, r.Repository, "", r.Directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := owner.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := value.Obj(value.Obj(m["runs"])[x.f.id])
+		if len(value.List(state["cycles"])) != 1 {
+			t.Fatal("original semantic budget not retained", state)
+		}
+		state["cycles"] = []any{x.f.id, "review-2", "review-3", "review-4", "review-5"}
+		if err = storage.Write(owner.Manifest(), m); err != nil {
+			t.Fatal(err)
+		}
+		r.Engine.Worker.(*ManagedWorker).Start.Cycle = "review-6"
+	}
+	status, err := x.f.run(nil)
+	if err != nil || x.creates != 1 || iterationReport(status)["iteration_complete"] != false || !strings.Contains(value.String(status["error"]), "review cycle budget exhausted") || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 0 {
+		t.Fatal("actual selected iteration reset the original budget", status, err, x.f.calls)
+	}
+	if x.f.calls[x.f.id+"/implementation"] != 1 || x.f.calls[x.f.id+"/commit-preparation"] != 1 || x.created["draft"] != true {
+		t.Fatal("exhaustion replaced originals or released draft", status, x.f.calls)
 	}
 }

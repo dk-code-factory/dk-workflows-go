@@ -638,15 +638,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		// the original develop invocation and admission; do not manufacture a new
 		// PR workflow or accept a caller-supplied continuation identity.
 		effectivePR := *pr
+		runtimeRepository := *repo
+		developmentRepository := ""
 		if request.Invocation.Skill == config.DevelopSkill {
 			original, err := plugin.RetainedDevelopment(loc, request.ID)
 			if err != nil {
 				return err
 			}
 			effectivePR = original.LinkedPR
+			developmentRepository = original.SelectedDevelopment.Repository
+			if effectivePR != "" {
+				runtimeRepository = original.LinkedRepository
+			}
 		}
-		host := strings.Split(strings.TrimPrefix(*repo, "remote:"), "/")[0]
-		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: *repo, PR: effectivePR, Directory: *directory}
+		host := strings.Split(strings.TrimPrefix(runtimeRepository, "remote:"), "/")[0]
+		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: runtimeRepository, DevelopmentRepository: developmentRepository, PR: effectivePR, Directory: *directory}
 		controller.Workspace = managedWorkspace
 		controller.Validation = &workflow.ValidationBroker{Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, GoTests: true, ReuseContract: *reuseContract}
 		recovery := &workflow.RecoveryState{}
@@ -664,7 +670,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			var store *tasks.Store
 			var e error
 			if effectivePR != "" {
-				store, e = tasks.New(loc, *repo, effectivePR, *directory)
+				store, e = tasks.New(loc, runtimeRepository, effectivePR, *directory)
 			} else {
 				store, e = tasks.NewImplementationStore(loc, *repo, "", *directory)
 			}

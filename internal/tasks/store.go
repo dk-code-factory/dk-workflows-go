@@ -164,6 +164,9 @@ func (s *Store) Read() (value.Map, error) {
 	if err := s.validateProjectExecutions(m); err != nil {
 		return nil, err
 	}
+	if err := s.validateDevelopmentReservations(m); err != nil {
+		return nil, err
+	}
 	return m, nil
 }
 
@@ -178,6 +181,9 @@ func (s *Store) Initialize(ctx context.Context) error {
 	defer unlock()
 	m, err := s.Read()
 	if err != nil {
+		return err
+	}
+	if err := s.checkDevelopmentBudget(m); err != nil {
 		return err
 	}
 	if _, err = os.Lstat(s.Manifest()); err == nil {
@@ -198,6 +204,9 @@ func (s *Store) transaction(ctx context.Context, fn func(value.Map) error) error
 	defer unlock()
 	m, e := s.Read()
 	if e != nil {
+		return e
+	}
+	if e = s.checkDevelopmentBudget(m); e != nil {
 		return e
 	}
 	if e = fn(m); e != nil {
@@ -470,7 +479,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		} else if o.Recover != "" {
 			return errors.New("recovery id is not active")
 		}
-		if e := reserve(m, c, o); e != nil {
+		if e := s.reserveBudget(ctx, m, c, o, true); e != nil {
 			return e
 		}
 		var run, cycle any
@@ -810,7 +819,7 @@ func (s *Store) CheckContinuation(key string, o StartOptions) error {
 	} else if o.Recover != "" {
 		return errors.New("recovery id is not active")
 	}
-	return reserve(m, Capture{Key: key, Fingerprint: fingerprint, Components: components, Subject: s.Subject}, o)
+	return s.reserveBudget(context.Background(), m, Capture{Key: key, Fingerprint: fingerprint, Components: components, Subject: s.Subject}, o, false)
 }
 
 // ValidateOriginal checks historical evidence without claiming current-input

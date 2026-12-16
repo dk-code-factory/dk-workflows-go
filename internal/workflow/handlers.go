@@ -31,6 +31,10 @@ type Runtime struct {
 	Workspace                 *gitstate.Workspace
 	Effects                   *tasks.Store
 	Validation                *ValidationBroker
+
+	// DevelopmentRepository preserves the immutable pre-PR settings scope when
+	// an originless checkout acquires a canonical PR runtime binding.
+	DevelopmentRepository string
 }
 
 func (r *Runtime) Bind() {
@@ -486,7 +490,7 @@ func (r *Runtime) RefreshSetupContext(ctx context.Context, request Request) (Req
 	if r.Directory == "" {
 		return request, nil
 	}
-	inventory, err := r.Engine.Config.InspectGoverningSetup(ctx, r.Directory, r.Repository, r.Engine.Upstream, request.Validation)
+	inventory, err := r.Engine.Config.InspectGoverningSetup(ctx, r.Directory, r.developmentRepository(), r.Engine.Upstream, request.Validation)
 	if err != nil {
 		return request, err
 	}

@@ -369,7 +369,10 @@ func (m *Manager) loop() {
 			}
 		}
 		id, in := j.r.ID, j.r.Input
-		initial := value.Clone(value.Obj(value.Obj(j.r.Result["report"])["initial_publication"]))
+		var initial value.Map
+		if prior := value.Obj(value.Obj(j.r.Result["report"])["initial_publication"]); prior != nil {
+			initial = value.Clone(prior).(value.Map)
+		}
 		in.SelectedDevelopment = j.r.Development
 		if j.r.DevelopmentPR != nil {
 			in.LinkedPR = j.r.DevelopmentPR.URL
@@ -421,7 +424,7 @@ func (m *Manager) loop() {
 					}
 					j.mu.Unlock()
 					if err == nil {
-						initial = value.Clone(value.Obj(value.Obj(result["report"])["initial_publication"]))
+						initial = value.Clone(value.Obj(value.Obj(result["report"])["initial_publication"])).(value.Map)
 						in.LinkedPR, in.LinkedRepository = linked.URL, linked.Repository
 						control, openErr := tasks.OpenWorkflow(m.locations, id, in.Directory)
 						err = openErr

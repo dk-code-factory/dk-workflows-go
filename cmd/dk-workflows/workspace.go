@@ -36,6 +36,9 @@ func runWorkspace(ctx context.Context, loc storage.Locations, input value.Map, r
 		// before workspace admission, including after interrupted application.
 		subjects = append([]string{}, subjects...)
 		subjects[1] = original.LinkedPR
+		if original.LinkedPR != "" {
+			subjects[0] = original.LinkedRepository
+		}
 	}
 	source := value.String(binding["source"])
 	workspace, err := gitstate.OpenWorkspace(loc, id, source, value.String(binding["identity"]))

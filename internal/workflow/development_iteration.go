@@ -12,7 +12,7 @@ import (
 )
 
 // The manager saves the association before re-entering Develop. This child uses
-// the original control and native budget namespace; it is never a new admission.
+// the original control and budget owner; PR-native results keep their PR subject.
 // Its selected route, tasks, validation and finalizers run through the ordinary
 // engine, including unsupported-controller and native recovery boundaries.
 func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Request, original plugin.Input) (Outcome, error) {
@@ -48,6 +48,10 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 		return blocked(nil), err
 	}
 	out, runErr := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
+	// A child can observe a terminal lifecycle before it creates a checkpoint.
+	// Persist that observation even if an external actor restores the PR before
+	// the independent final read below.
+	runErr = plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, runErr)
 	// Observe again even after failure. Historical receipts never establish the
 	// current PR lifecycle, and unavailable readback cannot release readiness.
 	fresh, boundaryErr := r.ObserveBoundary(ctx, "semantic", child)

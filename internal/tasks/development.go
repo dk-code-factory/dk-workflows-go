@@ -24,13 +24,16 @@ func (s *Store) BindDevelopment(ctx context.Context, id, repository string) erro
 			return errors.New("PR already binds another development origin")
 		}
 		m["go_development_origin"] = origin
-		return nil
+		return s.bindDevelopmentBudget(ctx, m, origin)
 	})
 }
 
 func (s *Store) DevelopmentOrigin() (value.Map, error) {
 	m, err := s.Read()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkDevelopmentBudget(m); err != nil {
 		return nil, err
 	}
 	return developmentOrigin(m)

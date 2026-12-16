@@ -121,7 +121,12 @@ configured ownership route schedules its actual tasks and finalizers under the
 stable `<original-id>/pr-iteration` namespace in the original workflow control.
 PR tasks use the existing PR manifest and original development-origin reference;
 the pre-PR implementation and alternatives originals stay in their original store.
-No second request, alternatives comparison or budget is created.
+The original repository manifest owns the consumed run allowances. The PR
+manifest binds that owner through its retained development origin; its native
+claims reserve against the original manifest before they are saved. Compact
+reservation receipts reconcile interruption between those writes without charging
+the same attempt twice. Original limits and explicit allowance history remain
+binding across restart. No second request or alternatives comparison is created.
 
 Configure the selected route and its tasks/finalizers through the ordinary
 `dk-pr-iter` and `dk-pr-fix` settings. The original development validation profile,

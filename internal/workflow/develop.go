@@ -142,7 +142,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		if behavior == "resolution" {
 			behavior = "selection"
 		}
-		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Instructions: instruction, Agent: request.Invocation.Agent, Required: true}, r.Repository, r.Engine.Upstream)
+		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Instructions: instruction, Agent: request.Invocation.Agent, Required: true}, r.developmentRepository(), r.Engine.Upstream)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -762,6 +762,7 @@ func (r *Runtime) verifyDevelopmentStageGoverning(ctx context.Context, ref value
 	if r.PR != "" {
 		original := *r
 		original.PR = ""
+		original.Repository = r.developmentRepository()
 		return original.verifyDevelopmentStageGoverning(ctx, ref, validation)
 	}
 	pin := value.Obj(ref["governing"])
@@ -802,17 +803,17 @@ func (r *Runtime) verifyDevelopmentStageGoverning(ctx context.Context, ref value
 // Only relevant alternatives options and effective phase controls participate;
 // the original agent/assignment remains pinned instead of replacing live input.
 func (r *Runtime) developmentControls(agent value.Map) (config.Effective, value.Map, error) {
-	settings, err := r.Engine.Config.Effective("dk-workflows:dk-issue-alternatives", r.Repository, r.Engine.Upstream, nil)
+	settings, err := r.Engine.Config.Effective("dk-workflows:dk-issue-alternatives", r.developmentRepository(), r.Engine.Upstream, nil)
 	if err != nil {
 		return settings, nil, err
 	}
 	phases := value.Map{}
 	for _, phase := range []string{"assessment", "comparison", "selection"} {
-		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: agent, Required: true}, r.Repository, r.Engine.Upstream)
+		call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: agent, Required: true}, r.developmentRepository(), r.Engine.Upstream)
 		if err != nil {
 			return settings, nil, err
 		}
-		behavior, err := r.Engine.Config.Behavior(call.Skill, phase, r.Repository, r.Engine.Upstream, call.Behavior, call.Options)
+		behavior, err := r.Engine.Config.Behavior(call.Skill, phase, r.developmentRepository(), r.Engine.Upstream, call.Behavior, call.Options)
 		if err != nil {
 			return settings, nil, err
 		}
@@ -834,4 +835,11 @@ func (r *Runtime) verifyDevelopmentControls(proof value.Map) error {
 		return errors.New("consumed alternatives options/behavior changed; needs-refresh")
 	}
 	return nil
+}
+
+func (r *Runtime) developmentRepository() string {
+	if r.DevelopmentRepository != "" {
+		return r.DevelopmentRepository
+	}
+	return r.Repository
 }
