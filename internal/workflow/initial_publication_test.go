@@ -515,6 +515,276 @@ func TestInitialPublicationOneShotTerminalAndAncillaryStops(t *testing.T) {
 		}
 	}
 }
+func TestInitialPublicationMalformedSourceRefRemainsUncertain(t *testing.T) {
+	for _, window := range []string{"native", "receipt", "association"} {
+		t.Run(window, func(t *testing.T) {
+			t.Parallel()
+			x := newInitialFixture(t)
+			armed, fired := window != "association", false
+			mutate := func(raw value.Map) error {
+				if armed && !fired {
+					fired = true
+					value.Obj(raw["head"])["ref"] = ""
+				}
+				return nil
+			}
+			if window == "native" {
+				x.postMutation = mutate
+			} else {
+				x.readMutation = mutate
+			}
+			if window == "association" {
+				x.f.afterDevelop = func(_ *Runtime, out Outcome) error {
+					if initial := value.Obj(out.Report["initial_publication"]); initial["initial_publication_complete"] != true {
+						return errors.New("association did not reach verified publication")
+					}
+					armed = true
+					return nil
+				}
+			}
+			status, err := x.f.run(nil)
+			if err != nil || !fired || initialReport(status)["initial_publication_complete"] == true {
+				t.Fatal("malformed source ref accepted", status, err)
+			}
+			control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := storage.Read(filepath.Join(control.Root, "control.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if before["go_initial_publication_stop"] != nil {
+				t.Fatal("malformed ref permanently consumed original authority", before)
+			}
+			calls, ops := value.Clone(x.f.calls), x.operations(t)
+			x.postMutation, x.readMutation, x.f.afterDevelop = nil, nil, nil
+			for i := 0; i < 2; i++ {
+				status, err = x.f.run(&tasks.Continuation{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (initialReport(status)["initial_publication_complete"] == true) != (window != "native") {
+					t.Fatal("restoration lost original result uncertainty", window, status)
+				}
+			}
+			after, err := storage.Read(filepath.Join(control.Root, "control.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after["go_initial_publication_stop"] != nil || x.creates != 1 || !value.Equal(x.f.calls, calls) || !value.Equal(before["tasks"], after["tasks"]) {
+				t.Fatal("malformed recovery replayed or changed original tasks", status, after)
+			}
+			current := x.operations(t)
+			if len(current) != len(ops) {
+				t.Fatal("restoration replaced original operations", ops, current)
+			}
+			for i, op := range ops {
+				for _, field := range []string{"operation_id", "request", "request_hash", "intent", "response"} {
+					if !value.Equal(op[field], current[i][field]) {
+						t.Fatal("restoration changed original publication identity", field, op, current[i])
+					}
+				}
+			}
+		})
+	}
+}
+
+func newInitialSelectedDecisionFixture(t *testing.T, liveSource bool) (*initialFixture, value.Map) {
+	t.Helper()
+	x := newInitialFixture(t)
+	live := value.Map{"id": 123, "body": "capability snapshot", "updated_at": "2026-12-15T00:00:00Z", "user": value.Map{"id": 7}}
+	api := x.f.api()
+	x.f.apiOverride = func() github.API {
+		return issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			if method == "GET" && path == "repos/o/r/issues/comments/123" {
+				return value.Clone(live), nil
+			}
+			return api.Call(ctx, method, path, body)
+		})
+	}
+	setup := x.f.runtimeSetup
+	seeded := false
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := setup(r); err != nil {
+			return err
+		}
+		if seeded {
+			return nil
+		}
+		seeded = true
+		s, err := r.decisionStore()
+		if err != nil {
+			return err
+		}
+		if _, err = s.PutArea(context.Background(), "", decisions.Area{ID: "capability", Revision: 1, Name: "capability snapshot", Description: "capability snapshot", Includes: []string{"capability snapshot"}, ConfusedWith: []string{}}); err != nil {
+			return err
+		}
+		source := decisions.Source{ID: "implementation-selection-proof", Kind: "user", Author: "user:fixture", CheckedAt: "2026-12-15T00:00:00Z"}
+		data := []byte("capability snapshot")
+		if liveSource {
+			source.Kind = "comment"
+			source.Author = "github:7"
+			source.Endpoint = "repos/o/r/issues/comments/123"
+			var err error
+			data, err = value.Canonical(live)
+			if err != nil {
+				return err
+			}
+		}
+		src, err := s.Capture(context.Background(), source, data)
+		if err != nil {
+			return err
+		}
+		d := decisions.Decision{ID: "implementation-selection", Revision: 1, Constraint: "capability snapshot", Rationale: "capability snapshot", UnsafeSimplification: "capability snapshot", Consequence: "capability snapshot", Scope: decisions.Scope{Statement: "capability snapshot", Clauses: []decisions.Clause{{Areas: []decisions.AreaRef{{ID: "capability", Revision: 1}}, Conditions: []string{"capability"}}}}, Status: "provisional", Sources: []string{src.ID}, DiscoveredAt: "2026-12-15T00:00:00Z"}
+		if _, err = s.PutDecision(context.Background(), "", d); err != nil {
+			return err
+		}
+		_, err = s.Update(context.Background(), "", func(c *decisions.Catalog) error { c.Coverage.Candidates[d.ID] = "accepted"; return nil })
+		return err
+	}
+	return x, live
+}
+
+func TestInitialPublicationRecoveryRevalidatesImplementationSelections(t *testing.T) {
+	for _, change := range []string{"catalog-rationale", "live-source"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			x, live := newInitialSelectedDecisionFixture(t, change == "live-source")
+			x.lost = true
+			status, err := x.f.run(nil)
+			if err != nil || x.creates != 1 {
+				t.Fatal("initial native setup failed", status, err)
+			}
+			selected := value.Obj(value.Obj(x.f.observed[x.f.id+"/implementation"]["inputs"])["repository_decisions"])
+			if !strings.Contains(fmt.Sprint(selected["commitments"]), "implementation-selection") {
+				t.Fatal("implementation did not consume selective decision", selected)
+			}
+			for id, assignment := range x.f.observed {
+				if strings.Contains(id, "/issue-alternatives/") && strings.Contains(fmt.Sprint(value.Obj(assignment["inputs"])["repository_decisions"]), "implementation-selection") {
+					t.Fatal("decision was not implementation-only", id, assignment)
+				}
+			}
+			s, err := x.f.last.decisionStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			catalogBefore, err := s.Read("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change == "live-source" {
+				live["body"] = "capability snapshot changed"
+				live["updated_at"] = "2026-12-16T00:00:00Z"
+			} else {
+				d := catalogBefore.Decisions["implementation-selection"][0]
+				d.Revision++
+				d.Rationale = "capability rationale revised"
+				if _, err = s.PutDecision(context.Background(), "", d); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = s.Update(context.Background(), "", func(c *decisions.Catalog) error { c.Coverage.Candidates[d.ID] = "accepted"; return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			catalogAfter, err := s.Read("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change == "live-source" && !value.Equal(catalogBefore, catalogAfter) {
+				t.Fatal("live source stimulus changed catalogue")
+			}
+
+			before, err := x.f.last.Effects.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, ops := value.Clone(x.f.calls), x.operations(t)
+			x.lost = false
+			for i := 0; i < 2; i++ {
+				status, err = x.f.run(&tasks.Continuation{})
+				if err != nil || initialReport(status)["initial_publication_complete"] == true {
+					t.Fatal("changed consumed implementation decision escaped publication recovery", status, err)
+				}
+				if !strings.Contains(value.String(status["error"]), "original publication implementation") {
+					t.Fatal("denial did not revalidate original implementation", status)
+				}
+			}
+			after, err := x.f.last.Effects.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !value.Equal(before, after) || !value.Equal(calls, x.f.calls) || !value.Equal(ops, x.operations(t)) || x.creates != 1 {
+				t.Fatal("freshness denial replayed or mutated original history", status)
+			}
+			if change == "live-source" {
+				observed, err := s.Read("")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !observed.Sources["implementation-selection-proof"].Stale || observed.Coverage.Candidates["implementation-selection"] != "origins" {
+					t.Fatal("changed original proof did not retain reassessment obligation", observed)
+				}
+				live["body"], live["updated_at"] = "capability snapshot", "2026-12-15T00:00:00Z"
+				for i := 0; i < 2; i++ {
+					status, err = x.f.run(&tasks.Continuation{})
+					if err != nil || initialReport(status)["initial_publication_complete"] == true || x.creates != 1 || !value.Equal(calls, x.f.calls) {
+						t.Fatal("restoration silently renewed observed-stale source authority", status, err)
+					}
+				}
+			}
+
+		})
+	}
+}
+
+func TestInitialPublicationRechecksConsumedSourceAtNativeBoundaries(t *testing.T) {
+	for _, phase := range []string{"before-prepare", "before-draft-check", "after-native-result"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			x, live := newInitialSelectedDecisionFixture(t, true)
+			fired := false
+			x.f.beforeDevelop = func(r *Runtime) {
+				r.initialPublicationFault = func(observed string) error {
+					if observed == phase && !fired && (phase != "after-native-result" || x.creates == 1) {
+						fired = true
+						live["body"] = "changed external proof"
+						live["updated_at"] = "2026-12-16T00:00:00Z"
+					}
+					return nil
+				}
+			}
+			status, err := x.f.run(nil)
+			expected := 0
+			if phase == "after-native-result" {
+				expected = 1
+			}
+			if err != nil || !fired || x.creates != expected || initialReport(status)["initial_publication_complete"] == true || !strings.Contains(value.String(status["error"]), "original publication implementation") {
+				t.Fatal("native boundary ignored consumed live source", status, err, x.creates)
+			}
+			before, err := x.f.last.Effects.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls, ops := value.Clone(x.f.calls), x.operations(t)
+			x.f.beforeDevelop = nil
+			for i := 0; i < 2; i++ {
+				status, err = x.f.run(&tasks.Continuation{})
+				if err != nil || initialReport(status)["initial_publication_complete"] == true {
+					t.Fatal("stale native-boundary evidence became accepted", status, err)
+				}
+			}
+			after, err := x.f.last.Effects.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !value.Equal(before, after) || !value.Equal(calls, x.f.calls) || !value.Equal(ops, x.operations(t)) || x.creates != expected {
+				t.Fatal("source freshness block replayed or reset original work", status)
+			}
+		})
+	}
+}
+
 func TestInitialPublicationNativeReceiptGapRecovery(t *testing.T) {
 	for _, kind := range []string{"push", "create"} {
 		t.Run(kind, func(t *testing.T) {

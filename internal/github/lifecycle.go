@@ -49,6 +49,8 @@ func active(p Pull) error {
 // ObservePullMetadata classifies one actual returned PR object before unrelated
 // payload checks or target reads can discard a complete terminal observation.
 // Missing/malformed source or lifecycle fields remain unknown, not deletion.
+// An empty source ref with a non-null repository is malformed; a validated
+// explicit null source repository is deletion evidence.
 func ObservePullMetadata(repository, pr string, raw any) (Pull, error) {
 	p, err := decodePullMetadata(repository, pr, raw)
 	if err != nil {

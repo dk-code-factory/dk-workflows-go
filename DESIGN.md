@@ -1404,6 +1404,14 @@ gates. It never invents a PR identity to enter those controllers. Go verifies
 current open-draft source/base/head readback before manager association, retaining
 the original development ID, native task proofs and consumed allowances.
 
+Publication authority also revalidates the exact captured implementation setup
+and its original decision/knowledge query at send and reconciliation boundaries.
+The current managed result must name the commit plan's original native result;
+its applied source intents bind the consumed query and selection. Revision or
+live-proof changes block acceptance without replaying semantics or renewing
+allowances. Accepted source/commit/integration receipts retain their separate
+continuity roles instead of becoming new semantic input snapshots.
+
 The journal owns immutable dispatch intent and a bounded original native-result
 artifact; compact response references and a sealed original receipt avoid
 reconstructing or repeating uncertain sends. Missing attribution cannot be
@@ -1416,7 +1424,9 @@ association therefore retain observed closure, merge or source deletion even
 when payloads disagree, ancillary reads fail, or the next response is restored.
 Second native ref reads also retain observed deletion. Malformed/foreign subjects,
 missing lifecycle/source fields and transport errors remain unknown rather than
-known stops. General PR evidence callers retain metadata-plus-target semantics.
+known stops. An empty source ref with a non-null repository is malformed; a
+validated explicit null source repository is deletion evidence. General PR
+evidence callers retain metadata-plus-target semantics.
 Restoring external state cannot revive stopped authority. Original authorized
 first-ref absence remains distinct.
 Current reads and Git leases cannot create a cross-service transaction or exclude

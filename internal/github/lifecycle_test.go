@@ -139,7 +139,7 @@ func TestLifecycleTerminalMetadataPrecedesAncillaryFailure(t *testing.T) {
 		}
 	})
 	for _, phase := range []string{"initial", "fresh"} {
-		for _, state := range []string{"closed", "merged", "merged-open", "deleted", "unavailable-only", "malformed", "missing-source", "malformed-source", "missing-state", "wrong-subject", "transport-terminal"} {
+		for _, state := range []string{"closed", "merged", "merged-open", "deleted", "unavailable-only", "malformed", "missing-source", "malformed-source", "missing-state", "empty-ref", "missing-ref", "nonstring-ref", "wrong-subject", "transport-terminal"} {
 			t.Run(phase+"/"+state, func(t *testing.T) {
 				reads, targets := 0, 0
 				terminalRead := 1
@@ -172,6 +172,12 @@ func TestLifecycleTerminalMetadataPrecedesAncillaryFailure(t *testing.T) {
 							case "malformed-source":
 								raw["state"] = "closed"
 								value.Obj(raw["head"])["repo"] = value.Map{}
+							case "empty-ref":
+								value.Obj(raw["head"])["ref"] = ""
+							case "missing-ref":
+								delete(value.Obj(raw["head"]), "ref")
+							case "nonstring-ref":
+								value.Obj(raw["head"])["ref"] = 7
 							case "missing-state":
 								delete(raw, "state")
 							case "wrong-subject":

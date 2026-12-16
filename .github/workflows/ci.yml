@@ -27,7 +27,8 @@ jobs:
   test:
     name: Go ${{ matrix.go }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Full race coverage runs multiple bounded commands and verification steps.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && matrix.go == 'stable' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:

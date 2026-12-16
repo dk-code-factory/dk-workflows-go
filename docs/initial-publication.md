@@ -75,7 +75,13 @@ repository/source branch, base branch and verified first-code head. The manager
 then binds that PR to the original development identity and task history. The
 original request still has no invented earlier PR. Original native results,
 commit receipts and consumed retry/cycle allowances survive association and
-repeated continuation. Provider success, a branch push, a PR number or a closed,
+repeated continuation. Publication authority revalidates the implementation's
+captured setup and exact original decision/knowledge query before sends and
+receipt reconciliation. A changed selected revision or live source proof blocks
+acceptance even if alternatives consumed different evidence. Missing query or
+native attribution stays restrictive. Accepted commit and integration receipts
+remain separate source-continuity proofs; they do not create new implementation
+inputs or reset reassessment allowances. Provider success, a branch push, a PR number or a closed,
 merged, ready or mismatched PR cannot establish completion.
 
 Complete, valid metadata for the original PR establishes an observed closure,
@@ -86,7 +92,9 @@ A later payload mismatch, target-read error or restored response cannot erase
 that stop. A second native ref read can also observe a previously present branch
 being deleted. Reopening or recreation cannot revive the original authority.
 Malformed or foreign subjects, missing lifecycle/source fields and transport
-errors remain unknown; they do not establish a terminal stop. General PR evidence
+errors remain unknown; they do not establish a terminal stop. An empty source
+ref with a present source repository is malformed. A validated explicit null
+source repository establishes deletion. General PR evidence
 reads still report target-ref errors with their returned metadata. Original
 first-push absence remains separate.
 Permission loss and unavailable API/readback remain blocked or uncertain.

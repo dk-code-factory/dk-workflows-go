@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
@@ -120,6 +121,9 @@ func (p *initialPublication) authority(ctx context.Context, operation value.Map)
 		return err
 	}
 	if err = r.Engine.DevelopmentGate(ctx, p.request); err != nil {
+		return err
+	}
+	if _, err = r.verifyInitialImplementationContext(ctx, p.request, p.plan); err != nil {
 		return err
 	}
 	if err = r.verifyCommitAssessment(ctx, p.plan); err != nil {
@@ -720,6 +724,95 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 
 var _ publication.Publisher = (*initialPublication)(nil)
 
+// verifyInitialImplementationContext revalidates the actual original selection
+// at publication/recovery boundaries. Original native/assignment evidence is
+// immutable; current evidence neither replaces it nor authorizes semantic replay.
+func (r *Runtime) verifyInitialImplementationContext(ctx context.Context, request Request, plan gitstate.CommitPlan) (value.Map, error) {
+	if r.Effects == nil {
+		return nil, errors.New("original implementation task store unavailable")
+	}
+	var err error
+	if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, request.ID+"/implementation", plan.Implementation); err != nil {
+		return nil, err
+	}
+	manifest, err := r.Effects.Read()
+	if err != nil {
+		return nil, err
+	}
+	key := tasks.Key(r.Effects.Subject, request.ID+"/implementation", "dk-workflows-go:leaf", nil)
+	entry := value.Obj(value.Obj(manifest["entries"])[key])
+	if err = r.Effects.ValidateOriginal(key, value.Obj(entry["result"])); err != nil {
+		return nil, err
+	}
+	saved, err := r.Effects.Saved(entry)
+	if err != nil {
+		return nil, err
+	}
+	terminal, err := restoredTerminal(saved, request.ID+"/implementation")
+	if err != nil || !terminal.Complete || !value.Equal(terminal.NativeEvidence, plan.Implementation) {
+		return nil, errors.Join(err, errors.New("commit plan no longer names the original managed implementation result"))
+	}
+	capture := tasks.Capture{Key: key, Subject: r.Effects.Subject, Components: value.Obj(entry["components"]), Fingerprint: value.String(saved["fingerprint"]), Cacheable: true}
+	assignment, err := r.Effects.CapturedAssignment(capture)
+	if err != nil {
+		return nil, err
+	}
+	inputs := value.Obj(value.Obj(assignment["request"])["inputs"])
+
+	// Refresh the exact captured setup and decision query. Owned commits and
+	// accepted external integration have their own current workspace proofs;
+	// do not recapture their source tree as a new semantic implementation input.
+	var implementation Request
+	if err = policies.Decode(assignment["request"], &implementation); err != nil {
+		return nil, err
+	}
+	if implementation.ID != request.ID+"/implementation" || implementation.Role != "implementation" {
+		return nil, errors.New("original publication implementation assignment identity changed")
+	}
+	implementation.Validation, implementation.ValidationProfile = request.Validation, request.ValidationProfile
+	implementation.DecisionPolicies = request.DecisionPolicies
+	fresh, err := r.RefreshSetupContext(ctx, implementation)
+	if err != nil {
+		return nil, fmt.Errorf("original publication implementation setup needs-refresh: %w", err)
+	}
+	if !value.Equal(inputs["repository_setup"], fresh.Inputs["repository_setup"]) {
+		return nil, errors.New("original publication implementation repository_setup changed; explicit reassessment required")
+	}
+	if consumed, selected := inputs["repository_decisions"]; selected {
+		_, rows, err := r.Effects.SourceEditState(key)
+		if err != nil {
+			return nil, err
+		}
+		var original value.Map
+		for _, row := range rows {
+			envelope := value.Obj(row["envelope"])
+			if envelope["fingerprint"] != capture.Fingerprint || value.Obj(row["observation"])["disposition"] != "applied" {
+				continue
+			}
+			context := value.Obj(value.Obj(envelope["intent"])["original_decision_context"])
+			if context == nil || !value.Equal(context["version"], 1) || context["selection"] != value.MustDigest(consumed) || context["contents"] != decisionSelectionContents(consumed) || original != nil && !value.Equal(original, context) {
+				return nil, errors.New("original publication implementation decision query proof changed or missing")
+			}
+			original = context
+		}
+		if original == nil {
+			return nil, errors.New("original publication implementation decision query proof unavailable")
+		}
+		var query decisions.Query
+		if err = policies.Decode(original["query"], &query); err != nil {
+			return nil, err
+		}
+		fresh, err = r.resolveDecisionContext(ctx, implementation, query)
+		if err != nil {
+			return nil, fmt.Errorf("original publication implementation decisions/knowledge needs-refresh: %w", err)
+		}
+		if !value.Equal(consumed, fresh.Inputs["repository_decisions"]) {
+			return nil, errors.New("original publication implementation repository_decisions changed; explicit reassessment required")
+		}
+	}
+	return assignment, nil
+}
+
 // Reenter publication before replaying semantic or commit preparation. Original
 // implementation/candidate evidence stays immutable; changed requirements/design
 // still need the normal explicit bounded reassessment before this boundary.
@@ -739,23 +832,9 @@ func (r *Runtime) resumeInitialDevelopment(ctx context.Context, request Request,
 	if err != nil || state != "applied" {
 		return developmentBlocked(request, "draft", nil), true, errors.Join(err, errors.New("publication recovery lost original applied commit plan"))
 	}
-	if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, request.ID+"/implementation", plan.Implementation); err != nil {
-		return Outcome{}, true, err
-	}
-	manifest, err := r.Effects.Read()
+	assignment, err := r.verifyInitialImplementationContext(ctx, request, plan)
 	if err != nil {
-		return Outcome{}, true, err
-	}
-	key := tasks.Key(r.Effects.Subject, request.ID+"/implementation", "dk-workflows-go:leaf", nil)
-	entry := value.Obj(value.Obj(manifest["entries"])[key])
-	saved, err := r.Effects.Saved(entry)
-	if err != nil {
-		return Outcome{}, true, err
-	}
-	capture := tasks.Capture{Key: key, Subject: r.Effects.Subject, Components: value.Obj(entry["components"]), Fingerprint: value.String(saved["fingerprint"]), Cacheable: true}
-	assignment, err := r.Effects.CapturedAssignment(capture)
-	if err != nil {
-		return Outcome{}, true, err
+		return developmentBlocked(request, "draft", nil), true, err
 	}
 	inputs := value.Obj(value.Obj(assignment["request"])["inputs"])
 	for field, wanted := range (value.Map{"requirements": requirements, "alternatives_evidence": proof, "original_request": request.Invocation.Instructions}) {

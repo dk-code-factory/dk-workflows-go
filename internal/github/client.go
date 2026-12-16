@@ -223,7 +223,9 @@ func decodePullMetadata(repository, pr string, raw any) (Pull, error) {
 		subject, err := tasks.RepositoryIdentity(p.Host + "/" + p.HeadRepository)
 		sourceKnown = err == nil && strings.EqualFold(value.String(subject["repository"]), p.Host+"/"+p.HeadRepository)
 	}
-	p.lifecycleComplete = draftKnown && mergedKnown && headRefKnown && sourceKnown && (p.State == "open" || p.State == "closed")
+	// A null repository is explicit deletion evidence. An empty ref with a
+	// present repository is malformed metadata, not proof of branch absence.
+	p.lifecycleComplete = draftKnown && mergedKnown && headRefKnown && sourceKnown && (source == nil || p.HeadRef != "") && (p.State == "open" || p.State == "closed")
 	return p, nil
 }
 
