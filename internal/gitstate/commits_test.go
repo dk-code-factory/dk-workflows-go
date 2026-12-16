@@ -316,18 +316,40 @@ func TestCommitRewriteIncludesAcceptedDirtyTreeAndPreservesForeignIndex(t *testi
 	t.Parallel()
 	ctx := context.Background()
 	w, info, _ := workspaceFixture(t)
+	writeWorkspace(t, filepath.Join(info.Directory, "foreign"), "foreign staged\n")
+	if e := os.Chmod(filepath.Join(info.Directory, "foreign"), 0755); e != nil {
+		t.Fatal(e)
+	}
+	gitWorkspace(t, info.Directory, "add", "foreign")
+	gitWorkspace(t, info.Directory, "update-index", "--assume-unchanged", "foreign")
+	writeWorkspace(t, filepath.Join(info.Directory, "foreign"), "foreign working\n")
+	writeWorkspace(t, filepath.Join(info.Directory, "untracked"), "untracked\n")
+	writeWorkspace(t, filepath.Join(info.Directory, "ignored"), "ignored\n")
+	external := integrationExternal(t, w, info.Base, "external", "external\n")
+	ip, e := w.PlanIntegration(ctx, integrationSource(external, info.Base))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = w.ApplyIntegration(ctx, ip.ID, integrationAllow, nil); e != nil {
+		t.Fatal(e)
+	}
+	foreignIndex := gitWorkspace(t, info.Directory, "ls-files", "--stage", "-v", "--", "foreign")
 	before, e := w.Snapshot(ctx)
 	if e != nil {
 		t.Fatal(e)
 	}
 	writeWorkspace(t, filepath.Join(info.Directory, "new"), "one\ntwo\n")
-	after := snapWorkspace(t, info.Directory)
+	after, e := inspectWorkspaceWithModes(ctx, info.Directory, &before)
+	if e != nil {
+		t.Fatal(e)
+	}
 	if e = w.AcceptOwned(ctx, before, after, []string{"new"}); e != nil {
 		t.Fatal(e)
 	}
 	scope := commitScope(info.Base)
 	scope.Rules.MaxAddedLines = 1
 	groups := []RewriteGroup{{Sources: []string{"accepted-owned"}, Changes: []RewriteChange{{Path: "new", Content: "one\n", Mode: 0644}}, Message: "First accepted hunk\n"}, {Sources: []string{"accepted-owned"}, Changes: []RewriteChange{{Path: "new", Content: "one\ntwo\n", Mode: 0644}}, Message: "Second accepted hunk\n"}}
+	groups = append([]RewriteGroup{{Sources: []string{external}, Changes: []RewriteChange{{Path: "external", Content: "external\n", Mode: 0644}}, Message: "Retain original external\n\nCo-authored-by: Peer <peer@example.invalid>\n"}}, groups...)
 	p, e := w.PlanRewrite(ctx, scope, groups, value.Hash([]byte("scoped rewrite permission")), commitAllow)
 	if e != nil {
 		t.Fatal(e)
@@ -341,10 +363,25 @@ func TestCommitRewriteIncludesAcceptedDirtyTreeAndPreservesForeignIndex(t *testi
 	if got := gitWorkspace(t, info.Directory, "show", "HEAD:new"); got != "one\ntwo" {
 		t.Fatal(got)
 	}
-	if got := gitWorkspace(t, info.Directory, "diff", "--cached", "--name-only"); got != "" {
-		t.Fatal("owned index not updated", got)
+	if got := gitWorkspace(t, info.Directory, "diff", "--cached", "--name-only"); got != "foreign" {
+		t.Fatal("foreign staging lost or owned index not updated", got)
 	}
-	if len(p.Commits) != 2 || p.Before.Head != info.Base || p.OriginalHead == info.Base {
+	if got := gitWorkspace(t, info.Directory, "ls-files", "--stage", "-v", "--", "foreign"); got != foreignIndex {
+		t.Fatal("foreign index flags/blob/mode changed", got, foreignIndex)
+	}
+	for path, content := range map[string]string{"foreign": "foreign working\n", "untracked": "untracked\n", "ignored": "ignored\n"} {
+		raw, err := os.ReadFile(filepath.Join(info.Directory, path))
+		if err != nil || string(raw) != content {
+			t.Fatal(path, string(raw), err)
+		}
+	}
+	if physical, e := os.Stat(filepath.Join(info.Directory, "foreign")); e != nil || physical.Mode().Perm() != 0755 {
+		t.Fatal("foreign working mode changed", physical, e)
+	}
+	if got := gitWorkspace(t, info.Directory, "ls-tree", "-r", "--name-only", "HEAD"); strings.Contains(got, "foreign") || strings.Contains(got, "untracked") || strings.Contains(got, "ignored\n") {
+		t.Fatal("foreign content committed", got)
+	}
+	if len(p.Commits) != 3 || p.Before.Head != external || p.OriginalHead == info.Base {
 		t.Fatal("source mapping lost accepted uncommitted tree", p)
 	}
 }

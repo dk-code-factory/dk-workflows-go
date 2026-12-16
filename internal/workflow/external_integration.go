@@ -104,6 +104,16 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 	if err = github.RequireWriteAccess(ctx, r.API, pin.Pull); err != nil {
 		return pin, err
 	}
+	// Recognize only the exact unchanged published series replaced by a proven
+	// local authorized rewrite. New external pushes still follow integration.
+	if accepted, e := r.acceptPublishedRewrite(ctx, request, pin); e != nil {
+		return pin, e
+	} else if accepted {
+		if boundary != "editing" && boundary != "semantic" {
+			return pin, errors.New("authorized local rewrite awaits separately leased publication before remote-dependent work")
+		}
+		return pin, nil
+	}
 	// A broker already holding physical edit locks must not enter integration
 	// recursively. It still consumes this Request's live lifecycle authority and
 	// proves current remote objects reachable; new movement pauses this effect

@@ -23,9 +23,11 @@ type CommitGroup struct {
 	Message string   `json:"message"`
 }
 type CommitScope struct {
-	Task, Base, Governing string
-	Assessment            value.Map
-	Rules                 CommitRules
+	Task, Base, Governing      string
+	Assessment                 value.Map
+	Rules                      CommitRules
+	RewriteSources             map[string]string
+	PublishedHead, PullRequest string
 }
 type CommitPlan struct {
 	Assessment          value.Map         `json:"assessment,omitempty"`
@@ -46,6 +48,9 @@ type CommitPlan struct {
 	IndexBefore         string            `json:"index_before"`
 	IndexAfter          string            `json:"index_after"`
 	IndexMode           uint32            `json:"index_mode"`
+	RewriteSources      map[string]string `json:"rewrite_sources,omitempty"`
+	PublishedHead       string            `json:"published_head,omitempty"`
+	PullRequest         string            `json:"pull_request,omitempty"`
 	RewriteSource       string            `json:"rewrite_source,omitempty"`
 	RewriteGroups       []RewriteGroup    `json:"rewrite_groups,omitempty"`
 	Mapping             []RewriteMapping  `json:"mapping,omitempty"`
@@ -62,15 +67,33 @@ type commitRecord struct {
 type CommitGate func(context.Context, CommitPlan, string) error
 
 func (w *Workspace) commitPath(id string) string { return filepath.Join(w.root, "commits", id+".json") }
+
+const commitRecordLimit = 32 << 20
+
 func (w *Workspace) saveCommit(r commitRecord) error {
-	return storage.Write(w.commitPath(r.Plan.ID), r)
+	raw, e := value.Canonical(r)
+	if e != nil {
+		return e
+	}
+	// All supported disposition strings are plain ASCII; reserve the longest
+	// state's encoded width so an admitted record fits every recovery write too.
+	switch r.State {
+	case "prepared", "applying", "applied", "not-applied", "uncertain":
+	default:
+		return errors.New("unknown commit disposition")
+	}
+	largest := len(raw) + 1 + len("not-applied") - len(r.State)
+	if len(raw)+1 > commitRecordLimit || largest > commitRecordLimit {
+		return errors.New("encoded commit preparation exceeds retained record limit")
+	}
+	return storage.Atomic(w.commitPath(r.Plan.ID), append(raw, '\n'))
 }
 func (w *Workspace) loadCommit(id string) (commitRecord, error) {
 	var r commitRecord
 	if !workspaceDigest.MatchString(id) {
 		return r, errors.New("invalid commit preparation identity")
 	}
-	raw, _, e := storage.ReadRegular(w.commitPath(id), 32<<20)
+	raw, _, e := storage.ReadRegular(w.commitPath(id), commitRecordLimit)
 	if e != nil {
 		return r, e
 	}
@@ -456,23 +479,22 @@ func (w *Workspace) ApplyCommits(ctx context.Context, id string, gate CommitGate
 	}
 	// The native index lock prevents cooperating Git writers between the final
 	// observation and index installation. Ref mutation is independently exact CAS.
-	lock, e := os.OpenFile(indexPath+".lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, os.FileMode(p.IndexMode))
-	if e != nil {
-		return p, e
-	}
-	defer func() { lock.Close(); os.Remove(indexPath + ".lock") }()
 	post, _, e := readCommitIndex(w.commitIndexPath(p.IndexAfter))
 	if e != nil || value.Hash(post) != p.IndexAfter {
 		return p, errors.New("missing original prepared index")
 	}
-	if e = lock.Chmod(os.FileMode(p.IndexMode)); e != nil {
+	lock, e := w.createCommitIndexLock(indexPath, p, post, fault)
+	if e != nil {
 		return p, e
 	}
-	if _, e = lock.Write(post); e != nil {
-		return p, e
-	}
-	if e = lock.Sync(); e != nil {
-		return p, e
+	defer func() {
+		_ = cleanupCommitIndexLock(lock, indexPath, p)
+		_ = lock.Close()
+	}()
+	if fault != nil {
+		if e = fault("after-lock"); e != nil {
+			return p, e
+		}
 	}
 	record.State = "applying"
 	if e = w.saveCommit(record); e != nil {
@@ -497,6 +519,9 @@ func (w *Workspace) ApplyCommits(ctx context.Context, id string, gate CommitGate
 	if e != nil || !value.Equal(current, p.Before) {
 		return p, errors.New("commit source changed immediately before ref effect")
 	}
+	if e = verifyCommitIndexLock(lock, indexPath, p); e != nil {
+		return p, e
+	}
 	if _, e = controllerGit(ctx, r.Directory, "", nil, "update-ref", "-m", "dk-workflows commit "+p.ID, p.Before.Ref, p.After.Head, p.Before.Head); e != nil {
 		return p, e
 	}
@@ -505,7 +530,7 @@ func (w *Workspace) ApplyCommits(ctx context.Context, id string, gate CommitGate
 			return p, e
 		}
 	}
-	if e = lock.Close(); e != nil {
+	if e = verifyCommitIndexLock(lock, indexPath, p); e != nil {
 		return p, e
 	}
 	if e = os.Rename(indexPath+".lock", indexPath); e != nil {
@@ -552,8 +577,9 @@ func (w *Workspace) acceptCommits(ctx context.Context, r *workspaceRecord, recor
 	return storage.Write(filepath.Join(w.root, "workspace.json"), *r)
 }
 
-// ReconcileCommits never writes Git, index or working files. A mixed ref/index
-// effect remains uncertain; a completed exact postimage closes receipt gaps.
+// ReconcileCommits never changes refs, index bytes or working files. It may
+// retire a proven dead controller lock after an exact pre/postimage; mixed
+// ref/index effects remain uncertain and retain their lock evidence.
 func (w *Workspace) ReconcileCommits(ctx context.Context) (CommitPlan, string, error) {
 	var p CommitPlan
 	unlock, e := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
@@ -574,7 +600,11 @@ func (w *Workspace) ReconcileCommits(ctx context.Context) (CommitPlan, string, e
 	}
 	p = record.Plan
 	if record.State == "applied" || record.State == "prepared" || record.State == "not-applied" {
-		return p, record.State, nil
+		if _, err := os.Lstat(commitIndexOwner(filepath.Join(r.GitDirectory, "index"), p.ID)); errors.Is(err, os.ErrNotExist) {
+			return p, record.State, nil
+		} else if err != nil {
+			return p, "uncertain", err
+		}
 	}
 	if e = w.verifyIdentity(ctx, r); e != nil {
 		return p, "uncertain", e
@@ -612,6 +642,11 @@ func (w *Workspace) ReconcileCommits(ctx context.Context) (CommitPlan, string, e
 			record.State = "not-applied"
 		} else {
 			record.State = "uncertain"
+		}
+	}
+	if record.State != "uncertain" {
+		if e = w.retireCommitIndexLock(ctx, filepath.Join(r.GitDirectory, "index"), p); e != nil {
+			return p, "uncertain", e
 		}
 	}
 	if e = w.saveCommit(record); e != nil {

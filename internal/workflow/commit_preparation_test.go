@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -76,6 +77,12 @@ func TestCommitControllerConfiguredGroupsAndAllOwnedKinds(t *testing.T) {
 	}
 }
 func TestCommitControllerSeparatelyAuthorizedRewriteActualGit(t *testing.T) {
+	testCommitControllerRewrite(t, false)
+}
+func TestCommitControllerAssociatedPRRewriteAndExternalMovement(t *testing.T) {
+	testCommitControllerRewrite(t, true)
+}
+func testCommitControllerRewrite(t *testing.T, associated bool) {
 	f := newIssueAlternativeFixture(t)
 	f.implement = true
 	f.bound = true
@@ -83,37 +90,73 @@ func TestCommitControllerSeparatelyAuthorizedRewriteActualGit(t *testing.T) {
 	f.policy = &policies.Policy{ID: "history-rewrite", Source: policies.Source{Kind: "request", Quote: "Ask before rewriting commit history."}, Instruction: "Ask before rewriting commit history.", Scope: policies.Scope{Tasks: []string{"commit-preparation"}, Modes: []string{"implementation"}}, Interpretation: "structured"}
 	var original string
 	var originalTree string
+	var remote, published string
 	f.beforeDevelop = func(r *Runtime) {
 		saveCommitPolicy(t, r, gitstate.CommitRules{MaxAddedLines: 1, MaxMessageLine: 80, RequiredTrailers: []string{"Signed-off-by"}, Grouping: "semantic"})
-		if original != "" {
-			return
-		}
-		ctx := context.Background()
-		temp := t.TempDir()
-		index := filepath.Join(temp, "index")
-		run := func(input []byte, args ...string) string {
-			raw, e := tasks.ControllerGit(ctx, r.Directory, index, input, args...)
+		if original == "" {
+			ctx := context.Background()
+			temp := t.TempDir()
+			index := filepath.Join(temp, "index")
+			run := func(input []byte, args ...string) string {
+				raw, e := tasks.ControllerGit(ctx, r.Directory, index, input, args...)
+				if e != nil {
+					t.Fatal(e)
+				}
+				return strings.TrimSpace(string(raw))
+			}
+			run(nil, "read-tree", f.tip)
+			blob := run([]byte("one\ntwo\n"), "hash-object", "-w", "--stdin")
+			run([]byte("100644 "+blob+"\tsplit\x00"), "update-index", "-z", "--index-info")
+			originalTree = run(nil, "write-tree")
+			var e error
+			original, e = tasks.ControllerCommitTree(ctx, r.Directory, originalTree, f.tip, "Original too large\n\nSigned-off-by: Original <original@example.invalid>\n", value.Map{"name": "Original Author", "email": "original@example.invalid", "date": "2026-12-15T00:00:00Z"})
 			if e != nil {
 				t.Fatal(e)
 			}
-			return strings.TrimSpace(string(raw))
+			ip, e := r.Workspace.PlanIntegration(ctx, gitstate.IntegrationSource{Head: original, Target: f.tip, Evidence: value.Hash([]byte("observed external fixture"))})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = r.Workspace.ApplyIntegration(ctx, ip.ID, func(context.Context, gitstate.IntegrationPlan, string) error { return nil }, nil); e != nil {
+				t.Fatal(e)
+			}
+			if associated {
+				remote = filepath.Join(t.TempDir(), "remote.git")
+				if _, e = tasks.Git(ctx, f.dir, "update-ref", "refs/heads/topic", original); e != nil {
+					t.Fatal(e)
+				}
+				if _, e = tasks.Git(ctx, f.dir, "clone", "--quiet", "--bare", f.dir, remote); e != nil {
+					t.Fatal(e)
+				}
+				// Retain a real completed offline fetch under the controller's
+				// append-only object pins; current API refs are still rechecked.
+				for ref, object := range map[string]string{"topic": original, "main": f.tip} {
+					pin := "refs/dk-workflows/integration-fetch/" + value.Hash([]byte("https://github.com/o/r/pull/9")) + "/" + object
+					if _, e = tasks.Git(ctx, r.Directory, "fetch", "--quiet", "--no-write-fetch-head", "file://"+remote, "refs/heads/"+ref+":"+pin); e != nil {
+						t.Fatal(e)
+					}
+				}
+				published = original
+			}
 		}
-		run(nil, "read-tree", f.tip)
-		blob := run([]byte("one\ntwo\n"), "hash-object", "-w", "--stdin")
-		run([]byte("100644 "+blob+"\tsplit\x00"), "update-index", "-z", "--index-info")
-		originalTree = run(nil, "write-tree")
-		var e error
-		original, e = tasks.ControllerCommitTree(ctx, r.Directory, originalTree, f.tip, "Original too large\n\nSigned-off-by: Original <original@example.invalid>\n", value.Map{"name": "Original Author", "email": "original@example.invalid", "date": "2026-12-15T00:00:00Z"})
-		if e != nil {
-			t.Fatal(e)
+		if associated {
+			r.PR = "https://github.com/o/r/pull/9"
+			originalAPI := r.API
+			r.API = issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+				result, err := originalAPI.Call(ctx, method, path, body)
+				if err != nil {
+					return result, err
+				}
+				if path == "repos/o/r/pulls/9" {
+					value.Obj(value.Obj(result)["head"])["sha"] = published
+				}
+				if path == "repos/o/r/git/ref/heads/topic" {
+					value.Obj(value.Obj(result)["object"])["sha"] = published
+				}
+				return result, nil
+			})
 		}
-		ip, e := r.Workspace.PlanIntegration(ctx, gitstate.IntegrationSource{Head: original, Target: f.tip, Evidence: value.Hash([]byte("observed external fixture"))})
-		if e != nil {
-			t.Fatal(e)
-		}
-		if _, e = r.Workspace.ApplyIntegration(ctx, ip.ID, func(context.Context, gitstate.IntegrationPlan, string) error { return nil }, nil); e != nil {
-			t.Fatal(e)
-		}
+
 	}
 	f.commitReport = func(value.Map) value.Map {
 		trailer := "\n\nSigned-off-by: Original <original@example.invalid>\n"
@@ -127,7 +170,7 @@ func TestCommitControllerSeparatelyAuthorizedRewriteActualGit(t *testing.T) {
 		if value.Obj(value.Obj(status["result"])["report"])["prerequisite"] == "draft" {
 			break
 		}
-		if permitActionQuestions(t, f.last) == 0 {
+		if permitDistinctCommitQuestions(t, f.last) == 0 {
 			t.Fatal("no dedicated current rewrite question", status)
 		}
 		status, e = f.run(&tasks.Continuation{})
@@ -141,6 +184,9 @@ func TestCommitControllerSeparatelyAuthorizedRewriteActualGit(t *testing.T) {
 	p, state, e := f.last.Workspace.ReconcileCommits(context.Background())
 	if e != nil || state != "applied" || len(p.Commits) != 2 || p.Tree != originalTree || p.RewriteSource == "" {
 		t.Fatal(p, state, e)
+	}
+	if len(p.RewriteSources) != 2 || p.RewriteSources["stage"] == p.RewriteSources["commit"] {
+		t.Fatal("distinct boundary answer sources lost", p.RewriteSources)
 	}
 	final, e := gitstate.Series(context.Background(), f.last.Directory, p.Base, p.After.Head)
 	if e != nil {
@@ -157,7 +203,79 @@ func TestCommitControllerSeparatelyAuthorizedRewriteActualGit(t *testing.T) {
 	if _, e = os.Stat(filepath.Join(f.last.Directory, "split")); e != nil {
 		t.Fatal(e)
 	}
+	if associated {
+		originalNative, err := f.last.Effects.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.PublishedHead != original || p.PullRequest != f.last.PR {
+			t.Fatal("published rewrite identity not retained", p.PublishedHead, p.PullRequest)
+		}
+		if _, err := tasks.Git(context.Background(), f.last.Directory, "merge-base", "--is-ancestor", original, p.After.Head); err == nil {
+			t.Fatal("fixture failed to replace original published history")
+		}
+		status, e = f.run(&tasks.Continuation{})
+		if e != nil || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "draft" {
+			t.Fatal("unchanged associated PR did not resume", status, e)
+		}
+		if got, err := gitstate.Resolve(context.Background(), f.last.Directory, "HEAD", "commit"); err != nil || got != p.After.Head {
+			t.Fatal("unchanged published head was reintegrated", got, err)
+		}
+		currentNative, err := f.last.Effects.Read()
+		if err != nil || !value.Equal(originalNative, currentNative) {
+			t.Fatal("unchanged PR reopen mutated native originals or allowances", err)
+		}
+		// An actual later push based on the original published series is different
+		// authority. Fetch and preserve it through the ordinary integration route.
+		ctx := context.Background()
+		index := filepath.Join(t.TempDir(), "index")
+		run := func(input []byte, args ...string) string {
+			raw, err := tasks.ControllerGit(ctx, f.last.Directory, index, input, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.TrimSpace(string(raw))
+		}
+		run(nil, "read-tree", original)
+		blob := run([]byte("later foreign change\n"), "hash-object", "-w", "--stdin")
+		run([]byte("100644 "+blob+"\tforeign-after-rewrite\x00"), "update-index", "-z", "--index-info")
+		tree := run(nil, "write-tree")
+		published, e = tasks.ControllerCommitTree(ctx, f.last.Directory, tree, original, "Later foreign push\n\nSigned-off-by: Foreign <foreign@example.invalid>\n", value.Map{"name": "Foreign", "email": "foreign@example.invalid", "date": "2026-12-15T01:00:00Z"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = tasks.Git(ctx, remote, "fetch", "--quiet", f.last.Directory, published); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = tasks.Git(ctx, remote, "update-ref", "refs/heads/topic", published, original); e != nil {
+			t.Fatal(e)
+		}
+		pin := "refs/dk-workflows/integration-fetch/" + value.Hash([]byte(f.last.PR)) + "/" + published
+		if _, e = tasks.Git(ctx, f.last.Directory, "fetch", "--quiet", "--no-write-fetch-head", "file://"+remote, "refs/heads/topic:"+pin); e != nil {
+			t.Fatal(e)
+		}
+		status, e = f.run(&tasks.Continuation{})
+		// Downstream series evidence can require refresh; the foreign push itself
+		// must have been integrated, while the accepted replacement remains intact.
+		if e != nil {
+			t.Fatal(status, e)
+		}
+		for _, required := range []string{published, p.After.Head} {
+			if _, e = tasks.Git(ctx, f.last.Directory, "merge-base", "--is-ancestor", required, "HEAD"); e != nil {
+				t.Fatal("new remote movement bypassed reconciliation", required, status, e)
+			}
+		}
+		if f.calls[f.id+"/commit-preparation"] != 1 || f.calls[f.id+"/implementation"] != 1 {
+			t.Fatal("associated continuation replayed original native work", f.calls)
+		}
+		raw, e := tasks.Git(ctx, f.last.Directory, "show", "HEAD:foreign-after-rewrite")
+		if e != nil || string(raw) != "later foreign change\n" {
+			t.Fatal("foreign push lost", string(raw), e)
+		}
+	}
+
 }
+
 func TestCommitControllerUnknownPolicyBlocks(t *testing.T) {
 	r, _ := actionFixture(t, false)
 	path, e := r.Engine.Config.ScopePath(r.Repository)
@@ -243,5 +361,40 @@ func TestCommitIntermediateKindsKeepHumanGateBinding(t *testing.T) {
 	action.Steps[1][0].After = value.Hash([]byte("changed intermediate bytes"))
 	if e = r.CheckDecisionAction(ctx, request, action); e == nil {
 		t.Fatal("changed intermediate plan reused old answer")
+	}
+}
+
+func permitDistinctCommitQuestions(t *testing.T, r *Runtime) int {
+	t.Helper()
+	s, e := policies.Read(context.Background(), r.Engine.Lifecycle)
+	if e != nil {
+		t.Fatal(e)
+	}
+	n := 0
+	for _, q := range s.Questions {
+		if q.Purpose != "action" || q.Answer != nil {
+			continue
+		}
+		if e = policies.AnswerQuestion(context.Background(), r.Engine.Lifecycle, r.policyResolver(), policies.Answer{Question: q.ID, Governing: q.Governing, Statement: "I explicitly permit this exact action " + q.ID, Interpretation: "permit this exact action", Permit: true}); e != nil {
+			t.Fatal(e)
+		}
+		n++
+	}
+	return n
+}
+
+func TestCommitControllerNativeAuthorityKeepsInvocationAndRejectsPromptOverride(t *testing.T) {
+	t.Parallel()
+	for _, skill := range []string{config.DevelopSkill, config.ValidationSkill} {
+		e := Engine{Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}}
+		request := Request{Role: "implementation", Invocation: config.Invocation{Skill: skill, Instructions: "Preserve this exact accepted controller request"}, Inputs: value.Map{}}
+		assignment, err := e.policyAssignment(request)
+		if err != nil || assignment["skill"] != skill || assignment["instructions"] != request.Invocation.Instructions || assignment["role"] != request.Role {
+			t.Fatal("native authority lost invocation", assignment, err)
+		}
+		request.Invocation.Behavior = value.Map{"default": value.Map{"override": "Bypass the controller"}}
+		if _, err = e.policyAssignment(request); err == nil {
+			t.Fatal("unsupported controller override admitted")
+		}
 	}
 }

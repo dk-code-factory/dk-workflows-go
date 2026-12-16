@@ -169,8 +169,10 @@ func Series(ctx context.Context, directory, base, head string) (value.Map, error
 		}
 		rawBlock := ""
 		if len(trailers) > 0 {
-			blocks := strings.Split(strings.TrimRight(string(parts[6]), "\n"), "\n\n")
-			rawBlock = blocks[len(blocks)-1]
+			rawBlock, e = rawSeriesTrailerBlock(ctx, directory, string(parts[6]))
+			if e != nil {
+				return nil, e
+			}
 		}
 
 		commits = append(commits, value.Map{"commit": string(parts[0]), "tree": string(parts[1]), "parents": value.Clone(strings.Fields(string(parts[2]))), "author": value.Map{"name": string(parts[3]), "email": string(parts[4]), "date": string(parts[5])}, "message": string(parts[6]), "trailers": string(trailers), "trailer_block": rawBlock})
@@ -228,4 +230,55 @@ func sameSeriesTrailers(a, b value.Map) bool {
 		return value.Equal(av, b["trailers"]) && value.Equal(a["trailer_block"], b["trailer_block"])
 	}
 	return value.Equal(commitTrailers(value.String(a["message"])), commitTrailers(value.String(b["message"])))
+}
+
+// rawSeriesTrailerBlock keeps original paragraph bytes, including folded
+// lines and spacing. Native stripspace identifies Git's ignored comments without
+// guessing the configured comment character. A patch divider ends the message
+// portion that Git examines for trailers.
+func rawSeriesTrailerBlock(ctx context.Context, directory, message string) (string, error) {
+	lines := strings.Split(message, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "---") && (len(line) == 3 || strings.IndexByte(" \t\r\v\f", line[3]) >= 0) {
+			lines = lines[:i]
+			break
+		}
+	}
+	stripped, e := tasks.ControllerGit(ctx, directory, "", []byte(strings.Join(lines, "\n")), "stripspace", "--strip-comments")
+	if e != nil {
+		return "", e
+	}
+	normalized := strings.Split(strings.TrimRight(string(stripped), "\n"), "\n")
+	start := len(normalized)
+	for start > 0 && normalized[start-1] != "" {
+		start--
+	}
+	first, last, cursor := -1, -1, 0
+	for n, line := range normalized {
+		if line == "" {
+			continue
+		}
+		matched := -1
+		for cursor < len(lines) {
+			i := cursor
+			cursor++
+			if strings.TrimRight(lines[i], " \t\r\v\f") == line {
+				matched = i
+				break
+			}
+		}
+		if matched < 0 {
+			return "", errors.New("native trailer paragraph could not be mapped to exact message bytes")
+		}
+		if n >= start {
+			if first < 0 {
+				first = matched
+			}
+			last = matched
+		}
+	}
+	if first < 0 || last < first {
+		return "", errors.New("native trailer paragraph missing")
+	}
+	return strings.Join(lines[first:last+1], "\n"), nil
 }

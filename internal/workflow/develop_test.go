@@ -99,7 +99,7 @@ func (f *issueAlternativeFixture) api() github.API {
 			}
 			return value.Map{"number": 9, "html_url": "https://github.com/o/r/pull/9", "state": "open", "draft": true, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"full_name": "o/r"}}, "base": value.Map{"sha": base, "ref": "main", "repo": value.Map{"full_name": "o/r"}}}, nil
 		case "repos/o/r/git/ref/heads/main":
-			if f.bound {
+			if f.bound || f.implement {
 				return value.Map{"object": value.Map{"sha": f.tip}}, nil
 			}
 			return value.Map{"object": value.Map{"sha": "base"}}, nil
@@ -279,7 +279,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		}
 		r := &Runtime{Engine: e, Locations: f.loc, Repository: w.Repository, Directory: in.Directory, API: f.api()}
 		if f.bound {
-			r.DecisionWorker = &DecisionInvestigator{Base: w, Locations: f.loc, Directory: in.Directory, API: f.api(), Start: tasks.StartOptions{Run: id, Cycle: id}}
+			r.DecisionWorker = &DecisionInvestigator{runtimeResource: filepath.Join(f.runtime, ".universal-runtime"), Base: w, Locations: f.loc, Directory: in.Directory, API: f.api(), Start: tasks.StartOptions{Run: id, Cycle: id}}
 			r.Bind()
 		}
 		if f.implement {
@@ -301,7 +301,11 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			if f.bound {
 				definition.Refresh = r.RefreshConsumedContext
 			}
-			e.Worker = &ManagedWorker{Store: store, Worker: w, Spec: definition.Spec, Start: tasks.StartOptions{Run: id, Cycle: id}}
+			e.Worker = &ManagedWorker{Store: store, Worker: w, Spec: func(ctx context.Context, request Request) (value.Map, error) {
+				// This backend executes in memory. Capture its immutable runtime
+				// resource on every preparation, just as continuationCapture does.
+				return definition.spec(ctx, request, filepath.Join(f.runtime, ".universal-runtime"))
+			}, Start: tasks.StartOptions{Run: id, Cycle: id}}
 			w.ToolsContext = func(ctx context.Context, request Request) ([]agents.Tool, error) {
 				if request.implementation != nil {
 					request.implementation.fault = f.implementationFault

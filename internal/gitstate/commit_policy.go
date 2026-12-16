@@ -34,7 +34,8 @@ func (p CommitRules) Validate() error {
 	return nil
 }
 func commitTrailers(message string) []string {
-	// Preserve the exact final trailer block, including key spelling/order/value.
+	// Read canonical final-paragraph keys for deterministic message rules.
+	// Series supplies native interpretation and raw paragraph bytes for rewrite proof.
 	lines := strings.Split(strings.TrimRight(message, "\n"), "\n")
 	start := len(lines)
 	for start > 0 {

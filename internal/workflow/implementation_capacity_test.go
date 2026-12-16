@@ -236,6 +236,30 @@ func TestDevelopmentImplementationSingleSlotNonemptySemanticCatalog(t *testing.T
 	if err != nil || len(rows) != 1 || value.Obj(rows[0]["observation"])["disposition"] != "applied" {
 		t.Fatal(rows, err)
 	}
+	manifest, err := f.last.Effects.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := value.Map{"kind": "file", "sha256": value.Hash([]byte("universal-ai-sdk-native-v2\n")), "executable": false, "link": nil}
+	semantic, implementation, preparation := false, false, false
+	for _, raw := range value.Obj(manifest["entries"]) {
+		entry := value.Obj(raw)
+		components := value.Obj(entry["components"])
+		resources := value.Obj(value.Obj(components["skill"])["resources"])
+		for _, key := range []string{"go_runtime", "runtime"} {
+			if resource, exists := resources[key]; exists && !value.Equal(resource, want) {
+				t.Fatal("offline native claim omitted its actual runtime resource", key, resource)
+			}
+		}
+		task := value.String(value.Obj(components["task"])["id"])
+		semantic = semantic || strings.Contains(task, "semantic-search")
+		implementation = implementation || strings.HasSuffix(task, "/implementation")
+		preparation = preparation || strings.HasSuffix(task, "/commit-preparation")
+	}
+	if !semantic || !implementation || !preparation {
+		t.Fatal("missing actual native runtime claim coverage", semantic, implementation, preparation)
+	}
+
 }
 
 func TestManagedImplementationCanceledDeferredSemanticDoesNotStartNative(t *testing.T) {

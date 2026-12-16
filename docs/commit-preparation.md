@@ -74,12 +74,17 @@ permissions remain binding after PR association.
 Every original commit must appear in the source mapping. Splits repeat the
 original identity; grouping requires matching author name/email/date and exact
 trailer blocks for all combined sources. Distinct authors retain distinct
-commits. Native Git trailer interpretation and original raw trailer blocks are
-captured and rechecked. Merge rewrites and incompatible author/trailer groupings
+commits. Native Git trailer interpretation and the original trailer paragraph bytes
+(including spacing and folded lines before a Git patch divider) are captured and
+rechecked. Message rules separately check canonical final-paragraph trailer keys. Merge rewrites and incompatible author/trailer groupings
 remain restrictive outcomes; merge commits can still be assessed and retained
 without rewriting their topology. Private object refs preserve original and
 candidate series. A separately authorized rewrite does not grant ownership of
-unchanged foreign working files.
+unchanged foreign working files. An associated PR retains its exact observed
+published head and target in the rewrite plan. Reopening recognizes that unchanged
+published head through the accepted replacement receipt, rather than reintegrating
+it. A different external push still requires ordinary integration. Publication of
+the replacement needs a separate exact lease and remains a later controller.
 
 ## Interruption and reuse
 
@@ -88,10 +93,16 @@ chain. They retain compact native-evidence references, configuration fingerprint
 original/candidate object IDs, full snapshots, physical parent identities and
 content-addressed index pre/postimages. These records avoid repeated native
 analysis and distinguish an applied commit from an interrupted response. They
-are not a second workflow store or a settings/transcript snapshot.
+are not a second workflow store or a settings/transcript snapshot. Admission and
+all recovery states share a 32 MiB encoded-record bound, including JSON escaping;
+a raw payload that would exceed it is rejected before a workspace pointer is saved.
 
 The controller takes the native index lock and updates the branch with exact old
-OID comparison. Before retry it observes original refs, trees, files, modes and
+OID comparison. A private hard link beside the actual Git index retains the
+controller lock's inode and prepared bytes; a flock identifies a live writer.
+After process death, exact pre/postimage recovery can remove only that matching
+owned lock. Foreign, live, replaced or modified locks remain untouched. The XDG
+journal can be on a different filesystem from Git's index. Before retry it observes original refs, trees, files, modes and
 index identities. An exact preimage is not-applied; an exact postimage can close a
 receipt gap. A mixed ref/index state remains uncertain and is never replayed.
 Repeated reopening retains original commits, native work, requests and consumed

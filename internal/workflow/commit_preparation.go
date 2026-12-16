@@ -80,8 +80,12 @@ func (r *Runtime) commitPreparationGate(request Request, scope gitstate.CommitSc
 			}
 		}
 		if r.PR != "" {
-			if _, e = r.ReconcileExternal(context.WithValue(ctx, sourceEffectLockedKey{}, true), "editing", request); e != nil {
-				return e
+			pin, err := r.ReconcileExternal(context.WithValue(ctx, sourceEffectLockedKey{}, true), "editing", request)
+			if err != nil {
+				return err
+			}
+			if p.PublishedHead != "" && (pin.Pull.Head != p.PublishedHead || pin.Pull.BaseTip != p.Base || p.PullRequest != r.PR) {
+				return errors.New("associated PR changed before authorized rewrite")
 			}
 		}
 		candidate, action, e := r.commitAction(ctx, request, scope, p, boundary)
@@ -97,7 +101,11 @@ func (r *Runtime) commitPreparationGate(request Request, scope gitstate.CommitSc
 			if e != nil {
 				return e
 			}
-			if p.RewriteSource != "" && p.RewriteSource != source {
+			expected := p.RewriteSources[boundary]
+			if expected == "" && boundary == "commit" {
+				expected = p.RewriteSource
+			}
+			if expected != "" && expected != source {
 				return errors.New("rewrite source answer changed")
 			}
 		}
@@ -130,14 +138,16 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			return plan, e
 		}
 	}
+	publishedHead := ""
 	if r.PR != "" {
 		pin, e := r.ReconcileExternal(ctx, "editing", request)
 		if e != nil {
 			return plan, e
 		}
 		base = pin.Pull.BaseTip
+		publishedHead = pin.Pull.Head
 	}
-	scope := gitstate.CommitScope{Task: request.ID + "/commit-preparation", Base: base, Governing: governing, Rules: rules}
+	scope := gitstate.CommitScope{Task: request.ID + "/commit-preparation", Base: base, Governing: governing, Rules: rules, PublishedHead: publishedHead, PullRequest: r.PR}
 	if retained.Task == scope.Task && (state == "applied" || state == "prepared" || state == "not-applied") {
 		if retained.Governing != governing || !value.Equal(retained.Rules, rules) || retained.Base != base {
 			return plan, errors.New("retained commit policy/base changed; needs-refresh")
@@ -247,14 +257,20 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 	}
 	gate := r.commitPreparationGate(request, scope)
 	if len(rewrite) > 0 {
-		candidate, action, e := r.commitAction(ctx, request, scope, preview, "commit")
-		if e != nil {
-			return plan, e
+		scope.RewriteSources = map[string]string{}
+		for _, boundary := range []string{"stage", "commit"} {
+			candidate, action, err := r.commitAction(ctx, request, scope, preview, boundary)
+			if err != nil {
+				return plan, err
+			}
+			source, err := r.commitRewritePermit(ctx, candidate, action)
+			if err != nil {
+				return plan, err
+			}
+			scope.RewriteSources[boundary] = source
 		}
-		source, e := r.commitRewritePermit(ctx, candidate, action)
-		if e != nil {
-			return plan, e
-		}
+		source := scope.RewriteSources["commit"]
+		gate = r.commitPreparationGate(request, scope)
 		plan, e = r.Workspace.PlanRewrite(ctx, scope, rewrite, source, gate)
 		if e != nil {
 			return plan, e
@@ -596,7 +612,13 @@ func (r *Runtime) checkPreparedCommitResult(ctx context.Context, request Request
 			return errors.New("target moved after local commit; refresh whole-series evidence")
 		}
 		if _, e = tasks.Git(ctx, r.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", pin.Pull.Head, head); e != nil {
-			return errors.New("remote moved after local commit; reconcile original accepted effect before dependent work")
+			accepted, err := r.acceptPublishedRewrite(ctx, request, pin)
+			if err != nil {
+				return err
+			}
+			if !accepted {
+				return errors.New("remote moved after local commit; reconcile original accepted effect before dependent work")
+			}
 		}
 	} else if e = r.checkCommitRepository(ctx, scope.Base); e != nil {
 		return e
@@ -606,4 +628,53 @@ func (r *Runtime) checkPreparedCommitResult(ctx context.Context, request Request
 		return e
 	}
 	return checkActionAuthorities(ctx, candidate, action)
+}
+
+// An unchanged published head may have been replaced by a separately authorized
+// local series. This exception is bound to its retained receipt and exact PR,
+// remote head, target, original native assessment and current sourced permits.
+func (r *Runtime) acceptPublishedRewrite(ctx context.Context, request Request, pin github.LifecyclePin) (bool, error) {
+	if r.Workspace == nil || r.PR == "" {
+		return false, nil
+	}
+	head, e := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if e != nil {
+		return false, e
+	}
+	p, found, e := r.Workspace.PublishedRewrite(ctx, r.PR, pin.Pull.Head, pin.Pull.BaseTip, head)
+	if e != nil || !found {
+		return false, e
+	}
+	rules, governing, e := r.commitSettings()
+	if e != nil {
+		return false, e
+	}
+	if governing != p.Governing || !value.Equal(rules, p.Rules) {
+		return false, errors.New("published rewrite policy changed; needs-refresh")
+	}
+	if e = r.verifyCommitAssessment(ctx, p); e != nil {
+		return false, e
+	}
+	scope := gitstate.CommitScope{Task: p.Task, Base: p.Base, Governing: p.Governing, Rules: p.Rules}
+	for _, boundary := range []string{"stage", "commit"} {
+		candidate, action, err := r.commitAction(ctx, request, scope, p, boundary)
+		if err != nil {
+			return false, err
+		}
+		if err = checkActionAuthorities(ctx, candidate, action); err != nil {
+			return false, err
+		}
+		source, err := r.commitRewritePermit(ctx, candidate, action)
+		if err != nil {
+			return false, err
+		}
+		expected := p.RewriteSources[boundary]
+		if expected == "" && boundary == "commit" {
+			expected = p.RewriteSource
+		}
+		if expected == "" || source != expected {
+			return false, errors.New("published rewrite lost original scoped permission")
+		}
+	}
+	return true, nil
 }

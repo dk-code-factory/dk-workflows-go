@@ -29,8 +29,9 @@ type RewriteGroup struct {
 }
 
 // PlanRewrite applies a bounded complete-series split/group proposal off-index.
-// source is the original dedicated action-answer digest, independently checked
-// by the owning runtime gate before preparation and the exact ref update.
+// source is the original commit action-answer digest. The runtime also retains
+// each independently scoped boundary answer in scope.RewriteSources and checks
+// them before preparation and the exact ref update.
 func (w *Workspace) PlanRewrite(ctx context.Context, scope CommitScope, groups []RewriteGroup, source string, gate CommitGate) (CommitPlan, error) {
 	var p CommitPlan
 	if gate == nil || !workspaceDigest.MatchString(source) || !workspaceDigest.MatchString(scope.Governing) || !value.Text(scope.Task) {
@@ -123,6 +124,13 @@ func (w *Workspace) PlanRewrite(ctx context.Context, scope CommitScope, groups [
 			paths[c.Path] = true
 		}
 	}
+	encoded, e := value.Canonical(groups)
+	if e != nil {
+		return p, e
+	}
+	if len(encoded) >= commitRecordLimit {
+		return p, errors.New("encoded rewrite proposal exceeds retained record limit")
+	}
 	pathList := []string{}
 	for path := range paths {
 		pathList = append(pathList, path)
@@ -149,7 +157,7 @@ func (w *Workspace) PlanRewrite(ctx context.Context, scope CommitScope, groups [
 			receiptPaths = append(receiptPaths, path)
 		}
 	}
-	p = CommitPlan{ReceiptPaths: receiptPaths, OriginalHead: before.Head, Assessment: scope.Assessment, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, After: cloneCommitSnapshot(before), Paths: pathList, Groups: []CommitGroup{}, Commits: []string{}, Tree: value.String(original["tree"]), ReceiptBefore: r.Receipt, IndexBefore: hash, IndexAfter: hash, IndexMode: uint32(mode), RewriteSource: source, RewriteGroups: groups, Mapping: []RewriteMapping{}}
+	p = CommitPlan{ReceiptPaths: receiptPaths, OriginalHead: before.Head, Assessment: scope.Assessment, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, After: cloneCommitSnapshot(before), Paths: pathList, Groups: []CommitGroup{}, Commits: []string{}, Tree: value.String(original["tree"]), ReceiptBefore: r.Receipt, IndexBefore: hash, IndexAfter: hash, IndexMode: uint32(mode), RewriteSources: scope.RewriteSources, PublishedHead: scope.PublishedHead, PullRequest: scope.PullRequest, RewriteSource: source, RewriteGroups: groups, Mapping: []RewriteMapping{}}
 	effects := []IntegrationChange{}
 	for _, path := range pathList {
 		effects = append(effects, IntegrationChange{Path: path})
@@ -357,4 +365,41 @@ func VerifyPreparedCommit(ctx context.Context, directory string, p CommitPlan) e
 		return errors.New("retained prepared commit series changed")
 	}
 	return verifyPreparedRewrite(ctx, directory, p)
+}
+
+// PublishedRewrite finds an accepted, physically proven replacement of the
+// exact observed PR head. A different external head is never covered. Receipt
+// traversal keeps this fact available after later owned append commits.
+func (w *Workspace) PublishedRewrite(ctx context.Context, pr, published, target, head string) (CommitPlan, bool, error) {
+	var empty CommitPlan
+	r, e := w.load()
+	if e != nil {
+		return empty, false, e
+	}
+	for receipt := r.Receipt; receipt != ""; {
+		m, err := w.readEvidence("receipts", receipt)
+		if err != nil {
+			return empty, false, err
+		}
+		if id := value.String(m["commit_preparation"]); id != "" {
+			cr, err := w.loadCommit(id)
+			if err != nil {
+				return empty, false, err
+			}
+			p := cr.Plan
+			if cr.State == "applied" && p.RewriteSource != "" && p.PullRequest == pr && p.PublishedHead == published && p.Base == target {
+				if _, err = controllerGit(ctx, r.Directory, "", nil, "merge-base", "--is-ancestor", published, p.Before.Head); err != nil {
+					return empty, false, errors.New("published rewrite lost original remote ancestry")
+				}
+				if _, err = controllerGit(ctx, r.Directory, "", nil, "merge-base", "--is-ancestor", p.After.Head, head); err == nil {
+					if err = VerifyPreparedCommit(ctx, r.Directory, p); err != nil {
+						return empty, false, err
+					}
+					return p, true, nil
+				}
+			}
+		}
+		receipt = value.String(m["previous"])
+	}
+	return empty, false, nil
 }

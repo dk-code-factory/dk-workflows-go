@@ -21,15 +21,18 @@ import (
 )
 
 type DecisionInvestigator struct {
-	capturePin *tasks.Capture // exact deferred original preparation, never new admission authority
-	Base       *SDKWorker
-	Store      *decisions.Store
-	Locations  storage.Locations
-	Directory  string
-	API        github.API
-	PR         string
-	Start      tasks.StartOptions
-	Agent      value.Map
+	// In-memory native fixtures may name their explicit immutable runtime
+	// resource. Production always captures os.Executable when this is empty.
+	runtimeResource string
+	capturePin      *tasks.Capture // exact deferred original preparation, never new admission authority
+	Base            *SDKWorker
+	Store           *decisions.Store
+	Locations       storage.Locations
+	Directory       string
+	API             github.API
+	PR              string
+	Start           tasks.StartOptions
+	Agent           value.Map
 
 	Recovery *RecoveryState
 }
@@ -100,9 +103,12 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		if err = storage.Atomic(file, data); err != nil {
 			return nil, err
 		}
-		exe, err := os.Executable()
-		if err != nil {
-			return nil, err
+		exe := w.runtimeResource
+		if exe == "" {
+			exe, err = os.Executable()
+			if err != nil {
+				return nil, err
+			}
 		}
 		return value.Map{"subject_kind": "repository", "repository": w.Store.Repository, "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": config.RepoDecisions, "resources": value.Map{"runtime": exe}}, "instructions": value.Map{}, "inputs": value.Map{"investigation": file}, "options": value.Map{}, "cacheable": value.String(worker.ExecutionIdentity(r, "repository-decisions-v1")["model"]) != "", "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "repository-decisions-v1", "passes": []any{}}}, ctx.Err()
 	}
