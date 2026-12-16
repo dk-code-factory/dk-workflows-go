@@ -46,7 +46,13 @@ the existing [integration controller](external-integration.md), preserving both
 ancestries and foreign work. An attributable pending draft creation can retain
 its original effect before the separately leased merge push; completion still
 requires current exact draft/head/base readback. Foreign PR operations in the
-shared journal remain untouched before this request has a PR identity. Conflicts require bounded native semantic repair and current
+shared journal remain untouched before this request has a PR identity. A create
+response can report a source commit that moved before GitHub processed the
+branch-name request. The controller validates that returned commit against
+freshly fetched source history before integration; the final head must preserve
+both the approved work and the returned source history. Missing or unrelated
+returned commits remain uncertain, and an observed source deletion remains a
+stop after restoration. Conflicts require bounded native semantic repair and current
 human permission. The controller refreshes affected head/base proofs before
 publishing; prior CI or readiness evidence cannot cover a new revision.
 

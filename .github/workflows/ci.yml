@@ -75,7 +75,11 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && { [ "$RUN_RACE" = true ] || [ "$PARTITION_NONRACE" = true ]; }; then
             # Reconcile the complete current Go inventory across bounded commands.
             python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
-            python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" -- "${args[@]}"
+            partition_args=()
+            if [ "$RUN_RACE" = true ]; then
+              partition_args=(--target-size 24)
+            fi
+            python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" "${partition_args[@]}" -- "${args[@]}"
           else
             go test "${args[@]}" ./...
           fi

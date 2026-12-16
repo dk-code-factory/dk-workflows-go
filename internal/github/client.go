@@ -188,8 +188,9 @@ func pullSubject(repository, pr string) (Pull, error) {
 }
 
 // decodePullMetadata validates one returned subject independently of ancillary
-// target-ref availability. It does not fetch, infer an absent source from an API
-// failure, or let a malformed object establish complete lifecycle evidence.
+// target-ref availability. Completeness requires the subject and lifecycle
+// fields, nonempty revisions, and a nonempty ref when a source repo is present;
+// it does not validate Git object/ref syntax or infer deletion from API failure.
 func decodePullMetadata(repository, pr string, raw any) (Pull, error) {
 	p, err := pullSubject(repository, pr)
 	if err != nil {

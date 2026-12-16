@@ -11,6 +11,10 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+func initialPublicationTerminal(code string) bool {
+	return code == "pr_closed" || code == "pr_merged" || code == "branch_deleted"
+}
+
 // InitialPublicationStop retains a terminal lifecycle observation in the existing
 // workflow control. Reopening/recreation cannot revive this original authority.
 func InitialPublicationStop(ctx context.Context, control *tasks.Workflow, id string, publication *InitialPublication, cause error) error {
@@ -22,7 +26,7 @@ func InitialPublicationStop(ctx context.Context, control *tasks.Workflow, id str
 	if errors.As(cause, &lifecycle) {
 		code = lifecycle.Code
 	}
-	if code != "pr_closed" && code != "pr_merged" && code != "branch_deleted" {
+	if !initialPublicationTerminal(code) {
 		return cause
 	}
 	record := value.Map{"version": 1, "request": id, "publication": value.MustDigest(publication), "code": code}
@@ -48,7 +52,7 @@ func CheckInitialPublicationStop(ctx context.Context, control *tasks.Workflow, i
 			return nil
 		}
 		old := value.Obj(raw)
-		if len(old) != 4 || !value.Equal(old["version"], 1) || old["request"] != id || old["publication"] != value.MustDigest(publication) || (old["code"] != "pr_closed" && old["code"] != "pr_merged" && old["code"] != "branch_deleted") {
+		if len(old) != 4 || !value.Equal(old["version"], 1) || old["request"] != id || old["publication"] != value.MustDigest(publication) || !initialPublicationTerminal(value.String(old["code"])) {
 			return errors.New("initial publication stop proof damaged or newer")
 		}
 		return fmt.Errorf("%s: original initial publication stopped; replacement/reopening needs a new authorized action", old["code"])

@@ -211,17 +211,8 @@ func (p *initialPublication) authority(ctx context.Context, operation value.Map)
 	effects := []policies.Change{}
 	proposed := map[string]string{}
 	for _, c := range changes {
-		kind := "modify"
-		if c.BeforeHash == "" {
-			kind = "add"
-		}
-		if c.AfterHash == "" {
-			kind = "delete"
-		}
-		if c.BeforeHash == c.AfterHash && c.BeforeMode != c.AfterMode {
-			kind = "mode"
-		}
-		effects = append(effects, policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode})
+		change, _ := integrationPolicyChange(c)
+		effects = append(effects, change)
 		if c.AfterHash != "" {
 			data, e := r.Workspace.IntegrationContent(ctx, c.After)
 			if e != nil {
@@ -439,7 +430,7 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 		}
 		return value.Map{"commit": a["commit"], "remote_head": pin.Pull.Head, "request": a["request"], "residual_race": "GitHub permission and Git ref transactions are separate finite observations"}, nil
 	}
-	response, pr, err := p.createIdentity(operation)
+	response, pr, err := p.createIdentity(ctx, operation)
 	if err != nil {
 		return nil, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, err)
 	}
@@ -468,7 +459,7 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 	if !pin.Pull.Draft || (!p.reconcileCreate && pin.Pull.Head != p.intended) || pin.Pull.HeadRef != p.branch || pin.Pull.HeadRepository != repo || pin.Pull.BaseRef != e["base"] || pin.Pull.BaseTip != p.base {
 		return nil, errors.New("initial publication requires exact open draft source/base and intended first-code head")
 	}
-	return value.Map{"pr": pr, "id": response["id"], "request": a["request"], "created_head": a["commit"], "head": pin.Pull.Head, "base": pin.Pull.BaseTip, "draft": true, "residual_race": "GitHub create has no atomic head/base guard or idempotency key; native result attribution and current readback are separate"}, nil
+	return value.Map{"pr": pr, "id": response["id"], "request": a["request"], "created_head": value.Obj(response["head"])["sha"], "head": pin.Pull.Head, "base": pin.Pull.BaseTip, "draft": true, "residual_race": "GitHub create has no atomic head/base guard or idempotency key; native result attribution and current readback are separate"}, nil
 }
 
 // GitHub's required pull-request body response is a nullable string. Only an
@@ -484,7 +475,7 @@ func initialBodyMatches(raw value.Map, wanted string) bool {
 	}
 	return wanted == "" && body == nil
 }
-func (p *initialPublication) createIdentity(operation value.Map) (value.Map, string, error) {
+func (p *initialPublication) createIdentity(ctx context.Context, operation value.Map) (value.Map, string, error) {
 	kind, a, e, err := initialRecord(operation)
 	if err != nil || kind != "initial-draft" {
 		return nil, "", errors.New("original initial draft operation required")
@@ -517,11 +508,39 @@ func (p *initialPublication) createIdentity(operation value.Map) (value.Map, str
 	if !initialBodyMatches(response, p.original.Development.InitialPublication.Body) {
 		return nil, "", errors.New("original create response body differs")
 	}
-	wanted := value.Map{"url": pr, "actor": e["actor"], "title": p.original.Development.InitialPublication.Title, "head": a["commit"], "branch": p.branch, "source": repo, "base": e["base"], "repository": repo}
+	wanted := value.Map{"url": pr, "actor": e["actor"], "title": p.original.Development.InitialPublication.Title, "branch": p.branch, "source": repo, "base": e["base"], "repository": repo}
 	observed := value.Map{"url": response["html_url"], "actor": value.Obj(response["user"])["id"], "title": response["title"], "head": value.Obj(response["head"])["sha"], "branch": value.Obj(response["head"])["ref"], "source": value.Obj(value.Obj(response["head"])["repo"])["full_name"], "base": value.Obj(response["base"])["ref"], "repository": value.Obj(value.Obj(response["base"])["repo"])["full_name"]}
 	for key, want := range wanted {
 		if !value.Equal(observed[key], want) {
 			return nil, "", fmt.Errorf("original create response %s differs: got %v wanted %v", key, observed[key], want)
+		}
+	}
+	// POST names the branch, so its original response may observe a later
+	// source commit. Attribute the PR independently, but retain that observed
+	// history: only a real commit reachable from the freshly fetched source
+	// can proceed to gated integration. The final postcheck still requires the
+	// integrated intended head, and never treats this observation as approval.
+	createdHead := value.String(observed["head"])
+	if len(createdHead) != 40 || strings.Trim(createdHead, "0123456789abcdef") != "" {
+		return nil, "", errors.New("original create response head invalid")
+	}
+	if createdHead != a["commit"] {
+		current, err := p.remoteHead(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		if current == "" {
+			return nil, "", &github.LifecycleError{Code: "branch_deleted", Recovery: "original observed branch cannot be recreated"}
+		}
+		if err = p.fetch(ctx, github.LifecyclePin{Pull: github.Pull{Head: current}}); err != nil {
+			return nil, "", err
+		}
+		commit, err := gitstate.Resolve(ctx, p.runtime.Directory, createdHead, "commit")
+		if err != nil || commit != createdHead {
+			return nil, "", errors.New("original create response head is not an available source commit")
+		}
+		if _, err = tasks.Git(ctx, p.runtime.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", createdHead, current); err != nil {
+			return nil, "", errors.New("original create response head is outside current source history")
 		}
 	}
 	return response, pr, nil
@@ -618,7 +637,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 					return nil, e
 				}
 				draft["response"] = response
-				_, pr, e := p.createIdentity(draft)
+				_, pr, e := p.createIdentity(ctx, draft)
 				if e != nil {
 					return nil, plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, e)
 				}

@@ -18,11 +18,16 @@ func ValidateRecordedCall(receipt value.Map, host, directory, method, path strin
 	if !value.Equal(receipt["native_api_version"], 1) || receipt["executable"] != "gh" || receipt["directory"] != directory || receipt["state"] != "terminal" || !value.Equal(receipt["exit_code"], 0) || value.Int(receipt["pid"]) <= 0 || !value.Equal(receipt["pid"], value.Int(receipt["pid"])) {
 		return fail()
 	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fail()
+	var payload []byte
+	argv := []string{"api", "--hostname", host, "--method", method, path, "-H", "Accept: application/vnd.github+json"}
+	if body != nil {
+		var err error
+		payload, err = json.Marshal(body)
+		if err != nil {
+			return fail()
+		}
+		argv = append(argv, "--input", "-")
 	}
-	argv := []string{"api", "--hostname", host, "--method", method, path, "-H", "Accept: application/vnd.github+json", "--input", "-"}
 	if !value.Equal(receipt["argv"], argv) || receipt["request_body_hash"] != value.Hash(payload) {
 		return fail()
 	}

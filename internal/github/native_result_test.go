@@ -161,3 +161,62 @@ func TestInitialNativeAPIResultBeforeLostTransportAndStrictProof(t *testing.T) {
 		t.Fatal(original)
 	}
 }
+
+func TestRecordedNilBodyMatchesNativeInvocation(t *testing.T) {
+	root := t.TempDir()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(binary, filepath.Join(root, "gh")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DK_INITIAL_GH_FIXTURE", "1")
+	t.Setenv("DK_INITIAL_GH_INPUT", filepath.Join(root, "input.json"))
+	var original value.Map
+	result, err := (CLI{Host: "github.com", Directory: root}).CallRecorded(context.Background(), "GET", "repos/o/r/pulls/9", nil, func(receipt value.Map) error {
+		original = value.Clone(receipt).(value.Map)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := os.ReadFile(filepath.Join(root, "input.json"))
+	if err != nil || len(input) != 0 || original["request_body_hash"] != value.Hash(nil) {
+		t.Fatal("nil request sent bytes", original, err)
+	}
+	if _, err = ValidateRecordedCall(original, "github.com", root, "GET", "repos/o/r/pulls/9", nil); err != nil {
+		t.Fatal("producer's nil invocation rejected", err)
+	}
+	if !value.Equal(original["result"], result) {
+		t.Fatal("native result changed")
+	}
+	for _, mutation := range []string{"stdin-null", "input-flag", "method", "path", "raw", "result", "nonnil-body"} {
+		t.Run(mutation, func(t *testing.T) {
+			receipt := value.Clone(original).(value.Map)
+			var body value.Map
+			switch mutation {
+			case "stdin-null":
+				receipt["request_body_hash"] = value.Hash([]byte("null"))
+			case "input-flag":
+				receipt["argv"] = append(value.List(receipt["argv"]), "--input", "-")
+			case "method":
+				args := value.List(receipt["argv"])
+				args[4] = "POST"
+			case "path":
+				args := value.List(receipt["argv"])
+				args[5] = "repos/foreign/r/pulls/9"
+			case "raw":
+				receipt["output_base64"] = ""
+			case "result":
+				value.Obj(receipt["result"])["id"] = 92
+			case "nonnil-body":
+				body = value.Map{}
+			}
+			if _, err := ValidateRecordedCall(receipt, "github.com", root, "GET", "repos/o/r/pulls/9", body); err == nil {
+				t.Fatal("mutated proof admitted", mutation)
+			}
+		})
+	}
+}

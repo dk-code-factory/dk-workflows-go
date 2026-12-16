@@ -170,6 +170,234 @@ func TestInitialPublicationPendingDraftIntegratesDivergentSource(t *testing.T) {
 	t.Fatal("original draft disappeared")
 }
 
+func TestInitialPublicationSourceMovesBeforeCreateResponse(t *testing.T) {
+	for _, topology := range []string{"descendant", "divergent"} {
+		for _, window := range []string{"native-result-gap", "journal-response-gap"} {
+			t.Run(topology+"/"+window, func(t *testing.T) {
+				t.Parallel()
+				x := newInitialFixture(t)
+				original, external := "", ""
+				x.apiMutation = func(method, path string) error {
+					if method != "POST" || path != "repos/o/r/pulls" || external != "" {
+						return nil
+					}
+					var err error
+					original, err = gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+					if err != nil {
+						return err
+					}
+					parent := original
+					if topology == "divergent" {
+						parent = x.f.tip
+					}
+					external, err = initialExternalCommit(x.f.last, parent, "external-before-create.txt", "compatible source before create response\n")
+					if err != nil {
+						return err
+					}
+					_, err = tasks.Git(context.Background(), x.f.last.Directory, "push", "--porcelain", "--force-with-lease=refs/heads/dk-workflows/"+x.f.id+":"+original, "file://"+x.remote, external+":refs/heads/dk-workflows/"+x.f.id)
+					return err
+				}
+				x.f.beforeDevelop = func(r *Runtime) {
+					r.initialPublicationFault = func(phase string) error {
+						if phase == "after-native-result" && x.creates == 1 && window == "native-result-gap" {
+							return errors.New("retained native result before journal response")
+						}
+						return nil
+					}
+				}
+				status, err := x.f.run(nil)
+				if err != nil || x.creates != 1 || initialReport(status)["initial_publication_complete"] == true || value.Obj(x.created["head"])["sha"] != external || external == original {
+					t.Fatal("before-response movement not exercised", status, err)
+				}
+				var draft value.Map
+				for _, op := range x.operations(t) {
+					if value.Obj(op["request"])["kind"] == "initial-draft" {
+						draft = op
+					}
+				}
+				if draft == nil || draft["status"] != "pending" || value.Obj(value.Obj(draft["request"])["approved"])["commit"] != original {
+					t.Fatal("original A intent/B result not retained", draft)
+				}
+				journal, err := publication.New(x.f.last.Locations, x.f.last.Directory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				native, err := journal.Response(value.String(draft["operation"]))
+				if err != nil || value.Obj(value.Obj(native)["head"])["sha"] != external {
+					t.Fatal("original native response did not report B", native, err)
+				}
+				nativeBytes, err := os.ReadFile(value.String(draft["operation"]) + ".native")
+				if err != nil {
+					t.Fatal(err)
+				}
+				before, err := x.f.last.Effects.Read()
+				if err != nil {
+					t.Fatal(err)
+				}
+				calls := value.Clone(x.f.calls)
+				x.f.beforeDevelop, x.apiMutation = nil, nil
+				x.deny = true
+				status, err = x.f.run(&tasks.Continuation{})
+				if err != nil || initialReport(status)["initial_publication_complete"] == true || x.creates != 1 {
+					t.Fatal("moved original response bypassed current permission", status, err)
+				}
+				x.deny = false
+				for i := 0; i < 2; i++ {
+					status, err = x.f.run(&tasks.Continuation{})
+					if err != nil || initialReport(status)["initial_publication_complete"] != true || x.creates != 1 {
+						t.Fatal("attributable moved-head response prevented integration", status, err)
+					}
+				}
+				remote, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, ancestor := range []string{original, external} {
+					if _, err = tasks.Git(context.Background(), x.f.last.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", ancestor, remote); err != nil {
+						t.Fatal("lost original/observed source ancestry", ancestor, remote, err)
+					}
+				}
+				after, err := x.f.last.Effects.Read()
+				if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) {
+					t.Fatal("recovery replaced original tasks or consumed allowances", err)
+				}
+				found := false
+				for _, op := range x.operations(t) {
+					if op["operation_id"] != draft["operation_id"] {
+						continue
+					}
+					found = true
+					for _, field := range []string{"operation_id", "request", "request_hash", "intent", "response"} {
+						if !value.Equal(op[field], draft[field]) {
+							t.Fatal("original create evidence replaced", field)
+						}
+					}
+				}
+				if !found {
+					t.Fatal("original draft disappeared")
+				}
+				afterNative, err := journal.Response(value.String(draft["operation"]))
+				if err != nil || !value.Equal(native, afterNative) {
+					t.Fatal("original native result changed", err)
+				}
+				afterBytes, err := os.ReadFile(value.String(draft["operation"]) + ".native")
+				if err != nil || string(nativeBytes) != string(afterBytes) {
+					t.Fatal("original native bytes changed", err)
+				}
+			})
+		}
+	}
+}
+
+func TestInitialPublicationOriginalResponseHeadMustRemainSourceHistory(t *testing.T) {
+	for _, scenario := range []string{"missing", "malformed", "unavailable", "unrelated-commit", "blob", "foreign-source"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			x := newInitialFixture(t)
+			x.lost = true
+			x.postMutation = func(raw value.Map) error {
+				head := value.Obj(raw["head"])
+				switch scenario {
+				case "missing":
+					delete(head, "sha")
+				case "malformed":
+					head["sha"] = "not-an-oid"
+				case "unavailable":
+					head["sha"] = strings.Repeat("a", 40)
+				case "unrelated-commit":
+					commit, err := initialExternalCommit(x.f.last, x.f.tip, "not-on-source.txt", "not source history\n")
+					if err != nil {
+						return err
+					}
+					head["sha"] = commit
+				case "blob":
+					raw, err := tasks.Git(context.Background(), x.f.last.Directory, "rev-parse", "HEAD:first.go")
+					if err != nil {
+						return err
+					}
+					head["sha"] = strings.TrimSpace(string(raw))
+				case "foreign-source":
+					value.Obj(head["repo"])["full_name"] = "foreign/r"
+				}
+				return nil
+			}
+			status, err := x.f.run(nil)
+			if err != nil || x.creates != 1 || initialReport(status)["initial_publication_complete"] == true {
+				t.Fatal(status, err)
+			}
+			before, err := x.f.last.Effects.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := value.Clone(x.f.calls)
+			ops := x.operations(t)
+			x.lost, x.postMutation = false, nil
+			for i := 0; i < 2; i++ {
+				status, err = x.f.run(&tasks.Continuation{})
+				if err != nil || initialReport(status)["initial_publication_complete"] == true || x.creates != 1 {
+					t.Fatal("unproven original head adopted or resent", status, err)
+				}
+			}
+			after, err := x.f.last.Effects.Read()
+			if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) || !value.Equal(ops, x.operations(t)) {
+				t.Fatal("invalid original proof replaced original work", err)
+			}
+		})
+	}
+}
+
+func TestInitialPublicationMovedResponseDeletionRemainsStopped(t *testing.T) {
+	x := newInitialFixture(t)
+	x.lost = true
+	x.apiMutation = func(method, path string) error {
+		if method != "POST" || path != "repos/o/r/pulls" {
+			return nil
+		}
+		ref := "refs/heads/dk-workflows/" + x.f.id
+		original, err := gitstate.Resolve(context.Background(), x.remote, ref, "commit")
+		if err != nil {
+			return err
+		}
+		external, err := initialExternalCommit(x.f.last, original, "before-create.txt", "source moved before response\n")
+		if err != nil {
+			return err
+		}
+		_, err = tasks.Git(context.Background(), x.f.last.Directory, "push", "--porcelain", "--force-with-lease="+ref+":"+original, "file://"+x.remote, external+":"+ref)
+		return err
+	}
+	status, err := x.f.run(nil)
+	if err != nil || x.creates != 1 || initialReport(status)["initial_publication_complete"] == true {
+		t.Fatal(status, err)
+	}
+	before, err := x.f.last.Effects.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := value.Clone(x.f.calls)
+	x.lost, x.apiMutation = false, nil
+	ref, observed := "refs/heads/dk-workflows/"+x.f.id, value.String(value.Obj(x.created["head"])["sha"])
+	if _, err = tasks.Git(context.Background(), x.remote, "update-ref", "-d", ref, observed); err != nil {
+		t.Fatal(err)
+	}
+	status, err = x.f.run(&tasks.Continuation{})
+	if err != nil || initialReport(status)["initial_publication_complete"] == true {
+		t.Fatal("deleted observed source completed", status, err)
+	}
+	if _, err = tasks.Git(context.Background(), x.remote, "update-ref", ref, observed, strings.Repeat("0", 40)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		status, err = x.f.run(&tasks.Continuation{})
+		if err != nil || initialReport(status)["initial_publication_complete"] == true || !strings.Contains(value.String(status["error"]), "branch_deleted") || x.creates != 1 {
+			t.Fatal("restoration revived deleted moved-response authority", status, err)
+		}
+	}
+	after, err := x.f.last.Effects.Read()
+	if err != nil || !value.Equal(before, after) || !value.Equal(calls, x.f.calls) {
+		t.Fatal("terminal recovery replayed original work", err)
+	}
+}
+
 func TestInitialPublicationTargetMovementAfterRetainedPush(t *testing.T) {
 	for _, state := range []string{"pending", "verified"} {
 		t.Run(state, func(t *testing.T) {

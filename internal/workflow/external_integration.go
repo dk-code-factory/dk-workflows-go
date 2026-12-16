@@ -295,20 +295,11 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 			return e
 		}
 		for _, c := range phaseChanges {
-			kind := "modify"
-			if c.BeforeHash == "" {
-				kind = "add"
-			}
-			if c.AfterHash == "" {
-				kind = "delete"
-			}
-			if c.BeforeHash == c.AfterHash && c.BeforeMode != c.AfterMode {
-				kind = "mode"
-			}
-			if c.BeforeHash == c.AfterHash && c.BeforeMode == c.AfterMode {
+			change, changed := integrationPolicyChange(c)
+			if !changed {
 				continue
 			}
-			changes = append(changes, policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode})
+			changes = append(changes, change)
 			if c.AfterHash != "" {
 				bytes, err := r.Workspace.IntegrationContent(call, c.After)
 				if err != nil {
@@ -543,20 +534,26 @@ func (r *Runtime) prepareIntegrationAction(ctx context.Context, request Request,
 func integrationWorkingEffects(plan gitstate.IntegrationPlan) []policies.Change {
 	changes := []policies.Change{}
 	for _, c := range plan.Changes {
-		if c.BeforeHash == c.AfterHash && c.BeforeMode == c.AfterMode {
-			continue
+		if change, changed := integrationPolicyChange(c); changed {
+			changes = append(changes, change)
 		}
-		kind := "modify"
-		if c.BeforeHash == "" {
-			kind = "add"
-		}
-		if c.AfterHash == "" {
-			kind = "delete"
-		}
-		if c.BeforeHash == c.AfterHash {
-			kind = "mode"
-		}
-		changes = append(changes, policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode})
 	}
 	return changes
+}
+
+// integrationPolicyChange keeps structural policy kinds and exact Git facts
+// consistent at integration and publication boundaries. Callers decide whether
+// unchanged deltas are retained in their action or omitted.
+func integrationPolicyChange(c gitstate.IntegrationChange) (policies.Change, bool) {
+	kind := "modify"
+	if c.BeforeHash == "" {
+		kind = "add"
+	}
+	if c.AfterHash == "" {
+		kind = "delete"
+	}
+	if c.BeforeHash == c.AfterHash && c.BeforeMode != c.AfterMode {
+		kind = "mode"
+	}
+	return policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode}, c.BeforeHash != c.AfterHash || c.BeforeMode != c.AfterMode
 }
