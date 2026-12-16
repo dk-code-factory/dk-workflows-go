@@ -1409,10 +1409,16 @@ artifact; compact response references and a sealed original receipt avoid
 reconstructing or repeating uncertain sends. Missing attribution cannot be
 replaced by discovery of a matching PR. Only an undispatched stale draft
 preparation can retire after accepted integration. Pending sends preserve their
-original uncertainty. Every observed closure, merge and branch deletion retains
-an original stop, including post-create receipt, final association, later
-metadata and second native ref reads. Restoring the external state cannot revive
-that authority. Original authorized first-ref absence remains distinct.
+original uncertainty. Complete, valid metadata for the original subject is
+classified before payload comparison and target-ref enrichment. Original native
+create results, standalone receipt reads, initial/later lifecycle reads and final
+association therefore retain observed closure, merge or source deletion even
+when payloads disagree, ancillary reads fail, or the next response is restored.
+Second native ref reads also retain observed deletion. Malformed/foreign subjects,
+missing lifecycle/source fields and transport errors remain unknown rather than
+known stops. General PR evidence callers retain metadata-plus-target semantics.
+Restoring external state cannot revive stopped authority. Original authorized
+first-ref absence remains distinct.
 Current reads and Git leases cannot create a cross-service transaction or exclude
 every ABA race. See [initial publication](docs/initial-publication.md) for input,
 record bounds, recovery, supported repository scope and residual uncertainty.

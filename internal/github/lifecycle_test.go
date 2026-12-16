@@ -119,3 +119,99 @@ func TestLifecycleObservationPreservesFetchFailureCause(t *testing.T) {
 		})
 	}
 }
+
+func TestLifecycleTerminalMetadataPrecedesAncillaryFailure(t *testing.T) {
+	t.Run("general-reader-preserves-target-error-and-metadata", func(t *testing.T) {
+		targets := 0
+		cause := errors.New("target unavailable")
+		api := apiFunc(func(_ context.Context, _, path string, _ value.Map) (any, error) {
+			if path == "repos/o/r/pulls/1" {
+				raw := lifecyclePull()
+				raw["state"] = "closed"
+				return raw, nil
+			}
+			targets++
+			return nil, cause
+		})
+		p, err := FetchPull(context.Background(), api, "github.com/o/r", "https://github.com/o/r/pull/1")
+		if !errors.Is(err, cause) || p.State != "closed" || p.Number != 1 || targets != 1 {
+			t.Fatal("general evidence reader changed semantics", p, err, targets)
+		}
+	})
+	for _, phase := range []string{"initial", "fresh"} {
+		for _, state := range []string{"closed", "merged", "merged-open", "deleted", "unavailable-only", "malformed", "missing-source", "malformed-source", "missing-state", "wrong-subject", "transport-terminal"} {
+			t.Run(phase+"/"+state, func(t *testing.T) {
+				reads, targets := 0, 0
+				terminalRead := 1
+				if phase == "fresh" {
+					terminalRead = 2
+				}
+				api := apiFunc(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+					if method != "GET" {
+						return nil, errors.New("observer attempted mutation")
+					}
+					if path == "repos/o/r/pulls/1" {
+						reads++
+						raw := lifecyclePull()
+						if reads == terminalRead {
+							switch state {
+							case "closed":
+								raw["state"] = "closed"
+							case "merged-open":
+								raw["merged"] = true
+							case "merged":
+								raw["state"] = "closed"
+								raw["merged"] = true
+							case "deleted":
+								value.Obj(raw["head"])["repo"] = nil
+							case "transport-terminal":
+								return raw, &LifecycleError{Code: "pr_closed", Recovery: "untrusted transport disposition"}
+							case "missing-source":
+								raw["state"] = "closed"
+								delete(value.Obj(raw["head"]), "repo")
+							case "malformed-source":
+								raw["state"] = "closed"
+								value.Obj(raw["head"])["repo"] = value.Map{}
+							case "missing-state":
+								delete(raw, "state")
+							case "wrong-subject":
+								raw["state"] = "closed"
+								raw["number"] = 2
+							case "malformed":
+								raw["state"] = "closed"
+								delete(raw, "base")
+							}
+						}
+						return raw, nil
+					}
+					if strings.HasSuffix(path, "/main") {
+						targets++
+						if reads == terminalRead {
+							return nil, errors.New("ancillary target unavailable after metadata")
+						}
+						return value.Map{"object": value.Map{"sha": "base"}}, nil
+					}
+					return value.Map{"object": value.Map{"sha": "head"}}, nil
+				})
+				_, err := ObserveLifecycle(context.Background(), api, "github.com/o/r", "https://github.com/o/r/pull/1")
+				var observed *LifecycleError
+				if !errors.As(err, &observed) {
+					t.Fatal("missing lifecycle disposition", err)
+				}
+				code := map[string]string{"closed": "pr_closed", "merged": "pr_merged", "merged-open": "pr_merged", "deleted": "branch_deleted"}[state]
+				if code == "" {
+					if observed.Code != "lifecycle_unavailable" {
+						t.Fatal("incomplete/unavailable observation became known terminal", err)
+					}
+					return
+				}
+				if observed.Code != code {
+					t.Fatal("valid terminal metadata lost to ancillary failure", err)
+				}
+				if reads != terminalRead || targets != terminalRead-1 {
+					t.Fatal("known terminal metadata triggered unnecessary target/readback", reads, targets)
+				}
+			})
+		}
+	}
+}

@@ -78,10 +78,17 @@ commit receipts and consumed retry/cycle allowances survive association and
 repeated continuation. Provider success, a branch push, a PR number or a closed,
 merged, ready or mismatched PR cannot establish completion.
 
-Observed closure, merge and deletion retain a stop that reopening or recreation
-cannot erase. This includes direct post-create receipt and final association
-reads, later metadata reads, and a second native ref read that sees a previously
-present branch disappear. Original first-push absence remains separate.
+Complete, valid metadata for the original PR establishes an observed closure,
+merge or source deletion before payload comparison or target-ref enrichment.
+This includes the original native create result, the standalone post-create
+receipt read, initial and later lifecycle metadata, and final association reads.
+A later payload mismatch, target-read error or restored response cannot erase
+that stop. A second native ref read can also observe a previously present branch
+being deleted. Reopening or recreation cannot revive the original authority.
+Malformed or foreign subjects, missing lifecycle/source fields and transport
+errors remain unknown; they do not establish a terminal stop. General PR evidence
+reads still report target-ref errors with their returned metadata. Original
+first-push absence remains separate.
 Permission loss and unavailable API/readback remain blocked or uncertain.
 They do not renew publication authority. Git leases protect the ref update, but
 Git and GitHub do not share a transaction. Current pre/post reads expose observed

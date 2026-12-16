@@ -23,6 +23,7 @@ import (
 
 type initialFixture struct {
 	readMutation                          func(value.Map) error
+	postMutation                          func(value.Map) error
 	apiMutation                           func(string, string) error
 	f                                     *issueAlternativeFixture
 	remote                                string
@@ -78,6 +79,11 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 					}
 				}
 				result := value.Clone(x.created)
+				if x.postMutation != nil {
+					if err := x.postMutation(value.Obj(result)); err != nil {
+						return nil, err
+					}
+				}
 				if x.hideResponse {
 					result = nil
 				}
@@ -349,6 +355,164 @@ func TestInitialPublicationCallbackFailuresRetireManager(t *testing.T) {
 				t.Fatal("failed outcome not durable after manager join", again, err)
 			}
 		})
+	}
+}
+
+func TestInitialPublicationOneShotTerminalAndAncillaryStops(t *testing.T) {
+	for _, kind := range []string{"missing-source", "malformed-state", "foreign-id", "unavailable"} {
+		t.Run("unknown/"+kind, func(t *testing.T) {
+			t.Parallel()
+			x := newInitialFixture(t)
+			fired := false
+			x.readMutation = func(raw value.Map) error {
+				if fired {
+					return nil
+				}
+				fired = true
+				raw["state"] = "closed"
+				switch kind {
+				case "missing-source":
+					delete(value.Obj(raw["head"]), "repo")
+				case "malformed-state":
+					raw["merged"] = "false"
+				case "foreign-id":
+					raw["id"] = 92
+				case "unavailable":
+					return errors.New("metadata unavailable")
+				}
+				return nil
+			}
+			status, err := x.f.run(nil)
+			if err != nil || !fired || initialReport(status)["initial_publication_complete"] == true {
+				t.Fatal("unknown observation accepted", status, err)
+			}
+			control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := storage.Read(filepath.Join(control.Root, "control.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if before["go_initial_publication_stop"] != nil {
+				t.Fatal("unknown observation established terminal stop", before)
+			}
+			calls := value.Clone(x.f.calls)
+			x.readMutation = nil
+			for i := 0; i < 2; i++ {
+				status, err = x.f.run(&tasks.Continuation{})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			after, err := storage.Read(filepath.Join(control.Root, "control.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after["go_initial_publication_stop"] != nil || x.creates != 1 || !value.Equal(x.f.calls, calls) {
+				t.Fatal("unknown recovery changed original calls or terminal authority", status, after)
+			}
+		})
+	}
+	for _, window := range []string{"native", "raw", "raw-payload", "target-initial", "target-fresh", "association-target"} {
+		for _, state := range []string{"closed", "merged", "deleted"} {
+			t.Run(window+"/"+state, func(t *testing.T) {
+				t.Parallel()
+				x := newInitialFixture(t)
+				reads := 0
+				fired := false
+				armed := window != "association-target"
+				terminalRead := 1
+				if window == "target-initial" {
+					terminalRead = 2
+				}
+				if window == "target-fresh" {
+					terminalRead = 3
+				}
+				if window == "association-target" {
+					x.f.afterDevelop = func(_ *Runtime, out Outcome) error {
+						if value.Obj(out.Report["initial_publication"])["initial_publication_complete"] != true {
+							return errors.New("association did not reach verified publication")
+						}
+						armed = true
+						reads = 0
+						return nil
+					}
+				}
+				mutate := func(raw value.Map) error {
+					if !armed {
+						return nil
+					}
+					reads++
+					if reads != terminalRead {
+						return nil
+					}
+					fired = true
+					switch state {
+					case "closed":
+						raw["state"] = "closed"
+					case "merged":
+						raw["state"] = "closed"
+						raw["merged"] = true
+					case "deleted":
+						value.Obj(raw["head"])["repo"] = nil
+					}
+					if window == "raw-payload" {
+						raw["title"] = "simultaneous foreign payload edit"
+						raw["body"] = "changed"
+					}
+					// Only this returned object is terminal. The backing API is already
+					// restored for any subsequent metadata observation.
+					return nil
+				}
+				if window == "native" {
+					x.postMutation = mutate
+				} else {
+					x.readMutation = mutate
+				}
+				x.apiMutation = func(method, path string) error {
+					if armed && strings.Contains(window, "target") && method == "GET" && path == "repos/o/r/git/ref/heads/main" && reads == terminalRead {
+						return errors.New("ancillary target read unavailable after valid metadata")
+					}
+					return nil
+				}
+				status, err := x.f.run(nil)
+				if err != nil || !fired || initialReport(status)["initial_publication_complete"] == true {
+					t.Fatal("one-shot terminal read was forgotten", status, err)
+				}
+				control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				before, err := storage.Read(filepath.Join(control.Root, "control.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				stop := value.Obj(before["go_initial_publication_stop"])
+				code := map[string]string{"closed": "pr_closed", "merged": "pr_merged", "deleted": "branch_deleted"}[state]
+				if stop["code"] != code || stop["request"] != x.f.id {
+					t.Fatal("valid original terminal observation did not retain stop", stop, status)
+				}
+				calls, ops, creates := value.Clone(x.f.calls), value.Clone(x.operations(t)), x.creates
+				x.readMutation = nil
+				x.apiMutation = nil
+				x.f.afterDevelop = nil
+				x.postMutation = nil
+				for i := 0; i < 2; i++ {
+					status, err = x.f.run(&tasks.Continuation{})
+					if err != nil || initialReport(status)["initial_publication_complete"] == true {
+						t.Fatal("restoration revived original authority", status, err)
+					}
+				}
+				after, err := storage.Read(filepath.Join(control.Root, "control.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !value.Equal(after["tasks"], before["tasks"]) || !value.Equal(after["go_initial_publication_stop"], stop) || !value.Equal(x.f.calls, calls) || !value.Equal(x.operations(t), ops) || x.creates != creates {
+					t.Fatal("terminal recovery replayed or changed original work")
+				}
+			})
+		}
 	}
 }
 func TestInitialPublicationNativeReceiptGapRecovery(t *testing.T) {

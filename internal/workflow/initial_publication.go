@@ -414,7 +414,7 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 	}
 	response, pr, err := p.createIdentity(operation)
 	if err != nil {
-		return nil, err
+		return nil, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, err)
 	}
 	repo := strings.SplitN(p.runtime.Repository, "/", 2)[1]
 	raw, err := p.runtime.API.Call(ctx, "GET", "repos/"+repo+"/pulls/"+strconv.Itoa(value.Int(response["number"])), nil)
@@ -422,8 +422,14 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 		return nil, err
 	}
 	current := value.Obj(raw)
-	if !value.Equal(current["id"], response["id"]) || current["title"] != response["title"] || current["body"] != response["body"] || !value.Equal(value.Obj(current["user"])["id"], e["actor"]) {
-		return nil, errors.New("original PR identity or payload changed")
+	if !value.Equal(current["id"], response["id"]) || !value.Equal(value.Obj(current["user"])["id"], e["actor"]) {
+		return nil, errors.New("original PR identity changed")
+	}
+	if _, err = github.ObservePullMetadata(p.runtime.Repository, pr, current); err != nil {
+		return nil, plugin.InitialPublicationStop(ctx, p.runtime.Engine.Lifecycle, p.request.ID, p.original.Development.InitialPublication, err)
+	}
+	if current["title"] != response["title"] || current["body"] != response["body"] {
+		return nil, errors.New("original PR payload changed")
 	}
 	pin, err := github.ObserveLifecycle(ctx, p.runtime.API, p.runtime.Repository, pr)
 	if err != nil {
@@ -456,16 +462,22 @@ func (p *initialPublication) createIdentity(operation value.Map) (value.Map, str
 
 	repo := strings.SplitN(p.runtime.Repository, "/", 2)[1]
 	pr := "https://" + p.runtime.Repository + "/pull/" + strconv.Itoa(value.Int(response["number"]))
+	if response["html_url"] != pr || !value.Equal(value.Obj(response["user"])["id"], e["actor"]) {
+		return nil, "", errors.New("original create subject or actor differs")
+	}
+	for _, id := range value.List(e["pull_ids"]) {
+		if value.Equal(id, response["id"]) {
+			return nil, "", errors.New("original result is a preexisting foreign PR")
+		}
+	}
+	if _, err := github.ObservePullMetadata(p.runtime.Repository, pr, response); err != nil {
+		return nil, "", err
+	}
 	wanted := value.Map{"url": pr, "actor": e["actor"], "title": p.original.Development.InitialPublication.Title, "body": p.original.Development.InitialPublication.Body, "head": a["commit"], "branch": p.branch, "source": repo, "base": e["base"], "repository": repo}
 	observed := value.Map{"url": response["html_url"], "actor": value.Obj(response["user"])["id"], "title": response["title"], "body": response["body"], "head": value.Obj(response["head"])["sha"], "branch": value.Obj(response["head"])["ref"], "source": value.Obj(value.Obj(response["head"])["repo"])["full_name"], "base": value.Obj(response["base"])["ref"], "repository": value.Obj(value.Obj(response["base"])["repo"])["full_name"]}
 	for key, want := range wanted {
 		if !value.Equal(observed[key], want) {
 			return nil, "", fmt.Errorf("original create response %s differs: got %v wanted %v", key, observed[key], want)
-		}
-	}
-	for _, id := range value.List(e["pull_ids"]) {
-		if value.Equal(id, response["id"]) {
-			return nil, "", errors.New("original result is a preexisting foreign PR")
 		}
 	}
 	return response, pr, nil
@@ -564,7 +576,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 				draft["response"] = response
 				_, pr, e := p.createIdentity(draft)
 				if e != nil {
-					return nil, e
+					return nil, plugin.InitialPublicationStop(ctx, r.Engine.Lifecycle, request.ID, original.Development.InitialPublication, e)
 				}
 				p.pr = pr
 			}
