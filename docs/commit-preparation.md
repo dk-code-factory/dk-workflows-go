@@ -133,6 +133,8 @@ or guessed receipt repairs ambiguity. Cooperative physical-path/index locks and
 pre/post comparisons bound races; outside writers that ignore those locks can
 still cause an uncertain outcome.
 
-Development currently stops at the explicit draft-publication boundary after
-verified commit preparation. Initial push/draft creation and complete iteration,
-readiness and publication orchestration remain subsequent controllers.
+After verified commit preparation, original explicit
+[initial publication](initial-publication.md) authority can release the first
+push and draft creation. Without that authority, development stops at the
+`draft` prerequisite. Complete iteration, readiness and general publication
+orchestration remain separate work.

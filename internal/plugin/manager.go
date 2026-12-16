@@ -402,12 +402,31 @@ func (m *Manager) loop() {
 					result, err = m.runner(j.ctx, id, in)
 				}
 			}
+			if err == nil && in.SelectedDevelopment != nil && value.Obj(value.Obj(result["report"])["initial_publication"])["initial_publication_complete"] == true {
+				var linked *DevelopmentPR
+				linked, err = m.initialDevelopmentPR(j.ctx, id, in, result)
+				if err == nil {
+					j.mu.Lock()
+					if j.r.DevelopmentPR == nil {
+						j.r.DevelopmentPR = linked
+					} else if j.r.DevelopmentPR.URL != linked.URL || j.r.DevelopmentPR.Repository != linked.Repository {
+						err = errors.New("original development association changed")
+					}
+					j.mu.Unlock()
+				}
+			}
 			if in.ManagedWorkspace && in.WorkspaceSource != "" {
 				workspace, openErr := gitstate.OpenWorkspace(m.locations, id, in.WorkspaceSource, in.WorkspaceIdentity)
 				if openErr == nil {
 					openErr = workspace.Check(j.ctx, "acceptance")
 				}
 				err = errors.Join(err, openErr)
+			}
+			if err != nil {
+				if initial := value.Obj(value.Obj(result["report"])["initial_publication"]); initial != nil {
+					initial["initial_publication_complete"] = false
+					initial["reconciliation_required"] = true
+				}
 			}
 		}
 		j.mu.Lock()

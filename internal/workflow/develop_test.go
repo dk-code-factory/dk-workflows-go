@@ -26,6 +26,12 @@ import (
 )
 
 type issueAlternativeFixture struct {
+	runtimeSetup                       func(*Runtime) error
+	afterDevelop                       func(*Runtime, Outcome) error
+	joinJob                            bool
+	observationTimeout                 time.Duration
+	apiOverride                        func() github.API
+	publication                        *plugin.InitialPublication
 	commitReport                       func(value.Map) value.Map
 	requestText                        string
 	beforeDevelop                      func(*Runtime)
@@ -84,6 +90,9 @@ func (f issueAlternativeAPI) Call(ctx context.Context, m, p string, b value.Map)
 	return f(ctx, m, p, b)
 }
 func (f *issueAlternativeFixture) api() github.API {
+	if f.apiOverride != nil {
+		return f.apiOverride()
+	}
 	return issueAlternativeAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
 		if method != "GET" {
 			return nil, errors.New("fixture prohibits external mutations")
@@ -314,6 +323,12 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return r.RepositoryToolsContext(ctx, request.Role == "implementation", request)
 			}
 		}
+		f.last = r
+		if f.runtimeSetup != nil {
+			if err := f.runtimeSetup(r); err != nil {
+				return nil, err
+			}
+		}
 		if f.beforeDevelop != nil {
 			f.beforeDevelop(r)
 		}
@@ -326,6 +341,11 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		out, runErr := r.Develop(ctx, Request{ID: id, Invocation: config.Invocation{Skill: config.DevelopSkill, Instructions: in.Request, Agent: in.Agent}, Inputs: in.Inputs, Validation: in.Validation, ValidationProfile: in.SelectedValidation, DecisionPolicies: in.SelectedPolicies}, func(ctx context.Context) (value.Map, error) {
 			return plugin.CurrentDevelopment(ctx, f.loc, id, f.api())
 		})
+		if f.afterDevelop != nil {
+			if err := f.afterDevelop(r, out); err != nil {
+				return nil, errors.Join(runErr, err)
+			}
+		}
 		if err = control.Transition(context.WithoutCancel(ctx), "blocked"); err != nil {
 			return nil, errors.Join(runErr, err)
 		}
@@ -353,17 +373,42 @@ func (f *issueAlternativeFixture) run(c *tasks.Continuation) (value.Map, error) 
 		if f.policy != nil {
 			policy = *f.policy
 		}
-		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true}})
+		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true, InitialPublication: f.publication}})
 	} else {
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}
 	if err != nil {
 		return nil, err
 	}
-	// Managed development verifies several bounded Git observations per effect.
-	// Allow full-suite race contention without changing product or CI limits.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// One test monitor covers retirement and validated status. It does not
+	// change the admitted controller/native budgets or Start/Resume contexts.
+	observationTimeout := f.observationTimeout
+	if observationTimeout == 0 {
+		observationTimeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), observationTimeout)
 	defer cancel()
+	if f.joinJob {
+		// The accepted generation owns this lock until its result is saved and its
+		// active job retires, including failures before DevelopmentRunner starts.
+		// Do not compete for its policy transaction while it is doing native work.
+		control, openErr := tasks.OpenWorkflow(f.loc, value.String(accepted["id"]), "")
+		if openErr != nil {
+			return nil, openErr
+		}
+		unlock, joinErr := storage.Lock(ctx, filepath.Join(control.Root, ".lock"))
+		if joinErr != nil {
+			return nil, joinErr
+		}
+		unlock()
+		// Lock retirement alone is no outcome. Validate the actual retained status
+		// with the same original deadline, then join manager shutdown below.
+		accepted, err = m.StatusContext(ctx, value.String(accepted["id"]))
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	for accepted["state"] == "queued" || accepted["state"] == "running" {
 		accepted, err = m.Wait(ctx, value.String(accepted["id"]), 20*time.Second)
 		if err != nil {

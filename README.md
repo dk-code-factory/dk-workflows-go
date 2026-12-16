@@ -49,7 +49,9 @@ Preparation failures retain routing IDs for status/list inspection; missing acce
 envelopes remain non-resumable uncertainty and never reset existing history.
 Managed implementation now runs after verified alternatives in an owned workspace,
 with durable source-effect receipts and read-only interruption reconciliation.
-First-code draft publication remains unavailable. See
+Original explicit authority can publish the first branch and verify its open
+draft PR, with interruption recovery and compatible head/base integration. See
+[initial publication](docs/initial-publication.md) and
 [development requests](docs/development-requests.md) for inputs, recovery and linking.
 
 Scoped human-decision gates can be supplied as `decision_policies`, including
@@ -315,8 +317,8 @@ The runtime's repository write broker checks lifecycle and current repository
 write permission before and after each PR write. A race after a local write keeps
 the edit and returns `applied-needs-reconciliation` with its receipt. Editing and
 mark-ready boundary gates are independently exercisable foundations;
-automatic external-push integration, draft creation, readiness
-dispatch and full development/fix cycles remain unavailable.
+compatible external-push integration and explicit initial draft creation are
+enabled. Readiness dispatch and full development/fix cycles remain unavailable.
 
 Plugin manifests and thin skills are generated in Go from the embedded catalog:
 
@@ -470,7 +472,7 @@ go test -count=1 -run '^TestLiveRestrictedLeaves$' -v ./internal/workflow
 
 Pull requests run Go 1.22 and stable on Linux, plus stable Go on native Linux ARM64. Stable Linux runs the race detector; the other PR jobs run ordinary tests. Pushes to main, nightly checks and standalone manual CI runs use the same Linux matrix with the race detector on every job. Release verification adds native Intel and Apple Silicon macOS checks before publication, with the race detector on every job. Checks also cover formatting, vet, dependency consistency and native CLI smoke tests. Every pull request builds and verifies all four release archives.
 
-Linux race, Linux Go 1.22 and Linux ARM nonrace checks discover the current platform/build-context package and top-level test, example and fuzz inventory, then partition only the workflow package into deterministic groups in the same required job. Race commands keep count one, parallel eight and the existing 240-second limit. Linux nonrace commands on Go 1.22 x86 and stable ARM keep count one and the existing 120-second limit without a parallel override. The `linux-nonrace` manifest profile names this flag bundle; the setup and command logs record the actual Go version and architecture. Discovery uses the selected race mode, each command has the corresponding wall bound, and each job retains its 15-minute limit. macOS paths remain unchanged. The runner fails on command failure or missing/duplicate assignment, execution or terminal evidence. All dynamic subtests and fuzz seeds execute through their selected top-level parent. Per-command logs, dispositions and the coverage manifest are retained for every run attempt. This partitioning preserves coverage; its completion on a particular head still requires that head's CI result. The isolated runner checks can be repeated with `python3 scripts/test_ci_go_tests.py --report-dir /tmp/new-ci-fixture-report`.
+Linux race, Linux Go 1.22 and Linux ARM nonrace checks discover the current platform/build-context package and top-level test, example and fuzz inventory, then partition only the workflow package into deterministic groups in the same required job: up to 24 parents per race group and 48 per nonrace group. Race commands keep count one, parallel eight and the existing 240-second limit. Linux nonrace commands on Go 1.22 x86 and stable ARM keep count one and the existing 120-second limit without a parallel override. The `linux-nonrace` manifest profile names this flag bundle; the setup and command logs record the actual Go version and architecture. Discovery uses the selected race mode, each command has the corresponding wall bound, and the stable `ubuntu-latest` test job has a 30-minute aggregate limit; other jobs retain 15 minutes. macOS paths remain unchanged. The runner fails on command failure or missing/duplicate assignment, execution or terminal evidence. All dynamic subtests and fuzz seeds execute through their selected top-level parent. Per-command logs, dispositions and the coverage manifest are retained for every run attempt. This partitioning preserves coverage; its completion on a particular head still requires that head's CI result. The isolated runner checks can be repeated with `python3 scripts/test_ci_go_tests.py --report-dir /tmp/new-ci-fixture-report`.
 
 Compilation caches follow Go source and embedded contract inputs, so prose and workflow edits can reuse the same cache. Tests still execute on every run; compilation cache hits do not skip validation.
 
@@ -548,8 +550,9 @@ must repeat its checks immediately before and after the operation.
 This opt-in admission also supports managed development implementation after
 verified issue alternatives. Source effects use durable task intents and observed
 receipts before entering the workspace ownership chain. Interrupted application
-is reconciled by reads before workspace admission. General commit, first-code draft and readiness
-publication remain separate unavailable controllers. Linked PR workspaces now
+is reconciled by reads before workspace admission. Owned commit preparation and
+explicit initial draft publication have their own controller boundaries;
+readiness and general publication orchestration remain unavailable. Linked PR workspaces now
 integrate compatible external head/base changes at editing, CI, publication and
 readiness boundaries, with scoped conflict repair and journaled integration-merge
 pushes under original permissions. See [external integration](docs/external-integration.md)

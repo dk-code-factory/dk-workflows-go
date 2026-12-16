@@ -94,17 +94,8 @@ func (p *integrationPublisher) authority(ctx context.Context, operation value.Ma
 	effects := []policies.Change{}
 	proposed := map[string]string{}
 	for _, c := range changes {
-		kind := "modify"
-		if c.BeforeHash == "" {
-			kind = "add"
-		}
-		if c.AfterHash == "" {
-			kind = "delete"
-		}
-		if c.BeforeHash == c.AfterHash && c.BeforeMode != c.AfterMode {
-			kind = "mode"
-		}
-		effects = append(effects, policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode})
+		change, _ := integrationPolicyChange(c)
+		effects = append(effects, change)
 		if c.AfterHash != "" {
 			bytes, e := r.Workspace.IntegrationContent(ctx, c.After)
 			if e != nil {
@@ -240,6 +231,11 @@ func (p *integrationPublisher) Observe(ctx context.Context, operation value.Map)
 	return value.Map{"commit": a["commit"], "tree": a["tree"], "integration": a["integration"], "remote_head": pin.Pull.Head, "residual_race": "GitHub metadata and Git ref writes are separately observed"}, nil
 }
 func (r *Runtime) reconcileIntegrationPublications(ctx context.Context, request Request) error {
+	// Integration-push operations belong to their canonical PR. Before initial
+	// association there is no PR target to reconcile; empty enumerates all targets.
+	if r.PR == "" {
+		return nil
+	}
 	journal, err := publication.New(r.Locations, r.Directory)
 	if err != nil {
 		return err

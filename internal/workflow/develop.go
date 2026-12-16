@@ -677,6 +677,9 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if r.Effects == nil || r.Workspace == nil {
 		return developmentBlocked(request, "implementation", value.Map{"reason": "issue alternatives verified; managed implementation requires its task store and owned workspace", "alternatives": proof, "implementation_prerequisite_verified": true}), nil
 	}
+	if recovered, available, err := r.resumeInitialDevelopment(ctx, request, requirements, proof); available || err != nil {
+		return recovered, err
+	}
 	if err := r.ReconcileImplementationEffects(ctx); err != nil {
 		return developmentBlocked(request, "implementation", nil), err
 	}
@@ -713,7 +716,18 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err != nil {
 		return developmentBlocked(request, "commit-preparation", value.Map{"implementation": out}), err
 	}
-	return developmentBlocked(request, "draft", value.Map{"reason": "owned commits verified; draft publication controller is not yet available", "implementation": out, "commits": prepared, "alternatives": proof, "implementation_prerequisite_verified": true}), nil
+	original, err := plugin.RetainedDevelopment(r.Locations, request.ID)
+	if err != nil {
+		return developmentBlocked(request, "draft", nil), err
+	}
+	if original.Development.InitialPublication != nil {
+		published, err := r.PublishInitialDraft(ctx, request, prepared)
+		if err != nil {
+			return developmentBlocked(request, "draft", value.Map{"implementation": out, "commits": prepared}), err
+		}
+		return developmentBlocked(request, "iteration", value.Map{"reason": "initial open draft publication verified; complete iteration remains a separate obligation", "initial_publication": published, "pr": published["pr"], "implementation_prerequisite_verified": true}), nil
+	}
+	return developmentBlocked(request, "draft", value.Map{"reason": "owned commits verified; original explicit initial publication authority is required", "implementation": out, "commits": prepared, "alternatives": proof, "implementation_prerequisite_verified": true}), nil
 }
 
 // Historical reports and native receipts remain immutable. These compact pins

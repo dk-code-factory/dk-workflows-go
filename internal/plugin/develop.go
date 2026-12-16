@@ -25,10 +25,47 @@ import (
 // DevelopmentOptions is original scoped authority, never derived from issue prose.
 // LinkPR authorizes only local association, not PR creation or publication.
 type DevelopmentOptions struct {
-	AdmissionKey string `json:"admission_key,omitempty"`
-	Issue        string `json:"issue,omitempty"`
-	LinkPR       bool   `json:"link_pr,omitempty"`
+	AdmissionKey       string              `json:"admission_key,omitempty"`
+	Issue              string              `json:"issue,omitempty"`
+	LinkPR             bool                `json:"link_pr,omitempty"`
+	InitialPublication *InitialPublication `json:"initial_publication,omitempty"`
 }
+
+// InitialPublication is exact original push/create authority. It never authorizes
+// ready, replacement, branch recreation, history rewrite or an iteration.
+type InitialPublication struct {
+	Version int    `json:"version"`
+	Base    string `json:"base"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+}
+
+func (p *InitialPublication) UnmarshalJSON(raw []byte) error {
+	m, err := value.Object(raw)
+	if err != nil || len(m) != 4 || !value.Equal(m["version"], 1) {
+		return errors.New("exact version1 initial publication authority required")
+	}
+	base, baseOK := m["base"].(string)
+	title, titleOK := m["title"].(string)
+	body, bodyOK := m["body"].(string)
+	if !baseOK || !titleOK || !bodyOK {
+		return errors.New("initial publication base/title/body must be explicit strings")
+	}
+	parsed := InitialPublication{Version: 1, Base: base, Title: title, Body: body}
+	if err := parsed.Validate(); err != nil {
+		return err
+	}
+	*p = parsed
+	return nil
+}
+
+func (p InitialPublication) Validate() error {
+	if p.Version != 1 || p.Base == "" || strings.HasPrefix(p.Base, "-") || strings.ContainsAny(p.Base, "\x00\r\n :~^?*[\\") || !value.Text(p.Title) || strings.ContainsAny(p.Title, "\x00\r\n") || len(p.Title) > 256 || len(p.Body) > 64<<10 {
+		return errors.New("initial publication requires version1, exact base, bounded title/body")
+	}
+	return nil
+}
+
 type DevelopmentCriterion struct {
 	Text   string `json:"text"`
 	Source string `json:"source"`
@@ -70,6 +107,14 @@ func normalizeDevelopment(in *Input) error {
 	}
 	if in.Development == nil {
 		in.Development = &DevelopmentOptions{}
+	}
+	if p := in.Development.InitialPublication; p != nil {
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		if !in.ManagedWorkspace || !in.Development.LinkPR {
+			return errors.New("initial publication requires owned workspace and original link_pr authority")
+		}
 	}
 	if len(in.Development.AdmissionKey) > 128 || strings.ContainsAny(in.Development.AdmissionKey, "\x00\r\n") {
 		return errors.New("development admission_key must be at most 128 bytes without NUL or line breaks")
@@ -427,9 +472,24 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 			}
 		}
 	}
+	if in.Development.InitialPublication != nil {
+		if err = CheckInitialPublicationStop(ctx, control, id, in.Development.InitialPublication); err != nil {
+			return nil, err
+		}
+	}
 	if in.LinkedPR != "" && report["prerequisite"] == "dk-workflows:dk-issue-alternatives" {
 		if _, err = github.ObserveLifecycle(ctx, m.api(repository, in.Directory), repository, in.LinkedPR); err != nil {
-			return nil, err
+			if in.Development.InitialPublication != nil {
+				// The native exact-ref read distinguishes a previously observed deletion
+				// from unavailable GitHub metadata. Failure remains uncertainty.
+				remote := "https://" + repository + ".git"
+				branch := "refs/heads/dk-workflows/" + id
+				raw, readErr := tasks.ControllerGit(ctx, in.Directory, "", nil, "ls-remote", "--heads", remote, branch)
+				if readErr == nil && len(strings.TrimSpace(string(raw))) == 0 {
+					err = &github.LifecycleError{Code: "branch_deleted", Recovery: "original observed branch cannot be recreated", Err: err}
+				}
+			}
+			return nil, InitialPublicationStop(ctx, control, id, in.Development.InitialPublication, err)
 		}
 	}
 	if report["prerequisite"] == "dk-workflows:dk-issue-alternatives" && m.DevelopmentRunner != nil {
@@ -437,7 +497,9 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 		if result != nil {
 			report := value.Obj(result["report"])
 			if report != nil {
-				report["pr"] = in.LinkedPR
+				if report["pr"] == nil {
+					report["pr"] = in.LinkedPR
+				}
 				report["request_id"] = id
 			}
 		}
@@ -583,5 +645,5 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 }
 
 func DevelopmentSchema() value.Map {
-	return value.Map{"type": "object", "properties": value.Map{"admission_key": value.Map{"type": "string", "maxLength": 128}, "issue": value.Map{"type": "string"}, "link_pr": value.Map{"type": "boolean"}}, "additionalProperties": false}
+	return value.Map{"type": "object", "properties": value.Map{"admission_key": value.Map{"type": "string", "maxLength": 128}, "issue": value.Map{"type": "string"}, "link_pr": value.Map{"type": "boolean"}, "initial_publication": value.Map{"type": "object", "properties": value.Map{"version": value.Map{"type": "integer", "enum": []any{1}}, "base": value.Map{"type": "string"}, "title": value.Map{"type": "string", "maxLength": 256}, "body": value.Map{"type": "string", "maxLength": 65536}}, "required": []any{"version", "base", "title", "body"}, "additionalProperties": false}}, "additionalProperties": false}
 }

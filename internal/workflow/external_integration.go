@@ -71,11 +71,18 @@ func integrationUnrelated(request Request, plan gitstate.IntegrationPlan) bool {
 	return true
 }
 
+func (r *Runtime) observeExternal(ctx context.Context) (github.LifecyclePin, error) {
+	if r.PR == "" && r.initialLifecycle != nil {
+		return r.initialLifecycle(ctx)
+	}
+	return github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+}
+
 // ReconcileExternal is the shared controller boundary for editing, CI waiting,
 // publication and readiness. The accepted Request supplies original policy and
 // task authority; lifecycle observations alone never manufacture permission.
 func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, request Request) (github.LifecyclePin, error) {
-	pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	pin, err := r.observeExternal(ctx)
 	if err != nil {
 		return pin, err
 	}
@@ -192,7 +199,7 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 			}
 		}
 	}
-	current, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	current, err := r.observeExternal(ctx)
 	if err != nil {
 		return pin, err
 	}
@@ -238,7 +245,7 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 	}
 	transitions := map[string]func(context.Context) error{}
 	gate := func(call context.Context, plan gitstate.IntegrationPlan, phase string) error {
-		live, e := github.ObserveLifecycle(call, r.API, r.Repository, r.PR)
+		live, e := r.observeExternal(call)
 		if e != nil {
 			return e
 		}
@@ -288,20 +295,11 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 			return e
 		}
 		for _, c := range phaseChanges {
-			kind := "modify"
-			if c.BeforeHash == "" {
-				kind = "add"
-			}
-			if c.AfterHash == "" {
-				kind = "delete"
-			}
-			if c.BeforeHash == c.AfterHash && c.BeforeMode != c.AfterMode {
-				kind = "mode"
-			}
-			if c.BeforeHash == c.AfterHash && c.BeforeMode == c.AfterMode {
+			change, changed := integrationPolicyChange(c)
+			if !changed {
 				continue
 			}
-			changes = append(changes, policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode})
+			changes = append(changes, change)
 			if c.AfterHash != "" {
 				bytes, err := r.Workspace.IntegrationContent(call, c.After)
 				if err != nil {
@@ -536,20 +534,26 @@ func (r *Runtime) prepareIntegrationAction(ctx context.Context, request Request,
 func integrationWorkingEffects(plan gitstate.IntegrationPlan) []policies.Change {
 	changes := []policies.Change{}
 	for _, c := range plan.Changes {
-		if c.BeforeHash == c.AfterHash && c.BeforeMode == c.AfterMode {
-			continue
+		if change, changed := integrationPolicyChange(c); changed {
+			changes = append(changes, change)
 		}
-		kind := "modify"
-		if c.BeforeHash == "" {
-			kind = "add"
-		}
-		if c.AfterHash == "" {
-			kind = "delete"
-		}
-		if c.BeforeHash == c.AfterHash {
-			kind = "mode"
-		}
-		changes = append(changes, policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode})
 	}
 	return changes
+}
+
+// integrationPolicyChange keeps structural policy kinds and exact Git facts
+// consistent at integration and publication boundaries. Callers decide whether
+// unchanged deltas are retained in their action or omitted.
+func integrationPolicyChange(c gitstate.IntegrationChange) (policies.Change, bool) {
+	kind := "modify"
+	if c.BeforeHash == "" {
+		kind = "add"
+	}
+	if c.AfterHash == "" {
+		kind = "delete"
+	}
+	if c.BeforeHash == c.AfterHash && c.BeforeMode != c.AfterMode {
+		kind = "mode"
+	}
+	return policies.Change{Path: c.Path, Kind: kind, Before: c.BeforeHash, After: c.AfterHash, BeforeMode: c.BeforeMode, AfterMode: c.AfterMode}, c.BeforeHash != c.AfterHash || c.BeforeMode != c.AfterMode
 }

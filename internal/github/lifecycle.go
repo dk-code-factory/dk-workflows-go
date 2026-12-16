@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -45,6 +46,53 @@ func active(p Pull) error {
 	return nil
 }
 
+// ObservePullMetadata classifies one actual returned PR object before unrelated
+// payload checks or target reads can discard a complete terminal observation.
+// Missing/malformed source or lifecycle fields remain unknown, not deletion.
+// An empty source ref with a non-null repository is malformed; a validated
+// explicit null source repository is deletion evidence.
+func ObservePullMetadata(repository, pr string, raw any) (Pull, error) {
+	p, err := decodePullMetadata(repository, pr, raw)
+	if err != nil {
+		return p, lifecycleError("lifecycle_unavailable", "obtain complete original PR metadata", err)
+	}
+	if err = active(p); err != nil {
+		return p, err
+	}
+	if p.HeadRepository == "" || p.HeadRef == "" {
+		return p, lifecycleError("branch_deleted", "block dependent work; branch recreation requires a new authorized action", nil)
+	}
+	return p, nil
+}
+
+func fetchLifecyclePull(ctx context.Context, api API, repository, pr string) (Pull, error) {
+	p, err := pullSubject(repository, pr)
+	if err != nil {
+		return p, err
+	}
+	raw, err := api.Call(ctx, "GET", fmt.Sprintf("repos/%s/pulls/%d", p.Repository, p.Number), nil)
+	if err != nil {
+		return p, lifecycleError("lifecycle_unavailable", "restore original PR metadata access", err)
+	}
+	p, err = ObservePullMetadata(repository, pr, raw)
+	if err != nil {
+		return p, err
+	}
+	p, err = enrichPullTarget(ctx, api, p)
+	if err != nil {
+		return p, lifecycleError("lifecycle_unavailable", "restore live target access", err)
+	}
+	return p, nil
+}
+
+func lifecycleReadError(recovery string, err error) error {
+	var lifecycle *LifecycleError
+	if errors.As(err, &lifecycle) {
+		return err
+	}
+	return lifecycleError("lifecycle_unavailable", recovery, err)
+}
+
 // ObserveLifecycle reads PR metadata and target ref, then head ref, then PR
 // metadata and target ref again. The head-ref read lies between PR reads;
 // the final target read follows the second PR read. GitHub offers no atomic
@@ -64,9 +112,9 @@ func ObserveSelectedLifecycle(ctx context.Context, api API, repository, pr strin
 	if api == nil {
 		return pin, lifecycleError("lifecycle_unavailable", "restore GitHub access and retry observation", nil)
 	}
-	p, err := FetchPull(ctx, api, repository, pr)
+	p, err := fetchLifecyclePull(ctx, api, repository, pr)
 	if err != nil {
-		return pin, lifecycleError("lifecycle_unavailable", "restore GitHub access and retry observation; do not infer success", err)
+		return pin, lifecycleReadError("restore GitHub access and retry observation; do not infer success", err)
 	}
 	if err = active(p); err != nil {
 		return pin, err
@@ -85,12 +133,15 @@ func ObserveSelectedLifecycle(ctx context.Context, api API, repository, pr strin
 	if head && headTip != p.Head {
 		return pin, lifecycleError("head_changed", "refresh affected evidence; external-push integration requires its controller", nil)
 	}
-	fresh, err := FetchPull(ctx, api, repository, pr)
+	fresh, err := fetchLifecyclePull(ctx, api, repository, pr)
 	if err != nil {
-		return pin, lifecycleError("lifecycle_unavailable", "retry observation; lifecycle changed or access is unavailable", err)
+		return pin, lifecycleReadError("retry observation; lifecycle changed or access is unavailable", err)
 	}
 	if err = active(fresh); err != nil {
 		return pin, err
+	}
+	if fresh.HeadRepository == "" || fresh.HeadRef == "" {
+		return pin, lifecycleError("branch_deleted", "block dependent work; branch recreation requires a new authorized action", nil)
 	}
 	pin.Pull = p
 	if err = pin.Check(LifecyclePin{Pull: fresh}, head, base, target); err != nil {
