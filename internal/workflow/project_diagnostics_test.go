@@ -118,7 +118,11 @@ func cargoOwnedProcessState(ctx context.Context, group int) string {
 			if raw, err := cargoDiagnosticRead(filepath.Join("/proc", entry.Name(), "wchan"), 128); err == nil && len(raw) <= 128 {
 				wait = strings.TrimSpace(string(raw))
 			}
-			records = append(records, fmt.Sprintf("{pid:%d name:%q state:%s parent:%s user_ticks:%s system_ticks:%s wait:%q}", pid, name, fields[0], fields[1], fields[11], fields[12], wait))
+			executable := "unavailable"
+			if path, err := os.Readlink(filepath.Join("/proc", entry.Name(), "exe")); err == nil && len(path) <= 4096 {
+				executable = filepath.Base(path)
+			}
+			records = append(records, fmt.Sprintf("{pid:%d name:%q executable:%q state:%s parent:%s user_ticks:%s system_ticks:%s wait:%q threads:%s}", pid, name, executable, fields[0], fields[1], fields[11], fields[12], wait, cargoOwnedThreadState(ctx, pid)))
 			if len(records) == 32 {
 				return fmt.Sprintf("process-bound reached owned=%v", records)
 			}
@@ -128,6 +132,49 @@ func cargoOwnedProcessState(ctx context.Context, group int) string {
 		}
 	}
 	return fmt.Sprint(records)
+}
+
+// The process-group check above precedes this owned task-directory read. Thread
+// records distinguish an idle proxy from a compiler whose workers are active.
+// These diagnostics are observations only, with no authority or success role.
+func cargoOwnedThreadState(ctx context.Context, pid int) string {
+	directory, err := os.Open(filepath.Join("/proc", strconv.Itoa(pid), "task"))
+	if err != nil {
+		return "unavailable"
+	}
+	defer directory.Close()
+	entries, err := directory.ReadDir(16)
+	if err != nil && err != io.EOF {
+		return "unavailable"
+	}
+	records := []string{}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return "canceled"
+		}
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		root := filepath.Join("/proc", strconv.Itoa(pid), "task", entry.Name())
+		raw, err := cargoDiagnosticRead(filepath.Join(root, "stat"), 8192)
+		if err != nil {
+			continue
+		}
+		close := strings.LastIndexByte(string(raw), ')')
+		if close < 0 {
+			continue
+		}
+		fields := strings.Fields(string(raw)[close+1:])
+		if len(fields) < 13 {
+			continue
+		}
+		wait := "unavailable"
+		if raw, err := cargoDiagnosticRead(filepath.Join(root, "wchan"), 128); err == nil {
+			wait = strings.TrimSpace(string(raw))
+		}
+		records = append(records, fmt.Sprintf("{tid:%s state:%s user_ticks:%s system_ticks:%s wait:%q}", entry.Name(), fields[0], fields[11], fields[12], wait))
+	}
+	return fmt.Sprintf("bounded16:%v", records)
 }
 
 func cargoDiagnosticRead(path string, limit int64) ([]byte, error) {
@@ -183,6 +230,9 @@ func main() { for { time.Sleep(time.Second) } }
 	state := cargoOwnedProcessState(ctx, command.Process.Pid)
 	if !strings.Contains(state, fmt.Sprintf("{pid:%d ", command.Process.Pid)) {
 		t.Fatalf("missing owned process: %s", state)
+	}
+	if !strings.Contains(state, "executable:\"diagnostic-fixture\"") || !strings.Contains(state, fmt.Sprintf("{tid:%d ", command.Process.Pid)) {
+		t.Fatalf("missing owned executable/thread observation: %s", state)
 	}
 	if strings.Contains(state, fmt.Sprintf("{pid:%d ", os.Getpid())) {
 		t.Fatal("observation included foreign process group")
