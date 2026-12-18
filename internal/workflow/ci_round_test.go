@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,4 +143,67 @@ func TestDevelopmentCIRoundKeepsResolvedLocalModeLocal(t *testing.T) {
 	if selected, err := r.developmentCIRound(context.Background(), request); err != nil || !selected {
 		t.Fatal("later local profile relaxed original CI constraint", selected, err)
 	}
+}
+
+func TestDevelopmentCIRoundStandaloneWriteCapabilityRechecksAttempt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newIssueAlternativeFixture(t)
+	f.policy = implementationUnrelatedPolicy()
+	status, err := f.run(nil)
+	if err != nil || issueAlternativesReport(status)["implementation_prerequisite_verified"] != true {
+		t.Fatal(status, err)
+	}
+	m := f.manager()
+	defer closeIssueAlternativeManager(t, m)
+	if _, err = m.LinkDevelopmentPR(ctx, f.id, "https://github.com/o/r/pull/9"); err != nil {
+		t.Fatal(err)
+	}
+	f.bound = true
+	loader := config.Loader{Locations: f.loc}
+	profile, err := loader.Validation("github.com/o/r", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runtime{Engine: &Engine{Config: loader}, Locations: f.loc, API: f.api(), Repository: "github.com/o/r", PR: "https://github.com/o/r/pull/9", Directory: f.dir}
+	r.Bind()
+	request := Request{ID: f.id + "/bounded-edit", Role: "implementation", ValidationProfile: &profile, Inputs: value.Map{}}
+	request, err = r.attachDevelopment(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err = r.RefreshStageContext(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.requireCIRound(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := r.RepositoryToolsContext(ctx, true, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := r.API
+	r.API = decisionAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+		result, err := base.Call(ctx, method, path, body)
+		if err == nil && strings.Contains(path, "/check-runs?") {
+			check := value.Obj(value.List(value.Obj(result)["check_runs"])[0])
+			check["status"], check["conclusion"] = "in_progress", nil
+		}
+		return result, err
+	})
+	for _, tool := range tools {
+		if tool.Name != "write_file" {
+			continue
+		}
+		_, err = tool.Execute(ctx, json.RawMessage(`{"path":"repair.go","content":"package first\n","expected_sha256":""}`))
+		if err == nil || !strings.Contains(err.Error(), "published CI head/attempt is incomplete") {
+			t.Fatal("standalone write reused terminal admission", err)
+		}
+		if _, err = os.Stat(filepath.Join(f.dir, "repair.go")); !os.IsNotExist(err) {
+			t.Fatal("pending standalone check did not stop source effect", err)
+		}
+		return
+	}
+	t.Fatal("standalone write capability missing")
 }

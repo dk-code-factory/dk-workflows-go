@@ -188,6 +188,11 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 				if writes && r.Workspace != nil {
 					return nil, errors.New("managed validation writes require an output-effect controller")
 				}
+				if writes {
+					if err := r.requireCIRound(ctx, request); err != nil {
+						return nil, err
+					}
+				}
 				if err := r.CheckWorkspace(ctx, "validation"); err != nil {
 					return nil, err
 				}
@@ -215,8 +220,11 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 
 				workspaceErr := r.CheckWorkspace(ctx, "validation")
 				var permissionErr error
+				if writes {
+					permissionErr = r.requireCIRound(ctx, request)
+				}
 				if r.PR != "" {
-					permissionErr = r.CheckBoundary(ctx, boundary, *request.lifecycle, request)
+					permissionErr = errors.Join(permissionErr, r.CheckBoundary(ctx, boundary, *request.lifecycle, request))
 				}
 				if workspaceErr != nil || permissionErr != nil || (writes && executeErr != nil) {
 					disposition := "validation-needs-reconciliation"
@@ -252,6 +260,11 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		}
 		execute := tools[i].Execute
 		tools[i].Execute = func(ctx context.Context, args json.RawMessage) (any, error) {
+			if request.implementation == nil {
+				if err := r.requireCIRound(ctx, request); err != nil {
+					return nil, err
+				}
+			}
 			if err := r.CheckBoundary(ctx, "editing", *request.lifecycle, request); err != nil {
 				return nil, err
 			}
@@ -261,6 +274,11 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 			}
 			if request.development != nil {
 				if err := request.development.Current(ctx); err != nil {
+					return value.Map{"effect": "applied-needs-reconciliation", "receipt": result}, err
+				}
+			}
+			if request.implementation == nil {
+				if err := r.requireCIRound(ctx, request); err != nil {
 					return value.Map{"effect": "applied-needs-reconciliation", "receipt": result}, err
 				}
 			}
