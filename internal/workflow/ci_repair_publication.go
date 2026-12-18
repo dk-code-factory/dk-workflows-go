@@ -274,13 +274,8 @@ func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.Lifec
 type ciRepairReconciliationKey struct{}
 
 func (r *Runtime) reconcileCIRepairs(ctx context.Context, request Request) error {
-	if ctx.Value(ciRepairReconciliationKey{}) == true {
+	if r.PR == "" || ctx.Value(ciRepairReconciliationKey{}) == true {
 		return nil
-	}
-	var err error
-	request, err = r.attachDevelopment(ctx, request)
-	if err != nil || request.development == nil {
-		return err
 	}
 	ctx = context.WithValue(ctx, ciRepairReconciliationKey{}, true)
 	journal, err := publication.New(r.Locations, r.Directory)
@@ -294,6 +289,13 @@ func (r *Runtime) reconcileCIRepairs(ctx context.Context, request Request) error
 	for _, operation := range operations {
 		kind := value.Obj(operation["request"])["kind"]
 		if (kind == "ci-repair-push" || kind == "ci-rerun") && operation["status"] == "pending" {
+			request, err = r.attachDevelopment(ctx, request)
+			if err != nil {
+				return err
+			}
+			if request.development == nil {
+				return errors.New("pending CI effect requires original development authority")
+			}
 			if _, err = journal.Execute(ctx, value.String(operation["operation"]), &ciRepairPublisher{r, request}, true); err != nil {
 				return err
 			}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -627,6 +628,8 @@ func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
 }
 
 func externalRepairPush(ctx context.Context, directory string, x *initialFixture) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	branch := "dk-workflows/" + x.f.id
 	if _, err := tasks.Git(ctx, directory, "clone", "--quiet", "--branch", branch, x.remote, "."); err != nil {
 		return "", fmt.Errorf("external fixture clone: %w", err)
@@ -646,7 +649,9 @@ func TestCIRepairReconcilesCompatiblePushBeforeReadback(t *testing.T) {
 	t.Parallel()
 	x := newCIRepairFixture(t, "code")
 	external := ""
-	ctx, directory := integrationTestContext(t), t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	directory := t.TempDir()
 	x.readMutation = func(value.Map) error {
 		if external == "" {
 			if _, err := tasks.Git(context.Background(), x.remote, "show", "refs/heads/dk-workflows/"+x.f.id+":repair.go"); err == nil {
@@ -690,7 +695,9 @@ func TestCIRepairNativeLeaseRejectionRecoversWithoutResend(t *testing.T) {
 	t.Parallel()
 	x := newCIRepairFixture(t, "code")
 	external := ""
-	ctx, directory := integrationTestContext(t), t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	directory := t.TempDir()
 	previous := x.f.runtimeSetup
 	x.f.runtimeSetup = func(r *Runtime) error {
 		if err := previous(r); err != nil || r.PR == "" {
