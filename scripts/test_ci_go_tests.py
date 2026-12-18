@@ -48,6 +48,7 @@ def check(report_dir):
             "TestProjectExecutionNativeCargoSmoke",
             "TestInitialPublicationOneShotTerminalAndAncillaryStops",
             "TestFeedbackFinalizersRepairAllLocationsAndPublish",
+            "TestFeedbackFinalizersRestartKeepsOriginalAllowancesAndProofs",
             "TestFeedbackFinalizersRecoverLostReplyWithoutResend",
             "TestFeedbackFinalizersRequiredVerificationBlocksPublication",
             "TestFeedbackFinalizersReplyCannotBorrowAddressSuccess",

@@ -184,8 +184,8 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 
 // The repair scenarios publish the address controller's verified answers.
 // Separate interruption/permission scenarios select the reply finalizer itself.
-// Scoped/history scenarios assess the full commit series; this parent keeps
-// repair, publication and unchanged restart within its command bound.
+// Scoped/history scenarios assess the full commit series. Separate repair and
+// restart parents keep every complete path within its command bound.
 func (f *feedbackFixture) publishAddressedAnswers() {
 	fix := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
 	selected := []any{}
@@ -231,6 +231,19 @@ func TestFeedbackFinalizersRepairAllLocationsAndPublish(t *testing.T) {
 	if err != nil || string(data) != fixedAnswer || f.replies != 3 || f.edits != 0 || f.resolutions != 1 || !f.resolved {
 		t.Fatal("focused source repair or selected journal effects missing", string(data), err, f.replies, f.edits, f.resolutions)
 	}
+}
+
+// Keep restart and proof-negative stimuli in a separate real fixture so their
+// complete managed path fits the unchanged per-command race/nonrace limits.
+func TestFeedbackFinalizersRestartKeepsOriginalAllowancesAndProofs(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.publishAddressedAnswers()
+	f.comments, f.reviews = []any{}, []any{}
+	status, err := f.x.f.run(nil)
+	data, readErr := os.ReadFile(filepath.Join(f.x.f.last.Directory, "first.go"))
+	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || string(data) != fixedAnswer || f.x.f.calls[f.x.f.id+"/pr-iteration/own_pr/1"] != 2 || f.replies != 1 || f.edits != 0 || f.resolutions != 1 || !f.resolved {
+		t.Fatal("restart fixture did not complete real reviewed repair and inline publication", status["error"], err, readErr, string(data), f.x.f.calls, f.replies, f.resolutions)
+	}
 	calls := value.Clone(f.x.f.calls)
 	manifest, err := f.x.f.last.Effects.Read()
 	if err != nil {
@@ -238,7 +251,7 @@ func TestFeedbackFinalizersRepairAllLocationsAndPublish(t *testing.T) {
 	}
 	status, err = f.x.f.run(&tasks.Continuation{})
 	after, readErr := f.x.f.last.Effects.Read()
-	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, f.x.f.calls) || !value.Equal(manifest["runs"], after["runs"]) || f.replies != 3 || f.edits != 0 || f.resolutions != 1 {
+	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, f.x.f.calls) || !value.Equal(manifest["runs"], after["runs"]) || f.replies != 1 || f.edits != 0 || f.resolutions != 1 {
 		t.Fatal("restart duplicated work/effects or reset consumed allowances", status["error"], err, readErr, calls, f.x.f.calls, f.replies)
 	}
 	for _, operation := range feedbackJournal(t, f) {

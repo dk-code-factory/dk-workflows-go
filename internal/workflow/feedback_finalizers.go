@@ -541,6 +541,13 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 			return work, fmt.Errorf("selected %s has no verified finalizer completion contract", skill)
 		}
 		out := aggregate(request.ID, []Outcome{work})
+		// Keep the domain controller's public evidence fields available to its
+		// existing consumers, alongside the exact child and finalizer proof.
+		for key, field := range work.Report {
+			if key != "tasks" && key != "complete" && key != "findings" {
+				out.Report[key] = field
+			}
+		}
 		out.Report["finalizer_completion"] = value.Map{"version": 1, "skill": skill, "controller": value.MustDigest(dependencyReport(work))}
 		return out, nil
 	}
