@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
@@ -20,6 +21,7 @@ type ciRepairPublisher struct {
 }
 
 func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, after bool) error {
+	ctx = context.WithValue(ctx, ciRepairReconciliationKey{}, true)
 	r := p.runtime
 	if err := checkDevelopmentStop(ctx, p.request); err != nil {
 		return err
@@ -42,7 +44,7 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 	}
 	expected := e
 	if after && req["kind"] == "ci-repair-push" {
-		expected = value.Merge(e, value.Map{"head": a["commit"]})
+		expected = value.Merge(e, value.Map{"head": pin.Pull.Head, "base": pin.Pull.Base, "target": pin.Pull.BaseTip})
 	}
 	if !value.Equal(integrationExpected(pin), expected) {
 		return errors.New("CI operation lifecycle changed; reconcile private operation")
@@ -83,7 +85,7 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 		}
 		return consume(ctx)
 	}
-	plan, state, err := r.Workspace.ReconcileCommits(ctx)
+	plan, state, err := r.Workspace.RetainedCommits(value.String(a["plan"]))
 	if err != nil || state != "applied" || plan.ID != a["plan"] || plan.After.Head != a["commit"] {
 		return errors.Join(err, errors.New("CI repair lost original prepared commit"))
 	}
@@ -111,7 +113,13 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 	if err != nil {
 		return err
 	}
-	return consume(ctx)
+	if err = consume(ctx); err != nil {
+		return err
+	}
+	if after {
+		_, err = p.observeRepairPush(ctx, operation)
+	}
+	return err
 }
 func (p *ciRepairPublisher) Send(ctx context.Context, operation value.Map) (any, error) {
 	if err := p.Check(ctx, operation, false); err != nil {
@@ -132,6 +140,11 @@ func (p *ciRepairPublisher) Send(ctx context.Context, operation value.Map) (any,
 	if _, err := github.RemoteIdentity(remote); err != nil {
 		return nil, err
 	}
+	if r.integrationFault != nil {
+		if err := r.integrationFault("before-ci-repair-push"); err != nil {
+			return nil, err
+		}
+	}
 	return tasks.ControllerPush(ctx, r.Directory, remote, value.String(a["commit"]), "refs/heads/"+value.String(e["head_ref"]), value.String(e["head"]))
 }
 func (p *ciRepairPublisher) Observe(ctx context.Context, operation value.Map) (any, error) {
@@ -143,8 +156,56 @@ func (p *ciRepairPublisher) Observe(ctx context.Context, operation value.Map) (a
 	if value.Obj(operation["request"])["kind"] == "ci-rerun" {
 		return value.Map{"head": value.Obj(value.Obj(operation["request"])["expected"])["head"], "run_id": a["run_id"], "attempt": value.Int(a["attempt"]) + 1}, nil
 	}
-	return value.Map{"head": a["commit"], "plan": a["plan"], "residual_race": "GitHub lifecycle reads and Git ref CAS are separate"}, nil
+	return p.observeRepairPush(ctx, operation)
 }
+// Observe a retained push through native rejection or reachable commit ancestry.
+// Compatible later heads establish the original effect without granting a resend.
+func (p *ciRepairPublisher) observeRepairPush(ctx context.Context, operation value.Map) (value.Map, error) {
+	r := p.runtime
+	req := value.Obj(operation["request"])
+	a, expected := value.Obj(req["approved"]), value.Obj(req["expected"])
+	pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	if err != nil {
+		return nil, err
+	}
+	wanted := value.Merge(expected, value.Map{"head": pin.Pull.Head, "base": pin.Pull.Base, "target": pin.Pull.BaseTip})
+	if !value.Equal(integrationExpected(pin), wanted) {
+		return nil, errors.New("repair push identity changed during reconciliation")
+	}
+	if err = github.RequireWriteAccess(ctx, r.API, pin.Pull); err != nil {
+		return nil, err
+	}
+	remote := "https://" + pin.Pull.Host + "/" + pin.Pull.HeadRepository + ".git"
+	if _, err = github.RemoteIdentity(remote); err != nil {
+		return nil, err
+	}
+	rejected := tasks.ControllerPushRejected(value.Obj(operation["response"]), r.Directory, remote, value.String(a["commit"]), "refs/heads/"+value.String(expected["head_ref"]), value.String(expected["head"]))
+	if pin.Pull.Head != a["commit"] || rejected {
+		ref := "refs/dk-workflows/ci-repair-observation/" + value.Hash([]byte(r.PR)) + "/" + pin.Pull.Head
+		if _, err = tasks.Git(ctx, r.Directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", remote, "refs/heads/"+pin.Pull.HeadRef+":"+ref); err != nil {
+			return nil, err
+		}
+		actual, err := gitstate.Resolve(ctx, r.Directory, ref, "commit")
+		if err != nil || actual != pin.Pull.Head {
+			return nil, errors.Join(err, errors.New("remote moved during repair push observation"))
+		}
+		fresh, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+		if err != nil {
+			return nil, err
+		}
+		if err = pin.Check(fresh, true, true, true); err != nil {
+			return nil, err
+		}
+		if rejected {
+			return nil, &publication.NoEffectError{Evidence: value.Map{"disposition": "not_applied", "reason": "complete original native stale-lease rejection", "response": value.MustDigest(operation["response"]), "request_hash": operation["request_hash"], "task": a["task"], "remote_head": actual, "lifecycle": value.MustDigest(fresh)}}
+		}
+		if _, err = tasks.Git(ctx, r.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", value.String(a["commit"]), actual); err != nil {
+			return nil, errors.New("repair push remains uncertain; remote does not contain original commit")
+		}
+	}
+	return value.Map{"head": a["commit"], "plan": a["plan"], "remote_head": pin.Pull.Head, "residual_race": "GitHub lifecycle reads and Git ref CAS are separate"}, nil
+}
+
 func (r *Runtime) publishCIRepair(ctx context.Context, request Request, pin github.LifecyclePin, plan gitstate.CommitPlan, record value.Map) error {
 	journal, err := publication.New(r.Locations, r.Directory)
 	if err != nil {
@@ -208,10 +269,18 @@ func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.Lifec
 	}
 	return errors.New("no exact run available for rerun")
 }
+type ciRepairReconciliationKey struct{}
+
 func (r *Runtime) reconcileCIRepairs(ctx context.Context, request Request) error {
-	if request.development == nil {
+	if ctx.Value(ciRepairReconciliationKey{}) == true {
 		return nil
 	}
+	var err error
+	request, err = r.attachDevelopment(ctx, request)
+	if err != nil || request.development == nil {
+		return err
+	}
+	ctx = context.WithValue(ctx, ciRepairReconciliationKey{}, true)
 	journal, err := publication.New(r.Locations, r.Directory)
 	if err != nil {
 		return err
@@ -229,4 +298,32 @@ func (r *Runtime) reconcileCIRepairs(ctx context.Context, request Request) error
 		}
 	}
 	return nil
+}
+
+// Router envelopes must reach their owning fix policy before pending effects
+// reconcile. They perform no integration edits or native work while deferred.
+func (r *Runtime) deferCIRepairRouting(ctx context.Context, request Request) (bool, error) {
+	if ctx.Value(suggestionPolicyKey{}) != nil || r.PR == "" {
+		return false, nil
+	}
+	switch request.Invocation.Skill {
+	case config.DevelopSkill, "dk-workflows:dk-pr-iter", "dk-workflows:dk-pr-fix":
+	default:
+		return false, nil
+	}
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return false, err
+	}
+	operations, err := journal.Operations(r.PR)
+	if err != nil {
+		return false, err
+	}
+	for _, operation := range operations {
+		kind := value.Obj(operation["request"])["kind"]
+		if operation["status"] == "pending" && (kind == "ci-repair-push" || kind == "ci-rerun") {
+			return true, nil
+		}
+	}
+	return false, nil
 }

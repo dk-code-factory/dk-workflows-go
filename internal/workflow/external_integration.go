@@ -137,6 +137,12 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 		}
 		return pin, nil
 	}
+	if deferred, e := r.deferCIRepairRouting(ctx, request); e != nil || deferred {
+		return pin, e
+	}
+	if err = r.reconcileCIRepairs(ctx, request); err != nil {
+		return pin, err
+	}
 	if err = r.reconcileIntegrationPublications(ctx, request); err != nil {
 		return pin, err
 	}

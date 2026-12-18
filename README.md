@@ -589,7 +589,9 @@ heads, observer tasks or sessions preserves consumed rounds. Repairs use managed
 source effects, semantic commit preparation and journaled descendant-only pushes
 with an exact old-ref lease. Each resulting head is observed again through the
 round controller. A rerun targets one failed workflow and records its actual next
-attempt; uncertain sends only permit read reconciliation. Earlier iteration work
+attempt; uncertain sends only permit read reconciliation. Compatible descendant
+heads prove the original push by fetched ancestry; complete native lease rejection
+proves no effect before ordinary external integration resumes. Earlier iteration work
 that consumed an older head still requires fresh evidence before readiness.
 
 CI can upload a `dk-format-patch` ZIP containing one `format-patch.json`:

@@ -625,3 +625,119 @@ func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
 		t.Fatal("equal job names blocked multi-workflow repair", operations, status)
 	}
 }
+
+func externalRepairPush(t *testing.T, x *initialFixture) string {
+	t.Helper()
+	ctx := integrationTestContext(t)
+	directory := t.TempDir()
+	branch := "dk-workflows/" + x.f.id
+	if _, err := tasks.Git(ctx, directory, "clone", "--quiet", "--branch", branch, x.remote, "."); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "external.txt"), []byte("compatible external change\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "external.txt"}, {"-c", "user.name=External", "-c", "user.email=external@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Compatible external push"}, {"push", "--quiet", "origin", branch}} {
+		if _, err := tasks.Git(ctx, directory, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head, err := gitstate.Resolve(ctx, directory, "HEAD", "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return head
+}
+
+func TestCIRepairReconcilesCompatiblePushBeforeReadback(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	external := ""
+	x.readMutation = func(value.Map) error {
+		if external == "" {
+			if _, err := tasks.Git(context.Background(), x.remote, "show", "refs/heads/dk-workflows/"+x.f.id+":repair.go"); err == nil {
+				external = externalRepairPush(t, x)
+			}
+		}
+		return nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || external == "" {
+		t.Fatal(status, err, external)
+	}
+	operations := repairOperations(t, x)
+	for _, operation := range operations {
+		if operation["status"] == "pending" {
+			status, err = x.f.run(&tasks.Continuation{Retry: true})
+			if err != nil {
+				t.Fatal(status, err)
+			}
+			operations = repairOperations(t, x)
+			break
+		}
+	}
+	found := false
+	for _, operation := range operations {
+		if value.Obj(operation["request"])["kind"] == "ci-repair-push" {
+			found = operation["status"] == "verified" && value.Obj(operation["receipt"])["remote_head"] == external
+		}
+	}
+	if !found {
+		t.Fatal("compatible descendant did not reconcile original repair", operations, status)
+	}
+	if _, err = tasks.Git(context.Background(), x.f.last.Directory, "merge-base", "--is-ancestor", external, "HEAD"); err != nil {
+		t.Fatal("compatible external push was not incorporated", err, status)
+	}
+}
+
+func TestCIRepairNativeLeaseRejectionRecoversWithoutResend(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	external := ""
+	previous := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := previous(r); err != nil || r.PR == "" {
+			return err
+		}
+		r.integrationFault = func(phase string) error {
+			if phase == "before-ci-repair-push" && external == "" {
+				external = externalRepairPush(t, x)
+			}
+			return nil
+		}
+		return nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || external == "" || iterationReport(status)["iteration_complete"] != false {
+		t.Fatal(status, err, external)
+	}
+	calls := value.Clone(x.f.calls)
+	status, err = x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil {
+		t.Fatal(status, err)
+	}
+	found := false
+	for _, operation := range repairOperations(t, x) {
+		if value.Obj(operation["request"])["kind"] == "ci-repair-push" {
+			found = operation["status"] == "not_applied" && value.Obj(operation["receipt"])["remote_head"] == external
+		}
+	}
+	if !found {
+		t.Fatal("authoritative rejection was not reconciled", status)
+	}
+	for id, count := range value.Obj(calls) {
+		if strings.Contains(id, "/ci-repair/") && x.f.calls[id] != value.Int(count) {
+			t.Fatal("recovery repeated original semantic repair", calls, x.f.calls)
+		}
+	}
+	head, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tasks.Git(context.Background(), x.remote, "merge-base", "--is-ancestor", external, head); err != nil {
+		t.Fatal("recovery lost external ancestry", status, err)
+	}
+	if _, err = tasks.Git(context.Background(), x.remote, "show", head+":repair.go"); err != nil {
+		t.Fatal("recovery did not publish integrated repair", status, err)
+	}
+}

@@ -1513,7 +1513,11 @@ Go never invokes a local formatter to generate that replacement.
 Repair publication rechecks current owning push permission, decision actions,
 workspace ownership, original commit assessment and live PR identity. Pending
 intent is durable before a leased descendant push or one workflow rerun; recovery
-only observes pending effects. Reruns require the actual next attempt and preserve
+only observes pending effects. Fetched and reobserved descendant ancestry proves
+an original repair push; complete native lease rejection proves no effect. Router
+envelopes defer integration until their owning fix context can reconcile pending
+CI effects, preserving original commit attribution. Reruns require the actual next
+attempt and preserve
 observation deadlines. Every push/rerun returns to exact-head/attempt CI waiting.
 GitHub lifecycle reads and Git CAS remain separate observations. Successful new
 CI does not make older native reviewer outputs current, nor does this controller
