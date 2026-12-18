@@ -519,7 +519,7 @@ git tag v0.4.0
 git push origin v0.4.0
 ```
 
-The release workflow builds and checks the four archives in a separate CI job. It publishes the verified archives and checksums only after the complete CI matrix passes. Tags containing a hyphen, such as `v0.4.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.
+Regular CI tests on Ubuntu x86-64. The release workflow adds native Ubuntu ARM64 and macOS Intel and Apple silicon checks, with the v0.4.0 macOS exception described above. It builds and checks the four archives in a separate CI job and publishes the verified archives and checksums only after the full release matrix passes. Tags containing a hyphen, such as `v0.4.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.
 
 Weekly compatibility reports read upstream source as data; they do not execute its scripts or automatically upgrade the supported contract.
 
