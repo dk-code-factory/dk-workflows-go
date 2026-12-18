@@ -66,9 +66,21 @@ def make_plan(catalog, split_package, target_size):
         "TestCIRemoteFormattingUsesManagedEffectsAndNewHeadCI",
         "TestDevelopmentDraftSelectedValidationRemainsControllerOwned",
         "TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration",
+        "TestCIRepairPublishesAndValidatesNewExactHead",
+        "TestCIRepairUnknownAndUnavailableLogsRemainIncomplete",
+        "TestCIRepairRetainsAndExhaustsOriginalRoundBudget",
+        "TestCIRepairDevelopmentBudgetSurvivesReopenAndNewFailedHead",
+        "TestCIRepairPendingPushReconcilesWithoutRepeatingRepair",
+        "TestCIRepairPublishesSupportedLargeSource",
+        "TestCIRepairCodeIgnoresIrrelevantMalformedFormatArtifact",
+        "TestCIRepairDistinctWorkflowsMayShareFailedJobName",
+        "TestCIRepairReconcilesCompatiblePushBeforeReadback",
+        "TestCIRepairNativeLeaseRejectionRecoversWithoutResend",
+        "TestCIRepairCallbackGitFailureRetiresManagedJob",
     )
     # Multi-round repair parents and measured long source/CI fixtures need
-    # separate commands: sequential source preludes exhausted shared race shards.
+    # separate commands to retain their observation margins when other native
+    # fixtures run. Sequential source preludes also exhausted shared race shards.
     # Retain each whole parent/subtest under the same command and runtime bounds.
     names = [name for name in catalog[split_package] if name not in isolated]
     plan.extend({split_package: [name]} for name in isolated if name in catalog[split_package])

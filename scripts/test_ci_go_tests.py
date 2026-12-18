@@ -66,6 +66,17 @@ def check(report_dir):
             "TestCIRemoteFormattingUsesManagedEffectsAndNewHeadCI",
             "TestDevelopmentDraftSelectedValidationRemainsControllerOwned",
             "TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration",
+            "TestCIRepairPublishesAndValidatesNewExactHead",
+            "TestCIRepairUnknownAndUnavailableLogsRemainIncomplete",
+            "TestCIRepairRetainsAndExhaustsOriginalRoundBudget",
+            "TestCIRepairDevelopmentBudgetSurvivesReopenAndNewFailedHead",
+            "TestCIRepairPendingPushReconcilesWithoutRepeatingRepair",
+            "TestCIRepairPublishesSupportedLargeSource",
+            "TestCIRepairCodeIgnoresIrrelevantMalformedFormatArtifact",
+            "TestCIRepairDistinctWorkflowsMayShareFailedJobName",
+            "TestCIRepairReconcilesCompatiblePushBeforeReadback",
+            "TestCIRepairNativeLeaseRejectionRecoversWithoutResend",
+            "TestCIRepairCallbackGitFailureRetiresManagedJob",
         )
         source = 'package workflow\nimport "testing"\n'
         for name in isolated:

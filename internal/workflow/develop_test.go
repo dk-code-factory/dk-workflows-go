@@ -503,7 +503,7 @@ func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Con
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("fixture workflow admission: %w", err)
 	}
 	// One test monitor covers retirement and validated status. It does not
 	// change the admitted controller/native budgets or Start/Resume contexts.
@@ -519,25 +519,25 @@ func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Con
 		// Do not compete for its policy transaction while it is doing native work.
 		control, openErr := tasks.OpenWorkflow(f.loc, value.String(accepted["id"]), "")
 		if openErr != nil {
-			return nil, openErr
+			return nil, fmt.Errorf("fixture workflow control: %w", openErr)
 		}
 		unlock, joinErr := storage.Lock(ctx, filepath.Join(control.Root, ".lock"))
 		if joinErr != nil {
-			return nil, joinErr
+			return nil, fmt.Errorf("fixture workflow retirement: %w", joinErr)
 		}
 		unlock()
 		// Lock retirement alone is no outcome. Validate the actual retained status
 		// with the same original deadline, then join manager shutdown below.
 		accepted, err = m.StatusContext(ctx, value.String(accepted["id"]))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("fixture retained status: %w", err)
 		}
 	}
 
 	for accepted["state"] == "queued" || accepted["state"] == "running" {
 		accepted, err = m.Wait(ctx, value.String(accepted["id"]), 20*time.Second)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("fixture workflow wait: %w", err)
 		}
 	}
 	return accepted, nil

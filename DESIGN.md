@@ -1541,6 +1541,12 @@ affected task refresh, with scoped siblings reusing valid originals. See
 The complete CI inventory and race checks remain selected. The preceding merged
 change's stable Linux race job took 43m08s and its ARM job took 13m39s, leaving
 less room than the new multi-round fixtures require within 45m/15m job limits.
-Those job allowances are now 60m/25m. Go 1.22 retains 30m, individual package
-timeouts and product execution/observation budgets are unchanged. These are
-fixture-capacity allowances, not evidence of shorter live development latency.
+The added fix-cycle and CI-repair parents run in separate complete-inventory
+commands; shared race groups contain at most 12 parents. A measured partial race
+run spent 1458s in 21 isolated parents and 463s in 13 shared groups. Together with
+the complete nonrace timings, this projects a 56–63m full race job after the
+CI-repair family is isolated; that range is an estimate, not a completed run.
+An 80m whole-job allowance supplies about 25% margin above its upper end. ARM
+nonrace has 25m and Go 1.22 retains 30m. Individual package timeouts and product
+execution/observation budgets are unchanged. These are fixture-capacity
+allowances, not evidence of shorter live development latency.
