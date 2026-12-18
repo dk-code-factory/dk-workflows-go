@@ -99,7 +99,7 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 					if err != nil {
 						return nil, err
 					}
-					checks := []any{value.Map{"id": 1, "head_sha": head, "name": "fixture", "status": "completed", "conclusion": "success", "app": value.Map{"slug": "fixture"}}}
+					checks := []any{value.Map{"id": 1, "head_sha": head, "name": "fixture", "status": "completed", "conclusion": "success", "app": value.Map{"slug": "fixture", "id": 7}}}
 					runs, jobs := []any{}, []any{}
 					if x.ci != nil {
 						checks, runs, jobs = x.ci(head)

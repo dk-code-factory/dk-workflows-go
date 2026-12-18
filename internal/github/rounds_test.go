@@ -12,7 +12,7 @@ import (
 
 func TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"success", "rerun-queued", "old-job", "missing-job", "unavailable", "movement", "wrong-head", "missing-protected", "wrong-app"} {
+	for _, scenario := range []string{"success", "rerun-queued", "old-job", "missing-job", "unavailable", "movement", "wrong-head", "missing-protected", "wrong-app", "missing-app", "missing-app-id"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			p := Pull{Repository: "o/r", URL: "https://github.com/o/r/pull/1", Head: strings.Repeat("a", 40), BaseRef: "main"}
@@ -35,7 +35,12 @@ func TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs(t *testing.T) {
 					}
 					return []any{}, nil
 				case strings.Contains(path, "/check-runs?"):
-					checks := []any{value.Map{"id": 101, "head_sha": p.Head, "name": "test", "status": "completed", "conclusion": "success", "app": value.Map{"slug": "github-actions"}}}
+					checks := []any{value.Map{"id": 101, "head_sha": p.Head, "name": "test", "status": "completed", "conclusion": "success", "app": value.Map{"slug": "github-actions", "id": 7}}}
+					if scenario == "missing-app" {
+						delete(value.Obj(checks[0]), "app")
+					} else if scenario == "missing-app-id" {
+						delete(value.Obj(value.Obj(checks[0])["app"]), "id")
+					}
 					return value.Map{"total_count": len(checks), "check_runs": checks}, nil
 				case strings.Contains(path, "/status?"):
 					return value.Map{"total_count": 0, "statuses": []any{}}, nil
@@ -66,7 +71,7 @@ func TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs(t *testing.T) {
 				}
 			})
 			snapshot, err := RoundSnapshot(context.Background(), api, p)
-			if scenario == "unavailable" || scenario == "wrong-head" {
+			if scenario == "unavailable" || scenario == "wrong-head" || scenario == "missing-app" || scenario == "missing-app-id" {
 				if err == nil {
 					t.Fatal("unavailable/stale provenance accepted", snapshot)
 				}

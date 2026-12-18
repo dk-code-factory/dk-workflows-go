@@ -19,6 +19,12 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, raw := range value.List(snapshot["checks"]) {
+		check := value.Obj(raw)
+		if check["check_run_id"] != nil && (!value.Text(check["app"]) || value.Int(check["app_id"]) <= 0) {
+			return nil, errors.New("CI round check-run app provenance is unavailable")
+		}
+	}
 	required, err := requiredChecks(ctx, api, p)
 	if err != nil {
 		return nil, err
