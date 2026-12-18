@@ -768,6 +768,11 @@ func decisionSelectionContents(selected any) string {
 }
 
 func (r *Runtime) projectImplementationDecisionContext(ctx context.Context, request, current Request) (Request, error) {
+	if completed, err := completedFixImplementation(ctx, request, r.Effects); err != nil {
+		return current, err
+	} else if completed {
+		return current, nil
+	}
 	if request.sourceReassessment && request.sourceReassessmentChanged {
 		return current, nil
 	}

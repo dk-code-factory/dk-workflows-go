@@ -18,6 +18,179 @@ import (
 const brokenAnswer = "package first\nfunc answer() int { return 1 }\n"
 const fixedAnswer = "package first\nfunc answer() int { return 2 }\n"
 
+func TestFixCyclesFindingAfterSelectedEditReachesRepair(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"local", "ci", "ci-interrupted"} {
+		t.Run(mode, func(t *testing.T) { testFixCyclesFindingAfterSelectedEdit(t, mode) })
+	}
+}
+
+func testFixCyclesFindingAfterSelectedEdit(t *testing.T, mode string) {
+	t.Helper()
+	interrupt := mode == "ci-interrupted"
+	if interrupt {
+		mode = "ci"
+	}
+	x := smallFixFixture(t, mode)
+	x.ci = nil
+	setup := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := setup(r); err != nil {
+			return err
+		}
+		r.Validation.ReuseContract = "isolated pure regression without external test inputs"
+		return nil
+	}
+	wrongEdit := "package first\nfunc answer() int { return 3 }\n"
+	x.f.iterationEffects = []fileEffect{{Kind: "modify", Path: "first.go", Content: wrongEdit, Mode: 0644, Expected: value.Hash([]byte(brokenAnswer)), ExpectedMode: 0644}}
+	x.f.iterationOptions = developmentIterationOptions([]any{
+		value.Map{"instructions": "Implement the selected change.", "role": "implementation"},
+		value.Map{"instructions": "Review the selected edit.", "role": "reviewer"},
+	}, []any{})
+	interrupted := false
+	if interrupt {
+		x.f.beforeDevelop = func(r *Runtime) {
+			r.integrationFault = func(phase string) error {
+				if phase == "after-fix-repair-preparation" && !interrupted {
+					interrupted = true
+					return errors.New("interrupt selected implementation's durable publication")
+				}
+				return nil
+			}
+		}
+	}
+	reviewHeads := []string{}
+	x.f.semanticReport = func(id string, report value.Map) value.Map {
+		if id == x.f.id+"/pr-iteration/own_pr/0" {
+			x.f.iterationEffects = []fileEffect{{Kind: "modify", Path: "first.go", Content: fixedAnswer, Mode: 0644, Expected: value.Hash([]byte(wrongEdit)), ExpectedMode: 0644}}
+		}
+		data, _ := os.ReadFile(filepath.Join(x.f.last.Directory, "first.go"))
+		if strings.Contains(id, "/finding-verification/") {
+			rows := []any{}
+			for _, raw := range value.List(value.Obj(x.f.observed[id]["inputs"])["findings"]) {
+				rows = append(rows, value.Map{"id": value.Obj(raw)["id"], "status": "confirmed", "reason": "The selected edit returns three while the regression requires two.", "references": []any{"first.go", "first_test.go"}})
+			}
+			report["dispositions"] = rows
+		} else if id == x.f.id+"/pr-iteration/own_pr/1" {
+			reviewHeads = append(reviewHeads, value.String(value.Obj(x.f.observed[id]["inputs"])["head"]))
+			if string(data) == wrongEdit {
+				report["findings"] = []any{value.Map{"path": "first.go", "description": "The selected edit returns three instead of two"}}
+			}
+		}
+		return report
+	}
+	status, err := x.f.run(nil)
+	if interrupt {
+		if err != nil || !interrupted || iterationReport(status)["iteration_complete"] == true {
+			t.Fatal("selected publication interruption was not exercised", status, err, interrupted)
+		}
+		status, err = x.f.run(&tasks.Continuation{})
+	}
+	if err != nil || iterationReport(status)["iteration_complete"] != true {
+		t.Fatal("finding after actual selected edit did not reach focused repair", status, err, x.f.calls)
+	}
+	head, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := tasks.Git(context.Background(), x.remote, "show", head+":first.go")
+	wantReviews := 2
+	if mode == "ci" {
+		wantReviews++ // The intermediate published edit requires new-head review.
+	}
+	if err != nil || string(body) != fixedAnswer || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 1 || x.f.calls[x.f.id+"/pr-iteration/own_pr/1"] != wantReviews {
+		t.Fatal("repair was not published and reviewed again", string(body), err, x.f.calls)
+	}
+	seen := map[string]bool{}
+	for _, reviewed := range reviewHeads {
+		if reviewed == "" || seen[reviewed] {
+			t.Fatal("review repeated an old head instead of consuming distinct publications", reviewHeads)
+		}
+		seen[reviewed] = true
+	}
+	if len(reviewHeads) != wantReviews || reviewHeads[len(reviewHeads)-1] != head {
+		t.Fatal("final review did not consume the repaired published head", reviewHeads, head)
+	}
+	repairs := 0
+	for id, calls := range x.f.calls {
+		if strings.Contains(id, "/fix-repair/") && strings.HasSuffix(id, "/implementation") {
+			repairs += calls
+		}
+	}
+	if repairs != 1 {
+		t.Fatal("the confirmed post-edit finding did not dispatch one focused repair", x.f.calls)
+	}
+	calls := value.Clone(x.f.calls)
+	status, err = x.f.run(&tasks.Continuation{})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, x.f.calls) {
+		t.Fatal("restart repeated the fulfilled selected writer or current review", status, err, calls, x.f.calls)
+	}
+}
+
+func TestFixCyclesDismissedFindingRetainsRequiredFailure(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"sibling", "validation"} {
+		t.Run(kind, func(t *testing.T) {
+			x := smallFixFixture(t, "local")
+			if kind == "sibling" {
+				x.f.iterationOptions = developmentIterationOptions([]any{
+					value.Map{"instructions": "Review current code.", "role": "reviewer"},
+					value.Map{"instructions": "Perform another required analysis.", "role": "reviewer"},
+				}, []any{})
+				x.f.semanticResult = func(id string, report value.Map) (value.Map, error) {
+					if id == x.f.id+"/pr-iteration/own_pr/1" {
+						return nil, errors.New("independent required sibling failure")
+					}
+					return report, nil
+				}
+			}
+			x.f.semanticReport = func(id string, report value.Map) value.Map {
+				if strings.Contains(id, "/finding-verification/") {
+					rows := []any{}
+					for _, raw := range value.List(value.Obj(x.f.observed[id]["inputs"])["findings"]) {
+						rows = append(rows, value.Map{"id": value.Obj(raw)["id"], "status": "false_positive", "reason": "The reported code defect is not established; the required task failure remains unresolved.", "references": []any{"first.go", "first_test.go"}})
+					}
+					report["dispositions"] = rows
+				} else if kind == "sibling" && id == x.f.id+"/pr-iteration/own_pr/0" {
+					report["findings"] = []any{value.Map{"description": "Dismissed source finding"}}
+				}
+				return report
+			}
+			rounds, diagnostics := 0, 0
+			x.f.beforeDevelop = func(r *Runtime) {
+				fix := r.Engine.FixPlan
+				r.Engine.FixPlan = func(ctx context.Context, request Request, round func(context.Context, Request) (Outcome, error)) (Outcome, error) {
+					return fix(ctx, request, func(ctx context.Context, request Request) (Outcome, error) {
+						rounds++
+						if rounds > 1 {
+							return Outcome{ID: request.ID}, errors.New("fixture rejected an extra unchanged round")
+						}
+						out, err := round(ctx, request)
+						diagnostics = len(fixFindings(out))
+						return out, err
+					})
+				}
+			}
+			status, err := x.f.run(nil)
+			if err != nil || rounds != 1 || diagnostics != 1 || iterationReport(status)["iteration_complete"] == true || !strings.Contains(value.String(status["error"]), "required task remains incomplete after finding verification") {
+				t.Fatal("dismissal retried or hid a required failure", status, err, rounds, diagnostics)
+			}
+			verifications := 0
+			for id, calls := range x.f.calls {
+				if strings.Contains(id, "/finding-verification/") {
+					verifications += calls
+				}
+				if strings.Contains(id, "/fix-repair/") {
+					t.Fatal("dismissed finding dispatched repair", id)
+				}
+			}
+			if verifications != 1 {
+				t.Fatal("failure was not independently verified exactly once", x.f.calls)
+			}
+		})
+	}
+}
+
 func smallFixFixture(t *testing.T, mode string) *initialFixture {
 	t.Helper()
 	x := newCIRepairFixture(t, "code")

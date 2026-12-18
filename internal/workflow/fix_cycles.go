@@ -15,6 +15,40 @@ import (
 
 type fixDispositionsKey struct{}
 type fixRefreshKey struct{}
+type fixLifecycleKey struct{}
+
+func completedFixImplementation(ctx context.Context, request Request, store *tasks.Store) (bool, error) {
+	if ctx.Value(fixRefreshKey{}) != true || request.Role != "implementation" || request.commitController != nil || store == nil {
+		return false, nil
+	}
+	manifest, err := store.Read()
+	if err != nil {
+		return false, err
+	}
+	skill := request.Invocation.Skill
+	if skill == "" {
+		skill = semanticLeafSkill
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[tasks.Key(store.Subject, request.ID, skill, nil)])
+	if entry["go_reviewer_phase"] == nil || entry["result"] == nil || entry["claim"] != nil || entry["invalidated"] != nil {
+		return false, nil
+	}
+	saved, err := store.Saved(entry)
+	if err != nil || saved["status"] != "complete" {
+		return false, err
+	}
+	lifecycle, _ := ctx.Value(fixLifecycleKey{}).(*tasks.Workflow)
+	if lifecycle == nil {
+		return false, nil
+	}
+	accepted := false
+	err = lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+		row := value.Obj(value.Obj(m["tasks"])[request.ID])
+		accepted = row["state"] == "succeeded" && value.Equal(row["native_result"], entry["result"])
+		return nil
+	})
+	return accepted, err
+}
 
 // Projections never replace native originals or historical boundary receipts.
 // Only a verified disposition for that exact finding/result may hide it from
@@ -103,6 +137,35 @@ func currentFixReview(out Outcome) bool {
 	return out.currentReview && outcomeSatisfied(out)
 }
 
+func failedFixTask(out Outcome) bool {
+	if out.Optional {
+		return false
+	}
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			if failedFixTask(child) {
+				return true
+			}
+		}
+		return false
+	}
+	return !outcomeSatisfied(out)
+}
+
+func selectedFixImplementation(out Outcome) Outcome {
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			if found := selectedFixImplementation(child); found.ID != "" {
+				return found
+			}
+		}
+	}
+	if out.currentImplementation && outcomeSatisfied(out) && len(out.NativeEvidence) > 0 {
+		return out
+	}
+	return Outcome{}
+}
+
 func (r *Runtime) fixRevision(ctx context.Context, request Request) (string, error) {
 	pin, err := r.ObserveBoundary(ctx, "semantic", request)
 	if err != nil {
@@ -127,6 +190,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 	// A resumed owning fix is authorized to refresh changed consumed evidence.
 	// Native claims and unknown effects still require their exact recovery IDs.
 	ctx = context.WithValue(ctx, fixRefreshKey{}, true)
+	ctx = context.WithValue(ctx, fixLifecycleKey{}, r.Engine.Lifecycle)
 	var validation Outcome
 	for {
 		request.lifecycle = nil
@@ -165,14 +229,42 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 			out.Complete = false
 			return out, errors.Join(runErr, errors.New("unresolved concerns prevent fix cycle completion"))
 		}
+		request.lifecycle = nil
+		request, err = r.RefreshStageContext(ctx, request)
+		if err != nil {
+			return out, errors.Join(runErr, err)
+		}
+		after, err := r.fixRevision(ctx, request)
+		if err != nil {
+			return out, errors.Join(runErr, err)
+		}
+		if before != after && len(fixFindings(out)) > 0 {
+			ciMode, err := r.developmentCIRound(ctx, request)
+			if err != nil {
+				return out, err
+			}
+			if implementation := selectedFixImplementation(out); ciMode && implementation.ID != "" {
+				_, paths, err := r.Workspace.CommitChanges(ctx)
+				if err != nil {
+					return out, err
+				}
+				if len(paths) > 0 {
+					if err = r.publishSelectedFixImplementation(ctx, request, after, implementation); err != nil {
+						return out, errors.Join(runErr, err)
+					}
+					clear(dispositions)
+					continue
+				}
+			}
+		}
 		findings := fixFindings(out)
 		if len(findings) > 0 {
-			confirmed, proofs, err := r.verifyFixFindings(ctx, request, before, findings)
+			confirmed, proofs, err := r.verifyFixFindings(ctx, request, after, findings)
 			if err != nil {
 				return out, errors.Join(runErr, err)
 			}
 			if len(confirmed) > 0 {
-				if err = r.repairFixFindings(ctx, request, before, confirmed); err != nil {
+				if err = r.repairFixFindings(ctx, request, after, confirmed); err != nil {
 					return out, errors.Join(runErr, err)
 				}
 				// All dispositions must be checked against the repaired code. No
@@ -183,14 +275,11 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 			for id, proof := range proofs {
 				dispositions[id] = proof
 			}
-			continue
-		}
-		after, err := r.fixRevision(ctx, request)
-		if err != nil {
-			return out, err
-		}
-		if before != after {
-			clear(dispositions)
+			// A disposition resolves its finding, never an executed check or an
+			// independent required task failure. Retain that original blocker.
+			if failedFixTask(out) {
+				return out, errors.Join(runErr, errors.New("required task remains incomplete after finding verification"))
+			}
 			continue
 		}
 		if runErr != nil {
@@ -200,6 +289,10 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 			out.Complete = false
 			out.Report = value.Merge(out.Report, value.Map{"complete": false})
 			return out, errors.New("required current-head code review coverage is missing; historical start/end reviews cannot establish completion")
+		}
+		if before != after {
+			clear(dispositions)
+			continue
 		}
 		out.reviewRevision = after
 		if validation.ID != "" {
@@ -340,10 +433,6 @@ func (r *Runtime) repairFixFindings(ctx context.Context, request Request, revisi
 	if err != nil {
 		return err
 	}
-	pin, err := r.ObserveBoundary(ctx, "editing", request)
-	if err != nil {
-		return err
-	}
 	id := value.String(record["task"])
 	child := ciChild(request, id+"/implementation", "implementation", "Repair only the supplied independently confirmed findings using supplied source tools and selected targeted validation. Report unresolved concerns, evidence and checklist. Leave Git, PR state, CI scheduling and publication to Go.", value.Map{"confirmed_findings": findings})
 	child.commitController = &request
@@ -361,8 +450,40 @@ func (r *Runtime) repairFixFindings(ctx context.Context, request Request, revisi
 		if err = updateFixRepair(ctx, request, record, value.Map{"implementation": out.NativeEvidence}); err != nil {
 			return err
 		}
+		record = value.Merge(record, value.Map{"implementation": out.NativeEvidence})
 	}
-	request.ID = id
+	return r.finishFixImplementation(ctx, request, record)
+}
+
+func (r *Runtime) publishSelectedFixImplementation(ctx context.Context, request Request, revision string, out Outcome) error {
+	record, err := r.fixRepairRecord(ctx, request, revision, []any{value.Map{"selected_implementation": out.ID, "native": out.NativeEvidence}})
+	if err != nil {
+		return err
+	}
+	fields := value.Map{"implementation": out.NativeEvidence, "implementation_task": out.ID, "publication_only": true}
+	if err = updateFixRepair(ctx, request, record, fields); err != nil {
+		return err
+	}
+	return r.finishFixImplementation(ctx, request, value.Merge(record, fields))
+}
+
+func fixImplementationTask(record value.Map) string {
+	if id := value.String(record["implementation_task"]); id != "" {
+		return id
+	}
+	return value.String(record["task"]) + "/implementation"
+}
+
+func (r *Runtime) finishFixImplementation(ctx context.Context, request Request, record value.Map) error {
+	if _, err := tasks.ValidateNativeReceipt(ctx, r.Locations, fixImplementationTask(record), value.Obj(record["implementation"])); err != nil {
+		return err
+	}
+	pin, err := r.ObserveBoundary(ctx, "editing", request)
+	if err != nil {
+		return err
+	}
+	request.commitImplementation = value.Obj(record["implementation"])
+	request.ID = value.String(record["task"])
 	plan, err := r.PrepareDevelopmentCommits(ctx, request)
 	if err != nil {
 		return err
@@ -392,13 +513,15 @@ func (r *Runtime) reconcileFixRepairs(ctx context.Context, request Request) erro
 		if _, exists := m["go_fix_repairs"]; exists && (state == nil || !value.Equal(state["version"], 1) || value.Obj(state["rounds"]) == nil || value.Int(state["limit"]) < 1 || value.Int(state["limit"]) > 5) {
 			return errors.New("damaged original fix repair state; restore without resetting")
 		}
-		for _, raw := range value.Obj(state["rounds"]) {
+		for key, raw := range value.Obj(state["rounds"]) {
 			row := value.Obj(raw)
 			if row == nil || !value.Text(row["task"]) {
 				return errors.New("damaged retained fix repair record")
 			}
 			if row["phase"] != "complete" && strings.HasPrefix(value.String(row["task"]), request.ID+"/fix-repair/") {
-				records = append(records, value.Clone(row).(value.Map))
+				copy := value.Clone(row).(value.Map)
+				copy["key"] = key
+				records = append(records, copy)
 			}
 		}
 		return nil
@@ -414,6 +537,12 @@ func (r *Runtime) reconcileFixRepairs(ctx context.Context, request Request) erro
 		if recovered, err := r.reconcileFixPublication(ctx, request, row); err != nil {
 			return err
 		} else if recovered {
+			continue
+		}
+		if row["publication_only"] == true {
+			if err = r.finishFixImplementation(ctx, request, row); err != nil {
+				return err
+			}
 			continue
 		}
 		id := value.String(row["task"]) + "/implementation"
@@ -460,7 +589,7 @@ func (r *Runtime) reconcileFixPublication(ctx context.Context, request Request, 
 	if intent["kind"] != "fix-repair-push" || intent["target"] != r.PR || approved["task"] != record["task"] || value.Obj(record["implementation"]) == nil {
 		return false, errors.New("original fix publication attribution changed")
 	}
-	if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, value.String(record["task"])+"/implementation", value.Obj(record["implementation"])); err != nil {
+	if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, fixImplementationTask(record), value.Obj(record["implementation"])); err != nil {
 		return false, err
 	}
 	plan, state, err := r.Workspace.RetainedCommits(value.String(approved["plan"]))

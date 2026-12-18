@@ -14,6 +14,9 @@ Admission errors, skipped checks, cancellation, unknown effects and unresolved
 concerns remain blockers. Verification must give one sourced disposition for every
 finding. `unverified` and missing/duplicate dispositions prevent repair and
 completion. Confirmed findings require an actual owned repair commit.
+Disposing of a source finding never disposes of an executed validation failure or
+an independent required task error. Those failures return without an automatic
+unchanged round or another paid verification.
 
 After a finding repair, CI mode observes the published head and actual workflow
 attempt through `dk-ci`, including the existing diagnosis/repair/rerun controller.
@@ -36,6 +39,15 @@ its selected commitments, knowledge, revisions and proofs remain governing input
 At least one successful ordinary selected reviewer is required. Final iteration
 acceptance compares the controller's reviewed revision with a new source/lifecycle
 observation, independently of historical initial-publication evidence.
+
+Selected implementation actions use the existing governed historical-obligation
+identity after completion. Their original native result remains an applied action,
+while ordinary selected reviewers must refresh; changed authority, assignments or
+execution controls cannot reuse that historical identity. In CI mode an owned edit
+is committed and leased-pushed through the same publication controller before a
+second implementation assignment. The newly published head must pass the ordinary
+terminal-round observation. This publication retains the selected task's native
+reference and does not repeat its source action.
 
 The existing original workflow control stores `go_fix_repairs`: version, tightening
 limit, and a per-repair task identity, original revision/finding digests, immutable

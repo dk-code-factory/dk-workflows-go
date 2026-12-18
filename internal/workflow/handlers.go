@@ -91,7 +91,16 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 		return request, err
 	}
 	if request.Role == "implementation" || request.Role == "coding" {
-		if err = r.requireCIRound(ctx, request); err != nil {
+		historical, readErr := completedFixImplementation(ctx, request, r.Effects)
+		if readErr != nil {
+			return request, readErr
+		}
+		if historical {
+			err = r.inspectCIRound(ctx, request)
+		} else {
+			err = r.requireCIRound(ctx, request)
+		}
+		if err != nil {
 			return request, err
 		}
 	}

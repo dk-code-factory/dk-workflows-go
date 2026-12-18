@@ -82,23 +82,24 @@ type Request struct {
 	forkReview                *forkReviewEvidence
 }
 type Outcome struct {
-	ID                string    `json:"id"`
-	Complete          bool      `json:"complete"`
-	State             string    `json:"state,omitempty"`
-	Reused            bool      `json:"reused"`
-	Report            value.Map `json:"report,omitempty"`
-	Evidence          string    `json:"evidence,omitempty"`
-	Error             string    `json:"error,omitempty"`
-	Original          []byte    `json:"-"`
-	NativeReceipt     value.Map `json:"-"`
-	NativeEvidence    value.Map `json:"native_evidence,omitempty"`
-	Accepted          bool      `json:"-"`
-	Optional          bool      `json:"optional,omitempty"`
-	Historical        bool      `json:"historical,omitempty"`
-	LiveCheck         string    `json:"live_check,omitempty"`
-	currentReview     bool
-	reviewRevision    string
-	validationFailure bool
+	ID                    string    `json:"id"`
+	Complete              bool      `json:"complete"`
+	State                 string    `json:"state,omitempty"`
+	Reused                bool      `json:"reused"`
+	Report                value.Map `json:"report,omitempty"`
+	Evidence              string    `json:"evidence,omitempty"`
+	Error                 string    `json:"error,omitempty"`
+	Original              []byte    `json:"-"`
+	NativeReceipt         value.Map `json:"-"`
+	NativeEvidence        value.Map `json:"native_evidence,omitempty"`
+	Accepted              bool      `json:"-"`
+	Optional              bool      `json:"optional,omitempty"`
+	Historical            bool      `json:"historical,omitempty"`
+	LiveCheck             string    `json:"live_check,omitempty"`
+	currentReview         bool
+	currentImplementation bool
+	reviewRevision        string
+	validationFailure     bool
 }
 type Worker interface {
 	Execute(context.Context, Request) (Outcome, error)
@@ -261,6 +262,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	if resolved, roleErr := ResolveRole(request); roleErr == nil && selectedFixReviewer(resolved) && !e.isController(request) && !isComposite(request.Invocation.Skill) {
 		out.currentReview = true
 	}
+	if resolved, roleErr := ResolveRole(request); roleErr == nil && resolved.Role == "implementation" && !e.isController(request) && !isComposite(request.Invocation.Skill) {
+		out.currentImplementation = true
+	}
 	if e.Workspace != nil {
 		if checkErr := e.Workspace.CheckBetweenEffects(ctx, "acceptance"); checkErr != nil {
 			out.Complete = false
@@ -284,11 +288,6 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		return Outcome{ID: request.ID, State: "blocked"}, err
 	}
 	skill := config.CanonicalSkill(request.Invocation.Skill)
-	if ctx.Value(fixRefreshKey{}) == true && skill == config.ValidationSkill && e.isController(request) {
-		authorization := tasks.Continued(ctx)
-		authorization.Retry = true
-		ctx = tasks.WithContinuation(ctx, authorization)
-	}
 	// Composite progress is derived from its child checkpoints, never copied as
 	// another aggregate result. Controllers retain their own mutation journals.
 	composite := isComposite(skill)
@@ -342,7 +341,13 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	if liveCheck {
 		prior, err = e.Lifecycle.CheckObservation(ctx, request.ID, identity)
 	} else {
-		prior, err = e.Lifecycle.Check(ctx, request.ID, identity, controller || !isManaged, retryLimit)
+		inspection := ctx
+		if ctx.Value(fixRefreshKey{}) == true && skill == config.ValidationSkill && controller {
+			authorization := tasks.Continued(ctx)
+			authorization.Retry = true
+			inspection = tasks.WithContinuation(ctx, authorization)
+		}
+		prior, err = e.Lifecycle.Check(inspection, request.ID, identity, controller || !isManaged, retryLimit)
 	}
 	if err != nil {
 		return Outcome{ID: request.ID}, err
@@ -411,7 +416,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			return Outcome{ID: request.ID}, err
 		}
 	}
-	if ctx.Value(fixRefreshKey{}) == true && prior != nil && !controller && onceIdentity == "" && value.Obj(prior["consumed"])["fingerprint"] != captured.Fingerprint {
+	if ctx.Value(fixRefreshKey{}) == true && prior != nil && (validationController || !controller && onceIdentity == "") && value.Obj(prior["consumed"])["fingerprint"] != captured.Fingerprint {
 		authorization := tasks.Continued(ctx)
 		authorization.Retry = true
 		ctx = tasks.WithContinuation(ctx, authorization)

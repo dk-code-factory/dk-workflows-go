@@ -315,7 +315,7 @@ type StartOptions struct {
 	Fresh   bool
 	Refresh bool // Explicit controller reassessment; consumes a new retained cycle.
 	Limits  value.Map
-	// OnceIdentity binds a scheduled reviewer phase to its governing assignment.
+	// OnceIdentity binds a historical obligation to its governing assignment.
 	// The caller namespaces its task ID by run and phase. Source changes do not
 	// repeat completed work; returned results are historical, not fresh coverage.
 	OnceIdentity string
@@ -324,7 +324,7 @@ type StartOptions struct {
 func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map, error) {
 	var result value.Map
 	if o.OnceIdentity != "" && o.Run == "" {
-		return nil, errors.New("scheduled reviewers require a retained run identity")
+		return nil, errors.New("historical obligations require a retained run identity")
 	}
 	if !value.Equal(c.Subject, s.Subject) {
 		return nil, errors.New("task belongs to another PR")
@@ -347,13 +347,13 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		if o.OnceIdentity != "" {
 			marker := value.Obj(entry["go_reviewer_phase"])
 			if _, exists := entry["go_reviewer_phase"]; exists && marker == nil {
-				return errors.New("damaged scheduled reviewer assignment")
+				return errors.New("damaged historical assignment")
 			}
 			if marker != nil && (marker["run"] != o.Run || marker["identity"] != o.OnceIdentity) {
-				return errors.New("scheduled reviewer assignment changed; start a new run")
+				return errors.New("historical assignment changed; start a new run")
 			}
 			if marker == nil && (entry["result"] != nil || entry["claim"] != nil || len(value.List(entry["attempts"])) != 0) {
-				return errors.New("scheduled reviewer is missing its retained assignment; preserve existing work")
+				return errors.New("historical obligation is missing its retained assignment; preserve existing work")
 			}
 		}
 		if c.Checklist != nil {
@@ -429,7 +429,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		}
 		if o.OnceIdentity != "" {
 			if entry["invalidated"] != nil {
-				return errors.New("scheduled reviewer needs explicit recovery; preserve existing evidence")
+				return errors.New("historical obligation needs explicit recovery; preserve existing evidence")
 			}
 			if entry["claim"] == nil && entry["result"] != nil {
 				saved, err := s.Saved(entry)
@@ -438,11 +438,11 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 				}
 				if saved["status"] == "complete" {
 					if value.MustDigest(entry["components"]) != saved["fingerprint"] {
-						return errors.New("damaged scheduled reviewer capture")
+						return errors.New("damaged historical capture")
 					}
 					originalCapture := Capture{Components: value.Obj(entry["components"])}
 					if problem := s.savedNativeDiagnostic(originalCapture, saved); problem != nil {
-						return fmt.Errorf("scheduled reviewer evidence invalid: %s", problem["code"])
+						return fmt.Errorf("historical evidence invalid: %s", problem["code"])
 					}
 					result = value.Map{"action": "once_complete", "result": filepath.Join(s.Root, "results", value.String(value.Obj(entry["result"])["file"]))}
 					return nil
