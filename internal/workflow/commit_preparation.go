@@ -67,7 +67,11 @@ func (r *Runtime) commitSettings() (gitstate.CommitRules, string, error) {
 }
 func (r *Runtime) commitPreparationGate(request Request, scope gitstate.CommitScope) gitstate.CommitGate {
 	return func(ctx context.Context, p gitstate.CommitPlan, boundary string) error {
- if request.ciFailureRound!=nil {if err:=r.inspectCIRound(ctx,request);err!=nil{return err}}
+		if request.ciFailureRound != nil {
+			if err := r.inspectCIRound(ctx, request); err != nil {
+				return err
+			}
+		}
 		if e := r.verifyCommitAssessment(ctx, p); e != nil {
 			return e
 		}

@@ -271,7 +271,7 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	return r.RefreshDecisionContext(ctx, request)
 }
 func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) {
- return r.waitCIRepairRounds(ctx, request)
+	return r.waitCIRepairRounds(ctx, request)
 }
 func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, error) {
 	request, e := r.attachDevelopment(ctx, request)
@@ -321,7 +321,7 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 		return Outcome{ID: request.ID, Report: decision}, errors.New("CI observation timed out")
 	}
 	if decision["result"] != "success" {
-		return Outcome{ID: request.ID, Report: value.Merge(decision,value.Map{"ci":decision})}, errors.New("CI requires current failure provenance and verified issue/exception classification")
+		return Outcome{ID: request.ID, Report: value.Merge(decision, value.Map{"ci": decision})}, errors.New("CI requires current failure provenance and verified issue/exception classification")
 	}
 	// This gate has no required/optional-check policy proof. A skipped or neutral
 	// check cannot stand in for a successful required check at admission.

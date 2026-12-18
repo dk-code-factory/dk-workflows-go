@@ -1,109 +1,232 @@
 package workflow
 
 import (
- "context"
- "errors"
- "fmt"
- "strings"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
 
- "github.com/dk-code-factory/dk-workflows-go/internal/github"
- "github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
- "github.com/dk-code-factory/dk-workflows-go/internal/policies"
- "github.com/dk-code-factory/dk-workflows-go/internal/publication"
- "github.com/dk-code-factory/dk-workflows-go/internal/tasks"
- "github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-type ciRepairPublisher struct {runtime *Runtime;request Request}
+type ciRepairPublisher struct {
+	runtime *Runtime
+	request Request
+}
+
 func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, after bool) error {
- r:=p.runtime
- if err:=checkDevelopmentStop(ctx,p.request);err!=nil{return err}
- req:=value.Obj(operation["request"]);a,e:=value.Obj(req["approved"]),value.Obj(req["expected"])
- if req["target"]!=r.PR || (req["kind"]!="ci-repair-push"&&req["kind"]!="ci-rerun") || !value.Text(a["task"]) || !value.Text(e["head"]) {return errors.New("invalid CI operation identity")}
- owner,ok:=ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
- if !ok||owner.Owner!="dk-workflows:dk-pr-fix"{return errors.New("CI effects require owning fix authority")}
- if err:=publication.ConfigAuthorization(r.Engine.Config,owner.Owner,r.Repository,r.Engine.Upstream,owner.Options)(ctx,"commit-suggestion",a);err!=nil{return err}
- pin,err:=github.ObserveLifecycle(ctx,r.API,r.Repository,r.PR);if err!=nil{return err}
- expected:=e
- if after&&req["kind"]=="ci-repair-push" {expected=value.Merge(e,value.Map{"head":a["commit"]})}
- if !value.Equal(integrationExpected(pin),expected){return errors.New("CI operation lifecycle changed; reconcile private operation")}
- if err=github.RequireWriteAccess(ctx,r.API,pin.Pull);err!=nil{return err}
- if err=r.Workspace.Check(ctx,"publication");err!=nil{return err}
- if !after {if err=r.inspectCIRound(ctx,p.request);err!=nil{return err}}
- if req["kind"]=="ci-rerun" {
-  run,err:=r.API.Call(ctx,"GET",fmt.Sprintf("repos/%s/actions/runs/%d",pin.Pull.Repository,value.Int(a["run_id"])),nil)
-  m:=value.Obj(run)
-  attempt:=value.Int(a["attempt"]);if after {attempt++}
-  if err!=nil||m["head_sha"]!=e["head"]||!value.Equal(m["id"],a["run_id"])||value.Int(m["run_attempt"])!=attempt||(!after&&m["status"]!="completed") {return errors.Join(err,errors.New("CI rerun requires exact current run/attempt"))}
-  candidate:=p.request
-  candidate.ID=value.String(a["task"])
-  candidate.Inputs=value.Merge(candidate.Inputs,value.Map{"ci_operation":req})
-  candidate,err=r.attachDevelopment(ctx,candidate);if err!=nil{return err}
-  candidate=r.bindActionGate(candidate,ctx)
-  action:=policies.Action{Boundary:"publication",Changes:[]policies.Change{},Evidence:value.MustDigest(req)}
-  consume,err:=r.prepareIntegrationAction(ctx,candidate,action,map[string]string{});if err!=nil{return err};return consume(ctx)
- }
- plan,state,err:=r.Workspace.ReconcileCommits(ctx)
- if err!=nil||state!="applied"||plan.ID!=a["plan"]||plan.After.Head!=a["commit"] {return errors.Join(err,errors.New("CI repair lost original prepared commit"))}
- if err=r.verifyCommitAssessment(ctx,plan);err!=nil{return err}
- scope:=gitstate.CommitScope{Task:plan.Task,Base:plan.Base,Governing:plan.Governing,Rules:plan.Rules}
- candidate,action,err:=r.commitAction(ctx,p.request,scope,plan,"push");if err!=nil{return err}
- proposed:=map[string]string{}
- for _,c:=range action.Changes {if c.After!="" {b,_,err:=storageReadFormat(r.Directory,c.Path);if err!=nil{return err};proposed[c.Path]=string(b)}}
- consume,err:=r.prepareIntegrationAction(ctx,candidate,action,proposed)
- if err!=nil{return err};return consume(ctx)
+	r := p.runtime
+	if err := checkDevelopmentStop(ctx, p.request); err != nil {
+		return err
+	}
+	req := value.Obj(operation["request"])
+	a, e := value.Obj(req["approved"]), value.Obj(req["expected"])
+	if req["target"] != r.PR || (req["kind"] != "ci-repair-push" && req["kind"] != "ci-rerun") || !value.Text(a["task"]) || !value.Text(e["head"]) {
+		return errors.New("invalid CI operation identity")
+	}
+	owner, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
+	if !ok || owner.Owner != "dk-workflows:dk-pr-fix" {
+		return errors.New("CI effects require owning fix authority")
+	}
+	if err := publication.ConfigAuthorization(r.Engine.Config, owner.Owner, r.Repository, r.Engine.Upstream, owner.Options)(ctx, "commit-suggestion", a); err != nil {
+		return err
+	}
+	pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+	if err != nil {
+		return err
+	}
+	expected := e
+	if after && req["kind"] == "ci-repair-push" {
+		expected = value.Merge(e, value.Map{"head": a["commit"]})
+	}
+	if !value.Equal(integrationExpected(pin), expected) {
+		return errors.New("CI operation lifecycle changed; reconcile private operation")
+	}
+	if err = github.RequireWriteAccess(ctx, r.API, pin.Pull); err != nil {
+		return err
+	}
+	if err = r.Workspace.Check(ctx, "publication"); err != nil {
+		return err
+	}
+	if !after {
+		if err = r.inspectCIRound(ctx, p.request); err != nil {
+			return err
+		}
+	}
+	if req["kind"] == "ci-rerun" {
+		run, err := r.API.Call(ctx, "GET", fmt.Sprintf("repos/%s/actions/runs/%d", pin.Pull.Repository, value.Int(a["run_id"])), nil)
+		m := value.Obj(run)
+		attempt := value.Int(a["attempt"])
+		if after {
+			attempt++
+		}
+		if err != nil || m["head_sha"] != e["head"] || !value.Equal(m["id"], a["run_id"]) || value.Int(m["run_attempt"]) != attempt || (!after && m["status"] != "completed") {
+			return errors.Join(err, errors.New("CI rerun requires exact current run/attempt"))
+		}
+		candidate := p.request
+		candidate.ID = value.String(a["task"])
+		candidate.Inputs = value.Merge(candidate.Inputs, value.Map{"ci_operation": req})
+		candidate, err = r.attachDevelopment(ctx, candidate)
+		if err != nil {
+			return err
+		}
+		candidate = r.bindActionGate(candidate, ctx)
+		action := policies.Action{Boundary: "publication", Changes: []policies.Change{}, Evidence: value.MustDigest(req)}
+		consume, err := r.prepareIntegrationAction(ctx, candidate, action, map[string]string{})
+		if err != nil {
+			return err
+		}
+		return consume(ctx)
+	}
+	plan, state, err := r.Workspace.ReconcileCommits(ctx)
+	if err != nil || state != "applied" || plan.ID != a["plan"] || plan.After.Head != a["commit"] {
+		return errors.Join(err, errors.New("CI repair lost original prepared commit"))
+	}
+	if err = r.verifyCommitAssessment(ctx, plan); err != nil {
+		return err
+	}
+	scope := gitstate.CommitScope{Task: plan.Task, Base: plan.Base, Governing: plan.Governing, Rules: plan.Rules}
+	request := p.request
+	request.ID = value.String(a["task"])
+	candidate, action, err := r.commitAction(ctx, request, scope, plan, "push")
+	if err != nil {
+		return err
+	}
+	proposed := map[string]string{}
+	for _, c := range action.Changes {
+		if c.After != "" {
+			b, _, err := storageReadFormat(r.Directory, c.Path)
+			if err != nil {
+				return err
+			}
+			proposed[c.Path] = string(b)
+		}
+	}
+	consume, err := r.prepareIntegrationAction(ctx, candidate, action, proposed)
+	if err != nil {
+		return err
+	}
+	return consume(ctx)
 }
-func (p *ciRepairPublisher) Send(ctx context.Context,operation value.Map)(any,error){
- if err:=p.Check(ctx,operation,false);err!=nil{return nil,err}
- r:=p.runtime;req:=value.Obj(operation["request"]);a,e:=value.Obj(req["approved"]),value.Obj(req["expected"])
- if req["kind"]=="ci-rerun" {pin,err:=github.ObserveLifecycle(ctx,r.API,r.Repository,r.PR);if err!=nil{return nil,err};return r.API.Call(ctx,"POST",fmt.Sprintf("repos/%s/actions/runs/%d/rerun-failed-jobs",pin.Pull.Repository,value.Int(a["run_id"])),nil)}
- host:=strings.Split(strings.TrimPrefix(r.Repository,"remote:"),"/")[0]
- remote:="https://"+host+"/"+value.String(e["head_repository"])+".git"
- if _,err:=github.RemoteIdentity(remote);err!=nil{return nil,err}
- return tasks.ControllerPush(ctx,r.Directory,remote,value.String(a["commit"]),"refs/heads/"+value.String(e["head_ref"]),value.String(e["head"]))
+func (p *ciRepairPublisher) Send(ctx context.Context, operation value.Map) (any, error) {
+	if err := p.Check(ctx, operation, false); err != nil {
+		return nil, err
+	}
+	r := p.runtime
+	req := value.Obj(operation["request"])
+	a, e := value.Obj(req["approved"]), value.Obj(req["expected"])
+	if req["kind"] == "ci-rerun" {
+		pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+		if err != nil {
+			return nil, err
+		}
+		return r.API.Call(ctx, "POST", fmt.Sprintf("repos/%s/actions/runs/%d/rerun-failed-jobs", pin.Pull.Repository, value.Int(a["run_id"])), nil)
+	}
+	host := strings.Split(strings.TrimPrefix(r.Repository, "remote:"), "/")[0]
+	remote := "https://" + host + "/" + value.String(e["head_repository"]) + ".git"
+	if _, err := github.RemoteIdentity(remote); err != nil {
+		return nil, err
+	}
+	return tasks.ControllerPush(ctx, r.Directory, remote, value.String(a["commit"]), "refs/heads/"+value.String(e["head_ref"]), value.String(e["head"]))
 }
-func (p *ciRepairPublisher) Observe(ctx context.Context,operation value.Map)(any,error){
- // A pending send is read-only. No ambiguous outcome grants another send.
- if err:=p.Check(ctx,operation,true);err!=nil{return nil,err}
- a:=value.Obj(value.Obj(operation["request"])["approved"])
- if value.Obj(operation["request"])["kind"]=="ci-rerun" {return value.Map{"head":value.Obj(value.Obj(operation["request"])["expected"])["head"],"run_id":a["run_id"],"attempt":value.Int(a["attempt"])+1},nil}
- return value.Map{"head":a["commit"],"plan":a["plan"],"residual_race":"GitHub lifecycle reads and Git ref CAS are separate"},nil
+func (p *ciRepairPublisher) Observe(ctx context.Context, operation value.Map) (any, error) {
+	// A pending send is read-only. No ambiguous outcome grants another send.
+	if err := p.Check(ctx, operation, true); err != nil {
+		return nil, err
+	}
+	a := value.Obj(value.Obj(operation["request"])["approved"])
+	if value.Obj(operation["request"])["kind"] == "ci-rerun" {
+		return value.Map{"head": value.Obj(value.Obj(operation["request"])["expected"])["head"], "run_id": a["run_id"], "attempt": value.Int(a["attempt"]) + 1}, nil
+	}
+	return value.Map{"head": a["commit"], "plan": a["plan"], "residual_race": "GitHub lifecycle reads and Git ref CAS are separate"}, nil
 }
-func (r *Runtime) publishCIRepair(ctx context.Context,request Request,pin github.LifecyclePin,plan gitstate.CommitPlan,record value.Map) error {
- journal,err:=publication.New(r.Locations,r.Directory);if err!=nil{return err}
- var operation value.Map
- if path:=value.String(record["operation"]);path!="" {operation,err=journal.Load(path);if err==nil{operation["operation"]=path}} else {operation,err=journal.Prepare(ctx,"ci-repair-push",r.PR,integrationExpected(pin),value.Map{"task":record["task"],"plan":plan.ID,"commit":plan.After.Head})}
- if err!=nil{return err}
- path:=value.String(operation["operation"])
- if err=updateCIRepair(ctx,request,record,value.Map{"phase":"publishing","operation":path});err!=nil{return err}
- _,err=journal.Execute(ctx,path,&ciRepairPublisher{r,request},false)
- return err
+func (r *Runtime) publishCIRepair(ctx context.Context, request Request, pin github.LifecyclePin, plan gitstate.CommitPlan, record value.Map) error {
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return err
+	}
+	var operation value.Map
+	if path := value.String(record["operation"]); path != "" {
+		operation, err = journal.Load(path)
+		if err == nil {
+			operation["operation"] = path
+		}
+	} else {
+		operation, err = journal.Prepare(ctx, "ci-repair-push", r.PR, integrationExpected(pin), value.Map{"task": record["task"], "plan": plan.ID, "commit": plan.After.Head})
+	}
+	if err != nil {
+		return err
+	}
+	path := value.String(operation["operation"])
+	if err = updateCIRepair(ctx, request, record, value.Map{"phase": "publishing", "operation": path}); err != nil {
+		return err
+	}
+	_, err = journal.Execute(ctx, path, &ciRepairPublisher{r, request}, false)
+	return err
 }
-func (r *Runtime) rerunCI(ctx context.Context,request Request,pin github.LifecyclePin,snapshot,record value.Map)error{
- runs:=map[int]int{}
- for _,raw:=range value.List(snapshot["checks"]) {c:=value.Obj(raw);if c["bucket"]=="fail" {runs[value.Int(c["run_id"])]=value.Int(c["attempt"])}}
- // One retained round schedules one unambiguous workflow rerun. Multiple
- // failing workflows require focused repair rather than partial replay.
- if len(runs)!=1{return errors.New("multiple failing workflows need focused repair; rerun remains incomplete")}
- journal,err:=publication.New(r.Locations,r.Directory);if err!=nil{return err}
- for run,attempt:=range runs {
-  var operation value.Map
-  if path:=value.String(record["operation"]);path!="" {operation,err=journal.Load(path);if err==nil{operation["operation"]=path}} else {operation,err=journal.Prepare(ctx,"ci-rerun",r.PR,integrationExpected(pin),value.Map{"task":record["task"],"head":pin.Pull.Head,"run_id":run,"attempt":attempt})}
-  if err!=nil{return err};path:=value.String(operation["operation"])
-  if err=updateCIRepair(ctx,request,record,value.Map{"phase":"rerunning","operation":path});err!=nil{return err}
-  _,err=journal.Execute(ctx,path,&ciRepairPublisher{r,request},false);return err
- }
- return errors.New("no exact run available for rerun")
+func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.LifecyclePin, snapshot, record value.Map) error {
+	runs := map[int]int{}
+	for _, raw := range value.List(snapshot["checks"]) {
+		c := value.Obj(raw)
+		if c["bucket"] == "fail" {
+			runs[value.Int(c["run_id"])] = value.Int(c["attempt"])
+		}
+	}
+	// One retained round schedules one unambiguous workflow rerun. Multiple
+	// failing workflows require focused repair rather than partial replay.
+	if len(runs) != 1 {
+		return errors.New("multiple failing workflows need focused repair; rerun remains incomplete")
+	}
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return err
+	}
+	for run, attempt := range runs {
+		var operation value.Map
+		if path := value.String(record["operation"]); path != "" {
+			operation, err = journal.Load(path)
+			if err == nil {
+				operation["operation"] = path
+			}
+		} else {
+			operation, err = journal.Prepare(ctx, "ci-rerun", r.PR, integrationExpected(pin), value.Map{"task": record["task"], "head": pin.Pull.Head, "run_id": run, "attempt": attempt})
+		}
+		if err != nil {
+			return err
+		}
+		path := value.String(operation["operation"])
+		if err = updateCIRepair(ctx, request, record, value.Map{"phase": "rerunning", "operation": path}); err != nil {
+			return err
+		}
+		_, err = journal.Execute(ctx, path, &ciRepairPublisher{r, request}, false)
+		return err
+	}
+	return errors.New("no exact run available for rerun")
 }
-func (r *Runtime) reconcileCIRepairs(ctx context.Context,request Request)error{
- if request.development==nil{return nil}
- journal,err:=publication.New(r.Locations,r.Directory);if err!=nil{return err}
- operations,err:=journal.Operations(r.PR);if err!=nil{return err}
- for _,operation:=range operations {
-  kind:=value.Obj(operation["request"])["kind"]
-  if (kind=="ci-repair-push"||kind=="ci-rerun")&&operation["status"]=="pending" {
-   if _,err=journal.Execute(ctx,value.String(operation["operation"]),&ciRepairPublisher{r,request},true);err!=nil{return err}
-  }
- }
- return nil
+func (r *Runtime) reconcileCIRepairs(ctx context.Context, request Request) error {
+	if request.development == nil {
+		return nil
+	}
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return err
+	}
+	operations, err := journal.Operations(r.PR)
+	if err != nil {
+		return err
+	}
+	for _, operation := range operations {
+		kind := value.Obj(operation["request"])["kind"]
+		if (kind == "ci-repair-push" || kind == "ci-rerun") && operation["status"] == "pending" {
+			if _, err = journal.Execute(ctx, value.String(operation["operation"]), &ciRepairPublisher{r, request}, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

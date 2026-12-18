@@ -1,197 +1,377 @@
 package workflow
 
 import (
- "archive/zip"
- "bytes"
- "context"
- "encoding/json"
- "errors"
- "fmt"
- "io"
- "path/filepath"
- "strings"
- "time"
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
 
- "github.com/dk-code-factory/dk-workflows-go/internal/config"
- "github.com/dk-code-factory/dk-workflows-go/internal/github"
- "github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
- "github.com/dk-code-factory/dk-workflows-go/internal/storage"
- "github.com/dk-code-factory/dk-workflows-go/internal/tasks"
- "github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // Only a development CI observer within an owning fix workflow can repair.
 // The three-round ceiling is retained on the original request across PR heads,
 // observers and sessions. Native task retries keep their existing allowances.
-func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot value.Map) (value.Map,error) {
- a:=request.development
- owner,ok:=ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
- if a==nil || !ok || owner.Owner!="dk-workflows:dk-pr-fix" || r.Workspace==nil || r.Effects==nil {return nil,errors.New("CI repair requires managed development and its owning fix policy")}
- settings,err:=r.Engine.Config.Effective(owner.Owner,r.Repository,r.Engine.Upstream,owner.Options)
- if err!=nil{return nil,err}
- limit:=value.Int(value.Obj(settings.Options["limits"])["review_cycles"])
- if limit>3 {limit=3}; if limit<1{return nil,errors.New("CI repair budget exhausted")}
- key:=value.MustDigest(value.Map{"pr":r.PR,"head":snapshot["head"],"workflows":snapshot["workflows"]})
- var record value.Map
- err=a.Control.PolicyControl(ctx,func(m value.Map) error {
-  state:=value.Obj(m["go_ci_repairs"])
-  if state==nil {if _,present:=m["go_ci_repairs"];present{return errors.New("damaged CI repair budget")};state=value.Map{"version":1,"limit":limit,"rounds":value.Map{}};m["go_ci_repairs"]=state}
-  rows:=value.Obj(state["rounds"])
-  if !value.Equal(state["version"],1) || rows==nil || value.Int(state["limit"])<1 || value.Int(state["limit"])>3{return errors.New("damaged retained CI repair budget; restore without resetting")}
-  if limit<value.Int(state["limit"]) {state["limit"]=limit}
-  record=value.Obj(rows[key])
-  if record==nil {
-   if len(rows)>=value.Int(state["limit"]) {return errors.New("CI repair/rerun budget exhausted; private original request retains consumed rounds")}
-   record=value.Map{"task":a.ID+"/ci-repair/"+key,"head":snapshot["head"],"workflows":snapshot["workflows"],"phase":"reserved"};rows[key]=record
-  }
-  if !value.Text(record["task"]) || record["head"]!=snapshot["head"] || !value.Equal(record["workflows"],snapshot["workflows"]) {return errors.New("damaged CI repair identity")}
-  record=value.Clone(record).(value.Map);record["key"]=key
-  return nil
- })
- return record,err
+func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot value.Map) (value.Map, error) {
+	a := request.development
+	owner, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
+	if a == nil || !ok || owner.Owner != "dk-workflows:dk-pr-fix" || r.Workspace == nil || r.Effects == nil {
+		return nil, errors.New("CI repair requires managed development and its owning fix policy")
+	}
+	settings, err := r.Engine.Config.Effective(owner.Owner, r.Repository, r.Engine.Upstream, owner.Options)
+	if err != nil {
+		return nil, err
+	}
+	limit := value.Int(value.Obj(settings.Options["limits"])["review_cycles"])
+	if limit > 3 {
+		limit = 3
+	}
+	if limit < 1 {
+		return nil, errors.New("CI repair budget exhausted")
+	}
+	key := value.MustDigest(value.Map{"pr": r.PR, "head": snapshot["head"], "workflows": snapshot["workflows"]})
+	var record value.Map
+	err = a.Control.PolicyControl(ctx, func(m value.Map) error {
+		state := value.Obj(m["go_ci_repairs"])
+		if state == nil {
+			if _, present := m["go_ci_repairs"]; present {
+				return errors.New("damaged CI repair budget")
+			}
+			state = value.Map{"version": 1, "limit": limit, "rounds": value.Map{}}
+			m["go_ci_repairs"] = state
+		}
+		rows := value.Obj(state["rounds"])
+		if !value.Equal(state["version"], 1) || rows == nil || value.Int(state["limit"]) < 1 || value.Int(state["limit"]) > 3 {
+			return errors.New("damaged retained CI repair budget; restore without resetting")
+		}
+		if limit < value.Int(state["limit"]) {
+			state["limit"] = limit
+		}
+		record = value.Obj(rows[key])
+		if record == nil {
+			if len(rows) >= value.Int(state["limit"]) {
+				return errors.New("CI repair/rerun budget exhausted; private original request retains consumed rounds")
+			}
+			record = value.Map{"task": a.ID + "/ci-repair/" + key, "head": snapshot["head"], "workflows": snapshot["workflows"], "phase": "reserved"}
+			rows[key] = record
+		}
+		if !value.Text(record["task"]) || record["head"] != snapshot["head"] || !value.Equal(record["workflows"], snapshot["workflows"]) {
+			return errors.New("damaged CI repair identity")
+		}
+		record = value.Clone(record).(value.Map)
+		record["key"] = key
+		return nil
+	})
+	return record, err
 }
 func updateCIRepair(ctx context.Context, request Request, record, fields value.Map) error {
- return request.development.Control.PolicyControl(ctx,func(m value.Map) error {
-  rows:=value.Obj(value.Obj(m["go_ci_repairs"])["rounds"])
-  old:=value.Obj(rows[value.String(record["key"])])
-  if old==nil || old["task"]!=record["task"] {return errors.New("CI repair reservation lost")}
-  rows[value.String(record["key"])]=value.Merge(old,fields)
-  return nil
- })
+	return request.development.Control.PolicyControl(ctx, func(m value.Map) error {
+		rows := value.Obj(value.Obj(m["go_ci_repairs"])["rounds"])
+		old := value.Obj(rows[value.String(record["key"])])
+		if old == nil || old["task"] != record["task"] {
+			return errors.New("CI repair reservation lost")
+		}
+		rows[value.String(record["key"])] = value.Merge(old, fields)
+		return nil
+	})
 }
 func ciChild(parent Request, id, role, instructions string, inputs value.Map) Request {
- return Request{ID:id,Role:role,Invocation:config.Invocation{Instructions:instructions,Agent:parent.Invocation.Agent,Required:true},Inputs:inputs,Validation:parent.Validation,ValidationProfile:parent.ValidationProfile,DecisionPolicies:parent.DecisionPolicies,Checklist:tasks.CompletionChecklist(),policyRoot:parent.policyRoot,policyOrigins:appendPolicyOrigins(parent.policyOrigins,parent.ID,id)}
+	return Request{ID: id, Role: role, Invocation: config.Invocation{Instructions: instructions, Agent: parent.Invocation.Agent, Required: true}, Inputs: inputs, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, Checklist: tasks.CompletionChecklist(), policyRoot: parent.policyRoot, policyOrigins: appendPolicyOrigins(parent.policyOrigins, parent.ID, id)}
 }
-func diagnosisKinds(report, evidence value.Map) (bool,error) {
- rows,ok:=report["diagnoses"].([]any)
- if !ok || len(rows)!=len(value.List(evidence["failures"])) || len(value.List(report["concerns"]))>0 {return false,errors.New("CI diagnosis lacks complete named failure coverage")}
- seen:=map[string]bool{};rerun:=true
- for _,raw:=range rows {
-  d:=value.Obj(raw);name:=value.String(d["name"])
-  matched:=false
-  for _,f:=range value.List(evidence["failures"]) {failure:=value.Obj(f);if failure["name"]==name {for _,ref:=range value.List(d["references"]) {matched=matched||ref==failure["log_ref"]}}}
-  if !matched || seen[name] || !value.Text(d["reason"]) || len(value.List(d["named_failures"]))==0 {return false,errors.New("CI diagnosis has unsupported failure or log reference")}
-  seen[name]=true
-  switch d["kind"] {case "code","format":rerun=false;case "rerun":default:return false,errors.New("unknown CI failure remains incomplete; inspect private diagnosis")}
- }
- // Mixed transient/code failures are all addressed in the focused repair; no
- // check is waived and a rerun classification can only request another attempt.
- return rerun,nil
+func diagnosisKinds(report, evidence value.Map) (bool, error) {
+	rows, ok := report["diagnoses"].([]any)
+	if !ok || len(rows) != len(value.List(evidence["failures"])) || len(value.List(report["concerns"])) > 0 {
+		return false, errors.New("CI diagnosis lacks complete named failure coverage")
+	}
+	seen := map[string]bool{}
+	rerun := true
+	for _, raw := range rows {
+		d := value.Obj(raw)
+		name := value.String(d["name"])
+		matched := false
+		for _, f := range value.List(evidence["failures"]) {
+			failure := value.Obj(f)
+			if failure["name"] == name {
+				for _, ref := range value.List(d["references"]) {
+					matched = matched || ref == failure["log_ref"]
+				}
+			}
+		}
+		if !matched || seen[name] || !value.Text(d["reason"]) || len(value.List(d["named_failures"])) == 0 {
+			return false, errors.New("CI diagnosis has unsupported failure or log reference")
+		}
+		seen[name] = true
+		switch d["kind"] {
+		case "code", "format":
+			rerun = false
+		case "rerun":
+		default:
+			return false, errors.New("unknown CI failure remains incomplete; inspect private diagnosis")
+		}
+	}
+	// Mixed transient/code failures are all addressed in the focused repair; no
+	// check is waived and a rerun classification can only request another attempt.
+	return rerun, nil
 }
 
 // A remote formatter emits a ZIP containing one format-patch.json, never a
 // command to execute. Exact replacements bind head, source Git tree and hashes.
 type remoteFormatPatch struct {
- Version int `json:"version"`
- Head string `json:"head"`
- Tree string `json:"tree"`
- Effects []fileEffect `json:"effects"`
+	Version int          `json:"version"`
+	Head    string       `json:"head"`
+	Tree    string       `json:"tree"`
+	Effects []fileEffect `json:"effects"`
 }
-func (r *Runtime) remoteFormatting(ctx context.Context, evidence value.Map) (*remoteFormatPatch,error) {
- var selected value.Map
- for _,raw:=range value.List(evidence["artifacts"]) {a:=value.Obj(raw);if a["name"]=="dk-format-patch" {if selected!=nil{return nil,errors.New("ambiguous remote formatting artifact")};selected=a}}
- if selected==nil{return nil,nil}
- if selected["expired"]!=false || value.Int(selected["size"])>1<<20 {return nil,errors.New("remote formatting artifact unavailable or oversized")}
- resource,ok:=r.API.(github.CIResourceAPI);if !ok{return nil,errors.New("remote formatting download unavailable")}
- raw,truncated,err:=resource.CIResource(ctx,value.String(selected["ref"]),1<<20)
- if err!=nil||truncated{return nil,errors.Join(err,errors.New("remote formatting archive exceeds bound or unavailable"))}
- archive,err:=zip.NewReader(bytes.NewReader(raw),int64(len(raw)));if err!=nil{return nil,err}
- if len(archive.File)!=1 || archive.File[0].Name!="format-patch.json" || archive.File[0].UncompressedSize64>1<<20 {return nil,errors.New("remote formatting archive requires one bounded format-patch.json")}
- stream,err:=archive.File[0].Open();if err!=nil{return nil,err};defer stream.Close()
- data,err:=io.ReadAll(io.LimitReader(stream,(1<<20)+1));if err!=nil||len(data)>1<<20{return nil,errors.New("remote formatting patch exceeds bound")}
- var patch remoteFormatPatch
- decoder:=json.NewDecoder(bytes.NewReader(data));decoder.DisallowUnknownFields()
- if err=decoder.Decode(&patch);err!=nil{return nil,err}
- if decoder.Decode(new(any))!=io.EOF || patch.Version!=1 || patch.Head!=evidence["head"] || len(patch.Effects)==0 || len(patch.Effects)>64 {return nil,errors.New("remote formatting source contract invalid")}
- head,err:=gitstate.Resolve(ctx,r.Directory,"HEAD","commit");if err!=nil||head!=patch.Head{return nil,errors.New("remote formatting source head changed")}
- tree,err:=gitstate.Resolve(ctx,r.Directory,"HEAD","tree");if err!=nil||tree!=patch.Tree{return nil,errors.New("remote formatting source tree changed")}
- seen:=map[string]bool{}
- for _,effect:=range patch.Effects {
-  if effect.Kind!="modify" || effect.PreviousPath!="" || effect.Mode!=effect.ExpectedMode || (effect.Mode!=0644&&effect.Mode!=0755) || effect.Path=="" || filepath.IsAbs(effect.Path) || filepath.ToSlash(filepath.Clean(effect.Path))!=effect.Path || strings.HasPrefix(effect.Path,"../") || strings.Contains(effect.Path,":") || seen[effect.Path] {return nil,errors.New("remote formatter may only replace unique existing regular files")}
-  seen[effect.Path]=true
-  if _,err=editChanges(effect);err!=nil{return nil,err}
-  source,err:=tasks.Git(ctx,r.Directory,"--no-replace-objects","show",patch.Head+":"+effect.Path)
-  if err!=nil||value.Hash(source)!=effect.Expected{return nil,errors.New("remote formatting original blob mismatch")}
-  // Verify Git's source mode too; a symlink can never be a formatter target.
-  entry,err:=tasks.Git(ctx,r.Directory,"--no-replace-objects","ls-tree",patch.Head,"--",effect.Path)
-  mode:="100644 blob ";if effect.ExpectedMode==0755 {mode="100755 blob "}
-  if err!=nil||!strings.HasPrefix(string(entry),mode){return nil,errors.New("remote formatting original mode mismatch")}
- }
- return &patch,nil
+
+func (r *Runtime) remoteFormatting(ctx context.Context, evidence value.Map) (*remoteFormatPatch, error) {
+	var selected value.Map
+	for _, raw := range value.List(evidence["artifacts"]) {
+		a := value.Obj(raw)
+		if a["name"] == "dk-format-patch" {
+			if selected != nil {
+				return nil, errors.New("ambiguous remote formatting artifact")
+			}
+			selected = a
+		}
+	}
+	if selected == nil {
+		return nil, nil
+	}
+	if selected["expired"] != false || value.Int(selected["size"]) > 1<<20 {
+		return nil, errors.New("remote formatting artifact unavailable or oversized")
+	}
+	resource, ok := r.API.(github.CIResourceAPI)
+	if !ok {
+		return nil, errors.New("remote formatting download unavailable")
+	}
+	raw, truncated, err := resource.CIResource(ctx, value.String(selected["ref"]), 1<<20)
+	if err != nil || truncated {
+		return nil, errors.Join(err, errors.New("remote formatting archive exceeds bound or unavailable"))
+	}
+	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return nil, err
+	}
+	if len(archive.File) != 1 || archive.File[0].Name != "format-patch.json" || archive.File[0].UncompressedSize64 > 1<<20 {
+		return nil, errors.New("remote formatting archive requires one bounded format-patch.json")
+	}
+	stream, err := archive.File[0].Open()
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	data, err := io.ReadAll(io.LimitReader(stream, (1<<20)+1))
+	if err != nil || len(data) > 1<<20 {
+		return nil, errors.New("remote formatting patch exceeds bound")
+	}
+	var patch remoteFormatPatch
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err = decoder.Decode(&patch); err != nil {
+		return nil, err
+	}
+	if decoder.Decode(new(any)) != io.EOF || patch.Version != 1 || patch.Head != evidence["head"] || len(patch.Effects) == 0 || len(patch.Effects) > 64 {
+		return nil, errors.New("remote formatting source contract invalid")
+	}
+	head, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if err != nil || head != patch.Head {
+		return nil, errors.New("remote formatting source head changed")
+	}
+	tree, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "tree")
+	if err != nil || tree != patch.Tree {
+		return nil, errors.New("remote formatting source tree changed")
+	}
+	seen := map[string]bool{}
+	for _, effect := range patch.Effects {
+		if effect.Kind != "modify" || effect.PreviousPath != "" || effect.Mode != effect.ExpectedMode || (effect.Mode != 0644 && effect.Mode != 0755) || effect.Path == "" || filepath.IsAbs(effect.Path) || filepath.ToSlash(filepath.Clean(effect.Path)) != effect.Path || strings.HasPrefix(effect.Path, "../") || strings.Contains(effect.Path, ":") || seen[effect.Path] {
+			return nil, errors.New("remote formatter may only replace unique existing regular files")
+		}
+		seen[effect.Path] = true
+		if _, err = editChanges(effect); err != nil {
+			return nil, err
+		}
+		source, err := tasks.Git(ctx, r.Directory, "--no-replace-objects", "show", patch.Head+":"+effect.Path)
+		if err != nil || value.Hash(source) != effect.Expected {
+			return nil, errors.New("remote formatting original blob mismatch")
+		}
+		// Verify Git's source mode too; a symlink can never be a formatter target.
+		entry, err := tasks.Git(ctx, r.Directory, "--no-replace-objects", "ls-tree", patch.Head, "--", effect.Path)
+		mode := "100644 blob "
+		if effect.ExpectedMode == 0755 {
+			mode = "100755 blob "
+		}
+		if err != nil || !strings.HasPrefix(string(entry), mode) {
+			return nil, errors.New("remote formatting original mode mismatch")
+		}
+	}
+	return &patch, nil
 }
 
 func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin github.LifecyclePin, snapshot value.Map) (err error) {
- defer func(){if err!=nil {err=fmt.Errorf("CI repair incomplete (private workflow %s): %w",request.development.ID,err)}}()
- record,err:=r.ciRepairRecord(ctx,request,snapshot);if err!=nil{return err}
- task:=value.String(record["task"])
- child:=ciChild(request,task+"/implementation","implementation","Repair only the supplied named CI failures using the relevant logs and artifact references. Apply the supplied verified remote formatting replacements exactly through apply_file_effect; never run formatters locally. Use selected targeted tests when needed. Do not run Git or publish; Go owns commit preparation, push and validation. Return concerns, evidence and required checklist.",nil)
- child.ciFailureRound=snapshot
- request.ciFailureRound=snapshot
- child.commitController=&request
- if native:=value.Obj(record["implementation"]);native!=nil {
-  if _,err=tasks.ValidateNativeReceipt(ctx,r.Locations,child.ID,native);err!=nil{return err}
-  request.commitImplementation=native
- } else {
-  call,cancel:=context.WithTimeout(ctx,60*time.Second)
-  evidence,e:=github.FailureEvidence(call,r.API,pin.Pull,snapshot);cancel();if e!=nil{return e}
-  if err=r.CheckBoundary(ctx,"ci",pin,request);err!=nil{return err}
-  // A rerun becoming pending while logs were read invalidates this assignment.
-  if err=r.inspectCIRound(ctx,request);err!=nil{return err}
-  diagnose:=ciChild(request,task+"/diagnosis","reviewer","Classify EVERY supplied failed check as code, format, rerun (concrete transient infrastructure evidence only), or unknown. Return diagnoses [{name,kind,reason,named_failures:[exact test/step/failure names],references:[supplied log_ref/artifact ref]}], concerns, evidence and checklist. Missing/truncated decisive evidence and unknown failures remain incomplete. A flake claim never waives a check. Do not edit or coordinate.",value.Map{"ci_failure_evidence":evidence})
-  diagnose.Validate=func(report value.Map) error {_,e:=diagnosisKinds(report,evidence);return e}
-  diagnosis,e:=r.Engine.execute(ctx,diagnose,nil);if e!=nil||!outcomeSatisfied(diagnosis){return errors.Join(e,errors.New("CI diagnosis unfinished"))}
-  rerun,e:=diagnosisKinds(diagnosis.Report,evidence);if e!=nil{return e}
-  if err=r.CheckBoundary(ctx,"ci",pin,request);err!=nil{return err}
-  if rerun {return r.rerunCI(ctx,request,pin,snapshot,record)}
-  call,cancel=context.WithTimeout(ctx,60*time.Second)
-  patch,e:=r.remoteFormatting(call,evidence);cancel();if e!=nil{return e}
-  for _,raw:=range value.List(diagnosis.Report["diagnoses"]) {if value.Obj(raw)["kind"]=="format"&&patch==nil{return errors.New("format failure requires a verified remote dk-format-patch artifact")}}
-  child.Inputs=value.Map{"ci_failure_evidence":evidence,"diagnosis":diagnosis.Report,"remote_format_patch":patch}
-  if patch!=nil {
-   paths:=[]string{};for _,effect:=range patch.Effects {paths=append(paths,effect.Path)}
-   // Only pure-format assignments have a known complete source scope.
-   pure:=true;for _,d:=range value.List(diagnosis.Report["diagnoses"]) {pure=pure&&value.Obj(d)["kind"]=="format"}
-   if pure {child.Binding=&StageBinding{Paths:&paths}}
-   child.Validate=func(report value.Map) error {
-    for _,effect:=range patch.Effects {data,mode,e:=storageReadFormat(r.Directory,effect.Path);if e!=nil||mode!=effect.Mode||value.Hash(data)!=value.Hash([]byte(effect.Content)){return errors.New("remote formatter replacements were not applied exactly")}}
-    return nil
-   }
-  }
-  out,e:=r.Engine.execute(ctx,child,nil);if e!=nil||!outcomeSatisfied(out)||len(value.List(out.Report["concerns"]))>0{return errors.Join(e,errors.New("focused managed CI repair unfinished"))}
-  request.commitImplementation=out.NativeEvidence
-  if len(request.commitImplementation)==0{return errors.New("CI repair lacks immutable native implementation evidence")}
-  if err=updateCIRepair(ctx,request,record,value.Map{"phase":"implemented","implementation":out.NativeEvidence});err!=nil{return err}
- }
- request.ID=task
- plan,err:=r.PrepareDevelopmentCommits(ctx,request);if err!=nil{return err}
- if plan.ID=="" || plan.After.Head==pin.Pull.Head{return errors.New("CI repair produced no new owned commit")}
- if err=r.publishCIRepair(ctx,request,pin,plan,record);err!=nil{return err}
- return nil
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("CI repair incomplete (private workflow %s): %w", request.development.ID, err)
+		}
+	}()
+	record, err := r.ciRepairRecord(ctx, request, snapshot)
+	if err != nil {
+		return err
+	}
+	task := value.String(record["task"])
+	child := ciChild(request, task+"/implementation", "implementation", "Repair only the supplied named CI failures using the relevant logs and artifact references. Apply the supplied verified remote formatting replacements exactly through apply_file_effect; never run formatters locally. Use selected targeted tests when needed. Do not run Git or publish; Go owns commit preparation, push and validation. Return concerns, evidence and required checklist.", nil)
+	child.ciFailureRound = snapshot
+	request.ciFailureRound = snapshot
+	child.commitController = &request
+	if native := value.Obj(record["implementation"]); native != nil {
+		if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, child.ID, native); err != nil {
+			return err
+		}
+		request.commitImplementation = native
+	} else {
+		call, cancel := context.WithTimeout(ctx, 60*time.Second)
+		evidence, e := github.FailureEvidence(call, r.API, pin.Pull, snapshot)
+		cancel()
+		if e != nil {
+			return e
+		}
+		if err = r.CheckBoundary(ctx, "ci", pin, request); err != nil {
+			return err
+		}
+		// A rerun becoming pending while logs were read invalidates this assignment.
+		if err = r.inspectCIRound(ctx, request); err != nil {
+			return err
+		}
+		diagnose := ciChild(request, task+"/diagnosis", "reviewer", "Classify EVERY supplied failed check as code, format, rerun (concrete transient infrastructure evidence only), or unknown. Return diagnoses [{name,kind,reason,named_failures:[exact test/step/failure names],references:[supplied log_ref/artifact ref]}], concerns, evidence and checklist. Missing/truncated decisive evidence and unknown failures remain incomplete. A flake claim never waives a check. Do not edit or coordinate.", value.Map{"ci_failure_evidence": evidence})
+		diagnose.Validate = func(report value.Map) error { _, e := diagnosisKinds(report, evidence); return e }
+		diagnosis, e := r.Engine.execute(ctx, diagnose, nil)
+		if e != nil || !outcomeSatisfied(diagnosis) {
+			return errors.Join(e, errors.New("CI diagnosis unfinished"))
+		}
+		rerun, e := diagnosisKinds(diagnosis.Report, evidence)
+		if e != nil {
+			return e
+		}
+		if err = r.CheckBoundary(ctx, "ci", pin, request); err != nil {
+			return err
+		}
+		if rerun {
+			return r.rerunCI(ctx, request, pin, snapshot, record)
+		}
+		call, cancel = context.WithTimeout(ctx, 60*time.Second)
+		patch, e := r.remoteFormatting(call, evidence)
+		cancel()
+		if e != nil {
+			return e
+		}
+		for _, raw := range value.List(diagnosis.Report["diagnoses"]) {
+			if value.Obj(raw)["kind"] == "format" && patch == nil {
+				return errors.New("format failure requires a verified remote dk-format-patch artifact")
+			}
+		}
+		child.Inputs = value.Map{"ci_failure_evidence": evidence, "diagnosis": diagnosis.Report, "remote_format_patch": patch}
+		if patch != nil {
+			paths := []string{}
+			for _, effect := range patch.Effects {
+				paths = append(paths, effect.Path)
+			}
+			// Only pure-format assignments have a known complete source scope.
+			pure := true
+			for _, d := range value.List(diagnosis.Report["diagnoses"]) {
+				pure = pure && value.Obj(d)["kind"] == "format"
+			}
+			if pure {
+				child.Binding = &StageBinding{Paths: &paths}
+			}
+			child.Validate = func(report value.Map) error {
+				for _, effect := range patch.Effects {
+					data, mode, e := storageReadFormat(r.Directory, effect.Path)
+					if e != nil || mode != effect.Mode || value.Hash(data) != value.Hash([]byte(effect.Content)) {
+						return errors.New("remote formatter replacements were not applied exactly")
+					}
+				}
+				return nil
+			}
+		}
+		out, e := r.Engine.execute(ctx, child, nil)
+		if e != nil || !outcomeSatisfied(out) || len(value.List(out.Report["concerns"])) > 0 {
+			return errors.Join(e, errors.New("focused managed CI repair unfinished"))
+		}
+		request.commitImplementation = out.NativeEvidence
+		if len(request.commitImplementation) == 0 {
+			return errors.New("CI repair lacks immutable native implementation evidence")
+		}
+		if err = updateCIRepair(ctx, request, record, value.Map{"phase": "implemented", "implementation": out.NativeEvidence}); err != nil {
+			return err
+		}
+	}
+	request.ID = task
+	plan, err := r.PrepareDevelopmentCommits(ctx, request)
+	if err != nil {
+		return err
+	}
+	if plan.ID == "" || plan.After.Head == pin.Pull.Head {
+		return errors.New("CI repair produced no new owned commit")
+	}
+	if err = r.publishCIRepair(ctx, request, pin, plan, record); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Keep source reads under the same regular-file and byte bounds as managed edits.
-func storageReadFormat(directory,path string) ([]byte,uint32,error) {
- data,info,err:=storage.ReadRegular(filepath.Join(directory,path),1<<20)
- if err!=nil{return nil,0,err};return data,uint32(info.Perm()),nil
+func storageReadFormat(directory, path string) ([]byte, uint32, error) {
+	data, info, err := storage.ReadRegular(filepath.Join(directory, path), 1<<20)
+	if err != nil {
+		return nil, 0, err
+	}
+	return data, uint32(info.Perm()), nil
 }
 
-
-func (r *Runtime) waitCIRepairRounds(ctx context.Context, request Request) (Outcome,error) {
- request,err:=r.attachDevelopment(ctx,request);if err!=nil{return Outcome{},err}
- if err=r.reconcileCIRepairs(ctx,request);err!=nil{return Outcome{ID:request.ID,State:"blocked",Report:value.Map{"complete":false,"recovery":"inspect private publication journal; pending effects are never resent"}},err}
- for {
-  out,waitErr:=r.observeCI(ctx,request)
-  if waitErr==nil||request.development==nil{return out,waitErr}
-  snapshot:=value.Obj(out.Report["ci"])
-  if snapshot["result"]!="failure"||!value.Equal(snapshot["round_version"],1){return out,waitErr}
-  pin,err:=r.ObserveBoundary(ctx,"ci",request);if err!=nil{return out,err}
-  if pin.Pull.Head!=snapshot["head"] {return out,errors.New("CI failure head changed before diagnosis")}
-  if err=r.repairCIFailure(ctx,request,pin,snapshot);err!=nil {
-   out.State="blocked";out.Complete=false;out.Report=value.Merge(out.Report,value.Map{"complete":false,"recovery":value.Map{"workflow":request.development.ID,"detail":err.Error()}})
-   return out,err
-  }
-  // Every repair or rerun returns to the ordinary observer on live exact head
-  // and attempt. Old stage pins cannot substitute for the newly published head.
-  request.Inputs=value.Merge(request.Inputs,value.Map{});delete(request.Inputs,"head");request.lifecycle=nil
- }
+func (r *Runtime) waitCIRepairRounds(ctx context.Context, request Request) (Outcome, error) {
+	request, err := r.attachDevelopment(ctx, request)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if err = r.reconcileCIRepairs(ctx, request); err != nil {
+		return Outcome{ID: request.ID, State: "blocked", Report: value.Map{"complete": false, "recovery": "inspect private publication journal; pending effects are never resent"}}, err
+	}
+	for {
+		out, waitErr := r.observeCI(ctx, request)
+		if waitErr == nil || request.development == nil {
+			return out, waitErr
+		}
+		snapshot := value.Obj(out.Report["ci"])
+		if snapshot["result"] != "failure" || !value.Equal(snapshot["round_version"], 1) {
+			return out, waitErr
+		}
+		pin, err := r.ObserveBoundary(ctx, "ci", request)
+		if err != nil {
+			return out, err
+		}
+		if pin.Pull.Head != snapshot["head"] {
+			return out, errors.New("CI failure head changed before diagnosis")
+		}
+		if err = r.repairCIFailure(ctx, request, pin, snapshot); err != nil {
+			out.State = "blocked"
+			out.Complete = false
+			out.Report = value.Merge(out.Report, value.Map{"complete": false, "recovery": value.Map{"workflow": request.development.ID, "detail": err.Error()}})
+			return out, err
+		}
+		// Every repair or rerun returns to the ordinary observer on live exact head
+		// and attempt. Old stage pins cannot substitute for the newly published head.
+		request.Inputs = value.Merge(request.Inputs, value.Map{})
+		delete(request.Inputs, "head")
+		request.lifecycle = nil
+	}
 }
