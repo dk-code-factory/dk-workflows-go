@@ -32,11 +32,35 @@ func Decode(data []byte) (any, error) {
 	}
 	// Reject numbers outside the canonical representation at the input boundary,
 	// before callers use Clone or MustDigest on otherwise valid JSON.
-	if _, err := normalizeNumbers(v); err != nil {
+	if err := validateDecodedNumbers(v); err != nil {
 		return nil, fmt.Errorf("invalid JSON number: %w", err)
 	}
 	return v, nil
 }
+
+// validateDecodedNumbers checks the values produced by Decoder.UseNumber.
+// The decoded containers and original number strings are returned to the caller.
+func validateDecodedNumbers(v any) error {
+	switch v := v.(type) {
+	case json.Number:
+		_, err := normalizeNumbers(v)
+		return err
+	case Map:
+		for _, field := range v {
+			if err := validateDecodedNumbers(field); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if err := validateDecodedNumbers(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func Object(data []byte) (Map, error) {
 	v, err := Decode(data)
 	if err != nil {

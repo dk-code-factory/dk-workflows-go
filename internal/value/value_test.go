@@ -19,6 +19,9 @@ func TestDecodeRejectsNumbersThatCannotBeCanonicalized(t *testing.T) {
 		if err != nil {
 			t.Fatal(input, err)
 		}
+		if number, ok := v.(json.Number); !ok || string(number) != input {
+			t.Fatalf("Decode(%s) = %#v, want the original JSON number", input, v)
+		}
 		if _, err := Canonical(Clone(v)); err != nil {
 			t.Fatal(input, err)
 		}
