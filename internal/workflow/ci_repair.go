@@ -99,19 +99,25 @@ func diagnosisKinds(report, evidence value.Map) (bool, error) {
 	for _, raw := range rows {
 		d := value.Obj(raw)
 		name := value.String(d["name"])
-		matched := false
+		matched := ""
 		for _, f := range value.List(evidence["failures"]) {
 			failure := value.Obj(f)
 			if failure["name"] == name {
 				for _, ref := range value.List(d["references"]) {
-					matched = matched || ref == failure["log_ref"]
+					if ref == failure["log_ref"] {
+						identity := value.String(failure["log_ref"])
+						if matched != "" && matched != identity {
+							return false, errors.New("CI diagnosis ambiguously covers multiple jobs")
+						}
+						matched = identity
+					}
 				}
 			}
 		}
-		if !matched || seen[name] || !value.Text(d["reason"]) || len(value.List(d["named_failures"])) == 0 {
+		if matched == "" || seen[matched] || !value.Text(d["reason"]) || len(value.List(d["named_failures"])) == 0 {
 			return false, errors.New("CI diagnosis has unsupported failure or log reference")
 		}
-		seen[name] = true
+		seen[matched] = true
 		switch d["kind"] {
 		case "code", "format":
 			rerun = false
@@ -268,15 +274,19 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		if rerun {
 			return r.rerunCI(ctx, request, pin, snapshot, record)
 		}
-		call, cancel = context.WithTimeout(ctx, 60*time.Second)
-		patch, e := r.remoteFormatting(call, evidence)
-		cancel()
-		if e != nil {
-			return e
-		}
+		var patch *remoteFormatPatch
 		for _, raw := range value.List(diagnosis.Report["diagnoses"]) {
-			if value.Obj(raw)["kind"] == "format" && patch == nil {
-				return errors.New("format failure requires a verified remote dk-format-patch artifact")
+			if value.Obj(raw)["kind"] == "format" {
+				call, cancel = context.WithTimeout(ctx, 60*time.Second)
+				patch, e = r.remoteFormatting(call, evidence)
+				cancel()
+				if e != nil {
+					return e
+				}
+				if patch == nil {
+					return errors.New("format failure requires a verified remote dk-format-patch artifact")
+				}
+				break
 			}
 		}
 		child.Inputs = value.Map{"ci_failure_evidence": evidence, "diagnosis": diagnosis.Report, "remote_format_patch": patch}
@@ -295,7 +305,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			}
 			child.Validate = func(report value.Map) error {
 				for _, effect := range patch.Effects {
-					data, mode, e := storageReadFormat(r.Directory, effect.Path)
+					data, mode, e := storageReadRepair(r.Directory, effect.Path)
 					if e != nil || mode != effect.Mode || value.Hash(data) != value.Hash([]byte(effect.Content)) {
 						return errors.New("remote formatter replacements were not applied exactly")
 					}
@@ -330,8 +340,8 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 }
 
 // Keep source reads under the same regular-file and byte bounds as managed edits.
-func storageReadFormat(directory, path string) ([]byte, uint32, error) {
-	data, info, err := storage.ReadRegular(filepath.Join(directory, path), 1<<20)
+func storageReadRepair(directory, path string) ([]byte, uint32, error) {
+	data, info, err := storage.ReadRegular(filepath.Join(directory, path), 8<<20)
 	if err != nil {
 		return nil, 0, err
 	}

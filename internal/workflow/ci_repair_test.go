@@ -196,6 +196,22 @@ func TestCIRemoteFormattingBindsSourceTreeAndBlob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err = os.Symlink("modify.go", filepath.Join(f.directory, "format-link.go")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "format-link.go"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Add formatter symlink fixture"}} {
+		if _, err = tasks.Git(context.Background(), f.directory, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head, err = gitstate.Resolve(context.Background(), f.directory, "HEAD", "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err = gitstate.Resolve(context.Background(), f.directory, "HEAD", "tree")
+	if err != nil {
+		t.Fatal(err)
+	}
 	patch := remoteFormatPatch{Version: 1, Head: head, Tree: tree, Effects: []fileEffect{{Kind: "modify", Path: "modify.go", Expected: value.Hash([]byte("before\n")), ExpectedMode: 0644, Content: "after\n", Mode: 0644}}}
 	raw := zippedFormat(t, patch)
 	f.runtime.API = repairEvidenceAPI{read: func(context.Context, string, int) ([]byte, bool, error) { return raw, false, nil }}
@@ -203,19 +219,24 @@ func TestCIRemoteFormattingBindsSourceTreeAndBlob(t *testing.T) {
 	if got, err := f.runtime.remoteFormatting(context.Background(), evidence); err != nil || got.Tree != tree {
 		t.Fatal(got, err)
 	}
-	for _, change := range []string{"tree", "blob", "symlink"} {
+	for _, change := range []string{"tree", "blob", "traversal", "symlink"} {
 		next := patch
 		next.Effects = append([]fileEffect{}, patch.Effects...)
 		if change == "tree" {
 			next.Tree = strings.Repeat("a", 40)
 		} else if change == "blob" {
 			next.Effects[0].Expected = strings.Repeat("a", 64)
-		} else {
+		} else if change == "traversal" {
 			next.Effects[0].Path = "../modify.go"
+		} else {
+			next.Effects[0].Path = "format-link.go"
+			next.Effects[0].Expected = value.Hash([]byte("modify.go"))
 		}
 		raw = zippedFormat(t, next)
 		if got, err := f.runtime.remoteFormatting(context.Background(), evidence); err == nil {
 			t.Fatal("accepted invalid formatter source", change, got)
+		} else if change == "symlink" && !strings.Contains(err.Error(), "original mode mismatch") {
+			t.Fatal("symlink case did not reach Git mode guard", err)
 		}
 	}
 }
@@ -474,5 +495,133 @@ func TestCIRepairPendingPushReconcilesWithoutRepeatingRepair(t *testing.T) {
 		if strings.Contains(id, "/ci-repair/") && x.f.calls[id] != value.Int(count) {
 			t.Fatal("reconciliation repeated paid repair", calls, x.f.calls)
 		}
+	}
+}
+
+func TestCIRepairPublishesSupportedLargeSource(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	content := "package first\n//" + strings.Repeat("x", (1<<20)+1) + "\n"
+	x.f.iterationEffects[0].Content = content
+	status, err := x.f.run(nil)
+	if err != nil {
+		t.Fatal(status, err)
+	}
+	head, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := tasks.Git(context.Background(), x.remote, "show", head+":repair.go")
+	if err != nil || string(data) != content {
+		t.Fatal("supported managed source was not pushed", len(data), err, status)
+	}
+	operations := repairOperations(t, x)
+	if len(operations) != 1 || operations[0]["status"] != "verified" {
+		t.Fatal("large-source repair publication did not verify", operations, status)
+	}
+}
+
+func TestCIRepairCodeIgnoresIrrelevantMalformedFormatArtifact(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	downloads := 0
+	previous := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := previous(r); err != nil || r.PR == "" {
+			return err
+		}
+		a := r.API.(repairEvidenceAPI)
+		base, read := a.call, a.read
+		a.call = func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			if strings.Contains(path, "/artifacts?") {
+				head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+				return value.Map{"total_count": 1, "artifacts": []any{value.Map{"id": 77, "name": "dk-format-patch", "expired": false, "size_in_bytes": 0, "workflow_run": value.Map{"head_sha": head}}}}, err
+			}
+			return base(ctx, method, path, body)
+		}
+		a.read = func(ctx context.Context, path string, limit int) ([]byte, bool, error) {
+			if strings.HasSuffix(path, "/77/zip") {
+				downloads++
+				return nil, false, errors.New("syntax error produced no formatting payload")
+			}
+			return read(ctx, path, limit)
+		}
+		r.API = a
+		return nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || downloads != 0 {
+		t.Fatal("code repair consumed irrelevant formatter artifact", status, err, downloads)
+	}
+	if _, err = tasks.Git(context.Background(), x.remote, "show", "refs/heads/dk-workflows/"+x.f.id+":repair.go"); err != nil {
+		t.Fatal("malformed unrelated artifact prevented code repair", err, status)
+	}
+}
+
+func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	originalCI := x.ci
+	x.ci = func(head string) ([]any, []any, []any) {
+		checks, runs, jobs := originalCI(head)
+		check := value.Obj(value.Clone(checks[0]))
+		job := value.Obj(value.Clone(jobs[0]))
+		run := value.Obj(value.Clone(runs[0]))
+		check["id"] = 200
+		job["id"], job["run_id"], job["check_run_url"] = 200, 22, "https://api.github.com/repos/o/r/check-runs/200"
+		run["id"], run["workflow_id"] = 22, 8
+		return append(checks, check), append(runs, run), append(jobs, job)
+	}
+	previous := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := previous(r); err != nil || r.PR == "" {
+			return err
+		}
+		a := r.API.(repairEvidenceAPI)
+		base := a.call
+		a.call = func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			if strings.Contains(path, "/jobs?") {
+				head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+				if err != nil {
+					return nil, err
+				}
+				_, _, jobs := x.ci(head)
+				selected := []any{}
+				for _, raw := range jobs {
+					job := value.Obj(raw)
+					if strings.Contains(path, fmt.Sprintf("/runs/%d/jobs?", value.Int(job["run_id"]))) {
+						selected = append(selected, job)
+					}
+				}
+				return value.Map{"total_count": len(selected), "jobs": selected}, nil
+			}
+			if path == "repos/o/r/actions/jobs/200" {
+				head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+				return value.Map{"id": 200, "run_id": 22, "run_attempt": 1, "head_sha": head, "name": "failed", "status": "completed", "conclusion": "failure"}, err
+			}
+			return base(ctx, method, path, body)
+		}
+		r.API = a
+		return nil
+	}
+	x.f.semanticReport = func(id string, report value.Map) value.Map {
+		if strings.HasSuffix(id, "/diagnosis") {
+			evidence := value.Obj(value.Obj(x.f.observed[id]["inputs"])["ci_failure_evidence"])
+			rows := []any{}
+			for _, raw := range value.List(evidence["failures"]) {
+				f := value.Obj(raw)
+				rows = append(rows, value.Map{"name": f["name"], "kind": "code", "reason": "The distinct job log names TestRegression.", "named_failures": []any{"TestRegression"}, "references": []any{f["log_ref"]}})
+			}
+			report["diagnoses"] = rows
+		}
+		return report
+	}
+	status, err := x.f.run(nil)
+	if err != nil {
+		t.Fatal(status, err)
+	}
+	operations := repairOperations(t, x)
+	if len(operations) != 1 || operations[0]["status"] != "verified" {
+		t.Fatal("equal job names blocked multi-workflow repair", operations, status)
 	}
 }

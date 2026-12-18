@@ -100,7 +100,7 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 	proposed := map[string]string{}
 	for _, c := range action.Changes {
 		if c.After != "" {
-			b, _, err := storageReadFormat(r.Directory, c.Path)
+			b, _, err := storageReadRepair(r.Directory, c.Path)
 			if err != nil {
 				return err
 			}
