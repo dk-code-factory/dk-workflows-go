@@ -14,9 +14,11 @@ import (
 )
 
 func TestCommitControllerRequirementReassessmentRefreshesImplementation(t *testing.T) {
+	t.Parallel()
 	testCommitControllerRefresh(t, false)
 }
 func TestCommitControllerDesignReassessmentRefreshesImplementation(t *testing.T) {
+	t.Parallel()
 	testCommitControllerRefresh(t, true)
 }
 func testCommitControllerRefresh(t *testing.T, design bool) {
@@ -120,6 +122,7 @@ func testCommitControllerRefresh(t *testing.T, design bool) {
 }
 
 func TestCommitControllerPendingIntentReassessmentRefreshesImplementation(t *testing.T) {
+	t.Parallel()
 	f := newIssueAlternativeFixture(t)
 	f.implement, f.bound = true, true
 	f.policy = implementationUnrelatedPolicy()

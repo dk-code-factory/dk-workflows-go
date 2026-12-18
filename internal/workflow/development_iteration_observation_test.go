@@ -149,6 +149,7 @@ func TestDevelopmentDraftChildTerminalObservationSurvivesAggregation(t *testing.
 }
 
 func TestDevelopmentDraftBudgetCallbackFailureRetiresOwner(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Review current code within the original budget.", "role": "reviewer"}}, []any{})
 	if status, err := x.f.run(nil); err != nil || iterationReport(status)["iteration_complete"] != true {

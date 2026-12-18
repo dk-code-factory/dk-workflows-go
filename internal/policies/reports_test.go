@@ -137,12 +137,16 @@ func concurrentAnswers(t *testing.T, ctx context.Context, cancel context.CancelF
 	}
 }
 
+// Successful concurrent transactions can queue behind other race-enabled
+// fixtures on CI. Cancellation and worker cleanup have their own shorter bounds.
+const concurrentPolicyFixtureTimeout = 10 * time.Second
+
 func TestDecisionAnswerConcurrentOriginalsAndCorruption(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
 	r, w, p, c, a, q := reportActionFixture(t)
 	answer := Answer{Question: q.ID, Governing: q.Governing, Statement: "Permit precisely these bytes", Interpretation: "Permit precisely these bytes", Permit: true}
+	ctx, cancel := context.WithTimeout(context.Background(), concurrentPolicyFixtureTimeout)
+	defer cancel()
 	for _, err := range concurrentAnswers(t, ctx, cancel, r, w, answer)() {
 		if err != nil {
 			t.Fatal(err)

@@ -220,6 +220,7 @@ func (x *initialFixture) operations(t *testing.T) []value.Map {
 	return ops
 }
 func TestInitialPublicationControllerExactDraftAndRestart(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	status, err := x.f.run(nil)
 	if err != nil || initialReport(status)["initial_publication_complete"] != true {
@@ -245,6 +246,7 @@ func TestInitialPublicationControllerExactDraftAndRestart(t *testing.T) {
 }
 
 func TestInitialPublicationTerminalObservationWindowsRetainStop(t *testing.T) {
+	t.Parallel()
 	for _, window := range []string{"receipt", "association", "second-ref"} {
 		states := []string{"closed", "merged", "deleted", "deleted-late"}
 		if window == "second-ref" {
@@ -378,6 +380,7 @@ func TestInitialPublicationTerminalObservationWindowsRetainStop(t *testing.T) {
 }
 
 func TestInitialPublicationCallbackFailuresRetireManager(t *testing.T) {
+	t.Parallel()
 	for _, callback := range []string{"setup", "fault", "api", "external-commit"} {
 		t.Run(callback, func(t *testing.T) {
 			x := newInitialFixture(t)
@@ -430,6 +433,7 @@ func TestInitialPublicationCallbackFailuresRetireManager(t *testing.T) {
 }
 
 func TestInitialPublicationOneShotTerminalAndAncillaryStops(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing-source", "malformed-state", "foreign-id", "unavailable"} {
 		t.Run("unknown/"+kind, func(t *testing.T) {
 			t.Parallel()
@@ -587,6 +591,7 @@ func TestInitialPublicationOneShotTerminalAndAncillaryStops(t *testing.T) {
 	}
 }
 func TestInitialPublicationMalformedSourceRefRemainsUncertain(t *testing.T) {
+	t.Parallel()
 	for _, window := range []string{"native", "receipt", "association"} {
 		t.Run(window, func(t *testing.T) {
 			t.Parallel()
@@ -722,6 +727,7 @@ func newInitialSelectedDecisionFixture(t *testing.T, liveSource bool) (*initialF
 }
 
 func TestInitialPublicationRecoveryRevalidatesImplementationSelections(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"catalog-rationale", "live-source"} {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
@@ -814,6 +820,7 @@ func TestInitialPublicationRecoveryRevalidatesImplementationSelections(t *testin
 }
 
 func TestInitialPublicationRechecksConsumedSourceAtNativeBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"before-prepare", "before-draft-check", "after-native-result"} {
 		t.Run(phase, func(t *testing.T) {
 			t.Parallel()
@@ -861,6 +868,7 @@ func TestInitialPublicationRechecksConsumedSourceAtNativeBoundaries(t *testing.T
 }
 
 func TestInitialPublicationNativeReceiptGapRecovery(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"push", "create"} {
 		t.Run(kind, func(t *testing.T) {
 			x := newInitialFixture(t)
@@ -897,6 +905,7 @@ func TestInitialPublicationNativeReceiptGapRecovery(t *testing.T) {
 	}
 }
 func TestInitialPublicationLostCreateResponseAndUnknownAttribution(t *testing.T) {
+	t.Parallel()
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprint(missing), func(t *testing.T) {
 			x := newInitialFixture(t)
@@ -952,6 +961,7 @@ func initialExternalCommit(r *Runtime, parent, path, content string) (string, er
 	return tasks.ControllerCommitTree(ctx, r.Directory, tree, parent, "External compatible work\n", value.Map{"name": "External Author", "email": "external@example.invalid", "date": "2026-12-16T00:00:00Z"})
 }
 func TestInitialPublicationCompatibleMovementAndOriginalAttribution(t *testing.T) {
+	t.Parallel()
 	for _, window := range []string{"after-push", "diverged-after-push", "after-create", "target-before-prepare"} {
 		t.Run(window, func(t *testing.T) {
 			t.Parallel()
@@ -1055,6 +1065,7 @@ func TestInitialPublicationCompatibleMovementAndOriginalAttribution(t *testing.T
 }
 
 func TestInitialPublicationUnsentRetirementAfterMovement(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	fired, external := false, ""
 	x.f.beforeDevelop = func(r *Runtime) {
@@ -1110,6 +1121,7 @@ func TestInitialPublicationUnsentRetirementAfterMovement(t *testing.T) {
 }
 
 func TestInitialPublicationConflictingExternalWorkRemainsBlocked(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	fired, external := false, ""
 	x.f.beforeDevelop = func(r *Runtime) {
@@ -1162,6 +1174,7 @@ func TestInitialPublicationConflictingExternalWorkRemainsBlocked(t *testing.T) {
 }
 
 func TestInitialPublicationLifecycleStopAndReadbackUncertainty(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"closed", "merged", "ready", "deleted", "permission", "unavailable", "wrong-base", "wrong-source", "wrong-head"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
@@ -1223,6 +1236,7 @@ func TestInitialPublicationLifecycleStopAndReadbackUncertainty(t *testing.T) {
 }
 
 func TestInitialPublicationDistinctScopedPushAndCreateAnswers(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	x.f.requestText = "Implement https://github.com/o/r/issues/7. Ask before publication."
 	x.f.policy = &policies.Policy{ID: "initial-publication", Source: policies.Source{Kind: "request", Quote: "Ask before publication."}, Instruction: "Ask before publication.", Scope: policies.Scope{Tasks: []string{"initial-publication"}, Modes: []string{"implementation"}, Paths: []decisions.Selector{{Kind: "file", Path: "first.go"}}}, Interpretation: "structured"}

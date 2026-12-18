@@ -230,6 +230,7 @@ func requireDevelopmentIterationAssociation(x *initialFixture, creates int) erro
 }
 
 func TestDevelopmentIterationSDKCallbackFailureRetiresOwner(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	failureMode := os.Getenv("DK_DEVELOP_CALLBACK_FAILURE_MODE")
 	blockedEntered := make(chan struct{}, 1)
@@ -486,6 +487,7 @@ func TestDevelopmentManualAssociationOriginalGateAndPermission(t *testing.T) {
 }
 
 func TestDevelopmentSDKCallbackObservationFailurePaths(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"early-runner", "blocked-before-callback", "missing-native-result"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()

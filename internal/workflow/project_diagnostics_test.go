@@ -194,6 +194,7 @@ func cargoDiagnosticRead(path string, limit int64) ([]byte, error) {
 }
 
 func TestProjectExecutionDiagnosticsOwnedScopeAndCancellation(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux process-group observation")
 	}

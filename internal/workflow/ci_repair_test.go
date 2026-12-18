@@ -143,6 +143,7 @@ func TestCIRepairPublishesAndValidatesNewExactHead(t *testing.T) {
 	}
 }
 func TestCIRepairUnknownAndUnavailableLogsRemainIncomplete(t *testing.T) {
+	t.Parallel()
 	for _, unavailable := range []bool{false, true} {
 		t.Run(fmt.Sprint(unavailable), func(t *testing.T) {
 			x := newCIRepairFixture(t, "unknown")

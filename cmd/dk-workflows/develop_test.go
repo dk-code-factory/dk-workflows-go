@@ -27,6 +27,7 @@ import (
 // Separate OS processes exercise the production CLI and plugin server with a
 // fixture-only gh on PATH. No live GitHub or native model call is possible.
 func TestDevelopmentProcessBoundary(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("DK_DEVELOP_FIXTURE")
 	if root == "" {
 		return

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -39,20 +40,16 @@ func init() {
 }
 
 func TestInitialNativeAPIAdmittedBodyBoundary(t *testing.T) {
-	root := t.TempDir()
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	if !testprocess.IsChild() {
+		t.Parallel()
 	}
-	if err = os.Symlink(binary, filepath.Join(root, "gh")); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("DK_INITIAL_GH_FIXTURE", "1")
-	t.Setenv("DK_INITIAL_GH_INPUT", filepath.Join(root, "input.json"))
-	t.Setenv("DK_INITIAL_GH_RESPONSE", filepath.Join(root, "response.json"))
 	for _, scenario := range []string{"ascii", "escaped-and-metadata", "over-bound"} {
 		t.Run(scenario, func(t *testing.T) {
+			if runInTestProcess(t) {
+				return
+			}
+			root := recordedNativeFixture(t)
+			t.Setenv("DK_INITIAL_GH_RESPONSE", filepath.Join(root, "response.json"))
 			text := strings.Repeat("a", 64<<10)
 			if scenario == "escaped-and-metadata" {
 				text = strings.Repeat("\x00", 64<<10)
@@ -102,38 +99,37 @@ func TestInitialNativeAPIAdmittedBodyBoundary(t *testing.T) {
 	}
 }
 func TestInitialNativeAPIResultBeforeLostTransportAndStrictProof(t *testing.T) {
-	root := t.TempDir()
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Symlink(binary, filepath.Join(root, "gh")); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("DK_INITIAL_GH_FIXTURE", "1")
-	t.Setenv("DK_INITIAL_GH_INPUT", filepath.Join(root, "input.json"))
-	cli := CLI{Host: "github.com", Directory: root}
-	body := value.Map{"draft": true, "head": "branch", "base": "main", "title": "Title", "body": "original"}
-	var original value.Map
-	result, err := cli.CallRecorded(context.Background(), "POST", "repos/o/r/pulls", body, func(receipt value.Map) error {
-		original = value.Clone(receipt).(value.Map)
-		return errors.New("transport lost after durable native result")
-	})
-	if err == nil || value.Obj(result)["number"] == nil || original == nil {
-		t.Fatal(result, err)
-	}
-	raw, err := os.ReadFile(filepath.Join(root, "input.json"))
-	wanted, _ := json.Marshal(body)
-	if err != nil || string(raw) != string(wanted) {
-		t.Fatal(string(raw), err)
-	}
-	observed, err := ValidateRecordedCall(original, "github.com", root, "POST", "repos/o/r/pulls", body)
-	if err != nil || !value.Equal(observed, result) {
-		t.Fatal(observed, err)
+	if !testprocess.IsChild() {
+		t.Parallel()
 	}
 	for _, mutation := range []string{"newer", "partial", "null", "raw", "payload", "route", "result"} {
 		t.Run(mutation, func(t *testing.T) {
+			if runInTestProcess(t) {
+				return
+			}
+			root := recordedNativeFixture(t)
+			cli := CLI{Host: "github.com", Directory: root}
+			body := value.Map{"draft": true, "head": "branch", "base": "main", "title": "Title", "body": "original"}
+			var original value.Map
+			result, err := cli.CallRecorded(context.Background(), "POST", "repos/o/r/pulls", body, func(receipt value.Map) error {
+				original = value.Clone(receipt).(value.Map)
+				return errors.New("transport lost after durable native result")
+			})
+			if err == nil || value.Obj(result)["number"] == nil || original == nil {
+				t.Fatal(result, err)
+			}
+			raw, err := os.ReadFile(filepath.Join(root, "input.json"))
+			wanted, _ := json.Marshal(body)
+			if err != nil || string(raw) != string(wanted) {
+				t.Fatal(string(raw), err)
+			}
+			observed, err := ValidateRecordedCall(original, "github.com", root, "POST", "repos/o/r/pulls", body)
+			if err != nil || !value.Equal(observed, result) {
+				t.Fatal(observed, err)
+			}
+			if !strings.Contains(value.String(original["output"]), "original") {
+				t.Fatal(original)
+			}
 			receipt := value.Clone(original).(value.Map)
 			changed := value.Clone(body).(value.Map)
 			switch mutation {
@@ -157,43 +153,36 @@ func TestInitialNativeAPIResultBeforeLostTransportAndStrictProof(t *testing.T) {
 			}
 		})
 	}
-	if !strings.Contains(value.String(original["output"]), "original") {
-		t.Fatal(original)
-	}
 }
 
 func TestRecordedNilBodyMatchesNativeInvocation(t *testing.T) {
-	root := t.TempDir()
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Symlink(binary, filepath.Join(root, "gh")); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("DK_INITIAL_GH_FIXTURE", "1")
-	t.Setenv("DK_INITIAL_GH_INPUT", filepath.Join(root, "input.json"))
-	var original value.Map
-	result, err := (CLI{Host: "github.com", Directory: root}).CallRecorded(context.Background(), "GET", "repos/o/r/pulls/9", nil, func(receipt value.Map) error {
-		original = value.Clone(receipt).(value.Map)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	input, err := os.ReadFile(filepath.Join(root, "input.json"))
-	if err != nil || len(input) != 0 || original["request_body_hash"] != value.Hash(nil) {
-		t.Fatal("nil request sent bytes", original, err)
-	}
-	if _, err = ValidateRecordedCall(original, "github.com", root, "GET", "repos/o/r/pulls/9", nil); err != nil {
-		t.Fatal("producer's nil invocation rejected", err)
-	}
-	if !value.Equal(original["result"], result) {
-		t.Fatal("native result changed")
+	if !testprocess.IsChild() {
+		t.Parallel()
 	}
 	for _, mutation := range []string{"stdin-null", "input-flag", "method", "path", "raw", "result", "nonnil-body"} {
 		t.Run(mutation, func(t *testing.T) {
+			if runInTestProcess(t) {
+				return
+			}
+			root := recordedNativeFixture(t)
+			var original value.Map
+			result, err := (CLI{Host: "github.com", Directory: root}).CallRecorded(context.Background(), "GET", "repos/o/r/pulls/9", nil, func(receipt value.Map) error {
+				original = value.Clone(receipt).(value.Map)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, err := os.ReadFile(filepath.Join(root, "input.json"))
+			if err != nil || len(input) != 0 || original["request_body_hash"] != value.Hash(nil) {
+				t.Fatal("nil request sent bytes", original, err)
+			}
+			if _, err = ValidateRecordedCall(original, "github.com", root, "GET", "repos/o/r/pulls/9", nil); err != nil {
+				t.Fatal("producer's nil invocation rejected", err)
+			}
+			if !value.Equal(original["result"], result) {
+				t.Fatal("native result changed")
+			}
 			receipt := value.Clone(original).(value.Map)
 			var body value.Map
 			switch mutation {
@@ -219,4 +208,20 @@ func TestRecordedNilBodyMatchesNativeInvocation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func recordedNativeFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(binary, filepath.Join(root, "gh")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DK_INITIAL_GH_FIXTURE", "1")
+	t.Setenv("DK_INITIAL_GH_INPUT", filepath.Join(root, "input.json"))
+	return root
 }

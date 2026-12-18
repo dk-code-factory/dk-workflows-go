@@ -31,6 +31,7 @@ func saveCommitPolicy(t *testing.T, r *Runtime, rules gitstate.CommitRules) {
 	}
 }
 func TestCommitControllerConfiguredGroupsAndAllOwnedKinds(t *testing.T) {
+	t.Parallel()
 	f := newIssueAlternativeFixture(t)
 	f.implement = true
 	f.bound = true
@@ -79,9 +80,11 @@ func TestCommitControllerConfiguredGroupsAndAllOwnedKinds(t *testing.T) {
 	}
 }
 func TestCommitControllerSeparatelyAuthorizedRewriteActualGit(t *testing.T) {
+	t.Parallel()
 	testCommitControllerRewrite(t, false)
 }
 func TestCommitControllerAssociatedPRRewriteAndExternalMovement(t *testing.T) {
+	t.Parallel()
 	testCommitControllerRewrite(t, true)
 }
 func testCommitControllerRewrite(t *testing.T, associated bool, planning ...string) {
@@ -337,6 +340,7 @@ func TestCommitControllerUnknownPolicyBlocks(t *testing.T) {
 }
 
 func TestCommitControllerCurrentPermissionAndTargetChangesBlock(t *testing.T) {
+	t.Parallel()
 	for _, movement := range []string{"permission", "api-unknown", "target"} {
 		t.Run(movement, func(t *testing.T) {
 			f := newIssueAlternativeFixture(t)
@@ -446,6 +450,7 @@ func TestCommitControllerNativeAuthorityKeepsInvocationAndRejectsPromptOverride(
 }
 
 func TestCommitControllerOrdinaryGroupsGateIntermediateRenameDeletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := newIssueAlternativeFixture(t)
 	f.implement, f.bound = true, true
@@ -602,6 +607,7 @@ func TestCommitControllerOrdinaryGroupsGateIntermediateRenameDeletion(t *testing
 }
 
 func TestCommitControllerPlanningReferenceRecoveryKeepsNativeIdentity(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"after-plan-pointer", "after-before-ref"} {
 		t.Run(phase, func(t *testing.T) { testCommitControllerRewrite(t, false, phase, "combined") })
 	}
@@ -798,6 +804,7 @@ func TestCommitControllerPolicyRootShapeAndNullDefaults(t *testing.T) {
 	}
 }
 func TestCommitControllerNullPolicyRootBlocksEffects(t *testing.T) {
+	t.Parallel()
 	f := newIssueAlternativeFixture(t)
 	f.implement, f.bound = true, true
 	f.policy = implementationUnrelatedPolicy()

@@ -219,8 +219,7 @@ func TestDecisionInvestigatorCachedReuseAtSaturatedCapacityAndCancellation(t *te
 }
 
 func TestDevelopmentImplementationSingleSlotNonemptySemanticCatalog(t *testing.T) {
-	// Whole-development native/capture fixtures run before the parallel wave so
-	// their unchanged bounded wait does not measure unrelated fixture contention.
+	t.Parallel()
 	f := newIssueAlternativeFixture(t)
 	f.implement, f.bound = true, true
 	f.policy = implementationUnrelatedPolicy()

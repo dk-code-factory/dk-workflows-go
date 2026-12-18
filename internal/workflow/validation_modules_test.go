@@ -17,14 +17,19 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 func TestValidationCachedThirdPartyInputsStayPrivateAndFresh(t *testing.T) {
-	// Keep serial: dependency fixtures change process-wide GOMODCACHE for runtime admission and execution.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
 	for _, location := range []string{"ci", "local"} {
 		t.Run(location, func(t *testing.T) {
-			// Keep serial: each profile installs a different process-wide GOMODCACHE.
+			if runInTestProcess(t) {
+				return
+			}
 			r, request := nativeValidationFixture(t, location, map[string]string{"answer.go": "package fixture\n", "answer_test.go": "package fixture\nimport(\"testing\";\"os\";\"example.com/dependency\")\nfunc TestSelected(t *testing.T){if dependency.Answer()!=\"one\"{t.Fatal(\"dependency changed\")};if e:=os.WriteFile(\"selected-ran\",[]byte(\"compiled external dependency\"),0600);e!=nil{t.Fatal(e)}}\nfunc TestExcluded(t *testing.T){t.Fatal(\"broad escape\")}\n"}, config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"})
 			module := seedCachedGoDependency(t, r.Directory)
 			tools, err := r.RepositoryTools(false, request)
@@ -246,10 +251,14 @@ func TestValidationRepositoryCachedDependenciesExecuteThroughRuntimeTools(t *tes
 }
 
 func TestValidationLegacyCachedModuleWithoutExtractedDeclaration(t *testing.T) {
-	// Keep serial: dependency fixtures change process-wide GOMODCACHE for runtime admission and execution.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
 	for _, location := range []string{"ci", "local"} {
 		t.Run(location, func(t *testing.T) {
-			// Keep serial: each profile installs a different process-wide GOMODCACHE.
+			if runInTestProcess(t) {
+				return
+			}
 			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
 			r, request := nativeValidationFixture(t, location, map[string]string{"answer.go": "package fixture\n", "answer_test.go": "package fixture\nimport(\"testing\";\"os\";\"example.com/dependency\")\nfunc TestSelected(t *testing.T){if dependency.Answer()!=\"one\"{t.Fatal(\"legacy dependency changed\")};if e:=os.WriteFile(\"legacy-ran\",[]byte(\"native compiled legacy cache\"),0600);e!=nil{t.Fatal(e)}}\n"}, selected)
 			module := seedCachedGoDependencyKind(t, r.Directory, true)
