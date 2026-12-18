@@ -242,6 +242,10 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 			return request, err
 		}
 		inputs["description_feedback"] = items
+		inputs["description_current"], err = r.currentDescription(ctx, request)
+		if err != nil {
+			return request, err
+		}
 	}
 	if item := value.Obj(inputs["feedback_item"]); item != nil {
 		fresh, err := r.currentFeedbackItem(ctx, value.String(item["id"]))

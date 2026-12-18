@@ -604,132 +604,147 @@ func TestFixCyclesVerifierNewFindingsAndMalformedConcernsBlock(t *testing.T) {
 	}
 }
 
-func TestFixCyclesPublicationRecoveryWindows(t *testing.T) {
-	t.Parallel()
-	for _, window := range []string{"prepared", "prepared-advanced", "published", "lease-rejected"} {
-		t.Run(window, func(t *testing.T) {
-			t.Parallel()
-			x := findingFixFixture(t)
-			external := ""
-			interrupted := false
-			directory := t.TempDir()
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			x.f.beforeDevelop = func(r *Runtime) {
-				r.integrationFault = func(phase string) error {
-					wanted := "after-fix-repair-publication"
-					if strings.HasPrefix(window, "prepared") {
-						wanted = "after-fix-repair-preparation"
-					}
-					if window == "lease-rejected" {
-						wanted = "before-ci-repair-push"
-					}
-					if phase != wanted || interrupted || r.PR == "" {
-						return nil
-					}
-					interrupted = true
-					if window == "prepared" {
-						return errors.New("interrupt after durable unsent finding repair preparation")
-					}
-					var err error
-					external, err = externalRepairPush(ctx, directory, x)
-					if err != nil {
-						return err
-					}
-					if window == "published" {
-						return errors.New("interrupt before fix control receives verified push completion")
-					}
-					if window == "prepared-advanced" {
-						return errors.New("interrupt unsent preparation after compatible remote advance")
-					}
-					return nil
-				}
+func fixPublicationRecoveryWindow(t *testing.T, window string) {
+	t.Helper()
+	x := findingFixFixture(t)
+	external := ""
+	interrupted := false
+	directory := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	x.f.beforeDevelop = func(r *Runtime) {
+		r.integrationFault = func(phase string) error {
+			wanted := "after-fix-repair-publication"
+			if strings.HasPrefix(window, "prepared") {
+				wanted = "after-fix-repair-preparation"
 			}
-			status, err := x.f.run(nil)
-			if err != nil || !interrupted || window != "prepared" && external == "" || iterationReport(status)["iteration_complete"] == true {
-				t.Fatal("actual publication recovery window was not exercised", status, err, external)
+			if window == "lease-rejected" {
+				wanted = "before-ci-repair-push"
 			}
-			owner := x.implementationStore(t)
-			before, err := owner.Read()
+			if phase != wanted || interrupted || r.PR == "" {
+				return nil
+			}
+			interrupted = true
+			if window == "prepared" {
+				return errors.New("interrupt after durable unsent finding repair preparation")
+			}
+			var err error
+			external, err = externalRepairPush(ctx, directory, x)
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
-			original := value.Map{}
-			for _, operation := range repairOperations(t, x) {
-				if value.Obj(operation["request"])["kind"] == "fix-repair-push" {
-					original[value.String(operation["request_hash"])] = operation["request"]
-				}
+			if window == "published" {
+				return errors.New("interrupt before fix control receives verified push completion")
 			}
-			repairs := map[string]int{}
-			for id, count := range x.f.calls {
-				if strings.Contains(id, "/fix-repair/") && strings.HasSuffix(id, "/implementation") {
-					repairs[id] = count
-				}
+			if window == "prepared-advanced" {
+				return errors.New("interrupt unsent preparation after compatible remote advance")
 			}
-			status, err = x.f.run(&tasks.Continuation{Retry: true})
-			if err != nil || iterationReport(status)["iteration_complete"] != true || len(repairs) != 1 {
-				t.Fatal("original repair did not recover through integrated publication", status, err, x.f.calls)
-			}
-			after, err := owner.Read()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for run, raw := range value.Obj(before["runs"]) {
-				prior := value.Obj(raw)
-				current := value.Obj(value.Obj(after["runs"])[run])
-				if !value.Equal(prior["limits"], current["limits"]) || len(value.List(prior["cycles"])) > len(value.List(current["cycles"])) {
-					t.Fatal("recovery replaced original limits or consumed cycles", prior, current)
-				}
-				for cycle, charges := range value.Obj(prior["review_tasks"]) {
-					for task, charge := range value.Obj(charges) {
-						if !value.Equal(charge, value.Obj(value.Obj(current["review_tasks"])[cycle])[task]) {
-							t.Fatal("recovery discarded an original native task charge", cycle, task)
-						}
-					}
-				}
-			}
-			for id, count := range repairs {
-				if count != 1 || x.f.calls[id] != count {
-					t.Fatal("recovery repeated original semantic repair", repairs, x.f.calls)
-				}
-			}
-			head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if external != "" {
-				if _, err = tasks.Git(ctx, x.remote, "merge-base", "--is-ancestor", external, head); err != nil {
-					t.Fatal("recovery lost compatible external ancestry", err)
-				}
-			}
-			body, err := tasks.Git(ctx, x.remote, "show", head+":first.go")
-			if err != nil || string(body) != fixedAnswer {
-				t.Fatal("recovery did not publish the original semantic repair", string(body), err)
-			}
-			for _, operation := range repairOperations(t, x) {
-				if value.Obj(operation["request"])["kind"] == "fix-repair-push" {
-					key := value.String(operation["request_hash"])
-					if !value.Equal(original[key], operation["request"]) {
-						t.Fatal("recovery replaced the original immutable publication identity", operation)
-					}
-					delete(original, key)
-					wanted := "verified"
-					if window == "lease-rejected" {
-						wanted = "not_applied"
-					}
-					if window == "prepared-advanced" {
-						wanted = "prepared"
-					}
-					if operation["status"] != wanted {
-						t.Fatal("recovery changed or resent the original operation", wanted, operation)
-					}
-				}
-			}
-			if len(original) != 0 {
-				t.Fatal("recovery lost the original publication", original)
-			}
-		})
+			return nil
+		}
 	}
+	status, err := x.f.run(nil)
+	if err != nil || !interrupted || window != "prepared" && external == "" || iterationReport(status)["iteration_complete"] == true {
+		t.Fatal("actual publication recovery window was not exercised", status, err, external)
+	}
+	owner := x.implementationStore(t)
+	before, err := owner.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := value.Map{}
+	for _, operation := range repairOperations(t, x) {
+		if value.Obj(operation["request"])["kind"] == "fix-repair-push" {
+			original[value.String(operation["request_hash"])] = operation["request"]
+		}
+	}
+	repairs := map[string]int{}
+	for id, count := range x.f.calls {
+		if strings.Contains(id, "/fix-repair/") && strings.HasSuffix(id, "/implementation") {
+			repairs[id] = count
+		}
+	}
+	status, err = x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || len(repairs) != 1 {
+		t.Fatal("original repair did not recover through integrated publication", status, err, x.f.calls)
+	}
+	after, err := owner.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for run, raw := range value.Obj(before["runs"]) {
+		prior := value.Obj(raw)
+		current := value.Obj(value.Obj(after["runs"])[run])
+		if !value.Equal(prior["limits"], current["limits"]) || len(value.List(prior["cycles"])) > len(value.List(current["cycles"])) {
+			t.Fatal("recovery replaced original limits or consumed cycles", prior, current)
+		}
+		for cycle, charges := range value.Obj(prior["review_tasks"]) {
+			for task, charge := range value.Obj(charges) {
+				if !value.Equal(charge, value.Obj(value.Obj(current["review_tasks"])[cycle])[task]) {
+					t.Fatal("recovery discarded an original native task charge", cycle, task)
+				}
+			}
+		}
+	}
+	for id, count := range repairs {
+		if count != 1 || x.f.calls[id] != count {
+			t.Fatal("recovery repeated original semantic repair", repairs, x.f.calls)
+		}
+	}
+	head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if external != "" {
+		if _, err = tasks.Git(ctx, x.remote, "merge-base", "--is-ancestor", external, head); err != nil {
+			t.Fatal("recovery lost compatible external ancestry", err)
+		}
+	}
+	body, err := tasks.Git(ctx, x.remote, "show", head+":first.go")
+	if err != nil || string(body) != fixedAnswer {
+		t.Fatal("recovery did not publish the original semantic repair", string(body), err)
+	}
+	for _, operation := range repairOperations(t, x) {
+		if value.Obj(operation["request"])["kind"] == "fix-repair-push" {
+			key := value.String(operation["request_hash"])
+			if !value.Equal(original[key], operation["request"]) {
+				t.Fatal("recovery replaced the original immutable publication identity", operation)
+			}
+			delete(original, key)
+			wanted := "verified"
+			if window == "lease-rejected" {
+				wanted = "not_applied"
+			}
+			if window == "prepared-advanced" {
+				wanted = "prepared"
+			}
+			if operation["status"] != wanted {
+				t.Fatal("recovery changed or resent the original operation", wanted, operation)
+			}
+		}
+	}
+	if len(original) != 0 {
+		t.Fatal("recovery lost the original publication", original)
+	}
+}
+
+func TestFixCyclesPublicationRecoveryPrepared(t *testing.T) {
+	t.Parallel()
+	fixPublicationRecoveryWindow(t, "prepared")
+}
+
+func TestFixCyclesPublicationRecoveryPreparedAdvanced(t *testing.T) {
+	t.Parallel()
+	fixPublicationRecoveryWindow(t, "prepared-advanced")
+}
+
+func TestFixCyclesPublicationRecoveryPublished(t *testing.T) {
+	t.Parallel()
+	fixPublicationRecoveryWindow(t, "published")
+}
+
+func TestFixCyclesPublicationRecoveryLeaseRejected(t *testing.T) {
+	t.Parallel()
+	fixPublicationRecoveryWindow(t, "lease-rejected")
 }
 
 func TestFixCyclesAlternateRouteRetainsOuterRevisionPin(t *testing.T) {
@@ -761,5 +776,24 @@ func TestFixCyclesAlternateRouteRetainsOuterRevisionPin(t *testing.T) {
 	status, err := x.f.run(nil)
 	if err != nil || external == "" || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 1 || iterationReport(status)["iteration_complete"] == true || !strings.Contains(value.String(status["error"]), "head_changed") {
 		t.Fatal("alternate route accepted stale review after final-boundary push", status, err, external, x.f.calls)
+	}
+}
+
+func TestFixDispositionProjectionPreservesChildIdentities(t *testing.T) {
+	t.Parallel()
+	finding := value.Map{"path": "first.go", "description": "Historical defect"}
+	leaf := Outcome{ID: "original-review", Complete: true, currentReview: true, NativeEvidence: value.Map{"receipt": "original"}, Report: value.Map{"complete": true, "findings": []any{finding}}}
+	composite := aggregate("reviewer-stage", []Outcome{leaf})
+	answers := []any{value.Map{"proof": value.Map{"original": "answer-reference"}}}
+	composite.Report["feedback_answers"] = answers
+	ctx := context.WithValue(context.Background(), fixDispositionsKey{}, map[string]string{fixFindingID(leaf, finding): "verified-current-source"})
+	projected := projectFixDispositions(ctx, []Outcome{composite})
+	children, typed := projected[0].Report["tasks"].([]Outcome)
+	if !typed || len(children) != 1 || children[0].ID != leaf.ID || !value.Equal(children[0].NativeEvidence, leaf.NativeEvidence) || !value.Equal(projected[0].Report["feedback_answers"], answers) {
+		t.Fatal("projection changed child identities/types or discarded verified answer references", projected)
+	}
+	out := aggregate("owning-fix", projected)
+	if len(fixFindings(out)) != 0 || !currentFixReview(out) || len(value.List(leaf.Report["findings"])) != 1 {
+		t.Fatal("verified disposition failed convergence or mutated its original", out, leaf)
 	}
 }

@@ -405,6 +405,10 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 			return Outcome{ID: request.ID}, err
 		}
 		child.Inputs["description_feedback"] = items
+		child.Inputs["description_current"], err = r.currentDescription(ctx, child)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 		child.Invocation.Instructions += " Draft the current PR title/body. Return fields:{title,body}, findings, concerns, evidence and checklist. Preserve the agreed scope and issue references. Go owns publication."
 		settings, err := r.Engine.Config.Effective(skill, r.Repository, r.Engine.Upstream, child.Invocation.Options)
 		if err != nil {

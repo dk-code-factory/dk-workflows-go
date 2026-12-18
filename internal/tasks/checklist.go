@@ -420,6 +420,49 @@ func (s *Store) CapturedAssignment(c Capture) (value.Map, error) {
 	return snapshot, nil
 }
 
+// HistoricalAssignment reads an exact completed native original from retained attempts.
+// It is historical evidence only: it never establishes current completion or
+// permits reuse of the old native result for a changed assignment.
+func (s *Store) HistoricalAssignment(key, fingerprint string, native value.Map) (value.Map, value.Map, error) {
+	manifest, err := s.Read()
+	if err != nil {
+		return nil, nil, err
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[key])
+	for _, raw := range value.List(entry["attempts"]) {
+		attempt := value.Obj(raw)
+		if attempt["fingerprint"] != fingerprint || attempt["status"] != "complete" {
+			continue
+		}
+		components, err := s.captureReference(value.Obj(attempt["capture"]), fingerprint)
+		if err != nil {
+			return nil, nil, err
+		}
+		if value.Obj(components["task"])["id"] != native["assignment"] {
+			return nil, nil, errors.New("historical capture task differs from native assignment")
+		}
+		file := value.String(attempt["result"])
+		saved, err := s.Saved(value.Map{"key": key, "result": value.Map{"file": file, "hash": strings.TrimSuffix(file, ".json"), "fingerprint": fingerprint}})
+		if err != nil {
+			return nil, nil, err
+		}
+		evidence, err := base64.StdEncoding.Strict().DecodeString(value.String(value.Obj(saved["native_execution"])["evidence"]))
+		if err != nil {
+			return nil, nil, err
+		}
+		provenance, err := value.Object(evidence)
+		if err != nil {
+			return nil, nil, err
+		}
+		if saved["original_sha256"] != native["original_sha256"] || !value.Equal(value.Obj(provenance["invocation"])["native_result"], native) {
+			continue
+		}
+		assignment, err := s.CapturedAssignment(Capture{Key: key, Components: components})
+		return assignment, value.Obj(saved["normalized"]), err
+	}
+	return nil, nil, errors.New("exact original accepted assignment unavailable")
+}
+
 // Report projects every immutable contributing check without changing the
 // primary original. Failed earlier rounds can carry findings that remain relevant
 // after later acceptance or a completion-contract refresh.

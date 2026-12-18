@@ -68,7 +68,9 @@ func projectFixDispositions(ctx context.Context, outcomes []Outcome) []Outcome {
 			children = projectFixDispositions(ctx, children)
 			// Finding projection must retain other controller-owned outputs,
 			// including verified per-item answer references.
-			out.Report = value.Merge(out.Report, aggregate(out.ID, children).Report)
+			for key, field := range aggregate(out.ID, children).Report {
+				out.Report[key] = field
+			}
 		} else {
 			remaining := []any{}
 			proofs := []any{}

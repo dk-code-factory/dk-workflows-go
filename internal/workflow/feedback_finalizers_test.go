@@ -10,8 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"runtime"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
@@ -26,6 +29,13 @@ type feedbackFixture struct {
 	comments, inline, reviews                                                            []any
 	resolved, loseReply, failVerification, failAnswerVerification, failReplyVerification bool
 	replies, resolutions, edits                                                          int
+}
+
+func feedbackGitContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }
 
 func newFeedbackFixture(t *testing.T) *feedbackFixture {
@@ -51,6 +61,15 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 		t.Setenv(name, t.TempDir())
 	}
 	x := smallFixFixture(t, "ci")
+	x.f.observationTimeout = feedbackObservationLimit
+	if feedbackObservationLimit > 120*time.Second && runtime.GOOS == "darwin" {
+		x.f.observationTimeout = 590 * time.Second
+	}
+	if deadline, ok := t.Deadline(); ok {
+		if remaining := time.Until(deadline) - 5*time.Second; remaining < x.f.observationTimeout {
+			x.f.observationTimeout = remaining
+		}
+	}
 	x.ci = nil
 	x.f.inputs["feedback_bindings"] = value.Map{"thread:TH1": value.Map{"paths": []any{"first.go"}}, "comments:101": value.Map{"paths": []any{"first.go"}}, "reviews:201": value.Map{"paths": []any{"first.go"}}}
 	f := &feedbackFixture{x: x}
@@ -166,12 +185,12 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 // The repair scenarios publish the address controller's verified answers.
 // Separate interruption/permission scenarios select the reply finalizer itself.
 // Scoped/history scenarios assess the full commit series; this parent keeps
-// description, repair, publication and unchanged restart within its command bound.
+// repair, publication and unchanged restart within its command bound.
 func (f *feedbackFixture) publishAddressedAnswers() {
 	fix := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
 	selected := []any{}
 	for _, raw := range value.List(fix["finalizers"]) {
-		if skill := value.Obj(raw)["skill"]; skill != "dk-workflows:dk-pr-feedback-reply" && skill != "dk-workflows:dk-commit-split" {
+		if skill := value.Obj(raw)["skill"]; skill == "dk-workflows:dk-pr-publish" {
 			selected = append(selected, raw)
 		}
 	}
@@ -209,7 +228,7 @@ func TestFeedbackFinalizersRepairAllLocationsAndPublish(t *testing.T) {
 		}
 	}
 	data, err := os.ReadFile(filepath.Join(f.x.f.last.Directory, "first.go"))
-	if err != nil || string(data) != fixedAnswer || f.replies != 3 || f.edits != 1 || f.resolutions != 1 || !f.resolved {
+	if err != nil || string(data) != fixedAnswer || f.replies != 3 || f.edits != 0 || f.resolutions != 1 || !f.resolved {
 		t.Fatal("focused source repair or selected journal effects missing", string(data), err, f.replies, f.edits, f.resolutions)
 	}
 	calls := value.Clone(f.x.f.calls)
@@ -219,7 +238,7 @@ func TestFeedbackFinalizersRepairAllLocationsAndPublish(t *testing.T) {
 	}
 	status, err = f.x.f.run(&tasks.Continuation{})
 	after, readErr := f.x.f.last.Effects.Read()
-	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, f.x.f.calls) || !value.Equal(manifest["runs"], after["runs"]) || f.replies != 3 || f.edits != 1 || f.resolutions != 1 {
+	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, f.x.f.calls) || !value.Equal(manifest["runs"], after["runs"]) || f.replies != 3 || f.edits != 0 || f.resolutions != 1 {
 		t.Fatal("restart duplicated work/effects or reset consumed allowances", status["error"], err, readErr, calls, f.x.f.calls, f.replies)
 	}
 	for _, operation := range feedbackJournal(t, f) {
@@ -439,23 +458,24 @@ func TestFeedbackFinalizersAnswerVerificationBlocksResolution(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, args := range [][]string{{"add", "AGENTS.md"}, {"-c", "commit.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "Fixture repository guidance"}, {"push", f.x.remote, "HEAD:refs/heads/main"}} {
-			if _, err := tasks.Git(context.Background(), f.x.f.dir, args...); err != nil {
+			if _, err := tasks.Git(feedbackGitContext(t), f.x.f.dir, args...); err != nil {
 				t.Fatal(err)
 			}
 		}
 		var err error
-		f.x.f.tip, err = gitstate.Resolve(context.Background(), f.x.f.dir, "HEAD", "commit")
+		f.x.f.tip, err = gitstate.Resolve(feedbackGitContext(t), f.x.f.dir, "HEAD", "commit")
 		if err != nil {
 			t.Fatal(err)
 		}
 		options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
-		reply := value.Obj(value.List(options["finalizers"])[2])
+		options["finalizers"] = value.List(options["finalizers"])[2:]
+		reply := value.Obj(value.List(options["finalizers"])[0])
 		reply["instructions"] = extra
 		reply["options"] = value.Map{"reply_prompt": suppressed}
 		reply["behavior"] = value.Map{"default": value.Map{"override": replacement}}
 		seen := 0
 		f.x.f.nativeCall = func(_ context.Context, id string, native agents.Request) error {
-			if !strings.Contains(id, "/finalizers/2/feedback-item/") {
+			if !strings.Contains(id, "/finalizers/0/feedback-item/") {
 				return nil
 			}
 			payload, err := value.Object([]byte(native.Prompt[strings.IndexByte(native.Prompt, '{'):]))
@@ -473,7 +493,7 @@ func TestFeedbackFinalizersAnswerVerificationBlocksResolution(t *testing.T) {
 		previous := f.x.f.semanticReport
 		f.x.f.semanticReport = func(id string, report value.Map) value.Map {
 			report = previous(id, report)
-			if strings.Contains(id, "/finalizers/2/feedback-item/") && !strings.HasSuffix(id, "/finalizer-verification") {
+			if strings.Contains(id, "/finalizers/0/feedback-item/") && !strings.HasSuffix(id, "/finalizer-verification") {
 				report["disposition"], report["answer"] = "no_reply", ""
 				report["reason"] = "This peer-to-peer discussion requires no response from the author."
 			}
@@ -506,6 +526,8 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 	f := newFeedbackFixture(t)
 	f.startWithCorrectSource()
 	f.selectReplyOnly()
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	options["finalizers"] = value.List(options["finalizers"])[1:]
 	f.reviews, f.inline = []any{}, []any{}
 	unchanged := value.Clone(f.comments[0]).(value.Map)
 	unchanged["id"], unchanged["body"], unchanged["html_url"] = 102, "Unchanged feedback: the answer must remain two.", "https://github.com/o/r/pull/9#issuecomment-102"
@@ -515,7 +537,7 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 	previous := f.x.f.semanticReport
 	f.x.f.semanticReport = func(id string, report value.Map) value.Map {
 		report = previous(id, report)
-		if changed && strings.HasSuffix(id, "/finalizers/1/work") {
+		if changed && !strings.HasSuffix(id, "/finalizer-verification") && value.Obj(f.x.f.observed[id]["inputs"])["description_feedback"] != nil {
 			report["fields"] = value.Map{"title": "Explain the completed answer", "body": "Explain the completed implementation.\n\nFixes #7\n"}
 		}
 		return report
@@ -535,13 +557,13 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 	root := f.x.f.id + "/pr-iteration/own_pr/finalizers/"
 	for _, suffix := range []string{"comments:102"} {
 		for _, verification := range []string{"", "/finalizer-verification"} {
-			id := root + "2/feedback-item/" + value.MustDigest(suffix) + verification
+			id := root + "1/feedback-item/" + value.MustDigest(suffix) + verification
 			if f.x.f.calls[id] != value.Int(calls[id]) {
 				t.Fatal("metadata refresh reran an unchanged semantic reply sibling", id, calls[id], f.x.f.calls[id])
 			}
 		}
 	}
-	if f.x.f.calls[root+"2/feedback-item/"+value.MustDigest("comments:101")] != value.Int(calls[root+"2/feedback-item/"+value.MustDigest("comments:101")])+1 {
+	if f.x.f.calls[root+"1/feedback-item/"+value.MustDigest("comments:101")] != value.Int(calls[root+"1/feedback-item/"+value.MustDigest("comments:101")])+1 {
 		t.Fatal("changed original feedback did not refresh its selected reply")
 	}
 }
@@ -558,23 +580,23 @@ func TestFeedbackFinalizersRebindRepliesAfterUnrelatedCommit(t *testing.T) {
 	calls := value.Obj(value.Clone(f.x.f.calls))
 	external := filepath.Join(t.TempDir(), "external")
 	branch := "dk-workflows/" + f.x.f.id
-	if _, err := tasks.Git(context.Background(), "", "clone", "--quiet", "--branch", branch, f.x.remote, external); err != nil {
+	if _, err := tasks.Git(feedbackGitContext(t), "", "clone", "--quiet", "--branch", branch, f.x.remote, external); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(external, "unrelated.txt"), []byte("Compatible external contribution.\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"add", "unrelated.txt"}, {"-c", "commit.gpgsign=false", "-c", "user.name=External", "-c", "user.email=external@example.test", "commit", "-m", "Add unrelated contribution"}, {"push", "origin", "HEAD:refs/heads/" + branch}} {
-		if _, err := tasks.Git(context.Background(), external, args...); err != nil {
+		if _, err := tasks.Git(feedbackGitContext(t), external, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	wanted, err := gitstate.Resolve(context.Background(), external, "HEAD", "commit")
+	wanted, err := gitstate.Resolve(feedbackGitContext(t), external, "HEAD", "commit")
 	if err != nil {
 		t.Fatal(err)
 	}
 	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
-	head, readErr := gitstate.Resolve(context.Background(), f.x.f.last.Directory, "HEAD", "commit")
+	head, readErr := gitstate.Resolve(feedbackGitContext(t), f.x.f.last.Directory, "HEAD", "commit")
 	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || head != wanted || f.replies != 1 || f.edits != 1 || f.resolutions != 1 {
 		t.Fatal("compatible current head stranded completed replies or replayed effects", status["error"], err, readErr, head, wanted, f.replies, f.edits, f.resolutions)
 	}
@@ -590,4 +612,142 @@ func TestFeedbackFinalizersRebindRepliesAfterUnrelatedCommit(t *testing.T) {
 	if f.x.f.calls[root+"0/work"] != value.Int(calls[root+"0/work"])+1 || f.x.f.calls[root+"0/work/finalizer-verification"] != value.Int(calls[root+"0/work/finalizer-verification"])+1 {
 		t.Fatal("full-series commit assessment missed the compatible inherited commit", calls, f.x.f.calls)
 	}
+}
+
+func TestFeedbackFinalizersDecisionOnlyRefreshKeepsScopedSibling(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	f.selectReplyOnly()
+	f.inline = []any{}
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-pr-feedback-reply"}}
+	value.Obj(f.x.f.inputs["feedback_bindings"])["reviews:201"] = value.Map{"paths": []any{"go.mod"}}
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true {
+		t.Fatal("initial scoped reply finalizers incomplete", status["error"], err)
+	}
+	calls := value.Obj(value.Clone(f.x.f.calls))
+	s, err := f.x.f.last.decisionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := feedbackGitContext(t)
+	if _, err = s.Capture(ctx, decisions.Source{ID: "reply-rationale", Kind: "user", Author: "user:1", CheckedAt: "2026-12-18T00:00:00Z"}, []byte("Explain the accepted two-valued answer")); err != nil {
+		t.Fatal(err)
+	}
+	d := decisions.Decision{ID: "reply-rationale", Revision: 1, Constraint: "Explain the accepted two-valued answer", Rationale: "Reviewers require the accepted rationale", UnsafeSimplification: "Reuse an earlier rationale", Consequence: "The answer misstates the settled decision", Scope: decisions.Scope{Statement: "Answer implementation", Clauses: []decisions.Clause{{Paths: []decisions.Selector{{Kind: "file", Path: "first.go"}}}}}, Status: "provisional", Sources: []string{"reply-rationale"}, DiscoveredAt: "2026-12-18T00:00:00Z", OverlayPR: f.x.f.last.PR}
+	if _, err = s.PutDecision(ctx, "", d); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Update(ctx, "", func(c *decisions.Catalog) error { c.Coverage.Candidates[d.ID] = "accepted"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 0 {
+		t.Fatal("decision-only refresh failed or published unselected effects", status["error"], err, f.replies)
+	}
+	root := f.x.f.id + "/pr-iteration/own_pr/finalizers/0/feedback-item/"
+	for _, suffix := range []string{"", "/finalizer-verification"} {
+		affected := root + value.MustDigest("comments:101") + suffix
+		unaffected := root + value.MustDigest("reviews:201") + suffix
+		if f.x.f.calls[affected] != value.Int(calls[affected])+1 || f.x.f.calls[unaffected] != value.Int(calls[unaffected]) {
+			t.Fatal("decision change failed selective author/verifier refresh", suffix, calls, f.x.f.calls)
+		}
+		selected := value.Obj(value.Obj(f.x.f.observed[affected]["inputs"])["repository_decisions"])
+		if len(value.List(selected["commitments"])) != 1 {
+			t.Fatal("refreshed feedback native assignment omitted applicable decision", affected, selected)
+		}
+	}
+}
+
+func TestFeedbackFinalizersPreserveExternalDescriptionSections(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	f.selectReplyOnly()
+	f.comments, f.reviews, f.inline = []any{}, []any{}, []any{}
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-pr-description"}, value.Map{"skill": "dk-workflows:dk-pr-publish"}}
+	const section = "\n\n## Maintainer notes\nPreserve this unrelated external section.\n"
+	previous := f.x.f.semanticReport
+	f.x.f.semanticReport = func(id string, report value.Map) value.Map {
+		report = previous(id, report)
+		inputs := value.Obj(f.x.f.observed[id]["inputs"])
+		if !strings.HasSuffix(id, "/finalizer-verification") && inputs["description_feedback"] != nil {
+			current := value.Obj(inputs["description_current"])
+			if strings.Contains(value.String(current["body"]), section) {
+				value.Obj(report["fields"])["body"] = "Updated behavior and validation.\n\nFixes #7\n" + section
+			}
+		}
+		return report
+	}
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.edits != 1 {
+		t.Fatal("initial current-description publication failed", status["error"], err, f.edits)
+	}
+	calls := value.Obj(value.Clone(f.x.f.calls))
+	f.x.created["body"] = value.String(f.x.created["body"]) + section
+	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || !strings.Contains(value.String(f.x.created["body"]), section) || f.edits != 2 {
+		t.Fatal("metadata-only refresh erased unrelated current body content", status["error"], err, f.x.created, f.edits)
+	}
+	producer := f.x.f.id + "/pr-iteration/own_pr/finalizers/0/work"
+	for _, suffix := range []string{"", "/finalizer-verification"} {
+		id := producer + suffix
+		if f.x.f.calls[id] != value.Int(calls[id])+1 || !strings.Contains(value.String(value.Obj(value.Obj(f.x.f.observed[id]["inputs"])["description_current"])["body"]), section) {
+			t.Fatal("description author/verifier did not consume external metadata", id, calls, f.x.f.calls)
+		}
+	}
+	calls = value.Obj(value.Clone(f.x.f.calls))
+	status, err = f.x.f.run(&tasks.Continuation{})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, f.x.f.calls) || f.edits != 2 {
+		t.Fatal("own description effect did not converge on unchanged restart", status["error"], err, calls, f.x.f.calls, f.edits)
+	}
+	checkHistoricalDescriptionOriginals(t, f)
+}
+
+func checkHistoricalDescriptionOriginals(t *testing.T, f *feedbackFixture) {
+	t.Helper()
+	worker := f.x.f.last.Engine.Worker.(*ManagedWorker)
+	for _, operation := range feedbackJournal(t, f) {
+		approved := value.Obj(value.Obj(operation["request"])["approved"])
+		if approved["kind"] != "edit-pr" {
+			continue
+		}
+		ref := value.Obj(value.Obj(approved["feedback_proof"])["producer"])
+		key, fingerprint, native := value.String(ref["key"]), value.String(ref["fingerprint"]), value.Obj(ref["native"])
+		assignment, report, err := worker.Store.HistoricalAssignment(key, fingerprint, native)
+		if err != nil || value.Obj(assignment["request"])["id"] != ref["task"] || !value.Equal(report["fields"], approved["fields"]) {
+			t.Fatal("valid exact historical description original rejected", err)
+		}
+		if _, _, err := worker.Store.HistoricalAssignment(key, strings.Repeat("0", 64), native); err == nil {
+			t.Fatal("missing historical capture accepted")
+		}
+		changed := value.Merge(native, value.Map{"hash": strings.Repeat("0", 64)})
+		if _, _, err := worker.Store.HistoricalAssignment(key, fingerprint, changed); err == nil {
+			t.Fatal("historical capture accepted a different native receipt")
+		}
+		capture, err := storage.Read(filepath.Join(worker.Store.Root, "inputs", "capture-"+fingerprint+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := value.String(value.Obj(value.Obj(capture["inputs"])["assignment"])["sha256"])
+		path := filepath.Join(worker.Store.Root, "inputs", hash+".json")
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, []byte("damaged historical assignment"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, rejected := worker.Store.HistoricalAssignment(key, fingerprint, native)
+		restored := os.WriteFile(path, original, 0644)
+		if rejected == nil || restored != nil {
+			t.Fatal("damaged historical assignment accepted or restoration failed", rejected, restored)
+		}
+		if _, _, err = worker.Store.HistoricalAssignment(key, fingerprint, native); err != nil {
+			t.Fatal("exact restored historical original rejected", err)
+		}
+		return
+	}
+	t.Fatal("historical description assertion never reached an actual journaled effect")
 }

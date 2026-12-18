@@ -1639,10 +1639,48 @@ Other source-only fix plans keep their existing revision boundary. Catalogue
 movement can require another Go round while unchanged selected semantic scopes
 continue to reuse their original outputs.
 
-The complete CI planner isolates all nine native feedback/finalizer parents.
-Current aggregate allowances are 120 minutes for race jobs, 50 minutes for the
-Go 1.22 PR nonrace job, and 45 minutes for the ARM PR nonrace job. The measured
+The complete CI planner isolates all eleven native feedback/finalizer parents.
+Current aggregate allowances are 140 minutes for race jobs, 65 minutes for the
+Go 1.22 PR nonrace job, and 60 minutes for the ARM PR nonrace job. The measured
 pre-change full-profile baselines were 73m01, 30m03 and 25m20 respectively. New
 multi-round fixtures and planner orchestration need additional aggregate
 capacity; every original per-command, controller and native deadline remains
 binding. Final source-specific coverage and runtime evidence comes from CI.
+
+Generated feedback producers, independent verifiers, description authors and
+commit organizers participate in the existing applicable-decision selection,
+including empty selections. PR-overlay decisions invalidate only affected scoped
+assignments; a changed governing repository decision can also invalidate the
+original whole-issue alternatives and all assignments consuming that authority.
+Description assignments capture current title/body. Only exact observed own
+journaled output projects back to its consumed original; external content changes
+refresh both author and verifier rather than being adopted by a stale write.
+
+The feedback fixtures use local Git operation deadlines. Their observation monitor
+is profile-aligned: 120 seconds nonrace, 230 seconds Linux race and 590 seconds
+Darwin race, clamped to the actual parent test deadline minus five seconds for
+cleanup. This monitor does not change production/controller/native budgets or the
+existing 120/240/600-second outer command gates. The previous 120-second race
+monitor failed on actual CI before the outer 240-second gate; that failed source
+is retained as evidence, not a passing full-profile result. The four publication-recovery windows are separately isolated parents, preserving
+their shared fixture and every assertion. Subtracting the old recovery parent
+from each measured baseline, then adding four replacement command ceilings and
+eleven new feedback parents, gives planning totals of about 130m03 race, 59m01
+Go 1.22 nonrace and 54m29 ARM nonrace before remaining setup. These are conservative
+command-ceiling projections, not measured final-profile durations; the aggregate
+allowances leave orchestration and capacity margin.
+
+Own-description projection reads the exact original accepted assignment from the
+existing immutable attempt/capture history, including while that task refreshes.
+It matches the journal's producer fingerprint and native receipt and requires
+current metadata to equal that original plus the exact journaled fields. Historical
+assignment lookup supplies no current completion proof; every publication still
+validates the current producer, verifier, scoped inputs and permissions normally.
+
+Finding-disposition projection preserves typed child outcomes while retaining
+controller-owned answer references. JSON-cloning the aggregate child list changes
+its runtime representation and therefore its finding ownership identities; that
+caused repeated verification rounds during interrupted publication recovery. The
+projection now assigns aggregate fields directly into an independent report map.
+A deterministic identity/removal regression and all four real recovery windows
+cover convergence without changing revision, freshness or completion checks.

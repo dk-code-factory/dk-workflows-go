@@ -441,6 +441,52 @@ func feedbackAssignmentPaths(original value.Map) ([]string, error) {
 	return *paths, nil
 }
 
+// Own observed metadata effects project to the exact consumed original only
+// while every current field equals that original plus the journaled fields.
+// An external edit therefore becomes a new semantic input, including on restart.
+func (r *Runtime) currentDescription(ctx context.Context, request Request) (value.Map, error) {
+	pin, err := r.ObserveBoundary(ctx, "semantic", request)
+	if err != nil {
+		return nil, err
+	}
+	current := value.Map{"title": pin.Pull.Title, "body": pin.Pull.Body}
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	operations, err := journal.Operations(r.PR)
+	if err != nil {
+		return nil, err
+	}
+	producer := strings.TrimSuffix(request.ID, "/finalizer-verification")
+	for i := len(operations) - 1; i >= 0; i-- {
+		operation := operations[i]
+		approved := value.Obj(value.Obj(operation["request"])["approved"])
+		proof := value.Obj(approved["feedback_proof"])
+		ref := value.Obj(proof["producer"])
+		if approved["kind"] != "edit-pr" || ref["task"] != producer || operation["status"] != "pending" && operation["status"] != "verified" {
+			continue
+		}
+		worker, ok := r.Engine.Worker.(*ManagedWorker)
+		if !ok {
+			return nil, errors.New("description original managed store unavailable")
+		}
+		if _, err := tasks.ValidateNativeReceipt(ctx, r.Locations, producer, value.Obj(ref["native"])); err != nil {
+			return nil, err
+		}
+		assignment, report, err := worker.Store.HistoricalAssignment(value.String(ref["key"]), value.String(ref["fingerprint"]), value.Obj(ref["native"]))
+		if err != nil {
+			return nil, err
+		}
+		original := value.Obj(assignment["request"])
+		before := value.Obj(value.Obj(original["inputs"])["description_current"])
+		if before != nil && value.Equal(report["fields"], approved["fields"]) && value.Equal(value.Merge(before, value.Obj(approved["fields"])), current) {
+			return before, nil
+		}
+	}
+	return current, nil
+}
+
 func (r *Runtime) requirePublishedFeedbackSource(ctx context.Context, request Request) error {
 	if r.Workspace == nil {
 		return errors.New("feedback publication requires its owned source workspace")
