@@ -59,9 +59,15 @@ func Canonical(v any) ([]byte, error) {
 	if err := e.Encode(normalized); err != nil {
 		return nil, err
 	}
-	raw := strings.TrimSuffix(b.String(), "\n")
+	raw := bytes.TrimSuffix(b.Bytes(), []byte{'\n'})
+	firstEscape := bytes.IndexFunc(raw, func(r rune) bool { return r >= 127 })
+	if firstEscape < 0 {
+		return raw, nil
+	}
 	var out strings.Builder
-	for _, r := range raw {
+	out.Grow(len(raw))
+	out.Write(raw[:firstEscape])
+	for _, r := range string(raw[firstEscape:]) {
 		switch {
 		case r == '\u2028':
 			out.WriteString(`\u2028`)
