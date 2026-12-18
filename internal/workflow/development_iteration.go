@@ -85,7 +85,8 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 		// controller after owned repairs or compatible integration. This outer
 		// observation preserves PR identity and lifecycle, rather than requiring
 		// the initial iteration head to remain unchanged forever.
-		boundaryErr = pin.Check(fresh, false, false, false)
+		pinned := out.reviewRevision == ""
+		boundaryErr = pin.Check(fresh, pinned, pinned, pinned)
 	}
 	if boundaryErr == nil && !fresh.Pull.Draft {
 		boundaryErr = errors.New("PR left draft before development readiness was established")

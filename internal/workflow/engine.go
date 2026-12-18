@@ -82,22 +82,22 @@ type Request struct {
 	forkReview                *forkReviewEvidence
 }
 type Outcome struct {
-	ID             string    `json:"id"`
-	Complete       bool      `json:"complete"`
-	State          string    `json:"state,omitempty"`
-	Reused         bool      `json:"reused"`
-	Report         value.Map `json:"report,omitempty"`
-	Evidence       string    `json:"evidence,omitempty"`
-	Error          string    `json:"error,omitempty"`
-	Original       []byte    `json:"-"`
-	NativeReceipt  value.Map `json:"-"`
-	NativeEvidence value.Map `json:"native_evidence,omitempty"`
-	Accepted       bool      `json:"-"`
-	Optional       bool      `json:"optional,omitempty"`
-	Historical     bool      `json:"historical,omitempty"`
-	LiveCheck      string    `json:"live_check,omitempty"`
-	currentReview  bool
-	reviewRevision string
+	ID                string    `json:"id"`
+	Complete          bool      `json:"complete"`
+	State             string    `json:"state,omitempty"`
+	Reused            bool      `json:"reused"`
+	Report            value.Map `json:"report,omitempty"`
+	Evidence          string    `json:"evidence,omitempty"`
+	Error             string    `json:"error,omitempty"`
+	Original          []byte    `json:"-"`
+	NativeReceipt     value.Map `json:"-"`
+	NativeEvidence    value.Map `json:"native_evidence,omitempty"`
+	Accepted          bool      `json:"-"`
+	Optional          bool      `json:"optional,omitempty"`
+	Historical        bool      `json:"historical,omitempty"`
+	LiveCheck         string    `json:"live_check,omitempty"`
+	currentReview     bool
+	reviewRevision    string
 	validationFailure bool
 }
 type Worker interface {
@@ -108,7 +108,7 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
-	FixPlan func(context.Context, Request, func(context.Context, Request) (Outcome, error)) (Outcome, error)
+	FixPlan          func(context.Context, Request, func(context.Context, Request) (Outcome, error)) (Outcome, error)
 	DevelopmentGate  func(context.Context, Request) error
 	ReconcileEffects func(context.Context) error
 	BeforeWorkspace  func(context.Context, Request) error

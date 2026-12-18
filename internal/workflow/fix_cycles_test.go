@@ -75,6 +75,7 @@ func smallFixFixture(t *testing.T, mode string) *initialFixture {
 }
 
 func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"local", "ci"} {
 		t.Run(mode, func(t *testing.T) {
 			x := smallFixFixture(t, mode)
@@ -121,6 +122,7 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 }
 
 func TestFixCyclesMissingCurrentReviewAndConcernsBlock(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"missing", "historical", "concerns", "unverified"} {
 		t.Run(kind, func(t *testing.T) {
 			x := newInitialFixture(t)
@@ -156,6 +158,7 @@ func TestFixCyclesMissingCurrentReviewAndConcernsBlock(t *testing.T) {
 }
 
 func TestFixCyclePublicationUsesCurrentReviewedHead(t *testing.T) {
+	t.Parallel()
 	x := smallFixFixture(t, "ci")
 	status, err := x.f.run(nil)
 	if err != nil || iterationReport(status)["iteration_complete"] != true {
@@ -201,6 +204,7 @@ func findingFixFixture(t *testing.T) *initialFixture {
 }
 
 func TestFixCyclesHistoricalFindingsRepairAndResume(t *testing.T) {
+	t.Parallel()
 	x := findingFixFixture(t)
 	status, err := x.f.run(nil)
 	if err != nil || iterationReport(status)["iteration_complete"] != true {
@@ -228,6 +232,7 @@ func TestFixCyclesHistoricalFindingsRepairAndResume(t *testing.T) {
 }
 
 func TestFixCyclesInterruptedRepairKeepsIdentity(t *testing.T) {
+	t.Parallel()
 	x := findingFixFixture(t)
 	interrupted := false
 	x.f.beforeDevelop = func(r *Runtime) {
@@ -261,9 +266,18 @@ func TestFixCyclesInterruptedRepairKeepsIdentity(t *testing.T) {
 			t.Fatal("repair was repeated under a new or original task identity", id, repairs, x.f.calls)
 		}
 	}
+	head, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := tasks.Git(context.Background(), x.remote, "show", head+":first.go")
+	if err != nil || string(body) != fixedAnswer {
+		t.Fatal("interrupted original repair never reached the remote", string(body), err)
+	}
 }
 
 func TestFixCyclesExhaustOriginalReviewBudget(t *testing.T) {
+	t.Parallel()
 	x := smallFixFixture(t, "ci")
 	x.f.beforeDevelop = func(r *Runtime) {
 		if managed, ok := r.Engine.Worker.(*ManagedWorker); ok {
@@ -294,6 +308,7 @@ func TestFixCyclesExhaustOriginalReviewBudget(t *testing.T) {
 }
 
 func TestFixCyclesRelevantRefreshRetainsScopedSibling(t *testing.T) {
+	t.Parallel()
 	x := smallFixFixture(t, "ci")
 	x.f.iterationOptions = developmentIterationOptions([]any{[]any{
 		value.Map{"instructions": "Review changed source.", "role": "reviewer"},
@@ -323,5 +338,164 @@ func TestFixCyclesRelevantRefreshRetainsScopedSibling(t *testing.T) {
 	status, err = x.f.run(&tasks.Continuation{})
 	if err != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, x.f.calls) {
 		t.Fatal("restart repeated valid selected originals", status, err, calls, x.f.calls)
+	}
+}
+
+func TestFixCyclesVerifierNewFindingsAndMalformedConcernsBlock(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"findings", "string-concern", "object-concern"} {
+		t.Run(kind, func(t *testing.T) {
+			x := newInitialFixture(t)
+			x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Review current code.", "role": "reviewer"}}, []any{})
+			verified := false
+			x.f.semanticReport = func(id string, report value.Map) value.Map {
+				if !strings.Contains(id, "/pr-iteration/") {
+					return report
+				}
+				if strings.Contains(id, "/finding-verification/") {
+					verified = true
+					rows := []any{}
+					for _, raw := range value.List(value.Obj(x.f.observed[id]["inputs"])["findings"]) {
+						rows = append(rows, value.Map{"id": value.Obj(raw)["id"], "status": "false_positive", "reason": "Original finding F is disproved.", "references": []any{"first.go"}})
+					}
+					report["dispositions"] = rows
+					if kind == "findings" {
+						report["findings"] = []any{value.Map{"description": "New unresolved verifier finding G"}}
+					} else if kind == "string-concern" {
+						report["concerns"] = "The regression remains unresolved"
+					} else {
+						report["concerns"] = value.Map{"unresolved": "The regression remains unresolved"}
+					}
+				} else {
+					report["findings"] = []any{value.Map{"description": "Original finding F"}}
+				}
+				return report
+			}
+			status, err := x.f.run(nil)
+			if err != nil || !verified || iterationReport(status)["iteration_complete"] == true || x.created["draft"] != true {
+				t.Fatal("verifier output escaped the unresolved evidence gate", status, err, verified)
+			}
+			for id := range x.f.calls {
+				if strings.Contains(id, "/fix-repair/") {
+					t.Fatal("unverified output admitted a managed repair", id)
+				}
+			}
+		})
+	}
+}
+
+func TestFixCyclesPublicationRecoveryAfterCompatiblePush(t *testing.T) {
+	t.Parallel()
+	for _, window := range []string{"prepared", "published", "lease-rejected"} {
+		t.Run(window, func(t *testing.T) {
+			x := findingFixFixture(t)
+			external := ""
+			interrupted := false
+			directory := t.TempDir()
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			x.f.beforeDevelop = func(r *Runtime) {
+				r.integrationFault = func(phase string) error {
+					wanted := "after-fix-repair-publication"
+					if window == "prepared" {
+						wanted = "after-fix-repair-preparation"
+					}
+					if window == "lease-rejected" {
+						wanted = "before-ci-repair-push"
+					}
+					if phase != wanted || interrupted || r.PR == "" {
+						return nil
+					}
+					interrupted = true
+					if window == "prepared" {
+						return errors.New("interrupt after durable unsent finding repair preparation")
+					}
+					var err error
+					external, err = externalRepairPush(ctx, directory, x)
+					if err != nil {
+						return err
+					}
+					if window == "published" {
+						return errors.New("interrupt before fix control receives verified push completion")
+					}
+					return nil
+				}
+			}
+			status, err := x.f.run(nil)
+			if err != nil || !interrupted || window != "prepared" && external == "" || iterationReport(status)["iteration_complete"] == true {
+				t.Fatal("actual publication recovery window was not exercised", status, err, external)
+			}
+			repairs := map[string]int{}
+			for id, count := range x.f.calls {
+				if strings.Contains(id, "/fix-repair/") && strings.HasSuffix(id, "/implementation") {
+					repairs[id] = count
+				}
+			}
+			status, err = x.f.run(&tasks.Continuation{Retry: true})
+			if err != nil || iterationReport(status)["iteration_complete"] != true || len(repairs) != 1 {
+				t.Fatal("original repair did not recover through integrated publication", status, err, x.f.calls)
+			}
+			for id, count := range repairs {
+				if count != 1 || x.f.calls[id] != count {
+					t.Fatal("recovery repeated original semantic repair", repairs, x.f.calls)
+				}
+			}
+			head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if external != "" {
+				if _, err = tasks.Git(ctx, x.remote, "merge-base", "--is-ancestor", external, head); err != nil {
+					t.Fatal("recovery lost compatible external ancestry", err)
+				}
+			}
+			body, err := tasks.Git(ctx, x.remote, "show", head+":first.go")
+			if err != nil || string(body) != fixedAnswer {
+				t.Fatal("recovery did not publish the original semantic repair", string(body), err)
+			}
+			for _, operation := range repairOperations(t, x) {
+				if value.Obj(operation["request"])["kind"] == "fix-repair-push" {
+					wanted := "verified"
+					if window == "lease-rejected" {
+						wanted = "not_applied"
+					}
+					if operation["status"] != wanted {
+						t.Fatal("recovery changed or resent the original operation", wanted, operation)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestFixCyclesAlternateRouteRetainsOuterRevisionPin(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	x.f.iterationOptions = value.Map{"routes": value.Map{"own_pr": value.Map{"skill": "dk-workflows:dk-pr-review", "options": value.Map{"tasks": []any{value.Map{"instructions": "Review current source without fix routing.", "role": "reviewer"}}, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}}}
+	external := ""
+	directory := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	x.readMutation = func(value.Map) error {
+		if external != "" || x.f.last == nil || x.f.id == "" {
+			return nil
+		}
+		accepted := false
+		if err := x.f.last.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+			accepted = value.Obj(value.Obj(m["tasks"])[x.f.id+"/pr-iteration/own_pr/0"])["state"] == "succeeded"
+			return nil
+		}); err != nil {
+			return err
+		}
+		if accepted {
+			var err error
+			external, err = externalRepairPush(ctx, directory, x)
+			return err
+		}
+		return nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || external == "" || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 1 || iterationReport(status)["iteration_complete"] == true || !strings.Contains(value.String(status["error"]), "head_changed") {
+		t.Fatal("alternate route accepted stale review after final-boundary push", status, err, external, x.f.calls)
 	}
 }

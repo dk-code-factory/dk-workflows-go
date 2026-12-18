@@ -232,6 +232,11 @@ func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github
 	if err = update(ctx, request, record, value.Map{"phase": "publishing", "operation": path}); err != nil {
 		return err
 	}
+	if kind == "fix-repair-push" && r.integrationFault != nil {
+		if err = r.integrationFault("after-fix-repair-preparation"); err != nil {
+			return err
+		}
+	}
 	_, err = journal.Execute(ctx, path, &ciRepairPublisher{r, request}, false)
 	return err
 }

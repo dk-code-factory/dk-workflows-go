@@ -31,6 +31,8 @@ retain their historical identity and immutable result. A current-source
 verification may project a resolved or false-positive historical finding out of
 dependency reports with a compact native-evidence digest; it never rewrites the
 original. Historical reviewers alone cannot establish current-head code review.
+Query-only source-scope expansion does not change a historical phase's identity;
+its selected commitments, knowledge, revisions and proofs remain governing inputs.
 At least one successful ordinary selected reviewer is required. Final iteration
 acceptance compares the controller's reviewed revision with a new source/lifecycle
 observation, independently of historical initial-publication evidence.
@@ -46,6 +48,13 @@ boundary is the original capture and the live source, policy and PR observations
 It does not copy task counters or replace the original manifest's retry/cycle
 ledger. Damaged originals, uncertain effects, exhausted native allowances and
 stricter original limits remain binding across restart.
+
+Recovery of an original verified push uses that journal's observed receipt rather
+than preparing its old commit again at an advanced local head. A sealed native
+lease rejection permits the existing integration controller to publish a combined
+descendant. Remote ancestry must prove that descendant contains the original repair;
+the rejected operation remains retained and is never resent. An unchanged unsent
+preparation can instead finish its exact original dispatch.
 
 The deterministic fixtures exercise the same incorrect Go function through failed
 local regression execution and simulated exact-head CI, real managed file effects,

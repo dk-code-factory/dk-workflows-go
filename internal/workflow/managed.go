@@ -20,6 +20,7 @@ import (
 )
 
 const recordGrace = 5 * time.Second
+const semanticLeafSkill = "dk-workflows-go:leaf"
 
 type ManagedWorker struct {
 	// OriginalComparisons is immutable routing for Go-owned pre-PR reassessment.
@@ -715,7 +716,7 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 	}
 	identity := request.Invocation.Skill
 	if identity == "" {
-		identity = "dk-workflows-go:leaf"
+		identity = semanticLeafSkill
 	}
 	instructions := request.Invocation.Instructions
 	if !value.Text(instructions) {
@@ -748,6 +749,11 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		inputs := value.Merge(request.Inputs, value.Map{})
 		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "head", "base", "target"} {
 			delete(inputs, key)
+		}
+		if selected := inputs["repository_decisions"]; selected != nil {
+			// Automatic source expansion changes query fingerprints, not the
+			// historical phase's selected commitments, knowledge or proofs.
+			inputs["repository_decisions"] = decisionSelectionContents(selected)
 		}
 		assignment := value.Map{"invocation": invocation, "configured": settings, "behavior": behavior, "execution": execution, "runtime": runtime, "inputs": inputs, "phase": request.ReviewerPhase, "role": request.Role, "contract": request.Contract}
 		if request.Binding != nil {

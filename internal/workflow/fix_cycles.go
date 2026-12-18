@@ -8,6 +8,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -211,7 +212,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 
 func verifyFixReport(report value.Map, findings []any) ([]any, error) {
 	rows, ok := report["dispositions"].([]any)
-	if !ok || len(rows) != len(findings) || len(value.List(report["concerns"])) > 0 {
+	if !ok || len(rows) != len(findings) || fixConcerns(Outcome{Report: report}) || len(value.List(report["findings"])) > 0 {
 		return nil, errors.New("finding verification lacks complete dispositions")
 	}
 	byID := map[string]any{}
@@ -373,6 +374,11 @@ func (r *Runtime) repairFixFindings(ctx context.Context, request Request, revisi
 	if err = r.publishFixRepair(ctx, request, pin, plan, record); err != nil {
 		return err
 	}
+	if r.integrationFault != nil {
+		if err = r.integrationFault("after-fix-repair-publication"); err != nil {
+			return err
+		}
+	}
 	return updateFixRepair(ctx, request, record, value.Map{"phase": "complete"})
 }
 
@@ -406,8 +412,13 @@ func (r *Runtime) reconcileFixRepairs(ctx context.Context, request Request) erro
 		return err
 	}
 	for _, row := range records {
+		if recovered, err := r.reconcileFixPublication(ctx, request, row); err != nil {
+			return err
+		} else if recovered {
+			continue
+		}
 		id := value.String(row["task"]) + "/implementation"
-		key := tasks.Key(r.Effects.Subject, id, "", nil)
+		key := tasks.Key(r.Effects.Subject, id, semanticLeafSkill, nil)
 		entry := value.Obj(value.Obj(manifest["entries"])[key])
 		if entry == nil {
 			continue // Reservation preceded native admission; no effects exist.
@@ -426,6 +437,94 @@ func (r *Runtime) reconcileFixRepairs(ctx context.Context, request Request) erro
 		}
 	}
 	return nil
+}
+
+// A journal proof, rather than renewed commit preparation at a historical head,
+// decides whether an already dispatched repair applied. A proven unsent/rejected
+// push may instead reach the remote through the existing integration controller.
+// The old operation is retained and never resent after integration.
+func (r *Runtime) reconcileFixPublication(ctx context.Context, request Request, record value.Map) (bool, error) {
+	path := value.String(record["operation"])
+	if path == "" {
+		return false, nil
+	}
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return false, err
+	}
+	operation, err := journal.Load(path)
+	if err != nil {
+		return false, err
+	}
+	intent := value.Obj(operation["request"])
+	approved := value.Obj(intent["approved"])
+	if intent["kind"] != "fix-repair-push" || intent["target"] != r.PR || approved["task"] != record["task"] || value.Obj(record["implementation"]) == nil {
+		return false, errors.New("original fix publication attribution changed")
+	}
+	if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, value.String(record["task"])+"/implementation", value.Obj(record["implementation"])); err != nil {
+		return false, err
+	}
+	plan, state, err := r.Workspace.RetainedCommits(value.String(approved["plan"]))
+	if err != nil || state != "applied" || plan.After.Head != approved["commit"] || !value.Equal(plan.Implementation, record["implementation"]) {
+		return false, errors.Join(err, errors.New("original fix publication lost prepared commit evidence"))
+	}
+	if err = r.verifyCommitAssessment(ctx, plan); err != nil {
+		return false, err
+	}
+	if err = gitstate.VerifyPreparedCommit(ctx, r.Directory, plan); err != nil {
+		return false, err
+	}
+	if operation["status"] == "prepared" {
+		pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
+		if err != nil {
+			return false, err
+		}
+		head, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+		if err != nil {
+			return false, err
+		}
+		if head == plan.After.Head && value.Equal(integrationExpected(pin), intent["expected"]) {
+			return false, nil // Exact original unsent preparation can dispatch.
+		}
+	}
+	if operation["status"] == "pending" || operation["status"] == "verified" {
+		if _, err = journal.Execute(ctx, path, &ciRepairPublisher{r, request}, true); err != nil {
+			return false, err
+		}
+		operation, err = journal.Load(path)
+		if err != nil {
+			return false, err
+		}
+	}
+	if operation["status"] == "verified" {
+		return true, r.completeRecoveredFix(ctx, request, record, value.Map{"operation": path, "receipt": value.MustDigest(operation["receipt"])})
+	}
+	if operation["status"] != "not_applied" && operation["status"] != "prepared" {
+		return false, errors.New("original fix publication remains uncertain")
+	}
+	// Preparation is durable before the pending intent. Load validates that a
+	// prepared record has no intent; native rejection requires its sealed proof.
+	pin, err := r.ObserveBoundary(ctx, "ci", request)
+	if err != nil {
+		return false, err
+	}
+	if _, err = tasks.Git(ctx, r.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", plan.After.Head, pin.Pull.Head); err != nil {
+		return false, errors.New("integrated remote does not contain the original finding repair")
+	}
+	return true, r.completeRecoveredFix(ctx, request, record, value.Map{"operation": path, "disposition": operation["status"], "integrated_head": pin.Pull.Head})
+}
+
+func (r *Runtime) completeRecoveredFix(ctx context.Context, request Request, record, proof value.Map) error {
+	return request.development.Control.PolicyControl(ctx, func(m value.Map) error {
+		for _, raw := range value.Obj(value.Obj(m["go_fix_repairs"])["rounds"]) {
+			row := value.Obj(raw)
+			if row["task"] == record["task"] && row["operation"] == proof["operation"] && value.Equal(row["implementation"], record["implementation"]) {
+				row["phase"], row["publication_recovery"] = "complete", proof
+				return nil
+			}
+		}
+		return errors.New("original fix publication reservation changed during recovery")
+	})
 }
 
 func (r *Runtime) publishFixRepair(ctx context.Context, request Request, pin github.LifecyclePin, plan gitstate.CommitPlan, record value.Map) error {
@@ -469,4 +568,3 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 func selectedFixReviewer(request Request) bool {
 	return request.Role == "reviewer" && request.ReviewerPhase == "" && !strings.Contains(request.ID, "/finding-verification/") && !strings.Contains(request.ID, "/ci-repair/")
 }
-
