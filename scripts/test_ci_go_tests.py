@@ -90,7 +90,11 @@ def check(report_dir):
             os.chdir(fixture)
             for profile, (args, timeout) in profiles.items():
                 for kind in ("normal", "tagged", "command-failure"):
-                    environment = dict(os.environ, GOMAXPROCS="2", GOFLAGS="", CI_PARTITION_FORCE_FAIL="")
+                    # These synthetic tests do no background work at exit.
+                    # Avoid paying the race runtime's one-second exit delay
+                    # for each small test binary the runner starts.
+                    environment = dict(os.environ, GOMAXPROCS="2", GOFLAGS="", CI_PARTITION_FORCE_FAIL="",
+                                       GORACE="atexit_sleep_ms=0")
                     if kind == "tagged":
                         environment["GOFLAGS"] = "-tags=ci_partition_fixture"
                     if kind == "command-failure":
