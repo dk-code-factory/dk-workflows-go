@@ -626,37 +626,33 @@ func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
 	}
 }
 
-func externalRepairPush(t *testing.T, x *initialFixture) string {
-	t.Helper()
-	ctx := integrationTestContext(t)
-	directory := t.TempDir()
+func externalRepairPush(ctx context.Context, directory string, x *initialFixture) (string, error) {
 	branch := "dk-workflows/" + x.f.id
 	if _, err := tasks.Git(ctx, directory, "clone", "--quiet", "--branch", branch, x.remote, "."); err != nil {
-		t.Fatal(err)
+		return "", fmt.Errorf("external fixture clone: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(directory, "external.txt"), []byte("compatible external change\n"), 0644); err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	for _, args := range [][]string{{"add", "external.txt"}, {"-c", "user.name=External", "-c", "user.email=external@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Compatible external push"}, {"push", "--quiet", "origin", branch}} {
 		if _, err := tasks.Git(ctx, directory, args...); err != nil {
-			t.Fatal(err)
+			return "", err
 		}
 	}
-	head, err := gitstate.Resolve(ctx, directory, "HEAD", "commit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return head
+	return gitstate.Resolve(ctx, directory, "HEAD", "commit")
 }
 
 func TestCIRepairReconcilesCompatiblePushBeforeReadback(t *testing.T) {
 	t.Parallel()
 	x := newCIRepairFixture(t, "code")
 	external := ""
+	ctx, directory := integrationTestContext(t), t.TempDir()
 	x.readMutation = func(value.Map) error {
 		if external == "" {
 			if _, err := tasks.Git(context.Background(), x.remote, "show", "refs/heads/dk-workflows/"+x.f.id+":repair.go"); err == nil {
-				external = externalRepairPush(t, x)
+				var err error
+				external, err = externalRepairPush(ctx, directory, x)
+				return err
 			}
 		}
 		return nil
@@ -694,6 +690,7 @@ func TestCIRepairNativeLeaseRejectionRecoversWithoutResend(t *testing.T) {
 	t.Parallel()
 	x := newCIRepairFixture(t, "code")
 	external := ""
+	ctx, directory := integrationTestContext(t), t.TempDir()
 	previous := x.f.runtimeSetup
 	x.f.runtimeSetup = func(r *Runtime) error {
 		if err := previous(r); err != nil || r.PR == "" {
@@ -701,7 +698,9 @@ func TestCIRepairNativeLeaseRejectionRecoversWithoutResend(t *testing.T) {
 		}
 		r.integrationFault = func(phase string) error {
 			if phase == "before-ci-repair-push" && external == "" {
-				external = externalRepairPush(t, x)
+				var err error
+				external, err = externalRepairPush(ctx, directory, x)
+				return err
 			}
 			return nil
 		}
@@ -739,5 +738,33 @@ func TestCIRepairNativeLeaseRejectionRecoversWithoutResend(t *testing.T) {
 	}
 	if _, err = tasks.Git(context.Background(), x.remote, "show", head+":repair.go"); err != nil {
 		t.Fatal("recovery did not publish integrated repair", status, err)
+	}
+}
+
+func TestCIRepairCallbackGitFailureRetiresManagedJob(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	directory := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	called := false
+	previous := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := previous(r); err != nil || r.PR == "" {
+			return err
+		}
+		r.integrationFault = func(phase string) error {
+			if phase == "before-ci-repair-push" {
+				called = true
+				_, err := externalRepairPush(ctx, directory, x)
+				return err
+			}
+			return nil
+		}
+		return nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || !called || status["state"] != "blocked" || !strings.Contains(fmt.Sprint(status), "external fixture clone") {
+		t.Fatal("callback error did not retire and record the managed job", status, err, called)
 	}
 }

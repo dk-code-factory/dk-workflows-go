@@ -158,6 +158,7 @@ func (p *ciRepairPublisher) Observe(ctx context.Context, operation value.Map) (a
 	}
 	return p.observeRepairPush(ctx, operation)
 }
+
 // Observe a retained push through native rejection or reachable commit ancestry.
 // Compatible later heads establish the original effect without granting a resend.
 func (p *ciRepairPublisher) observeRepairPush(ctx context.Context, operation value.Map) (value.Map, error) {
@@ -269,6 +270,7 @@ func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.Lifec
 	}
 	return errors.New("no exact run available for rerun")
 }
+
 type ciRepairReconciliationKey struct{}
 
 func (r *Runtime) reconcileCIRepairs(ctx context.Context, request Request) error {
