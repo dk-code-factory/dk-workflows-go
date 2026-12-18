@@ -181,6 +181,8 @@ func TestDevelopmentConsumedProofCannotChangeDuringActualPRSDKAssignment(t *test
 	})
 	select {
 	case <-entered:
+	case early := <-finished:
+		t.Fatal("held workflow returned before native assignment launch", early.out, early.err)
 	case <-ctx.Done():
 		t.Fatal("held semantic assignment did not launch", ctx.Err())
 	}

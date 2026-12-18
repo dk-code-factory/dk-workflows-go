@@ -103,11 +103,11 @@ claims require explicit recovery and failed/incomplete attempts consume existing
 retry/cycle budgets. New runs get separate entries and ordinary leaf cache keys
 remain untouched. Local non-PR calls have invocation-local scheduling only.
 
-Full fix/review cycles are still unavailable. End findings block finalizers and
-return incomplete rather than permitting publication with unverified findings.
-The future cycle controller must consume those findings for verification/fixing
-without repeating already completed boundary obligations. No new controller or
-publication permission is implied by scheduling.
+Managed associated development fix plans consume end findings through the bounded
+verification/repair controller described below, while completed boundary
+obligations remain historical. Other plans still return incomplete on end
+findings before finalizers. Scheduling itself adds no controller or publication
+permission; unverified findings remain blockers in every plan.
 
 Repository decisions use a separate repository subject and immutable private snapshots. PR subjects and existing task keys remain unchanged. Areas have versioned behavioral boundaries; evidence spans never become scope selectors implicitly. Clause restrictions combine with AND, clauses combine with OR, and explicit conditions remain unevaluated until task context establishes them. Coding/review leaves wait for coverage and catch-up, then capture the selected projection before claims and acceptance. Projection hashes include empty selections and omit unrelated catalog generations.
 
@@ -1524,3 +1524,44 @@ CI does not make older native reviewer outputs current, nor does this controller
 supply general readiness or mark-ready dispatch. Offline native/Git/API fixtures
 exercise real managed edits, commits, pushes and exact-head readback without
 provider spending or external mutation.
+
+Managed associated development fix plans now wrap those controllers in a bounded
+fix/validate/review loop. The original workflow control holds only compact repair
+identities, finding/revision digests and native/publication references. Existing
+task captures own the immutable assignments and originals; their original budget
+manifest remains the sole native retry/cycle authority. Recovery reconstructs an
+unfinished assignment before new source admission and reconciles pending pushes
+without resending. Required postrepair validation is reconstructed on continuation.
+Independent current-source verification supplies per-finding dispositions; only
+their dependency projection changes. Historical boundary receipts never become
+current code coverage. A fresh revision observation gates final acceptance after
+affected task refresh, with scoped siblings reusing valid originals. See
+[fix cycles](docs/fix-cycles.md) for the state/freshness contract and offline limits.
+
+The complete CI inventory and race checks remain selected. The preceding merged
+change's stable Linux race job took 43m08s and its ARM job took 13m39s, leaving
+less room than the new multi-round fixtures require within 45m/15m job limits.
+The added fix-cycle and CI-repair parents run in separate complete-inventory
+commands; shared race groups contain at most 12 parents. A measured partial race
+run spent 1458s in 21 isolated parents and 463s in 13 shared groups. Together with
+the complete nonrace timings, this projects a 56–63m full race job after the
+CI-repair family is isolated; that range is an estimate, not a completed run.
+An 80m whole-job allowance supplies about 25% margin above its upper end. A later
+ARM run reached its 25m aggregate limit with 43 of 44 inventory groups retained
+and all 45 completed commands successful; its full coverage remained incomplete.
+ARM nonrace now has 35m. Go 1.22 completed in 28m51s with only 69s left under its
+30m allowance, so it now has 40m. Individual package timeouts and
+product execution/observation budgets are unchanged. These are fixture-capacity
+allowances, not evidence of shorter live development latency.
+
+The native Cargo smoke parent has its own first command before other packages
+and workflow runtime fixtures. Cargo/compiler folio waits exceeded its former
+20s caller allocation even in that first position; ordering was insufficient.
+The positive fixture now starts each fresh task with a 60s caller allocation for
+real offline compilation inside the controller, below the unchanged two-minute
+production governor. A separate blocked native Cargo fixture proves a shorter
+4s caller deadline, started/joined execution, parent/child cleanup, truthful
+terminal receipts and receipt inspection without replay. Existing cancellation,
+deadline and uncertain-execution negatives remain required. No retained task
+budget is renewed. The storage cause remains unproved; there is no warmup or
+retry. The planner fixture verifies priority and exact-once coverage.

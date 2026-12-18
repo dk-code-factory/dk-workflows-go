@@ -44,7 +44,7 @@ func fixtureRound(head string, attempt int, pending bool) ([]any, []any, []any) 
 func TestDevelopmentCIRoundBlocksRepairUntilAllChecksTerminate(t *testing.T) {
 	t.Parallel()
 	x := newInitialFixture(t)
-	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Apply the follow-up repair.", "role": "implementation"}}, []any{})
+	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Apply the follow-up repair.", "role": "implementation"}, value.Map{"instructions": "Review the follow-up repair.", "role": "reviewer"}}, []any{})
 	x.f.iterationEffects = []fileEffect{{Kind: "add", Path: "repair.go", Content: "package first\n", Mode: 0644}}
 	pending := true
 	x.ci = func(head string) ([]any, []any, []any) { return fixtureRound(head, 1, pending) }

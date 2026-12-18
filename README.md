@@ -248,6 +248,17 @@ per assignment/operation. Historical receipts cannot establish current CI or
 readiness. Managed CI repair rounds are described below; full development
 readiness orchestration remains unavailable.
 
+Associated development `dk-pr-fix` plans now run bounded finding verification,
+managed repair, selected-mode validation and current-source review cycles.
+Relevant source/head changes refresh affected tasks under the original cycle and
+retry ledger; completed valid siblings and historical start/end receipts remain
+retained. Historical reviewers cannot supply current-head code coverage, and
+unverified findings, unresolved concerns or missing selected obligations prevent
+completion. Interrupted repairs reconcile their original captures and publication
+journal before another revision. See [fix cycles](docs/fix-cycles.md) for the
+controller contract and offline acceptance evidence. Feedback finalizers and
+readiness remain separate boundaries.
+
 Semantic completion requires the controller's scope, evidence, validation and
 deliverables checklist. Every item must occur exactly once; completed items need
 nonempty source/result references. Native receipts and live CI/publication checks
@@ -436,11 +447,12 @@ failed/incomplete attempts retain the normal retry and cycle budgets. A new run
 has separate phase entries. Local runs without a PR apply scheduling only within
 the current invocation.
 
-Full fix/review cycle orchestration remains unported. Currently, end findings
-return an incomplete workflow and block finalizers until verification/fixing is
-handled; this change does not add an automatic repair loop. Start and body results
-are available to boundary reviewers in `review_context`; start results also reach
-body tasks through `run_start`. CI and publication checks retain their live gates.
+Associated development `dk-pr-fix` plans now verify findings, repair confirmed
+problems and refresh affected current-source review through the bounded cycle
+controller. Standalone nondevelopment plans retain their historical scheduling
+contract; end findings block their finalizers. Start and body results reach
+boundary reviewers in `review_context`; start results also reach body tasks
+through `run_start`. CI and publication checks retain their live gates.
 
 The runner uses the upstream XDG locations rather than an application-local replacement:
 
@@ -479,11 +491,13 @@ Pull requests run Go 1.22 and stable on Linux, plus stable Go on native Linux AR
 
 For v0.4.0, the release tag and its `release/v0.4.0` preparation branch require the complete Linux matrix and verification of all four cross-compiled archives and checksums. Native macOS workflow integration validation is incomplete for this version. Other release versions require the native macOS matrix before publication.
 
-Linux race, Linux Go 1.22 and Linux ARM nonrace checks discover the current platform/build-context package and top-level test, example and fuzz inventory, then partition only the workflow package into deterministic groups in the same required job: up to 24 parents per race group and 48 per nonrace group. Linux race commands keep count one, parallel eight and the existing 240-second limit. Linux nonrace commands on Go 1.22 x86 and stable ARM keep count one and the existing 120-second limit without a parallel override. The `linux-nonrace` manifest profile names this flag bundle; the setup and command logs record the actual Go version and architecture.
+Linux race, Linux Go 1.22 and Linux ARM nonrace checks discover the current platform/build-context package and top-level test, example and fuzz inventory, then partition only the workflow package into deterministic groups in the same required job: up to 12 parents per race group and 48 per nonrace group. Multi-round fix and CI-repair parents, plus measured long source/CI fixtures, each run in their own command. Linux race commands keep count one, parallel eight and the existing 240-second limit. Linux nonrace commands on Go 1.22 x86 and stable ARM keep count one and the existing 120-second limit without a parallel override. The `linux-nonrace` manifest profile names this flag bundle; the setup and command logs record the actual Go version and architecture.
 
-Native macOS race checks use the same complete-inventory runner with up to 24 workflow parents per group. Each other package has its own command, so serial package execution does not share one command deadline. The `darwin-race` profile runs one package at a time, count one and parallel three, with the existing 600-second command limit. Race test jobs have a 45-minute aggregate limit. On pull requests, Go 1.22 x86 nonrace jobs have 30 minutes; other nonrace jobs have 15 minutes.
+Native macOS race checks use the same complete-inventory runner with up to 12 workflow parents per group. Each other package has its own command, so serial package execution does not share one command deadline. The `darwin-race` profile runs one package at a time, count one and parallel three, with the existing 600-second command limit. Race test jobs have an 80-minute aggregate allowance for the full inventory and orchestration; command, controller and native execution deadlines are unchanged. On pull requests, Go 1.22 x86 nonrace jobs have 40 minutes, ARM nonrace jobs have 35 minutes and other nonrace jobs have 15 minutes.
 
 Discovery uses the selected race mode, and each command has the corresponding wall bound. The runner fails on command failure or missing/duplicate assignment, execution or terminal evidence. All dynamic subtests and fuzz seeds execute through their selected top-level parent. Per-command logs, dispositions and the coverage manifest are retained for every partitioned run attempt. This partitioning preserves coverage; its completion on a particular head still requires that head's CI result. The isolated runner checks can be repeated with `python3 scripts/test_ci_go_tests.py --report-dir /tmp/new-ci-fixture-report`.
+
+The real offline Cargo smoke parent executes first, before other packages and workflow runtime fixtures. Native Cargo and compiler folio waits also exceeded its former 20-second caller allocation in that first position, so ordering alone was insufficient. Each fresh positive fixture now allocates 60 seconds for actual offline compilation inside the controller, below the unchanged two-minute production governor. A separate blocked-Cargo fixture proves a four-second caller deadline, joined parent/child cleanup, terminal receipts and inspection without replay. No failed task budget is extended, and the underlying storage cause remains unproved.
 
 Compilation caches follow Go source and embedded contract inputs, so prose and workflow edits can reuse the same cache. Tests still execute on every run; compilation cache hits do not skip validation.
 

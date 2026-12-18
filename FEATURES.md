@@ -29,9 +29,11 @@ Default complete fix/review workflows therefore remain blocked before paid work.
 
 Go-only reviewer schedules support `each_cycle`, `start`, `end` and `both` in
 bounded plans and standalone reviewer calls. Managed run-phase completion survives
-restart and source edits as historical evidence. End findings block finalizers;
-automatic verification/fix loops remain unported. See [README.md](README.md) for
-configuration and recovery semantics.
+restart and source edits as historical evidence. Associated development fix plans
+now verify findings, apply managed focused repairs, validate in the resolved mode
+and refresh affected current-source review under the original allowances.
+Historical-only coverage, unverified findings and unresolved concerns block
+completion. See [fix cycles](docs/fix-cycles.md) for recovery and verification limits.
 
 | Feature family | Required behavior |
 | --- | --- |

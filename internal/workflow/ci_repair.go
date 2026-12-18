@@ -314,7 +314,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			}
 		}
 		out, e := r.Engine.execute(ctx, child, nil)
-		if e != nil || !outcomeSatisfied(out) || len(value.List(out.Report["concerns"])) > 0 {
+		if e != nil || !outcomeSatisfied(out) || fixConcerns(out) || len(value.List(out.Report["findings"])) > 0 {
 			return errors.Join(e, errors.New("focused managed CI repair unfinished"))
 		}
 		request.commitImplementation = out.NativeEvidence

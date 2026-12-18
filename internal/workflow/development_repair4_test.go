@@ -84,10 +84,10 @@ func testDevelopmentAssociatedManagedOriginalReassessment(t *testing.T, change s
 	}
 	x.f.answer(q, "a")
 	status, err = x.f.run(&tasks.Continuation{})
-	if err != nil || iterationReport(status)["iteration_complete"] == true || !strings.Contains(value.String(status["error"]), "needs-refresh") || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 1 {
-		t.Fatal("new original proof bypassed consumed PR refresh gate", status, err)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 2 {
+		t.Fatal("new approved original proof did not refresh affected PR coverage", status, err)
 	}
-	status, err = x.f.run(&tasks.Continuation{Retry: true})
+	status, err = x.f.run(&tasks.Continuation{})
 	if err != nil || iterationReport(status)["iteration_complete"] != true || x.creates != 1 || value.Obj(status["development_pr"])["url"] != "https://github.com/o/r/pull/9" || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 2 {
 		t.Fatal("chosen explicit reassessment did not continue original draft", status, err)
 	}

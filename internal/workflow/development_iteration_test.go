@@ -100,7 +100,7 @@ func TestDevelopmentDraftSelectedMissingAndIncompleteObligations(t *testing.T) {
 func TestDevelopmentDraftIterationAppliesManagedEffects(t *testing.T) {
 	t.Parallel()
 	x := newInitialFixture(t)
-	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Apply the selected follow-up fix.", "role": "implementation"}}, []any{})
+	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Apply the selected follow-up fix.", "role": "implementation"}, value.Map{"instructions": "Review the applied follow-up.", "role": "reviewer"}}, []any{})
 	x.f.iterationEffects = []fileEffect{{Kind: "add", Path: "followup.go", Content: "package first\n", Mode: 0644}}
 	status, err := x.f.run(nil)
 	if err != nil || iterationReport(status)["iteration_complete"] != true {
@@ -161,7 +161,7 @@ func TestDevelopmentDraftSelectedValidationRemainsControllerOwned(t *testing.T) 
 			t.Parallel()
 			x := newInitialFixture(t)
 			x.f.iterationValidation = "selected"
-			x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Run the selected validation capability and report its result.", "role": "implementation"}}, []any{})
+			x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Run the selected validation capability and report its result.", "role": "implementation"}, value.Map{"instructions": "Review the validated source.", "role": "reviewer"}}, []any{})
 			calls := 0
 			previous := x.f.runtimeSetup
 			x.f.runtimeSetup = func(r *Runtime) error {

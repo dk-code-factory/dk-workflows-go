@@ -81,13 +81,24 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	// current PR lifecycle, and unavailable readback cannot release readiness.
 	fresh, boundaryErr := r.ObserveBoundary(ctx, "semantic", child)
 	if boundaryErr == nil {
-		boundaryErr = pin.Check(fresh, true, true, true)
+		// Every selected current-head obligation is revalidated by the fix
+		// controller after owned repairs or compatible integration. This outer
+		// observation preserves PR identity and lifecycle, rather than requiring
+		// the initial iteration head to remain unchanged forever.
+		pinned := out.reviewRevision == ""
+		boundaryErr = pin.Check(fresh, pinned, pinned, pinned)
 	}
 	if boundaryErr == nil && !fresh.Pull.Draft {
 		boundaryErr = errors.New("PR left draft before development readiness was established")
 	}
 	if boundaryErr != nil {
 		boundaryErr = plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, boundaryErr)
+	}
+	if boundaryErr == nil && out.reviewRevision != "" {
+		current, err := r.fixRevision(ctx, child)
+		if err != nil || current != out.reviewRevision {
+			boundaryErr = errors.Join(err, errors.New("selected current-head review coverage changed before iteration acceptance; needs-refresh"))
+		}
 	}
 	done := runErr == nil && boundaryErr == nil && iterationObligationsSatisfied(out)
 	report := value.Map{"iteration": out, "iteration_complete": done, "ready": false, "pr": r.PR}
@@ -103,7 +114,7 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 // aggregates may satisfy their parent's required-only sequencing contract, but
 // draft/readiness evidence must account for every selected obligation.
 func iterationObligationsSatisfied(out Outcome) bool {
-	if !outcomeSatisfied(out) || value.Obj(out.Report)["complete"] == false || len(value.List(out.Report["findings"])) != 0 {
+	if !outcomeSatisfied(out) || value.Obj(out.Report)["complete"] == false || len(value.List(out.Report["findings"])) != 0 || len(value.List(out.Report["concerns"])) != 0 {
 		return false
 	}
 	if children, ok := out.Report["tasks"].([]Outcome); ok {

@@ -10,6 +10,10 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+// ErrImplementationRound requires publication and observation of the completed
+// source owner's head before a different implementation assignment can start.
+var ErrImplementationRound = errors.New("previous implementation round must be published and observed before another repair assignment")
+
 func roundCheckKey(check value.Map) (string, error) {
 	name := value.String(check["name"])
 	if name == "" {
@@ -143,7 +147,7 @@ func (o *Observation) AdmitImplementation(owner string) error {
 	}
 	attempts := value.MustDigest(round["attempts"])
 	if round["implementation_attempts"] == attempts && round["implementation_owner"] != nil && round["implementation_owner"] != owner {
-		return errors.New("previous implementation round must be published and observed before another repair assignment")
+		return ErrImplementationRound
 	}
 	round["implementation_owner"], round["implementation_attempts"] = owner, attempts
 	return storage.Write(o.Path, o.State)

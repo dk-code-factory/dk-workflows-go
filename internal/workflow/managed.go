@@ -20,6 +20,7 @@ import (
 )
 
 const recordGrace = 5 * time.Second
+const semanticLeafSkill = "dk-workflows-go:leaf"
 
 type ManagedWorker struct {
 	// OriginalComparisons is immutable routing for Go-owned pre-PR reassessment.
@@ -349,6 +350,9 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 			return request, captured, start, errors.New("scheduled reviewer capture requires governing assignment identity")
 		}
 	}
+	if identity := value.String(spec["go_applied_implementation_identity"]); identity != "" {
+		start.OnceIdentity = identity
+	}
 	return request, captured, start, nil
 }
 func (w *ManagedWorker) capture(ctx context.Context, request Request) (tasks.Capture, string, error) {
@@ -492,7 +496,7 @@ func (w *ManagedWorker) validateCheckpoint(row value.Map, current *tasks.Capture
 	if onceIdentity != "" {
 		marker := value.Obj(entry["go_reviewer_phase"])
 		if marker["run"] != w.Start.Run || marker["identity"] != onceIdentity || current != nil && current.Key != key {
-			return errors.New("historical reviewer assignment changed")
+			return errors.New("historical assignment changed")
 		}
 		return nil
 	}
@@ -547,6 +551,11 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 	request, err := ResolveRole(request)
 	if err != nil {
 		return nil, err
+	}
+	if completed, err := completedFixImplementation(ctx, request, d.Store); err != nil {
+		return nil, err
+	} else if completed {
+		d.ReadOnly = true
 	}
 	request.Inputs = value.Merge(request.Inputs, value.Map{})
 	if d.Refresh != nil {
@@ -715,7 +724,7 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 	}
 	identity := request.Invocation.Skill
 	if identity == "" {
-		identity = "dk-workflows-go:leaf"
+		identity = semanticLeafSkill
 	}
 	instructions := request.Invocation.Instructions
 	if !value.Text(instructions) {
@@ -738,7 +747,8 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		}
 		spec["go_source_paths"] = paths
 	}
-	if request.ReviewerPhase != "" {
+	appliedImplementation := ctx.Value(fixRefreshKey{}) == true && request.Role == "implementation" && request.development != nil && request.commitController == nil
+	if request.ReviewerPhase != "" || appliedImplementation {
 		runtime, err := tasks.Resource(executable)
 		if err != nil {
 			return nil, err
@@ -749,11 +759,26 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		for _, key := range []string{"previous", "tasks", "run_start", "review_context", "head", "base", "target"} {
 			delete(inputs, key)
 		}
+		if selected := inputs["repository_decisions"]; selected != nil {
+			// Automatic source expansion changes query fingerprints, not the
+			// historical phase's selected commitments, knowledge or proofs.
+			inputs["repository_decisions"] = decisionSelectionContents(selected)
+		}
 		assignment := value.Map{"invocation": invocation, "configured": settings, "behavior": behavior, "execution": execution, "runtime": runtime, "inputs": inputs, "phase": request.ReviewerPhase, "role": request.Role, "contract": request.Contract}
 		if request.Binding != nil {
 			assignment["binding"] = request.Binding
 		}
-		spec["go_reviewer_identity"] = value.MustDigest(assignment)
+		if appliedImplementation {
+			// Completed source actions remain historical obligations while
+			// ordinary reviewers refresh. Original authority, selected decisions,
+			// execution controls and the semantic assignment still govern reuse.
+			assignment["authority"] = payload["development_authority"]
+			assignment["clarifications"] = payload["development_policy_clarifications"]
+			assignment["decision_clarifications"] = payload["decision_policy_clarifications"]
+			spec["go_applied_implementation_identity"] = value.MustDigest(assignment)
+		} else {
+			spec["go_reviewer_identity"] = value.MustDigest(assignment)
+		}
 	}
 	return spec, nil
 }

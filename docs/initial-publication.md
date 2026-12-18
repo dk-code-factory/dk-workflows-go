@@ -138,8 +138,9 @@ failed validation, unresolved human gate, incomplete optional task or unsuccessf
 finalizer leaves iteration incomplete and the PR draft. The default plan can
 therefore remain blocked by an unavailable later controller; it is never replaced
 by a shorter successful plan. Targeted tests remain available; CI mode prohibits
-broad local validation. Later automatic validation/repair rounds and publication
-of further edits retain their separate implementation boundaries.
+broad local validation. Associated `dk-pr-fix` plans continue through the
+[bounded fix controller](fix-cycles.md), including managed repair publication,
+selected-mode validation and refreshed current-source review.
 
 CI-mode development now gates each post-draft implementation assignment and
 owned source effect on the currently published head. The Go controller joins

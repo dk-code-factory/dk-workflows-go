@@ -242,6 +242,7 @@ func (r *Runtime) runValidation(ctx context.Context, request Request) (Outcome, 
 		}
 		raw, _ := json.Marshal(value.Map{"operation": request.Inputs["operation"]})
 		result, err := tool.Execute(ctx, raw)
+		out.validationFailure = err != nil
 		out.Report = value.Map{"complete": err == nil, "validation": result}
 		out.Complete = err == nil
 		return out, err
@@ -370,7 +371,7 @@ func (request Request) withControllerEvidence(key string, evidence any) Request 
 
 func controllerEvidenceField(key string) bool {
 	switch key {
-	case "previous", "run_start", "tasks", "review_context", "repository_decisions", "development_alternatives":
+	case "previous", "run_start", "tasks", "review_context", "repository_decisions", "development_alternatives", "ownership", "head", "base", "target":
 		return true
 	}
 	return false
