@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
@@ -313,8 +312,6 @@ func TestDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *te
 func testDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *testing.T) {
 	t.Helper()
 	f := newIssueAlternativeFixture(t)
-	f.joinJob = true
-	f.observationTimeout = 45 * time.Second
 	f.implement = true
 	f.bound = true
 	// Files in Git's checkout use the process umask; exact modes come from those

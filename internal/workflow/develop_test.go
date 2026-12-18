@@ -41,7 +41,6 @@ type issueAlternativeFixture struct {
 	backendReturned                    func(string, bool, error)
 	runtimeSetup                       func(*Runtime) error
 	afterDevelop                       func(*Runtime, Outcome) error
-	joinJob                            bool
 	observationTimeout                 time.Duration
 	apiOverride                        func() github.API
 	publication                        *plugin.InitialPublication
@@ -509,38 +508,30 @@ func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Con
 	// change the admitted controller/native budgets or Start/Resume contexts.
 	observationTimeout := f.observationTimeout
 	if observationTimeout == 0 {
-		observationTimeout = 30 * time.Second
+		observationTimeout = 45 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), observationTimeout)
 	defer cancel()
-	if f.joinJob {
-		// The accepted generation owns this lock until its result is saved and its
-		// active job retires, including failures before DevelopmentRunner starts.
-		// Do not compete for its policy transaction while it is doing native work.
-		control, openErr := tasks.OpenWorkflow(f.loc, value.String(accepted["id"]), "")
-		if openErr != nil {
-			return nil, fmt.Errorf("fixture workflow control: %w", openErr)
-		}
-		unlock, joinErr := storage.Lock(ctx, filepath.Join(control.Root, ".lock"))
-		if joinErr != nil {
-			return nil, fmt.Errorf("fixture workflow retirement: %w", joinErr)
-		}
-		unlock()
-		// Lock retirement alone is no outcome. Validate the actual retained status
-		// with the same original deadline, then join manager shutdown below.
-		accepted, err = m.StatusContext(ctx, value.String(accepted["id"]))
-		if err != nil {
-			return nil, fmt.Errorf("fixture retained status: %w", err)
-		}
+	// Wait for the accepted generation to save its result and release ownership
+	// before status validation can compete with its decision-policy transaction.
+	id := value.String(accepted["id"])
+	control, err := tasks.OpenWorkflow(f.loc, id, "")
+	if err != nil {
+		return nil, fmt.Errorf("fixture workflow control: %w", err)
 	}
-
-	for accepted["state"] == "queued" || accepted["state"] == "running" {
-		accepted, err = m.Wait(ctx, value.String(accepted["id"]), 20*time.Second)
-		if err != nil {
-			return nil, fmt.Errorf("fixture workflow wait: %w", err)
-		}
+	unlock, err := storage.Lock(ctx, filepath.Join(control.Root, ".lock"))
+	if err != nil {
+		return nil, fmt.Errorf("fixture workflow retirement: %w", err)
 	}
-	return accepted, nil
+	unlock()
+	status, err := m.StatusContext(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("fixture retained status: %w", err)
+	}
+	if status["state"] == "queued" || status["state"] == "running" {
+		return nil, fmt.Errorf("fixture workflow still active after retirement: %v", status["state"])
+	}
+	return status, nil
 }
 
 func TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart(t *testing.T) {
