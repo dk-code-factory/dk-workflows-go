@@ -28,7 +28,7 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 	}
 	req := value.Obj(operation["request"])
 	a, e := value.Obj(req["approved"]), value.Obj(req["expected"])
-	if req["target"] != r.PR || (req["kind"] != "ci-repair-push" && req["kind"] != "ci-rerun") || !value.Text(a["task"]) || !value.Text(e["head"]) {
+	if req["target"] != r.PR || (req["kind"] != "ci-repair-push" && req["kind"] != "fix-repair-push" && req["kind"] != "ci-rerun") || !value.Text(a["task"]) || !value.Text(e["head"]) {
 		return errors.New("invalid CI operation identity")
 	}
 	owner, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
@@ -43,7 +43,7 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 		return err
 	}
 	expected := e
-	if after && req["kind"] == "ci-repair-push" {
+	if after && (req["kind"] == "ci-repair-push" || req["kind"] == "fix-repair-push") {
 		expected = value.Merge(e, value.Map{"head": pin.Pull.Head, "base": pin.Pull.Base, "target": pin.Pull.BaseTip})
 	}
 	if !value.Equal(integrationExpected(pin), expected) {
@@ -208,6 +208,10 @@ func (p *ciRepairPublisher) observeRepairPush(ctx context.Context, operation val
 }
 
 func (r *Runtime) publishCIRepair(ctx context.Context, request Request, pin github.LifecyclePin, plan gitstate.CommitPlan, record value.Map) error {
+	return r.publishRepair(ctx, request, pin, plan, record, "ci-repair-push", updateCIRepair)
+}
+
+func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github.LifecyclePin, plan gitstate.CommitPlan, record value.Map, kind string, update func(context.Context, Request, value.Map, value.Map) error) error {
 	journal, err := publication.New(r.Locations, r.Directory)
 	if err != nil {
 		return err
@@ -219,13 +223,13 @@ func (r *Runtime) publishCIRepair(ctx context.Context, request Request, pin gith
 			operation["operation"] = path
 		}
 	} else {
-		operation, err = journal.Prepare(ctx, "ci-repair-push", r.PR, integrationExpected(pin), value.Map{"task": record["task"], "plan": plan.ID, "commit": plan.After.Head})
+		operation, err = journal.Prepare(ctx, kind, r.PR, integrationExpected(pin), value.Map{"task": record["task"], "plan": plan.ID, "commit": plan.After.Head})
 	}
 	if err != nil {
 		return err
 	}
 	path := value.String(operation["operation"])
-	if err = updateCIRepair(ctx, request, record, value.Map{"phase": "publishing", "operation": path}); err != nil {
+	if err = update(ctx, request, record, value.Map{"phase": "publishing", "operation": path}); err != nil {
 		return err
 	}
 	_, err = journal.Execute(ctx, path, &ciRepairPublisher{r, request}, false)
@@ -288,7 +292,7 @@ func (r *Runtime) reconcileCIRepairs(ctx context.Context, request Request) error
 	}
 	for _, operation := range operations {
 		kind := value.Obj(operation["request"])["kind"]
-		if (kind == "ci-repair-push" || kind == "ci-rerun") && operation["status"] == "pending" {
+		if (kind == "ci-repair-push" || kind == "fix-repair-push" || kind == "ci-rerun") && operation["status"] == "pending" {
 			request, err = r.attachDevelopment(ctx, request)
 			if err != nil {
 				return err
@@ -325,7 +329,7 @@ func (r *Runtime) deferCIRepairRouting(ctx context.Context, request Request) (bo
 	}
 	for _, operation := range operations {
 		kind := value.Obj(operation["request"])["kind"]
-		if operation["status"] == "pending" && (kind == "ci-repair-push" || kind == "ci-rerun") {
+		if operation["status"] == "pending" && (kind == "ci-repair-push" || kind == "fix-repair-push" || kind == "ci-rerun") {
 			return true, nil
 		}
 	}

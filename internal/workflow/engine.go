@@ -97,6 +97,8 @@ type Outcome struct {
 	Historical     bool      `json:"historical,omitempty"`
 	LiveCheck      string    `json:"live_check,omitempty"`
 	currentReview  bool
+	reviewRevision string
+	validationFailure bool
 }
 type Worker interface {
 	Execute(context.Context, Request) (Outcome, error)
@@ -106,6 +108,7 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
+	FixPlan func(context.Context, Request, func(context.Context, Request) (Outcome, error)) (Outcome, error)
 	DevelopmentGate  func(context.Context, Request) error
 	ReconcileEffects func(context.Context) error
 	BeforeWorkspace  func(context.Context, Request) error
@@ -255,6 +258,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 	}
 	out, err = e.executeUnchecked(ctx, request, ancestors)
+	if resolved, roleErr := ResolveRole(request); roleErr == nil && selectedFixReviewer(resolved) && !e.isController(request) && !isComposite(request.Invocation.Skill) {
+		out.currentReview = true
+	}
 	if e.Workspace != nil {
 		if checkErr := e.Workspace.CheckBetweenEffects(ctx, "acceptance"); checkErr != nil {
 			out.Complete = false
@@ -436,6 +442,12 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		consumed["managed_key"] = captured.Key
 	}
 	refreshAdmitted := false
+	if prior != nil && validationController && !value.Equal(prior["consumed"], consumed) && tasks.Continued(ctx).Retry {
+		if err = e.Lifecycle.BeginRefresh(ctx, request.ID, identity, prior, consumed, nil, "", -1); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		refreshAdmitted = true
+	}
 	if prior != nil && !controller && onceIdentity == "" && !value.Equal(prior["consumed"], consumed) && tasks.Continued(ctx).Retry {
 		if !captured.Cacheable {
 			return needsRefresh(request.ID, errors.New("uncaptured inputs or execution controls cannot be reassessed"))
@@ -832,6 +844,15 @@ func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.
 }
 
 func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	if e.FixPlan != nil && request.development != nil && request.Invocation.Skill == "dk-workflows:dk-pr-fix" {
+		return e.FixPlan(ctx, request, func(round context.Context, current Request) (Outcome, error) {
+			return e.planRound(round, current, ancestors)
+		})
+	}
+	return e.planRound(ctx, request, ancestors)
+}
+
+func (e *Engine) planRound(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
 	var approval *forkReviewEvidence
 	if request.Invocation.Skill == "dk-workflows:dk-pr-review" && e.BeginIncomingReview != nil {
 		finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
@@ -879,7 +900,14 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 	if err != nil {
 		return aggregate(request.ID, outcomes), err
 	}
-	if len(value.List(aggregate(request.ID, endingReviews).Report["findings"])) != 0 {
+	if request.development != nil && request.Invocation.Skill == "dk-workflows:dk-pr-fix" {
+		outcomes = projectFixDispositions(ctx, outcomes)
+		if fixConcerns(aggregate(request.ID, outcomes)) || len(value.List(aggregate(request.ID, outcomes).Report["findings"])) != 0 {
+			out := aggregate(request.ID, outcomes)
+			out.Complete, out.Report["complete"] = false, false
+			return out, errors.New("selected findings or unresolved concerns require verification before finalizers")
+		}
+	} else if len(value.List(aggregate(request.ID, endingReviews).Report["findings"])) != 0 {
 		out := aggregate(request.ID, outcomes)
 		out.Complete, out.Report["complete"] = false, false
 		return out, errors.New("end reviewers reported findings; verification and fixes are required before finalizers")

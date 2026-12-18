@@ -38,6 +38,7 @@ type Runtime struct {
 }
 
 func (r *Runtime) Bind() {
+	r.Engine.FixPlan = r.fixPlan
 	r.Engine.Workspace = r.Workspace
 	r.Engine.BeforeWorkspace = func(ctx context.Context, request Request) error {
 		if r.Workspace == nil || r.PR == "" || ctx.Value(integrationRepairKey{}) == true {
@@ -244,6 +245,11 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 		}
 	}
 	request.Inputs = inputs
+	for _, key := range []string{"head", "base", "target"} {
+		if needsPR && inputSelected(request, key) {
+			request = request.withControllerEvidence(key, inputs[key])
+		}
+	}
 	return request, nil
 }
 
@@ -368,6 +374,10 @@ func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
 	}
 	inputs := value.Merge(request.Inputs, value.Map{"ownership": value.Map{"author_id": p.AuthorID, "active_id": account, "route": selected, "pr": p.URL}, "head": p.Head, "base": p.Base, "target": p.BaseTip})
 	child := Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Binding: request.Binding, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: append([]string{}, request.policyOrigins...)}
+	child.controllerEvidence = request.controllerEvidence
+	for _, key := range []string{"ownership", "head", "base", "target"} {
+		child = child.withControllerEvidence(key, inputs[key])
+	}
 	child, err := r.attachDevelopment(ctx, child)
 	if err != nil {
 		return Outcome{}, err

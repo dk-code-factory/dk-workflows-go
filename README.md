@@ -248,6 +248,17 @@ per assignment/operation. Historical receipts cannot establish current CI or
 readiness. Managed CI repair rounds are described below; full development
 readiness orchestration remains unavailable.
 
+Associated development `dk-pr-fix` plans now run bounded finding verification,
+managed repair, selected-mode validation and current-source review cycles.
+Relevant source/head changes refresh affected tasks under the original cycle and
+retry ledger; completed valid siblings and historical start/end receipts remain
+retained. Historical reviewers cannot supply current-head code coverage, and
+unverified findings, unresolved concerns or missing selected obligations prevent
+completion. Interrupted repairs reconcile their original captures and publication
+journal before another revision. See [fix cycles](docs/fix-cycles.md) for the
+controller contract and offline acceptance evidence. Feedback finalizers and
+readiness remain separate boundaries.
+
 Semantic completion requires the controller's scope, evidence, validation and
 deliverables checklist. Every item must occur exactly once; completed items need
 nonempty source/result references. Native receipts and live CI/publication checks

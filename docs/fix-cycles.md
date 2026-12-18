@@ -1,0 +1,59 @@
+# Bounded fix, validation and review cycles
+
+An associated development request routed to `dk-pr-fix` now enters a Go-owned
+cycle controller. It runs the configured tasks and historical start/end reviewers,
+verifies reported findings independently, assigns confirmed problems to a managed
+implementation child, prepares its owned commits and publishes with the existing
+leased-push journal. Workers use the supplied source and validation tools, perform
+their bounded assignment and report concerns. They do not own Git, PR state,
+retry scheduling or publication.
+
+A failed deterministic local check can enter verification only with an actual
+started/joined nonzero execution, current inputs and an execution-receipt reference.
+Admission errors, skipped checks, cancellation, unknown effects and unresolved
+concerns remain blockers. Verification must give one sourced disposition for every
+finding. `unverified` and missing/duplicate dispositions prevent repair and
+completion. Confirmed findings require an actual owned repair commit.
+
+After a finding repair, CI mode observes the published head and actual workflow
+attempt through `dk-ci`, including the existing diagnosis/repair/rerun controller.
+Local mode runs every accepted targeted test; with no selected test, it requires
+the registered local `go-suite` adapter. Unsupported adapters block. Broad local
+execution remains denied under an original CI constraint. The ordinary validation
+broker retains process output, execution receipts, source/tool freshness and its
+separate environment assertion requirement for reuse.
+
+A changed head, base, target or workspace tree sends the selected plan through
+freshness admission again. Source/input bindings retain valid siblings, while
+affected semantic tasks use the existing refresh mechanism and consume the
+original development manifest's cycle allowances. Completed start/end reviewers
+retain their historical identity and immutable result. A current-source
+verification may project a resolved or false-positive historical finding out of
+dependency reports with a compact native-evidence digest; it never rewrites the
+original. Historical reviewers alone cannot establish current-head code review.
+At least one successful ordinary selected reviewer is required. Final iteration
+acceptance compares the controller's reviewed revision with a new source/lifecycle
+observation, independently of historical initial-publication evidence.
+
+The existing original workflow control stores `go_fix_repairs`: version, tightening
+limit, and a per-repair task identity, original revision/finding digests, immutable
+implementation reference and publication operation path. Native assignments and
+original findings remain in the existing task captures. Recovery reconstructs an
+unfinished repair from that capture before admitting another revision, reconciles
+pending journal effects without resending, and re-enters required postrepair
+validation. This compact index avoids repeating completed paid edits; its freshness
+boundary is the original capture and the live source, policy and PR observations.
+It does not copy task counters or replace the original manifest's retry/cycle
+ledger. Damaged originals, uncertain effects, exhausted native allowances and
+stricter original limits remain binding across restart.
+
+The deterministic fixtures exercise the same incorrect Go function through failed
+local regression execution and simulated exact-head CI, real managed file effects,
+native Git commits/pushes, current-source reviews, historical findings and restart.
+They use isolated state, simulated model/GitHub providers and a local bare remote;
+they do not establish live provider support or measured spending savings.
+
+Selected unavailable finalizers still block preflight. Feedback completion,
+general publication/readiness and mark-ready dispatch remain separate work.
+Git leases and GitHub pre/post observations are separate finite checks, so they
+cannot provide an atomic transaction across Git, GitHub and outside writers.

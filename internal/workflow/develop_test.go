@@ -30,6 +30,9 @@ type issueAlternativeFixture struct {
 	nativeMu                           sync.Mutex
 	nativeCall                         func(context.Context, string, agents.Request) error
 	iterationOptions                   value.Map
+	validation                         *config.ValidationOptions
+	inputs                             value.Map
+	minimalInputs                      bool
 	iterationValidation                string
 	iterationEffects                   []fileEffect
 	semanticReport                     func(string, value.Map) value.Map
@@ -255,7 +258,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 					return agents.Response{}, err
 				}
 			}
-			if strings.Contains(assignment, "/pr-iteration/") && f.iterationValidation != "" {
+			if strings.Contains(assignment, "/pr-iteration/") && payload["role"] == "implementation" && f.iterationValidation != "" {
 				found := false
 				for _, tool := range native.Agent.Tools {
 					if tool.Name == "run_validation" {
@@ -487,7 +490,15 @@ func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Con
 		if f.policy != nil {
 			policy = *f.policy
 		}
-		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Map{"large": json.Number("9007199254740993")}, Validation: &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true, InitialPublication: f.publication}})
+		validation := f.validation
+		if validation == nil {
+			validation = &config.ValidationOptions{BroadLocation: "ci", Constraints: []string{"no_local_broad"}}
+		}
+		inputs := value.Map{"large": json.Number("9007199254740993")}
+		if f.minimalInputs {
+			inputs = value.Map{}
+		}
+		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Merge(inputs, f.inputs), Validation: validation, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true, InitialPublication: f.publication}})
 	} else {
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}

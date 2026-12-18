@@ -1524,3 +1524,23 @@ CI does not make older native reviewer outputs current, nor does this controller
 supply general readiness or mark-ready dispatch. Offline native/Git/API fixtures
 exercise real managed edits, commits, pushes and exact-head readback without
 provider spending or external mutation.
+
+Associated development fix plans now wrap those controllers in a bounded
+fix/validate/review loop. The original workflow control holds only compact repair
+identities, finding/revision digests and native/publication references. Existing
+task captures own the immutable assignments and originals; their original budget
+manifest remains the sole native retry/cycle authority. Recovery reconstructs an
+unfinished assignment before new source admission and reconciles pending pushes
+without resending. Required postrepair validation is reconstructed on continuation.
+Independent current-source verification supplies per-finding dispositions; only
+their dependency projection changes. Historical boundary receipts never become
+current code coverage. A fresh revision observation gates final acceptance after
+affected task refresh, with scoped siblings reusing valid originals. See
+[fix cycles](docs/fix-cycles.md) for the state/freshness contract and offline limits.
+
+The complete CI inventory and race checks remain selected. The preceding merged
+change's stable Linux race job took 43m08s and its ARM job took 13m39s, leaving
+less room than the new multi-round fixtures require within 45m/15m job limits.
+Those job allowances are now 60m/25m. Go 1.22 retains 30m, individual package
+timeouts and product execution/observation budgets are unchanged. These are
+fixture-capacity allowances, not evidence of shorter live development latency.

@@ -1,0 +1,472 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+type fixDispositionsKey struct{}
+
+// Projections never replace native originals or historical boundary receipts.
+// Only a verified disposition for that exact finding/result may hide it from
+// the current dependency report. Current code coverage is a separate obligation.
+func fixFindingID(out Outcome, finding any) string {
+	return value.MustDigest(value.Map{"task": out.ID, "native": out.NativeEvidence, "evidence": out.Evidence, "finding": finding})
+}
+
+func projectFixDispositions(ctx context.Context, outcomes []Outcome) []Outcome {
+	dispositions, _ := ctx.Value(fixDispositionsKey{}).(map[string]string)
+	projected := make([]Outcome, len(outcomes))
+	for i, out := range outcomes {
+		children, composite := out.Report["tasks"].([]Outcome)
+		out.Report = value.Merge(out.Report, value.Map{})
+		if composite {
+			children = projectFixDispositions(ctx, children)
+			out.Report = aggregate(out.ID, children).Report
+		} else {
+			remaining := []any{}
+			proofs := []any{}
+			for _, finding := range value.List(out.Report["findings"]) {
+				if proof := dispositions[fixFindingID(out, finding)]; proof != "" {
+					proofs = append(proofs, proof)
+				} else {
+					remaining = append(remaining, finding)
+				}
+			}
+			out.Report["findings"] = remaining
+			if len(proofs) > 0 {
+				out.Report["verified_dispositions"] = proofs
+			}
+		}
+		projected[i] = out
+	}
+	return projected
+}
+
+func fixConcerns(out Outcome) bool {
+	if raw := out.Report["concerns"]; raw != nil {
+		rows, ok := raw.([]any)
+		if !ok || len(rows) > 0 {
+			return true
+		}
+	}
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			if fixConcerns(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func fixFindings(out Outcome) []any {
+	var findings []any
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			findings = append(findings, fixFindings(child)...)
+		}
+		return findings
+	}
+	for _, finding := range value.List(out.Report["findings"]) {
+		findings = append(findings, value.Map{"id": fixFindingID(out, finding), "task": out.ID, "finding": finding, "native": out.NativeEvidence, "evidence": out.Evidence})
+	}
+	// Only an actually executed, joined, failing controller check can become
+	// a repair assignment. Admission errors, skipped tests and unknown effects
+	// retain their blocking diagnostics instead of being treated as code bugs.
+	validation := value.Obj(out.Report["validation"])
+	if out.validationFailure && !out.Complete && validation["process_started"] == true && validation["process_joined"] == true && validation["inputs_current"] == true && validation["canceled"] == false && validation["deadline_exceeded"] == false && value.Int(validation["exit_status"]) != 0 && value.Obj(validation["execution_receipt"]) != nil {
+		finding := value.Map{"kind": "validation_failure", "operation": validation["arguments"], "result": validation}
+		findings = append(findings, value.Map{"id": fixFindingID(out, finding), "task": out.ID, "finding": finding, "execution_receipt": validation["execution_receipt"]})
+	}
+	return findings
+}
+
+func currentFixReview(out Outcome) bool {
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			if currentFixReview(child) {
+				return true
+			}
+		}
+		return false
+	}
+	return out.currentReview && outcomeSatisfied(out)
+}
+
+func (r *Runtime) fixRevision(ctx context.Context, request Request) (string, error) {
+	pin, err := r.ObserveBoundary(ctx, "semantic", request)
+	if err != nil {
+		return "", err
+	}
+	tree, err := sourceEffectTree(ctx, r.Directory)
+	if err != nil {
+		return "", err
+	}
+	return value.MustDigest(value.Map{"head": pin.Pull.Head, "base": pin.Pull.Base, "target": pin.Pull.BaseTip, "tree": tree}), nil
+}
+
+// The outer controller owns automatic continuation under the original fix
+// authority. Managed refresh/retry admission still charges the original Store;
+// this loop cannot reset a task, a shared cycle, or an uncertain effect.
+func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(context.Context, Request) (Outcome, error)) (Outcome, error) {
+	if r.Workspace == nil || r.Effects == nil || r.Engine.Lifecycle == nil {
+		return Outcome{ID: request.ID}, errors.New("fix cycles require the original managed stores and workspace")
+	}
+	dispositions := map[string]string{}
+	ctx = context.WithValue(ctx, fixDispositionsKey{}, dispositions)
+	// A resumed owning fix is authorized to refresh changed consumed evidence.
+	// Native claims and unknown effects still require their exact recovery IDs.
+	authorization := tasks.Continued(ctx)
+	authorization.Retry = true
+	ctx = tasks.WithContinuation(ctx, authorization)
+	var validation Outcome
+	for {
+		request.lifecycle = nil
+		if err := r.reconcileCIRepairs(ctx, request); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if err := r.reconcileFixRepairs(ctx, request); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		var err error
+		request, err = r.RefreshStageContext(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		before, err := r.fixRevision(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		hasRepairs, err := r.hasFixRepairs(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		var out Outcome
+		var runErr error
+		if hasRepairs {
+			validation, runErr = r.validateFixRepair(ctx, request)
+			out = validation
+		}
+		if runErr == nil {
+			out, runErr = round(ctx, request)
+		}
+		if err = ctx.Err(); err != nil {
+			return out, errors.Join(runErr, err)
+		}
+		if fixConcerns(out) {
+			out.Complete = false
+			return out, errors.Join(runErr, errors.New("unresolved concerns prevent fix cycle completion"))
+		}
+		findings := fixFindings(out)
+		if len(findings) > 0 {
+			confirmed, proofs, err := r.verifyFixFindings(ctx, request, before, findings)
+			if err != nil {
+				return out, errors.Join(runErr, err)
+			}
+			if len(confirmed) > 0 {
+				if err = r.repairFixFindings(ctx, request, before, confirmed); err != nil {
+					return out, errors.Join(runErr, err)
+				}
+				// All dispositions must be checked against the repaired code. No
+				// pre-edit dismissal grants permission to hide a new-head finding.
+				clear(dispositions)
+				continue
+			}
+			for id, proof := range proofs {
+				dispositions[id] = proof
+			}
+			continue
+		}
+		after, err := r.fixRevision(ctx, request)
+		if err != nil {
+			return out, err
+		}
+		if before != after {
+			clear(dispositions)
+			continue
+		}
+		if runErr != nil {
+			return out, runErr
+		}
+		if !currentFixReview(out) {
+			out.Complete = false
+			out.Report = value.Merge(out.Report, value.Map{"complete": false})
+			return out, errors.New("required current-head code review coverage is missing; historical start/end reviews cannot establish completion")
+		}
+		out.reviewRevision = after
+		if validation.ID != "" {
+			out.Report["cycle_validation"] = validation
+		}
+		return out, nil
+	}
+}
+
+func verifyFixReport(report value.Map, findings []any) ([]any, error) {
+	rows, ok := report["dispositions"].([]any)
+	if !ok || len(rows) != len(findings) || len(value.List(report["concerns"])) > 0 {
+		return nil, errors.New("finding verification lacks complete dispositions")
+	}
+	byID := map[string]any{}
+	for _, raw := range findings {
+		byID[value.String(value.Obj(raw)["id"])] = raw
+	}
+	var confirmed []any
+	for _, raw := range rows {
+		row := value.Obj(raw)
+		id := value.String(row["id"])
+		finding, exists := byID[id]
+		if !exists || !value.Text(row["reason"]) || len(value.List(row["references"])) == 0 {
+			return nil, errors.New("unverified or duplicate finding disposition")
+		}
+		for _, reference := range value.List(row["references"]) {
+			if !value.Text(reference) {
+				return nil, errors.New("finding verification contains an invalid source reference")
+			}
+		}
+		delete(byID, id)
+		switch row["status"] {
+		case "confirmed":
+			confirmed = append(confirmed, finding)
+		case "resolved", "false_positive":
+		default:
+			return nil, errors.New("unverified finding prevents cycle completion")
+		}
+	}
+	return confirmed, nil
+}
+
+func (r *Runtime) verifyFixFindings(ctx context.Context, request Request, revision string, findings []any) ([]any, map[string]string, error) {
+	key := value.MustDigest(value.Map{"revision": revision, "findings": findings})
+	id := request.ID + "/finding-verification/" + key
+	child := ciChild(request, id, "reviewer", "Verify EVERY supplied finding against current source. Return dispositions [{id,status:confirmed|resolved|false_positive|unverified,reason,references:[source evidence]}], concerns, evidence and checklist. Report unverified when evidence is insufficient. Use supplied tools; do not edit, coordinate, run Git, schedule CI or publish.", value.Map{"findings": findings})
+	child.Validate = func(report value.Map) error { _, err := verifyFixReport(report, findings); return err }
+	out, err := r.Engine.execute(ctx, child, nil)
+	if err != nil || !outcomeSatisfied(out) || len(out.NativeEvidence) == 0 {
+		return nil, nil, errors.Join(err, errors.New("finding verification incomplete or lacks immutable native evidence"))
+	}
+	fresh, err := r.fixRevision(ctx, request)
+	if err != nil || fresh != revision {
+		return nil, nil, errors.Join(err, errors.New("finding verification source changed; needs-refresh"))
+	}
+	confirmed, err := verifyFixReport(out.Report, findings)
+	proofs := map[string]string{}
+	for _, raw := range value.List(out.Report["dispositions"]) {
+		proofs[value.String(value.Obj(raw)["id"])] = value.MustDigest(out.NativeEvidence)
+	}
+	return confirmed, proofs, err
+}
+
+func (r *Runtime) fixRepairRecord(ctx context.Context, request Request, revision string, findings []any) (value.Map, error) {
+	settings, err := r.Engine.Config.Effective(request.Invocation.Skill, r.Repository, r.Engine.Upstream, request.Invocation.Options)
+	if err != nil {
+		return nil, err
+	}
+	limit := value.Int(value.Obj(settings.Options["limits"])["review_cycles"])
+	if limit < 1 || limit > 5 {
+		return nil, errors.New("invalid owning fix cycle limit")
+	}
+	key := value.MustDigest(value.Map{"task": request.ID, "revision": revision, "findings": findings})
+	var record value.Map
+	err = request.development.Control.PolicyControl(ctx, func(m value.Map) error {
+		state := value.Obj(m["go_fix_repairs"])
+		if state == nil {
+			if _, exists := m["go_fix_repairs"]; exists {
+				return errors.New("damaged fix repair budget; preserve original control")
+			}
+			state = value.Map{"version": 1, "limit": limit, "rounds": value.Map{}}
+			m["go_fix_repairs"] = state
+		}
+		rows := value.Obj(state["rounds"])
+		if !value.Equal(state["version"], 1) || rows == nil || value.Int(state["limit"]) < 1 || value.Int(state["limit"]) > 5 {
+			return errors.New("damaged retained fix repair budget")
+		}
+		if limit < value.Int(state["limit"]) {
+			state["limit"] = limit
+		}
+		record = value.Obj(rows[key])
+		if record == nil {
+			if len(rows) >= value.Int(state["limit"]) {
+				return errors.New("owning fix repair cycle allowance exhausted")
+			}
+			record = value.Map{"task": request.ID + "/fix-repair/" + key, "revision": revision, "findings": value.MustDigest(findings)}
+			rows[key] = record
+		}
+		if !value.Text(record["task"]) || record["revision"] != revision || record["findings"] != value.MustDigest(findings) {
+			return errors.New("retained fix repair identity changed")
+		}
+		record = value.Clone(record).(value.Map)
+		record["key"] = key
+		return nil
+	})
+	return record, err
+}
+
+func updateFixRepair(ctx context.Context, request Request, record, fields value.Map) error {
+	return request.development.Control.PolicyControl(ctx, func(m value.Map) error {
+		rows := value.Obj(value.Obj(m["go_fix_repairs"])["rounds"])
+		old := value.Obj(rows[value.String(record["key"])])
+		if old == nil || old["task"] != record["task"] {
+			return errors.New("fix repair reservation lost")
+		}
+		rows[value.String(record["key"])] = value.Merge(old, fields)
+		return nil
+	})
+}
+
+func (r *Runtime) hasFixRepairs(ctx context.Context, request Request) (bool, error) {
+	found := false
+	err := request.development.Control.InspectPolicies(ctx, func(m value.Map) error {
+		for _, raw := range value.Obj(value.Obj(m["go_fix_repairs"])["rounds"]) {
+			row := value.Obj(raw)
+			if strings.HasPrefix(value.String(row["task"]), request.ID+"/fix-repair/") && row["implementation"] != nil {
+				found = true
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
+func (r *Runtime) repairFixFindings(ctx context.Context, request Request, revision string, findings []any) error {
+	record, err := r.fixRepairRecord(ctx, request, revision, findings)
+	if err != nil {
+		return err
+	}
+	pin, err := r.ObserveBoundary(ctx, "editing", request)
+	if err != nil {
+		return err
+	}
+	id := value.String(record["task"])
+	child := ciChild(request, id+"/implementation", "implementation", "Repair only the supplied independently confirmed findings using supplied source tools and selected targeted validation. Report unresolved concerns, evidence and checklist. Leave Git, PR state, CI scheduling and publication to Go.", value.Map{"confirmed_findings": findings})
+	child.commitController = &request
+	if native := value.Obj(record["implementation"]); native != nil {
+		if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, child.ID, native); err != nil {
+			return err
+		}
+		request.commitImplementation = native
+	} else {
+		out, err := r.Engine.execute(ctx, child, nil)
+		if err != nil || !outcomeSatisfied(out) || fixConcerns(out) || len(value.List(out.Report["findings"])) > 0 || len(out.NativeEvidence) == 0 {
+			return errors.Join(err, errors.New("focused managed finding repair incomplete"))
+		}
+		request.commitImplementation = out.NativeEvidence
+		if err = updateFixRepair(ctx, request, record, value.Map{"implementation": out.NativeEvidence}); err != nil {
+			return err
+		}
+	}
+	request.ID = id
+	plan, err := r.PrepareDevelopmentCommits(ctx, request)
+	if err != nil {
+		return err
+	}
+	if plan.ID == "" || plan.After.Head == pin.Pull.Head && !value.Text(record["operation"]) {
+		return errors.New("confirmed finding repair produced no new owned commit")
+	}
+	if err = r.publishFixRepair(ctx, request, pin, plan, record); err != nil {
+		return err
+	}
+	return updateFixRepair(ctx, request, record, value.Map{"phase": "complete"})
+}
+
+// Re-enter the original repair before admitting another revision. Its captured
+// assignment supplies the findings; only compact digests and native references
+// live in the existing workflow control. Unknown native/effect claims still
+// follow ordinary managed recovery, never a new task identity.
+func (r *Runtime) reconcileFixRepairs(ctx context.Context, request Request) error {
+	var records []value.Map
+	err := request.development.Control.InspectPolicies(ctx, func(m value.Map) error {
+		state := value.Obj(m["go_fix_repairs"])
+		if _, exists := m["go_fix_repairs"]; exists && (state == nil || !value.Equal(state["version"], 1) || value.Obj(state["rounds"]) == nil || value.Int(state["limit"]) < 1 || value.Int(state["limit"]) > 5) {
+			return errors.New("damaged original fix repair state; restore without resetting")
+		}
+		for _, raw := range value.Obj(state["rounds"]) {
+			row := value.Obj(raw)
+			if row == nil || !value.Text(row["task"]) {
+				return errors.New("damaged retained fix repair record")
+			}
+			if row["phase"] != "complete" && strings.HasPrefix(value.String(row["task"]), request.ID+"/fix-repair/") {
+				records = append(records, value.Clone(row).(value.Map))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	manifest, err := r.Effects.Read()
+	if err != nil {
+		return err
+	}
+	for _, row := range records {
+		id := value.String(row["task"]) + "/implementation"
+		key := tasks.Key(r.Effects.Subject, id, "", nil)
+		entry := value.Obj(value.Obj(manifest["entries"])[key])
+		if entry == nil {
+			continue // Reservation preceded native admission; no effects exist.
+		}
+		components := value.Obj(entry["components"])
+		assignment, err := r.Effects.CapturedAssignment(tasks.Capture{Key: key, Subject: r.Effects.Subject, Components: components, Fingerprint: value.MustDigest(components)})
+		if err != nil {
+			return err
+		}
+		findings := value.List(value.Obj(value.Obj(assignment["request"])["inputs"])["confirmed_findings"])
+		if len(findings) == 0 || value.MustDigest(findings) != row["findings"] {
+			return errors.New("original finding repair assignment is unavailable")
+		}
+		if err = r.repairFixFindings(ctx, request, value.String(row["revision"]), findings); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Runtime) publishFixRepair(ctx context.Context, request Request, pin github.LifecyclePin, plan gitstate.CommitPlan, record value.Map) error {
+	return r.publishRepair(ctx, request, pin, plan, record, "fix-repair-push", updateFixRepair)
+}
+
+func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outcome, error) {
+	ciMode, err := r.developmentCIRound(ctx, request)
+	if err != nil {
+		return Outcome{}, err
+	}
+	child := ciChild(request, request.ID+"/cycle-validation", "validation-controller", "", nil)
+	if ciMode {
+		child.Invocation.Skill = "dk-workflows:dk-ci"
+		return r.Engine.execute(ctx, child, nil)
+	}
+	operations := []string{}
+	for _, test := range request.ValidationProfile.TargetedTests {
+		operations = append(operations, GoTestOperationID(test))
+	}
+	if len(operations) == 0 {
+		operations = append(operations, "go-suite")
+	}
+	var all []Outcome
+	for _, operation := range operations {
+		call := child
+		call.ID += "/" + value.Hash([]byte(operation))
+		call.Invocation.Skill = config.ValidationSkill
+		call.Inputs = value.Map{"operation": operation}
+		out, err := r.Engine.execute(ctx, call, nil)
+		all = append(all, out)
+		if err != nil || !outcomeSatisfied(out) {
+			return aggregate(child.ID, all), errors.Join(err, errors.New("local repair validation remains incomplete"))
+		}
+	}
+	return aggregate(child.ID, all), nil
+}
+
+// Keep generated validation and verification assignments out of coverage. Only
+// an ordinary selected reviewer can establish current-head code review.
+func selectedFixReviewer(request Request) bool {
+	return request.Role == "reviewer" && request.ReviewerPhase == "" && !strings.Contains(request.ID, "/finding-verification/") && !strings.Contains(request.ID, "/ci-repair/")
+}
+

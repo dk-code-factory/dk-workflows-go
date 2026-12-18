@@ -85,7 +85,7 @@ func (j Journal) Load(path string) (value.Map, error) {
 	if !value.Equal(m["schema_version"], 1) || !value.Text(m["operation_id"]) || len(request) != 4 || !value.Text(request["kind"]) || !value.Text(request["target"]) || value.Obj(request["expected"]) == nil || value.Obj(request["approved"]) == nil || m["request_hash"] != value.MustDigest(request) || (status != "prepared" && status != "pending" && status != "verified" && status != "not_applied") {
 		return nil, errors.New("invalid or changed prepared publication")
 	}
-	if status == "not_applied" && (request["kind"] == "integration-push" || request["kind"] == "initial-push" || request["kind"] == "ci-repair-push") {
+	if status == "not_applied" && (request["kind"] == "integration-push" || request["kind"] == "initial-push" || request["kind"] == "ci-repair-push" || request["kind"] == "fix-repair-push") {
 		proof := value.Obj(m["no_effect"])
 		if !value.Equal(proof["version"], 1) || len(proof) != 2 || m["response"] == nil || m["receipt"] == nil || proof["digest"] != value.MustDigest(value.Map{"intent": m["intent"], "response": m["response"], "receipt": m["receipt"]}) {
 			return nil, errors.New("integration no-effect evidence missing or changed")
@@ -316,7 +316,7 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		observed, e := p.Observe(ctx, adapterOperation())
 		if e != nil {
 			noEffect, proven := e.(*NoEffectError)
-			if m["status"] == "pending" && (value.Obj(m["request"])["kind"] == "integration-push" || value.Obj(m["request"])["kind"] == "initial-push" || value.Obj(m["request"])["kind"] == "ci-repair-push") && m["response"] != nil && proven && noEffect.Evidence != nil {
+			if m["status"] == "pending" && (value.Obj(m["request"])["kind"] == "integration-push" || value.Obj(m["request"])["kind"] == "initial-push" || value.Obj(m["request"])["kind"] == "ci-repair-push" || value.Obj(m["request"])["kind"] == "fix-repair-push") && m["response"] != nil && proven && noEffect.Evidence != nil {
 				m["receipt"] = noEffect.Evidence
 				m["no_effect"] = value.Map{"version": 1, "digest": value.MustDigest(value.Map{"intent": m["intent"], "response": m["response"], "receipt": m["receipt"]})}
 				m["status"] = "not_applied"

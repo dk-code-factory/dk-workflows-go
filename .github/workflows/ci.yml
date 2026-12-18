@@ -28,7 +28,7 @@ jobs:
     name: Go ${{ matrix.go }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     # Full race coverage needs time for every bounded partition.
-    timeout-minutes: ${{ (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 45 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 30 || 15 }}
+    timeout-minutes: ${{ (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 60 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 30 || matrix.os == 'ubuntu-24.04-arm' && 25 || 15 }}
     strategy:
       fail-fast: false
       matrix:
