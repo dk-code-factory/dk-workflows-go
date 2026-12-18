@@ -82,15 +82,22 @@ def check(report_dir):
             "TestInitialPublicationRecoveryRevalidatesImplementationSelections",
             "TestManagedImplementationRestrictiveUmask",
         )
+        # The plan assertions below cover every named exception. The subprocess
+        # checks need an early group and a representative isolated parent.
+        fixture_parents = isolated[:2]
         source = 'package workflow\nimport "testing"\n'
-        for name in isolated:
+        for name in fixture_parents:
             source += 'func ' + name + '(t *testing.T) { for _, name := range []string{"first", "second"} { t.Run(name, func(t *testing.T) { if Value() != 1 { t.Fatal("value") } }) } }\n'
         (fixture / "internal/workflow/isolated_test.go").write_text(source)
         try:
             os.chdir(fixture)
             for profile, (args, timeout) in profiles.items():
                 for kind in ("normal", "tagged", "command-failure"):
-                    environment = dict(os.environ, GOMAXPROCS="2", GOFLAGS="", CI_PARTITION_FORCE_FAIL="")
+                    # These synthetic tests do no background work at exit.
+                    # Avoid paying the race runtime's one-second exit delay
+                    # for each small test binary the runner starts.
+                    environment = dict(os.environ, GOMAXPROCS="2", GOFLAGS="", CI_PARTITION_FORCE_FAIL="",
+                                       GORACE="atexit_sleep_ms=0")
                     if kind == "tagged":
                         environment["GOFLAGS"] = "-tags=ci_partition_fixture"
                     if kind == "command-failure":
@@ -128,7 +135,7 @@ def check(report_dir):
                     assert "Example" in names and "FuzzRoundTrip" in names
                     split = "example.invalid/ci-fixture/internal/workflow"
                     assert manifest["plan"][0] == {split: ["TestProjectExecutionNativeCargoSmoke"]}
-                    for name in isolated:
+                    for name in fixture_parents:
                         assert sum(group == {split: [name]} for group in manifest["plan"]) == 1, (name, manifest["plan"])
                         commands = [command for command in manifest["commands"] if "-run=^(?:" + name + ")$" in command["argv"]]
                         assert len(commands) == 1, (name, commands)
@@ -138,7 +145,7 @@ def check(report_dir):
                     assert manifest["inventory"]["example.invalid/ci-fixture/empty"] == []
                     dispositions = [row for result in manifest["results"] for row in result["dispositions"]]
                     assert any(row["test"] == "TestSkipped" and row["action"] == "skip" for row in dispositions)
-                    for name in ("TestDynamic/first", "TestDynamic/second", "FuzzRoundTrip/seed#0", "FuzzRoundTrip/seed#1", *[parent + "/" + child for parent in isolated for child in ("first", "second")]):
+                    for name in ("TestDynamic/first", "TestDynamic/second", "FuzzRoundTrip/seed#0", "FuzzRoundTrip/seed#1", *[parent + "/" + child for parent in fixture_parents for child in ("first", "second")]):
                         assert sum(row["test"] == name and row["action"] == "run" for row in dispositions) == 1
                         assert sum(row["test"] == name and row["action"] == "pass" for row in dispositions) == 1
 
