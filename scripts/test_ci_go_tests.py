@@ -45,6 +45,7 @@ def check(report_dir):
         fixture = Path(temporary) / "module"
         shutil.copytree(script.parent / "testdata/ci-go-fixture", fixture)
         isolated = (
+            "TestProjectExecutionNativeCargoSmoke",
             "TestInitialPublicationOneShotTerminalAndAncillaryStops",
             "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
             "TestInitialPublicationUnsentRetirementAfterMovement",
@@ -123,6 +124,7 @@ def check(report_dir):
                     names = manifest["inventory"]["example.invalid/ci-fixture/internal/workflow"]
                     assert "Example" in names and "FuzzRoundTrip" in names
                     split = "example.invalid/ci-fixture/internal/workflow"
+                    assert manifest["plan"][0] == {split: ["TestProjectExecutionNativeCargoSmoke"]}
                     for name in isolated:
                         assert sum(group == {split: [name]} for group in manifest["plan"]) == 1, (name, manifest["plan"])
                         commands = [command for command in manifest["commands"] if "-run=^(?:" + name + ")$" in command["argv"]]
@@ -144,6 +146,8 @@ def check(report_dir):
     assert runner.make_plan(absent, "example.invalid/workflow", 48) == [{"example.invalid/rest": []}, {"example.invalid/workflow": ["TestOrdinary"]}]
     partial = {"example.invalid/workflow": [isolated[1], "TestOrdinary"]}
     assert runner.make_plan(partial, "example.invalid/workflow", 48) == [{"example.invalid/workflow": [isolated[1]]}, {"example.invalid/workflow": ["TestOrdinary"]}]
+    early = {"example.invalid/rest": [], "example.invalid/workflow": [isolated[0], "TestOrdinary"]}
+    assert runner.make_plan(early, "example.invalid/workflow", 48) == [{"example.invalid/workflow": [isolated[0]]}, {"example.invalid/rest": []}, {"example.invalid/workflow": ["TestOrdinary"]}]
     only_isolated = {"example.invalid/workflow": list(isolated)}
     assert runner.make_plan(only_isolated, "example.invalid/workflow", 48) == [{"example.invalid/workflow": [name]} for name in isolated]
     empty = {"example.invalid/workflow": []}
@@ -223,7 +227,7 @@ def check(report_dir):
             rejected_profile(profile + "-ambient-" + flag.split("=", 1)[0].lstrip("-") + ("-" + flag.split("=", 1)[1] if flag.startswith("-race=") else ""), args, flag)
 
     result = {"runner_sha256": hashlib.sha256(script.read_bytes()).hexdigest(), "fixture_command_wall_bound_seconds": 30, "isolated_whole_parents": list(isolated),
-              "plan_edge_cases": ["absent", "partial", "only-isolated", "empty", "remainder-12", "remainder-24", "remainder-48"],
+              "plan_edge_cases": ["absent", "partial", "early-before-other-packages", "only-isolated", "empty", "remainder-12", "remainder-24", "remainder-48"],
               "runs": {kind: {"state": manifest["state"], "complete": manifest["complete"]} for kind, manifest in manifests.items()},
               "rejected_coverage_mutations": rejected_cases, "rejected_profiles": rejected_profiles}
     (report_dir / "fixture-proof.json").write_text(json.dumps(result, indent=2) + "\n")

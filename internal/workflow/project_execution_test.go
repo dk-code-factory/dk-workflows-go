@@ -521,10 +521,10 @@ func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strcon
 }
 
 func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
-	// Keep the real Cargo compilation out of the package's parallel native/Go
-	// fixture builds. On two-CPU race runners that contention can consume its
-	// entire 20-second execution bound before the tiny test reaches completion.
-	// Scheduling changes neither the broker path nor any deadline/receipt check.
+	// CI schedules this whole parent before the other native/Go runtime fixtures.
+	// Keep it serial for direct package runs too. Late CI samples showed Cargo
+	// and compiler workers waiting on folios; the storage cause remains unknown.
+	// Real offline compilation retains the original deadline/receipt checks.
 	fixtureStarted := time.Now()
 	if _, err := projectCommandIdentity(context.Background(), projectCommand{recipe: "cargo-build"}); err != nil {
 		t.Skip("offline native Cargo unavailable", err)

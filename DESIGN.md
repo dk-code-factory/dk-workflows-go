@@ -1550,3 +1550,10 @@ An 80m whole-job allowance supplies about 25% margin above its upper end. ARM
 nonrace has 25m and Go 1.22 retains 30m. Individual package timeouts and product
 execution/observation budgets are unchanged. These are fixture-capacity
 allowances, not evidence of shorter live development latency.
+
+The native Cargo smoke parent has its own first command before other packages
+and workflow runtime fixtures. Actual late-run observations showed Cargo and a
+compiler worker in kernel folio waits. Their underlying storage cause is not
+established. Scheduling executes the real offline compilation once with its
+original 20s deadline and all broker/process/receipt checks; it adds no warmup
+or retry. The planner fixture verifies its priority and exact-once coverage.

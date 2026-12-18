@@ -43,7 +43,13 @@ def validate_assignment(catalog, plan):
 
 def make_plan(catalog, split_package, target_size):
     rest = {package: names for package, names in catalog.items() if package != split_package}
-    plan = [rest] if rest else []
+    # The bounded native Cargo probe observed actual Cargo/compiler folio waits
+    # late in the Go/source workload. Run it once before those runtime fixtures;
+    # this schedules the real compilation, without warming or retrying it.
+    early = ("TestProjectExecutionNativeCargoSmoke",)
+    plan = [{split_package: [name]} for name in early if name in catalog[split_package]]
+    if rest:
+        plan.append(rest)
     isolated = (
         "TestInitialPublicationOneShotTerminalAndAncillaryStops",
         "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
@@ -82,7 +88,7 @@ def make_plan(catalog, split_package, target_size):
     # separate commands to retain their observation margins when other native
     # fixtures run. Sequential source preludes also exhausted shared race shards.
     # Retain each whole parent/subtest under the same command and runtime bounds.
-    names = [name for name in catalog[split_package] if name not in isolated]
+    names = [name for name in catalog[split_package] if name not in (*early, *isolated)]
     plan.extend({split_package: [name]} for name in isolated if name in catalog[split_package])
     if names or not catalog[split_package]:
         count = max(1, math.ceil(len(names) / target_size))

@@ -497,6 +497,8 @@ Native macOS race checks use the same complete-inventory runner with up to 12 wo
 
 Discovery uses the selected race mode, and each command has the corresponding wall bound. The runner fails on command failure or missing/duplicate assignment, execution or terminal evidence. All dynamic subtests and fuzz seeds execute through their selected top-level parent. Per-command logs, dispositions and the coverage manifest are retained for every partitioned run attempt. This partitioning preserves coverage; its completion on a particular head still requires that head's CI result. The isolated runner checks can be repeated with `python3 scripts/test_ci_go_tests.py --report-dir /tmp/new-ci-fixture-report`.
 
+The real offline Cargo smoke parent executes first, before other packages and workflow runtime fixtures. Late CI observations showed native Cargo and compiler threads in kernel folio waits. Early scheduling retains its real compilation, original 20-second deadline and execution receipts; the underlying storage cause remains unproved.
+
 Compilation caches follow Go source and embedded contract inputs, so prose and workflow edits can reuse the same cache. Tests still execute on every run; compilation cache hits do not skip validation.
 
 Download binaries from [GitHub Releases](https://github.com/dk-code-factory/dk-workflows-go/releases). Each release contains the CLI, both plugin manifests, marketplace catalogs, thin skills, examples, feature status and license:
