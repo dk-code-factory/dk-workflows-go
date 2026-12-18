@@ -42,6 +42,7 @@ func initialOperationBytes(t *testing.T, path string) value.Map {
 }
 
 func TestInitialPublicationSharedHomePreservesForeignPendingIntegration(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	r, _, request, _ := integrationDiverged(t, x.f.loc)
 	r.integrationFault = func(point string) error {
@@ -106,6 +107,7 @@ func TestInitialPublicationSharedHomePreservesForeignPendingIntegration(t *testi
 }
 
 func TestInitialPublicationPendingDraftIntegratesDivergentSource(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	x.lost = true
 	original, external := "", ""
@@ -179,6 +181,7 @@ func TestInitialPublicationPendingDraftIntegratesDivergentSource(t *testing.T) {
 }
 
 func TestInitialPublicationSourceMovesBeforeCreateResponse(t *testing.T) {
+	t.Parallel()
 	for _, topology := range []string{"descendant", "divergent"} {
 		for _, window := range []string{"native-result-gap", "journal-response-gap"} {
 			t.Run(topology+"/"+window, func(t *testing.T) {
@@ -300,6 +303,7 @@ func TestInitialPublicationSourceMovesBeforeCreateResponse(t *testing.T) {
 }
 
 func TestInitialPublicationOriginalResponseHeadMustRemainSourceHistory(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"missing", "malformed", "unavailable", "unrelated-commit", "blob", "foreign-source"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
@@ -357,6 +361,7 @@ func TestInitialPublicationOriginalResponseHeadMustRemainSourceHistory(t *testin
 }
 
 func TestInitialPublicationMovedResponseDeletionRemainsStopped(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	x.lost = true
 	x.apiMutation = func(method, path string) error {
@@ -409,6 +414,7 @@ func TestInitialPublicationMovedResponseDeletionRemainsStopped(t *testing.T) {
 }
 
 func TestInitialPublicationTargetMovementAfterRetainedPush(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"pending", "verified"} {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
@@ -493,6 +499,7 @@ func TestInitialPublicationTargetMovementAfterRetainedPush(t *testing.T) {
 }
 
 func TestInitialPublicationCollisionThenDeletionRetainsObservation(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	collision := ""
 	x.f.beforeDevelop = func(r *Runtime) {
@@ -538,6 +545,7 @@ func TestInitialPublicationCollisionThenDeletionRetainsObservation(t *testing.T)
 }
 
 func TestInitialPublicationNullableEmptyBodyContract(t *testing.T) {
+	t.Parallel()
 	for _, shape := range []string{"native-null", "readback-null", "both-null", "missing", "nonstring", "nonempty-null", "readback-missing", "readback-nonstring", "nonempty-readback-null"} {
 		t.Run(shape, func(t *testing.T) {
 			t.Parallel()

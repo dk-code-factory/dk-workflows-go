@@ -20,15 +20,20 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"github.com/dk-code-factory/dk-workflows-go/internal/workflow"
 )
 
 func TestValidationProductionPluginRunsExactGoTestsInBothProfiles(t *testing.T) {
-	// Keep serial: seedCachedGoDependency changes process-wide GOMODCACHE for in-process plugin calls.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
 	for _, location := range []string{"ci", "local"} {
 		t.Run(location, func(t *testing.T) {
-			// Keep serial: each profile changes process-wide GOMODCACHE through seedCachedGoDependency.
+			if runInTestProcess(t) {
+				return
+			}
 			loc := storage.Locations{Home: t.TempDir()}
 			checkout := t.TempDir()
 			write := func(name, body string) {
@@ -212,7 +217,12 @@ func seedCachedGoDependency(t *testing.T, checkout string) string {
 }
 
 func TestValidationCLIInitialAdmissionHonorsCancellation(t *testing.T) {
-	// Keep serial: the CLI resolves its metadata shim through process-wide PATH.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
 	checkout := t.TempDir()
 	for name, body := range map[string]string{"go.mod": "module example.com/fixture\n\ngo 1.22\n", "answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"} {
 		if err := os.WriteFile(filepath.Join(checkout, name), []byte(body), 0600); err != nil {

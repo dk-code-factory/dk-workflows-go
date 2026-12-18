@@ -26,6 +26,7 @@ type initialDeathState struct {
 }
 
 func TestInitialPublicationProcessDeathRecovery(t *testing.T) {
+	t.Parallel()
 	if window := os.Getenv("DK_INITIAL_PUBLICATION_CHILD"); window != "" {
 		root := os.Getenv("DK_INITIAL_PUBLICATION_ROOT")
 		x := newInitialFixture(t)

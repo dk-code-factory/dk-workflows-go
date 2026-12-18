@@ -13,6 +13,7 @@ import (
 )
 
 func TestCommitRetireSupersededIntentRequiresExactOriginals(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"no-retry", "working", "index", "foreign-lock", "lost-index-proof", "unknown-record", "applied", "success"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()
@@ -114,6 +115,7 @@ func TestCommitRetireSupersededIntentRequiresExactOriginals(t *testing.T) {
 }
 
 func TestCommitSourceContinuationRewindsOnlyProvenAppliedCommit(t *testing.T) {
+	t.Parallel()
 	for _, fault := range []string{"unchanged", "foreign-index", "lost-index-proof", "receipt-paths", "record-version", "receipt-after"} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel()

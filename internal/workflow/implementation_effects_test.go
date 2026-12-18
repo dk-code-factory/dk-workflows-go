@@ -305,8 +305,12 @@ func TestManagedImplementationReadonlyAndUnknownCapabilityDenied(t *testing.T) {
 }
 
 func TestDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *testing.T) {
-	// Whole-development native/capture fixtures run before the parallel wave so
-	// their unchanged bounded wait does not measure unrelated fixture contention.
+	t.Parallel()
+	testDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t)
+}
+
+func testDevelopmentControllerManagedImplementationChildAllKindsAndRestart(t *testing.T) {
+	t.Helper()
 	f := newIssueAlternativeFixture(t)
 	f.implement = true
 	f.bound = true
