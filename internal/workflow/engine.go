@@ -39,7 +39,7 @@ type Request struct {
 	ciFailureRound value.Map // Go-only consumed failure head/attempt fence
 
 	selectedFinalizer bool // Go-owned selection; never supplied by a native result
-	feedbackSemantic bool // Go-owned leaf dispatch; retains the selected feedback skill boundary
+	feedbackSemantic  bool // Go-owned leaf dispatch; retains the selected feedback skill boundary
 
 	commitController          *Request  // Go-only originating development action, not a native input
 	commitImplementation      value.Map // Go-only completed native implementation generation

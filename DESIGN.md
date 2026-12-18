@@ -1604,14 +1604,19 @@ stage. Generated feedback authors and verifiers retain the actual feedback skill
 boundary and original additional instructions. Resolved reply behavior honors
 complete replacements. A separately verified no-reply assessment can complete
 without a publication operation; a selected reply stage owns omission even when
-an earlier address assessment proposed an answer. Finalizer reports retain their own applicable proof; findings, missing
-native receipts, failed checks and unresolved concerns remain blockers.
+an earlier address assessment proposed an answer. Finalizer reports retain their
+own applicable proof; findings, missing native receipts, failed checks and
+unresolved concerns remain blockers.
 
 The fixing publication stage consumes controller-authenticated verified answers
 and description fields through the existing publication journal and native
 GitHub adapter. Before dispatch and after observation it checks the original
 managed captures, both native outputs, current permissions, scoped decision
-authority and the live PR lifecycle. Thread resolution is a separate journal
+authority and the live PR lifecycle. The verifier original must name this exact
+producer receipt, candidate and digest. Within one authorization evaluation,
+payload and path checks reuse the immutable assignment and effective report just
+validated; every later evaluation repeats the freshness checks. Thread resolution
+is a separate journal
 operation requiring an actually observed verified inline reply plus the distinct
 `resolve_threads` permission. Pending sends reconcile their original effect;
 neither restart nor missing response permits replay. Historical verified replies
@@ -1633,3 +1638,11 @@ validator; semantic, policy, setup and execution controls remain governing.
 Other source-only fix plans keep their existing revision boundary. Catalogue
 movement can require another Go round while unchanged selected semantic scopes
 continue to reuse their original outputs.
+
+The complete CI planner isolates all nine native feedback/finalizer parents.
+Current aggregate allowances are 120 minutes for race jobs, 50 minutes for the
+Go 1.22 PR nonrace job, and 45 minutes for the ARM PR nonrace job. The measured
+pre-change full-profile baselines were 73m01, 30m03 and 25m20 respectively. New
+multi-round fixtures and planner orchestration need additional aggregate
+capacity; every original per-command, controller and native deadline remains
+binding. Final source-specific coverage and runtime evidence comes from CI.

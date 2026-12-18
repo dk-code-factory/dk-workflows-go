@@ -277,57 +277,70 @@ func (r *Runtime) verifySemanticOutput(ctx context.Context, child Request, work 
 }
 
 func (r *Runtime) validateSemanticProof(ctx context.Context, proof value.Map) error {
+	_, _, err := r.validatedSemanticOutput(ctx, proof)
+	return err
+}
+
+// validatedSemanticOutput returns only the immutable assignment and effective report
+// just checked in this authorization evaluation. It never caches freshness checks.
+func (r *Runtime) validatedSemanticOutput(ctx context.Context, proof value.Map) (value.Map, value.Map, error) {
 	if !value.Equal(proof["version"], 1) || len(proof) != 3 {
-		return errors.New("missing or newer verified finalizer proof")
+		return nil, nil, errors.New("missing or newer verified finalizer proof")
 	}
 	worker, ok := r.Engine.Worker.(*ManagedWorker)
 	if !ok {
-		return errors.New("original managed finalizer store unavailable")
+		return nil, nil, errors.New("original managed finalizer store unavailable")
 	}
 	reports := map[string]value.Map{}
+	originals := map[string]Request{}
+	var producerAssignment value.Map
 	for _, field := range []string{"producer", "verification"} {
 		ref := value.Obj(proof[field])
 		if len(ref) != 4 || !value.Text(ref["key"]) || !value.Text(ref["fingerprint"]) {
-			return errors.New("damaged managed finalizer reference")
+			return nil, nil, errors.New("damaged managed finalizer reference")
 		}
 		if _, err := tasks.ValidateNativeReceipt(ctx, r.Locations, value.String(ref["task"]), value.Obj(ref["native"])); err != nil {
-			return err
+			return nil, nil, err
 		}
 		manifest, err := worker.Store.Read()
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		entry := value.Obj(value.Obj(manifest["entries"])[value.String(ref["key"])])
 		if entry["claim"] != nil || entry["invalidated"] != nil {
-			return errors.New("verified finalizer has unfinished native work")
+			return nil, nil, errors.New("verified finalizer has unfinished native work")
 		}
 		capture := tasks.Capture{Key: value.String(ref["key"]), Subject: worker.Store.Subject, Components: value.Obj(entry["components"])}
 		assignment, err := worker.Store.CapturedAssignment(capture)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		raw, err := json.Marshal(assignment["request"])
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		var original Request
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
 		if err = decoder.Decode(&original); err != nil || original.ID != ref["task"] {
-			return errors.New("managed finalizer assignment identity changed")
+			return nil, nil, errors.New("managed finalizer assignment identity changed")
 		}
+		if field == "producer" {
+			producerAssignment = value.Obj(assignment["request"])
+		}
+		originals[field] = original
 		original.Checklist = tasks.CompletionChecklist()
 		original, err = r.Engine.prepareLeaf(ctx, original)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		fresh, _, err := worker.capture(ctx, original)
 		if err != nil || fresh.Key != ref["key"] || fresh.Fingerprint != ref["fingerprint"] || !fresh.Cacheable {
-			return errors.Join(err, fmt.Errorf("verified finalizer consumed inputs changed (%s); needs-refresh", field))
+			return nil, nil, errors.Join(err, fmt.Errorf("verified finalizer consumed inputs changed (%s); needs-refresh", field))
 		}
 		saved, err := worker.Store.Saved(entry)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		current, err := restoredTerminal(saved, original.ID)
 		if err == nil {
@@ -335,13 +348,18 @@ func (r *Runtime) validateSemanticProof(ctx context.Context, proof value.Map) er
 		}
 		reports[field] = current.Report
 		if err != nil || !current.Complete || !value.Equal(current.NativeEvidence, ref["native"]) {
-			return errors.Join(err, errors.New("verified finalizer native original changed"))
+			return nil, nil, errors.Join(err, errors.New("verified finalizer native original changed"))
 		}
 	}
-	if reports["verification"]["verified"] != true || reports["verification"]["candidate_digest"] != value.MustDigest(reports["producer"]) || fixConcerns(Outcome{Report: reports["verification"]}) {
-		return errors.New("finalizer verification does not verify this producer output")
+	producer, verification := value.Obj(proof["producer"]), value.Obj(proof["verification"])
+	candidate := originals["verification"].Inputs
+	if verification["task"] != value.String(producer["task"])+"/finalizer-verification" || !value.Equal(candidate["candidate_native"], producer["native"]) || !value.Equal(candidate["candidate"], reports["producer"]) || candidate["candidate_digest"] != value.MustDigest(reports["producer"]) {
+		return nil, nil, errors.New("finalizer verification original is not bound to this producer and output")
 	}
-	return nil
+	if reports["verification"]["verified"] != true || reports["verification"]["candidate_digest"] != value.MustDigest(reports["producer"]) || fixConcerns(Outcome{Report: reports["verification"]}) {
+		return nil, nil, errors.New("finalizer verification does not verify this producer output")
+	}
+	return producerAssignment, reports["producer"], nil
 }
 
 func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outcome, error) {

@@ -117,7 +117,11 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 					comments = append(comments, value.Map{"id": fmt.Sprint(comment["id"]), "databaseId": comment["id"], "body": comment["body"], "url": comment["html_url"], "updatedAt": comment["updated_at"], "author": comment["user"]})
 				}
 				thread := value.Map{"id": "TH1", "isResolved": f.resolved, "isOutdated": false, "path": "first.go", "comments": value.Map{"nodes": comments, "pageInfo": value.Map{"hasNextPage": false}}}
-				pull["reviewThreads"] = value.Map{"nodes": []any{thread}, "pageInfo": value.Map{"hasNextPage": false}}
+				threads := []any{}
+				if len(f.inline) != 0 {
+					threads = append(threads, thread)
+				}
+				pull["reviewThreads"] = value.Map{"nodes": threads, "pageInfo": value.Map{"hasNextPage": false}}
 				return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": pull}}}, nil
 			}
 			return api.Call(ctx, method, path, body)
@@ -151,7 +155,7 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 			}
 		} else if inputs["commit_series"] != nil {
 			report["series_digest"] = inputs["series_digest"]
-		} else if strings.Contains(id, "/finalizers/1/work") {
+		} else if inputs["description_feedback"] != nil {
 			report["fields"] = value.Map{"title": "Return the requested answer", "body": "Return two and preserve regression coverage.\n\nFixes #7\n"}
 		}
 		return report
@@ -161,11 +165,13 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 
 // The repair scenarios publish the address controller's verified answers.
 // Separate interruption/permission scenarios select the reply finalizer itself.
+// Scoped/history scenarios assess the full commit series; this parent keeps
+// description, repair, publication and unchanged restart within its command bound.
 func (f *feedbackFixture) publishAddressedAnswers() {
 	fix := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
 	selected := []any{}
 	for _, raw := range value.List(fix["finalizers"]) {
-		if value.Obj(raw)["skill"] != "dk-workflows:dk-pr-feedback-reply" {
+		if skill := value.Obj(raw)["skill"]; skill != "dk-workflows:dk-pr-feedback-reply" && skill != "dk-workflows:dk-commit-split" {
 			selected = append(selected, raw)
 		}
 	}
@@ -422,6 +428,9 @@ func TestFeedbackFinalizersAnswerVerificationBlocksResolution(t *testing.T) {
 	t.Run("omission-and-reply-boundaries", func(t *testing.T) {
 		f := newFeedbackFixture(t)
 		f.startWithCorrectSource()
+		value.Obj(f.comments[0])["body"] = "@other-reviewer, please check the benchmark."
+		value.Obj(f.reviews[0])["body"] = "Thanks; no response is needed."
+		value.Obj(f.inline[0])["body"] = "@other-reviewer, the benchmark discussion can continue here."
 		const extra = "EXTRA_REPLY_ASSIGNMENT_SENTINEL"
 		const replacement = "COMPLETE_REPLY_REPLACEMENT_SENTINEL"
 		const suppressed = "SUPPRESSED_REPLY_PROMPT_SENTINEL"
@@ -497,7 +506,11 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 	f := newFeedbackFixture(t)
 	f.startWithCorrectSource()
 	f.selectReplyOnly()
-	f.reviews = []any{}
+	f.reviews, f.inline = []any{}, []any{}
+	unchanged := value.Clone(f.comments[0]).(value.Map)
+	unchanged["id"], unchanged["body"], unchanged["html_url"] = 102, "Unchanged feedback: the answer must remain two.", "https://github.com/o/r/pull/9#issuecomment-102"
+	f.comments = append(f.comments, unchanged)
+	value.Obj(f.x.f.inputs["feedback_bindings"])["comments:102"] = value.Map{"paths": []any{"first.go"}}
 	changed := false
 	previous := f.x.f.semanticReport
 	f.x.f.semanticReport = func(id string, report value.Map) value.Map {
@@ -508,7 +521,7 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 		return report
 	}
 	status, err := f.x.f.run(nil)
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 2 || f.edits != 1 || f.resolutions != 1 {
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 2 || f.edits != 1 || f.resolutions != 0 {
 		t.Fatal("initial verified reply publication missing", status["error"], err, f.replies, f.edits, f.resolutions)
 	}
 	calls := value.Obj(value.Clone(f.x.f.calls))
@@ -516,11 +529,11 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 	value.Obj(f.comments[0])["body"] = "General: explain why the completed answer is correct."
 	value.Obj(f.comments[0])["updated_at"] = "2026-12-18T02:00:00Z"
 	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 2 || f.edits != 2 || f.resolutions != 1 {
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 2 || f.edits != 2 || f.resolutions != 0 {
 		t.Fatal("current metadata stranded completed sibling replies or duplicated effects", status["error"], err, f.replies, f.edits, f.resolutions)
 	}
 	root := f.x.f.id + "/pr-iteration/own_pr/finalizers/"
-	for _, suffix := range []string{"thread:TH1"} {
+	for _, suffix := range []string{"comments:102"} {
 		for _, verification := range []string{"", "/finalizer-verification"} {
 			id := root + "2/feedback-item/" + value.MustDigest(suffix) + verification
 			if f.x.f.calls[id] != value.Int(calls[id]) {

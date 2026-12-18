@@ -99,10 +99,11 @@ func (r *Runtime) feedbackPublisher(ctx context.Context, request Request) (publi
 		if err := checkDevelopmentStop(ctx, request); err != nil {
 			return err
 		}
-		if err := r.validateSemanticProof(ctx, value.Obj(approved["feedback_proof"])); err != nil {
+		original, report, err := r.validatedSemanticOutput(ctx, value.Obj(approved["feedback_proof"]))
+		if err != nil {
 			return err
 		}
-		if err := r.feedbackPayloadMatchesProof(approved); err != nil {
+		if err := feedbackPayloadMatches(approved, original, report); err != nil {
 			return err
 		}
 		pin, err := r.ObserveBoundary(ctx, "publication", request)
@@ -117,7 +118,7 @@ func (r *Runtime) feedbackPublisher(ctx context.Context, request Request) (publi
 		}
 		candidate := request
 		candidate.Inputs = value.Merge(request.Inputs, value.Map{"publication": approved})
-		paths, err := r.feedbackProofPaths(value.Obj(approved["feedback_proof"]))
+		paths, err := feedbackAssignmentPaths(original)
 		if err != nil {
 			return err
 		}
@@ -400,6 +401,10 @@ func (r *Runtime) feedbackPayloadMatchesProof(approved value.Map) error {
 	if err != nil {
 		return err
 	}
+	return feedbackPayloadMatches(approved, original, report)
+}
+
+func feedbackPayloadMatches(approved, original, report value.Map) error {
 	inputs := value.Obj(original["inputs"])
 	if approved["kind"] == "edit-pr" {
 		if value.Obj(original["invocation"])["skill"] != "dk-workflows:dk-pr-description" || !value.Equal(report["fields"], approved["fields"]) {
@@ -424,22 +429,8 @@ func (r *Runtime) feedbackPayloadMatchesProof(approved value.Map) error {
 	return nil
 }
 
-func (r *Runtime) feedbackProofPaths(proof value.Map) ([]string, error) {
-	worker, ok := r.Engine.Worker.(*ManagedWorker)
-	if !ok {
-		return nil, errors.New("original managed proof unavailable")
-	}
-	ref := value.Obj(proof["producer"])
-	manifest, err := worker.Store.Read()
-	if err != nil {
-		return nil, err
-	}
-	entry := value.Obj(value.Obj(manifest["entries"])[value.String(ref["key"])])
-	assignment, err := worker.Store.CapturedAssignment(tasks.Capture{Key: value.String(ref["key"]), Components: value.Obj(entry["components"])})
-	if err != nil {
-		return nil, err
-	}
-	binding := value.Obj(value.Obj(assignment["request"])["binding"])
+func feedbackAssignmentPaths(original value.Map) ([]string, error) {
+	binding := value.Obj(original["binding"])
 	if binding["paths"] == nil {
 		return nil, nil
 	}

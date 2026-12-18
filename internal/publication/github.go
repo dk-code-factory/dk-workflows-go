@@ -326,6 +326,7 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 	}
 	return expected, request, nil
 }
+
 // MetadataCurrent is only a routing hint for historical receipt reuse. The
 // journal must still observe the effect and run its full current Check.
 func (p GitHubPublisher) MetadataCurrent(ctx context.Context, operation value.Map) (bool, error) {
