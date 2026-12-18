@@ -52,6 +52,20 @@ def check(report_dir):
             "TestFixCyclesPublicationRecoveryWindows",
             "TestMalformedLifecycleHistoryRefusesManagerResumeBeforeSDKPreparation",
             "TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
+            "TestFixCyclesPublishesBeforeNextSelectedSourceOwner",
+            "TestFixCyclesDismissedFindingRetainsRequiredFailure",
+            "TestFixCyclesSmallBugLocalAndCI",
+            "TestFixCyclesMissingCurrentReviewAndConcernsBlock",
+            "TestFixCyclePublicationUsesCurrentReviewedHead",
+            "TestFixCyclesHistoricalFindingsRepairAndResume",
+            "TestFixCyclesInterruptedRepairKeepsIdentity",
+            "TestFixCyclesExhaustOriginalReviewBudget",
+            "TestFixCyclesRelevantRefreshRetainsScopedSibling",
+            "TestFixCyclesVerifierNewFindingsAndMalformedConcernsBlock",
+            "TestFixCyclesAlternateRouteRetainsOuterRevisionPin",
+            "TestCIRemoteFormattingUsesManagedEffectsAndNewHeadCI",
+            "TestDevelopmentDraftSelectedValidationRemainsControllerOwned",
+            "TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration",
         )
         source = 'package workflow\nimport "testing"\n'
         for name in isolated:
@@ -71,13 +85,19 @@ def check(report_dir):
                         if timeout is not None:
                             observed_waits.append(timeout)
                         return bounded_wait(process, timeout)
-                    with patch.dict(os.environ, environment, clear=True), patch.object(subprocess.Popen, "wait", profile_wait):
-                        code = runner.run_ci(report_dir / profile / kind, args, target_size=2)
+                    target_size = 48 if profile == "nonrace" else 12
+                    cli = [str(script), "--report-dir", str(report_dir / profile / kind)]
+                    if profile != "nonrace":
+                        cli.extend(["--target-size", str(target_size)])
+                    cli.extend(["--", *args])
+                    with patch.dict(os.environ, environment, clear=True), patch.object(subprocess.Popen, "wait", profile_wait), patch.object(sys, "argv", cli):
+                        code = runner.main()
                     manifest = json.loads((report_dir / profile / kind / "manifest.json").read_text())
                     manifests[profile + "/" + kind] = manifest
                     assert manifest["args"] == args and manifest["per_command_timeout_seconds"] == timeout
                     assert manifest["race"] == (profile != "nonrace")
                     assert manifest["profile"] == expected_profiles[profile]
+                    assert manifest["target_size"] == target_size
                     if profile == "darwin-race":
                         assert all(len(group) == 1 for group in manifest["plan"])
                     else:
@@ -117,7 +137,7 @@ def check(report_dir):
     assert runner.make_plan(only_isolated, "example.invalid/workflow", 48) == [{"example.invalid/workflow": [name]} for name in isolated]
     empty = {"example.invalid/workflow": []}
     assert runner.make_plan(empty, "example.invalid/workflow", 48) == [{"example.invalid/workflow": []}]
-    for size in (24, 48):
+    for size in (12, 24, 48):
         catalog = {"example.invalid/workflow": [*isolated, *["TestOrdinary%d" % n for n in range(201)]]}
         plan = runner.make_plan(catalog, "example.invalid/workflow", size)
         assert all(len(group["example.invalid/workflow"]) <= size for group in plan)
@@ -192,7 +212,7 @@ def check(report_dir):
             rejected_profile(profile + "-ambient-" + flag.split("=", 1)[0].lstrip("-") + ("-" + flag.split("=", 1)[1] if flag.startswith("-race=") else ""), args, flag)
 
     result = {"runner_sha256": hashlib.sha256(script.read_bytes()).hexdigest(), "fixture_command_wall_bound_seconds": 30, "isolated_whole_parents": list(isolated),
-              "plan_edge_cases": ["absent", "partial", "only-isolated", "empty", "remainder-24", "remainder-48"],
+              "plan_edge_cases": ["absent", "partial", "only-isolated", "empty", "remainder-12", "remainder-24", "remainder-48"],
               "runs": {kind: {"state": manifest["state"], "complete": manifest["complete"]} for kind, manifest in manifests.items()},
               "rejected_coverage_mutations": rejected_cases, "rejected_profiles": rejected_profiles}
     (report_dir / "fixture-proof.json").write_text(json.dumps(result, indent=2) + "\n")
