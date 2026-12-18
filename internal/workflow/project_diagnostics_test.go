@@ -48,7 +48,7 @@ func cargoExecutionDiagnostics(t *testing.T, parent context.Context) (context.Co
 			return
 		}
 		// Two bounded observations distinguish preflight delay from a blocked or
-		// CPU-active compiler/linker, without changing the original native20s bound.
+		// CPU-active compiler/linker, within the caller's execution bound.
 		for _, delay := range []time.Duration{2 * time.Second, 8 * time.Second} {
 			timer := time.NewTimer(delay)
 			select {

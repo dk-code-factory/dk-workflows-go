@@ -520,11 +520,65 @@ func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strcon
 	}
 }
 
+func TestProjectExecutionCargoCallerDeadlineRetainsTerminalReceipt(t *testing.T) {
+	pidPath, childPath, stopPath := filepath.Join(t.TempDir(), "cargo.pid"), filepath.Join(t.TempDir(), "child.pid"), filepath.Join(t.TempDir(), "stop")
+	independentProjectTeardown(t, stopPath, pidPath, childPath)
+	source := `package main
+import("os";"os/exec";"strconv";"time")
+func wait(){for{if _,e:=os.Stat(` + strconv.Quote(stopPath) + `);e==nil{return};time.Sleep(time.Millisecond)}}
+func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strconv.Quote(childPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{os.Exit(4)};wait();return};if e:=os.WriteFile(` + strconv.Quote(pidPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{os.Exit(4)};c:=exec.Command(os.Args[0],"child");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{os.Exit(5)};wait()}
+`
+	toolDirectory := nativeProjectToolFixture(t, source, "cargo")
+	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "Cargo.toml"), []byte("[package]\nname=\"fixture\"\nversion=\"0.1.0\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loader := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	options := &config.ValidationOptions{BroadLocation: "local"}
+	profile, err := loader.Validation("", "", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runtime{Directory: directory, Validation: &ValidationBroker{Config: loader, Directory: directory, GoTests: true}}
+	request := Request{ID: "cargo-caller-deadline", Role: "implementation", Validation: options, ValidationProfile: &profile, Invocation: config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}, Inputs: value.Map{"operation": "cargo-suite"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	out, err := r.runValidation(ctx, request)
+	got := value.Obj(out.Report["validation"])
+	if !errors.Is(err, context.DeadlineExceeded) || out.Complete || got["process_started"] != true || got["process_joined"] != true || got["deadline_exceeded"] != true || got["canceled"] != false || got["inputs_current"] != true || got["tool_current"] != true || value.Obj(got["execution_receipt"]) == nil {
+		t.Fatal("Cargo ignored caller deadline or lost truthful joined evidence", got, err)
+	}
+	for _, path := range []string{pidPath, childPath} {
+		pidBytes, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := strconv.Atoi(string(pidBytes))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if alive, err := projectFixtureWaitStopped(time.Second, func() (bool, error) { return projectFixtureChildRunning(pid, syscall.Kill, os.ReadFile) }); err != nil || alive {
+			t.Fatal("timed-out Cargo group survived process cleanup", pid, alive, err)
+		}
+	}
+	cfg := projectSDKTools(t, r, request, agents.Codex)
+	for inspection := 0; inspection < 2; inspection++ {
+		inspectionCtx, stopInspection := context.WithTimeout(context.Background(), 4*time.Second)
+		status, err := validationTool(t, cfg.Tools, "validation_receipt").Execute(inspectionCtx, json.RawMessage(`{"operation":"cargo-suite"}`))
+		stopInspection()
+		stored := value.Obj(status)
+		if err != nil || stored["state"] != "terminal" || value.Int(stored["attempts"]) != 1 || value.Obj(stored["receipt"])["execution_id"] != got["execution_id"] || value.Obj(stored["receipt"])["deadline_exceeded"] != true {
+			t.Fatal("Cargo receipt inspection lost the original deadline or replayed work", status, err)
+		}
+	}
+}
+
 func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
 	// CI schedules this whole parent before the other native/Go runtime fixtures.
-	// Keep it serial for direct package runs too. Late CI samples showed Cargo
-	// and compiler workers waiting on folios; the storage cause remains unknown.
-	// Real offline compilation retains the original deadline/receipt checks.
+	// Keep it serial for direct package runs too. This positive native-adapter
+	// probe allocates a fresh caller minute for the cold toolchain. Caller-deadline
+	// enforcement has a separate 4s blocked-Cargo negative.
 	fixtureStarted := time.Now()
 	if _, err := projectCommandIdentity(context.Background(), projectCommand{recipe: "cargo-build"}); err != nil {
 		t.Skip("offline native Cargo unavailable", err)
@@ -538,8 +592,8 @@ func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A one-shot execution needs neither DWARF nor an incremental build graph.
-	// Keep the real offline all-target compilation/test and its original20s
-	// controller bound, while avoiding those unused compiler/linker outputs.
+	// Keep the real offline all-target compilation/test inside the controller,
+	// while avoiding those unused compiler/linker outputs.
 	for name, body := range map[string]string{"Cargo.toml": "[package]\nname=\"fixture\"\nversion=\"0.1.0\"\nedition=\"2021\"\n\n[profile.test]\ndebug=0\nincremental=false\n", "Cargo.lock": "# This file is automatically @generated by Cargo.\n# It is not intended for manual editing.\nversion = 3\n\n[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n", "src/lib.rs": "#[test]\nfn selected_native_test(){assert_eq!(6*7,42);}\n"} {
 		if err := os.WriteFile(filepath.Join(directory, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
@@ -553,9 +607,10 @@ func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
 	}
 	r := &Runtime{Directory: directory, Validation: &ValidationBroker{Config: loader, Directory: directory, GoTests: true}}
 	request := Request{ID: "native-cargo", Role: "implementation", Validation: options, ValidationProfile: &profile, Invocation: config.Invocation{Skill: config.ValidationSkill, Options: value.Map{}}, Inputs: value.Map{"operation": "cargo-suite"}}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	const fixtureDeadline = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), fixtureDeadline)
 	defer cancel()
-	t.Logf("cargo_fixture_setup=%s deadline=20s", time.Since(fixtureStarted))
+	t.Logf("cargo_fixture_setup=%s deadline=%s", time.Since(fixtureStarted), fixtureDeadline)
 	ctx, joinDiagnostics := cargoExecutionDiagnostics(t, ctx)
 	defer joinDiagnostics()
 	started := time.Now()
@@ -563,7 +618,7 @@ func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
 	joinDiagnostics()
 	got := value.Obj(out.Report["validation"])
 	t.Logf("cargo_controller_finished=%s execution_id=%s", time.Since(started), value.String(got["execution_id"]))
-	if err != nil || !out.Complete || !strings.Contains(value.String(got["output"]), "selected_native_test ... ok") || value.Obj(got["execution_receipt"]) == nil {
+	if err != nil || !out.Complete || !strings.Contains(value.String(got["output"]), "selected_native_test ... ok") || value.Obj(got["execution_receipt"]) == nil || got["process_started"] != true || got["process_joined"] != true || got["deadline_exceeded"] != false || got["canceled"] != false || got["inputs_current"] != true || got["tool_current"] != true || got["exit_status"] != 0 {
 		t.Fatal("real offline Cargo project did not pass through the controller", out, err)
 	}
 	tasksRoot, e := loader.Locations.Path("tasks")

@@ -1555,8 +1555,13 @@ product execution/observation budgets are unchanged. These are fixture-capacity
 allowances, not evidence of shorter live development latency.
 
 The native Cargo smoke parent has its own first command before other packages
-and workflow runtime fixtures. Actual late-run observations showed Cargo and a
-compiler worker in kernel folio waits. Their underlying storage cause is not
-established. Scheduling executes the real offline compilation once with its
-original 20s deadline and all broker/process/receipt checks; it adds no warmup
-or retry. The planner fixture verifies its priority and exact-once coverage.
+and workflow runtime fixtures. Cargo/compiler folio waits exceeded its former
+20s caller allocation even in that first position; ordering was insufficient.
+The positive fixture now starts each fresh task with a 60s caller allocation for
+real offline compilation inside the controller, below the unchanged two-minute
+production governor. A separate blocked native Cargo fixture proves a shorter
+4s caller deadline, started/joined execution, parent/child cleanup, truthful
+terminal receipts and receipt inspection without replay. Existing cancellation,
+deadline and uncertain-execution negatives remain required. No retained task
+budget is renewed. The storage cause remains unproved; there is no warmup or
+retry. The planner fixture verifies priority and exact-once coverage.
