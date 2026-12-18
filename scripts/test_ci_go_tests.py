@@ -50,6 +50,7 @@ def check(report_dir):
             "TestInitialPublicationUnsentRetirementAfterMovement",
             "TestFixCyclesFindingAfterSelectedEditReachesRepair",
             "TestFixCyclesPublicationRecoveryWindows",
+            "TestMalformedLifecycleHistoryRefusesManagerResumeBeforeSDKPreparation",
         )
         source = 'package workflow\nimport "testing"\n'
         for name in isolated:

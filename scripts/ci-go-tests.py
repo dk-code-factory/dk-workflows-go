@@ -50,9 +50,10 @@ def make_plan(catalog, split_package, target_size):
         "TestInitialPublicationUnsentRetirementAfterMovement",
         "TestFixCyclesFindingAfterSelectedEditReachesRepair",
         "TestFixCyclesPublicationRecoveryWindows",
+        "TestMalformedLifecycleHistoryRefusesManagerResumeBeforeSDKPreparation",
     )
-    # Measured boundary and multi-round repair fixtures need separate command
-    # capacity. Retain each whole parent and every subtest under the same bounds.
+    # Measured boundary/repair capacity and bounded SDK startup fixtures need
+    # separate commands. Retain each whole parent/subtest under the same bounds.
     names = [name for name in catalog[split_package] if name not in isolated]
     plan.extend({split_package: [name]} for name in isolated if name in catalog[split_package])
     if names or not catalog[split_package]:
