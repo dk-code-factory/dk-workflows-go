@@ -669,10 +669,6 @@ func TestInitialPublicationMalformedSourceRefRemainsUncertain(t *testing.T) {
 func newInitialSelectedDecisionFixture(t *testing.T, liveSource bool) (*initialFixture, value.Map) {
 	t.Helper()
 	x := newInitialFixture(t)
-	// This selected-evidence pipeline includes real managed semantic work.
-	// Allow its instrumented test observation to finish; product budgets stay
-	// unchanged, and ordinary fixtures keep their existing 30-second monitor.
-	x.f.observationTimeout = 45 * time.Second
 	live := value.Map{"id": 123, "body": "capability snapshot", "updated_at": "2026-12-15T00:00:00Z", "user": value.Map{"id": 7}}
 	api := x.f.api()
 	x.f.apiOverride = func() github.API {

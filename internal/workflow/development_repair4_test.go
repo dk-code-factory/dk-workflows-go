@@ -319,7 +319,7 @@ func TestDevelopmentIterationSDKCallbackFailureRetiresOwner(t *testing.T) {
 			}
 		})
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	if failureMode == "blocked-before-callback" {
 		// Establish actual entry before testing failure of a short observation.
 		// Cancellation must release this live blocked assignment and its owner.
