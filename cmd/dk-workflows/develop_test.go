@@ -552,6 +552,7 @@ func TestDevelopmentAsyncFailureCleanupStopsAndReaps(t *testing.T) {
 }
 
 func TestDevelopmentAsyncStartFailureCleanupIsSafe(t *testing.T) {
+	t.Parallel()
 	stopped := false
 	t.Run("failed-start", func(t *testing.T) {
 		child := exec.Command(filepath.Join(t.TempDir(), "missing-child"))
