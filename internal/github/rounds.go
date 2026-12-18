@@ -39,7 +39,7 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 			return nil, errors.New("ambiguous or stale workflow-run identity")
 		}
 		seenRuns[id] = true
-		rows, err := Pages(ctx, api, fmt.Sprintf("repos/%s/actions/runs/%d/attempts/%d/jobs", p.Repository, id, attempt), "jobs")
+		rows, err := Pages(ctx, api, fmt.Sprintf("repos/%s/actions/runs/%d/jobs?filter=all", p.Repository, id), "jobs")
 		if err != nil {
 			return nil, err
 		}
@@ -50,17 +50,37 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 			// completed workflow with unavailable jobs supplies no validation.
 			pending = true
 		}
+		// A failed-job rerun inherits unaffected successful jobs. Select the
+		// latest execution of each named job across this run's attempts, while
+		// retaining the current aggregate attempt as the round identity.
+		latest := map[string]value.Map{}
+		currentAttempt := false
 		for _, raw := range rows {
 			job := value.Obj(raw)
+			name, jobAttempt := value.String(job["name"]), value.Int(job["run_attempt"])
+			if name == "" || value.Int(job["run_id"]) != id || jobAttempt <= 0 || jobAttempt > attempt || job["head_sha"] != p.Head {
+				return nil, errors.New("stale or unavailable workflow job provenance")
+			}
+			currentAttempt = currentAttempt || jobAttempt == attempt
+			previous := latest[name]
+			if previous != nil && value.Int(previous["run_attempt"]) == jobAttempt {
+				return nil, errors.New("ambiguous duplicate workflow job name/attempt")
+			}
+			if previous == nil || value.Int(previous["run_attempt"]) < jobAttempt {
+				latest[name] = job
+			}
+		}
+		pending = pending || !currentAttempt
+		for _, job := range latest {
 			checkURL, parseErr := url.Parse(value.String(job["check_run_url"]))
 			checkID := 0
 			if parseErr == nil {
 				checkID, _ = strconv.Atoi(checkURL.Path[strings.LastIndex(checkURL.Path, "/")+1:])
 			}
-			if checkID <= 0 || value.Int(job["id"]) <= 0 || job["run_id"] != nil && value.Int(job["run_id"]) != id || job["run_attempt"] != nil && value.Int(job["run_attempt"]) != attempt || !value.Text(job["name"]) || jobs[checkID] != nil {
+			if checkID <= 0 || value.Int(job["id"]) <= 0 || jobs[checkID] != nil {
 				return nil, errors.New("ambiguous workflow job/attempt evidence")
 			}
-			jobs[checkID] = value.Map{"name": job["name"], "workflow": workflow, "run_id": id, "attempt": attempt, "job_id": job["id"], "status": job["status"], "conclusion": job["conclusion"]}
+			jobs[checkID] = value.Map{"name": job["name"], "workflow": workflow, "run_id": id, "attempt": attempt, "job_attempt": job["run_attempt"], "job_id": job["id"], "status": job["status"], "conclusion": job["conclusion"]}
 		}
 	}
 	checks := value.List(snapshot["checks"])
@@ -78,12 +98,35 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 		if job["name"] != check["name"] || job["status"] != check["status"] || job["conclusion"] != check["conclusion"] {
 			pending = true
 		}
-		for _, key := range []string{"workflow", "run_id", "attempt", "job_id"} {
+		for _, key := range []string{"workflow", "run_id", "attempt", "job_attempt", "job_id"} {
 			check[key] = job[key]
 		}
 		delete(jobs, value.Int(check["check_run_id"]))
 	}
-	// Every job in the latest attempts must appear in the exact-head check read.
+	// Successful inherited jobs can be omitted from filter=latest check lists.
+	// Read those exact check identities rather than treating old pending checks
+	// or an arbitrary historical success as current validation.
+	for id, job := range jobs {
+		if value.Int(job["job_attempt"]) >= value.Int(job["attempt"]) {
+			continue
+		}
+		raw, err := api.Call(ctx, "GET", fmt.Sprintf("repos/%s/check-runs/%d", p.Repository, id), nil)
+		if err != nil {
+			return nil, err
+		}
+		check := value.Obj(raw)
+		if value.Int(check["id"]) != id || check["head_sha"] != p.Head || check["name"] != job["name"] || check["status"] != job["status"] || check["conclusion"] != job["conclusion"] || value.Obj(check["app"])["slug"] != "github-actions" {
+			return nil, errors.New("inherited job lacks matching exact-head check evidence")
+		}
+		if check["status"] != "completed" || check["conclusion"] != "success" {
+			pending = true
+			continue
+		}
+		checks = append(checks, value.Merge(job, value.Map{"check_run_id": id, "bucket": "pass", "app": "github-actions", "app_id": value.Obj(check["app"])["id"], "link": check["html_url"], "startedAt": check["started_at"]}))
+		delete(jobs, id)
+	}
+	snapshot["checks"] = checks
+	// Every selected current job needs matching exact-head check evidence.
 	if len(jobs) > 0 {
 		pending = true
 	}

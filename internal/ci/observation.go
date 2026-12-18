@@ -231,7 +231,7 @@ func (o *Observation) Update(result value.Map, progress func(value.Map)) (value.
 	for _, raw := range value.List(result["checks"]) {
 		check := value.Obj(raw)
 		m := value.Map{}
-		for _, k := range []string{"name", "workflow", "link", "startedAt", "run_id", "attempt", "job_id", "check_run_id", "status_id"} {
+		for _, k := range []string{"name", "workflow", "link", "startedAt", "run_id", "attempt", "job_attempt", "job_id", "check_run_id", "status_id"} {
 			m[k] = check[k]
 		}
 		attempts = append(attempts, m)

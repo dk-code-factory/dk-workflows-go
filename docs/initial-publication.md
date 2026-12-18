@@ -148,6 +148,8 @@ and reads required checks from classic target-branch protection and active
 branch rulesets. A failed check releases a repair only after all observed and
 required checks have terminal dispositions. Pending reruns, missing checks,
 unavailable evidence and unproven job/attempt associations keep editing blocked.
+Partial reruns retain explicitly verified successful jobs from earlier attempts
+of the same run and head; current pending jobs still block the entire round.
 Cancelled or skipped checks cannot establish successful validation. Local-mode
 development uses its resolved local profile without this CI gate; an original
 CI constraint remains binding through later settings changes.

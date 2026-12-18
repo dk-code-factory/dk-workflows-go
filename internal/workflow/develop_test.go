@@ -103,7 +103,10 @@ func (f *issueAlternativeFixture) api() github.API {
 	if f.apiOverride != nil {
 		return f.apiOverride()
 	}
-	return issueAlternativeAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+	return issueAlternativeAPI(func(_ context.Context, method, path string, body value.Map) (any, error) {
+		if method == "POST" && path == "graphql" && strings.Contains(value.String(body["query"]), "requiredStatusChecks") {
+			return value.Map{"data": value.Map{"repository": value.Map{"ref": value.Map{"name": "main", "branchProtectionRule": nil}}}}, nil
+		}
 		if method != "GET" {
 			return nil, errors.New("fixture prohibits external mutations")
 		}
@@ -132,6 +135,16 @@ func (f *issueAlternativeFixture) api() github.API {
 			return value.Map{"id": 7}, nil
 		}
 		if strings.HasPrefix(path, "repos/o/r/pulls?state=all") {
+			return []any{}, nil
+		}
+		switch {
+		case strings.Contains(path, "/check-runs?"):
+			return value.Map{"total_count": 1, "check_runs": []any{value.Map{"id": 1, "name": "fixture", "head_sha": f.tip, "status": "completed", "conclusion": "success", "app": value.Map{"slug": "fixture"}}}}, nil
+		case strings.Contains(path, "/status?"):
+			return value.Map{"total_count": 0, "statuses": []any{}}, nil
+		case strings.HasPrefix(path, "repos/o/r/actions/runs?"):
+			return value.Map{"total_count": 0, "workflow_runs": []any{}}, nil
+		case strings.HasPrefix(path, "repos/o/r/rules/branches/main?"):
 			return []any{}, nil
 		}
 		return nil, fmt.Errorf("unexpected fixture read %s", path)

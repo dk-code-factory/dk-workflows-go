@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -42,15 +43,14 @@ func TestRoundWaitsForAllChecksAndRetainsAttemptsAcrossRestart(t *testing.T) {
 		t.Fatal("failed check released pending sibling", o.Current, err)
 	}
 	deadline := o.Current["deadline"]
-	o.Current["repair_usage"], o.Current["rerun_usage"] = 2, 1
 	if _, err = o.Update(roundResult(head, "failure", 1, "fail", "pass"), nil); err != nil || !o.RepairAllowed() {
 		t.Fatal("terminal failure did not release repair", o.Current, err)
 	}
 	o.Close()
 	options.Timeout = time.Hour
 	o, err = Open(loc, "", "https://github.com/o/r/pull/1", head, options)
-	if err != nil || !value.Equal(o.Current["deadline"], deadline) || value.Int(o.Current["repair_usage"]) != 2 || value.Int(o.Current["rerun_usage"]) != 1 {
-		t.Fatal("restart reset window or budgets", err)
+	if err != nil || !value.Equal(o.Current["deadline"], deadline) {
+		t.Fatal("restart reset observation window", err)
 	}
 	if _, err = o.Update(roundResult(head, "pending", 2, "fail", "pending"), nil); err != nil || o.RepairAllowed() {
 		t.Fatal("old terminal result released rerun", o.Current, err)
@@ -149,6 +149,111 @@ func TestRoundAssignmentOwnershipSurvivesRestart(t *testing.T) {
 	}
 	if err = o.AdmitImplementation("original/repair-2"); err != nil {
 		t.Fatal("new terminal attempt could not admit repair", err)
+	}
+}
+
+func TestRoundRejectsDamagedAssignmentOwnershipOnRestart(t *testing.T) {
+	t.Parallel()
+	for _, field := range []string{"implementation_owner", "implementation_attempts"} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+			head := strings.Repeat("a", 40)
+			loc := storage.Locations{Home: t.TempDir()}
+			o, err := Open(loc, "", "https://github.com/o/r/pull/1", head, Options{Timeout: time.Minute})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = o.Update(roundResult(head, "failure", 1, "fail"), nil); err != nil {
+				t.Fatal(err)
+			}
+			if err = o.AdmitImplementation("original/repair-1"); err != nil {
+				t.Fatal(err)
+			}
+			delete(value.Obj(o.Current["round"]), field)
+			if err = storage.Write(o.Path, o.State); err != nil {
+				t.Fatal(err)
+			}
+			o.Close()
+			if reopened, err := Open(loc, "", "https://github.com/o/r/pull/1", head, Options{Timeout: time.Hour}); err == nil {
+				reopened.Close()
+				t.Fatal("damaged ownership admitted another observation")
+			}
+		})
+	}
+}
+
+func TestRoundContinuationPreservesConsumedDevelopmentAllowances(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	pr, head, run := "https://github.com/o/r/pull/1", strings.Repeat("a", 40), "0123456789abcdef0123456789abcdef"
+	store, err := tasks.New(loc, "github.com/o/r", pr, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.BindDevelopment(ctx, run, "github.com/o/r"); err != nil {
+		t.Fatal(err)
+	}
+	capture := func(name string) tasks.Capture {
+		t.Helper()
+		c, err := tasks.CaptureSpec(ctx, value.Map{"repository": "github.com/o/r", "pr": pr, "task": value.Map{"id": name, "instructions": "Inspect the exact CI round"}, "skill": value.Map{"identity": "fixture:round", "resources": value.Map{}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "governing_inputs_complete": true, "cacheable": false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	options := tasks.StartOptions{Run: run, Cycle: "1", Limits: value.Map{"ci_repairs_per_cycle": 1, "ci_reruns_per_head": 1}}
+	if _, err = store.Start(ctx, capture("original"), options); err != nil {
+		t.Fatal(err)
+	}
+	options.CIRepair = true
+	if _, err = store.Start(ctx, capture("repair"), options); err != nil {
+		t.Fatal(err)
+	}
+	options.CIRepair, options.CIRerun, options.Head = false, true, head
+	if _, err = store.Start(ctx, capture("rerun"), options); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := tasks.NewRepository(loc, "github.com/o/r", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := owner.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := Open(loc, "", pr, head, Options{Timeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = o.Update(roundResult(head, "pending", 1, "fail", "pending"), nil); err != nil {
+		t.Fatal(err)
+	}
+	o.Close()
+	o, err = Open(loc, "", pr, head, Options{Timeout: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+	if _, err = o.Update(roundResult(head, "failure", 1, "fail", "pass"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = o.AdmitImplementation("original/repair"); err != nil {
+		t.Fatal(err)
+	}
+	store, err = tasks.New(loc, "github.com/o/r", pr, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"repair", "rerun"} {
+		options.CIRepair, options.CIRerun = kind == "repair", kind == "rerun"
+		if _, err = store.Start(ctx, capture("second-"+kind), options); err == nil || !strings.Contains(err.Error(), "allowance exhausted") {
+			t.Fatal("continuing observation reset original allowance", kind, err)
+		}
+	}
+	after, err := owner.Read()
+	if err != nil || !value.Equal(before["runs"], after["runs"]) || !value.Equal(before["go_development_reservations"], after["go_development_reservations"]) {
+		t.Fatal("round continuation changed consumed original budgets", before, after, err)
 	}
 }
 

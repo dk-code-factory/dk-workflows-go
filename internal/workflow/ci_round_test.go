@@ -27,7 +27,7 @@ func fixtureRound(head string, attempt int, pending bool) ([]any, []any, []any) 
 		}
 		id := attempt*100 + n
 		checks = append(checks, value.Map{"id": id, "head_sha": head, "name": name, "status": status, "conclusion": conclusion, "app": value.Map{"slug": "github-actions", "id": 7}})
-		jobs = append(jobs, value.Map{"id": id, "run_id": 11, "run_attempt": attempt, "name": name, "status": status, "conclusion": conclusion, "check_run_url": fmt.Sprintf("https://api.github.com/repos/o/r/check-runs/%d", id)})
+		jobs = append(jobs, value.Map{"id": id, "run_id": 11, "run_attempt": attempt, "head_sha": head, "name": name, "status": status, "conclusion": conclusion, "check_run_url": fmt.Sprintf("https://api.github.com/repos/o/r/check-runs/%d", id)})
 	}
 	status := "completed"
 	if pending {

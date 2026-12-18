@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -35,6 +36,11 @@ func validateRound(round value.Map) error {
 		if err != nil || id <= 0 || !ok || n < 1 || n != float64(int(n)) {
 			return errors.New("damaged retained CI run attempt")
 		}
+	}
+	owner, ownerPresent := round["implementation_owner"]
+	attempts, attemptsPresent := round["implementation_attempts"]
+	if ownerPresent != attemptsPresent || ownerPresent && (!value.Text(owner) || len(value.String(attempts)) != 64 || strings.Trim(value.String(attempts), "0123456789abcdef") != "") {
+		return errors.New("damaged CI implementation ownership; restore without resetting")
 	}
 	return nil
 }
@@ -132,6 +138,9 @@ func (o *Observation) AdmitImplementation(owner string) error {
 		return errors.New("current terminal CI round required for implementation")
 	}
 	round := value.Obj(o.Current["round"])
+	if err := validateRound(round); err != nil {
+		return err
+	}
 	attempts := value.MustDigest(round["attempts"])
 	if round["implementation_attempts"] == attempts && round["implementation_owner"] != nil && round["implementation_owner"] != owner {
 		return errors.New("previous implementation round must be published and observed before another repair assignment")
