@@ -51,6 +51,7 @@ def check(report_dir):
             "TestFixCyclesFindingAfterSelectedEditReachesRepair",
             "TestFixCyclesPublicationRecoveryWindows",
             "TestMalformedLifecycleHistoryRefusesManagerResumeBeforeSDKPreparation",
+            "TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
         )
         source = 'package workflow\nimport "testing"\n'
         for name in isolated:
