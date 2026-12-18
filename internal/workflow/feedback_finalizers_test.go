@@ -281,33 +281,42 @@ func TestFeedbackFinalizersRestartKeepsOriginalAllowancesAndProofs(t *testing.T)
 func TestFeedbackFinalizersRecoverLostReplyWithoutResend(t *testing.T) {
 	f := newFeedbackFixture(t)
 	f.startWithCorrectSource()
+	f.selectReplyOnly()
+	f.comments, f.reviews = []any{}, []any{}
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	options["finalizers"] = value.List(options["finalizers"])[2:]
 	f.loseReply = true
 	status, err := f.x.f.run(nil)
-	if err != nil || iterationReport(status)["iteration_complete"] == true || f.replies != 1 || f.resolved {
+	if err != nil || iterationReport(status)["iteration_complete"] == true || f.replies != 1 || f.edits != 0 || f.resolutions != 0 || f.resolved {
 		t.Fatal("post-send uncertainty not retained", status, err, f.replies, f.resolved)
 	}
 	calls := value.Clone(f.x.f.calls)
 	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 3 || f.resolutions != 1 || !value.Equal(calls, f.x.f.calls) {
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.edits != 0 || f.resolutions != 1 || !f.resolved || !value.Equal(calls, f.x.f.calls) {
 		t.Fatal("lost-response recovery replayed native work or original reply", status["error"], err, f.replies, f.resolutions, calls, f.x.f.calls)
 	}
+	checkedProof := false
 	for _, operation := range feedbackJournal(t, f) {
 		approved := value.Obj(value.Obj(operation["request"])["approved"])
-		if approved["feedback_identity"] != "comments:101" || approved["kind"] != "reply-comment" {
+		if approved["feedback_identity"] != "thread:TH1" || approved["kind"] != "reply-inline" {
 			continue
 		}
+		checkedProof = true
 		proof := value.Obj(approved["feedback_proof"])
 		ctx := context.WithValue(context.WithValue(context.Background(), fixRefreshKey{}, true), fixLifecycleKey{}, f.x.f.last.Engine.Lifecycle)
 		if err := f.x.f.last.validateSemanticProof(ctx, proof); err != nil {
 			t.Fatal("current selected reply finalizer proof rejected", err)
 		}
-		original := value.Obj(f.comments[0])["body"]
-		value.Obj(f.comments[0])["body"] = "Changed relevant author feedback requires a refreshed selected reply answer."
+		original := value.Obj(f.inline[0])["body"]
+		value.Obj(f.inline[0])["body"] = "Changed relevant author feedback requires a refreshed selected reply answer."
 		err := f.x.f.last.validateSemanticProof(ctx, proof)
-		value.Obj(f.comments[0])["body"] = original
+		value.Obj(f.inline[0])["body"] = original
 		if err == nil || !strings.Contains(err.Error(), "consumed inputs changed") {
 			t.Fatal("changed feedback retained a stale selected reply finalizer proof", err)
 		}
+	}
+	if !checkedProof {
+		t.Fatal("lost-response recovery did not retain the selected inline answer proof")
 	}
 }
 
