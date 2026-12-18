@@ -105,8 +105,8 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 	return nil
 }
 
-// Unstructured feedback remains a native leaf with its original preflight,
-// capture, completion evidence and retry authority.
+// Managed feedback uses its controller; generated semantic assessments and
+// standalone unstructured feedback retain native-leaf preflight and evidence.
 func (e *Engine) isController(request Request) bool {
 	skill := config.CanonicalSkill(request.Invocation.Skill)
 	if request.feedbackSemantic {

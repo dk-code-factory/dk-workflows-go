@@ -13,7 +13,11 @@ replacement suppresses the replaced reply prompt; reply-scoped prerequisites
 still apply, while repository wording instructions do not govern replies.
 
 Selected description, prose and commit assessments have their own current native
-output and verification. Commit assessment includes the complete commit series,
+output and verification. Independent verifiers receive the producer's captured
+invocation, effective options and resolved behavior matched to the original
+fingerprint. They assess those requirements with a separate read-only role.
+Mandatory current description metadata remains selected even with an explicit
+input selector. Commit assessment includes the complete commit series,
 including inherited commits. Decision finalizers use the repository-decision
 controller and its current coverage; validation finalizers use real current
 controller receipts. Missing or unsuccessful selected work keeps the PR draft.

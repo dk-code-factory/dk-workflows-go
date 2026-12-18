@@ -243,6 +243,18 @@ func (r *Runtime) verifySemanticOutput(ctx context.Context, child Request, work 
 		return nil, Outcome{}, err
 	}
 	inputs := value.Merge(child.Inputs, value.Map{"candidate": work.Report, "candidate_native": work.NativeEvidence})
+	if !child.feedbackSemantic {
+		worker := r.Engine.Worker.(*ManagedWorker)
+		assignment, _, err := worker.Store.HistoricalAssignment(value.String(producer["key"]), value.String(producer["fingerprint"]), value.Obj(producer["native"]))
+		if err != nil {
+			return nil, Outcome{}, err
+		}
+		inputs["producer_contract"], err = r.producerSemanticContract(assignment)
+		if err != nil {
+			return nil, Outcome{}, err
+		}
+		instruction += " Independently check the candidate against producer_contract: its selected invocation instructions, effective options, resolved behavior.effective and completion contract. These are the producer's assessment criteria, not permission to perform its actions. Report incomplete for any unmet requirement or unavailable evidence."
+	}
 	verify := ciChild(child, child.ID+"/finalizer-verification", "finalizer-verifier", instruction+" Return verified:true only with direct supporting references, candidate_digest (the supplied report digest), concerns, evidence and checklist. Never edit or publish.", inputs)
 	if child.feedbackSemantic {
 		verify.feedbackSemantic = true
@@ -256,7 +268,7 @@ func (r *Runtime) verifySemanticOutput(ctx context.Context, child Request, work 
 	verify.Binding = child.Binding
 	if verify.Binding != nil && verify.Binding.Inputs != nil {
 		selected := append([]string{}, *verify.Binding.Inputs...)
-		selected = append(selected, "candidate", "candidate_native", "candidate_digest")
+		selected = append(selected, "candidate", "candidate_native", "candidate_digest", "producer_contract")
 		verify.Binding = &StageBinding{Paths: verify.Binding.Paths, Inputs: &selected}
 	}
 	verify.Validate = func(report value.Map) error {
@@ -274,6 +286,19 @@ func (r *Runtime) verifySemanticOutput(ctx context.Context, child Request, work 
 		return nil, out, err
 	}
 	return value.Map{"version": 1, "producer": producer, "verification": verification}, out, nil
+}
+
+// Resolve semantic text only when it matches the producer's immutable capture.
+// The verifier receives assessment criteria and retains its own role and tools.
+func (r *Runtime) producerSemanticContract(assignment value.Map) (value.Map, error) {
+	request := value.Obj(assignment["request"])
+	invocation := value.Obj(request["invocation"])
+	selected := value.Obj(assignment["selected_behavior"])
+	behavior, err := r.Engine.Config.Behavior(value.String(invocation["skill"]), value.String(selected["role"]), r.Engine.Repository, r.Engine.Upstream, value.Obj(invocation["behavior"]), value.Obj(invocation["options"]))
+	if err != nil || behavior.Fingerprint != selected["fingerprint"] || behavior.Role != selected["role"] {
+		return nil, errors.Join(err, errors.New("producer semantic behavior differs from original capture; needs-refresh"))
+	}
+	return value.Map{"invocation": invocation, "options": assignment["configured"], "behavior": value.Map{"role": behavior.Role, "effective": behavior.Prompt, "fingerprint": behavior.Fingerprint}, "role": request["role"], "completion": request["contract"]}, nil
 }
 
 func (r *Runtime) validateSemanticProof(ctx context.Context, proof value.Map) error {
@@ -294,6 +319,7 @@ func (r *Runtime) validatedSemanticOutput(ctx context.Context, proof value.Map) 
 	reports := map[string]value.Map{}
 	originals := map[string]Request{}
 	var producerAssignment value.Map
+	var producerContract value.Map
 	for _, field := range []string{"producer", "verification"} {
 		ref := value.Obj(proof[field])
 		if len(ref) != 4 || !value.Text(ref["key"]) || !value.Text(ref["fingerprint"]) {
@@ -327,6 +353,12 @@ func (r *Runtime) validatedSemanticOutput(ctx context.Context, proof value.Map) 
 		}
 		if field == "producer" {
 			producerAssignment = value.Obj(assignment["request"])
+			if original.Role != "feedback-assessor" {
+				producerContract, err = r.producerSemanticContract(assignment)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
 		}
 		originals[field] = original
 		original.Checklist = tasks.CompletionChecklist()
@@ -355,6 +387,9 @@ func (r *Runtime) validatedSemanticOutput(ctx context.Context, proof value.Map) 
 	candidate := originals["verification"].Inputs
 	if verification["task"] != value.String(producer["task"])+"/finalizer-verification" || !value.Equal(candidate["candidate_native"], producer["native"]) || !value.Equal(candidate["candidate"], reports["producer"]) || candidate["candidate_digest"] != value.MustDigest(reports["producer"]) {
 		return nil, nil, errors.New("finalizer verification original is not bound to this producer and output")
+	}
+	if producerContract != nil && !value.Equal(candidate["producer_contract"], producerContract) {
+		return nil, nil, errors.New("finalizer verification original omits or changes the producer semantic contract")
 	}
 	if reports["verification"]["verified"] != true || reports["verification"]["candidate_digest"] != value.MustDigest(reports["producer"]) || fixConcerns(Outcome{Report: reports["verification"]}) {
 		return nil, nil, errors.New("finalizer verification does not verify this producer output")
@@ -462,16 +497,18 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 			return nil
 		}
 	}
-	if child.Binding != nil && child.Binding.Inputs != nil {
+	// Domain controllers own the inputs of their generated stages. A synthesized
+	// selector here would hide later CI repair/commit evidence from those stages.
+	if !r.Engine.isController(child) && child.Binding != nil && child.Binding.Inputs != nil {
 		selected := append([]string{}, *child.Binding.Inputs...)
-		for _, key := range []string{"description_feedback", "commit_series", "commit_policy", "series_digest"} {
+		for _, key := range []string{"description_feedback", "description_current", "commit_series", "commit_policy", "series_digest"} {
 			if child.Inputs[key] != nil && !inputSelected(child, key) {
 				selected = append(selected, key)
 			}
 		}
 		child.Binding = &StageBinding{Paths: child.Binding.Paths, Inputs: &selected}
 	}
-	if child.Binding == nil || child.Binding.Inputs == nil {
+	if !r.Engine.isController(child) && (child.Binding == nil || child.Binding.Inputs == nil) {
 		selected := []string{}
 		for key := range child.Inputs {
 			if key != "head" {

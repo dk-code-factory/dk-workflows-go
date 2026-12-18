@@ -311,10 +311,11 @@ func TestFeedbackFinalizersReplyCannotBorrowAddressSuccess(t *testing.T) {
 }
 
 func TestFeedbackFinalizersRequiredVerificationBlocksPublication(t *testing.T) {
-	for _, failure := range []string{"verification", "unknown-controller", "reply-capability"} {
+	for _, failure := range []string{"verification", "unknown-controller", "reply-capability", "producer-contract"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newFeedbackFixture(t)
 			f.startWithCorrectSource()
+			checkedContract := false
 			switch failure {
 			case "verification":
 				f.failVerification = true
@@ -332,6 +333,24 @@ func TestFeedbackFinalizersRequiredVerificationBlocksPublication(t *testing.T) {
 				if err = storage.Write(path, raw); err != nil {
 					t.Fatal(err)
 				}
+			case "producer-contract":
+				f.selectDescriptionContract()
+				previous := f.x.f.semanticReport
+				f.x.f.semanticReport = func(id string, report value.Map) value.Map {
+					report = previous(id, report)
+					inputs := value.Obj(f.x.f.observed[id]["inputs"])
+					if !strings.HasSuffix(id, "/finalizer-verification") && inputs["description_feedback"] != nil {
+						value.Obj(report["fields"])["title"] = "Violates the selected title requirement"
+					}
+					if contract := value.Obj(inputs["producer_contract"]); contract != nil {
+						checkedContract = strings.Contains(value.String(value.Obj(contract["invocation"])["instructions"]), descriptionTitleRule) && value.Obj(contract["behavior"])["effective"] == descriptionBehaviorRule
+						if checkedContract && value.Obj(value.Obj(inputs["candidate"])["fields"])["title"] != "Return the requested answer" {
+							report["verified"] = false
+							report["concerns"] = []any{"The candidate violates the selected title requirement."}
+						}
+					}
+					return report
+				}
 			}
 			status, err := f.x.f.run(nil)
 			if err != nil || iterationReport(status)["iteration_complete"] == true || f.replies != 0 || f.edits != 0 || f.resolved {
@@ -346,8 +365,20 @@ func TestFeedbackFinalizersRequiredVerificationBlocksPublication(t *testing.T) {
 					t.Fatal("reply-specific setup blocker was bypassed or lost its retained diagnostic", status, marshalErr)
 				}
 			}
+			if failure == "producer-contract" && !checkedContract {
+				t.Fatal("independent verifier never checked the actual selected producer contract", status["error"])
+			}
 		})
 	}
+}
+
+const descriptionTitleRule = "The title must be exactly 'Return the requested answer'."
+const descriptionBehaviorRule = "Preserve unrelated current body sections and independently substantiate the requested change."
+
+func (f *feedbackFixture) selectDescriptionContract() {
+	f.comments, f.reviews, f.inline = []any{}, []any{}, []any{}
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-pr-description", "instructions": descriptionTitleRule, "options": value.Map{"update_title": true, "update_body": true}, "behavior": value.Map{"default": value.Map{"override": descriptionBehaviorRule}}}, value.Map{"skill": "dk-workflows:dk-pr-publish"}}
 }
 
 func TestFeedbackItemsKeepCompleteLocationsAndStableIdentities(t *testing.T) {
@@ -664,9 +695,34 @@ func TestFeedbackFinalizersPreserveExternalDescriptionSections(t *testing.T) {
 	f := newFeedbackFixture(t)
 	f.startWithCorrectSource()
 	f.selectReplyOnly()
-	f.comments, f.reviews, f.inline = []any{}, []any{}, []any{}
-	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
-	options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-pr-description"}, value.Map{"skill": "dk-workflows:dk-pr-publish"}}
+	f.selectDescriptionContract()
+	f.x.f.beforeDevelop = func(r *Runtime) {
+		finalize := r.Engine.Finalize
+		r.Engine.Finalize = func(ctx context.Context, request Request) (Outcome, error) {
+			if request.Invocation.Skill == "dk-workflows:dk-pr-description" {
+				selected := []string{}
+				request.Binding = &StageBinding{Inputs: &selected}
+			}
+			return finalize(ctx, request)
+		}
+	}
+	verifiedContracts := 0
+	f.x.f.nativeCall = func(_ context.Context, id string, native agents.Request) error {
+		if !strings.Contains(id, "/finalizers/0/work/finalizer-verification") {
+			return nil
+		}
+		payload, err := value.Object([]byte(native.Prompt[strings.IndexByte(native.Prompt, '{'):]))
+		if err != nil {
+			return err
+		}
+		contract := value.Obj(value.Obj(payload["inputs"])["producer_contract"])
+		invocation, options, behavior := value.Obj(contract["invocation"]), value.Obj(contract["options"]), value.Obj(contract["behavior"])
+		if payload["role"] != "finalizer-verifier" || payload["skill"] != "" || !strings.Contains(native.Agent.Instructions, "Independently check the candidate against producer_contract") || invocation["skill"] != "dk-workflows:dk-pr-description" || !strings.Contains(value.String(invocation["instructions"]), descriptionTitleRule) || options["update_title"] != true || options["update_body"] != true || behavior["effective"] != descriptionBehaviorRule || behavior["fingerprint"] != value.Hash([]byte(descriptionBehaviorRule)) {
+			return fmt.Errorf("independent native verifier lost selected producer semantics: %v", contract)
+		}
+		verifiedContracts++
+		return nil
+	}
 	const section = "\n\n## Maintainer notes\nPreserve this unrelated external section.\n"
 	previous := f.x.f.semanticReport
 	f.x.f.semanticReport = func(id string, report value.Map) value.Map {
@@ -703,6 +759,9 @@ func TestFeedbackFinalizersPreserveExternalDescriptionSections(t *testing.T) {
 		t.Fatal("own description effect did not converge on unchanged restart", status["error"], err, calls, f.x.f.calls, f.edits)
 	}
 	checkHistoricalDescriptionOriginals(t, f)
+	if verifiedContracts != 2 {
+		t.Fatal("description verification did not retain independent contract checks and unchanged restart", verifiedContracts)
+	}
 }
 
 func checkHistoricalDescriptionOriginals(t *testing.T, f *feedbackFixture) {

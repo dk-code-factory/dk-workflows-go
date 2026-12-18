@@ -1594,7 +1594,12 @@ original source projection by their journal identities; pending exact
 actor/body matches permit reconciliation without asserting successful delivery.
 
 Selected description, prose and full-series commit finalizers execute their own
-managed assignments and independent verification. Commit assessment first runs
+managed assignments and independent verification. Nonfeedback verifiers consume
+the producer's original invocation, effective options and resolved semantic
+behavior matched to its captured fingerprint. These are assessment criteria;
+the verifier retains its separate read-only role. Explicit input selectors keep
+the mandatory current description metadata through both preparation and execution.
+Commit assessment first runs
 the existing deterministic whole-series policy validator and consumes every
 reachable commit. Decision and validation finalizers consume their existing
 current domain-controller proofs. Unknown domain-controller completion contracts
