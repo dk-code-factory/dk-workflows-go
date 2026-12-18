@@ -40,16 +40,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: ./.github/actions/setup-go
         with:
           go-version: ${{ matrix.go }}
       - name: Formatting
+        id: formatting
         run: |
+          go run ./cmd/ci-format-patch > "$RUNNER_TEMP/format-patch.json"
           files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
           if [ -n "$files" ]; then
             printf '%s\n' "$files"
             exit 1
           fi
+      - name: Retain remote formatting patch
+        if: failure() && steps.formatting.outcome == 'failure' && matrix.os == 'ubuntu-latest' && matrix.go == 'stable'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dk-format-patch
+          path: ${{ runner.temp }}/format-patch.json
+          retention-days: 7
       - run: go mod download
       - run: go mod verify
       - name: Run tests

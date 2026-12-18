@@ -1,0 +1,180 @@
+package workflow
+
+import (
+ "archive/zip"
+ "bytes"
+ "context"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+
+ "github.com/dk-code-factory/dk-workflows-go/internal/github"
+ "github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+ "github.com/dk-code-factory/dk-workflows-go/internal/publication"
+ "github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+ "github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+type repairEvidenceAPI struct {github.API; read func(context.Context,string,int)([]byte,bool,error); call func(context.Context,string,string,value.Map)(any,error)}
+func (a repairEvidenceAPI) CIResource(ctx context.Context,path string,limit int)([]byte,bool,error){return a.read(ctx,path,limit)}
+func (a repairEvidenceAPI) Call(ctx context.Context,method,path string,body value.Map)(any,error){if a.call!=nil{return a.call(ctx,method,path,body)};return a.API.Call(ctx,method,path,body)}
+
+func newCIRepairFixture(t *testing.T,kind string) *initialFixture {
+ t.Helper()
+ x:=newInitialFixture(t)
+ x.f.iterationOptions=developmentIterationOptions([]any{},[]any{value.Map{"skill":"dk-workflows:dk-ci","options":value.Map{"timeout_seconds":30,"poll_interval_seconds":1}}})
+ x.f.iterationEffects=[]fileEffect{{Kind:"add",Path:"repair.go",Content:"package first\n",Mode:0644}}
+ x.ci=func(head string)([]any,[]any,[]any){
+  checks,runs,jobs:=fixtureRound(head,1,false)
+  if _,err:=tasks.Git(context.Background(),x.remote,"show",head+":repair.go");err==nil {value.Obj(checks[0])["conclusion"]="success";value.Obj(jobs[0])["conclusion"]="success";value.Obj(runs[0])["conclusion"]="success"}
+  return checks,runs,jobs
+ }
+ previous:=x.f.runtimeSetup
+ x.f.runtimeSetup=func(r *Runtime)error{
+  if err:=previous(r);err!=nil||r.PR==""{return err}
+  base:=r.API
+  r.API=repairEvidenceAPI{API:base,read:func(_ context.Context,path string,limit int)([]byte,bool,error){if !strings.HasSuffix(path,"/logs")||limit>16<<10 {return nil,false,errors.New("unexpected evidence resource")};return []byte("FAIL TestRegression: wrong result\n"),false,nil},call:func(ctx context.Context,method,path string,body value.Map)(any,error){
+   if path=="repos/o/r/actions/jobs/100" {
+    head,err:=gitstate.Resolve(ctx,x.remote,"refs/heads/dk-workflows/"+x.f.id,"commit");if err!=nil{return nil,err}
+    return value.Map{"id":100,"run_id":11,"run_attempt":1,"head_sha":head,"name":"failed","status":"completed","conclusion":"failure","steps":[]any{value.Map{"name":"TestRegression","number":3,"conclusion":"failure"}}},nil
+   }
+   if strings.Contains(path,"/artifacts?"){return value.Map{"total_count":0,"artifacts":[]any{}},nil}
+   return base.Call(ctx,method,path,body)
+  }}
+  return nil
+ }
+ x.f.semanticReport=func(id string,report value.Map)value.Map{
+  if strings.HasSuffix(id,"/diagnosis") {
+   evidence:=value.Obj(value.Obj(x.f.observed[id]["inputs"])["ci_failure_evidence"])
+   failure:=value.Obj(value.List(evidence["failures"])[0])
+   report["diagnoses"]=[]any{value.Map{"name":failure["name"],"kind":kind,"reason":"TestRegression fails with wrong result in the supplied log.","named_failures":[]any{"TestRegression"},"references":[]any{failure["log_ref"]}}}
+  }
+  return report
+ }
+ return x
+}
+func TestCIRepairPublishesAndValidatesNewExactHead(t *testing.T){
+ t.Parallel()
+ x:=newCIRepairFixture(t,"code")
+ status,err:=x.f.run(nil)
+ if err!=nil {t.Fatal(status,err,x.f.calls)}
+ iteration:=value.Obj(iterationReport(status)["iteration"])
+ report:=value.Obj(iteration["report"])
+ tasksOut:=value.List(report["tasks"])
+ if len(tasksOut)!=1 || value.Obj(value.Obj(tasksOut[0])["report"])["complete"]!=true {t.Fatal("new exact-head CI did not complete",status)}
+ head,err:=gitstate.Resolve(context.Background(),x.remote,"refs/heads/dk-workflows/"+x.f.id,"commit");if err!=nil {t.Fatal(err)}
+ data,err:=tasks.Git(context.Background(),x.remote,"show",head+":repair.go");if err!=nil||string(data)!="package first\n"{t.Fatal(string(data),err,status)}
+ if head==value.Obj(x.created["head"])["sha"] {t.Fatal("CI repair did not publish a new head")}
+ if value.Obj(value.Obj(value.Obj(tasksOut[0])["report"])["ci"])["head"]!=head {t.Fatal("successful CI used old head",status)}
+ observed:=false
+ for id,input:=range x.f.observed {
+  if strings.HasSuffix(id,"/implementation")&&strings.Contains(id,"/ci-repair/"){
+   evidence:=value.Obj(value.Obj(input["inputs"])["ci_failure_evidence"])
+   failure:=value.Obj(value.List(evidence["failures"])[0]);observed=failure["logs"]=="FAIL TestRegression: wrong result\n"&&len(value.List(failure["failed_steps"]))==1
+  }
+ }
+ if !observed{t.Fatal("focused repair lacked named relevant logs")}
+ found:=false
+ for _,operation:=range repairOperations(t,x) {if value.Obj(operation["request"])["kind"]=="ci-repair-push" {found=operation["status"]=="verified"}}
+ if !found{t.Fatal("repair push lacks verified journal receipt")}
+ if err=x.f.last.Engine.Lifecycle.InspectPolicies(context.Background(),func(m value.Map)error{if len(value.Obj(value.Obj(m["go_ci_repairs"])["rounds"]))!=1{return errors.New("repair budget was not retained on original request")};return nil});err!=nil{t.Fatal(err)}
+}
+func TestCIRepairUnknownAndUnavailableLogsRemainIncomplete(t *testing.T){
+ for _,unavailable:=range []bool{false,true}{
+  t.Run(fmt.Sprint(unavailable),func(t *testing.T){
+   x:=newCIRepairFixture(t,"unknown")
+   if unavailable {previous:=x.f.runtimeSetup;x.f.runtimeSetup=func(r *Runtime)error{if err:=previous(r);err!=nil||r.PR==""{return err};a:=r.API.(repairEvidenceAPI);a.read=func(context.Context,string,int)([]byte,bool,error){return nil,false,errors.New("logs expired")};r.API=a;return nil}}
+   status,err:=x.f.run(nil)
+   if err!=nil||iterationReport(status)["iteration_complete"]!=false||!strings.Contains(fmt.Sprint(status),"CI repair incomplete") {t.Fatal(status,err)}
+   if _,err=os.Stat(filepath.Join(x.f.last.Directory,"repair.go"));!os.IsNotExist(err){t.Fatal("incomplete diagnosis edited source",err)}
+  })
+ }
+}
+func zippedFormat(t *testing.T,patch remoteFormatPatch)[]byte{
+ t.Helper();var b bytes.Buffer;w:=zip.NewWriter(&b);f,err:=w.Create("format-patch.json");if err!=nil{t.Fatal(err)};if err=json.NewEncoder(f).Encode(patch);err!=nil{t.Fatal(err)};if err=w.Close();err!=nil{t.Fatal(err)};return b.Bytes()
+}
+func TestCIRemoteFormattingBindsSourceTreeAndBlob(t *testing.T){
+ t.Parallel()
+ f:=newImplementationFixture(t)
+ head,err:=gitstate.Resolve(context.Background(),f.directory,"HEAD","commit");if err!=nil{t.Fatal(err)}
+ tree,err:=gitstate.Resolve(context.Background(),f.directory,"HEAD","tree");if err!=nil{t.Fatal(err)}
+ patch:=remoteFormatPatch{Version:1,Head:head,Tree:tree,Effects:[]fileEffect{{Kind:"modify",Path:"modify.go",Expected:value.Hash([]byte("before\n")),ExpectedMode:0644,Content:"after\n",Mode:0644}}}
+ raw:=zippedFormat(t,patch)
+ f.runtime.API=repairEvidenceAPI{read:func(context.Context,string,int)([]byte,bool,error){return raw,false,nil}}
+ evidence:=value.Map{"head":head,"artifacts":[]any{value.Map{"name":"dk-format-patch","expired":false,"size":len(raw),"ref":"artifact"}}}
+ if got,err:=f.runtime.remoteFormatting(context.Background(),evidence);err!=nil||got.Tree!=tree{t.Fatal(got,err)}
+ for _,change:=range []string{"tree","blob","symlink"}{
+  next:=patch
+  next.Effects=append([]fileEffect{},patch.Effects...)
+  if change=="tree" {next.Tree=strings.Repeat("a",40)}else if change=="blob"{next.Effects[0].Expected=strings.Repeat("a",64)}else{next.Effects[0].Path="../modify.go"}
+  raw=zippedFormat(t,next)
+  if got,err:=f.runtime.remoteFormatting(context.Background(),evidence);err==nil{t.Fatal("accepted invalid formatter source",change,got)}
+ }
+}
+
+func TestCIRepairRetainsAndExhaustsOriginalRoundBudget(t *testing.T){
+ t.Parallel()
+ r,_,request:=integrationRuntime(t)
+ var err error
+ r.Effects,err=tasks.New(r.Locations,r.Repository,r.PR,r.Directory);if err!=nil{t.Fatal(err)}
+ pending:=false
+ request=integrationCIRound(t,r,request,&pending)
+ ctx:=context.WithValue(context.Background(),suggestionPolicyKey{},suggestionPolicy{Owner:"dk-workflows:dk-pr-fix",Options:value.Map{"limits":value.Map{"review_cycles":1}}})
+ snapshot:=value.Map{"head":"one","workflows":[]any{value.Map{"run_id":11,"attempt":1}}}
+ first,err:=r.ciRepairRecord(ctx,request,snapshot);if err!=nil{t.Fatal(err)}
+ again,err:=r.ciRepairRecord(ctx,request,snapshot);if err!=nil||!value.Equal(first,again){t.Fatal("resume reset reservation",first,again,err)}
+ for _,change:=range []value.Map{{"head":"two","workflows":snapshot["workflows"]},{"head":"one","workflows":[]any{value.Map{"run_id":11,"attempt":2}}}}{
+  if _,err=r.ciRepairRecord(ctx,request,change);err==nil||!strings.Contains(err.Error(),"exhausted"){t.Fatal("new head/attempt bypassed retained limit",err)}
+ }
+}
+
+func TestCIRerunUsesActualAttemptAndWaitsWithoutEditing(t *testing.T){
+ t.Parallel()
+ x:=newCIRepairFixture(t,"rerun")
+ attempt,sends:=1,0
+ x.ci=func(head string)([]any,[]any,[]any){checks,runs,jobs:=fixtureRound(head,attempt,false);if attempt==2 {value.Obj(checks[0])["conclusion"]="success";value.Obj(jobs[0])["conclusion"]="success";value.Obj(runs[0])["conclusion"]="success"};return checks,runs,jobs}
+ previous:=x.f.runtimeSetup
+ x.f.runtimeSetup=func(r *Runtime)error{
+  if err:=previous(r);err!=nil||r.PR==""{return err}
+  a:=r.API.(repairEvidenceAPI);base:=a.call
+  a.call=func(ctx context.Context,method,path string,body value.Map)(any,error){
+   if path=="repos/o/r/actions/runs/11/rerun-failed-jobs"&&method=="POST"{sends++;attempt++;return nil,nil}
+   if path=="repos/o/r/actions/runs/11"&&method=="GET"{head,err:=gitstate.Resolve(ctx,x.remote,"refs/heads/dk-workflows/"+x.f.id,"commit");return value.Map{"id":11,"head_sha":head,"run_attempt":attempt,"status":"completed"},err}
+   return base(ctx,method,path,body)
+  };r.API=a;return nil
+ }
+ status,err:=x.f.run(nil)
+ if err!=nil||iterationReport(status)["iteration_complete"]!=true||attempt!=2||sends!=1{t.Fatal(status,err,attempt,sends)}
+ if _,err=os.Stat(filepath.Join(x.f.last.Directory,"repair.go"));!os.IsNotExist(err){t.Fatal("rerun edited source",err)}
+ found:=false
+ for _,operation:=range repairOperations(t,x){if value.Obj(operation["request"])["kind"]=="ci-rerun" {found=true};if value.Obj(operation["request"])["kind"]=="ci-rerun" {receipt:=value.Obj(operation["receipt"]);if !value.Equal(receipt["attempt"],2)||receipt["head"]!=value.Obj(x.created["head"])["sha"]{t.Fatal("rerun receipt did not identify actual exact-head attempt",operation)}}}
+ if !found{t.Fatal("rerun receipt missing")}
+}
+func TestCIRemoteFormattingUsesManagedEffectsAndNewHeadCI(t *testing.T){
+ t.Parallel()
+ x:=newCIRepairFixture(t,"format")
+ before:="package first\nfunc Value()int{return 1}\n"
+ after:="package first\n\nfunc Value() int { return 1 }\n"
+ x.f.implementationEffects=[]fileEffect{{Kind:"add",Path:"first.go",Content:before,Mode:0644}}
+ effect:=fileEffect{Kind:"modify",Path:"first.go",Expected:value.Hash([]byte(before)),ExpectedMode:0644,Content:after,Mode:0644}
+ x.f.iterationEffects=[]fileEffect{effect}
+ x.ci=func(head string)([]any,[]any,[]any){checks,runs,jobs:=fixtureRound(head,1,false);if raw,err:=tasks.Git(context.Background(),x.remote,"show",head+":first.go");err==nil&&string(raw)==after {value.Obj(checks[0])["conclusion"]="success";value.Obj(jobs[0])["conclusion"]="success";value.Obj(runs[0])["conclusion"]="success"};return checks,runs,jobs}
+ previous:=x.f.runtimeSetup
+ x.f.runtimeSetup=func(r *Runtime)error{
+  if err:=previous(r);err!=nil||r.PR==""{return err}
+  a:=r.API.(repairEvidenceAPI);base,read:=a.call,a.read
+  a.call=func(ctx context.Context,method,path string,body value.Map)(any,error){if strings.Contains(path,"/artifacts?") {head,err:=gitstate.Resolve(ctx,x.remote,"refs/heads/dk-workflows/"+x.f.id,"commit");return value.Map{"total_count":1,"artifacts":[]any{value.Map{"id":77,"name":"dk-format-patch","size_in_bytes":1000,"expired":false,"workflow_run":value.Map{"head_sha":head}}}},err};return base(ctx,method,path,body)}
+  a.read=func(ctx context.Context,path string,limit int)([]byte,bool,error){if strings.HasSuffix(path,"/77/zip"){head,err:=gitstate.Resolve(ctx,x.remote,"refs/heads/dk-workflows/"+x.f.id,"commit");if err!=nil{return nil,false,err};tree,err:=gitstate.Resolve(ctx,x.remote,head,"tree");if err!=nil{return nil,false,err};return zippedFormat(t,remoteFormatPatch{Version:1,Head:head,Tree:tree,Effects:[]fileEffect{effect}}),false,nil};return read(ctx,path,limit)}
+  r.API=a;return nil
+ }
+ status,err:=x.f.run(nil);if err!=nil{t.Fatal(status,err)}
+ head,err:=gitstate.Resolve(context.Background(),x.remote,"refs/heads/dk-workflows/"+x.f.id,"commit");if err!=nil{t.Fatal(err)}
+ raw,err:=tasks.Git(context.Background(),x.remote,"show",head+":first.go");if err!=nil||string(raw)!=after{t.Fatal("remote formatter patch was not published",string(raw),err,status)}
+ rows,err:=x.f.last.Effects.SourceEdits("");if err!=nil||len(rows)!=1||value.Obj(rows[0]["observation"])["disposition"]!="applied"{t.Fatal("format patch lacks owned managed effect",rows,err,status)}
+}
+
+func repairOperations(t *testing.T,x *initialFixture)[]value.Map {t.Helper();journal,err:=publication.New(x.f.loc,x.f.last.Directory);if err!=nil{t.Fatal(err)};rows,err:=journal.Operations(x.f.last.PR);if err!=nil{t.Fatal(err)};return rows}

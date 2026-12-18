@@ -245,8 +245,8 @@ before a lost manifest update; missing terminal evidence remains uncertain and
 never triggers replay. Damaged/newer history blocks recovery without resetting
 native claims, originals or allowances. At most 64 explicit executions are retained
 per assignment/operation. Historical receipts cannot establish current CI or
-readiness. Automatic push–wait–repair rounds and full development orchestration
-remain unavailable.
+readiness. Managed CI repair rounds are described below; full development
+readiness orchestration remains unavailable.
 
 Semantic completion requires the controller's scope, evidence, validation and
 deliverables checklist. Every item must occur exactly once; completed items need
@@ -322,7 +322,7 @@ the edit and returns `applied-needs-reconciliation` with its receipt. Editing an
 mark-ready boundary gates are independently exercisable foundations;
 compatible external-push integration and explicit initial draft creation are
 enabled. First-draft development now schedules the existing iteration plan;
-automatic validation/repair rounds, later general publication and readiness
+full local rounds, later general publication and readiness
 dispatch remain unavailable and block selected obligations that need them.
 
 Plugin manifests and thin skills are generated in Go from the embedded catalog:
@@ -575,3 +575,28 @@ Owned development edits now pass through [commit preparation](docs/commit-prepar
 before the draft boundary. Go stages through private indexes, validates the whole
 series and journals exact ref/index outcomes. Separately authorized bounded
 rewrites preserve the intended tree and original author/trailer mapping.
+
+Managed development CI observation now diagnoses failed Actions jobs and dispatches
+focused repairs. It collects up to eight failed jobs, 16 KiB per log and 64 KiB
+of logs in total, plus named failed steps and bounded artifact references. The
+native diagnosis must cover each failed check; unavailable logs, unknown failures
+and unsupported external checks leave private recovery details and an incomplete
+workflow. No flake classification waives a check.
+
+Go admits at most three repair/rerun rounds per original development request,
+further restricted by the owning fix workflow's `limits.review_cycles`. Changing
+heads, observer tasks or sessions preserves consumed rounds. Repairs use managed
+source effects, semantic commit preparation and journaled descendant-only pushes
+with an exact old-ref lease. Each resulting head is observed again through the
+round controller. A rerun targets one failed workflow and records its actual next
+attempt; uncertain sends only permit read reconciliation. Earlier iteration work
+that consumed an older head still requires fresh evidence before readiness.
+
+CI can upload a `dk-format-patch` ZIP containing one `format-patch.json`:
+`{"version":1,"head":"<source commit>","tree":"<source Git tree>","effects":[...]}`.
+Effects use the managed `modify` contract: path, original SHA-256 and permission
+mode, replacement content and unchanged mode. The controller verifies the source
+commit/tree, regular-file blobs and modes, then gates the owned effects and tests
+the new pushed head in CI. Archives and decoded patches are limited to 1 MiB and
+64 files. This repository's CI generates that artifact with the Go
+`cmd/ci-format-patch` helper; the CI-assigned formatter does not run locally.

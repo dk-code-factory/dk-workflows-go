@@ -35,6 +35,8 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+ ciFailureRound value.Map // Go-only consumed failure head/attempt fence
+
 	commitController          *Request  // Go-only originating development action, not a native input
 	commitImplementation      value.Map // Go-only completed native implementation generation
 	sourceReassessment        bool      // preparation only; locked task admission still required

@@ -271,7 +271,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 			}
 			effects := f.implementationEffects
-			if strings.Contains(assignment, "/pr-iteration/") {
+			if strings.Contains(assignment, "/pr-iteration/") || strings.Contains(assignment, "/ci-repair/") {
 				effects = f.iterationEffects
 			}
 			if payload["role"] == "implementation" && f.implement {

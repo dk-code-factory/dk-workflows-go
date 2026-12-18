@@ -100,6 +100,7 @@ func (r *Runtime) checkCIRound(ctx context.Context, request Request, admit bool)
 	if err = pin.Check(fresh, true, true, true); err != nil {
 		return err
 	}
+	if expected:=request.ciFailureRound;expected!=nil && (expected["head"]!=snapshot["head"] || !value.Equal(expected["workflows"],snapshot["workflows"])) {return errors.New("CI repair failure attempt changed; needs-refresh")}
 	if _, err = o.Update(snapshot, nil); err != nil {
 		return err
 	}
