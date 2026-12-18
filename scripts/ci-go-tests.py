@@ -83,6 +83,9 @@ def make_plan(catalog, split_package, target_size):
         "TestCIRepairReconcilesCompatiblePushBeforeReadback",
         "TestCIRepairNativeLeaseRejectionRecoversWithoutResend",
         "TestCIRepairCallbackGitFailureRetiresManagedJob",
+        "TestDevelopmentImplementationSingleSlotNonemptySemanticCatalog",
+        "TestInitialPublicationRecoveryRevalidatesImplementationSelections",
+        "TestManagedImplementationRestrictiveUmask",
     )
     # Multi-round repair parents and measured long source/CI fixtures need
     # separate commands to retain their observation margins when other native

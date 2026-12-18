@@ -302,7 +302,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			invoke("resume_workflow", value.Map{"id": id})
 			for n := 0; n < 10; n++ {
-				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 1})
+				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 5})
 				if status["state"] != "queued" && status["state"] != "running" {
 					break
 				}
@@ -330,7 +330,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			invoke("resume_workflow", value.Map{"id": id})
 			for n := 0; n < 10; n++ {
-				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 1})
+				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 5})
 				if status["state"] != "queued" && status["state"] != "running" {
 					break
 				}

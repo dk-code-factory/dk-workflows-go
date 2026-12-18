@@ -23,7 +23,7 @@ on:
 permissions:
   contents: read
 env:
-  GO_TEST_SHARD_COUNT: '4'
+  GO_TEST_SHARD_COUNT: ${{ (inputs.include-linux-arm64 || inputs.include-macos) && '4' || '8' }}
 concurrency:
   # Keep release verification independent from ordinary CI on the same ref.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -40,13 +40,13 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(format('["ubuntu-latest"{0}{1}]', inputs.include-linux-arm64 && ',"ubuntu-24.04-arm"' || '', inputs.include-macos && ',"macos-26-intel","macos-latest"' || '')) }}
-        go: [stable]
-        shard: [0, 1, 2, 3]
-        include:
-          - {os: ubuntu-latest, go: '1.22.x', shard: 0}
-          - {os: ubuntu-latest, go: '1.22.x', shard: 1}
-          - {os: ubuntu-latest, go: '1.22.x', shard: 2}
-          - {os: ubuntu-latest, go: '1.22.x', shard: 3}
+        go: [stable, '1.22.x']
+        # Keep the existing shard count for the wider native release matrix.
+        shard: ${{ fromJSON((inputs.include-linux-arm64 || inputs.include-macos) && '[0, 1, 2, 3]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
+        exclude:
+          - {os: ubuntu-24.04-arm, go: '1.22.x'}
+          - {os: macos-26-intel, go: '1.22.x'}
+          - {os: macos-latest, go: '1.22.x'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
