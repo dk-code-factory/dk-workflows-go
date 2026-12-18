@@ -80,6 +80,7 @@ def check(report_dir):
             "TestCIRepairCallbackGitFailureRetiresManagedJob",
             "TestDevelopmentImplementationSingleSlotNonemptySemanticCatalog",
             "TestInitialPublicationRecoveryRevalidatesImplementationSelections",
+            "TestManagedImplementationRestrictiveUmask",
         )
         source = 'package workflow\nimport "testing"\n'
         for name in isolated:
