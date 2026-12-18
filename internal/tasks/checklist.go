@@ -374,6 +374,11 @@ func (s *Store) StopCompletion(ctx context.Context, c Capture, round string, acc
 // use its original inputs, rather than replacing them with today's checkout.
 func (s *Store) CapturedAssignment(c Capture) (value.Map, error) {
 	resource := value.Obj(value.Obj(c.Components["inputs"])["assignment"])
+	maintenance := false
+	if resource == nil && value.Obj(c.Components["skill"])["identity"] == "dk-workflows:dk-repo-decisions" {
+		resource = value.Obj(value.Obj(c.Components["inputs"])["investigation"])
+		maintenance = resource != nil
+	}
 	hash := value.String(resource["sha256"])
 	if resource["kind"] != "file" || !workflowHash.MatchString(hash) {
 		return nil, errors.New("missing original captured assignment")
@@ -396,6 +401,18 @@ func (s *Store) CapturedAssignment(c Capture) (value.Map, error) {
 	snapshot, err := value.Object(original)
 	if err != nil {
 		return nil, err
+	}
+	if maintenance {
+		// Read the original controller-owned format in place. This projection
+		// adds no store or rewritten original; all non-input controls remain
+		// governing during the ordinary refresh comparison.
+		task := value.Obj(c.Components["task"])
+		if snapshot["phase"] != "maintenance" || value.Obj(snapshot["input"]) == nil || value.Obj(snapshot["agent"]) == nil || snapshot["policy"] == nil || !strings.HasPrefix(value.String(task["id"]), "repo-decisions/maintenance/") {
+			return nil, errors.New("unsupported original investigation assignment")
+		}
+		controls := value.Merge(snapshot, value.Map{})
+		delete(controls, "input")
+		return value.Map{"request": value.Map{"id": task["id"], "instructions": task["instructions"], "inputs": snapshot["input"]}, "source_files": value.Map{}, "investigation_controls": controls}, nil
 	}
 	if value.Obj(snapshot["request"]) == nil || value.Obj(snapshot["source_files"]) == nil {
 		return nil, errors.New("damaged captured assignment fields")

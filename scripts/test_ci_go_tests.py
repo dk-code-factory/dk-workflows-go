@@ -47,6 +47,13 @@ def check(report_dir):
         isolated = (
             "TestProjectExecutionNativeCargoSmoke",
             "TestInitialPublicationOneShotTerminalAndAncillaryStops",
+            "TestFeedbackFinalizersRepairAllLocationsAndPublish",
+            "TestFeedbackFinalizersRecoverLostReplyWithoutResend",
+            "TestFeedbackFinalizersRequiredVerificationBlocksPublication",
+            "TestFeedbackFinalizersReplyCannotBorrowAddressSuccess",
+            "TestFeedbackFinalizersScopedCodeAndFeedbackRefresh",
+            "TestFeedbackFinalizersAnswerVerificationBlocksResolution",
+            "TestFeedbackFinalizersResolutionRequiresSeparatePermission",
             "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
             "TestInitialPublicationUnsentRetirementAfterMovement",
             "TestFixCyclesFindingAfterSelectedEditReachesRepair",

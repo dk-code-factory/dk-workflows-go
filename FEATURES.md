@@ -86,3 +86,12 @@ completion. See [fix cycles](docs/fix-cycles.md) for recovery and verification l
 - `dk-workflows:dk-repo-onboard`
 - `dk-workflows:dk-repo-decisions`
 - `dk-workflows:dk-validation`
+
+Associated managed fixing also coordinates complete per-item feedback, focused
+repairs and separately verified answers. Selected description, prose, decision,
+full-series commit and validation finalizers retain their own applicable proof.
+The scoped fixing publication stage consumes verified answers/metadata through
+the existing journal, with separate thread-resolution permission and no-resend
+reconciliation. See [feedback and finalizers](docs/feedback-finalizers.md).
+General publication operations and the final readiness transition remain
+incomplete; these scoped completions do not make a draft ready.

@@ -38,6 +38,8 @@ func joinObservedFailure(cause, observation error) error {
 type Request struct {
 	ciFailureRound value.Map // Go-only consumed failure head/attempt fence
 
+	selectedFinalizer bool // Go-owned selection; never supplied by a native result
+
 	commitController          *Request  // Go-only originating development action, not a native input
 	commitImplementation      value.Map // Go-only completed native implementation generation
 	sourceReassessment        bool      // preparation only; locked task admission still required
@@ -100,6 +102,7 @@ type Outcome struct {
 	currentReview         bool
 	currentImplementation bool
 	awaitingPublication   bool
+	reviewFeedback        bool
 	reviewRevision        string
 	validationFailure     bool
 }
@@ -111,6 +114,7 @@ type Handler func(context.Context, Request) (Outcome, error)
 type invocationAncestorsKey struct{}
 
 type Engine struct {
+	Finalize         Handler
 	FixPlan          func(context.Context, Request, func(context.Context, Request) (Outcome, error)) (Outcome, error)
 	DevelopmentGate  func(context.Context, Request) error
 	ReconcileEffects func(context.Context) error
@@ -330,6 +334,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		case "dk-workflows:dk-ci-approve":
 			liveKind = "fork-ci"
 		}
+	}
+	if request.selectedFinalizer || controller && (skill == "dk-workflows:dk-pr-publish" || skill == "dk-workflows:dk-pr-decisions") {
+		liveKind = "finalizer"
 	}
 	liveCheck := liveKind != ""
 	isManaged = isManaged && !controller
@@ -708,6 +715,9 @@ func (e *Engine) executeTask(ctx context.Context, request Request, ancestors []s
 	// Give each invocation its own ancestry before extending the active chain.
 	// Handlers can re-enter Execute, and parallel plans must not share storage.
 	chain := append(append([]string{}, ancestors...), skill)
+	if request.selectedFinalizer && e.Finalize != nil {
+		return e.Finalize(context.WithValue(ctx, invocationAncestorsKey{}, chain), request)
+	}
 	if handler := e.Handlers[skill]; handler != nil && e.isController(request) {
 		if err := e.checkDecisionPolicies(ctx, request); err != nil {
 			return Outcome{ID: request.ID, State: "blocked"}, err
@@ -946,6 +956,8 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 		finalRequest.forkReview = approval
 	}
 	finalRequest.ID += "/finalizers"
+	_, managedFinalizers := e.Worker.(*ManagedWorker)
+	finalRequest.selectedFinalizer = e.Finalize != nil && managedFinalizers && e.Workspace != nil && request.development != nil
 	finalRequest.policyOrigins = nil
 	for _, origin := range request.policyOrigins {
 		finalRequest.policyOrigins = appendPolicyOrigins(finalRequest.policyOrigins, origin+"/finalizers")
@@ -997,6 +1009,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					return
 				}
 				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, development: parent.development, controllerEvidence: parent.controllerEvidence}
+				child.selectedFinalizer = parent.selectedFinalizer && selectedFinalizerSkill(call.Skill)
 				child.forkReview = parent.forkReview
 				child.policyRoot = parent.policyRoot
 				child.policyOrigins = policyChildOrigins(parent, index+n)

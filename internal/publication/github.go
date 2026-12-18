@@ -22,6 +22,7 @@ type Authorizer func(context.Context, string, value.Map) error
 type GitHubPublisher struct {
 	API       github.API
 	Authorize Authorizer
+	ReplyJournal *Journal // resolution consumes a separately verified reply operation
 }
 
 func endpoint(pr string) (string, string, error) {
@@ -245,6 +246,15 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		if len(identical) == 1 {
 			request["existing_reply"] = identical[0]["id"]
 		}
+	case "resolve-thread":
+		if e = p.checkAnsweredThread(ctx, request); e != nil {
+			return nil, nil, e
+		}
+		thread, e := p.thread(ctx, request)
+		if e != nil {
+			return nil, nil, e
+		}
+		expected["thread"] = thread
 	case "request-review":
 		count := 0
 		for _, k := range []string{"reviewers", "team_reviewers"} {
@@ -347,6 +357,22 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 	if !value.Equal(meta, wanted) {
 		return errors.New("PR head or governing metadata changed")
 	}
+	if kind == "resolve-thread" {
+		if e := p.checkAnsweredThread(ctx, request); e != nil {
+			return e
+		}
+		thread, e := p.thread(ctx, request)
+		if e != nil {
+			return e
+		}
+		wanted := value.Obj(expected["thread"])
+		if verified {
+			wanted = value.Merge(wanted, value.Map{"resolved": true})
+		}
+		if !value.Equal(thread, wanted) {
+			return errors.New("answered thread changed before resolution")
+		}
+	}
 	if verified {
 		return nil
 	}
@@ -420,6 +446,11 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 			route = root + "/pulls/" + n + "/comments/" + strconv.Itoa(value.Int(request["parent"])) + "/replies"
 		}
 		return p.API.Call(ctx, "POST", route, value.Map{"body": request["body"]})
+	case "resolve-thread":
+		if value.Obj(expected["thread"])["resolved"] == true {
+			return value.Map{"already_satisfied": true}, nil
+		}
+		return p.API.Call(ctx, "POST", "graphql", value.Map{"query": `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`, "variables": value.Map{"id": request["thread"]}})
 	case "request-review":
 		requested := value.Obj(expected["requested"])
 		satisfied := true
@@ -491,6 +522,12 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 			return nil, errors.New("reply absent or ambiguous; do not resend")
 		}
 		return value.Map{"id": matches[0]["id"], "url": matches[0]["html_url"]}, nil
+	case "resolve-thread":
+		thread, e := p.thread(ctx, request)
+		if e != nil || thread["resolved"] != true {
+			return nil, errors.Join(e, errors.New("thread resolution not observed; do not resend"))
+		}
+		return thread, nil
 	case "request-review":
 		current, e := p.requested(ctx, request)
 		if e != nil {

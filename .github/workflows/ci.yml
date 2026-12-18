@@ -29,7 +29,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Race projects to 56–63m; ARM reached 25m and Go 1.22 took 28m51s.
     # Allow whole-job margin with all command/native deadlines unchanged.
-    timeout-minutes: ${{ (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 80 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 40 || matrix.os == 'ubuntu-24.04-arm' && 35 || 15 }}
+    timeout-minutes: ${{ (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 110 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 40 || matrix.os == 'ubuntu-24.04-arm' && 35 || 15 }}
     strategy:
       fail-fast: false
       matrix:

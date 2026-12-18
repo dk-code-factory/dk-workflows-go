@@ -16,6 +16,7 @@ import (
 type fixDispositionsKey struct{}
 type fixRefreshKey struct{}
 type fixLifecycleKey struct{}
+type feedbackCycleKey struct{}
 
 func completedFixImplementation(ctx context.Context, request Request, store *tasks.Store) (bool, error) {
 	if ctx.Value(fixRefreshKey{}) != true || request.Role != "implementation" || request.commitController != nil || store == nil {
@@ -65,7 +66,9 @@ func projectFixDispositions(ctx context.Context, outcomes []Outcome) []Outcome {
 		out.Report = value.Merge(out.Report, value.Map{})
 		if composite {
 			children = projectFixDispositions(ctx, children)
-			out.Report = aggregate(out.ID, children).Report
+			// Finding projection must retain other controller-owned outputs,
+			// including verified per-item answer references.
+			out.Report = value.Merge(out.Report, aggregate(out.ID, children).Report)
 		} else {
 			remaining := []any{}
 			proofs := []any{}
@@ -189,7 +192,18 @@ func (r *Runtime) fixRevision(ctx context.Context, request Request) (string, err
 	if err != nil {
 		return "", err
 	}
-	return value.MustDigest(value.Map{"head": pin.Pull.Head, "base": pin.Pull.Base, "target": pin.Pull.BaseTip, "tree": tree}), nil
+	var items any
+	var catalog any
+	if ctx.Value(feedbackCycleKey{}) == true {
+		items, err = r.currentFeedbackItems(ctx)
+		if err != nil { return "", err }
+		if r.DecisionWorker != nil {
+			decisions, err := r.decisions(ctx, Request{ID: request.ID + "/current-decision-context", Invocation: config.Invocation{Skill: config.RepoDecisions, Agent: request.Invocation.Agent}, Inputs: value.Map{}})
+			if err != nil { return "", err }
+			catalog = decisions.Report["catalog_snapshot"]
+		}
+	}
+	return value.MustDigest(value.Map{"head": pin.Pull.Head, "base": pin.Pull.Base, "target": pin.Pull.BaseTip, "tree": tree, "feedback": items, "decision_catalog": catalog}), nil
 }
 
 // The outer controller owns automatic continuation under the original fix
@@ -198,6 +212,18 @@ func (r *Runtime) fixRevision(ctx context.Context, request Request) (string, err
 func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(context.Context, Request) (Outcome, error)) (Outcome, error) {
 	if r.Workspace == nil || r.Effects == nil || r.Engine.Lifecycle == nil {
 		return Outcome{ID: request.ID}, errors.New("fix cycles require the original managed stores and workspace")
+	}
+	for _, kind := range []string{"tasks", "finalizers"} {
+		groups, _, err := r.Engine.Config.Plan(request.Invocation.Skill, kind, r.Repository, r.Engine.Upstream, request.Invocation.Options)
+		if err != nil { return Outcome{ID: request.ID}, err }
+		for _, group := range groups {
+			for _, call := range group {
+				switch call.Skill {
+				case "dk-workflows:dk-pr-feedback-read", "dk-workflows:dk-pr-feedback-address", "dk-workflows:dk-pr-feedback-reply", "dk-workflows:dk-pr-description", "dk-workflows:dk-pr-decisions", "dk-workflows:dk-pr-publish":
+					ctx = context.WithValue(ctx, feedbackCycleKey{}, true)
+				}
+			}
+		}
 	}
 	dispositions := map[string]string{}
 	ctx = context.WithValue(ctx, fixDispositionsKey{}, dispositions)
@@ -309,6 +335,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 			continue
 		}
 		out.reviewRevision = after
+		out.reviewFeedback = ctx.Value(feedbackCycleKey{}) == true
 		if validation.ID != "" {
 			out.Report["cycle_validation"] = validation
 		}
@@ -711,5 +738,5 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 // Keep generated validation and verification assignments out of coverage. Only
 // an ordinary selected reviewer can establish current-head code review.
 func selectedFixReviewer(request Request) bool {
-	return request.Role == "reviewer" && request.ReviewerPhase == "" && !strings.Contains(request.ID, "/finding-verification/") && !strings.Contains(request.ID, "/ci-repair/")
+	return request.Role == "reviewer" && request.ReviewerPhase == "" && !strings.Contains(request.ID, "/finding-verification/") && !strings.Contains(request.ID, "/ci-repair/") && !strings.Contains(request.ID, "/feedback-item/") && !strings.Contains(request.ID, "/finalizer-verification")
 }

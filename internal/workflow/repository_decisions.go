@@ -125,6 +125,10 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		}
 		return nil
 	}}
+	if phase == "maintenance" && ctx.Value(fixRefreshKey{}) == true {
+		ctx, err = w.refreshFixMaintenance(ctx, &managed, request)
+		if err != nil { return nil, err }
+	}
 	out, err := managed.Execute(ctx, request)
 	if reservation != nil && errors.Is(err, tasks.ErrReuseRequired) {
 		// Bind the exact original input/controller identity. Rechecking it later is

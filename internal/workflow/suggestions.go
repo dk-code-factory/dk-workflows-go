@@ -32,6 +32,9 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 	}
 	action := value.String(request.Inputs["action"])
 	if action == "" {
+		if _, managed := r.Engine.Worker.(*ManagedWorker); managed && r.Workspace != nil && r.Engine.Lifecycle != nil {
+			return r.addressManagedFeedback(ctx, request, false)
+		}
 		return r.Engine.leaf(ctx, request)
 	}
 	if !strings.HasPrefix(action, "suggestion-") {

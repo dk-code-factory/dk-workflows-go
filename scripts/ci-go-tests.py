@@ -52,6 +52,13 @@ def make_plan(catalog, split_package, target_size):
         plan.append(rest)
     isolated = (
         "TestInitialPublicationOneShotTerminalAndAncillaryStops",
+        "TestFeedbackFinalizersRepairAllLocationsAndPublish",
+        "TestFeedbackFinalizersRecoverLostReplyWithoutResend",
+        "TestFeedbackFinalizersRequiredVerificationBlocksPublication",
+        "TestFeedbackFinalizersReplyCannotBorrowAddressSuccess",
+        "TestFeedbackFinalizersScopedCodeAndFeedbackRefresh",
+        "TestFeedbackFinalizersAnswerVerificationBlocksResolution",
+        "TestFeedbackFinalizersResolutionRequiresSeparatePermission",
         "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
         "TestInitialPublicationUnsentRetirementAfterMovement",
         "TestFixCyclesFindingAfterSelectedEditReachesRepair",

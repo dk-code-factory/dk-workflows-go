@@ -109,5 +109,12 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 // capture, completion evidence and retry authority.
 func (e *Engine) isController(request Request) bool {
 	skill := config.CanonicalSkill(request.Invocation.Skill)
-	return e.Handlers[skill] != nil && (skill != "dk-workflows:dk-pr-feedback-address" || value.String(request.Inputs["action"]) != "")
+	if request.selectedFinalizer && e.Finalize != nil {
+		return true
+	}
+	_, managed := e.Worker.(*ManagedWorker)
+	if skill == "dk-workflows:dk-pr-publish" && (!managed || e.Workspace == nil || e.Lifecycle == nil) {
+		return false
+	}
+	return e.Handlers[skill] != nil && (skill != "dk-workflows:dk-pr-feedback-address" || value.String(request.Inputs["action"]) != "" || managed && e.Workspace != nil && e.Lifecycle != nil)
 }

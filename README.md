@@ -616,3 +616,15 @@ commit/tree, regular-file blobs and modes, then gates the owned effects and test
 the new pushed head in CI. Archives and decoded patches are limited to 1 MiB and
 64 files. This repository's CI generates that artifact with the Go
 `cmd/ci-format-patch` helper; the CI-assigned formatter does not run locally.
+
+Managed associated fixing now coordinates actionable feedback in inline threads,
+review bodies and general comments through the existing focused repair loop.
+Answers need independent verification. Selected finalizers carry their own
+current-input proof, including full-series commit assessment. The scoped fixing
+publisher consumes verified answers and description fields through the retained
+journal; thread resolution additionally needs its own permission and an observed
+verified reply. Own metadata/reply effects refresh affected decision maintenance
+under its original task and allowances before iteration acceptance. Unchanged
+siblings reuse their originals on restart. See
+[feedback and selected finalizers](docs/feedback-finalizers.md). General
+publication dispatch and the final mark-ready gate remain separate work.

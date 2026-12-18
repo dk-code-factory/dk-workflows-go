@@ -1,0 +1,343 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+type feedbackFixture struct {
+	x *initialFixture
+	comments, inline, reviews []any
+	resolved, loseReply, failVerification, failAnswerVerification, failReplyVerification bool
+	replies, resolutions, edits int
+}
+
+func newFeedbackFixture(t *testing.T) *feedbackFixture {
+	t.Helper()
+	x := smallFixFixture(t, "ci")
+	x.ci = nil
+	x.f.inputs["feedback_bindings"] = value.Map{"thread:TH1": value.Map{"paths": []any{"first.go"}}, "comments:101": value.Map{"paths": []any{"first.go"}}, "reviews:201": value.Map{"paths": []any{"first.go"}}}
+	f := &feedbackFixture{x: x}
+	f.comments = []any{value.Map{"id": 101, "body": "General: return two.", "html_url": "https://github.com/o/r/pull/9#issuecomment-101", "user": value.Map{"login": "reviewer"}, "created_at": "2026-12-18T00:00:00Z", "updated_at": "2026-12-18T00:00:00Z", "submitted_at": "2026-12-18T00:00:00Z"}}
+	f.reviews = []any{value.Map{"id": 201, "body": "Review body: return two.", "html_url": "https://github.com/o/r/pull/9#pullrequestreview-201", "user": value.Map{"login": "reviewer"}, "created_at": "2026-12-18T00:00:00Z", "updated_at": "2026-12-18T00:00:00Z", "submitted_at": "2026-12-18T00:00:00Z"}}
+	f.inline = []any{value.Map{"id": 301, "body": "Inline: return two.", "html_url": "https://github.com/o/r/pull/9#discussion_r301", "path": "first.go", "user": value.Map{"login": "reviewer"}, "created_at": "2026-12-18T00:00:00Z", "updated_at": "2026-12-18T00:00:00Z", "submitted_at": "2026-12-18T00:00:00Z"}}
+	base := x.f.apiOverride
+	x.f.apiOverride = func() github.API {
+		api := base()
+		return issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			if method == "GET" && path == "user" {
+				return value.Map{"id": 7, "login": "owner"}, nil
+			}
+			if method == "GET" && strings.HasPrefix(path, "repos/o/r/issues/9/comments?") {
+				return value.Clone(f.comments), nil
+			}
+			if method == "GET" && strings.HasPrefix(path, "repos/o/r/pulls/9/reviews?") {
+				return value.Clone(f.reviews), nil
+			}
+			if method == "GET" && strings.HasPrefix(path, "repos/o/r/pulls/9/comments?") {
+				return value.Clone(f.inline), nil
+			}
+			if method == "PATCH" && path == "repos/o/r/pulls/9" {
+				f.edits++
+				for key, field := range body {
+					x.created[key] = field
+				}
+				return value.Clone(x.created), nil
+			}
+			if method == "POST" && (path == "repos/o/r/pulls/9/comments/301/replies" || path == "repos/o/r/issues/9/comments") {
+				f.replies++
+				id := 400 + f.replies
+				comment := value.Map{"id": id, "body": body["body"], "html_url": fmt.Sprintf("https://github.com/o/r/pull/9#issuecomment-%d", id), "user": value.Map{"login": "owner"}, "created_at": "2026-12-18T00:00:00Z", "updated_at": "2026-12-18T00:00:00Z", "submitted_at": "2026-12-18T00:00:00Z"}
+				if strings.Contains(path, "/replies") {
+					comment["in_reply_to_id"] = 301
+					f.inline = append(f.inline, comment)
+				} else {
+					f.comments = append(f.comments, comment)
+				}
+				if f.loseReply {
+					f.loseReply = false
+					return nil, errors.New("reply response lost after send")
+				}
+				return value.Clone(comment), nil
+			}
+			if method == "POST" && path == "graphql" && !strings.Contains(value.String(body["query"]), "requiredStatusChecks") {
+				query := value.String(body["query"])
+				if strings.Contains(query, "resolveReviewThread") {
+					f.resolutions++
+					f.resolved = true
+					return value.Map{"data": value.Map{"resolveReviewThread": value.Map{"thread": value.Map{"id": "TH1", "isResolved": true}}}}, nil
+				}
+				head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+				if err != nil {
+					return nil, err
+				}
+				pull := value.Map{"url": "https://github.com/o/r/pull/9", "headRefOid": head}
+				if !strings.Contains(query, "reviewThreads(first:") {
+					return value.Map{"data": value.Map{"node": value.Map{"id": "TH1", "isResolved": f.resolved, "pullRequest": pull, "comments": value.Map{"nodes": []any{value.Map{"databaseId": 301}}}}}}, nil
+				}
+				comments := []any{}
+				for _, raw := range f.inline {
+					comment := value.Obj(raw)
+					comments = append(comments, value.Map{"id": fmt.Sprint(comment["id"]), "databaseId": comment["id"], "body": comment["body"], "url": comment["html_url"], "updatedAt": comment["updated_at"], "author": comment["user"]})
+				}
+				thread := value.Map{"id": "TH1", "isResolved": f.resolved, "isOutdated": false, "path": "first.go", "comments": value.Map{"nodes": comments, "pageInfo": value.Map{"hasNextPage": false}}}
+				pull["reviewThreads"] = value.Map{"nodes": []any{thread}, "pageInfo": value.Map{"hasNextPage": false}}
+				return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": pull}}}, nil
+			}
+			return api.Call(ctx, method, path, body)
+		})
+	}
+	x.f.iterationOptions = developmentIterationOptions([]any{
+		value.Map{"skill": "dk-workflows:dk-pr-feedback-address"},
+		value.Map{"instructions": "Independently review current implementation.", "role": "reviewer"},
+	}, []any{
+		value.Map{"skill": "dk-workflows:dk-commit-split"},
+		value.Map{"skill": "dk-workflows:dk-pr-description"},
+		value.Map{"skill": "dk-workflows:dk-pr-feedback-reply"},
+		value.Map{"skill": "dk-workflows:dk-pr-publish"},
+	})
+	previous := x.f.semanticReport
+	x.f.semanticReport = func(id string, report value.Map) value.Map {
+		if previous != nil {
+			report = previous(id, report)
+		}
+		inputs := value.Obj(x.f.observed[id]["inputs"])
+		if strings.HasSuffix(id, "/finalizer-verification") {
+			report["verified"], report["candidate_digest"], report["references"] = !(f.failVerification && strings.Contains(id, "/finalizers/") || f.failAnswerVerification && value.Obj(inputs["feedback_item"]) != nil || f.failReplyVerification && strings.Contains(id, "/finalizers/2/feedback-item/")), inputs["candidate_digest"], []any{"first.go", "source feedback"}
+		} else if item := value.Obj(inputs["feedback_item"]); item != nil {
+			data, _ := os.ReadFile(filepath.Join(x.f.last.Directory, "first.go"))
+			report["feedback_id"], report["reason"], report["references"] = item["id"], "Checked actual source and regression expectation.", []any{"first.go", item["url"]}
+			if string(data) != fixedAnswer {
+				report["disposition"] = "actionable"
+				report["findings"] = []any{value.Map{"path": "first.go", "description": "Return two: " + value.String(item["id"])}}
+			} else {
+				report["disposition"], report["answer"] = "answered", "Addressed: "+value.String(item["id"])
+			}
+		} else if inputs["commit_series"] != nil {
+			report["series_digest"] = inputs["series_digest"]
+		} else if strings.Contains(id, "/finalizers/1/work") {
+			report["fields"] = value.Map{"title": "Return the requested answer", "body": "Return two and preserve regression coverage.\n\nFixes #7\n"}
+		}
+		return report
+	}
+	return f
+}
+
+// The repair scenarios publish the address controller's verified answers.
+// Separate interruption/permission scenarios select the reply finalizer itself.
+func (f *feedbackFixture) publishAddressedAnswers() {
+	fix := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	selected := []any{}
+	for _, raw := range value.List(fix["finalizers"]) {
+		if value.Obj(raw)["skill"] != "dk-workflows:dk-pr-feedback-reply" { selected = append(selected, raw) }
+	}
+	fix["finalizers"] = selected
+}
+
+func (f *feedbackFixture) startWithCorrectSource() {
+	for i := range f.x.f.implementationEffects {
+		if f.x.f.implementationEffects[i].Path == "first.go" { f.x.f.implementationEffects[i].Content = fixedAnswer }
+	}
+}
+
+func TestFeedbackFinalizersRepairAllLocationsAndPublish(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.publishAddressedAnswers()
+
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true {
+		t.Fatal("feedback/finalizer controller did not complete", status["error"], err, f.x.f.calls)
+	}
+	data, err := os.ReadFile(filepath.Join(f.x.f.last.Directory, "first.go"))
+	if err != nil || string(data) != fixedAnswer || f.replies != 3 || f.edits != 1 || f.resolutions != 1 || !f.resolved {
+		t.Fatal("focused source repair or selected journal effects missing", string(data), err, f.replies, f.edits, f.resolutions)
+	}
+	calls := value.Clone(f.x.f.calls)
+	manifest, err := f.x.f.last.Effects.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err = f.x.f.run(&tasks.Continuation{})
+	after, readErr := f.x.f.last.Effects.Read()
+	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, f.x.f.calls) || !value.Equal(manifest["runs"], after["runs"]) || f.replies != 3 || f.edits != 1 || f.resolutions != 1 {
+		t.Fatal("restart duplicated work/effects or reset consumed allowances", status["error"], err, readErr, calls, f.x.f.calls, f.replies)
+	}
+	for _, operation := range feedbackJournal(t, f) {
+		approved := value.Obj(value.Obj(operation["request"])["approved"])
+		if approved["kind"] != "reply-inline" { continue }
+		if err := f.x.f.last.feedbackPayloadMatchesProof(approved); err != nil { t.Fatal("completed source-bound answer rejected", err) }
+		for _, change := range []value.Map{{"parent": 999}, {"path": "another.go"}, {"body": "A different unverified answer"}, {"kind": "reply-comment"}} {
+			if err := f.x.f.last.feedbackPayloadMatchesProof(value.Merge(approved, change)); err == nil { t.Fatal("verified proof admitted a changed answer target/payload", change) }
+		}
+		if err := f.x.f.last.validateSemanticProof(context.Background(), nil); err == nil { t.Fatal("missing required finalizer proof accepted") }
+		proof := value.Clone(approved["feedback_proof"]).(value.Map)
+		value.Obj(value.Obj(proof["producer"])["native"])["hash"] = strings.Repeat("0", 64)
+		if err := f.x.f.last.validateSemanticProof(context.Background(), proof); err == nil { t.Fatal("changed native answer proof accepted") }
+	}
+}
+
+func TestFeedbackFinalizersRecoverLostReplyWithoutResend(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	f.loseReply = true
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] == true || f.replies != 1 || f.resolved {
+		t.Fatal("post-send uncertainty not retained", status, err, f.replies, f.resolved)
+	}
+	calls := value.Clone(f.x.f.calls)
+	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 3 || f.resolutions != 1 || !value.Equal(calls, f.x.f.calls) {
+		t.Fatal("lost-response recovery replayed native work or original reply", status["error"], err, f.replies, f.resolutions, calls, f.x.f.calls)
+	}
+	for _, operation := range feedbackJournal(t, f) {
+		approved := value.Obj(value.Obj(operation["request"])["approved"])
+		if approved["feedback_identity"] != "comments:101" || approved["kind"] != "reply-comment" { continue }
+		proof := value.Obj(approved["feedback_proof"])
+		ctx := context.WithValue(context.WithValue(context.Background(), fixRefreshKey{}, true), fixLifecycleKey{}, f.x.f.last.Engine.Lifecycle)
+		if err := f.x.f.last.validateSemanticProof(ctx, proof); err != nil { t.Fatal("current selected reply finalizer proof rejected", err) }
+		original := value.Obj(f.comments[0])["body"]
+		value.Obj(f.comments[0])["body"] = "Changed relevant author feedback requires a refreshed selected reply answer."
+		err := f.x.f.last.validateSemanticProof(ctx, proof)
+		value.Obj(f.comments[0])["body"] = original
+		if err == nil || !strings.Contains(err.Error(), "consumed inputs changed") { t.Fatal("changed feedback retained a stale selected reply finalizer proof", err) }
+	}
+}
+
+func TestFeedbackFinalizersReplyCannotBorrowAddressSuccess(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	f.failReplyVerification = true
+	status, err := f.x.f.run(nil)
+	address := f.x.f.id + "/pr-iteration/own_pr/0/feedback-item/" + value.MustDigest("comments:101")
+	reply := f.x.f.id + "/pr-iteration/own_pr/finalizers/2/feedback-item/" + value.MustDigest("comments:101")
+	if err != nil || iterationReport(status)["iteration_complete"] == true || f.x.f.calls[address] != 1 || f.x.f.calls[address+"/finalizer-verification"] != 1 || f.x.f.calls[reply+"/finalizer-verification"] != 1 || f.replies != 0 || f.edits != 0 || f.resolved {
+		t.Fatal("successful address task satisfied a failed selected reply finalizer", status["error"], err, f.x.f.calls, f.replies, f.edits)
+	}
+}
+
+func TestFeedbackFinalizersRequiredVerificationBlocksPublication(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	f.failVerification = true
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] == true || f.replies != 0 || f.edits != 0 || f.resolved {
+		t.Fatal("failed required verification released selected publication", status, err, f.replies, f.edits)
+	}
+}
+
+func TestFeedbackItemsKeepCompleteLocationsAndStableIdentities(t *testing.T) {
+	conversation := value.Map{"threads": []any{}, "inline_comments": []any{value.Map{"id": 1, "body": "Inline", "html_url": "inline", "path": "a.go"}}, "reviews": []any{value.Map{"id": 2, "body": "Review", "html_url": "review"}}, "comments": []any{value.Map{"id": 3, "body": "General", "html_url": "comment"}}}
+	items, err := feedbackItems(conversation, nil)
+	if err != nil || len(items) != 3 {
+		t.Fatal(items, err)
+	}
+	value.Obj(value.List(conversation["comments"])[0])["body"] = "Changed general feedback"
+	after, err := feedbackItems(conversation, nil)
+	if err != nil || !value.Equal(items[1:], after[1:]) || items[0]["id"] != after[0]["id"] || value.Equal(items[0], after[0]) {
+		t.Fatal("changed one source invalidated unrelated identity/content", items, after, err)
+	}
+	// GitHub uses separate numeric namespaces for review, review-comment and
+	// issue-comment IDs. A completed reply cannot hide another source kind.
+	for _, location := range []string{"inline_comments", "reviews", "comments"} {
+		value.Obj(value.List(conversation[location])[0])["id"] = 7
+	}
+	remaining, err := feedbackItems(conversation, map[string]bool{feedbackCommentIdentity("reply-comment", 7): true})
+	if err != nil || len(remaining) != 2 || remaining[0]["id"] != "inline_comments:7" || remaining[1]["id"] != "reviews:7" {
+		t.Fatal("reply receipt hid another GitHub source namespace", remaining, err)
+	}
+}
+
+func feedbackJournal(t *testing.T, f *feedbackFixture) []value.Map {
+	t.Helper()
+	journal, err := publication.New(f.x.f.loc, f.x.f.last.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operations, err := journal.Operations("https://github.com/o/r/pull/9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return operations
+}
+
+func TestFeedbackFinalizersScopedCodeAndFeedbackRefresh(t *testing.T) {
+	f := newFeedbackFixture(t)
+	// Scope invalidation is independent of dispatch, exercised by the main and
+	// interruption scenarios. Keep all semantic finalizers selected here.
+	fixOptions := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	finalizers := value.List(fixOptions["finalizers"])
+	fixOptions["finalizers"] = finalizers[:len(finalizers)-1]
+	value.Obj(f.x.f.inputs["feedback_bindings"])["reviews:201"] = value.Map{"paths": []any{"go.mod"}}
+	previous := f.x.f.semanticReport
+	f.x.f.semanticReport = func(id string, report value.Map) value.Map {
+		report = previous(id, report)
+		inputs := value.Obj(f.x.f.observed[id]["inputs"])
+		if item := value.Obj(inputs["feedback_item"]); item["id"] == "reviews:201" && !strings.HasSuffix(id, "/finalizer-verification") {
+			report["disposition"], report["answer"], report["findings"] = "answered", "Module identity verified.", []any{}
+			report["references"] = []any{"go.mod", item["url"]}
+		}
+		return report
+	}
+	status, err := f.x.f.run(nil)
+	root := f.x.f.id + "/pr-iteration/own_pr/"
+	address := root + "0/feedback-item/"
+	commentID := address + value.MustDigest("comments:101")
+	reviewID := address + value.MustDigest("reviews:201")
+	threadID := address + value.MustDigest("thread:TH1")
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.x.f.calls[commentID] != 2 || f.x.f.calls[threadID] != 2 || f.x.f.calls[reviewID] != 1 {
+		t.Fatal("code repair did not retain the scoped feedback sibling", status["error"], err, f.x.f.calls)
+	}
+	seriesInputs := value.Obj(f.x.f.observed[root+"finalizers/0/work"]["inputs"])
+	series := value.Obj(seriesInputs["commit_series"])
+	if len(value.List(series["commits"])) < 2 || seriesInputs["series_digest"] != value.MustDigest(series) {
+		t.Fatal("commit finalizer omitted earlier implementation commits or the current full-series binding", seriesInputs)
+	}
+	before := value.Obj(value.Clone(f.x.f.calls))
+	value.Obj(f.comments[0])["body"] = "General: explain the completed two-valued answer."
+	value.Obj(f.comments[0])["updated_at"] = "2026-12-18T01:00:00Z"
+	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true {
+		t.Fatal("changed feedback did not refresh its selected outputs", status["error"], err)
+	}
+	for _, id := range []string{reviewID, threadID, root + "finalizers/0/work", root + "finalizers/0/work/finalizer-verification", root + "finalizers/2/feedback-item/" + value.MustDigest("reviews:201"), root + "finalizers/2/feedback-item/" + value.MustDigest("thread:TH1")} {
+		if f.x.f.calls[id] != value.Int(before[id]) {
+			t.Fatal("unrelated feedback/commit finalizer was repeated", id, before[id], f.x.f.calls[id])
+		}
+	}
+	if f.x.f.calls[commentID] != value.Int(before[commentID])+1 || f.x.f.calls[root+"finalizers/1/work"] != value.Int(before[root+"finalizers/1/work"])+1 || f.x.f.calls[root+"finalizers/2/feedback-item/"+value.MustDigest("comments:101")] != value.Int(before[root+"finalizers/2/feedback-item/"+value.MustDigest("comments:101")])+1 || f.replies != 0 {
+		t.Fatal("changed feedback failed to refresh answer/description or duplicated an identical reply", before, f.x.f.calls, f.replies)
+	}
+}
+
+func TestFeedbackFinalizersAnswerVerificationBlocksResolution(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	f.failAnswerVerification = true
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] == true || f.replies != 0 || f.resolved {
+		t.Fatal("unverified answer escaped the publication/resolution gate", status["error"], err, f.replies, f.resolved)
+	}
+}
+
+func TestFeedbackFinalizersResolutionRequiresSeparatePermission(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	fix := value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])
+	value.Obj(fix["options"])["permissions"] = value.Map{"resolve_threads": false}
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] == true || f.replies != 3 || f.resolved || f.resolutions != 0 || !strings.Contains(value.String(status["error"]), "resolve_threads") {
+		t.Fatal("verified replies bypassed separate thread permission", status["error"], err, f.replies, f.resolutions)
+	}
+}
+
