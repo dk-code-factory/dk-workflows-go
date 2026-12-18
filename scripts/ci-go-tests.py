@@ -48,9 +48,11 @@ def make_plan(catalog, split_package, target_size):
         "TestInitialPublicationOneShotTerminalAndAncillaryStops",
         "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
         "TestInitialPublicationUnsentRetirementAfterMovement",
+        "TestFixCyclesFindingAfterSelectedEditReachesRepair",
+        "TestFixCyclesPublicationRecoveryWindows",
     )
-    # These measured serial parents delayed every paused sibling until the
-    # command deadline. Keep each whole parent (and all subtests) independent.
+    # Measured boundary and multi-round repair fixtures need separate command
+    # capacity. Retain each whole parent and every subtest under the same bounds.
     names = [name for name in catalog[split_package] if name not in isolated]
     plan.extend({split_package: [name]} for name in isolated if name in catalog[split_package])
     if names or not catalog[split_package]:

@@ -1,12 +1,14 @@
 # Bounded fix, validation and review cycles
 
-An associated development request routed to `dk-pr-fix` now enters a Go-owned
+A managed associated development request routed to `dk-pr-fix` enters a Go-owned
 cycle controller. It runs the configured tasks and historical start/end reviewers,
 verifies reported findings independently, assigns confirmed problems to a managed
 implementation child, prepares its owned commits and publishes with the existing
 leased-push journal. Workers use the supplied source and validation tools, perform
 their bounded assignment and report concerns. They do not own Git, PR state,
 retry scheduling or publication.
+Raw SDK workers retain their bounded single-plan execution and proof checks;
+automatic cycles require the original managed task, workspace and budget stores.
 
 A failed deterministic local check can enter verification only with an actual
 started/joined nonzero execution, current inputs and an execution-receipt reference.

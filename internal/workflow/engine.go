@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -98,6 +99,7 @@ type Outcome struct {
 	LiveCheck             string    `json:"live_check,omitempty"`
 	currentReview         bool
 	currentImplementation bool
+	awaitingPublication   bool
 	reviewRevision        string
 	validationFailure     bool
 }
@@ -259,6 +261,7 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 	}
 	out, err = e.executeUnchecked(ctx, request, ancestors)
+	out.awaitingPublication = errors.Is(err, ci.ErrImplementationRound)
 	if resolved, roleErr := ResolveRole(request); roleErr == nil && selectedFixReviewer(resolved) && !e.isController(request) && !isComposite(request.Invocation.Skill) {
 		out.currentReview = true
 	}
@@ -859,7 +862,8 @@ func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.
 }
 
 func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
-	if e.FixPlan != nil && request.development != nil && request.Invocation.Skill == "dk-workflows:dk-pr-fix" {
+	_, managed := e.Worker.(*ManagedWorker)
+	if managed && e.FixPlan != nil && request.development != nil && request.Invocation.Skill == "dk-workflows:dk-pr-fix" {
 		return e.FixPlan(ctx, request, func(round context.Context, current Request) (Outcome, error) {
 			return e.planRound(round, current, ancestors)
 		})

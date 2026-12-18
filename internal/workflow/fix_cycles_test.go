@@ -18,10 +18,57 @@ import (
 const brokenAnswer = "package first\nfunc answer() int { return 1 }\n"
 const fixedAnswer = "package first\nfunc answer() int { return 2 }\n"
 
+func TestFixCyclesPublishesBeforeNextSelectedSourceOwner(t *testing.T) {
+	t.Parallel()
+	x := smallFixFixture(t, "ci")
+	x.ci = nil
+	x.f.iterationOptions = developmentIterationOptions([]any{
+		value.Map{"instructions": "Apply the first selected change.", "role": "implementation"},
+		value.Map{"instructions": "Apply the next selected change.", "role": "implementation"},
+		value.Map{"instructions": "Review both selected changes.", "role": "reviewer"},
+	}, []any{})
+	secondHead := ""
+	x.f.semanticReport = func(id string, report value.Map) value.Map {
+		if id == x.f.id+"/pr-iteration/own_pr/0" {
+			x.f.iterationEffects = []fileEffect{{Kind: "add", Path: "second.go", Content: "package first\n", Mode: 0644}}
+		}
+		if id == x.f.id+"/pr-iteration/own_pr/1" {
+			secondHead = value.String(value.Obj(x.f.observed[id]["inputs"])["head"])
+		}
+		return report
+	}
+	status, err := x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || secondHead == "" || secondHead == value.Obj(x.created["head"])["sha"] {
+		t.Fatal("next source owner did not progress through intermediate publication", status, err, secondHead)
+	}
+	body, err := tasks.Git(context.Background(), x.remote, "show", secondHead+":first.go")
+	if err != nil || string(body) != fixedAnswer {
+		t.Fatal("second native assignment did not consume the first published edit", string(body), err, secondHead)
+	}
+	body, err = os.ReadFile(filepath.Join(x.f.last.Directory, "second.go"))
+	if err != nil || string(body) != "package first\n" || x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 1 || x.f.calls[x.f.id+"/pr-iteration/own_pr/1"] != 1 {
+		t.Fatal("source actions were repeated or the next edit was not applied", string(body), err, x.f.calls)
+	}
+	owner := x.implementationStore(t)
+	before, err := owner.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := value.Clone(x.f.calls)
+	status, err = x.f.run(&tasks.Continuation{})
+	after, readErr := owner.Read()
+	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, x.f.calls) || !value.Equal(before["runs"], after["runs"]) {
+		t.Fatal("source-owner restart replayed work or reset original allowances", status, err, readErr, calls, x.f.calls)
+	}
+}
+
 func TestFixCyclesFindingAfterSelectedEditReachesRepair(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"local", "ci", "ci-interrupted"} {
-		t.Run(mode, func(t *testing.T) { testFixCyclesFindingAfterSelectedEdit(t, mode) })
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			testFixCyclesFindingAfterSelectedEdit(t, mode)
+		})
 	}
 }
 
@@ -557,10 +604,11 @@ func TestFixCyclesVerifierNewFindingsAndMalformedConcernsBlock(t *testing.T) {
 	}
 }
 
-func TestFixCyclesPublicationRecoveryAfterCompatiblePush(t *testing.T) {
+func TestFixCyclesPublicationRecoveryWindows(t *testing.T) {
 	t.Parallel()
-	for _, window := range []string{"prepared", "published", "lease-rejected"} {
+	for _, window := range []string{"prepared", "prepared-advanced", "published", "lease-rejected"} {
 		t.Run(window, func(t *testing.T) {
+			t.Parallel()
 			x := findingFixFixture(t)
 			external := ""
 			interrupted := false
@@ -570,7 +618,7 @@ func TestFixCyclesPublicationRecoveryAfterCompatiblePush(t *testing.T) {
 			x.f.beforeDevelop = func(r *Runtime) {
 				r.integrationFault = func(phase string) error {
 					wanted := "after-fix-repair-publication"
-					if window == "prepared" {
+					if strings.HasPrefix(window, "prepared") {
 						wanted = "after-fix-repair-preparation"
 					}
 					if window == "lease-rejected" {
@@ -591,12 +639,26 @@ func TestFixCyclesPublicationRecoveryAfterCompatiblePush(t *testing.T) {
 					if window == "published" {
 						return errors.New("interrupt before fix control receives verified push completion")
 					}
+					if window == "prepared-advanced" {
+						return errors.New("interrupt unsent preparation after compatible remote advance")
+					}
 					return nil
 				}
 			}
 			status, err := x.f.run(nil)
 			if err != nil || !interrupted || window != "prepared" && external == "" || iterationReport(status)["iteration_complete"] == true {
 				t.Fatal("actual publication recovery window was not exercised", status, err, external)
+			}
+			owner := x.implementationStore(t)
+			before, err := owner.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := value.Map{}
+			for _, operation := range repairOperations(t, x) {
+				if value.Obj(operation["request"])["kind"] == "fix-repair-push" {
+					original[value.String(operation["request_hash"])] = operation["request"]
+				}
 			}
 			repairs := map[string]int{}
 			for id, count := range x.f.calls {
@@ -607,6 +669,24 @@ func TestFixCyclesPublicationRecoveryAfterCompatiblePush(t *testing.T) {
 			status, err = x.f.run(&tasks.Continuation{Retry: true})
 			if err != nil || iterationReport(status)["iteration_complete"] != true || len(repairs) != 1 {
 				t.Fatal("original repair did not recover through integrated publication", status, err, x.f.calls)
+			}
+			after, err := owner.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for run, raw := range value.Obj(before["runs"]) {
+				prior := value.Obj(raw)
+				current := value.Obj(value.Obj(after["runs"])[run])
+				if !value.Equal(prior["limits"], current["limits"]) || len(value.List(prior["cycles"])) > len(value.List(current["cycles"])) {
+					t.Fatal("recovery replaced original limits or consumed cycles", prior, current)
+				}
+				for cycle, charges := range value.Obj(prior["review_tasks"]) {
+					for task, charge := range value.Obj(charges) {
+						if !value.Equal(charge, value.Obj(value.Obj(current["review_tasks"])[cycle])[task]) {
+							t.Fatal("recovery discarded an original native task charge", cycle, task)
+						}
+					}
+				}
 			}
 			for id, count := range repairs {
 				if count != 1 || x.f.calls[id] != count {
@@ -628,14 +708,25 @@ func TestFixCyclesPublicationRecoveryAfterCompatiblePush(t *testing.T) {
 			}
 			for _, operation := range repairOperations(t, x) {
 				if value.Obj(operation["request"])["kind"] == "fix-repair-push" {
+					key := value.String(operation["request_hash"])
+					if !value.Equal(original[key], operation["request"]) {
+						t.Fatal("recovery replaced the original immutable publication identity", operation)
+					}
+					delete(original, key)
 					wanted := "verified"
 					if window == "lease-rejected" {
 						wanted = "not_applied"
+					}
+					if window == "prepared-advanced" {
+						wanted = "prepared"
 					}
 					if operation["status"] != wanted {
 						t.Fatal("recovery changed or resent the original operation", wanted, operation)
 					}
 				}
+			}
+			if len(original) != 0 {
+				t.Fatal("recovery lost the original publication", original)
 			}
 		})
 	}

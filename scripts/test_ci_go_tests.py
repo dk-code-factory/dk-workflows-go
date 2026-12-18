@@ -48,6 +48,8 @@ def check(report_dir):
             "TestInitialPublicationOneShotTerminalAndAncillaryStops",
             "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
             "TestInitialPublicationUnsentRetirementAfterMovement",
+            "TestFixCyclesFindingAfterSelectedEditReachesRepair",
+            "TestFixCyclesPublicationRecoveryWindows",
         )
         source = 'package workflow\nimport "testing"\n'
         for name in isolated:
@@ -117,7 +119,7 @@ def check(report_dir):
         catalog = {"example.invalid/workflow": [*isolated, *["TestOrdinary%d" % n for n in range(201)]]}
         plan = runner.make_plan(catalog, "example.invalid/workflow", size)
         assert all(len(group["example.invalid/workflow"]) <= size for group in plan)
-        assert plan[:3] == [{"example.invalid/workflow": [name]} for name in isolated]
+        assert plan[:len(isolated)] == [{"example.invalid/workflow": [name]} for name in isolated]
         runner.validate_assignment(catalog, plan)
     rejected_cases = []
 

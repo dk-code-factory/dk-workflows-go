@@ -103,11 +103,11 @@ claims require explicit recovery and failed/incomplete attempts consume existing
 retry/cycle budgets. New runs get separate entries and ordinary leaf cache keys
 remain untouched. Local non-PR calls have invocation-local scheduling only.
 
-Full fix/review cycles are still unavailable. End findings block finalizers and
-return incomplete rather than permitting publication with unverified findings.
-The future cycle controller must consume those findings for verification/fixing
-without repeating already completed boundary obligations. No new controller or
-publication permission is implied by scheduling.
+Managed associated development fix plans consume end findings through the bounded
+verification/repair controller described below, while completed boundary
+obligations remain historical. Other plans still return incomplete on end
+findings before finalizers. Scheduling itself adds no controller or publication
+permission; unverified findings remain blockers in every plan.
 
 Repository decisions use a separate repository subject and immutable private snapshots. PR subjects and existing task keys remain unchanged. Areas have versioned behavioral boundaries; evidence spans never become scope selectors implicitly. Clause restrictions combine with AND, clauses combine with OR, and explicit conditions remain unevaluated until task context establishes them. Coding/review leaves wait for coverage and catch-up, then capture the selected projection before claims and acceptance. Projection hashes include empty selections and omit unrelated catalog generations.
 
@@ -1525,7 +1525,7 @@ supply general readiness or mark-ready dispatch. Offline native/Git/API fixtures
 exercise real managed edits, commits, pushes and exact-head readback without
 provider spending or external mutation.
 
-Associated development fix plans now wrap those controllers in a bounded
+Managed associated development fix plans now wrap those controllers in a bounded
 fix/validate/review loop. The original workflow control holds only compact repair
 identities, finding/revision digests and native/publication references. Existing
 task captures own the immutable assignments and originals; their original budget

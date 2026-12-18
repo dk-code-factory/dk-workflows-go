@@ -166,6 +166,20 @@ func selectedFixImplementation(out Outcome) Outcome {
 	return Outcome{}
 }
 
+func fixAwaitingPublication(out Outcome) bool {
+	if out.awaitingPublication {
+		return true
+	}
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			if fixAwaitingPublication(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r *Runtime) fixRevision(ctx context.Context, request Request) (string, error) {
 	pin, err := r.ObserveBoundary(ctx, "semantic", request)
 	if err != nil {
@@ -238,7 +252,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 		if err != nil {
 			return out, errors.Join(runErr, err)
 		}
-		if before != after && len(fixFindings(out)) > 0 {
+		if before != after && len(fixFindings(out)) > 0 || fixAwaitingPublication(out) {
 			ciMode, err := r.developmentCIRound(ctx, request)
 			if err != nil {
 				return out, err
@@ -668,6 +682,9 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 	if ciMode {
 		child.Invocation.Skill = "dk-workflows:dk-ci"
 		return r.Engine.execute(ctx, child, nil)
+	}
+	if request.ValidationProfile == nil {
+		return Outcome{}, errors.New("local repair validation requires the accepted validation profile")
 	}
 	operations := []string{}
 	for _, test := range request.ValidationProfile.TargetedTests {
