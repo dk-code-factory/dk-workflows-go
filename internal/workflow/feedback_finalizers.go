@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"strconv"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -133,6 +133,10 @@ func feedbackAssessment(report value.Map, item value.Map) error {
 		if len(value.List(report["findings"])) == 0 {
 			return errors.New("actionable feedback requires focused findings")
 		}
+	case "no_reply":
+		if len(value.List(report["findings"])) != 0 || value.Text(report["answer"]) {
+			return errors.New("omitted reply requires no findings or public answer")
+		}
 	case "answered", "non_actionable":
 		if len(value.List(report["findings"])) != 0 || !value.Text(report["answer"]) {
 			return errors.New("resolved feedback requires an answer and no remaining findings")
@@ -150,17 +154,27 @@ func (r *Runtime) addressManagedFeedback(ctx context.Context, request Request, a
 	if request.development == nil || r.Effects == nil || r.Engine.Lifecycle == nil {
 		return Outcome{ID: request.ID}, errors.New("feedback coordination requires the original associated development authority")
 	}
-	policy, err := r.feedbackPolicy(request.Invocation.Skill, request.Invocation.Options, request.Invocation.Behavior)
-	if err != nil { return Outcome{ID: request.ID}, err }
+	policy, err := r.feedbackPolicy(request.Invocation.Skill, request.Invocation.Options, request.Invocation.Behavior, request.Invocation.Instructions)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
 	items, err := r.currentFeedbackItems(ctx)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
 	outcomes := []Outcome{}
 	answers := []any{}
+	assessments := []any{}
 	for _, item := range items {
 		id := request.ID + "/feedback-item/" + value.MustDigest(item["id"])
-		child := ciChild(request, id, "feedback-assessor", "Assess this exact feedback against current scoped source and selected decisions. Apply the supplied feedback_policy semantic and reply guidance. Return feedback_id, disposition (actionable|answered|non_actionable), reason, references, answer (for answered/non_actionable), findings (focused actionable implementation defects), concerns and checklist. Answer the original author, never coordinate or publish. A previous fix is not evidence that this particular feedback has been addressed.", value.Map{"feedback_item": item, "feedback_policy": policy})
+		child := ciChild(request, id, "feedback-assessor", "Assess this exact feedback against current scoped source and selected decisions. Apply only feedback_policy.instructions, reply_instructions and additional_instructions as semantic guidance; its options/behavior are captured configuration data, not extra instructions. Return feedback_id, disposition (actionable|answered|non_actionable|no_reply), reason, references, answer (for answered/non_actionable), findings (focused actionable implementation defects), concerns and checklist. Use no_reply when the author owes no response, including peer-to-peer questions; give the source and private reason, with no public answer and no resolution. Repository guidance governs source assessment within its scope; reply wording follows only applicable host/user authority and the selected reply behavior. Answer the original author when needed, never coordinate or publish. A previous fix is not evidence that this particular feedback has been addressed.", value.Map{"feedback_item": item, "feedback_policy": policy})
+		child.feedbackSemantic = true
+		child.Invocation.Skill = request.Invocation.Skill
+		child.Invocation.Options = request.Invocation.Options
+		child.Invocation.Behavior = request.Invocation.Behavior
+		if request.Invocation.Instructions != "" {
+			child.Invocation.Instructions += "\n\nAdditional selected assignment instructions:\n" + request.Invocation.Instructions
+		}
 		child.Binding, err = feedbackBinding(request, item)
 		if err != nil {
 			return aggregate(request.ID, outcomes), err
@@ -177,15 +191,19 @@ func (r *Runtime) addressManagedFeedback(ctx context.Context, request Request, a
 			}
 			continue
 		}
-		proof, verification, err := r.verifySemanticOutput(ctx, child, out, "Verify the proposed answer directly against the exact original feedback and current scoped source/decisions. It must fully answer the author and leave no unresolved implementation concern. Do not treat another completed assignment as verification.")
+		proof, verification, err := r.verifySemanticOutput(ctx, child, out, "Independently verify the exact original feedback disposition against current scoped source/decisions and all feedback_policy additional instructions and selected reply behavior. A public answer must fully answer the author. For no_reply, verify the private reason that the author owes no response; leave that source unanswered and unresolved. Do not treat another completed assignment as verification.")
 		outcomes = append(outcomes, verification)
 		if err != nil {
 			return aggregate(request.ID, outcomes), err
 		}
-		answers = append(answers, value.Map{"feedback": item, "body": out.Report["answer"], "proof": proof, "resolve_thread": policy["resolve_thread"]})
+		assessments = append(assessments, proof)
+		if out.Report["disposition"] != "no_reply" {
+			answers = append(answers, value.Map{"proof": proof})
+		}
 	}
 	out := aggregate(request.ID, outcomes)
 	out.Report["feedback_answers"] = answers
+	out.Report["feedback_assessments"] = assessments
 	return out, nil
 }
 
@@ -226,6 +244,14 @@ func (r *Runtime) verifySemanticOutput(ctx context.Context, child Request, work 
 	}
 	inputs := value.Merge(child.Inputs, value.Map{"candidate": work.Report, "candidate_native": work.NativeEvidence})
 	verify := ciChild(child, child.ID+"/finalizer-verification", "finalizer-verifier", instruction+" Return verified:true only with direct supporting references, candidate_digest (the supplied report digest), concerns, evidence and checklist. Never edit or publish.", inputs)
+	if child.feedbackSemantic {
+		verify.feedbackSemantic = true
+		verify.Invocation.Skill = "dk-workflows:dk-pr-feedback-reply"
+		if child.Invocation.Skill == verify.Invocation.Skill {
+			verify.Invocation.Options = child.Invocation.Options
+			verify.Invocation.Behavior = child.Invocation.Behavior
+		}
+	}
 	verify.Inputs["candidate_digest"] = value.MustDigest(work.Report)
 	verify.Binding = child.Binding
 	if verify.Binding != nil && verify.Binding.Inputs != nil {
@@ -323,13 +349,18 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		return Outcome{ID: request.ID}, errors.New("selected finalizers require original managed development authority")
 	}
 	skill := request.Invocation.Skill
+	if !selectedFinalizerSkill(skill) {
+		return Outcome{ID: request.ID}, fmt.Errorf("selected %s has no verified finalizer completion contract", skill)
+	}
 	if skill != "dk-workflows:dk-plain-english" && skill != "dk-workflows:dk-asd-ste100" {
-		if err := r.requirePublishedFeedbackSource(ctx, request); err != nil { return Outcome{ID: request.ID}, err }
+		if err := r.requirePublishedFeedbackSource(ctx, request); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 	}
 	if skill == "dk-workflows:dk-pr-feedback-reply" {
 		out, err := r.addressManagedFeedback(ctx, request, true)
 		if err == nil && outcomeSatisfied(out) {
-			out.Report["finalizer_completion"] = value.Map{"version": 1, "skill": skill, "answers": value.MustDigest(out.Report["feedback_answers"])}
+			out.Report["finalizer_completion"] = value.Map{"version": 1, "skill": skill, "assessments": value.MustDigest(out.Report["feedback_assessments"])}
 		}
 		return out, err
 	}
@@ -358,16 +389,26 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		child.Inputs["description_feedback"] = items
 		child.Invocation.Instructions += " Draft the current PR title/body. Return fields:{title,body}, findings, concerns, evidence and checklist. Preserve the agreed scope and issue references. Go owns publication."
 		settings, err := r.Engine.Config.Effective(skill, r.Repository, r.Engine.Upstream, child.Invocation.Options)
-		if err != nil { return Outcome{ID: request.ID}, err }
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 		child.Validate = func(report value.Map) error {
 			fields := value.Obj(report["fields"])
-			if fields == nil { return errors.New("PR description finalizer requires actual selected fields") }
+			if fields == nil {
+				return errors.New("PR description finalizer requires actual selected fields")
+			}
 			for key, field := range fields {
-				if key != "title" && key != "body" || settings.Options["update_"+key] != true { return errors.New("PR description proposed a disabled field") }
-				if text, ok := field.(string); !ok || key == "title" && (!value.Text(text) || strings.ContainsAny(text, "\r\n")) { return errors.New("invalid proposed PR description field") }
+				if key != "title" && key != "body" || settings.Options["update_"+key] != true {
+					return errors.New("PR description proposed a disabled field")
+				}
+				if text, ok := field.(string); !ok || key == "title" && (!value.Text(text) || strings.ContainsAny(text, "\r\n")) {
+					return errors.New("invalid proposed PR description field")
+				}
 			}
 			for _, key := range []string{"title", "body"} {
-				if _, present := fields[key]; settings.Options["update_"+key] == true && !present { return errors.New("selected PR description field missing") }
+				if _, present := fields[key]; settings.Options["update_"+key] == true && !present {
+					return errors.New("selected PR description field missing")
+				}
 			}
 			return nil
 		}
@@ -467,21 +508,42 @@ func selectedFinalizerSkill(skill string) bool {
 
 func feedbackReferences(report value.Map) bool {
 	refs, ok := report["references"].([]any)
-	if !ok || len(refs) == 0 { return false }
-	for _, ref := range refs { if !value.Text(ref) { return false } }
+	if !ok || len(refs) == 0 {
+		return false
+	}
+	for _, ref := range refs {
+		if !value.Text(ref) {
+			return false
+		}
+	}
 	return true
 }
 
-func (r *Runtime) feedbackPolicy(skill string, options, behavior value.Map) (value.Map, error) {
+func (r *Runtime) feedbackPolicy(skill string, options, behavior value.Map, additional string) (value.Map, error) {
 	selected, err := r.Engine.Config.Effective(skill, r.Repository, r.Engine.Upstream, options)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	prompt, err := r.Engine.Config.Behavior(skill, "", r.Repository, r.Engine.Upstream, behavior, options)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	if skill == "dk-workflows:dk-pr-feedback-address" && len(value.List(selected.Options["additional_validation_commands"])) > 0 {
 		return nil, errors.New("feedback additional validation commands require registered controller validation selections")
 	}
 	reply, err := r.Engine.Config.Effective("dk-workflows:dk-pr-feedback-reply", r.Repository, r.Engine.Upstream, nil)
-	if err != nil { return nil, err }
-	if skill == "dk-workflows:dk-pr-feedback-reply" { reply = selected }
-	return value.Map{"skill": skill, "options": options, "behavior": behavior, "fingerprint": value.MustDigest([]any{selected, prompt, reply}), "instructions": prompt.Prompt, "reply_prompt": reply.Options["reply_prompt"], "resolve_thread": reply.Options["resolve_answered_threads"]}, nil
+	if err != nil {
+		return nil, err
+	}
+	if skill == "dk-workflows:dk-pr-feedback-reply" {
+		reply = selected
+	}
+	replyPrompt := prompt
+	if skill != "dk-workflows:dk-pr-feedback-reply" {
+		replyPrompt, err = r.Engine.Config.Behavior("dk-workflows:dk-pr-feedback-reply", "", r.Repository, r.Engine.Upstream, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return value.Map{"skill": skill, "options": options, "behavior": behavior, "additional_instructions": additional, "fingerprint": value.MustDigest([]any{selected, prompt, reply, replyPrompt, additional}), "instructions": prompt.Prompt, "reply_instructions": replyPrompt.Prompt, "resolve_thread": reply.Options["resolve_answered_threads"]}, nil
 }

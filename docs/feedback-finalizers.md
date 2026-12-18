@@ -4,7 +4,13 @@ Managed associated development fixing collects inline threads, review bodies and
 general PR comments. Each feedback source gets a stable managed assessment.
 Actionable findings enter the existing focused repair, validation and current
 review loop. Proposed answers need a separate native verification against the
-source and current implementation.
+source and current implementation. A verified `no_reply` disposition retains a
+private source/reason assessment and leaves the discussion unanswered/unresolved.
+A selected reply finalizer owns that choice even when an earlier address task
+proposed an answer. Generated native leaves retain the selected skill boundary,
+additional invocation instructions and resolved behavior. Complete behavior
+replacement suppresses the replaced reply prompt; reply-scoped prerequisites
+still apply, while repository wording instructions do not govern replies.
 
 Selected description, prose and commit assessments have their own current native
 output and verification. Commit assessment includes the complete commit series,
@@ -37,7 +43,11 @@ only that item's assessment and its dependent verification. Relevant source,
 configuration or selected-decision changes refresh the affected results under
 the original consumed allowances. Native originals and valid siblings remain
 retained. Unsupported scopes, uncertain native work or damaged evidence block
-instead of resetting a budget.
+instead of resetting a budget. Feedback publication handoffs retain compact
+proof references; original source items stay in their managed captures. A
+verified historical reply can acquire a receipt for current prerequisites only
+when the exact prior reply is observed. Compatible head/metadata movement does
+not renew its send allowance, and an absent completed reply blocks resend.
 
 Offline fixtures exercise real managed source edits, local Git commits/pushes,
 complete fake GitHub conversation reads and real publication-journal execution.

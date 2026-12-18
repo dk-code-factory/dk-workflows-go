@@ -196,10 +196,14 @@ func (r *Runtime) fixRevision(ctx context.Context, request Request) (string, err
 	var catalog any
 	if ctx.Value(feedbackCycleKey{}) == true {
 		items, err = r.currentFeedbackItems(ctx)
-		if err != nil { return "", err }
+		if err != nil {
+			return "", err
+		}
 		if r.DecisionWorker != nil {
 			decisions, err := r.decisions(ctx, Request{ID: request.ID + "/current-decision-context", Invocation: config.Invocation{Skill: config.RepoDecisions, Agent: request.Invocation.Agent}, Inputs: value.Map{}})
-			if err != nil { return "", err }
+			if err != nil {
+				return "", err
+			}
 			catalog = decisions.Report["catalog_snapshot"]
 		}
 	}
@@ -215,7 +219,9 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 	}
 	for _, kind := range []string{"tasks", "finalizers"} {
 		groups, _, err := r.Engine.Config.Plan(request.Invocation.Skill, kind, r.Repository, r.Engine.Upstream, request.Invocation.Options)
-		if err != nil { return Outcome{ID: request.ID}, err }
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 		for _, group := range groups {
 			for _, call := range group {
 				switch call.Skill {

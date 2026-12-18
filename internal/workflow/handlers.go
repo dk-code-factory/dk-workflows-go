@@ -211,8 +211,10 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 	_, hadFeedback := inputs["feedback"]
 	feedbackSelected := hadFeedback || request.Binding != nil && request.Binding.Inputs != nil && inputSelected(request, "feedback")
 	if policy := value.Obj(inputs["feedback_policy"]); policy != nil {
-		fresh, err := r.feedbackPolicy(value.String(policy["skill"]), value.Obj(policy["options"]), value.Obj(policy["behavior"]))
-		if err != nil { return request, err }
+		fresh, err := r.feedbackPolicy(value.String(policy["skill"]), value.Obj(policy["options"]), value.Obj(policy["behavior"]), value.String(policy["additional_instructions"]))
+		if err != nil {
+			return request, err
+		}
 		inputs["feedback_policy"] = fresh
 	}
 	if _, selected := inputs["commit_series"]; selected {

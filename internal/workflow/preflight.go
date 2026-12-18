@@ -109,6 +109,9 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 // capture, completion evidence and retry authority.
 func (e *Engine) isController(request Request) bool {
 	skill := config.CanonicalSkill(request.Invocation.Skill)
+	if request.feedbackSemantic {
+		return false
+	}
 	if request.selectedFinalizer && e.Finalize != nil {
 		return true
 	}

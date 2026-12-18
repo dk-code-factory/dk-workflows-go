@@ -39,6 +39,7 @@ type Request struct {
 	ciFailureRound value.Map // Go-only consumed failure head/attempt fence
 
 	selectedFinalizer bool // Go-owned selection; never supplied by a native result
+	feedbackSemantic bool // Go-owned leaf dispatch; retains the selected feedback skill boundary
 
 	commitController          *Request  // Go-only originating development action, not a native input
 	commitImplementation      value.Map // Go-only completed native implementation generation
@@ -1009,7 +1010,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					return
 				}
 				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, development: parent.development, controllerEvidence: parent.controllerEvidence}
-				child.selectedFinalizer = parent.selectedFinalizer && selectedFinalizerSkill(call.Skill)
+				child.selectedFinalizer = parent.selectedFinalizer && (selectedFinalizerSkill(call.Skill) || e.Handlers[call.Skill] != nil)
 				child.forkReview = parent.forkReview
 				child.policyRoot = parent.policyRoot
 				child.policyOrigins = policyChildOrigins(parent, index+n)

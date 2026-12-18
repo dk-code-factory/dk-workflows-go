@@ -1575,7 +1575,9 @@ content changes refresh that task under the original manifest allowances.
 Assessments emit focused findings into the existing independently verified
 fix/validate/review loop. Answered and non-actionable assessments have a separate
 native answer verification. The original task store owns their captures, native
-receipts and immutable output; controller reports hold compact references only.
+receipts and immutable output; feedback publication handoffs hold compact proof
+references instead of copies of the source conversation. Ordinary aggregate
+child reports retain the existing workflow outcome contract.
 These references avoid repeating paid analysis and locating uncertain replies
 on the next session. Their freshness boundary is the actual selected source,
 feedback item, governing decisions, configuration and execution contract.
@@ -1598,7 +1600,11 @@ reachable commit. Decision and validation finalizers consume their existing
 current domain-controller proofs. Unknown domain-controller completion contracts
 block. Selected custom semantic leaves retain their ordinary captured native
 completion contract. No selected finalizer inherits completion from another
-stage. Finalizer reports retain their own applicable proof; findings, missing
+stage. Generated feedback authors and verifiers retain the actual feedback skill
+boundary and original additional instructions. Resolved reply behavior honors
+complete replacements. A separately verified no-reply assessment can complete
+without a publication operation; a selected reply stage owns omission even when
+an earlier address assessment proposed an answer. Finalizer reports retain their own applicable proof; findings, missing
 native receipts, failed checks and unresolved concerns remain blockers.
 
 The fixing publication stage consumes controller-authenticated verified answers
@@ -1608,7 +1614,11 @@ managed captures, both native outputs, current permissions, scoped decision
 authority and the live PR lifecycle. Thread resolution is a separate journal
 operation requiring an actually observed verified inline reply plus the distinct
 `resolve_threads` permission. Pending sends reconcile their original effect;
-neither restart nor missing response permits replay. GitHub supplies no atomic
+neither restart nor missing response permits replay. Historical verified replies
+can acquire current-prerequisite receipts after compatible head or metadata
+movement only by observing the same exact existing reply; their send allowance
+is never renewed. Unknown registered controllers selected as finalizers are
+rejected before executing without a completion contract. GitHub supplies no atomic
 current-head precondition for these endpoints, so pre/post reads expose the
 remaining race. General publication operations and the mark-ready transition
 remain separate controllers; these completions alone do not make a draft ready.

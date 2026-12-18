@@ -54,6 +54,8 @@ def check(report_dir):
             "TestFeedbackFinalizersScopedCodeAndFeedbackRefresh",
             "TestFeedbackFinalizersAnswerVerificationBlocksResolution",
             "TestFeedbackFinalizersResolutionRequiresSeparatePermission",
+            "TestFeedbackFinalizersRebindRepliesAfterMetadataChange",
+            "TestFeedbackFinalizersRebindRepliesAfterUnrelatedCommit",
             "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
             "TestInitialPublicationUnsentRetirementAfterMovement",
             "TestFixCyclesFindingAfterSelectedEditReachesRepair",

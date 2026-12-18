@@ -96,7 +96,9 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	}
 	if boundaryErr == nil && out.reviewRevision != "" {
 		revisionCtx := ctx
-		if out.reviewFeedback { revisionCtx = context.WithValue(revisionCtx, feedbackCycleKey{}, true) }
+		if out.reviewFeedback {
+			revisionCtx = context.WithValue(revisionCtx, feedbackCycleKey{}, true)
+		}
 		current, err := r.fixRevision(revisionCtx, child)
 		if err != nil || current != out.reviewRevision {
 			boundaryErr = errors.Join(err, errors.New("selected current-head review coverage changed before iteration acceptance; needs-refresh"))

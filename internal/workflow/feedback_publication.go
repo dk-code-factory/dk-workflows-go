@@ -3,8 +3,8 @@ package workflow
 import (
 	"context"
 	"errors"
-	"strings"
 	"strconv"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
@@ -166,7 +166,9 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	if err = r.requirePublishedFeedbackSource(ctx, request); err != nil { return Outcome{ID: request.ID}, err }
+	if err = r.requirePublishedFeedbackSource(ctx, request); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
 	publisher, err := r.feedbackPublisher(ctx, request)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
@@ -203,7 +205,20 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 	collectFeedbackPublications(request.Inputs["tasks"], &bodyAnswers, &descriptions)
 	// A selected completed reply finalizer owns its publication answers. Its
 	// independently verified semantic assignment can differ from addressing.
-	if len(answers) == 0 { answers = bodyAnswers }
+	owner, _ := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
+	selected, _, err := r.Engine.Config.Plan(owner.Owner, "finalizers", r.Repository, r.Engine.Upstream, owner.Options)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	selectedReply := false
+	for _, group := range selected {
+		for _, call := range group {
+			selectedReply = selectedReply || call.Skill == "dk-workflows:dk-pr-feedback-reply"
+		}
+	}
+	if !selectedReply {
+		answers = bodyAnswers
+	}
 	if len(descriptions) > 1 {
 		for _, d := range descriptions[1:] {
 			if !value.Equal(d, descriptions[0]) {
@@ -216,22 +231,59 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 		return Outcome{ID: request.ID}, err
 	}
 	dispatch := func(approved value.Map) (value.Map, error) {
-		// Reuse exact terminal journal evidence before preparing another effect.
 		operations, err := journal.Operations(r.PR)
 		if err != nil {
 			return nil, err
 		}
 		for _, operation := range operations {
-			a := value.Obj(value.Obj(operation["request"])["approved"])
-			if a["feedback_identity"] == approved["feedback_identity"] && value.Equal(a["feedback_proof"], approved["feedback_proof"]) && a["kind"] == approved["kind"] {
-				if operation["status"] == "verified" || operation["status"] == "pending" {
-					return journal.Execute(ctx, value.String(operation["operation"]), publisher, true)
-				}
+			a := value.Merge(value.Obj(value.Obj(operation["request"])["approved"]), value.Map{})
+			delete(a, "actor")
+			delete(a, "existing_reply")
+			if operation["status"] != "verified" || !value.Equal(a, approved) {
+				continue
+			}
+			current, err := publisher.MetadataCurrent(ctx, operation)
+			if err != nil {
+				return nil, err
+			}
+			if current {
+				return journal.Execute(ctx, value.String(operation["operation"]), publisher, true)
 			}
 		}
+		// Prepare against current authority and metadata. A historical verified
+		// reply can acquire a current receipt only when that exact reply is
+		// observed; its completed send allowance is never recreated.
 		expected, payload, err := publisher.Prepare(ctx, approved)
 		if err != nil {
 			return nil, err
+		}
+		operations, err = journal.Operations(r.PR)
+		if err != nil {
+			return nil, err
+		}
+		for _, operation := range operations {
+			record := value.Obj(operation["request"])
+			a := value.Obj(record["approved"])
+			if a["feedback_identity"] != approved["feedback_identity"] || !value.Equal(a["feedback_proof"], approved["feedback_proof"]) || a["kind"] != approved["kind"] {
+				continue
+			}
+			if operation["status"] == "pending" {
+				return journal.Execute(ctx, value.String(operation["operation"]), publisher, true)
+			}
+			if operation["status"] != "verified" {
+				continue
+			}
+			if a["kind"] == "reply-inline" || a["kind"] == "reply-comment" {
+				if !value.Equal(payload["existing_reply"], value.Obj(operation["receipt"])["id"]) {
+					return nil, errors.New("completed feedback reply is no longer observed; do not resend")
+				}
+			}
+			oldPayload, currentPayload := value.Merge(a, value.Map{}), value.Merge(payload, value.Map{})
+			delete(oldPayload, "existing_reply")
+			delete(currentPayload, "existing_reply")
+			if value.Equal(oldPayload, currentPayload) && value.Equal(feedbackExpected(a, value.Obj(record["expected"]), true), feedbackExpected(payload, expected, false)) {
+				return journal.Execute(ctx, value.String(operation["operation"]), publisher, true)
+			}
 		}
 		operation, err := journal.Prepare(ctx, value.String(payload["kind"]), r.PR, expected, payload)
 		if err != nil {
@@ -247,7 +299,11 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 		results = append(results, result)
 	}
 	seen := map[string]bool{}
-	for _, answer := range answers {
+	for _, reference := range answers {
+		answer, err := r.feedbackAnswer(value.Obj(reference["proof"]))
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 		item := value.Obj(answer["feedback"])
 		identity := value.String(item["id"])
 		key := value.MustDigest(answer)
@@ -284,24 +340,66 @@ func feedbackThreadTarget(approved value.Map) bool {
 	return strings.HasPrefix(value.String(approved["feedback_identity"]), "thread:") && value.String(approved["thread"]) == strings.TrimPrefix(value.String(approved["feedback_identity"]), "thread:")
 }
 
-func (r *Runtime) feedbackPayloadMatchesProof(approved value.Map) error {
+// feedbackExpected compares the current post-effect prerequisites while the
+// journal retains its immutable original pre-effect expectation.
+func feedbackExpected(approved, expected value.Map, verified bool) value.Map {
+	switch approved["kind"] {
+	case "edit-pr":
+		if verified {
+			return value.Merge(expected, value.Obj(approved["fields"]))
+		}
+	case "reply-inline", "reply-comment":
+		expected = value.Merge(expected, value.Map{})
+		delete(expected, "reply_ids")
+	case "resolve-thread":
+		expected = value.Merge(expected, value.Map{})
+		if verified {
+			expected["thread"] = value.Merge(value.Obj(expected["thread"]), value.Map{"resolved": true})
+		}
+	}
+	return expected
+}
+
+func (r *Runtime) feedbackProofContents(proof value.Map) (value.Map, value.Map, error) {
 	worker, ok := r.Engine.Worker.(*ManagedWorker)
 	if !ok {
-		return errors.New("managed publication proof unavailable")
+		return nil, nil, errors.New("managed publication proof unavailable")
 	}
-	ref := value.Obj(value.Obj(approved["feedback_proof"])["producer"])
+	ref := value.Obj(proof["producer"])
 	manifest, err := worker.Store.Read()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	entry := value.Obj(value.Obj(manifest["entries"])[value.String(ref["key"])])
 	report, err := worker.Store.Report(value.String(ref["key"]), value.Obj(entry["result"]))
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	assignment, err := worker.Store.CapturedAssignment(tasks.Capture{Key: value.String(ref["key"]), Components: value.Obj(entry["components"])})
-	if err != nil { return err }
-	original := value.Obj(assignment["request"])
+	if err != nil {
+		return nil, nil, err
+	}
+	return value.Obj(assignment["request"]), report, nil
+}
+
+func (r *Runtime) feedbackAnswer(proof value.Map) (value.Map, error) {
+	original, report, err := r.feedbackProofContents(proof)
+	if err != nil {
+		return nil, err
+	}
+	inputs := value.Obj(original["inputs"])
+	item := value.Obj(inputs["feedback_item"])
+	if item == nil || report["feedback_id"] != item["id"] || report["disposition"] != "answered" && report["disposition"] != "non_actionable" || !value.Text(report["answer"]) {
+		return nil, errors.New("feedback publication requires its original verified public answer")
+	}
+	return value.Map{"feedback": item, "body": report["answer"], "proof": proof, "resolve_thread": value.Obj(inputs["feedback_policy"])["resolve_thread"]}, nil
+}
+
+func (r *Runtime) feedbackPayloadMatchesProof(approved value.Map) error {
+	original, report, err := r.feedbackProofContents(value.Obj(approved["feedback_proof"]))
+	if err != nil {
+		return err
+	}
 	inputs := value.Obj(original["inputs"])
 	if approved["kind"] == "edit-pr" {
 		if value.Obj(original["invocation"])["skill"] != "dk-workflows:dk-pr-description" || !value.Equal(report["fields"], approved["fields"]) {
@@ -313,7 +411,9 @@ func (r *Runtime) feedbackPayloadMatchesProof(approved value.Map) error {
 	if approved["kind"] != "edit-pr" {
 		item := value.Obj(inputs["feedback_item"])
 		kind := approved["kind"]
-		if kind == "resolve-thread" { kind = "reply-inline" }
+		if kind == "resolve-thread" {
+			kind = "reply-inline"
+		}
 		if item == nil || item["id"] != approved["feedback_identity"] || item["kind"] != kind || !value.Equal(item["parent"], approved["parent"]) || !value.Equal(item["path"], approved["path"]) {
 			return errors.New("publication target differs from the original verified feedback source")
 		}
@@ -351,14 +451,26 @@ func (r *Runtime) feedbackProofPaths(proof value.Map) ([]string, error) {
 }
 
 func (r *Runtime) requirePublishedFeedbackSource(ctx context.Context, request Request) error {
-	if r.Workspace == nil { return errors.New("feedback publication requires its owned source workspace") }
+	if r.Workspace == nil {
+		return errors.New("feedback publication requires its owned source workspace")
+	}
 	_, paths, err := r.Workspace.CommitChanges(ctx)
-	if err != nil { return err }
-	if len(paths) != 0 { return ci.ErrImplementationRound }
+	if err != nil {
+		return err
+	}
+	if len(paths) != 0 {
+		return ci.ErrImplementationRound
+	}
 	pin, err := r.ObserveBoundary(ctx, "publication", request)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	head, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
-	if err != nil { return err }
-	if head != pin.Pull.Head { return ci.ErrImplementationRound }
+	if err != nil {
+		return err
+	}
+	if head != pin.Pull.Head {
+		return ci.ErrImplementationRound
+	}
 	return nil
 }

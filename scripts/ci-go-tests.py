@@ -59,6 +59,8 @@ def make_plan(catalog, split_package, target_size):
         "TestFeedbackFinalizersScopedCodeAndFeedbackRefresh",
         "TestFeedbackFinalizersAnswerVerificationBlocksResolution",
         "TestFeedbackFinalizersResolutionRequiresSeparatePermission",
+        "TestFeedbackFinalizersRebindRepliesAfterMetadataChange",
+        "TestFeedbackFinalizersRebindRepliesAfterUnrelatedCommit",
         "TestInitialPublicationCompatibleMovementAndOriginalAttribution",
         "TestInitialPublicationUnsentRetirementAfterMovement",
         "TestFixCyclesFindingAfterSelectedEditReachesRepair",
