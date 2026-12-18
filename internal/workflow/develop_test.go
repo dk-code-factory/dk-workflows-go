@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -509,6 +510,10 @@ func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Con
 	observationTimeout := f.observationTimeout
 	if observationTimeout == 0 {
 		observationTimeout = 45 * time.Second
+	}
+	if runtime.GOOS == "darwin" {
+		// Native macOS race fixtures can take several minutes to retire.
+		observationTimeout *= 3
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), observationTimeout)
 	defer cancel()
