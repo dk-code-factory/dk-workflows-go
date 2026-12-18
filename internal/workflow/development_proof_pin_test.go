@@ -76,6 +76,7 @@ func TestDevelopmentConsumedProofCannotChangeDuringActualPRSDKAssignment(t *test
 		payload                 value.Map
 		writeErr, validationErr error
 	}
+	ciAttempt := 1
 	makeAttempt := func(root string, hold bool) *attempt {
 		a := &attempt{root: root, leaf: root + "/own_pr/0"}
 		control, e := tasks.CreateWorkflow(ctx, f.loc, root, f.dir)
@@ -84,6 +85,19 @@ func TestDevelopmentConsumedProofCannotChangeDuringActualPRSDKAssignment(t *test
 		}
 		a.control = control
 		runtime := &Runtime{Locations: f.loc, Repository: "github.com/o/r", PR: "https://github.com/o/r/pull/9", Directory: f.dir, API: f.api()}
+		baseAPI := runtime.API
+		runtime.API = issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			checks, runs, jobs := fixtureRound(f.tip, ciAttempt, false)
+			switch {
+			case strings.Contains(path, "/check-runs?"):
+				return value.Map{"total_count": len(checks), "check_runs": checks}, nil
+			case strings.HasPrefix(path, "repos/o/r/actions/runs?"):
+				return value.Map{"total_count": len(runs), "workflow_runs": runs}, nil
+			case strings.HasPrefix(path, "repos/o/r/actions/runs/11/jobs?"):
+				return value.Map{"total_count": len(jobs), "jobs": jobs}, nil
+			}
+			return baseAPI.Call(ctx, method, path, body)
+		})
 		a.runtime = runtime
 		worker := &SDKWorker{Provider: agents.Codex, Model: "gpt-offline-fixture", Directory: f.dir, Config: loader, Repository: runtime.Repository}
 		worker.OnResult = worker.RecordResult
@@ -245,6 +259,9 @@ func TestDevelopmentConsumedProofCannotChangeDuringActualPRSDKAssignment(t *test
 	}
 	// A new explicitly scoped PR assignment can consume B. The old blocked A
 	// task/control remains intact; no identity or allowance is reset to rerun it.
+	// Complete a same-head CI rerun before admitting another implementation
+	// owner; proof replacement alone does not authorize another CI repair round.
+	ciAttempt++
 	b := makeAttempt(tasks.ID(), false)
 	out, err := run(b)
 	if err != nil || !out.Complete || b.calls != 1 || b.validationCalls != 1 {
