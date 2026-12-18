@@ -487,7 +487,7 @@ DK_WORKFLOWS_LIVE_RUNTIME=/absolute/private/runtime \
 go test -count=1 -run '^TestLiveRestrictedLeaves$' -v ./internal/workflow
 ```
 
-Pull requests run Go 1.22 and stable Go on Ubuntu x86-64, with eight test shards per version. Stable Go runs the race detector. Pushes to main, nightly checks and standalone manual CI runs use the same matrix with the race detector on every job. Release verification adds native Linux ARM64 and native Intel and Apple Silicon macOS checks, with four shards per platform and Go version and the race detector on every job. Checks also cover formatting, vet, dependency consistency and native CLI smoke tests. Every pull request builds and verifies all four release archives.
+Pull requests use 12 stable Go race shards and four Go 1.22 shards on Ubuntu x86-64. Pushes to main, nightly checks and standalone manual CI runs use eight shards per version with the race detector on every job. Release verification adds native Linux ARM64 and native Intel and Apple Silicon macOS checks, with four shards per platform and Go version and the race detector on every job. Checks also cover formatting, vet, dependency consistency and native CLI smoke tests. Every pull request builds and verifies all four release archives.
 
 For v0.4.0, the release tag and its `release/v0.4.0` preparation branch require the complete Linux matrix and verification of all four cross-compiled archives and checksums. Native macOS workflow integration validation is incomplete for this version. Other release versions require the native macOS matrix before publication.
 

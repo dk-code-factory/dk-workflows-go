@@ -45,8 +45,17 @@ jobs:
       matrix:
         os: ${{ fromJSON(format('["ubuntu-latest"{0}{1}]', inputs.include-linux-arm64 && ',"ubuntu-24.04-arm"' || '', inputs.include-macos && ',"macos-26-intel","macos-latest"' || '')) }}
         go: ${{ fromJSON(inputs.compatibility-inventory && '["stable"]' || '["stable","1.22.x"]') }}
-        # Keep the existing shard count for the wider native release matrix.
-        shard: ${{ fromJSON((inputs.include-linux-arm64 || inputs.include-macos) && '[0, 1, 2, 3]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
+        # Pull requests give the extra runner slots to stable Go's race tests.
+        shard: ${{ fromJSON((github.event_name == 'pull_request' || inputs.include-linux-arm64 || inputs.include-macos) && '[0, 1, 2, 3]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[
+          {"os":"ubuntu-latest","go":"stable","shard":4},
+          {"os":"ubuntu-latest","go":"stable","shard":5},
+          {"os":"ubuntu-latest","go":"stable","shard":6},
+          {"os":"ubuntu-latest","go":"stable","shard":7},
+          {"os":"ubuntu-latest","go":"stable","shard":8},
+          {"os":"ubuntu-latest","go":"stable","shard":9},
+          {"os":"ubuntu-latest","go":"stable","shard":10},
+          {"os":"ubuntu-latest","go":"stable","shard":11}]' || '[]') }}
         exclude:
           - {os: ubuntu-24.04-arm, go: '1.22.x'}
           - {os: macos-26-intel, go: '1.22.x'}
@@ -82,6 +91,7 @@ jobs:
         env:
           RUN_RACE: ${{ github.event_name != 'pull_request' || startsWith(matrix.os, 'macos-') || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable') }}
           SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ github.event_name == 'pull_request' && (matrix.go == 'stable' && '12' || '4') || env.GO_TEST_SHARD_COUNT }}
         run: |
           test_timeout=120s
           race_timeout=240s
@@ -110,7 +120,7 @@ jobs:
             partition_args=(--target-size 12)
           fi
           python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" \
-            --shard-index "$SHARD_INDEX" --shard-count "$GO_TEST_SHARD_COUNT" \
+            --shard-index "$SHARD_INDEX" --shard-count "$SHARD_COUNT" \
             "${partition_args[@]}" -- "${args[@]}"
           if [ "$RUNNER_OS" = macOS ] && [ "$SHARD_INDEX" = 0 ]; then
             # Warm project compilation before checking the bounded fixture.
@@ -168,7 +178,15 @@ jobs:
           INCLUDE_LINUX_ARM64: ${{ inputs.include-linux-arm64 }}
           INCLUDE_MACOS: ${{ inputs.include-macos }}
           STABLE_GO_ONLY: ${{ inputs.compatibility-inventory }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            python3 scripts/ci-go-tests.py --verify-shards "$RUNNER_TEMP/ci-test-manifests" \
+              --shard-count 12 -- ubuntu-latest-stable
+            python3 scripts/ci-go-tests.py --verify-shards "$RUNNER_TEMP/ci-test-manifests" \
+              --shard-count 4 -- ubuntu-latest-1.22.x
+            exit 0
+          fi
           targets=(ubuntu-latest-stable)
           if [ "$STABLE_GO_ONLY" != true ]; then
             targets+=(ubuntu-latest-1.22.x)
