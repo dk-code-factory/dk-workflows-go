@@ -1546,9 +1546,12 @@ commands; shared race groups contain at most 12 parents. A measured partial race
 run spent 1458s in 21 isolated parents and 463s in 13 shared groups. Together with
 the complete nonrace timings, this projects a 56–63m full race job after the
 CI-repair family is isolated; that range is an estimate, not a completed run.
-An 80m whole-job allowance supplies about 25% margin above its upper end. ARM
-nonrace has 25m and Go 1.22 retains 30m. Individual package timeouts and product
-execution/observation budgets are unchanged. These are fixture-capacity
+An 80m whole-job allowance supplies about 25% margin above its upper end. A later
+ARM run reached its 25m aggregate limit with 43 of 44 inventory groups retained
+and all 45 completed commands successful; its full coverage remained incomplete.
+ARM nonrace now has 35m. Go 1.22 completed in 28m51s with only 69s left under its
+30m allowance, so it now has 40m. Individual package timeouts and
+product execution/observation budgets are unchanged. These are fixture-capacity
 allowances, not evidence of shorter live development latency.
 
 The native Cargo smoke parent has its own first command before other packages
