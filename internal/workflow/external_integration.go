@@ -245,6 +245,13 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 	}
 	transitions := map[string]func(context.Context) error{}
 	gate := func(call context.Context, plan gitstate.IntegrationPlan, phase string) error {
+		attached, e := r.attachDevelopment(call, request)
+		if e != nil {
+			return e
+		}
+		if e = r.inspectCIRound(call, attached); e != nil {
+			return e
+		}
 		live, e := r.observeExternal(call)
 		if e != nil {
 			return e
@@ -346,7 +353,7 @@ func (r *Runtime) repairExternalConflict(ctx context.Context, parent Request, pl
 	if err != nil {
 		return err
 	}
-	if err = r.requireCIRound(ctx, attached); err != nil {
+	if err = r.inspectCIRound(ctx, attached); err != nil {
 		return err
 	}
 	if err := r.Workspace.CheckIntegrationRepairOwnership(ctx, plan.ID); err != nil {

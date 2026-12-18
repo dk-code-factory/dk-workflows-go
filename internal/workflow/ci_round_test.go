@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,10 @@ import (
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -206,4 +210,181 @@ func TestDevelopmentCIRoundStandaloneWriteCapabilityRechecksAttempt(t *testing.T
 		return
 	}
 	t.Fatal("standalone write capability missing")
+}
+
+func TestDevelopmentCIRoundTerminalReadStopsHeldEffectAfterRestoration(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Hold the selected source effect.", "role": "implementation"}}, []any{})
+	armed, closed, swallowed, rejectedAgain := false, false, false, false
+	x.readMutation = func(pr value.Map) error {
+		if closed {
+			pr["state"] = "closed"
+		}
+		return nil
+	}
+	x.ci = func(head string) ([]any, []any, []any) {
+		if armed {
+			// The pre-snapshot lifecycle read and outer source gate saw open.
+			// Only the CI gate's direct post-snapshot observer sees closure.
+			closed = true
+		}
+		return fixtureRound(head, 1, false)
+	}
+	x.f.nativeCall = func(ctx context.Context, id string, native agents.Request) error {
+		if !strings.Contains(id, "/pr-iteration/") {
+			return nil
+		}
+		for _, tool := range native.Agent.Tools {
+			if tool.Name != "apply_file_effect" {
+				continue
+			}
+			armed = true
+			raw, _ := json.Marshal(fileEffect{Kind: "add", Path: "held.go", Content: "package first\n", Mode: 0644})
+			_, err := tool.Execute(ctx, raw)
+			var terminal *github.LifecycleError
+			swallowed = errors.As(err, &terminal) && terminal.Code == "pr_closed"
+			armed, closed = false, false
+			// A model can handle a tool error and use a fresh caller context.
+			_, err = tool.Execute(context.Background(), raw)
+			rejectedAgain = err != nil && strings.Contains(err.Error(), "stopped")
+			return nil
+		}
+		return errors.New("held source effect capability missing")
+	}
+	status, err := x.f.run(nil)
+	if err != nil || !swallowed || !rejectedAgain || iterationReport(status)["iteration_complete"] != false {
+		t.Fatal("CI-gate terminal observation lost original stop", status, err, swallowed, rejectedAgain)
+	}
+	if _, err = os.Stat(filepath.Join(x.f.last.Directory, "held.go")); !os.IsNotExist(err) {
+		t.Fatal("restored lifecycle revived held source effect", err)
+	}
+	if err = x.f.last.Engine.Lifecycle.InspectPolicies(context.Background(), func(m value.Map) error {
+		if value.Obj(m["go_initial_publication_stop"])["code"] != "pr_closed" {
+			return errors.New("terminal CI observation was not retained")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Integration tests supply a typed original authority and exercise real owned
+// Git effects; semantic alternative/native-receipt admission is covered by the
+// development fixtures above and existing independent conflict fixtures.
+func integrationCIRound(t *testing.T, r *Runtime, request Request, pending *bool) Request {
+	t.Helper()
+	profile, err := r.Engine.Config.Validation(r.Repository, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tasks.ID()
+	control, err := tasks.CreateWorkflow(context.Background(), r.Locations, id, r.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Admit(context.Background(), "typed original integration authority"); err != nil {
+		t.Fatal(err)
+	}
+	original := plugin.Input{Development: &plugin.DevelopmentOptions{LinkPR: true}, SelectedDevelopment: &plugin.DevelopmentAdmission{Version: 1, InputDigest: value.Hash([]byte(t.Name()))}, LinkedRepository: r.Repository, LinkedPR: r.PR, SelectedValidation: &profile}
+	request.ValidationProfile = &profile
+	request.development = &developmentAuthority{ID: id, Original: original, Control: control, Resolver: policies.Resolver{Locations: r.Locations, Repository: r.Repository, Directory: r.Directory}, Current: func(ctx context.Context) error {
+		return plugin.CheckDevelopmentIterationStop(ctx, control, id, original)
+	}}
+	base := r.API
+	r.API = decisionAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+		switch {
+		case method == "POST" && path == "graphql" && strings.Contains(value.String(body["query"]), "requiredStatusChecks"):
+			return value.Map{"data": value.Map{"repository": value.Map{"ref": value.Map{"name": "main", "branchProtectionRule": nil}}}}, nil
+		case strings.HasPrefix(path, "repos/o/r/rules/branches/main?"):
+			return []any{}, nil
+		case strings.HasPrefix(path, "repos/o/r/actions/runs?"):
+			return value.Map{"total_count": 0, "workflow_runs": []any{}}, nil
+		}
+		result, err := base.Call(ctx, method, path, body)
+		if err == nil && strings.Contains(path, "/check-runs?") {
+			for _, raw := range value.List(value.Obj(result)["check_runs"]) {
+				check := value.Obj(raw)
+				check["app"] = value.Map{"slug": "fixture", "id": 7}
+				if *pending {
+					check["status"], check["conclusion"] = "in_progress", nil
+				}
+			}
+		}
+		return result, err
+	})
+	return request
+}
+
+func ownIntegrationFile(t *testing.T, r *Runtime, path, content string) {
+	t.Helper()
+	ctx := integrationTestContext(t)
+	before, err := r.Workspace.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(r.Directory, path), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	after, err := gitstate.InspectWorkspace(ctx, r.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Workspace.AcceptOwned(ctx, before, after, []string{path}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDevelopmentCIRoundIntegrationRechecksBeforeActualFileEffect(t *testing.T) {
+	t.Parallel()
+	ctx := integrationTestContext(t)
+	r, f, request := integrationRuntime(t)
+	pending := false
+	request = integrationCIRound(t, r, request, &pending)
+	ownIntegrationFile(t, r, "a", "owned local change\n")
+	integrationPush(t, f, "b", "external compatible change\n")
+	before, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fired := false
+	r.integrationFault = func(phase string) error {
+		if phase == "before-effects" {
+			// All preparation gates saw terminal CI; the next actual source
+			// effect must notice a same-head check becoming pending.
+			pending, fired = true, true
+		}
+		return nil
+	}
+	_, err = r.ReconcileExternal(ctx, "semantic", request)
+	if err == nil || !fired || !strings.Contains(err.Error(), "published CI head/attempt is incomplete") {
+		t.Fatal("integration bypassed new pending CI", err, fired)
+	}
+	after, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+	if err != nil || after != before {
+		t.Fatal("pending round advanced integration commit", before, after, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(r.Directory, "b")); err != nil || string(raw) != "b\n" {
+		t.Fatal("pending round applied integration source", string(raw), err)
+	}
+}
+
+func TestDevelopmentCIRoundConflictInspectionDoesNotOwnImplementation(t *testing.T) {
+	t.Parallel()
+	ctx := integrationTestContext(t)
+	r, f, request := integrationRuntime(t)
+	pending := false
+	request = integrationCIRound(t, r, request, &pending)
+	ownIntegrationFile(t, r, "a", "owned local change\n")
+	integrationPush(t, f, "a", "external conflicting change\n")
+	_, err := r.ReconcileExternal(ctx, "semantic", request)
+	var conflict *gitstate.IntegrationConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatal("fixture did not enter actual conflict-proposal admission", err)
+	}
+	child := request
+	child.ID += "/implementation"
+	if err = r.requireCIRound(ctx, child); err != nil {
+		t.Fatal("conflict controller consumed implementation ownership", err)
+	}
 }

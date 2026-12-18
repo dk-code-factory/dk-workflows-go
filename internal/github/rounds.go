@@ -121,7 +121,7 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 			return nil, err
 		}
 		check := value.Obj(raw)
-		if value.Int(check["id"]) != id || check["head_sha"] != p.Head || check["name"] != job["name"] || check["status"] != job["status"] || check["conclusion"] != job["conclusion"] || value.Obj(check["app"])["slug"] != "github-actions" {
+		if value.Int(check["id"]) != id || check["head_sha"] != p.Head || check["name"] != job["name"] || check["status"] != job["status"] || check["conclusion"] != job["conclusion"] || value.Obj(check["app"])["slug"] != "github-actions" || value.Int(value.Obj(check["app"])["id"]) <= 0 {
 			return nil, errors.New("inherited job lacks matching exact-head check evidence")
 		}
 		if check["status"] != "completed" || check["conclusion"] != "success" {

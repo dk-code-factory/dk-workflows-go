@@ -97,7 +97,7 @@ func TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs(t *testing.T) {
 
 func TestRoundSnapshotPartialRerunKeepsSuccessfulSibling(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"pending", "terminal", "inherited-check-omitted"} {
+	for _, scenario := range []string{"pending", "terminal", "inherited-check-omitted", "inherited-app-id-missing", "inherited-app-id-zero"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			p := Pull{Repository: "o/r", URL: "https://github.com/o/r/pull/1", Head: strings.Repeat("a", 40), BaseRef: "main"}
@@ -119,12 +119,18 @@ func TestRoundSnapshotPartialRerunKeepsSuccessfulSibling(t *testing.T) {
 					return []any{}, nil
 				case strings.Contains(path, "/check-runs?"):
 					checks := []any{check(202, "rerun", status, conclusion)}
-					if scenario != "inherited-check-omitted" {
+					if scenario == "pending" || scenario == "terminal" {
 						checks = append(checks, check(101, "unchanged", "completed", "success"))
 					}
 					return value.Map{"total_count": len(checks), "check_runs": checks}, nil
 				case path == "repos/o/r/check-runs/101":
-					return check(101, "unchanged", "completed", "success"), nil
+					inherited := check(101, "unchanged", "completed", "success")
+					if scenario == "inherited-app-id-missing" {
+						delete(value.Obj(inherited["app"]), "id")
+					} else if scenario == "inherited-app-id-zero" {
+						value.Obj(inherited["app"])["id"] = 0
+					}
+					return inherited, nil
 				case strings.Contains(path, "/status?"):
 					return value.Map{"total_count": 0, "statuses": []any{}}, nil
 				case strings.Contains(path, "/actions/runs?"):
@@ -136,6 +142,12 @@ func TestRoundSnapshotPartialRerunKeepsSuccessfulSibling(t *testing.T) {
 				}
 			})
 			snapshot, err := RoundSnapshot(context.Background(), api, p)
+			if scenario == "inherited-app-id-missing" || scenario == "inherited-app-id-zero" {
+				if err == nil {
+					t.Fatal("inherited check bypassed app provenance", snapshot)
+				}
+				return
+			}
 			want := "success"
 			if scenario == "pending" {
 				want = "pending"

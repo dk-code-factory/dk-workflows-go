@@ -7,6 +7,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -54,8 +55,27 @@ func (r *Runtime) openCIObservation(request Request, p github.Pull) (*ci.Observa
 // The ordinary dk-ci observer remains the polling owner. Targeted test recipes
 // do not call this source-write gate and remain usable while CI is pending.
 func (r *Runtime) requireCIRound(ctx context.Context, request Request) error {
+	return r.checkCIRound(ctx, request, true)
+}
+
+// Integration incorporates external work under its existing controller identity;
+// it must recheck CI without consuming a later implementation assignment's slot.
+func (r *Runtime) inspectCIRound(ctx context.Context, request Request) error {
+	return r.checkCIRound(ctx, request, false)
+}
+
+func (r *Runtime) checkCIRound(ctx context.Context, request Request, admit bool) (err error) {
+	defer func() {
+		if a := request.development; a != nil {
+			err = plugin.DevelopmentIterationStop(ctx, a.Control, a.ID, a.Original, err)
+		}
+		err = observeDevelopmentStop(ctx, err)
+	}()
 	selected, err := r.developmentCIRound(ctx, request)
 	if err != nil || !selected {
+		return err
+	}
+	if err = checkDevelopmentStop(ctx, request); err != nil {
 		return err
 	}
 	call, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -86,5 +106,8 @@ func (r *Runtime) requireCIRound(ctx context.Context, request Request) error {
 	if !o.RepairAllowed() {
 		return errors.New("published CI head/attempt is incomplete; wait for all round checks before another implementation round")
 	}
-	return o.AdmitImplementation(request.ID)
+	if admit {
+		return o.AdmitImplementation(request.ID)
+	}
+	return nil
 }
