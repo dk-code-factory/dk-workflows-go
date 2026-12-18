@@ -58,7 +58,7 @@ func CheckSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 				return nil, errors.New("unsupported completed check-run conclusion")
 			}
 		}
-		add(value.Map{"name": r["name"], "workflow": nil, "link": r["html_url"], "startedAt": r["started_at"], "bucket": bucket, "check_run_id": id, "status": r["status"], "conclusion": r["conclusion"]})
+		add(value.Map{"name": r["name"], "workflow": nil, "link": r["html_url"], "startedAt": r["started_at"], "bucket": bucket, "check_run_id": id, "status": r["status"], "conclusion": r["conclusion"], "app": value.Obj(r["app"])["slug"], "app_id": value.Obj(r["app"])["id"]})
 	}
 	for _, raw := range statuses {
 		r := value.Obj(raw)
