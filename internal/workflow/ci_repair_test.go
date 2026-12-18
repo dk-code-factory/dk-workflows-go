@@ -39,7 +39,7 @@ func (a repairEvidenceAPI) Call(ctx context.Context, method, path string, body v
 func newCIRepairFixture(t *testing.T, kind string) *initialFixture {
 	t.Helper()
 	x := newInitialFixture(t)
-	x.f.iterationOptions = developmentIterationOptions([]any{}, []any{value.Map{"skill": "dk-workflows:dk-ci", "options": value.Map{"timeout_seconds": 30, "poll_interval_seconds": 1}}})
+	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Review the current CI repair source.", "role": "reviewer"}}, []any{value.Map{"skill": "dk-workflows:dk-ci", "options": value.Map{"timeout_seconds": 30, "poll_interval_seconds": 1}}})
 	x.f.iterationEffects = []fileEffect{{Kind: "add", Path: "repair.go", Content: "package first\n", Mode: 0644}}
 	x.ci = func(head string) ([]any, []any, []any) {
 		checks, runs, jobs := fixtureRound(head, 1, false)
@@ -96,7 +96,7 @@ func TestCIRepairPublishesAndValidatesNewExactHead(t *testing.T) {
 	iteration := value.Obj(iterationReport(status)["iteration"])
 	report := value.Obj(iteration["report"])
 	tasksOut := value.List(report["tasks"])
-	if len(tasksOut) != 1 || value.Obj(value.Obj(tasksOut[0])["report"])["complete"] != true {
+	if len(tasksOut) != 2 || value.Obj(value.Obj(tasksOut[1])["report"])["complete"] != true {
 		t.Fatal("new exact-head CI did not complete", status)
 	}
 	head, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
@@ -110,7 +110,7 @@ func TestCIRepairPublishesAndValidatesNewExactHead(t *testing.T) {
 	if head == value.Obj(x.created["head"])["sha"] {
 		t.Fatal("CI repair did not publish a new head")
 	}
-	if value.Obj(value.Obj(value.Obj(tasksOut[0])["report"])["ci"])["head"] != head {
+	if value.Obj(value.Obj(value.Obj(tasksOut[1])["report"])["ci"])["head"] != head {
 		t.Fatal("successful CI used old head", status)
 	}
 	observed := false

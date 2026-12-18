@@ -284,6 +284,11 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		return Outcome{ID: request.ID, State: "blocked"}, err
 	}
 	skill := config.CanonicalSkill(request.Invocation.Skill)
+	if ctx.Value(fixRefreshKey{}) == true && skill == config.ValidationSkill && e.isController(request) {
+		authorization := tasks.Continued(ctx)
+		authorization.Retry = true
+		ctx = tasks.WithContinuation(ctx, authorization)
+	}
 	// Composite progress is derived from its child checkpoints, never copied as
 	// another aggregate result. Controllers retain their own mutation journals.
 	composite := isComposite(skill)
@@ -405,6 +410,11 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
+	}
+	if ctx.Value(fixRefreshKey{}) == true && prior != nil && !controller && onceIdentity == "" && value.Obj(prior["consumed"])["fingerprint"] != captured.Fingerprint {
+		authorization := tasks.Continued(ctx)
+		authorization.Retry = true
+		ctx = tasks.WithContinuation(ctx, authorization)
 	}
 	if prior["state"] == "succeeded" {
 		if !captured.Cacheable && onceIdentity == "" {

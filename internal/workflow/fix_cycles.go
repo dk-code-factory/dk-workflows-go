@@ -14,6 +14,7 @@ import (
 )
 
 type fixDispositionsKey struct{}
+type fixRefreshKey struct{}
 
 // Projections never replace native originals or historical boundary receipts.
 // Only a verified disposition for that exact finding/result may hide it from
@@ -125,9 +126,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 	ctx = context.WithValue(ctx, fixDispositionsKey{}, dispositions)
 	// A resumed owning fix is authorized to refresh changed consumed evidence.
 	// Native claims and unknown effects still require their exact recovery IDs.
-	authorization := tasks.Continued(ctx)
-	authorization.Retry = true
-	ctx = tasks.WithContinuation(ctx, authorization)
+	ctx = context.WithValue(ctx, fixRefreshKey{}, true)
 	var validation Outcome
 	for {
 		request.lifecycle = nil
