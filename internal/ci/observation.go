@@ -62,6 +62,9 @@ func ValidateWindow(m value.Map) error {
 	if m == nil || !pr || !head || !a || !b || !c || !d || !e || window < 0 || extension < 0 || (extensions != 0 && extensions != 1) || deadline != started+window+extensions*extension || value.List(m["events"]) == nil {
 		return errors.New("CI observation deadline evidence is missing or corrupt; restore it without resetting")
 	}
+	if raw, present := m["round"]; present {
+		return validateRound(value.Obj(raw))
+	}
 	return nil
 }
 func Open(loc storage.Locations, checkout, pr, head string, options Options) (*Observation, error) {
@@ -218,12 +221,17 @@ func (o *Observation) Update(result value.Map, progress func(value.Map)) (value.
 	if result["head"] != o.Head {
 		return nil, errors.New("CI observation head differs")
 	}
+	if result["round_version"] != nil || o.Current["round"] != nil {
+		if err := o.updateRound(result); err != nil {
+			return nil, err
+		}
+	}
 	now := float64(o.clock().UnixNano()) / 1e9
 	attempts := []any{}
 	for _, raw := range value.List(result["checks"]) {
 		check := value.Obj(raw)
 		m := value.Map{}
-		for _, k := range []string{"name", "workflow", "link", "startedAt"} {
+		for _, k := range []string{"name", "workflow", "link", "startedAt", "run_id", "attempt", "job_id", "check_run_id", "status_id"} {
 			m[k] = check[k]
 		}
 		attempts = append(attempts, m)

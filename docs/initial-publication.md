@@ -141,6 +141,33 @@ by a shorter successful plan. Targeted tests remain available; CI mode prohibits
 broad local validation. Later automatic validation/repair rounds and publication
 of further edits retain their separate implementation boundaries.
 
+CI-mode development now gates each post-draft implementation assignment and
+owned source effect on the currently published head. The Go controller joins
+check runs and commit statuses with the latest Actions run attempts and jobs,
+and reads required checks from classic target-branch protection and active
+branch rulesets. A failed check releases a repair only after all observed and
+required checks have terminal dispositions. Pending reruns, missing checks,
+unavailable evidence and unproven job/attempt associations keep editing blocked.
+Cancelled or skipped checks cannot establish successful validation. Local-mode
+development uses its resolved local profile without this CI gate; an original
+CI constraint remains binding through later settings changes.
+
+The existing observation file retains check obligations, monotonic run attempts,
+head history, deadlines and the single allowed extension. Its exclusive observer
+lock prevents another edit gate from acquiring observation ownership while the
+poller runs. Resume reuses that window and existing task/rerun allowances.
+One retained implementation assignment owns each admitted head/attempt round;
+another assignment must first observe a later published head or workflow attempt.
+Targeted tests remain available through the validation controller while a repair
+assignment is blocked. External pushes enter the existing integration boundary
+and the new head gets its own observation; historical evidence cannot release
+its repair. Workflow and lifecycle reads are finite: GitHub supplies no atomic
+head/check/attempt snapshot, so movement after the final read remains a race.
+The gate conservatively retains every observed check as an obligation; ambiguous
+duplicate job identities and inaccessible branch-policy evidence block progress.
+Automatic failure diagnosis, rerun dispatch and publication of later repair
+commits remain separate controllers.
+
 Restart after association enters that same iteration directly, reusing verified
 native/checkpoint originals and consumed allowances. Interrupted post-draft source
 effects reconcile in the PR subject before workspace admission. Push/create

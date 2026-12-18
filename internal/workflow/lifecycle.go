@@ -87,6 +87,9 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		}
 
 		request.implementation.authority = func(ctx context.Context, action policies.Action) error {
+			if err := r.requireCIRound(ctx, request); err != nil {
+				return err
+			}
 			if r.Engine != nil && r.Engine.DevelopmentGate != nil {
 				if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
 					return err

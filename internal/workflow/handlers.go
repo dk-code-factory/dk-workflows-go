@@ -89,6 +89,11 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 	if err != nil {
 		return request, err
 	}
+	if request.Role == "implementation" || request.Role == "coding" {
+		if err = r.requireCIRound(ctx, request); err != nil {
+			return request, err
+		}
+	}
 	request, err = r.RefreshSetupContext(ctx, request)
 	if err != nil {
 		return request, err
@@ -266,6 +271,14 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	return r.RefreshDecisionContext(ctx, request)
 }
 func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) {
+	request, e := r.attachDevelopment(ctx, request)
+	if e != nil {
+		return Outcome{}, e
+	}
+	round, e := r.developmentCIRound(ctx, request)
+	if e != nil {
+		return Outcome{}, e
+	}
 	pin, e := r.ObserveBoundary(ctx, "ci", request)
 	if e != nil {
 		return Outcome{}, e
@@ -274,34 +287,29 @@ func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) 
 	if expected := value.String(request.Inputs["head"]); expected != "" && expected != p.Head {
 		return Outcome{}, errors.New("PR head changed before CI observation")
 	}
-	settings, e := r.Engine.Config.Effective(request.Invocation.Skill, r.Repository, r.Engine.Upstream, request.Invocation.Options)
-	if e != nil {
-		return Outcome{}, e
-	}
-	// Duration settings are the retained native dk-ci options, not per-poll timers.
-	timeout := value.Int(settings.Options["timeout_seconds"])
-	extension := value.Int(settings.Options["pending_extension_seconds"])
-	if value.Int(settings.Options["max_pending_extensions"]) == 0 {
-		extension = 0
-	}
-	o, e := ci.Open(r.Locations, r.Directory, p.URL, p.Head, ci.Options{Timeout: time.Duration(timeout) * time.Second, Extension: time.Duration(extension) * time.Second, RetryDenied: value.Bool(request.Inputs["retry_denied"])})
+	o, waitOptions, e := r.openCIObservation(request, p)
 	if e != nil {
 		return Outcome{}, e
 	}
 	defer o.Close()
+	round = round || o.Current["round"] != nil
 	result, e := ci.Wait(ctx, o, func(ctx context.Context) (value.Map, error) {
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if e := r.CheckBoundary(call, "ci", pin, request); e != nil {
 			return nil, e
 		}
-		snapshot, snapshotErr := github.CheckSnapshot(call, r.API, p)
+		snapshotter := github.CheckSnapshot
+		if round {
+			snapshotter = github.RoundSnapshot
+		}
+		snapshot, snapshotErr := snapshotter(call, r.API, p)
 		boundaryErr := r.CheckBoundary(call, "ci", pin, request)
 		if snapshotErr != nil || boundaryErr != nil {
 			return nil, errors.Join(snapshotErr, boundaryErr)
 		}
 		return snapshot, nil
-	}, ci.WaitOptions{Poll: time.Duration(value.Int(settings.Options["poll_interval_seconds"])) * time.Second, NoChecksGrace: time.Duration(value.Int(settings.Options["no_checks_grace_seconds"])) * time.Second})
+	}, waitOptions)
 	if e != nil {
 		return Outcome{ID: request.ID, State: "blocked", Report: value.Merge(result, value.Map{"complete": false, "lifecycle": github.LifecycleDisposition(e)})}, e
 	}

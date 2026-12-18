@@ -23,6 +23,7 @@ import (
 )
 
 type initialFixture struct {
+	ci                                    func(string) ([]any, []any, []any)
 	readMutation                          func(value.Map) error
 	postMutation                          func(value.Map) error
 	apiMutation                           func(string, string) error
@@ -87,6 +88,33 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 				}
 			}
 			if f.iterationOptions != nil {
+				if method == "POST" && path == "graphql" && strings.Contains(value.String(body["query"]), "requiredStatusChecks") {
+					return value.Map{"data": value.Map{"repository": value.Map{"ref": value.Map{"name": "main", "branchProtectionRule": nil}}}}, nil
+				}
+				if method == "GET" && strings.HasPrefix(path, "repos/o/r/rules/branches/main?") {
+					return []any{}, nil
+				}
+				if method == "GET" && (strings.HasPrefix(path, "repos/o/r/commits/") || strings.HasPrefix(path, "repos/o/r/actions/runs")) {
+					head, err := gitstate.Resolve(ctx, remote, "refs/heads/dk-workflows/"+f.id, "commit")
+					if err != nil {
+						return nil, err
+					}
+					checks := []any{value.Map{"id": 1, "head_sha": head, "name": "fixture", "status": "completed", "conclusion": "success", "app": value.Map{"slug": "fixture"}}}
+					runs, jobs := []any{}, []any{}
+					if x.ci != nil {
+						checks, runs, jobs = x.ci(head)
+					}
+					switch {
+					case strings.Contains(path, "/check-runs?"):
+						return value.Map{"total_count": len(checks), "check_runs": checks}, nil
+					case strings.Contains(path, "/status?"):
+						return value.Map{"total_count": 0, "statuses": []any{}}, nil
+					case strings.Contains(path, "/jobs?"):
+						return value.Map{"total_count": len(jobs), "jobs": jobs}, nil
+					case strings.Contains(path, "/actions/runs?"):
+						return value.Map{"total_count": len(runs), "workflow_runs": runs}, nil
+					}
+				}
 				if method == "GET" && (strings.HasPrefix(path, "repos/o/r/issues/9/comments?") || strings.HasPrefix(path, "repos/o/r/pulls/9/reviews?") || strings.HasPrefix(path, "repos/o/r/pulls/9/comments?")) {
 					return []any{}, nil
 				}

@@ -342,6 +342,13 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 }
 
 func (r *Runtime) repairExternalConflict(ctx context.Context, parent Request, plan gitstate.IntegrationPlan) error {
+	attached, err := r.attachDevelopment(ctx, parent)
+	if err != nil {
+		return err
+	}
+	if err = r.requireCIRound(ctx, attached); err != nil {
+		return err
+	}
 	if err := r.Workspace.CheckIntegrationRepairOwnership(ctx, plan.ID); err != nil {
 		return err
 	}
