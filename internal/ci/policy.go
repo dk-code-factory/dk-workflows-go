@@ -43,7 +43,7 @@ func Evaluate(snapshot, evidence, verification value.Map, repository string, exc
 		checks = []any{}
 	}
 	out := value.Map{"result": raw, "raw_result": raw, "head": snapshot["head"], "checks": checks, "ignored_failures": []any{}, "blockers": []any{}, "verified_at": verification["checked_at"], "unavailable_issues": verification["unavailable_issues"], "issue_errors": verification["issue_errors"], "exception_config": exceptions}
-	for _, key := range []string{"observation", "last_state", "pending_checks"} {
+	for _, key := range []string{"observation", "last_state", "pending_checks", "round_version", "workflows", "required_checks"} {
 		if v, ok := snapshot[key]; ok {
 			out[key] = v
 		}

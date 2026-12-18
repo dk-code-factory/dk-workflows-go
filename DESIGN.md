@@ -1478,7 +1478,49 @@ original durable stop, and stopped SDK results cannot establish completion.
 Original applied-effect receipts still reconcile under bounded recording grace.
 Missing or unsuccessful selected tasks, optional obligations, validation, human decisions
 or finalizers leave iteration incomplete and the PR draft. Successful selected
-iteration still stops at the separate readiness boundary; automatic CI repair,
-later general publication and mark-ready dispatch remain separate ports. Existing
+iteration still stops at the separate readiness boundary; later general
+publication and mark-ready dispatch remain separate ports. Existing
 checkpoints and journal receipts retain uncertainty and consumed allowances;
 offline fixtures prove recovery behavior, not measured API-dollar savings.
+
+## CI diagnosis and focused repairs
+
+The development `dk-ci` handler returns terminal failed rounds to a Go repair
+controller. Bounded raw GitHub resources are a separate typed API capability:
+JSON-only API calls cannot silently decode logs or archives. Collection validates
+job head, run, actual job attempt, name and terminal conclusion, then delivers
+failed steps, capped log prefixes with truncation flags and artifact references.
+Native diagnosis is a read-only semantic assignment with complete named failure
+coverage. Unknown/unavailable evidence remains incomplete; rerun classifications
+never relax successful-check requirements.
+
+The original workflow control retains compact `go_ci_repairs` reservations keyed
+by PR, head and workflow attempts, their stable task identities, completed native
+implementation references and publication operation paths. This avoids repeating
+paid editing or resetting a consumed repair after session interruption. Native
+originals/captures and managed-effect receipts stay in their existing task store;
+commit preparation and the publication journal remain the effect owners. The
+three-round ceiling tightens to lower owning fix limits and never increases on
+resume. Existing native retry/cycle allowances remain independent obligations.
+
+Managed repair writes consume an exact failed-round fence at admission and each
+source effect; commit effects recheck that fence. Remote formatting replacements
+bind exact source commit/tree and original regular-file blobs/modes. A bounded
+ZIP decoder rejects ambiguous archives and unsupported effects before launching
+the managed assignment. Formatting output is verified again before acceptance.
+Go never invokes a local formatter to generate that replacement.
+
+Repair publication rechecks current owning push permission, decision actions,
+workspace ownership, original commit assessment and live PR identity. Pending
+intent is durable before a leased descendant push or one workflow rerun; recovery
+only observes pending effects. Fetched and reobserved descendant ancestry proves
+an original repair push; complete native lease rejection proves no effect. Router
+envelopes defer integration until their owning fix context can reconcile pending
+CI effects, preserving original commit attribution. Reruns require the actual next
+attempt and preserve
+observation deadlines. Every push/rerun returns to exact-head/attempt CI waiting.
+GitHub lifecycle reads and Git CAS remain separate observations. Successful new
+CI does not make older native reviewer outputs current, nor does this controller
+supply general readiness or mark-ready dispatch. Offline native/Git/API fixtures
+exercise real managed edits, commits, pushes and exact-head readback without
+provider spending or external mutation.
