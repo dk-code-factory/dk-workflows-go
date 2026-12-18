@@ -8,6 +8,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      include-linux-arm64:
+        description: Run native Linux ARM64 checks before publishing a release.
+        type: boolean
+        default: false
       include-macos:
         description: Run native macOS checks before publishing a release.
         type: boolean
@@ -35,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.include-macos && '["ubuntu-latest","ubuntu-24.04-arm","macos-26-intel","macos-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
+        os: ${{ fromJSON(format('["ubuntu-latest"{0}{1}]', inputs.include-linux-arm64 && ',"ubuntu-24.04-arm"' || '', inputs.include-macos && ',"macos-26-intel","macos-latest"' || '')) }}
         go: [stable]
         shard: [0, 1, 2, 3]
         include:
@@ -157,9 +161,13 @@ jobs:
           path: ${{ runner.temp }}/ci-test-manifests
       - name: Reconcile shard manifests
         env:
+          INCLUDE_LINUX_ARM64: ${{ inputs.include-linux-arm64 }}
           INCLUDE_MACOS: ${{ inputs.include-macos }}
         run: |
-          targets=(ubuntu-latest-stable ubuntu-24.04-arm-stable ubuntu-latest-1.22.x)
+          targets=(ubuntu-latest-stable ubuntu-latest-1.22.x)
+          if [ "$INCLUDE_LINUX_ARM64" = true ]; then
+            targets+=(ubuntu-24.04-arm-stable)
+          fi
           if [ "$INCLUDE_MACOS" = true ]; then
             targets+=(macos-26-intel-stable macos-latest-stable)
           fi
