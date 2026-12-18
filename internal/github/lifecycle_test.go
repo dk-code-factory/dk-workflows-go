@@ -121,7 +121,9 @@ func TestLifecycleObservationPreservesFetchFailureCause(t *testing.T) {
 }
 
 func TestLifecycleTerminalMetadataPrecedesAncillaryFailure(t *testing.T) {
+	t.Parallel()
 	t.Run("general-reader-preserves-target-error-and-metadata", func(t *testing.T) {
+		t.Parallel()
 		targets := 0
 		cause := errors.New("target unavailable")
 		api := apiFunc(func(_ context.Context, _, path string, _ value.Map) (any, error) {
@@ -141,6 +143,7 @@ func TestLifecycleTerminalMetadataPrecedesAncillaryFailure(t *testing.T) {
 	for _, phase := range []string{"initial", "fresh"} {
 		for _, state := range []string{"closed", "merged", "merged-open", "deleted", "unavailable-only", "malformed", "missing-source", "malformed-source", "missing-state", "empty-ref", "missing-ref", "nonstring-ref", "wrong-subject", "transport-terminal"} {
 			t.Run(phase+"/"+state, func(t *testing.T) {
+				t.Parallel()
 				reads, targets := 0, 0
 				terminalRead := 1
 				if phase == "fresh" {
