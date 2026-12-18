@@ -178,3 +178,21 @@ func TestCIRemoteFormattingUsesManagedEffectsAndNewHeadCI(t *testing.T){
 }
 
 func repairOperations(t *testing.T,x *initialFixture)[]value.Map {t.Helper();journal,err:=publication.New(x.f.loc,x.f.last.Directory);if err!=nil{t.Fatal(err)};rows,err:=journal.Operations(x.f.last.PR);if err!=nil{t.Fatal(err)};return rows}
+
+func TestCIRepairDevelopmentBudgetSurvivesReopenAndNewFailedHead(t *testing.T){
+ t.Parallel()
+ x:=newCIRepairFixture(t,"code")
+ own:=value.Obj(value.Obj(x.f.iterationOptions["routes"])["own_pr"])
+ value.Obj(own["options"])["limits"]=value.Map{"review_cycles":1}
+ x.ci=func(head string)([]any,[]any,[]any){return fixtureRound(head,1,false)}
+ status,err:=x.f.run(nil)
+ if err!=nil||!strings.Contains(fmt.Sprint(status),"budget exhausted"){t.Fatal("new failed head did not consume original development ceiling",status,err)}
+ before:=value.Clone(x.f.calls)
+ control,err:=tasks.OpenWorkflow(x.f.loc,x.f.id,"");if err!=nil{t.Fatal(err)}
+ var reservation value.Map
+ if err=control.InspectPolicies(context.Background(),func(m value.Map)error{reservation=value.Obj(value.Clone(m["go_ci_repairs"]));if len(value.Obj(reservation["rounds"]))!=1{return errors.New("missing consumed original repair reservation")};return nil});err!=nil{t.Fatal(err)}
+ status,err=x.f.run(&tasks.Continuation{Retry:true})
+ if err!=nil||!strings.Contains(fmt.Sprint(status),"budget exhausted"){t.Fatal("reopen reset exhausted repair budget",status,err)}
+ for id,count:=range value.Obj(before){if strings.Contains(id,"/ci-repair/")&&x.f.calls[id]!=value.Int(count) {t.Fatal("reopen repeated completed repair sibling",before,x.f.calls)}}
+ if err=control.InspectPolicies(context.Background(),func(m value.Map)error{if !value.Equal(reservation,m["go_ci_repairs"]){return errors.New("reopen changed original consumed repair/native references")};return nil});err!=nil{t.Fatal(err)}
+}

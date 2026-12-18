@@ -8,6 +8,7 @@ import (
 
  "github.com/dk-code-factory/dk-workflows-go/internal/github"
  "github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+ "github.com/dk-code-factory/dk-workflows-go/internal/policies"
  "github.com/dk-code-factory/dk-workflows-go/internal/publication"
  "github.com/dk-code-factory/dk-workflows-go/internal/tasks"
  "github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -34,7 +35,13 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
   m:=value.Obj(run)
   attempt:=value.Int(a["attempt"]);if after {attempt++}
   if err!=nil||m["head_sha"]!=e["head"]||!value.Equal(m["id"],a["run_id"])||value.Int(m["run_attempt"])!=attempt||(!after&&m["status"]!="completed") {return errors.Join(err,errors.New("CI rerun requires exact current run/attempt"))}
-  return r.Engine.checkDecisionPolicies(ctx,p.request)
+  candidate:=p.request
+  candidate.ID=value.String(a["task"])
+  candidate.Inputs=value.Merge(candidate.Inputs,value.Map{"ci_operation":req})
+  candidate,err=r.attachDevelopment(ctx,candidate);if err!=nil{return err}
+  candidate=r.bindActionGate(candidate,ctx)
+  action:=policies.Action{Boundary:"publication",Changes:[]policies.Change{},Evidence:value.MustDigest(req)}
+  consume,err:=r.prepareIntegrationAction(ctx,candidate,action,map[string]string{});if err!=nil{return err};return consume(ctx)
  }
  plan,state,err:=r.Workspace.ReconcileCommits(ctx)
  if err!=nil||state!="applied"||plan.ID!=a["plan"]||plan.After.Head!=a["commit"] {return errors.Join(err,errors.New("CI repair lost original prepared commit"))}
