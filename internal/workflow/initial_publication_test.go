@@ -62,7 +62,6 @@ func newInitialFixture(t *testing.T) *initialFixture {
 	f.policy = implementationUnrelatedPolicy()
 	f.implementationEffects = []fileEffect{{Kind: "add", Path: "first.go", Content: "package first\n", Mode: 0644}}
 	f.publication = &plugin.InitialPublication{Version: 1, Base: "main", Title: "Fix parser", Body: "Fixes #7\n"}
-	f.joinJob = true
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	if _, err := tasks.Git(context.Background(), f.dir, "clone", "--quiet", "--bare", f.dir, remote); err != nil {
 		t.Fatal(err)
