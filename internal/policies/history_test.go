@@ -161,7 +161,7 @@ func TestDecisionQuestionHistoryAtomicFailureAndConcurrentUpdates(t *testing.T) 
 	if err := CheckAction(context.Background(), reopened, p, r, c, stageAction); err == nil {
 		t.Fatal("uncertain question commit granted permission")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), concurrentPolicyFixtureTimeout)
 	defer cancel()
 	var workers sync.WaitGroup
 	results, done := make(chan error, 8), make(chan struct{})
