@@ -105,6 +105,15 @@ jobs:
             # Race source fixtures need room for sequential setup and rounds.
             partition_args=(--target-size 12)
           fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Git and workflow fixtures sync temporary state thousands of times.
+            # Keep their executable scratch files in a bounded, private mount.
+            fixture_tmp=$(mktemp -d "$RUNNER_TEMP/go-test-fixtures.XXXXXX")
+            sudo mount -t tmpfs -o "size=2G,mode=0700,uid=$(id -u),gid=$(id -g),nosuid,nodev" tmpfs "$fixture_tmp"
+            trap 'sudo umount -- "$fixture_tmp" && rmdir -- "$fixture_tmp"' EXIT
+            export TMPDIR="$fixture_tmp"
+            export GOTMPDIR="$RUNNER_TEMP"
+          fi
           python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" \
             --shard-index "$SHARD_INDEX" --shard-count "$GO_TEST_SHARD_COUNT" \
             "${partition_args[@]}" -- "${args[@]}"
