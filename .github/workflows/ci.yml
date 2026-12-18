@@ -8,6 +8,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      compatibility-inventory:
+        description: Verify stable Go for the upstream inventory without packaging release archives.
+        type: boolean
+        default: false
       include-linux-arm64:
         description: Run native Linux ARM64 checks before publishing a release.
         type: boolean
@@ -40,7 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(format('["ubuntu-latest"{0}{1}]', inputs.include-linux-arm64 && ',"ubuntu-24.04-arm"' || '', inputs.include-macos && ',"macos-26-intel","macos-latest"' || '')) }}
-        go: [stable, '1.22.x']
+        go: ${{ fromJSON(inputs.compatibility-inventory && '["stable"]' || '["stable","1.22.x"]') }}
         # Keep the existing shard count for the wider native release matrix.
         shard: ${{ fromJSON((inputs.include-linux-arm64 || inputs.include-macos) && '[0, 1, 2, 3]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
         exclude:
@@ -163,8 +167,12 @@ jobs:
         env:
           INCLUDE_LINUX_ARM64: ${{ inputs.include-linux-arm64 }}
           INCLUDE_MACOS: ${{ inputs.include-macos }}
+          STABLE_GO_ONLY: ${{ inputs.compatibility-inventory }}
         run: |
-          targets=(ubuntu-latest-stable ubuntu-latest-1.22.x)
+          targets=(ubuntu-latest-stable)
+          if [ "$STABLE_GO_ONLY" != true ]; then
+            targets+=(ubuntu-latest-1.22.x)
+          fi
           if [ "$INCLUDE_LINUX_ARM64" = true ]; then
             targets+=(ubuntu-24.04-arm-stable)
           fi
@@ -174,6 +182,7 @@ jobs:
           python3 scripts/ci-go-tests.py --verify-shards "$RUNNER_TEMP/ci-test-manifests" \
             --shard-count "$GO_TEST_SHARD_COUNT" -- "${targets[@]}"
   package:
+    if: ${{ !inputs.compatibility-inventory }}
     name: Release archives
     runs-on: ubuntu-latest
     timeout-minutes: 15
