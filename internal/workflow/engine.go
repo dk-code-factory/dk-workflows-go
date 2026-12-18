@@ -250,13 +250,13 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 	}
 	if e.Workspace != nil {
-		if err := e.Workspace.Check(ctx, "admission"); err != nil {
+		if err := e.Workspace.CheckBetweenEffects(ctx, "admission"); err != nil {
 			return Outcome{ID: request.ID, State: "blocked"}, err
 		}
 	}
 	out, err = e.executeUnchecked(ctx, request, ancestors)
 	if e.Workspace != nil {
-		if checkErr := e.Workspace.Check(ctx, "acceptance"); checkErr != nil {
+		if checkErr := e.Workspace.CheckBetweenEffects(ctx, "acceptance"); checkErr != nil {
 			out.Complete = false
 			out.State = "blocked"
 			err = errors.Join(err, checkErr)

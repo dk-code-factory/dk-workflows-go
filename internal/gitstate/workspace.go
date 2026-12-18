@@ -513,6 +513,26 @@ func (w *Workspace) Check(ctx context.Context, boundary string) error {
 	return err
 }
 
+// CheckBetweenEffects waits for cooperating source effects to record ownership
+// before observing their resulting bytes. Call only outside effect controllers,
+// which already hold these locks. The physical source locks precede the ledger
+// lock, matching effect application and receipt acceptance.
+func (w *Workspace) CheckBetweenEffects(ctx context.Context, boundary string) error {
+	if err := workspaceEnvironment(); err != nil {
+		return err
+	}
+	r, err := w.load()
+	if err != nil {
+		return err
+	}
+	unlock, err := LockSourceEdits(ctx, filepath.Dir(filepath.Dir(w.root)), r.Directory, nil)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return w.Check(ctx, boundary)
+}
+
 func (w *Workspace) checkedSnapshot(ctx context.Context, boundary string) (WorkspaceSnapshot, error) {
 	if err := workspaceEnvironment(); err != nil {
 		return WorkspaceSnapshot{}, err
