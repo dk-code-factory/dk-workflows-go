@@ -438,7 +438,8 @@ func feedbackJournal(t *testing.T, f *feedbackFixture) []value.Map {
 	return operations
 }
 
-func TestFeedbackFinalizersScopedCodeAndFeedbackRefresh(t *testing.T) {
+func newScopedFeedbackFixture(t *testing.T) *feedbackFixture {
+	t.Helper()
 	f := newFeedbackFixture(t)
 	// Scope invalidation is independent of dispatch, exercised by the main and
 	// interruption scenarios. Keep all semantic finalizers selected here.
@@ -456,6 +457,11 @@ func TestFeedbackFinalizersScopedCodeAndFeedbackRefresh(t *testing.T) {
 		}
 		return report
 	}
+	return f
+}
+
+func TestFeedbackFinalizersScopedCodeAndFeedbackRefresh(t *testing.T) {
+	f := newScopedFeedbackFixture(t)
 	status, err := f.x.f.run(nil)
 	root := f.x.f.id + "/pr-iteration/own_pr/"
 	address := root + "0/feedback-item/"
@@ -470,6 +476,26 @@ func TestFeedbackFinalizersScopedCodeAndFeedbackRefresh(t *testing.T) {
 	if len(value.List(series["commits"])) < 2 || seriesInputs["series_digest"] != value.MustDigest(series) {
 		t.Fatal("commit finalizer omitted earlier implementation commits or the current full-series binding", seriesInputs)
 	}
+	for _, id := range []string{reviewID + "/finalizer-verification", commentID + "/finalizer-verification", threadID + "/finalizer-verification"} {
+		if f.x.f.calls[id] != 1 {
+			t.Fatal("scoped code repair lost original independent answer verification", id, f.x.f.calls)
+		}
+	}
+}
+
+func TestFeedbackFinalizersChangedFeedbackRefreshKeepsScopedSiblings(t *testing.T) {
+	f := newScopedFeedbackFixture(t)
+	f.startWithCorrectSource()
+	// Same-source siblings isolate feedback invalidation from source invalidation;
+	// the code-repair parent retains the unrelated-module sibling separately.
+	f.reviews = []any{}
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true {
+		t.Fatal("initial scoped feedback finalizers incomplete", status["error"], err)
+	}
+	root := f.x.f.id + "/pr-iteration/own_pr/"
+	commentID := root + "0/feedback-item/" + value.MustDigest("comments:101")
+	threadID := root + "0/feedback-item/" + value.MustDigest("thread:TH1")
 	before := value.Obj(value.Clone(f.x.f.calls))
 	value.Obj(f.comments[0])["body"] = "General: explain the completed two-valued answer."
 	value.Obj(f.comments[0])["updated_at"] = "2026-12-18T01:00:00Z"
@@ -477,9 +503,14 @@ func TestFeedbackFinalizersScopedCodeAndFeedbackRefresh(t *testing.T) {
 	if err != nil || iterationReport(status)["iteration_complete"] != true {
 		t.Fatal("changed feedback did not refresh its selected outputs", status["error"], err)
 	}
-	for _, id := range []string{reviewID, threadID, root + "finalizers/0/work", root + "finalizers/0/work/finalizer-verification", root + "finalizers/2/feedback-item/" + value.MustDigest("reviews:201"), root + "finalizers/2/feedback-item/" + value.MustDigest("thread:TH1")} {
+	for _, id := range []string{threadID, threadID + "/finalizer-verification", root + "finalizers/0/work", root + "finalizers/0/work/finalizer-verification", root + "finalizers/2/feedback-item/" + value.MustDigest("thread:TH1"), root + "finalizers/2/feedback-item/" + value.MustDigest("thread:TH1") + "/finalizer-verification"} {
 		if f.x.f.calls[id] != value.Int(before[id]) {
 			t.Fatal("unrelated feedback/commit finalizer was repeated", id, before[id], f.x.f.calls[id])
+		}
+	}
+	for _, id := range []string{commentID, commentID + "/finalizer-verification", root + "finalizers/1/work", root + "finalizers/1/work/finalizer-verification", root + "finalizers/2/feedback-item/" + value.MustDigest("comments:101"), root + "finalizers/2/feedback-item/" + value.MustDigest("comments:101") + "/finalizer-verification"} {
+		if f.x.f.calls[id] != value.Int(before[id])+1 {
+			t.Fatal("changed feedback did not refresh its original producer and verifier", id, before[id], f.x.f.calls[id])
 		}
 	}
 	if f.x.f.calls[commentID] != value.Int(before[commentID])+1 || f.x.f.calls[root+"finalizers/1/work"] != value.Int(before[root+"finalizers/1/work"])+1 || f.x.f.calls[root+"finalizers/2/feedback-item/"+value.MustDigest("comments:101")] != value.Int(before[root+"finalizers/2/feedback-item/"+value.MustDigest("comments:101")])+1 || f.replies != 0 {
@@ -575,17 +606,19 @@ func TestFeedbackFinalizersResolutionRequiresSeparatePermission(t *testing.T) {
 	}
 }
 
-func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
+func newMetadataFeedbackFixture(t *testing.T) *feedbackFixture {
+	t.Helper()
 	f := newFeedbackFixture(t)
 	f.startWithCorrectSource()
 	f.selectReplyOnly()
 	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
 	options["finalizers"] = value.List(options["finalizers"])[1:]
 	f.reviews, f.inline = []any{}, []any{}
-	unchanged := value.Clone(f.comments[0]).(value.Map)
-	unchanged["id"], unchanged["body"], unchanged["html_url"] = 102, "Unchanged feedback: the answer must remain two.", "https://github.com/o/r/pull/9#issuecomment-102"
-	f.comments = append(f.comments, unchanged)
-	value.Obj(f.x.f.inputs["feedback_bindings"])["comments:102"] = value.Map{"paths": []any{"first.go"}}
+	return f
+}
+
+func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
+	f := newMetadataFeedbackFixture(t)
 	changed := false
 	previous := f.x.f.semanticReport
 	f.x.f.semanticReport = func(id string, report value.Map) value.Map {
@@ -596,7 +629,7 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 		return report
 	}
 	status, err := f.x.f.run(nil)
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 2 || f.edits != 1 || f.resolutions != 0 {
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.edits != 1 || f.resolutions != 0 {
 		t.Fatal("initial verified reply publication missing", status["error"], err, f.replies, f.edits, f.resolutions)
 	}
 	calls := value.Obj(value.Clone(f.x.f.calls))
@@ -604,20 +637,52 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 	value.Obj(f.comments[0])["body"] = "General: explain why the completed answer is correct."
 	value.Obj(f.comments[0])["updated_at"] = "2026-12-18T02:00:00Z"
 	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 2 || f.edits != 2 || f.resolutions != 0 {
-		t.Fatal("current metadata stranded completed sibling replies or duplicated effects", status["error"], err, f.replies, f.edits, f.resolutions)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.edits != 2 || f.resolutions != 0 || f.x.created["title"] != "Explain the completed answer" {
+		t.Fatal("current metadata stranded refreshed reply or duplicated effects", status["error"], err, f.replies, f.edits, f.resolutions)
 	}
 	root := f.x.f.id + "/pr-iteration/own_pr/finalizers/"
-	for _, suffix := range []string{"comments:102"} {
+	for _, task := range []string{"0/work", "1/feedback-item/" + value.MustDigest("comments:101")} {
 		for _, verification := range []string{"", "/finalizer-verification"} {
-			id := root + "1/feedback-item/" + value.MustDigest(suffix) + verification
-			if f.x.f.calls[id] != value.Int(calls[id]) {
-				t.Fatal("metadata refresh reran an unchanged semantic reply sibling", id, calls[id], f.x.f.calls[id])
+			id := root + task + verification
+			if f.x.f.calls[id] != value.Int(calls[id])+1 {
+				t.Fatal("changed original feedback did not refresh selected metadata/reply author and verifier", id, calls[id], f.x.f.calls[id])
 			}
 		}
 	}
-	if f.x.f.calls[root+"1/feedback-item/"+value.MustDigest("comments:101")] != value.Int(calls[root+"1/feedback-item/"+value.MustDigest("comments:101")])+1 {
-		t.Fatal("changed original feedback did not refresh its selected reply")
+}
+
+func TestFeedbackFinalizersMetadataRefreshKeepsUnchangedReply(t *testing.T) {
+	f := newMetadataFeedbackFixture(t)
+	const section = "\n\nMaintainer context: preserve this current external detail.\n"
+	previous := f.x.f.semanticReport
+	f.x.f.semanticReport = func(id string, report value.Map) value.Map {
+		report = previous(id, report)
+		inputs := value.Obj(f.x.f.observed[id]["inputs"])
+		if !strings.HasSuffix(id, "/finalizer-verification") && inputs["description_feedback"] != nil && strings.Contains(value.String(value.Obj(inputs["description_current"])["body"]), section) {
+			value.Obj(report["fields"])["body"] = "Explain the completed implementation.\n\nFixes #7\n" + section
+		}
+		return report
+	}
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.edits != 1 || f.resolutions != 0 {
+		t.Fatal("initial unchanged-source metadata/reply publication missing", status["error"], err, f.replies, f.edits, f.resolutions)
+	}
+	calls := value.Obj(value.Clone(f.x.f.calls))
+	f.x.created["body"] = value.String(f.x.created["body"]) + section
+	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.edits != 2 || f.resolutions != 0 || !strings.Contains(value.String(f.x.created["body"]), section) {
+		t.Fatal("metadata refresh stranded unchanged reply or duplicated effects", status["error"], err, f.replies, f.edits, f.resolutions, f.x.created)
+	}
+	root := f.x.f.id + "/pr-iteration/own_pr/finalizers/"
+	for _, verification := range []string{"", "/finalizer-verification"} {
+		reply := root + "1/feedback-item/" + value.MustDigest("comments:101") + verification
+		if f.x.f.calls[reply] != value.Int(calls[reply]) {
+			t.Fatal("metadata refresh reran an unchanged semantic reply sibling", reply, calls[reply], f.x.f.calls[reply])
+		}
+		description := root + "0/work" + verification
+		if f.x.f.calls[description] != value.Int(calls[description])+1 {
+			t.Fatal("changed current metadata did not refresh description author and verifier", description, calls[description], f.x.f.calls[description])
+		}
 	}
 }
 
@@ -625,6 +690,9 @@ func TestFeedbackFinalizersRebindRepliesAfterUnrelatedCommit(t *testing.T) {
 	f := newFeedbackFixture(t)
 	f.startWithCorrectSource()
 	f.selectReplyOnly()
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	finalizers := value.List(options["finalizers"])
+	options["finalizers"] = []any{finalizers[0], finalizers[2], finalizers[3]}
 	f.comments, f.reviews = []any{}, []any{}
 	status, err := f.x.f.run(nil)
 	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.resolutions != 1 {
@@ -650,13 +718,13 @@ func TestFeedbackFinalizersRebindRepliesAfterUnrelatedCommit(t *testing.T) {
 	}
 	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
 	head, readErr := gitstate.Resolve(feedbackGitContext(t), f.x.f.last.Directory, "HEAD", "commit")
-	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || head != wanted || f.replies != 1 || f.edits != 1 || f.resolutions != 1 {
+	if err != nil || readErr != nil || iterationReport(status)["iteration_complete"] != true || head != wanted || f.replies != 1 || f.edits != 0 || f.resolutions != 1 {
 		t.Fatal("compatible current head stranded completed replies or replayed effects", status["error"], err, readErr, head, wanted, f.replies, f.edits, f.resolutions)
 	}
 	root := f.x.f.id + "/pr-iteration/own_pr/finalizers/"
 	for _, source := range []string{"thread:TH1"} {
 		for _, verification := range []string{"", "/finalizer-verification"} {
-			id := root + "2/feedback-item/" + value.MustDigest(source) + verification
+			id := root + "1/feedback-item/" + value.MustDigest(source) + verification
 			if f.x.f.calls[id] != value.Int(calls[id]) {
 				t.Fatal("unrelated commit reset a valid source-scoped reply", id, calls[id], f.x.f.calls[id])
 			}

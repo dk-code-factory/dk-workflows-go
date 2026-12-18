@@ -1644,9 +1644,9 @@ Other source-only fix plans keep their existing revision boundary. Catalogue
 movement can require another Go round while unchanged selected semantic scopes
 continue to reuse their original outputs.
 
-The complete CI planner isolates all twelve native feedback/finalizer parents.
-Current aggregate allowances are 140 minutes for race jobs, 65 minutes for the
-Go 1.22 PR nonrace job, and 60 minutes for the ARM PR nonrace job. The measured
+The complete CI planner isolates all fourteen native feedback/finalizer parents.
+Current aggregate allowances are 150 minutes for race jobs, 75 minutes for the
+Go 1.22 PR nonrace job, and 70 minutes for the ARM PR nonrace job. The measured
 pre-change full-profile baselines were 73m01, 30m03 and 25m20 respectively. New
 multi-round fixtures and planner orchestration need additional aggregate
 capacity; every original per-command, controller and native deadline remains
@@ -1664,7 +1664,13 @@ refresh both author and verifier rather than being adopted by a stale write.
 The main feedback parent retains all three locations, real repair and publication.
 A separate one-source parent retains actual reviewed repair, unchanged restart
 with original allowances and proof-negative checks. This keeps both complete
-controller paths within their individual command limits.
+controller paths within their individual command limits. Scoped real code repair
+and later feedback-only refresh also use separate parents; both retain original
+producer/verifier identities, and full-series assessment remains selected. Changed-source
+metadata refresh and unchanged-source metadata rebinding use separate one-source
+parents; the feedback-only parent retains direct changed/unaffected siblings. The
+compatible external-commit parent selects full-series and reply finalizers while
+dedicated metadata parents retain description publication.
 
 The feedback fixtures use local Git operation deadlines. Their observation monitor
 is profile-aligned: 120 seconds nonrace, 230 seconds Linux race and 590 seconds
@@ -1675,8 +1681,8 @@ monitor failed on actual CI before the outer 240-second gate; that failed source
 is retained as evidence, not a passing full-profile result. The four publication-recovery windows are separately isolated parents, preserving
 their shared fixture and every assertion. Subtracting the old recovery parent
 from each measured baseline, then adding four replacement command ceilings and
-twelve new feedback parents, gives planning totals of about 134m03 race, 61m01
-Go 1.22 nonrace and 56m29 ARM nonrace before remaining setup. These are conservative
+fourteen new feedback parents, gives planning totals of about 142m03 race, 65m01
+Go 1.22 nonrace and 60m29 ARM nonrace before remaining setup. These are conservative
 command-ceiling projections, not measured final-profile durations; the aggregate
 allowances leave orchestration and capacity margin.
 
