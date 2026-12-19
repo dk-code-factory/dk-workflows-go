@@ -37,8 +37,10 @@ func (p *nativePublisher) Observe(_ context.Context, op value.Map) (any, error) 
 }
 
 func TestInitialNativeResultRecoveryAndRestrictiveProof(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"none", "missing", "newer", "changed", "receipt", "original"} {
 		t.Run(damage, func(t *testing.T) {
+			t.Parallel()
 			j := journal(t)
 			ctx := context.Background()
 			op, err := j.Prepare(ctx, "initial-draft", "initial:o/r:original", value.Map{}, value.Map{})
@@ -93,6 +95,7 @@ func TestInitialNativeResultRecoveryAndRestrictiveProof(t *testing.T) {
 }
 
 func TestInitialUnsentRetirementCannotRetireNativeIntent(t *testing.T) {
+	t.Parallel()
 	j := journal(t)
 	ctx := context.Background()
 	prepared, err := j.Prepare(ctx, "initial-draft", "initial:prepared", value.Map{}, value.Map{})

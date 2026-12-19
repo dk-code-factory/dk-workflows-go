@@ -3,6 +3,7 @@ package value
 import "testing"
 
 func TestStructuredReportExactNativeRepresentations(t *testing.T) {
+	t.Parallel()
 	raw := `{"complete":true,"findings":[],"evidence":[],"scope":"exact","n":9007199254740993}`
 	plain, err := StructuredReport(raw)
 	if err != nil {

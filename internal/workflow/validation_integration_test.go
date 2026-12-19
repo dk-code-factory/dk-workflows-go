@@ -14,12 +14,18 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 func TestValidationSDKPreparationCancellationStopsMetadataAdmission(t *testing.T) {
-	// Keep serial: SDK preparation resolves its metadata shim through process-wide PATH.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
 	r, request := nativeValidationFixture(t, "local", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestA(t *testing.T){}\nfunc TestB(t *testing.T){}\nfunc TestC(t *testing.T){}\n"}, config.GoTestSelection{Path: "answer_test.go", Name: "TestA"})
 	request.Validation.TargetedTests = append(request.Validation.TargetedTests, config.GoTestSelection{Path: "answer_test.go", Name: "TestB"}, config.GoTestSelection{Path: "answer_test.go", Name: "TestC"})
 	profile, err := r.Validation.Config.Validation("", "", request.Validation)

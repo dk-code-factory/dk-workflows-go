@@ -26,6 +26,7 @@ type initialDeathState struct {
 }
 
 func TestInitialPublicationProcessDeathRecovery(t *testing.T) {
+	t.Parallel()
 	if window := os.Getenv("DK_INITIAL_PUBLICATION_CHILD"); window != "" {
 		root := os.Getenv("DK_INITIAL_PUBLICATION_ROOT")
 		x := newInitialFixture(t)
@@ -125,7 +126,7 @@ func TestInitialPublicationProcessDeathRecovery(t *testing.T) {
 				t.Fatal("native child was not SIGKILLed", waitErr)
 			}
 			t.Logf("joined original native child pid=%d window=%s signal=%s", cmd.Process.Pid, window, native.Signal())
-			f := &issueAlternativeFixture{t: t, loc: storage.Locations{Home: state.Home}, dir: state.Directory, runtime: state.Runtime, id: state.ID, tip: state.Tip, body: state.Body, mode: "semi-manual", implement: true, bound: true, joinJob: true, policy: implementationUnrelatedPolicy(), calls: state.Calls, observed: map[string]value.Map{}, publication: &plugin.InitialPublication{Version: 1, Base: "main", Title: "Fix parser", Body: "Fixes #7\n"}}
+			f := &issueAlternativeFixture{t: t, loc: storage.Locations{Home: state.Home}, dir: state.Directory, runtime: state.Runtime, id: state.ID, tip: state.Tip, body: state.Body, mode: "semi-manual", implement: true, bound: true, policy: implementationUnrelatedPolicy(), calls: state.Calls, observed: map[string]value.Map{}, publication: &plugin.InitialPublication{Version: 1, Base: "main", Title: "Fix parser", Body: "Fixes #7\n"}}
 			x := &initialFixture{f: f, remote: state.Remote, created: state.Created, creates: state.Creates}
 			bindInitialFixture(x, f.api())
 			calls := value.Clone(f.calls)

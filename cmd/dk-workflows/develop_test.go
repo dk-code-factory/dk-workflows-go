@@ -27,6 +27,7 @@ import (
 // Separate OS processes exercise the production CLI and plugin server with a
 // fixture-only gh on PATH. No live GitHub or native model call is possible.
 func TestDevelopmentProcessBoundary(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("DK_DEVELOP_FIXTURE")
 	if root == "" {
 		return
@@ -301,7 +302,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			invoke("resume_workflow", value.Map{"id": id})
 			for n := 0; n < 10; n++ {
-				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 1})
+				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 5})
 				if status["state"] != "queued" && status["state"] != "running" {
 					break
 				}
@@ -329,7 +330,7 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			}
 			invoke("resume_workflow", value.Map{"id": id})
 			for n := 0; n < 10; n++ {
-				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 1})
+				status = invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 5})
 				if status["state"] != "queued" && status["state"] != "running" {
 					break
 				}
@@ -552,6 +553,7 @@ func TestDevelopmentAsyncFailureCleanupStopsAndReaps(t *testing.T) {
 }
 
 func TestDevelopmentAsyncStartFailureCleanupIsSafe(t *testing.T) {
+	t.Parallel()
 	stopped := false
 	t.Run("failed-start", func(t *testing.T) {
 		child := exec.Command(filepath.Join(t.TempDir(), "missing-child"))

@@ -189,6 +189,7 @@ func TestDevelopmentBudgetGapCapturePreservesImmutableNumbers(t *testing.T) {
 }
 
 func TestDevelopmentBudgetGapChild(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("DK_DEVELOPMENT_BUDGET_GAP")
 	if path == "" {
 		return

@@ -100,6 +100,9 @@ def make_plan(catalog, split_package, target_size):
         "TestCIRepairReconcilesCompatiblePushBeforeReadback",
         "TestCIRepairNativeLeaseRejectionRecoversWithoutResend",
         "TestCIRepairCallbackGitFailureRetiresManagedJob",
+        "TestDevelopmentImplementationSingleSlotNonemptySemanticCatalog",
+        "TestInitialPublicationRecoveryRevalidatesImplementationSelections",
+        "TestManagedImplementationRestrictiveUmask",
     )
     # Multi-round repair parents and measured long source/CI fixtures need
     # separate commands to retain their observation margins when other native
@@ -187,9 +190,43 @@ def validated_profile(args):
     return selected
 
 
-def run_ci(report_dir, args, target_size=48):
+def validate_results(plan, results):
+    if len(plan) != len(results):
+        raise CoverageError("missing/extra Go test command results")
+    for group, result in zip(plan, results):
+        expected = Counter((package, name) for package, names in group.items() for name in names)
+        actual = Counter((row["package"], row["test"]) for row in result["top_level_runs"])
+        if actual != expected or set(result["package_terminals"]) != set(group):
+            raise CoverageError("final missing/duplicate coverage")
+
+
+def verify_shards(report_dir, targets, shard_count):
+    for target in targets:
+        manifests = [
+            json.loads((report_dir / f"go-test-manifest-{target}-{index}" / "manifest.json").read_text())
+            for index in range(shard_count)
+        ]
+        reference = manifests[0]
+        plan = reference["plan"]
+        validate_assignment(reference["inventory"], plan)
+        for index, shard in enumerate(manifests):
+            if shard["state"] != "passed" or not shard["complete"]:
+                raise CoverageError(f"{target}: incomplete shard {index}")
+            if shard["shard"] != {"index": index, "count": shard_count}:
+                raise CoverageError(f"{target}: wrong shard identity for shard {index}")
+            for key in ("inventory", "plan", "profile", "args", "target_size"):
+                if shard[key] != reference[key]:
+                    raise CoverageError(f"{target}: mismatched {key} in shard {index}")
+            validate_results(plan[index::shard_count], shard["results"])
+        print(f"CI Go coverage complete: {target}, {len(plan)} groups across {shard_count} shards",
+              flush=True)
+
+
+def run_ci(report_dir, args, target_size=48, shard_index=0, shard_count=1):
     if target_size < 1:
         raise CoverageError("invalid partition size")
+    if not 0 <= shard_index < shard_count:
+        raise CoverageError("invalid shard index or count")
     profile, race, command_timeout = validated_profile(args)
     report_dir = Path(report_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
@@ -198,6 +235,7 @@ def run_ci(report_dir, args, target_size=48):
     report = {"schema": 1, "state": "discovering", "complete": False,
               "cwd": str(Path.cwd()), "args": args, "target_size": target_size,
               "profile": profile, "race": race,
+              "shard": {"index": shard_index, "count": shard_count},
               "per_command_timeout_seconds": command_timeout, "commands": []}
     manifest = report_dir / "manifest.json"
 
@@ -270,7 +308,8 @@ def run_ci(report_dir, args, target_size=48):
             validate_assignment(catalog, plan)
         report.update(inventory=catalog, plan=plan, state="running", results=[])
         save()
-        for group in plan:
+        assigned = plan[shard_index::shard_count]
+        for group in assigned:
             # Other packages run without a per-test filter. Every workflow top
             # level appears in one anchored alternative; all its subtests and
             # fuzz seeds retain the normal Go test execution semantics.
@@ -288,13 +327,12 @@ def run_ci(report_dir, args, target_size=48):
             result = validate_execution(group, parsed)
             report["results"].append(result)
             save()
-        actual = Counter((row["package"], row["test"]) for result in report["results"] for row in result["top_level_runs"])
-        expected = Counter((package, name) for package, names in catalog.items() for name in names)
-        if actual != expected:
-            raise CoverageError("final missing/duplicate coverage")
+        validate_results(assigned, report["results"])
         report.update(state="passed", complete=True)
         save()
-        print("CI Go coverage complete: %d packages, %d top-level tests/examples/fuzz targets" % (len(catalog), sum(map(len, catalog.values()))))
+        test_count = sum(len(names) for group in assigned for names in group.values())
+        print(f"CI Go shard {shard_index}/{shard_count} complete: "
+              f"{len(assigned)} groups, {test_count} top-level tests/examples/fuzz targets")
         return 0
     except Exception as error:
         report.update(state="failed", complete=False, error=str(error))
@@ -305,13 +343,23 @@ def run_ci(report_dir, args, target_size=48):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--report-dir", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--report-dir")
+    mode.add_argument("--verify-shards", type=Path)
     parser.add_argument("--target-size", type=int, default=48)
+    parser.add_argument("--shard-index", type=int, default=0)
+    parser.add_argument("--shard-count", type=int, default=1)
     parser.add_argument("args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     args = options.args[1:] if options.args[:1] == ["--"] else options.args
     try:
-        return run_ci(options.report_dir, args, options.target_size)
+        if options.verify_shards is not None:
+            if not args or options.shard_count < 1:
+                raise CoverageError("missing coverage targets or invalid shard count")
+            verify_shards(options.verify_shards, args, options.shard_count)
+            return 0
+        return run_ci(options.report_dir, args, options.target_size,
+                      options.shard_index, options.shard_count)
     except Exception as error:
         print("CI Go admission failed: " + str(error), file=sys.stderr)
         return 1

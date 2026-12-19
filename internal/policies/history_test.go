@@ -108,8 +108,7 @@ func TestDecisionQuestionHistorySealsEmptyAdmission(t *testing.T) {
 }
 
 func TestDecisionQuestionHistoryAtomicFailureAndConcurrentUpdates(t *testing.T) {
-	// Keep the eight real concurrent writers within their existing local bound.
-	// Package-parallel source/history fixtures must not compete for that budget.
+	t.Parallel()
 	r, w, p, c, action, q := reportActionFixture(t)
 	path := filepath.Join(w.Root, "control.json")
 	before, _ := os.ReadFile(path)
@@ -162,7 +161,7 @@ func TestDecisionQuestionHistoryAtomicFailureAndConcurrentUpdates(t *testing.T) 
 	if err := CheckAction(context.Background(), reopened, p, r, c, stageAction); err == nil {
 		t.Fatal("uncertain question commit granted permission")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), concurrentPolicyFixtureTimeout)
 	defer cancel()
 	var workers sync.WaitGroup
 	results, done := make(chan error, 8), make(chan struct{})

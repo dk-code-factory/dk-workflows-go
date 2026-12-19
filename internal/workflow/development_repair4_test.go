@@ -230,6 +230,7 @@ func requireDevelopmentIterationAssociation(x *initialFixture, creates int) erro
 }
 
 func TestDevelopmentIterationSDKCallbackFailureRetiresOwner(t *testing.T) {
+	t.Parallel()
 	x := newInitialFixture(t)
 	failureMode := os.Getenv("DK_DEVELOP_CALLBACK_FAILURE_MODE")
 	blockedEntered := make(chan struct{}, 1)
@@ -318,7 +319,7 @@ func TestDevelopmentIterationSDKCallbackFailureRetiresOwner(t *testing.T) {
 			}
 		})
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	if failureMode == "blocked-before-callback" {
 		// Establish actual entry before testing failure of a short observation.
 		// Cancellation must release this live blocked assignment and its owner.
@@ -486,6 +487,7 @@ func TestDevelopmentManualAssociationOriginalGateAndPermission(t *testing.T) {
 }
 
 func TestDevelopmentSDKCallbackObservationFailurePaths(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"early-runner", "blocked-before-callback", "missing-native-result"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()

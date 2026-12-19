@@ -1644,9 +1644,10 @@ Other source-only fix plans keep their existing revision boundary. Catalogue
 movement can require another Go round while unchanged selected semantic scopes
 continue to reuse their original outputs.
 
-The complete CI planner isolates all fourteen native feedback/finalizer parents.
-Current aggregate allowances are 150 minutes for race jobs, 75 minutes for the
-Go 1.22 PR nonrace job, and 70 minutes for the ARM PR nonrace job. The measured
+The complete CI planner isolates all fourteen native feedback/finalizer parents
+and the union of 53 whole-parent exceptions, including three added on main. The
+former unsharded aggregate allowances were 150 minutes for race jobs, 75 minutes
+for Go 1.22 PR nonrace and 70 minutes for ARM PR nonrace. The measured
 pre-change full-profile baselines were 73m01, 30m03 and 25m20 respectively. New
 multi-round fixtures and planner orchestration need additional aggregate
 capacity; every original per-command, controller and native deadline remains
@@ -1684,7 +1685,14 @@ from each measured baseline, then adding four replacement command ceilings and
 fourteen new feedback parents, gives planning totals of about 142m03 race, 65m01
 Go 1.22 nonrace and 60m29 ARM nonrace before remaining setup. These are conservative
 command-ceiling projections, not measured final-profile durations; the aggregate
-allowances leave orchestration and capacity margin.
+allowances left orchestration and capacity margin before sharding. Current main
+runs twelve stable-Go race shards and four Go 1.22 nonrace shards on pull requests;
+manual/main/nightly CI uses eight race shards per Go version on Ubuntu x86-64.
+Explicit release inputs add native ARM and macOS. Every shard retains its current
+80/40/35-minute race/Go 1.22 nonrace/ARM nonrace job allowance, and a final coverage
+job checks the exact complete union. All command, production and native limits
+remain unchanged. Historical unsharded timings do not prove the merged sharded
+head; that head requires new complete CI and raw union audits.
 
 Own-description projection reads the exact original accepted assignment from the
 existing immutable attempt/capture history, including while that task refreshes.

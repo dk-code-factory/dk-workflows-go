@@ -10,11 +10,17 @@ import (
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 func TestSuggestionCLIInspectionAndMissingSessionDismissal(t *testing.T) {
-	// Keep serial: the CLI fixture changes process-wide PATH and web-session environment.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
 	t.Setenv("DK_WORKFLOWS_GITHUB_WEB_COOKIE", "")
 	const pr = "https://github.com/o/r/pull/1"
 	head := strings.Repeat("a", 40)

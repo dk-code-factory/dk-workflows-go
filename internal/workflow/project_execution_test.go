@@ -22,6 +22,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -381,8 +382,13 @@ func TestProjectExecutionUncertainRecoveryAndTerminalReconciliation(t *testing.T
 }
 
 func TestProjectExecutionNativeWrapperAndAssignmentEscapeDenied(t *testing.T) {
-	// Serial: PATH replacement is process-wide. The marker proves the broker
-	// rejected a native-tool script before executing even metadata.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
+	// The marker proves the broker rejected the script before metadata execution.
 	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
 	r, request := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, selected)
 	marker := filepath.Join(t.TempDir(), "escaped")
@@ -413,8 +419,13 @@ func TestProjectExecutionNativeWrapperAndAssignmentEscapeDenied(t *testing.T) {
 }
 
 func TestProjectExecutionCargoConfiguredControllerAndSDK(t *testing.T) {
-	// Serial native Cargo fixture: exact controller args and sanitized environment
-	// are verified by a compiled executable, with no Rust installation/network.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
+	// A compiled fixture checks the Cargo arguments and sanitized environment offline.
 	marker := filepath.Join(t.TempDir(), "cargo-starts")
 	source := `package main
 import("os";"strings")
@@ -475,8 +486,13 @@ func main(){if len(os.Args)!=5||(os.Args[1]!="build"&&os.Args[1]!="test")||strin
 }
 
 func TestProjectExecutionParentExitBoundsInheritedPipesAndStderr(t *testing.T) {
-	// Serial: substitute a compiled native project tool to exercise the direct
-	// parent-exit/pipe-drain failure path without waiting for a Go test timeout.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
+	// A compiled fixture exercises the pipe drain after its parent exits.
 	pidPath := filepath.Join(t.TempDir(), "child.pid")
 	stopPath := filepath.Join(t.TempDir(), "stop")
 	independentProjectTeardown(t, stopPath, pidPath)
@@ -521,6 +537,12 @@ func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strcon
 }
 
 func TestProjectExecutionCargoCallerDeadlineRetainsTerminalReceipt(t *testing.T) {
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
 	pidPath, childPath, stopPath := filepath.Join(t.TempDir(), "cargo.pid"), filepath.Join(t.TempDir(), "child.pid"), filepath.Join(t.TempDir(), "stop")
 	independentProjectTeardown(t, stopPath, pidPath, childPath)
 	source := `package main
@@ -575,9 +597,9 @@ func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strcon
 }
 
 func TestProjectExecutionNativeCargoSmoke(t *testing.T) {
+	t.Parallel()
 	// CI schedules this whole parent before the other native/Go runtime fixtures.
-	// Keep it serial for direct package runs too. This positive native-adapter
-	// probe allocates a fresh caller minute for the cold toolchain. Caller-deadline
+	// This probe allocates a fresh caller minute for the cold toolchain. Caller-deadline
 	// enforcement has a separate 4s blocked-Cargo negative.
 	fixtureStarted := time.Now()
 	if _, err := projectCommandIdentity(context.Background(), projectCommand{recipe: "cargo-build"}); err != nil {
@@ -792,6 +814,7 @@ func TestProjectExecutionSingleMainBuildPreservesCheckoutOutput(t *testing.T) {
 }
 
 func TestProjectExecutionIndependentFixtureTeardown(t *testing.T) {
+	t.Parallel()
 	// The host retains child.Process independently of a PID file. The second
 	// case injects a noncooperating startup failure with no usable PID file.
 	source := `package main
@@ -1031,8 +1054,13 @@ func TestProjectExecutionChildObservationHandlesReaping(t *testing.T) {
 }
 
 func TestProjectExecutionSelectedControllerAvoidsUnrelatedPreparationAndPinsTool(t *testing.T) {
-	// Serial: replace PATH with a compiled Go-tool fixture. Its execution log
-	// proves controller selection avoids metadata; SDK still prepares its catalog.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
+	// The execution log distinguishes controller selection from SDK catalog preparation.
 	marker := filepath.Join(t.TempDir(), "executions")
 	replace := filepath.Join(t.TempDir(), "replace-tool")
 	source := `package main
@@ -1084,8 +1112,13 @@ func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPE
 }
 
 func TestProjectExecutionFormatterEscapedNamesDurableRecovery(t *testing.T) {
-	// Serial: a native counting fixture delegates to the real fixed formatter,
-	// so durable inspection/reconciliation can prove no second native dispatch.
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
+	// The fixture delegates to gofmt and records any repeated native dispatch.
 	formatter, err := exec.LookPath("gofmt")
 	if err != nil {
 		t.Fatal(err)
@@ -1206,24 +1239,17 @@ func assertProjectStreamBytes(t *testing.T, result value.Map, field, stream stri
 }
 
 func TestProjectExecutionLosslessStreamsThroughControllerSDKAndRecovery(t *testing.T) {
-	// Serial: a compiled native Go-tool fixture delegates metadata to the actual
-	// Go executable and supplies controlled native streams for fixed test/build.
-	realGo, err := exec.LookPath("go")
-	if err != nil {
-		t.Fatal(err)
+	if !testprocess.IsChild() {
+		t.Parallel()
 	}
-	modePath := filepath.Join(t.TempDir(), "mode")
-	marker := filepath.Join(t.TempDir(), "executions")
-	source := `package main
-import("os";"os/exec";"strings")
-func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString("run\n");_ = f.Close();if len(os.Args)<2{os.Exit(3)};if os.Args[1]=="list"{c:=exec.Command(` + strconv.Quote(realGo) + `,os.Args[1:]...);c.Stdout=os.Stdout;c.Stderr=os.Stderr;if c.Run()!=nil{os.Exit(4)};return};mode,e:=os.ReadFile(` + strconv.Quote(modePath) + `);if e!=nil{os.Exit(5)};prefix:="";if os.Args[1]=="test"{prefix="{\"Action\":\"run\",\"Test\":\"TestSelected\"}\n"};stdout:=[]byte(prefix);stderr:=[]byte{};if string(mode)=="invalid"{stdout=append(stdout,0xff);stderr=[]byte{0xfe,0xff}}else{stdout=append(stdout,[]byte(strings.Repeat("a",65535-len(prefix))+"€")...);stderr=[]byte(strings.Repeat("b",65535)+"€")};_,_=os.Stdout.Write(stdout);_,_=os.Stderr.Write(stderr);if os.Args[1]=="test"{_,_=os.Stdout.WriteString("\n{\"Action\":\"pass\",\"Test\":\"TestSelected\"}\n")}}
-`
-	directory := nativeProjectToolFixture(t, source, "go")
-	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, mode := range []string{"invalid", "split"} {
 		for _, kind := range []string{"build", "test"} {
 			for _, route := range []string{"controller", "sdk"} {
 				t.Run(mode+"/"+kind+"/"+route, func(t *testing.T) {
+					if runInTestProcess(t) {
+						return
+					}
+					modePath, marker := losslessProjectToolFixture(t)
 					if err := os.WriteFile(modePath, []byte(mode), 0600); err != nil {
 						t.Fatal(err)
 					}
@@ -1345,6 +1371,24 @@ func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPE
 			}
 		}
 	}
+}
+
+// The native Go shim delegates metadata to Go and emits controlled byte streams.
+func losslessProjectToolFixture(t *testing.T) (modePath, marker string) {
+	t.Helper()
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modePath = filepath.Join(t.TempDir(), "mode")
+	marker = filepath.Join(t.TempDir(), "executions")
+	source := `package main
+import("os";"os/exec";"strings")
+func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString("run\n");_ = f.Close();if len(os.Args)<2{os.Exit(3)};if os.Args[1]=="list"{c:=exec.Command(` + strconv.Quote(realGo) + `,os.Args[1:]...);c.Stdout=os.Stdout;c.Stderr=os.Stderr;if c.Run()!=nil{os.Exit(4)};return};mode,e:=os.ReadFile(` + strconv.Quote(modePath) + `);if e!=nil{os.Exit(5)};prefix:="";if os.Args[1]=="test"{prefix="{\"Action\":\"run\",\"Test\":\"TestSelected\"}\n"};stdout:=[]byte(prefix);stderr:=[]byte{};if string(mode)=="invalid"{stdout=append(stdout,0xff);stderr=[]byte{0xfe,0xff}}else{stdout=append(stdout,[]byte(strings.Repeat("a",65535-len(prefix))+"€")...);stderr=[]byte(strings.Repeat("b",65535)+"€")};_,_=os.Stdout.Write(stdout);_,_=os.Stderr.Write(stderr);if os.Args[1]=="test"{_,_=os.Stdout.WriteString("\n{\"Action\":\"pass\",\"Test\":\"TestSelected\"}\n")}}
+`
+	directory := nativeProjectToolFixture(t, source, "go")
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return modePath, marker
 }
 
 func TestProjectExecutionRejectsUnsupportedIdentityEncodingBeforeDispatch(t *testing.T) {

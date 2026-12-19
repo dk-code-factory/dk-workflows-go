@@ -7,6 +7,7 @@ import (
 )
 
 func TestInitialPublicationAuthorityRequiresExactOriginalShape(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{
 		`null`, `{}`, `{"version":2,"base":"main","title":"Fix","body":""}`,
 		`{"version":1,"base":"main","title":"Fix"}`,

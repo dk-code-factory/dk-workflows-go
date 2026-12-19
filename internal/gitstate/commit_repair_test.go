@@ -43,6 +43,7 @@ func preparedCommitFixture(t *testing.T) (*Workspace, WorkspaceInfo, CommitPlan)
 // The child is killed while holding the real native index inode. SIGKILL skips
 // deferred cleanup, unlike returned-error fault hooks. os.Exit(1) also skips defers.
 func TestCommitProcessDeathLockRecovery(t *testing.T) {
+	t.Parallel()
 	type childInput struct{ Root, Source, Identity, ID, Plan, Phase, Ready string }
 	if raw := os.Getenv("DK_COMMIT_DEATH_CHILD"); raw != "" {
 		var in childInput
@@ -158,6 +159,7 @@ func TestCommitProcessDeathLockRecovery(t *testing.T) {
 }
 
 func TestCommitLockRecoveryPreservesLiveForeignAndChangedEvidence(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"live", "foreign", "replacement", "content", "changed-preimage"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
@@ -366,6 +368,7 @@ func TestCommitRewriteEncodedEnvelopeBound(t *testing.T) {
 }
 
 func TestCommitActiveLockTakeoverPreservesForeignNativeLock(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"replacement-before-ref", "replacement-after-ref", "content", "mode", "content-after-ref", "mode-after-ref"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()

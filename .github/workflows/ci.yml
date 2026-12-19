@@ -8,6 +8,14 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      compatibility-inventory:
+        description: Verify stable Go for the upstream inventory without packaging release archives.
+        type: boolean
+        default: false
+      include-linux-arm64:
+        description: Run native Linux ARM64 checks before publishing a release.
+        type: boolean
+        default: false
       include-macos:
         description: Run native macOS checks before publishing a release.
         type: boolean
@@ -18,6 +26,8 @@ on:
         value: ${{ jobs.package.outputs.artifact-id }}
 permissions:
   contents: read
+env:
+  GO_TEST_SHARD_COUNT: ${{ (inputs.include-linux-arm64 || inputs.include-macos) && '4' || '8' }}
 concurrency:
   # Keep release verification independent from ordinary CI on the same ref.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -25,19 +35,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
-    name: Go ${{ matrix.go }} / ${{ matrix.os }}
+    name: Go ${{ matrix.go }} / ${{ matrix.os }} / shard ${{ matrix.shard }}
     runs-on: ${{ matrix.os }}
     # Measured baselines were 73m01 race / 30m03 Go 1.22 / 25m20 ARM.
     # Full isolated-parent ceilings and orchestration use aggregate headroom.
     # Allow whole-job margin with all command/native deadlines unchanged.
-    timeout-minutes: ${{ (github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 150 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 75 || matrix.os == 'ubuntu-24.04-arm' && 70 || 15 }}
+    timeout-minutes: ${{ (github.event_name != 'pull_request' || startsWith(matrix.os, 'macos-') || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 80 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 40 || matrix.os == 'ubuntu-24.04-arm' && 35 || 15 }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.include-macos && '["ubuntu-latest","ubuntu-24.04-arm","macos-26-intel","macos-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm"]') }}
-        go: [stable]
-        include:
-          - {os: ubuntu-latest, go: '1.22.x'}
+        os: ${{ fromJSON(format('["ubuntu-latest"{0}{1}]', inputs.include-linux-arm64 && ',"ubuntu-24.04-arm"' || '', inputs.include-macos && ',"macos-26-intel","macos-latest"' || '')) }}
+        go: ${{ fromJSON(inputs.compatibility-inventory && '["stable"]' || '["stable","1.22.x"]') }}
+        # Pull requests give the extra runner slots to stable Go's race tests.
+        shard: ${{ fromJSON((github.event_name == 'pull_request' || inputs.include-linux-arm64 || inputs.include-macos) && '[0, 1, 2, 3]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[
+          {"os":"ubuntu-latest","go":"stable","shard":4},
+          {"os":"ubuntu-latest","go":"stable","shard":5},
+          {"os":"ubuntu-latest","go":"stable","shard":6},
+          {"os":"ubuntu-latest","go":"stable","shard":7},
+          {"os":"ubuntu-latest","go":"stable","shard":8},
+          {"os":"ubuntu-latest","go":"stable","shard":9},
+          {"os":"ubuntu-latest","go":"stable","shard":10},
+          {"os":"ubuntu-latest","go":"stable","shard":11}]' || '[]') }}
+        exclude:
+          - {os: ubuntu-24.04-arm, go: '1.22.x'}
+          - {os: macos-26-intel, go: '1.22.x'}
+          - {os: macos-latest, go: '1.22.x'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +71,7 @@ jobs:
           go-version: ${{ matrix.go }}
       - name: Formatting
         id: formatting
+        if: matrix.shard == 0
         run: |
           go run ./cmd/ci-format-patch > "$RUNNER_TEMP/format-patch.json"
           files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
@@ -66,7 +90,9 @@ jobs:
       - run: go mod verify
       - name: Run tests
         env:
-          RUN_RACE: ${{ github.event_name != 'pull_request' || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable') }}
+          RUN_RACE: ${{ github.event_name != 'pull_request' || startsWith(matrix.os, 'macos-') || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable') }}
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ github.event_name == 'pull_request' && (matrix.go == 'stable' && '12' || '4') || env.GO_TEST_SHARD_COUNT }}
         run: |
           test_timeout=120s
           race_timeout=240s
@@ -86,45 +112,96 @@ jobs:
               args+=(-parallel=3 -p=1)
             fi
           fi
-          if [ "$RUNNER_OS" = Linux ] || [ "$RUN_RACE" = true ]; then
-            # Reconcile the complete current Go inventory across bounded commands.
-            if [ "$RUNNER_OS" = Linux ]; then
-              python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
-            fi
-            partition_args=()
-            if [ "$RUN_RACE" = true ]; then
-              # Race source fixtures need room for sequential setup and rounds.
-              partition_args=(--target-size 12)
-            fi
-            python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" "${partition_args[@]}" -- "${args[@]}"
-            if [ "$RUNNER_OS" = macOS ]; then
-              # Warm project compilation before checking the bounded fixture.
-              python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
-            fi
-          else
-            go test "${args[@]}" ./...
+          if [ "$RUNNER_OS" = Linux ] && [ "$SHARD_INDEX" = 0 ]; then
+            python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
+          fi
+          partition_args=()
+          if [ "$RUN_RACE" = true ]; then
+            # Race source fixtures need room for sequential setup and rounds.
+            partition_args=(--target-size 12)
+          fi
+          python3 scripts/ci-go-tests.py --report-dir "$RUNNER_TEMP/ci-tests" \
+            --shard-index "$SHARD_INDEX" --shard-count "$SHARD_COUNT" \
+            "${partition_args[@]}" -- "${args[@]}"
+          if [ "$RUNNER_OS" = macOS ] && [ "$SHARD_INDEX" = 0 ]; then
+            # Warm project compilation before checking the bounded fixture.
+            python3 scripts/test_ci_go_tests.py --report-dir "$RUNNER_TEMP/ci-tests-fixture"
           fi
       - name: Retain partitioned Go coverage evidence
         if: ${{ always() && (runner.os == 'Linux' || github.event_name != 'pull_request') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: go-test-coverage-${{ matrix.os }}-${{ matrix.go }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: go-test-coverage-${{ matrix.os }}-${{ matrix.go }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/ci-tests/
             ${{ runner.temp }}/ci-tests-fixture/
           if-no-files-found: warn
           retention-days: 7
-      - run: go vet ./...
+      - name: Retain shard manifest for coverage verification
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-test-manifest-${{ matrix.os }}-${{ matrix.go }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ci-tests/manifest.json
+          # A failed-job rerun can replace this shard's manifest and reuse the
+          # successful siblings. The detailed attempt artifacts stay separate.
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+      - if: matrix.shard == 0
+        run: go vet ./...
       - name: Build and smoke-test native CLI
+        if: matrix.shard == 0
         run: |
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dk-workflows" ./cmd/dk-workflows
           "$RUNNER_TEMP/dk-workflows" catalog > "$RUNNER_TEMP/catalog.json"
           "$RUNNER_TEMP/dk-workflows" features > "$RUNNER_TEMP/features.json"
       - name: Dependency metadata
+        if: matrix.shard == 0
         run: |
           go mod tidy
           git diff --exit-code -- go.mod go.sum
+  coverage:
+    name: Verify complete Go test coverage
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: go-test-manifest-*
+          path: ${{ runner.temp }}/ci-test-manifests
+      - name: Reconcile shard manifests
+        env:
+          INCLUDE_LINUX_ARM64: ${{ inputs.include-linux-arm64 }}
+          INCLUDE_MACOS: ${{ inputs.include-macos }}
+          STABLE_GO_ONLY: ${{ inputs.compatibility-inventory }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            python3 scripts/ci-go-tests.py --verify-shards "$RUNNER_TEMP/ci-test-manifests" \
+              --shard-count 12 -- ubuntu-latest-stable
+            python3 scripts/ci-go-tests.py --verify-shards "$RUNNER_TEMP/ci-test-manifests" \
+              --shard-count 4 -- ubuntu-latest-1.22.x
+            exit 0
+          fi
+          targets=(ubuntu-latest-stable)
+          if [ "$STABLE_GO_ONLY" != true ]; then
+            targets+=(ubuntu-latest-1.22.x)
+          fi
+          if [ "$INCLUDE_LINUX_ARM64" = true ]; then
+            targets+=(ubuntu-24.04-arm-stable)
+          fi
+          if [ "$INCLUDE_MACOS" = true ]; then
+            targets+=(macos-26-intel-stable macos-latest-stable)
+          fi
+          python3 scripts/ci-go-tests.py --verify-shards "$RUNNER_TEMP/ci-test-manifests" \
+            --shard-count "$GO_TEST_SHARD_COUNT" -- "${targets[@]}"
   package:
+    if: ${{ !inputs.compatibility-inventory }}
     name: Release archives
     runs-on: ubuntu-latest
     timeout-minutes: 15

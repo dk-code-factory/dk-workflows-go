@@ -41,6 +41,7 @@ func awaitRetainedDevelopmentStop(ctx context.Context, control *tasks.Workflow) 
 }
 
 func TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration(t *testing.T) {
+	t.Parallel()
 	for _, manual := range []bool{false, true} {
 		for _, operation := range []string{"effect", "result", "validation"} {
 			t.Run(fmt.Sprintf("manual=%t/%s", manual, operation), func(t *testing.T) {
@@ -225,6 +226,7 @@ func TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration(t *testing.T) {
 }
 
 func TestDevelopmentHeldCapabilityKeepsLiveAuthority(t *testing.T) {
+	t.Parallel()
 	for _, optional := range []bool{false, true} {
 		t.Run(fmt.Sprintf("optional-error=%t", optional), func(t *testing.T) {
 			x := newInitialFixture(t)

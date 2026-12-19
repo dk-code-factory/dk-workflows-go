@@ -13,6 +13,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -432,6 +433,12 @@ func TestSetupAliasSelectionPreservesConfiguredExclusion(t *testing.T) {
 }
 
 func TestSetupDefaultSDKLoaderPreservesReadOnlyPreparationAndExplicitErrors(t *testing.T) {
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", root)
 	directory := t.TempDir()

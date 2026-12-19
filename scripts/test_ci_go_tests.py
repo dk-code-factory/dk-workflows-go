@@ -95,16 +95,26 @@ def check(report_dir):
             "TestCIRepairReconcilesCompatiblePushBeforeReadback",
             "TestCIRepairNativeLeaseRejectionRecoversWithoutResend",
             "TestCIRepairCallbackGitFailureRetiresManagedJob",
+            "TestDevelopmentImplementationSingleSlotNonemptySemanticCatalog",
+            "TestInitialPublicationRecoveryRevalidatesImplementationSelections",
+            "TestManagedImplementationRestrictiveUmask",
         )
+        # The plan assertions below cover every named exception. The subprocess
+        # checks need an early group and a representative isolated parent.
+        fixture_parents = isolated[:2]
         source = 'package workflow\nimport "testing"\n'
-        for name in isolated:
+        for name in fixture_parents:
             source += 'func ' + name + '(t *testing.T) { for _, name := range []string{"first", "second"} { t.Run(name, func(t *testing.T) { if Value() != 1 { t.Fatal("value") } }) } }\n'
         (fixture / "internal/workflow/isolated_test.go").write_text(source)
         try:
             os.chdir(fixture)
             for profile, (args, timeout) in profiles.items():
                 for kind in ("normal", "tagged", "command-failure"):
-                    environment = dict(os.environ, GOMAXPROCS="2", GOFLAGS="", CI_PARTITION_FORCE_FAIL="")
+                    # These synthetic tests do no background work at exit.
+                    # Avoid paying the race runtime's one-second exit delay
+                    # for each small test binary the runner starts.
+                    environment = dict(os.environ, GOMAXPROCS="2", GOFLAGS="", CI_PARTITION_FORCE_FAIL="",
+                                       GORACE="atexit_sleep_ms=0")
                     if kind == "tagged":
                         environment["GOFLAGS"] = "-tags=ci_partition_fixture"
                     if kind == "command-failure":
@@ -142,7 +152,7 @@ def check(report_dir):
                     assert "Example" in names and "FuzzRoundTrip" in names
                     split = "example.invalid/ci-fixture/internal/workflow"
                     assert manifest["plan"][0] == {split: ["TestProjectExecutionNativeCargoSmoke"]}
-                    for name in isolated:
+                    for name in fixture_parents:
                         assert sum(group == {split: [name]} for group in manifest["plan"]) == 1, (name, manifest["plan"])
                         commands = [command for command in manifest["commands"] if "-run=^(?:" + name + ")$" in command["argv"]]
                         assert len(commands) == 1, (name, commands)
@@ -152,9 +162,39 @@ def check(report_dir):
                     assert manifest["inventory"]["example.invalid/ci-fixture/empty"] == []
                     dispositions = [row for result in manifest["results"] for row in result["dispositions"]]
                     assert any(row["test"] == "TestSkipped" and row["action"] == "skip" for row in dispositions)
-                    for name in ("TestDynamic/first", "TestDynamic/second", "FuzzRoundTrip/seed#0", "FuzzRoundTrip/seed#1", *[parent + "/" + child for parent in isolated for child in ("first", "second")]):
+                    for name in ("TestDynamic/first", "TestDynamic/second", "FuzzRoundTrip/seed#0", "FuzzRoundTrip/seed#1", *[parent + "/" + child for parent in fixture_parents for child in ("first", "second")]):
                         assert sum(row["test"] == name and row["action"] == "run" for row in dispositions) == 1
                         assert sum(row["test"] == name and row["action"] == "pass" for row in dispositions) == 1
+
+            target, shard_count = "fixture-nonrace", 4
+            shards = report_dir / "shards"
+            baseline = manifests["nonrace/normal"]
+            with patch.dict(os.environ, {"GOMAXPROCS": "2", "GOFLAGS": "", "CI_PARTITION_FORCE_FAIL": ""}), patch.object(subprocess.Popen, "wait", bounded_wait):
+                for index in range(shard_count):
+                    directory = shards / f"go-test-manifest-{target}-{index}"
+                    args, _ = profiles["nonrace"]
+                    cli = [str(script), "--report-dir", str(directory), "--shard-index", str(index),
+                           "--shard-count", str(shard_count), "--", *args]
+                    with patch.object(sys, "argv", cli):
+                        assert runner.main() == 0
+                    shard = json.loads((directory / "manifest.json").read_text())
+                    # Go can interleave event order differently across processes.
+                    assert ([row["top_level_runs"] for row in shard["results"]]
+                            == [row["top_level_runs"] for row in baseline["results"][index::shard_count]])
+            verify_cli = [str(script), "--verify-shards", str(shards), "--shard-count", str(shard_count), "--", target]
+            with patch.object(sys, "argv", verify_cli):
+                assert runner.main() == 0
+                manifest_path = shards / f"go-test-manifest-{target}-1" / "manifest.json"
+                original = manifest_path.read_text()
+                for key, invalid in (("shard", {"index": 0, "count": shard_count}),
+                                     ("results", []), ("inventory", {})):
+                    changed = json.loads(original)
+                    changed[key] = invalid
+                    manifest_path.write_text(json.dumps(changed))
+                    assert runner.main() == 1
+                manifest_path.unlink()
+                assert runner.main() == 1
+                manifest_path.write_text(original)
         finally:
             os.chdir(original_cwd)
 
@@ -245,6 +285,7 @@ def check(report_dir):
 
     result = {"runner_sha256": hashlib.sha256(script.read_bytes()).hexdigest(), "fixture_command_wall_bound_seconds": 30, "isolated_whole_parents": list(isolated),
               "plan_edge_cases": ["absent", "partial", "early-before-other-packages", "only-isolated", "empty", "remainder-12", "remainder-24", "remainder-48"],
+              "sharded_coverage": {"count": shard_count, "rejected": ["identity", "results", "inventory", "missing"]},
               "runs": {kind: {"state": manifest["state"], "complete": manifest["complete"]} for kind, manifest in manifests.items()},
               "rejected_coverage_mutations": rejected_cases, "rejected_profiles": rejected_profiles}
     (report_dir / "fixture-proof.json").write_text(json.dumps(result, indent=2) + "\n")

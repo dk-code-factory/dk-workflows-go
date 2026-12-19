@@ -84,6 +84,7 @@ func TestCommitPreparationOwnedKindsAndForeignIndex(t *testing.T) {
 	}
 }
 func TestCommitPreparationInterruptionWindows(t *testing.T) {
+	t.Parallel()
 	for _, window := range []string{"before-ref", "after-ref", "after-index", "after-receipt"} {
 		t.Run(window, func(t *testing.T) {
 			t.Parallel()
@@ -251,6 +252,7 @@ func TestCommitPolicyRejectsInheritedMessagesAndConfiguredLimits(t *testing.T) {
 }
 
 func TestCommitPreparationRejectsChangedOriginalsAndGates(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"working", "index", "mode", "parent", "head", "gate", "unknown-record"} {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
@@ -434,6 +436,7 @@ func TestCommitRewriteGroupsMatchingSourcesAndRetainsTrailerInterpretation(t *te
 	}
 }
 func TestCommitRewriteReconcilesRefAndReceiptWindows(t *testing.T) {
+	t.Parallel()
 	for _, window := range []string{"before-ref", "after-ref", "after-index", "after-receipt"} {
 		t.Run(window, func(t *testing.T) {
 			t.Parallel()

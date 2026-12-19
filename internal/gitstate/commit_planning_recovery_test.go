@@ -43,6 +43,7 @@ func planningRewriteGroups() []RewriteGroup {
 
 // Stop inside PlanRewrite itself: neither test removes pins from a completed plan.
 func TestCommitRewritePlanningProcessDeathRecovery(t *testing.T) {
+	t.Parallel()
 	type input struct{ Root, Source, Identity, ID, Base, Phase, Ready string }
 	if raw := os.Getenv("DK_COMMIT_PLANNING_DEATH_CHILD"); raw != "" {
 		var in input

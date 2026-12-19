@@ -32,11 +32,35 @@ func Decode(data []byte) (any, error) {
 	}
 	// Reject numbers outside the canonical representation at the input boundary,
 	// before callers use Clone or MustDigest on otherwise valid JSON.
-	if _, err := normalizeNumbers(v); err != nil {
+	if err := validateDecodedNumbers(v); err != nil {
 		return nil, fmt.Errorf("invalid JSON number: %w", err)
 	}
 	return v, nil
 }
+
+// validateDecodedNumbers checks the values produced by Decoder.UseNumber.
+// The decoded containers and original number strings are returned to the caller.
+func validateDecodedNumbers(v any) error {
+	switch v := v.(type) {
+	case json.Number:
+		_, err := normalizeNumbers(v)
+		return err
+	case Map:
+		for _, field := range v {
+			if err := validateDecodedNumbers(field); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if err := validateDecodedNumbers(item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func Object(data []byte) (Map, error) {
 	v, err := Decode(data)
 	if err != nil {
@@ -59,9 +83,15 @@ func Canonical(v any) ([]byte, error) {
 	if err := e.Encode(normalized); err != nil {
 		return nil, err
 	}
-	raw := strings.TrimSuffix(b.String(), "\n")
+	raw := bytes.TrimSuffix(b.Bytes(), []byte{'\n'})
+	firstEscape := bytes.IndexFunc(raw, func(r rune) bool { return r >= 127 })
+	if firstEscape < 0 {
+		return raw, nil
+	}
 	var out strings.Builder
-	for _, r := range raw {
+	out.Grow(len(raw))
+	out.Write(raw[:firstEscape])
+	for _, r := range string(raw[firstEscape:]) {
 		switch {
 		case r == '\u2028':
 			out.WriteString(`\u2028`)

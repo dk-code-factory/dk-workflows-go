@@ -241,7 +241,7 @@ func TestDecisionPolicyPluginForwardsRetainedProfileToCLIAndAnswers(t *testing.T
 			if err := waitCtx.Err(); err != nil {
 				t.Fatal("workflow status wait exceeded its deadline", err)
 			}
-			result := invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 1})
+			result := invoke("wait_workflow", value.Map{"id": id, "wait_seconds": 5})
 			if result["state"] != "queued" && result["state"] != "running" {
 				return result
 			}
