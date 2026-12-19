@@ -299,6 +299,9 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 	for _, mode := range []string{"local", "ci"} {
 		t.Run(mode, func(t *testing.T) {
 			x := smallFixFixture(t, mode)
+			if mode == "ci" {
+				offerMalformedFormatArtifact(t, x)
+			}
 			status, err := x.f.run(nil)
 			if err != nil || iterationReport(status)["iteration_complete"] != true {
 				t.Fatal("failed validation did not repair and refresh review", status, err, x.f.calls)
@@ -306,6 +309,9 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join(x.f.last.Directory, "first.go"))
 			if err != nil || string(data) != fixedAnswer || x.creates != 1 || x.created["draft"] != true {
 				t.Fatal("actual managed repair or original draft identity lost", string(data), err)
+			}
+			if mode == "ci" {
+				assertSmallFixCIPublication(t, x, status)
 			}
 			reviewID := x.f.id + "/pr-iteration/own_pr/0"
 			if mode == "local" {
@@ -338,6 +344,60 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 				t.Fatal("restart reset or recharged consumed task allowances", err, before["runs"], after["runs"])
 			}
 		})
+	}
+}
+
+func assertSmallFixCIPublication(t *testing.T, x *initialFixture, status value.Map) {
+	t.Helper()
+	ctx := context.Background()
+	head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+	if err != nil || head == value.Obj(x.created["head"])["sha"] {
+		t.Fatal("CI repair did not publish a new head", head, err)
+	}
+	data, err := tasks.Git(ctx, x.remote, "show", head+":first.go")
+	if err != nil || string(data) != fixedAnswer {
+		t.Fatal("latest published commit lacks the repair", string(data), err)
+	}
+	iteration := value.Obj(iterationReport(status)["iteration"])
+	tasksOut := value.List(value.Obj(iteration["report"])["tasks"])
+	if len(tasksOut) != 2 {
+		t.Fatal("missing review and CI results", tasksOut)
+	}
+	ciReport := value.Obj(value.Obj(tasksOut[1])["report"])
+	if ciReport["complete"] != true || value.Obj(ciReport["ci"])["head"] != head {
+		t.Fatal("CI did not complete for the repaired head", head, ciReport)
+	}
+
+	var evidence value.Map
+	for id, input := range x.f.observed {
+		if strings.Contains(id, "/ci-repair/") && strings.HasSuffix(id, "/implementation") {
+			evidence = value.Obj(value.Obj(input["inputs"])["ci_failure_evidence"])
+			break
+		}
+	}
+	failures := value.List(evidence["failures"])
+	if len(failures) != 1 {
+		t.Fatal("focused repair lacked its named failure", failures)
+	}
+	failure := value.Obj(failures[0])
+	if failure["logs"] != "FAIL TestRegression: wrong result\n" || len(value.List(failure["failed_steps"])) != 1 {
+		t.Fatal("focused repair lacked named relevant logs", failure)
+	}
+	artifacts := value.List(evidence["artifacts"])
+	if len(artifacts) != 1 || value.Obj(artifacts[0])["ref"] != ignoredFormatArtifactRef {
+		t.Fatal("the fixture did not offer the unrelated artifact", artifacts)
+	}
+	operations := repairOperations(t, x)
+	if len(operations) != 1 || operations[0]["status"] != "verified" {
+		t.Fatal("repair push lacks a single verified journal receipt", operations)
+	}
+	if err := x.f.last.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+		if len(value.Obj(value.Obj(m["go_ci_repairs"])["rounds"])) != 1 {
+			return errors.New("repair budget was not retained on original request")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

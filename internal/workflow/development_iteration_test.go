@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -307,9 +308,12 @@ func TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration(t *testing.T
 	if err := json.NewEncoder(inW).Encode(value.Map{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
 		t.Fatal(err)
 	}
+	sequence := 0
 	call := func(name string, args any) value.Map {
 		t.Helper()
-		if err := json.NewEncoder(inW).Encode(value.Map{"jsonrpc": "2.0", "id": name, "method": "tools/call", "params": value.Map{"name": name, "arguments": args}}); err != nil {
+		sequence++
+		requestID := fmt.Sprintf("%s-%d", name, sequence)
+		if err := json.NewEncoder(inW).Encode(value.Map{"jsonrpc": "2.0", "id": requestID, "method": "tools/call", "params": value.Map{"name": name, "arguments": args}}); err != nil {
 			t.Fatal(err)
 		}
 		var reply value.Map
@@ -317,7 +321,7 @@ func TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration(t *testing.T
 			t.Fatal(err)
 		}
 		result := value.Obj(reply["result"])
-		if result["isError"] == true || reply["error"] != nil {
+		if reply["id"] != requestID || result["isError"] == true || reply["error"] != nil {
 			t.Fatal(reply)
 		}
 		return value.Obj(result["structuredContent"])
