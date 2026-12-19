@@ -1708,3 +1708,30 @@ caused repeated verification rounds during interrupted publication recovery. The
 projection now assigns aggregate fields directly into an independent report map.
 A deterministic identity/removal regression and all four real recovery windows
 cover convergence without changing revision, freshness or completion checks.
+
+
+## Unit and component test boundaries
+
+Pure feedback, description and finalizer-proof validation is separate from
+execution. The feedback coordinator receives assessment and verification
+collaborators; the runtime supplies the existing engine and managed proof service.
+No alternate execution mode, persisted state, permission or freshness rule is
+introduced. Unit tests cover decision branches directly. Component tests use the
+actual store, capture and receipt validators with an in-memory semantic worker,
+including unchanged reopen, scoped invalidation and producer/verifier identity.
+
+Five repeated full-development feedback cases are replaced by these focused
+checks and the existing publication components. Real Git, filesystem and process
+contracts remain local adapter/component coverage. Former opt-in live-provider
+and live-GitHub checks are offline components; automated tests require no
+credentials or quota. This changes test evidence scope, not provider enforcement
+or live execution semantics. See [testing](docs/testing.md).
+
+Every top-level test participates in the parallel scheduler; independent table
+cases own their fixtures and run in parallel too. Environment-changing feedback
+components run in isolated children with parallel parents. Ordered actions within
+one retained-state component remain ordered. An AST check enforces top-level
+parallel participation and rejects direct live SDK/GitHub adapter construction.
+The complete CI inventory remains selected, with obsolete parent exceptions
+removed from the shard planner. Test scheduling and controller decomposition
+create no durable state and claim no measured native API-dollar savings.

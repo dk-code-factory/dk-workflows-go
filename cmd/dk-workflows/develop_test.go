@@ -629,6 +629,7 @@ func TestDevelopmentNativeRuntimeFixtureHostAdmission(t *testing.T) {
 		allowed  bool
 	}{{"linux", "amd64", true}, {"linux", "arm64", true}, {"darwin", "amd64", false}, {"darwin", "arm64", false}, {"linux", "386", false}, {"windows", "amd64", false}} {
 		t.Run(host.os+"-"+host.arch, func(t *testing.T) {
+			t.Parallel()
 			if got := developmentNativeRuntimeSupported(host.os, host.arch); got != host.allowed {
 				t.Fatal("fixture admission differs from pinned SDK Linux runtime contract", got, host)
 			}

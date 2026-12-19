@@ -109,11 +109,12 @@ func TestManagedImplementationRestrictiveUmask(t *testing.T) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
 	t.Run("development", testDevelopmentControllerManagedImplementationChildAllKindsAndRestart)
 	for _, kind := range []string{"add", "rename"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
 			f := newImplementationFixture(t)
 			effect := allImplementationEffects()[0]
 			if kind == "rename" {

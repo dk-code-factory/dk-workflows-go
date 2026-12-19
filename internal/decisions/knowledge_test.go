@@ -149,6 +149,7 @@ func TestKnowledgeUnknownCorruptTypesBlockOnlyAffectedConsumption(t *testing.T) 
 	t.Parallel()
 	for _, change := range []string{"unknown", "payload", "missing-proof", "unknown-field", "corrupt-revision"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			s, _ := fixture(t)
 			src := proof(t, s, "proof", "comment", "original evidence")
 			put(t, s, decision("existing", scoped("src")))
@@ -452,6 +453,7 @@ func TestKnowledgeDirectoryConsumptionPreservesDefinitiveExclusions(t *testing.T
 	t.Parallel()
 	for _, dimension := range []string{"condition", "branch", "version", "disjoint-clause"} {
 		t.Run(dimension, func(t *testing.T) {
+			t.Parallel()
 			s, loc := fixture(t)
 			src := proof(t, s, "proof", "comment", "applicable observation")
 			excludedSource := proof(t, s, "excluded-proof", "comment", "excluded observation")

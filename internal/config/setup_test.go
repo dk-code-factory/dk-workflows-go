@@ -201,6 +201,7 @@ func TestSetupProjectionWorkBoundAndScopeSemantics(t *testing.T) {
 	}
 	for _, packages := range []int{100, 1000} {
 		t.Run(fmt.Sprint(packages), func(t *testing.T) {
+			t.Parallel()
 			inventory := SetupInventory{Directory: root, Sources: []SetupSource{{Path: "AGENTS.md", Scope: ".", Selected: true, Text: "root"}}}
 			expanded := []string{"src"}
 			for n := 0; n < packages; n++ {
@@ -308,6 +309,7 @@ func TestSetupDiscoverySeparatesGuidanceFromDocumentationAssets(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"all", "human"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			l := loader(t)
 			root := t.TempDir()
 			repo := "github.com/o/r"
@@ -374,6 +376,7 @@ func TestSetupSourceEnvelopeRequiresExplicitPolicyField(t *testing.T) {
 		`{"version":1,"repository":"github.com/o/r"}`,
 	} {
 		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
 			l := loader(t)
 			root := t.TempDir()
 			setupFile(t, root, "CONTRIBUTING.md", "Keep actual contributor instructions")

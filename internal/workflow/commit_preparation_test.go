@@ -343,6 +343,7 @@ func TestCommitControllerCurrentPermissionAndTargetChangesBlock(t *testing.T) {
 	t.Parallel()
 	for _, movement := range []string{"permission", "api-unknown", "target"} {
 		t.Run(movement, func(t *testing.T) {
+			t.Parallel()
 			f := newIssueAlternativeFixture(t)
 			f.implement = true
 			f.bound = true

@@ -472,20 +472,19 @@ Commands include `task capture|inspect|start|record`, `preferences list|resolve|
 ## Verification and delivery
 
 ```sh
-go test -race -count=1 ./...
+go test -race -count=1 -parallel=8 ./...
 go vet ./...
 go mod verify
 ```
 
 Fixtures cover configuration precedence and role behavior, canonical hashes and existing result bytes, FIFO stage scheduling and cancellation, retained claims/results/budgets, preference matching, complete GitHub pagination, CI deadlines/failure proofs, publication no-resend recovery, and Git final-diff/message accounting. They do not establish full upstream parity.
 
-Live checks are separate and spend provider quota. Prepare and authenticate a private runtime first:
-
-```sh
-DK_WORKFLOWS_LIVE_CODEX=1 DK_WORKFLOWS_LIVE_CLAUDE=1 \
-DK_WORKFLOWS_LIVE_RUNTIME=/absolute/private/runtime \
-go test -count=1 -run '^TestLiveRestrictedLeaves$' -v ./internal/workflow
-```
+Testing uses [unit and offline component tests](docs/testing.md). Pure report,
+permission and scope rules run directly. Component tests use fake GitHub and
+semantic-provider adapters with temporary state; adapter-specific checks retain
+local Git and process behavior. Top-level tests run in parallel, and
+environment-sensitive components run in isolated child test processes. The suite
+never authenticates or spends provider quota.
 
 Tests use only the newest stable Go release. Beta and release candidate versions are excluded. Pull requests use 12 race shards on Ubuntu x86-64. Pushes to main, nightly checks and standalone manual CI runs use eight race shards. Release verification adds native Linux ARM64 and native Intel and Apple Silicon macOS checks, with four race shards per platform. The upstream compatibility inventory uses the same stable-version test matrix. Release archives are built and verified with stable Go. Checks also cover formatting, vet, dependency consistency and native CLI smoke tests. Every pull request builds and verifies all four release archives.
 

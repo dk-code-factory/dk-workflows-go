@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -162,6 +161,23 @@ func (r *Runtime) addressManagedFeedback(ctx context.Context, request Request, a
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
+	coordinator := feedbackCoordinator{
+		execute: func(ctx context.Context, child Request) (Outcome, error) {
+			return r.Engine.execute(ctx, child, nil)
+		},
+		verify: r.verifySemanticOutput,
+	}
+	return coordinator.run(ctx, request, answersOnly, policy, items)
+}
+
+// The coordinator owns per-source assignments and answer selection. Execution
+// and immutable verification belong to the managed worker and proof service.
+type feedbackCoordinator struct {
+	execute func(context.Context, Request) (Outcome, error)
+	verify  func(context.Context, Request, Outcome, string) (value.Map, Outcome, error)
+}
+
+func (c feedbackCoordinator) run(ctx context.Context, request Request, answersOnly bool, policy value.Map, items []value.Map) (Outcome, error) {
 	outcomes := []Outcome{}
 	answers := []any{}
 	assessments := []any{}
@@ -175,12 +191,13 @@ func (r *Runtime) addressManagedFeedback(ctx context.Context, request Request, a
 		if request.Invocation.Instructions != "" {
 			child.Invocation.Instructions += "\n\nAdditional selected assignment instructions:\n" + request.Invocation.Instructions
 		}
-		child.Binding, err = feedbackBinding(request, item)
+		binding, err := feedbackBinding(request, item)
 		if err != nil {
 			return aggregate(request.ID, outcomes), err
 		}
+		child.Binding = binding
 		child.Validate = func(report value.Map) error { return feedbackAssessment(report, item) }
-		out, err := r.Engine.execute(ctx, child, nil)
+		out, err := c.execute(ctx, child)
 		outcomes = append(outcomes, out)
 		if err != nil || !outcomeSatisfied(out) || len(out.NativeEvidence) == 0 {
 			return aggregate(request.ID, outcomes), errors.Join(err, errors.New("feedback assessment incomplete"))
@@ -191,7 +208,7 @@ func (r *Runtime) addressManagedFeedback(ctx context.Context, request Request, a
 			}
 			continue
 		}
-		proof, verification, err := r.verifySemanticOutput(ctx, child, out, "Independently verify the exact original feedback disposition against current scoped source/decisions and all feedback_policy additional instructions and selected reply behavior. A public answer must fully answer the author. For no_reply, verify the private reason that the author owes no response; leave that source unanswered and unresolved. Do not treat another completed assignment as verification.")
+		proof, verification, err := c.verify(ctx, child, out, "Independently verify the exact original feedback disposition against current scoped source/decisions and all feedback_policy additional instructions and selected reply behavior. A public answer must fully answer the author. For no_reply, verify the private reason that the author owes no response; leave that source unanswered and unresolved. Do not treat another completed assignment as verification.")
 		outcomes = append(outcomes, verification)
 		if err != nil {
 			return aggregate(request.ID, outcomes), err
@@ -272,10 +289,7 @@ func (r *Runtime) verifySemanticOutput(ctx context.Context, child Request, work 
 		verify.Binding = &StageBinding{Paths: verify.Binding.Paths, Inputs: &selected}
 	}
 	verify.Validate = func(report value.Map) error {
-		if report["verified"] != true || report["candidate_digest"] != value.MustDigest(work.Report) || !feedbackReferences(report) || fixConcerns(Outcome{Report: report}) || len(value.List(report["findings"])) > 0 {
-			return errors.New("independent finalizer/answer verification incomplete")
-		}
-		return nil
+		return validateFinalizerVerification(report, work.Report)
 	}
 	out, err := r.Engine.execute(ctx, verify, nil)
 	if err != nil || !outcomeSatisfied(out) {
@@ -450,24 +464,7 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 			return Outcome{ID: request.ID}, err
 		}
 		child.Validate = func(report value.Map) error {
-			fields := value.Obj(report["fields"])
-			if fields == nil {
-				return errors.New("PR description finalizer requires actual selected fields")
-			}
-			for key, field := range fields {
-				if key != "title" && key != "body" || settings.Options["update_"+key] != true {
-					return errors.New("PR description proposed a disabled field")
-				}
-				if text, ok := field.(string); !ok || key == "title" && (!value.Text(text) || strings.ContainsAny(text, "\r\n")) {
-					return errors.New("invalid proposed PR description field")
-				}
-			}
-			for _, key := range []string{"title", "body"} {
-				if _, present := fields[key]; settings.Options["update_"+key] == true && !present {
-					return errors.New("selected PR description field missing")
-				}
-			}
-			return nil
+			return validateDescriptionFields(report, settings.Options)
 		}
 	}
 	if skill == "dk-workflows:dk-commit-split" {
@@ -524,21 +521,8 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 	}
 	if r.Engine.isController(child) {
 		// Existing domain controllers own their evidence, not a successful sibling.
-		switch skill {
-		case config.ValidationSkill:
-			if value.Obj(work.Report["validation"])["inputs_current"] != true {
-				return work, errors.New("required validation finalizer lacks current execution proof")
-			}
-		case "dk-workflows:dk-ci":
-			if work.LiveCheck != "ci" {
-				return work, errors.New("required CI finalizer lacks current controller proof")
-			}
-		case "dk-workflows:dk-pr-decisions":
-			if work.Report["coverage_complete"] != true || !value.Text(work.Report["catalog_snapshot"]) {
-				return work, errors.New("decision finalizer lacks complete current catalogue proof")
-			}
-		default:
-			return work, fmt.Errorf("selected %s has no verified finalizer completion contract", skill)
+		if err := validateControllerFinalizer(skill, work); err != nil {
+			return work, err
 		}
 		out := aggregate(request.ID, []Outcome{work})
 		// Keep the domain controller's public evidence fields available to its

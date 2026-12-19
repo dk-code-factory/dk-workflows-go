@@ -35,25 +35,10 @@ type initialFixture struct {
 	mutate                                func(value.Map) error
 }
 
-// Keep expensive native fixtures admitted within the original workflow bounds
-// even on a two-CPU runner. All cases and Go's parallel8 profile still execute.
-var initialFixtureAdmission = make(chan struct{}, 2)
-
+// Each component owns its checkout and stores. Go's -parallel flag is the
+// suite-wide capacity bound; unrelated fixtures do not share an admission lock.
 func newInitialFixture(t *testing.T) *initialFixture {
 	t.Helper()
-	deadline, ok := t.Deadline()
-	if !ok {
-		deadline = time.Now().Add(30 * time.Second)
-	}
-	admission, cancel := context.WithDeadline(context.Background(), deadline)
-	defer cancel()
-	select {
-	case initialFixtureAdmission <- struct{}{}:
-		// Registered before construction/manager cleanups: their joins run first.
-		t.Cleanup(func() { <-initialFixtureAdmission })
-	case <-admission.Done():
-		t.Fatal("initial fixture admission expired", admission.Err())
-	}
 	f := newIssueAlternativeFixture(t)
 	// First publication now also observes the selected post-draft iteration.
 	f.observationTimeout = 60 * time.Second
@@ -382,6 +367,7 @@ func TestInitialPublicationCallbackFailuresRetireManager(t *testing.T) {
 	t.Parallel()
 	for _, callback := range []string{"setup", "fault", "api", "external-commit"} {
 		t.Run(callback, func(t *testing.T) {
+			t.Parallel()
 			x := newInitialFixture(t)
 			marker := "injected original callback failure"
 			fired := false
@@ -866,6 +852,7 @@ func TestInitialPublicationNativeReceiptGapRecovery(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"push", "create"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			x := newInitialFixture(t)
 			fired := false
 			x.f.beforeDevelop = func(r *Runtime) {
@@ -903,6 +890,7 @@ func TestInitialPublicationLostCreateResponseAndUnknownAttribution(t *testing.T)
 	t.Parallel()
 	for _, missing := range []bool{false, true} {
 		t.Run(fmt.Sprint(missing), func(t *testing.T) {
+			t.Parallel()
 			x := newInitialFixture(t)
 			x.lost = true
 			x.hideResponse = missing

@@ -131,6 +131,7 @@ func TestMCPDecisionAdapterResolvesRepositoryAndUpstreamPrerequisites(t *testing
 		{"pr-selected-repository", "github.com/main/repo", config.RepoDecisions, false, true, "https://github.com/main/repo/pull/5"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			repository, upstream := "github.com/fork/repo", "github.com/main/repo"
@@ -209,6 +210,7 @@ func TestMCPDecisionAdapterScopedPrerequisiteFreshness(t *testing.T) {
 	t.Parallel()
 	for _, during := range []bool{false, true} {
 		t.Run(fmt.Sprint("during-execution=", during), func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			const repository = "github.com/fork/repo"

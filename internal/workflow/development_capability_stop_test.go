@@ -229,6 +229,7 @@ func TestDevelopmentHeldCapabilityKeepsLiveAuthority(t *testing.T) {
 	t.Parallel()
 	for _, optional := range []bool{false, true} {
 		t.Run(fmt.Sprintf("optional-error=%t", optional), func(t *testing.T) {
+			t.Parallel()
 			x := newInitialFixture(t)
 			x.f.iterationOptions = developmentIterationOptions([]any{[]any{
 				value.Map{"instructions": "Inspect without terminal lifecycle movement.", "role": "reviewer", "required": !optional},

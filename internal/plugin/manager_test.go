@@ -604,6 +604,7 @@ func TestRetainedJSONNumbersPreserveNewPrecisionAndLegacyIdentity(t *testing.T) 
 	t.Parallel()
 	for _, precise := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "precise"}[precise], func(t *testing.T) {
+			t.Parallel()
 			in := inputFixture(t)
 			in.Inputs = value.Map{"version": 1, "large": json.Number("9007199254740993")}
 			version := 1

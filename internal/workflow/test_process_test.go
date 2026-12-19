@@ -23,3 +23,13 @@ func runInTestProcess(t *testing.T) bool {
 		return cmd.CombinedOutput()
 	})
 }
+
+// Environment-sensitive components run concurrently in separate test processes.
+// Only the child changes process-wide settings; its parent owns the parallel slot.
+func runParallelComponentProcess(t *testing.T) bool {
+	t.Helper()
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	return runInTestProcess(t)
+}

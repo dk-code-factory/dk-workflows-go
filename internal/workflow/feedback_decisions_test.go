@@ -14,6 +14,16 @@ import (
 )
 
 func TestFeedbackMaintenanceRefreshKeepsIdentityBudgetAndControls(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"policy", "runtime", "instruction"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			testFeedbackMaintenanceRefresh(t, kind)
+		})
+	}
+}
+
+func testFeedbackMaintenanceRefresh(t *testing.T, kind string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	loc, checkout := storage.Locations{Home: t.TempDir()}, t.TempDir()
@@ -61,24 +71,22 @@ func TestFeedbackMaintenanceRefreshKeepsIdentityBudgetAndControls(t *testing.T) 
 	if _, err = worker.Investigate(ctx, "maintenance", input); err != nil || calls != 2 {
 		t.Fatal("unchanged maintenance failed to converge", err, calls)
 	}
-	for _, kind := range []string{"policy", "runtime", "instruction"} {
-		t.Run(kind, func(t *testing.T) {
-			oldPolicy, oldModel, oldInstruction := store.Policy, base.Model, input["instruction"]
-			input["source"] = "proof-three"
-			switch kind {
-			case "policy":
-				store.Policy.Authors = []string{"a-maintainer"}
-			case "runtime":
-				base.Model = "another-fixture-model"
-			case "instruction":
-				input["instruction"] = "Replace the agreed scope"
-			}
-			_, err := worker.Investigate(ctx, "maintenance", input)
-			store.Policy, base.Model, input["instruction"] = oldPolicy, oldModel, oldInstruction
-			if err == nil || calls != 2 {
-				t.Fatal("changed controls granted automatic refresh", kind, err, calls)
-			}
-		})
+	{
+		oldPolicy, oldModel, oldInstruction := store.Policy, base.Model, input["instruction"]
+		input["source"] = "proof-three"
+		switch kind {
+		case "policy":
+			store.Policy.Authors = []string{"a-maintainer"}
+		case "runtime":
+			base.Model = "another-fixture-model"
+		case "instruction":
+			input["instruction"] = "Replace the agreed scope"
+		}
+		_, err := worker.Investigate(ctx, "maintenance", input)
+		store.Policy, base.Model, input["instruction"] = oldPolicy, oldModel, oldInstruction
+		if err == nil || calls != 2 {
+			t.Fatal("changed controls granted automatic refresh", kind, err, calls)
+		}
 	}
 	input["source"] = "proof-two"
 	if _, err = worker.Investigate(ctx, "maintenance", input); err != nil || calls != 2 {

@@ -1,0 +1,87 @@
+# Unit and component testing
+
+All automated coverage uses unit or offline component tests. Prefer the smallest
+level that can establish the behavior. GitHub and semantic-provider boundaries use
+in-memory adapters; tests do not authenticate, install model runtimes, call live
+services or spend provider quota.
+
+## Unit tests
+
+Call the production decision or validation function with explicit inputs. Cover
+valid results, missing evidence, malformed reports, identity mismatches and
+negative decisions with independent table cases. A report-validation test does
+not need development admission, a plugin manager, a Git remote, SDK execution,
+commit preparation or publication.
+
+Examples include `feedbackAssessment`, `feedbackBinding`,
+`validateFinalizerVerification`, `validateDescriptionFields`,
+`validateControllerFinalizer`, `feedbackPayloadMatches`, `verifyFixReport` and
+`diagnosisKinds`. Production controllers call these same functions.
+
+## Component tests
+
+Exercise a controller, managed worker, proof service, store or adapter through its
+actual interface. Replace its external collaborators with fakes that return
+explicit responses and record calls. Assert both the result and the actions that
+must not occur after refusal. Do not implement a second controller in the fake.
+
+The feedback coordinator takes assessment and verification collaborators. Its
+tests verify source-specific task identities, selected instructions and bindings,
+independent verification, actionable findings and private reply omission without
+creating a development request or PR. The proof-service fixture uses the actual
+managed store, captures and receipt validation with an in-memory semantic worker.
+It checks reopen/reuse, immutable originals, retained allowances, scoped freshness
+and mismatched producer/verifier proofs directly.
+
+Real temporary files, local Git repositories and child processes belong in the
+component that owns those contracts. For example, the publication journal tests
+uncertain sends with a fake publisher; the Git adapter tests actual ancestry and
+index behavior; the process adapter tests cancellation and child cleanup. These
+checks remain necessary to establish effects that an in-memory fake cannot prove.
+Controller regression fixtures may assemble these local components when the
+assertion crosses a durable boundary. Do not use that setup for a pure decision
+already covered at the unit level.
+
+The former full-development cases for finalizer verification, reply-versus-address
+identity, proof restart/freshness and separate resolution permission now live in
+`finalizer_validation_test.go`, `feedback_component_test.go`,
+`finalizer_proof_component_test.go`, `feedback_policy_component_test.go`,
+`feedback_payload_test.go` and `internal/publication/permissions_test.go`.
+Publication reply/resolution and uncertain-send recovery also remain covered in
+`internal/publication/threads_test.go` and `journal_test.go`.
+
+## Parallel execution
+
+Every top-level test participates in Go's parallel scheduler. Independent table
+cases also call `t.Parallel()` and own their fixtures. A stateful component's
+ordered actions, such as send/interruption/reopen/reconcile, remain ordered within
+that component test. Do not parallelize operations that intentionally share the
+same damaged manifest, held lock or recovery history.
+
+A test that changes the process environment runs in an isolated test process.
+Its parent takes a parallel slot and starts the child; the child owns its private
+environment and never calls `t.Parallel()` before `t.Setenv`. Workflow tests use
+`runParallelComponentProcess` for this pattern. All component stores and checkout
+files remain temporary and local to the owning test.
+
+`TestUnitAndComponentTestArchitecture` checks top-level parallel participation and
+rejects direct live SDK/GitHub adapter construction in test code. CI runs the full
+platform inventory once across parallel shards and reconciles their manifests;
+unit and component tests are not hidden behind an opt-in or a short-test flag.
+
+```sh
+go test -race -count=1 -parallel=8 ./...
+go vet ./...
+go mod verify
+```
+
+For focused feedback development:
+
+```sh
+go test -race -count=1 -parallel=8 \
+  -run 'Test(FeedbackCoordinator|FeedbackAssessment|FeedbackPayload|FeedbackReplyPolicy|FeedbackRequiredCapability|FinalizerProof|FinalizerVerification|DescriptionFields|ControllerFinalizerProof|RestrictedLeafComponent)' \
+  ./internal/workflow
+```
+
+Offline adapter tests establish the Go-side contract. They do not establish how a
+remote provider will behave or claim measured API-dollar savings.
