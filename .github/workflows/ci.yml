@@ -9,7 +9,7 @@ on:
   workflow_call:
     inputs:
       compatibility-inventory:
-        description: Verify the latest Go release, including prereleases, for the upstream inventory without packaging release archives.
+        description: Verify the latest stable Go release for the upstream inventory without packaging release archives.
         type: boolean
         default: false
       include-linux-arm64:
@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(format('["ubuntu-latest"{0}{1}]', inputs.include-linux-arm64 && ',"ubuntu-24.04-arm"' || '', inputs.include-macos && ',"macos-26-intel","macos-latest"' || '')) }}
-        go: [latest]
+        go: [stable]
         shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]' || (inputs.include-linux-arm64 || inputs.include-macos) && '[0, 1, 2, 3]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,12 +164,12 @@ jobs:
           INCLUDE_LINUX_ARM64: ${{ inputs.include-linux-arm64 }}
           INCLUDE_MACOS: ${{ inputs.include-macos }}
         run: |
-          targets=(ubuntu-latest-latest)
+          targets=(ubuntu-latest-stable)
           if [ "$INCLUDE_LINUX_ARM64" = true ]; then
-            targets+=(ubuntu-24.04-arm-latest)
+            targets+=(ubuntu-24.04-arm-stable)
           fi
           if [ "$INCLUDE_MACOS" = true ]; then
-            targets+=(macos-26-intel-latest macos-latest-latest)
+            targets+=(macos-26-intel-stable macos-latest-stable)
           fi
           python3 scripts/ci-go-tests.py --verify-shards "$RUNNER_TEMP/ci-test-manifests" \
             --shard-count "$GO_TEST_SHARD_COUNT" -- "${targets[@]}"
