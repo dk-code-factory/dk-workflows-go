@@ -37,7 +37,8 @@ jobs:
   test:
     name: Go ${{ matrix.go }} / ${{ matrix.os }} / shard ${{ matrix.shard }}
     runs-on: ${{ matrix.os }}
-    # Race projects to 56–63m; ARM reached 25m and Go 1.22 took 28m51s.
+    # Measured baselines were 73m01 race / 30m03 Go 1.22 / 25m20 ARM.
+    # Full isolated-parent ceilings and orchestration use aggregate headroom.
     # Allow whole-job margin with all command/native deadlines unchanged.
     timeout-minutes: ${{ (github.event_name != 'pull_request' || startsWith(matrix.os, 'macos-') || (matrix.os == 'ubuntu-latest' && matrix.go == 'stable')) && 80 || matrix.os == 'ubuntu-latest' && matrix.go == '1.22.x' && 40 || matrix.os == 'ubuntu-24.04-arm' && 35 || 15 }}
     strategy:

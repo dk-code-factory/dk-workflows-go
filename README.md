@@ -493,7 +493,7 @@ For v0.4.0, the release tag and its `release/v0.4.0` preparation branch require 
 
 Each shard uses an independent runner that discovers the current platform and build-context inventory, then executes its share of the deterministic command plan. Commands within a shard run in order. On Linux, the workflow package splits into groups of up to 12 parents for race checks and 48 for nonrace checks. Multi-round fix and CI-repair parents and measured long source and CI fixtures each run in their own command. Linux race commands use count one, parallel eight and a 240-second limit. Linux nonrace commands use count one and a 120-second limit, with Go's default parallelism. The `linux-nonrace` manifest profile names this flag bundle. The setup and command logs record the actual Go version and architecture.
 
-Native macOS race checks use the same complete-inventory runner with up to 12 workflow parents per group. Each other package has its own command, so serial package execution does not share one command deadline. The `darwin-race` profile runs one package at a time, count one and parallel three, with the existing 600-second command limit. Race test jobs have an 80-minute aggregate allowance for the full inventory and orchestration; command, controller and native execution deadlines are unchanged. On pull requests, Go 1.22 x86 nonrace jobs have 40 minutes, ARM nonrace jobs have 35 minutes and other nonrace jobs have 15 minutes.
+Native macOS race checks use the same complete-inventory runner with up to 12 workflow parents per group. Each other package has its own command, so serial package execution does not share one command deadline. The `darwin-race` profile runs one package at a time, count one and parallel three, with the existing 600-second command limit. Each race shard has an 80-minute job allowance; command, controller and native execution deadlines are unchanged. On pull requests, Go 1.22 x86 nonrace shards have 40 minutes. The native ARM nonrace allowance is 35 minutes, and other nonrace jobs have 15 minutes. The final coverage job reconciles the complete union rather than treating one shard as the full inventory.
 
 Discovery uses the selected race mode, and each command has the corresponding wall bound. A shard fails on command failure or missing or duplicate assignment, execution, or terminal evidence. A final CI job compares the inventories and verifies that the shards covered every planned command and top-level test exactly once. Dynamic subtests and fuzz seeds execute through their selected top-level parent, with Go's usual parallel-test rules. Per-command logs, dispositions and manifests are retained for every partitioned run attempt. The isolated runner checks can be repeated with `python3 scripts/test_ci_go_tests.py --report-dir /tmp/new-ci-fixture-report`.
 
@@ -616,3 +616,15 @@ commit/tree, regular-file blobs and modes, then gates the owned effects and test
 the new pushed head in CI. Archives and decoded patches are limited to 1 MiB and
 64 files. This repository's CI generates that artifact with the Go
 `cmd/ci-format-patch` helper; the CI-assigned formatter does not run locally.
+
+Managed associated fixing now coordinates actionable feedback in inline threads,
+review bodies and general comments through the existing focused repair loop.
+Answers need independent verification. Selected finalizers carry their own
+current-input proof, including full-series commit assessment. The scoped fixing
+publisher consumes verified answers and description fields through the retained
+journal; thread resolution additionally needs its own permission and an observed
+verified reply. Own metadata/reply effects refresh affected decision maintenance
+under its original task and allowances before iteration acceptance. Unchanged
+siblings reuse their originals on restart. See
+[feedback and selected finalizers](docs/feedback-finalizers.md). General
+publication dispatch and the final mark-ready gate remain separate work.

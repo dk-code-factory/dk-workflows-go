@@ -71,7 +71,9 @@ func TestDevelopmentDraftSelectedMissingAndIncompleteObligations(t *testing.T) {
 				leaf["required"] = false
 			}
 			if obligation == "unavailable" {
-				final = value.Map{"skill": "dk-workflows:dk-pr-publish"}
+				// Publication now has its verified Go journal contract. Review posting
+				// still requires a controller and cannot fall back to a native leaf.
+				final = value.Map{"skill": "dk-workflows:dk-pr-review-post"}
 			}
 			x.f.iterationOptions = developmentIterationOptions([]any{leaf}, []any{final})
 			x.f.semanticReport = func(id string, report value.Map) value.Map {
@@ -90,7 +92,7 @@ func TestDevelopmentDraftSelectedMissingAndIncompleteObligations(t *testing.T) {
 			if err != nil || initialReport(status)["initial_publication_complete"] != true || iterationReport(status)["iteration_complete"] != false || iterationReport(status)["ready"] != false || x.created["draft"] != true || x.creates != 1 || status["state"] != "blocked" {
 				t.Fatal(status, err, x.f.calls)
 			}
-			if obligation == "unavailable" && x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 0 {
+			if obligation == "unavailable" && (x.f.calls[x.f.id+"/pr-iteration/own_pr/0"] != 0 || !strings.Contains(value.String(status["error"]), "deterministic handler required for dk-workflows:dk-pr-review-post; no native work was started")) {
 				t.Fatal("unavailable selected finalizer was ignored by preflight", x.f.calls)
 			}
 		})

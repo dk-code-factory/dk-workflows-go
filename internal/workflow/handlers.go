@@ -39,6 +39,8 @@ type Runtime struct {
 
 func (r *Runtime) Bind() {
 	r.Engine.FixPlan = r.fixPlan
+	r.Engine.Finalize = r.selectedFinalizer
+
 	r.Engine.Workspace = r.Workspace
 	r.Engine.BeforeWorkspace = func(ctx context.Context, request Request) error {
 		if r.Workspace == nil || r.PR == "" || ctx.Value(integrationRepairKey{}) == true {
@@ -64,6 +66,7 @@ func (r *Runtime) Bind() {
 	}
 	r.Engine.Handlers["dk-workflows:dk-pr-iter"] = r.route
 	r.Engine.Handlers["dk-workflows:dk-pr-feedback-read"] = r.feedback
+	r.Engine.Handlers["dk-workflows:dk-pr-publish"] = r.publishFeedback
 	r.Engine.Handlers["dk-workflows:dk-pr-feedback-address"] = r.addressFeedback
 	r.Engine.Handlers["dk-workflows:dk-config"] = r.configuration
 	r.Engine.Handlers["dk-workflows:dk-repo-onboard"] = r.setup
@@ -207,6 +210,50 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 	inputs := value.Merge(request.Inputs, value.Map{})
 	_, hadFeedback := inputs["feedback"]
 	feedbackSelected := hadFeedback || request.Binding != nil && request.Binding.Inputs != nil && inputSelected(request, "feedback")
+	if policy := value.Obj(inputs["feedback_policy"]); policy != nil {
+		fresh, err := r.feedbackPolicy(value.String(policy["skill"]), value.Obj(policy["options"]), value.Obj(policy["behavior"]), value.String(policy["additional_instructions"]))
+		if err != nil {
+			return request, err
+		}
+		inputs["feedback_policy"] = fresh
+	}
+	if _, selected := inputs["commit_series"]; selected {
+		rules, governing, err := r.commitSettings()
+		if err != nil {
+			return request, err
+		}
+		pin, err := r.ObserveBoundary(ctx, "semantic", request)
+		if err != nil {
+			return request, err
+		}
+		head, err := gitstate.Resolve(ctx, r.Directory, "HEAD", "commit")
+		if err != nil {
+			return request, err
+		}
+		series, err := gitstate.ValidateCommitSeries(ctx, r.Directory, pin.Pull.BaseTip, head, rules)
+		if err != nil {
+			return request, err
+		}
+		inputs["commit_series"], inputs["commit_policy"], inputs["series_digest"] = series, governing, value.MustDigest(series)
+	}
+	if _, selected := inputs["description_feedback"]; selected {
+		items, err := r.currentFeedbackItems(ctx)
+		if err != nil {
+			return request, err
+		}
+		inputs["description_feedback"] = items
+		inputs["description_current"], err = r.currentDescription(ctx, request)
+		if err != nil {
+			return request, err
+		}
+	}
+	if item := value.Obj(inputs["feedback_item"]); item != nil {
+		fresh, err := r.currentFeedbackItem(ctx, value.String(item["id"]))
+		if err != nil {
+			return request, err
+		}
+		inputs["feedback_item"] = fresh
+	}
 	head, base, target := inputSelected(request, "head"), inputSelected(request, "base"), inputSelected(request, "target")
 	// Consumed conversation snapshots carry all three pins. Their consistency
 	// remains strict even if individual pin fields were omitted from the binding.

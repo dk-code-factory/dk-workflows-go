@@ -105,9 +105,19 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 	return nil
 }
 
-// Unstructured feedback remains a native leaf with its original preflight,
-// capture, completion evidence and retry authority.
+// Managed feedback uses its controller; generated semantic assessments and
+// standalone unstructured feedback retain native-leaf preflight and evidence.
 func (e *Engine) isController(request Request) bool {
 	skill := config.CanonicalSkill(request.Invocation.Skill)
-	return e.Handlers[skill] != nil && (skill != "dk-workflows:dk-pr-feedback-address" || value.String(request.Inputs["action"]) != "")
+	if request.feedbackSemantic {
+		return false
+	}
+	if request.selectedFinalizer && e.Finalize != nil {
+		return true
+	}
+	_, managed := e.Worker.(*ManagedWorker)
+	if skill == "dk-workflows:dk-pr-publish" && (!managed || e.Workspace == nil || e.Lifecycle == nil) {
+		return false
+	}
+	return e.Handlers[skill] != nil && (skill != "dk-workflows:dk-pr-feedback-address" || value.String(request.Inputs["action"]) != "" || managed && e.Workspace != nil && e.Lifecycle != nil)
 }

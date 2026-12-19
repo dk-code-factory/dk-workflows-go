@@ -32,6 +32,8 @@ func ConfigAuthorization(loader config.Loader, owner, repository, upstream strin
 			key = "push_commits"
 		case "edit-pr":
 			key = "edit_pr"
+		case "resolve-thread":
+			key = "resolve_threads"
 		case "reply-inline", "reply-comment":
 			key = "reply_to_feedback"
 		case "request-review":

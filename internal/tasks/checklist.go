@@ -374,6 +374,11 @@ func (s *Store) StopCompletion(ctx context.Context, c Capture, round string, acc
 // use its original inputs, rather than replacing them with today's checkout.
 func (s *Store) CapturedAssignment(c Capture) (value.Map, error) {
 	resource := value.Obj(value.Obj(c.Components["inputs"])["assignment"])
+	maintenance := false
+	if resource == nil && value.Obj(c.Components["skill"])["identity"] == "dk-workflows:dk-repo-decisions" {
+		resource = value.Obj(value.Obj(c.Components["inputs"])["investigation"])
+		maintenance = resource != nil
+	}
 	hash := value.String(resource["sha256"])
 	if resource["kind"] != "file" || !workflowHash.MatchString(hash) {
 		return nil, errors.New("missing original captured assignment")
@@ -397,10 +402,65 @@ func (s *Store) CapturedAssignment(c Capture) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	if maintenance {
+		// Read the original controller-owned format in place. This projection
+		// adds no store or rewritten original; all non-input controls remain
+		// governing during the ordinary refresh comparison.
+		task := value.Obj(c.Components["task"])
+		if snapshot["phase"] != "maintenance" || value.Obj(snapshot["input"]) == nil || value.Obj(snapshot["agent"]) == nil || snapshot["policy"] == nil || !strings.HasPrefix(value.String(task["id"]), "repo-decisions/maintenance/") {
+			return nil, errors.New("unsupported original investigation assignment")
+		}
+		controls := value.Merge(snapshot, value.Map{})
+		delete(controls, "input")
+		return value.Map{"request": value.Map{"id": task["id"], "instructions": task["instructions"], "inputs": snapshot["input"]}, "source_files": value.Map{}, "investigation_controls": controls}, nil
+	}
 	if value.Obj(snapshot["request"]) == nil || value.Obj(snapshot["source_files"]) == nil {
 		return nil, errors.New("damaged captured assignment fields")
 	}
 	return snapshot, nil
+}
+
+// HistoricalAssignment reads an exact completed native original from retained attempts.
+// It is historical evidence only: it never establishes current completion or
+// permits reuse of the old native result for a changed assignment.
+func (s *Store) HistoricalAssignment(key, fingerprint string, native value.Map) (value.Map, value.Map, error) {
+	manifest, err := s.Read()
+	if err != nil {
+		return nil, nil, err
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[key])
+	for _, raw := range value.List(entry["attempts"]) {
+		attempt := value.Obj(raw)
+		if attempt["fingerprint"] != fingerprint || attempt["status"] != "complete" {
+			continue
+		}
+		components, err := s.captureReference(value.Obj(attempt["capture"]), fingerprint)
+		if err != nil {
+			return nil, nil, err
+		}
+		if value.Obj(components["task"])["id"] != native["assignment"] {
+			return nil, nil, errors.New("historical capture task differs from native assignment")
+		}
+		file := value.String(attempt["result"])
+		saved, err := s.Saved(value.Map{"key": key, "result": value.Map{"file": file, "hash": strings.TrimSuffix(file, ".json"), "fingerprint": fingerprint}})
+		if err != nil {
+			return nil, nil, err
+		}
+		evidence, err := base64.StdEncoding.Strict().DecodeString(value.String(value.Obj(saved["native_execution"])["evidence"]))
+		if err != nil {
+			return nil, nil, err
+		}
+		provenance, err := value.Object(evidence)
+		if err != nil {
+			return nil, nil, err
+		}
+		if saved["original_sha256"] != native["original_sha256"] || !value.Equal(value.Obj(provenance["invocation"])["native_result"], native) {
+			continue
+		}
+		assignment, err := s.CapturedAssignment(Capture{Key: key, Components: components})
+		return assignment, value.Obj(saved["normalized"]), err
+	}
+	return nil, nil, errors.New("exact original accepted assignment unavailable")
 }
 
 // Report projects every immutable contributing check without changing the

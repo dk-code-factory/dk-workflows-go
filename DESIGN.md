@@ -44,8 +44,8 @@ opt-in owning permission. The adapter binds the UI resource to the original REST
 comment and the same gh actor. Cookies and nonces remain transient. The existing
 journal saves approved reason/source/finding identity before PUT and reconciles
 lost responses without resend. Retained structured controllers reenter this journal
-instead of returning cached readiness; unstructured feedback retains its native
-capture and completion boundary. Readback verifies state, enum and actor; exact
+instead of returning cached readiness; standalone unstructured feedback retains
+its native capture and completion boundary. Readback verifies state, enum and actor; exact
 explanation readback is unavailable and is explicitly unverified. Missing UI data,
 permissions or session access fail closed. No-session requests report incomplete
 without writing. See [suggestion interfaces and limits](docs/review-suggestions.md).
@@ -768,7 +768,8 @@ Structured suggestion publications retain the same withholding boundary through
 their existing current authorization callback, using actual reviewed changes or
 the current source path. Journal reentry rechecks relevant source authority;
 inspection and unrelated authorized effects remain independent. The shared
-controller predicate keeps unstructured feedback on prepared native admission.
+controller predicate keeps standalone unstructured feedback on prepared native
+admission; managed fixing uses the per-item controller described below.
 Selected source bytes/routes, effective semantic instructions/options/role/behavior,
 selected repository decisions and substantive predecessor reports bind the
 clarification. All selected named inputs are bound after preparation, including
@@ -1565,3 +1566,145 @@ terminal receipts and receipt inspection without replay. Existing cancellation,
 deadline and uncertain-execution negatives remain required. No retained task
 budget is renewed. The storage cause remains unproved; there is no warmup or
 retry. The planner fixture verifies priority and exact-once coverage.
+
+## Feedback and selected finalizers
+
+Associated managed fix plans collect the complete paginated inline threads,
+review bodies and issue comments. Go gives each source a stable child task ID;
+content changes refresh that task under the original manifest allowances.
+Assessments emit focused findings into the existing independently verified
+fix/validate/review loop. Answered and non-actionable assessments have a separate
+native answer verification. The original task store owns their captures, native
+receipts and immutable output; feedback publication handoffs hold compact proof
+references instead of copies of the source conversation. Ordinary aggregate
+child reports retain the existing workflow outcome contract.
+These references avoid repeating paid analysis and locating uncertain replies
+on the next session. Their freshness boundary is the actual selected source,
+feedback item, governing decisions, configuration and execution contract.
+
+Feedback defaults to the complete source scope. Explicit `feedback_bindings`
+map stable source IDs (`thread:GRAPHQL_ID`, `reviews:DATABASE_ID`,
+`comments:DATABASE_ID`, or `inline_comments:DATABASE_ID`) to ordinary `paths`
+selections. These accepted scopes govern capture and native tools together;
+thread location alone never proves that other files are irrelevant. Each
+assessment consumes its own freshly collected feedback item rather than the
+whole conversation. Unchanged sibling originals and their allowances survive
+other feedback changes. Controller-published replies are excluded from the
+original source projection by their journal identities; pending exact
+actor/body matches permit reconciliation without asserting successful delivery.
+
+Selected description, prose and full-series commit finalizers execute their own
+managed assignments and independent verification. Nonfeedback verifiers consume
+the producer's original invocation, effective options and resolved semantic
+behavior matched to its captured fingerprint. These are assessment criteria;
+the verifier retains its separate read-only role. Explicit input selectors keep
+the mandatory current description metadata through both preparation and execution.
+Commit assessment first runs
+the existing deterministic whole-series policy validator and consumes every
+reachable commit. Decision and validation finalizers consume their existing
+current domain-controller proofs. Unknown domain-controller completion contracts
+block. Selected custom semantic leaves retain their ordinary captured native
+completion contract. No selected finalizer inherits completion from another
+stage. Generated feedback authors and verifiers retain the actual feedback skill
+boundary and original additional instructions. Resolved reply behavior honors
+complete replacements. A separately verified no-reply assessment can complete
+without a publication operation; a selected reply stage owns omission even when
+an earlier address assessment proposed an answer. Finalizer reports retain their
+own applicable proof; findings, missing native receipts, failed checks and
+unresolved concerns remain blockers.
+
+The fixing publication stage consumes controller-authenticated verified answers
+and description fields through the existing publication journal and native
+GitHub adapter. Before dispatch and after observation it checks the original
+managed captures, both native outputs, current permissions, scoped decision
+authority and the live PR lifecycle. The verifier original must name this exact
+producer receipt, candidate and digest. Within one authorization evaluation,
+payload and path checks reuse the immutable assignment and effective report just
+validated; every later evaluation repeats the freshness checks. Thread resolution
+is a separate journal
+operation requiring an actually observed verified inline reply plus the distinct
+`resolve_threads` permission. Pending sends reconcile their original effect;
+neither restart nor missing response permits replay. Historical verified replies
+can acquire current-prerequisite receipts after compatible head or metadata
+movement only by observing the same exact existing reply; their send allowance
+is never renewed. Unknown registered controllers selected as finalizers are
+rejected before executing without a completion contract. GitHub supplies no atomic
+current-head precondition for these endpoints, so pre/post reads expose the
+remaining race. General publication operations and the mark-ready transition
+remain separate controllers; these completions alone do not make a draft ready.
+
+For plans selecting feedback/metadata/decision work, the fix round revision also
+observes the original feedback-item projection and current decision catalogue.
+Own metadata/reply effects therefore converge before iteration acceptance.
+Existing stable per-PR maintenance assignments refresh changed PR-proof inputs
+only under the original owning fix authority and retained allowances. Their
+original controller capture is read in place through the ordinary task refresh
+validator; semantic, policy, setup and execution controls remain governing.
+Other source-only fix plans keep their existing revision boundary. Catalogue
+movement can require another Go round while unchanged selected semantic scopes
+continue to reuse their original outputs.
+
+The complete CI planner isolates all fourteen native feedback/finalizer parents
+and the union of 53 whole-parent exceptions, including three added on main. The
+former unsharded aggregate allowances were 150 minutes for race jobs, 75 minutes
+for Go 1.22 PR nonrace and 70 minutes for ARM PR nonrace. The measured
+pre-change full-profile baselines were 73m01, 30m03 and 25m20 respectively. New
+multi-round fixtures and planner orchestration need additional aggregate
+capacity; every original per-command, controller and native deadline remains
+binding. Final source-specific coverage and runtime evidence comes from CI.
+
+Generated feedback producers, independent verifiers, description authors and
+commit organizers participate in the existing applicable-decision selection,
+including empty selections. PR-overlay decisions invalidate only affected scoped
+assignments; a changed governing repository decision can also invalidate the
+original whole-issue alternatives and all assignments consuming that authority.
+Description assignments capture current title/body. Only exact observed own
+journaled output projects back to its consumed original; external content changes
+refresh both author and verifier rather than being adopted by a stale write.
+
+The main feedback parent retains all three locations, real repair and publication.
+A separate one-source parent retains actual reviewed repair, unchanged restart
+with original allowances and proof-negative checks. This keeps both complete
+controller paths within their individual command limits. Scoped real code repair
+and later feedback-only refresh also use separate parents; both retain original
+producer/verifier identities, and full-series assessment remains selected. Changed-source
+metadata refresh and unchanged-source metadata rebinding use separate one-source
+parents; the feedback-only parent retains direct changed/unaffected siblings. The
+compatible external-commit parent selects full-series and reply finalizers while
+dedicated metadata parents retain description publication.
+
+The feedback fixtures use local Git operation deadlines. Their observation monitor
+is profile-aligned: 120 seconds nonrace, 230 seconds Linux race and 590 seconds
+Darwin race, clamped to the actual parent test deadline minus five seconds for
+cleanup. This monitor does not change production/controller/native budgets or the
+existing 120/240/600-second outer command gates. The previous 120-second race
+monitor failed on actual CI before the outer 240-second gate; that failed source
+is retained as evidence, not a passing full-profile result. The four publication-recovery windows are separately isolated parents, preserving
+their shared fixture and every assertion. Subtracting the old recovery parent
+from each measured baseline, then adding four replacement command ceilings and
+fourteen new feedback parents, gives planning totals of about 142m03 race, 65m01
+Go 1.22 nonrace and 60m29 ARM nonrace before remaining setup. These are conservative
+command-ceiling projections, not measured final-profile durations; the aggregate
+allowances left orchestration and capacity margin before sharding. Current main
+runs twelve stable-Go race shards and four Go 1.22 nonrace shards on pull requests;
+manual/main/nightly CI uses eight race shards per Go version on Ubuntu x86-64.
+Explicit release inputs add native ARM and macOS. Every shard retains its current
+80/40/35-minute race/Go 1.22 nonrace/ARM nonrace job allowance, and a final coverage
+job checks the exact complete union. All command, production and native limits
+remain unchanged. Historical unsharded timings do not prove the merged sharded
+head; that head requires new complete CI and raw union audits.
+
+Own-description projection reads the exact original accepted assignment from the
+existing immutable attempt/capture history, including while that task refreshes.
+It matches the journal's producer fingerprint and native receipt and requires
+current metadata to equal that original plus the exact journaled fields. Historical
+assignment lookup supplies no current completion proof; every publication still
+validates the current producer, verifier, scoped inputs and permissions normally.
+
+Finding-disposition projection preserves typed child outcomes while retaining
+controller-owned answer references. JSON-cloning the aggregate child list changes
+its runtime representation and therefore its finding ownership identities; that
+caused repeated verification rounds during interrupted publication recovery. The
+projection now assigns aggregate fields directly into an independent report map.
+A deterministic identity/removal regression and all four real recovery windows
+cover convergence without changing revision, freshness or completion checks.

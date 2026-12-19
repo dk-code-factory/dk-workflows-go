@@ -20,8 +20,9 @@ type Authorizer func(context.Context, string, value.Map) error
 // GitHubPublisher dispatches structured API requests. Authorize must read the
 // current permission and its source; a prepared receipt is not authorization.
 type GitHubPublisher struct {
-	API       github.API
-	Authorize Authorizer
+	API          github.API
+	Authorize    Authorizer
+	ReplyJournal *Journal // resolution consumes a separately verified reply operation
 }
 
 func endpoint(pr string) (string, string, error) {
@@ -245,6 +246,15 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		if len(identical) == 1 {
 			request["existing_reply"] = identical[0]["id"]
 		}
+	case "resolve-thread":
+		if e = p.checkAnsweredThread(ctx, request); e != nil {
+			return nil, nil, e
+		}
+		thread, e := p.thread(ctx, request)
+		if e != nil {
+			return nil, nil, e
+		}
+		expected["thread"] = thread
 	case "request-review":
 		count := 0
 		for _, k := range []string{"reviewers", "team_reviewers"} {
@@ -316,6 +326,35 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 	}
 	return expected, request, nil
 }
+
+// MetadataCurrent is only a routing hint for historical receipt reuse. The
+// journal must still observe the effect and run its full current Check.
+func (p GitHubPublisher) MetadataCurrent(ctx context.Context, operation value.Map) (bool, error) {
+	record := value.Obj(operation["request"])
+	request := value.Obj(record["approved"])
+	meta, err := p.metadata(ctx, value.String(request["pr"]))
+	if err != nil {
+		return false, err
+	}
+	return value.Equal(meta, publicationMetadata(request, value.Obj(record["expected"]), true)), nil
+}
+
+func publicationMetadata(request, expected value.Map, verified bool) value.Map {
+	switch request["kind"] {
+	case "edit-pr":
+		if verified {
+			return value.Merge(expected, value.Obj(request["fields"]))
+		}
+		return expected
+	case "reply-inline", "reply-comment":
+		wanted := value.Merge(expected, value.Map{})
+		delete(wanted, "reply_ids")
+		return wanted
+	default:
+		return value.Obj(expected["metadata"])
+	}
+}
+
 func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verified bool) error {
 	record := value.Obj(operation["request"])
 	request, expected := value.Obj(record["approved"]), value.Obj(record["expected"])
@@ -330,22 +369,28 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 		return e
 	}
 	kind := request["kind"]
-	wanted := expected
-	if kind == "edit-pr" {
-		if verified {
-			wanted = value.Merge(expected, value.Obj(request["fields"]))
-		}
-	} else if kind == "reply-inline" || kind == "reply-comment" {
-		wanted = value.Clone(expected).(value.Map)
-		delete(wanted, "reply_ids")
-		if operation["reply_dispositions"] != nil {
-			return errors.New("retained reply disposition requires its Go recovery handler")
-		}
-	} else {
-		wanted = value.Obj(expected["metadata"])
+	wanted := publicationMetadata(request, expected, verified)
+	if (kind == "reply-inline" || kind == "reply-comment") && operation["reply_dispositions"] != nil {
+		return errors.New("retained reply disposition requires its Go recovery handler")
 	}
 	if !value.Equal(meta, wanted) {
 		return errors.New("PR head or governing metadata changed")
+	}
+	if kind == "resolve-thread" {
+		if e := p.checkAnsweredThread(ctx, request); e != nil {
+			return e
+		}
+		thread, e := p.thread(ctx, request)
+		if e != nil {
+			return e
+		}
+		wanted := value.Obj(expected["thread"])
+		if verified {
+			wanted = value.Merge(wanted, value.Map{"resolved": true})
+		}
+		if !value.Equal(thread, wanted) {
+			return errors.New("answered thread changed before resolution")
+		}
 	}
 	if verified {
 		return nil
@@ -420,6 +465,11 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 			route = root + "/pulls/" + n + "/comments/" + strconv.Itoa(value.Int(request["parent"])) + "/replies"
 		}
 		return p.API.Call(ctx, "POST", route, value.Map{"body": request["body"]})
+	case "resolve-thread":
+		if value.Obj(expected["thread"])["resolved"] == true {
+			return value.Map{"already_satisfied": true}, nil
+		}
+		return p.API.Call(ctx, "POST", "graphql", value.Map{"query": `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`, "variables": value.Map{"id": request["thread"]}})
 	case "request-review":
 		requested := value.Obj(expected["requested"])
 		satisfied := true
@@ -491,6 +541,12 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 			return nil, errors.New("reply absent or ambiguous; do not resend")
 		}
 		return value.Map{"id": matches[0]["id"], "url": matches[0]["html_url"]}, nil
+	case "resolve-thread":
+		thread, e := p.thread(ctx, request)
+		if e != nil || thread["resolved"] != true {
+			return nil, errors.Join(e, errors.New("thread resolution not observed; do not resend"))
+		}
+		return thread, nil
 	case "request-review":
 		current, e := p.requested(ctx, request)
 		if e != nil {

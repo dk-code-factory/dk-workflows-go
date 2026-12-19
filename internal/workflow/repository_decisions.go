@@ -125,6 +125,12 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		}
 		return nil
 	}}
+	if phase == "maintenance" && ctx.Value(fixRefreshKey{}) == true {
+		ctx, err = w.refreshFixMaintenance(ctx, &managed, request)
+		if err != nil {
+			return nil, err
+		}
+	}
 	out, err := managed.Execute(ctx, request)
 	if reservation != nil && errors.Is(err, tasks.ErrReuseRequired) {
 		// Bind the exact original input/controller identity. Rechecking it later is
@@ -375,7 +381,7 @@ func DecisionTools(loc storage.Locations, directory string, scope decisions.Read
 	return out
 }
 func decisionDependent(r Request) bool {
-	return r.Role == "implementation" || r.Role == "reviewer" || r.Role == "coding"
+	return r.Role == "implementation" || r.Role == "reviewer" || r.Role == "coding" || r.Role == "feedback-assessor" || r.Role == "finalizer-verifier" || r.Role == "pr-description-author" || r.Role == "commit-organizer"
 }
 func (r *Runtime) decisionStore(overrides ...value.Map) (*decisions.Store, error) {
 	repository := r.Repository
