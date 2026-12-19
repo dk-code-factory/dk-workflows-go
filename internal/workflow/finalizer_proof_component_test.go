@@ -241,3 +241,53 @@ func TestFinalizerProofRejectsDamagedReferences(t *testing.T) {
 		})
 	}
 }
+
+func TestFeedbackPrivateOmissionRetainsManagedProofOnRestart(t *testing.T) {
+	t.Parallel()
+	f := newFinalizerProofFixture(t)
+	f.inspect = func(request Request, report value.Map) {
+		if request.Role == "feedback-assessor" {
+			report["disposition"] = "no_reply"
+			report["reason"] = "The reviewers are discussing a benchmark with each other; the author owes no response."
+			delete(report, "answer")
+		}
+	}
+	paths := []string{"parser.go"}
+	request := Request{ID: "reply/finalizer", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-reply"}, Binding: &StageBinding{Paths: &paths}, Inputs: value.Map{}}
+	policy, err := f.runtime.feedbackPolicy(request.Invocation.Skill, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinator := feedbackCoordinator{
+		execute: func(ctx context.Context, child Request) (Outcome, error) {
+			return f.runtime.Engine.execute(ctx, child, nil)
+		},
+		verify: f.runtime.verifySemanticOutput,
+	}
+	items := []value.Map{{"id": "comments:101", "body": "@other-reviewer, please check the benchmark."}}
+	first, err := coordinator.run(context.Background(), request, true, policy, items)
+	if err != nil || !first.Complete || len(value.List(first.Report["feedback_answers"])) != 0 || len(value.List(first.Report["feedback_assessments"])) != 1 {
+		t.Fatal("private omission produced a public answer or lost verification", first, err)
+	}
+	before, err := f.worker.Store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := value.Clone(f.calls)
+	f.worker.Store = &tasks.Store{Root: f.worker.Store.Root, Subject: f.worker.Store.Subject}
+	for i := 0; i < 2; i++ {
+		out, err := coordinator.run(context.Background(), request, true, policy, items)
+		if err != nil || !out.Complete || !value.Equal(first.Report["feedback_assessments"], out.Report["feedback_assessments"]) || !value.Equal(calls, f.calls) || len(value.List(out.Report["feedback_answers"])) != 0 {
+			t.Fatal("reopened private omission replayed or became publishable", err, calls, f.calls)
+		}
+		for _, raw := range value.List(out.Report["feedback_assessments"]) {
+			if err := f.runtime.validateSemanticProof(context.Background(), value.Obj(raw)); err != nil {
+				t.Fatal("reopened omission lost managed verification", err)
+			}
+		}
+	}
+	after, err := f.worker.Store.Read()
+	if err != nil || !value.Equal(before, after) {
+		t.Fatal("private omission restart changed original results or allowances", err)
+	}
+}

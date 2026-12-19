@@ -11,7 +11,7 @@ import (
 )
 
 func feedbackReport(id, disposition string) value.Map {
-	report := value.Map{"complete": true, "feedback_id": id, "disposition": disposition, "reason": "Checked the current scoped parser.", "references": []any{"parser.go"}, "findings": []any{}, "concerns": []any{}}
+	report := value.Map{"complete": true, "feedback_id": id, "disposition": disposition, "reason": "Checked the current scoped parser.", "references": []any{"parser.go"}, "evidence": []any{"parser.go"}, "findings": []any{}, "concerns": []any{}}
 	switch disposition {
 	case "actionable":
 		report["findings"] = []any{value.Map{"path": "parser.go", "description": "Preserve bytes"}}
