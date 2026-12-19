@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -72,6 +73,8 @@ func TestNativeLeafRestrictionsAndInstructionOnlyAssignments(t *testing.T) {
 func TestLeafConcurrencySharedAcrossPlans(t *testing.T) {
 	t.Parallel()
 	var active, peak atomic.Int32
+	var releaseOnce sync.Once
+	overlapping := make(chan struct{})
 	w := SDKWorker{Provider: agents.Claude, Concurrency: 2, Directory: t.TempDir(), Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, Backend: leafBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
 		n := active.Add(1)
 		for {
@@ -81,7 +84,15 @@ func TestLeafConcurrencySharedAcrossPlans(t *testing.T) {
 			}
 		}
 		defer active.Add(-1)
-		time.Sleep(5 * time.Millisecond)
+		// Keep the first invocation active until the second has started.
+		if n >= 2 {
+			releaseOnce.Do(func() { close(overlapping) })
+		}
+		select {
+		case <-overlapping:
+		case <-ctx.Done():
+			return agents.Response{}, ctx.Err()
+		}
 		return agents.Response{Text: completionFixtureJSON(`{"complete":true,"findings":[],"evidence":[]}`)}, nil
 	})}
 	e := Engine{Worker: &w, Concurrency: 20}
@@ -89,7 +100,9 @@ func TestLeafConcurrencySharedAcrossPlans(t *testing.T) {
 	for n := 0; n < 8; n++ {
 		group = append(group, config.Invocation{Role: "assessor", Instructions: "Assess", Options: value.Map{}, Required: true})
 	}
-	if _, err := e.groups(context.Background(), Request{ID: "root"}, [][]config.Invocation{group}, nil); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := e.groups(ctx, Request{ID: "root"}, [][]config.Invocation{group}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if peak.Load() != 2 {
