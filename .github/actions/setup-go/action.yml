@@ -2,7 +2,7 @@ name: Set up cached Go
 description: Cache the exact Go toolchain and refresh compilation results after source changes.
 inputs:
   go-version:
-    description: Go selector (stable or 1.MINOR.x).
+    description: Go selector (latest including prereleases, stable or 1.MINOR.x).
     required: true
   cache-suffix:
     description: Separate compilation caches for jobs with different build targets.
@@ -22,7 +22,7 @@ runs:
     - name: Restore Go toolchain
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
-        path: ${{ runner.tool_cache }}/go/${{ steps.version.outputs.version }}
+        path: ${{ runner.tool_cache }}/go/${{ steps.version.outputs.cache-version }}
         key: go-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
