@@ -341,39 +341,41 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 	}
 }
 
-func TestFixCyclesMissingCurrentReviewAndConcernsBlock(t *testing.T) {
+func TestCurrentFixReview(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"missing", "historical", "concerns", "unverified"} {
-		t.Run(kind, func(t *testing.T) {
-			x := newInitialFixture(t)
-			review := value.Map{"instructions": "Review current code.", "role": "reviewer"}
-			selected := []any{review}
-			if kind == "missing" {
-				selected = []any{}
-			}
-			if kind == "historical" {
-				selected = []any{value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{"reviewers": []any{value.Map{"instructions": "Review historical code.", "schedule": "both"}}}}}
-			}
-			x.f.iterationOptions = developmentIterationOptions(selected, []any{})
-			x.f.semanticReport = func(id string, report value.Map) value.Map {
-				if strings.Contains(id, "/pr-iteration/") {
-					if kind == "concerns" {
-						report["concerns"] = []any{"unresolved source concern"}
-					}
-					if kind == "unverified" {
-						report["findings"] = []any{value.Map{"description": "possible bug"}}
-					}
-				}
-				return report
-			}
-			status, err := x.f.run(nil)
-			if err != nil || iterationReport(status)["iteration_complete"] == true || x.created["draft"] != true {
-				t.Fatal("incomplete review obligation established completion", status, err)
-			}
-			if _, err := os.Stat(filepath.Join(x.f.last.Directory, "repair.go")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("unverified review dispatched source edits", err)
+	for _, test := range []struct {
+		name string
+		out  Outcome
+		want bool
+	}{
+		{name: "missing"},
+		{name: "historical", out: Outcome{Complete: true, Historical: true}},
+		{name: "incomplete", out: Outcome{currentReview: true}},
+		{name: "current", out: Outcome{Complete: true, currentReview: true}, want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			out := Outcome{Report: value.Map{"tasks": []Outcome{test.out}}}
+			if got := currentFixReview(out); got != test.want {
+				t.Fatalf("currentFixReview = %t, want %t", got, test.want)
 			}
 		})
+	}
+}
+
+func TestFixCyclesHistoricalReviewCannotCompleteIteration(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	selected := []any{value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "options": value.Map{
+		"reviewers": []any{value.Map{"instructions": "Review historical code.", "schedule": "both"}},
+	}}}
+	x.f.iterationOptions = developmentIterationOptions(selected, []any{})
+	status, err := x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] == true || x.created["draft"] != true {
+		t.Fatal("historical review established completion", status, err)
+	}
+	if _, err := os.Stat(filepath.Join(x.f.last.Directory, "repair.go")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("historical review dispatched source edits", err)
 	}
 }
 
@@ -561,46 +563,76 @@ func TestFixCyclesRelevantRefreshRetainsScopedSibling(t *testing.T) {
 	}
 }
 
-func TestFixCyclesVerifierNewFindingsAndMalformedConcernsBlock(t *testing.T) {
+func TestVerifyFixReport(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"findings", "string-concern", "object-concern"} {
-		t.Run(kind, func(t *testing.T) {
-			x := newInitialFixture(t)
-			x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Review current code.", "role": "reviewer"}}, []any{})
-			verified := false
-			x.f.semanticReport = func(id string, report value.Map) value.Map {
-				if !strings.Contains(id, "/pr-iteration/") {
-					return report
-				}
-				if strings.Contains(id, "/finding-verification/") {
-					verified = true
-					rows := []any{}
-					for _, raw := range value.List(value.Obj(x.f.observed[id]["inputs"])["findings"]) {
-						rows = append(rows, value.Map{"id": value.Obj(raw)["id"], "status": "false_positive", "reason": "Original finding F is disproved.", "references": []any{"first.go"}})
-					}
-					report["dispositions"] = rows
-					if kind == "findings" {
-						report["findings"] = []any{value.Map{"description": "New unresolved verifier finding G"}}
-					} else if kind == "string-concern" {
-						report["concerns"] = "The regression remains unresolved"
-					} else {
-						report["concerns"] = value.Map{"unresolved": "The regression remains unresolved"}
-					}
-				} else {
-					report["findings"] = []any{value.Map{"description": "Original finding F"}}
-				}
-				return report
+	for _, test := range []struct {
+		name      string
+		extra     value.Map
+		status    string
+		wantError string
+	}{
+		{name: "verified"},
+		{name: "new finding", extra: value.Map{"findings": []any{value.Map{"description": "New finding"}}}, wantError: "lacks complete dispositions"},
+		{name: "unresolved concerns", extra: value.Map{"concerns": []any{"Unresolved concern"}}, wantError: "lacks complete dispositions"},
+		{name: "string concerns", extra: value.Map{"concerns": "Unresolved concern"}, wantError: "lacks complete dispositions"},
+		{name: "object concerns", extra: value.Map{"concerns": value.Map{"unresolved": "Unresolved concern"}}, wantError: "lacks complete dispositions"},
+		{name: "missing disposition", extra: value.Map{"dispositions": []any{}}, wantError: "lacks complete dispositions"},
+		{name: "unverified finding", status: "unverified", wantError: "unverified finding prevents cycle completion"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			status := test.status
+			if status == "" {
+				status = "confirmed"
 			}
-			status, err := x.f.run(nil)
-			if err != nil || !verified || iterationReport(status)["iteration_complete"] == true || x.created["draft"] != true {
-				t.Fatal("verifier output escaped the unresolved evidence gate", status, err, verified)
+			finding := value.Map{"id": "original", "description": "Original finding"}
+			disposition := value.Map{
+				"id": finding["id"], "status": status, "reason": "Checked source",
+				"references": []any{"first.go"},
 			}
-			for id := range x.f.calls {
-				if strings.Contains(id, "/fix-repair/") {
-					t.Fatal("unverified output admitted a managed repair", id)
+			report := value.Merge(value.Map{"dispositions": []any{disposition}}, test.extra)
+			confirmed, err := verifyFixReport(report, []any{finding})
+			if test.wantError == "" {
+				if err != nil || !value.Equal(confirmed, []any{finding}) {
+					t.Fatal("valid disposition was not confirmed", confirmed, err)
 				}
+			} else if err == nil || !strings.Contains(err.Error(), test.wantError) || len(confirmed) != 0 {
+				t.Fatalf("verifyFixReport = (%v, %v), want refusal containing %q", confirmed, err, test.wantError)
 			}
 		})
+	}
+}
+
+func TestFixCyclesMalformedVerifierConcernsBlockRepair(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Review current code.", "role": "reviewer"}}, []any{})
+	verified := false
+	x.f.semanticReport = func(id string, report value.Map) value.Map {
+		if !strings.Contains(id, "/pr-iteration/") {
+			return report
+		}
+		if !strings.Contains(id, "/finding-verification/") {
+			report["findings"] = []any{value.Map{"description": "Original finding"}}
+			return report
+		}
+		verified = true
+		rows := []any{}
+		for _, raw := range value.List(value.Obj(x.f.observed[id]["inputs"])["findings"]) {
+			rows = append(rows, value.Map{"id": value.Obj(raw)["id"], "status": "false_positive", "reason": "Original finding is disproved.", "references": []any{"first.go"}})
+		}
+		report["dispositions"] = rows
+		report["concerns"] = "The regression remains unresolved"
+		return report
+	}
+	status, err := x.f.run(nil)
+	if err != nil || !verified || iterationReport(status)["iteration_complete"] == true || x.created["draft"] != true {
+		t.Fatal("verifier output escaped the unresolved evidence gate", status, err, verified)
+	}
+	for id := range x.f.calls {
+		if strings.Contains(id, "/fix-repair/") {
+			t.Fatal("unverified output admitted a managed repair", id)
+		}
 	}
 }
 

@@ -544,46 +544,56 @@ func TestInitialPublicationCollisionThenDeletionRetainsObservation(t *testing.T)
 	}
 }
 
+func TestInitialBodyMatches(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name   string
+		result value.Map
+		body   string
+		want   bool
+	}{
+		{name: "empty", result: value.Map{"body": ""}, want: true},
+		{name: "null", result: value.Map{"body": nil}, want: true},
+		{name: "missing", result: value.Map{}},
+		{name: "number", result: value.Map{"body": 0}},
+		{name: "null with nonempty request", result: value.Map{"body": nil}, body: "Fixes #7\n"},
+		{name: "exact nonempty body", result: value.Map{"body": "Fixes #7\n"}, body: "Fixes #7\n", want: true},
+		{name: "different body", result: value.Map{"body": "Fixes #7"}, body: "Fixes #7\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := initialBodyMatches(test.result, test.body); got != test.want {
+				t.Fatalf("initialBodyMatches(%v, %q) = %t, want %t", test.result, test.body, got, test.want)
+			}
+		})
+	}
+}
+
 func TestInitialPublicationNullableEmptyBodyContract(t *testing.T) {
 	t.Parallel()
-	for _, shape := range []string{"native-null", "readback-null", "both-null", "missing", "nonstring", "nonempty-null", "readback-missing", "readback-nonstring", "nonempty-readback-null"} {
-		t.Run(shape, func(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		readback any
+		valid    bool
+	}{
+		{name: "null at both boundaries", valid: true},
+		{name: "nonstring readback", readback: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			x := newInitialFixture(t)
 			x.f.publication.Body = ""
-			valid := shape == "native-null" || shape == "readback-null" || shape == "both-null"
-			if shape == "nonempty-null" || shape == "nonempty-readback-null" {
-				x.f.publication.Body = "Fixes #7\n"
+			x.postMutation = func(raw value.Map) error {
+				raw["body"] = nil
+				return nil
 			}
-			if !strings.HasPrefix(shape, "readback-") && shape != "nonempty-readback-null" {
-				x.postMutation = func(raw value.Map) error {
-					switch shape {
-					case "missing":
-						delete(raw, "body")
-					case "nonstring":
-						raw["body"] = 0
-					default:
-						raw["body"] = nil
-					}
-					return nil
-				}
-			}
-			if strings.HasPrefix(shape, "readback-") || shape == "both-null" || shape == "nonempty-readback-null" {
-				x.readMutation = func(raw value.Map) error {
-					switch shape {
-					case "readback-missing":
-						delete(raw, "body")
-					case "readback-nonstring":
-						raw["body"] = 0
-					default:
-						raw["body"] = nil
-					}
-					return nil
-				}
+			x.readMutation = func(raw value.Map) error {
+				raw["body"] = test.readback
+				return nil
 			}
 			status, err := x.f.run(nil)
-			if err != nil || (initialReport(status)["initial_publication_complete"] == true) != valid || x.creates != 1 {
-				t.Fatal("legal nullable empty-body contract mismatch", shape, status, err)
+			if err != nil || (initialReport(status)["initial_publication_complete"] == true) != test.valid || x.creates != 1 {
+				t.Fatal("nullable empty-body contract mismatch", status, err)
 			}
 			calls := value.Clone(x.f.calls)
 			before, err := x.implementationStore(t).Read()
@@ -592,8 +602,8 @@ func TestInitialPublicationNullableEmptyBodyContract(t *testing.T) {
 			}
 			for i := 0; i < 2; i++ {
 				status, err = x.f.run(&tasks.Continuation{})
-				if err != nil || (initialReport(status)["initial_publication_complete"] == true) != valid || x.creates != 1 {
-					t.Fatal("nullable-body recovery changed attribution", shape, status, err)
+				if err != nil || (initialReport(status)["initial_publication_complete"] == true) != test.valid || x.creates != 1 {
+					t.Fatal("nullable-body recovery changed attribution", status, err)
 				}
 			}
 			after, err := x.implementationStore(t).Read()

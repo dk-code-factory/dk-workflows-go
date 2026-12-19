@@ -142,35 +142,55 @@ func TestCIRepairPublishesAndValidatesNewExactHead(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestCIRepairUnknownAndUnavailableLogsRemainIncomplete(t *testing.T) {
+func TestDiagnosisKinds(t *testing.T) {
 	t.Parallel()
-	for _, unavailable := range []bool{false, true} {
-		t.Run(fmt.Sprint(unavailable), func(t *testing.T) {
-			x := newCIRepairFixture(t, "unknown")
-			if unavailable {
-				previous := x.f.runtimeSetup
-				x.f.runtimeSetup = func(r *Runtime) error {
-					if err := previous(r); err != nil || r.PR == "" {
-						return err
-					}
-					a := r.API.(repairEvidenceAPI)
-					a.read = func(context.Context, string, int) ([]byte, bool, error) {
-						return nil, false, errors.New("logs expired")
-					}
-					r.API = a
-					return nil
+	const logRef = "repos/o/r/actions/jobs/100/logs"
+	evidence := value.Map{"failures": []any{value.Map{"name": "failed", "log_ref": logRef}}}
+	for _, test := range []struct {
+		kind      string
+		wantRerun bool
+		wantError string
+	}{
+		{kind: "code"},
+		{kind: "format"},
+		{kind: "rerun", wantRerun: true},
+		{kind: "unknown", wantError: "unknown CI failure remains incomplete"},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			t.Parallel()
+			report := value.Map{"diagnoses": []any{value.Map{
+				"name": "failed", "kind": test.kind, "reason": "The log identifies the failure.",
+				"named_failures": []any{"TestRegression"}, "references": []any{logRef},
+			}}}
+			rerun, err := diagnosisKinds(report, evidence)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) || rerun {
+					t.Fatalf("diagnosisKinds = (%t, %v), want refusal containing %q", rerun, err, test.wantError)
 				}
-			}
-			status, err := x.f.run(nil)
-			if err != nil || iterationReport(status)["iteration_complete"] != false || !strings.Contains(fmt.Sprint(status), "CI repair incomplete") {
-				t.Fatal(status, err)
-			}
-			if _, err = os.Stat(filepath.Join(x.f.last.Directory, "repair.go")); !os.IsNotExist(err) {
-				t.Fatal("incomplete diagnosis edited source", err)
+			} else if err != nil || rerun != test.wantRerun {
+				t.Fatalf("diagnosisKinds = (%t, %v), want (%t, nil)", rerun, err, test.wantRerun)
 			}
 		})
 	}
 }
+
+func TestCIRepairUnknownDiagnosisBlocksEdits(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "unknown")
+	status, err := x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != false || !strings.Contains(fmt.Sprint(status), "CI repair incomplete") {
+		t.Fatal(status, err)
+	}
+	for id := range x.f.calls {
+		if strings.Contains(id, "/ci-repair/") && strings.HasSuffix(id, "/implementation") {
+			t.Fatal("unknown diagnosis dispatched repair", id)
+		}
+	}
+	if _, err = os.Stat(filepath.Join(x.f.last.Directory, "repair.go")); !os.IsNotExist(err) {
+		t.Fatal("incomplete diagnosis edited source", err)
+	}
+}
+
 func zippedFormat(t *testing.T, patch remoteFormatPatch) []byte {
 	t.Helper()
 	var b bytes.Buffer
