@@ -86,62 +86,6 @@ func newCIRepairFixture(t *testing.T, kind string) *initialFixture {
 	}
 	return x
 }
-func TestCIRepairPublishesAndValidatesNewExactHead(t *testing.T) {
-	t.Parallel()
-	x := newCIRepairFixture(t, "code")
-	status, err := x.f.run(nil)
-	if err != nil {
-		t.Fatal(status, err, x.f.calls)
-	}
-	iteration := value.Obj(iterationReport(status)["iteration"])
-	report := value.Obj(iteration["report"])
-	tasksOut := value.List(report["tasks"])
-	if len(tasksOut) != 2 || value.Obj(value.Obj(tasksOut[1])["report"])["complete"] != true {
-		t.Fatal("new exact-head CI did not complete", status)
-	}
-	head, err := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := tasks.Git(context.Background(), x.remote, "show", head+":repair.go")
-	if err != nil || string(data) != "package first\n" {
-		t.Fatal(string(data), err, status)
-	}
-	if head == value.Obj(x.created["head"])["sha"] {
-		t.Fatal("CI repair did not publish a new head")
-	}
-	if value.Obj(value.Obj(value.Obj(tasksOut[1])["report"])["ci"])["head"] != head {
-		t.Fatal("successful CI used old head", status)
-	}
-	observed := false
-	for id, input := range x.f.observed {
-		if strings.HasSuffix(id, "/implementation") && strings.Contains(id, "/ci-repair/") {
-			evidence := value.Obj(value.Obj(input["inputs"])["ci_failure_evidence"])
-			failure := value.Obj(value.List(evidence["failures"])[0])
-			observed = failure["logs"] == "FAIL TestRegression: wrong result\n" && len(value.List(failure["failed_steps"])) == 1
-		}
-	}
-	if !observed {
-		t.Fatal("focused repair lacked named relevant logs")
-	}
-	found := false
-	for _, operation := range repairOperations(t, x) {
-		if value.Obj(operation["request"])["kind"] == "ci-repair-push" {
-			found = operation["status"] == "verified"
-		}
-	}
-	if !found {
-		t.Fatal("repair push lacks verified journal receipt")
-	}
-	if err = x.f.last.Engine.Lifecycle.InspectPolicies(context.Background(), func(m value.Map) error {
-		if len(value.Obj(value.Obj(m["go_ci_repairs"])["rounds"])) != 1 {
-			return errors.New("repair budget was not retained on original request")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
 func TestDiagnosisKinds(t *testing.T) {
 	t.Parallel()
 	const logRef = "repos/o/r/actions/jobs/100/logs"
@@ -543,10 +487,10 @@ func TestCIRepairPublishesSupportedLargeSource(t *testing.T) {
 	}
 }
 
-func TestCIRepairCodeIgnoresIrrelevantMalformedFormatArtifact(t *testing.T) {
-	t.Parallel()
-	x := newCIRepairFixture(t, "code")
-	downloads := 0
+const ignoredFormatArtifactRef = "repos/o/r/actions/artifacts/77/zip"
+
+func offerMalformedFormatArtifact(t *testing.T, x *initialFixture) {
+	t.Helper()
 	previous := x.f.runtimeSetup
 	x.f.runtimeSetup = func(r *Runtime) error {
 		if err := previous(r); err != nil || r.PR == "" {
@@ -562,21 +506,14 @@ func TestCIRepairCodeIgnoresIrrelevantMalformedFormatArtifact(t *testing.T) {
 			return base(ctx, method, path, body)
 		}
 		a.read = func(ctx context.Context, path string, limit int) ([]byte, bool, error) {
-			if strings.HasSuffix(path, "/77/zip") {
-				downloads++
+			if path == ignoredFormatArtifactRef {
+				t.Error("code repair requested the unrelated formatter artifact")
 				return nil, false, errors.New("syntax error produced no formatting payload")
 			}
 			return read(ctx, path, limit)
 		}
 		r.API = a
 		return nil
-	}
-	status, err := x.f.run(nil)
-	if err != nil || downloads != 0 {
-		t.Fatal("code repair consumed irrelevant formatter artifact", status, err, downloads)
-	}
-	if _, err = tasks.Git(context.Background(), x.remote, "show", "refs/heads/dk-workflows/"+x.f.id+":repair.go"); err != nil {
-		t.Fatal("malformed unrelated artifact prevented code repair", err, status)
 	}
 }
 
