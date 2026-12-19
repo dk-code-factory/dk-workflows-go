@@ -178,6 +178,7 @@ func TestFixCyclesDismissedFindingRetainsRequiredFailure(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"sibling", "validation"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			x := smallFixFixture(t, "local")
 			if kind == "sibling" {
 				x.f.iterationOptions = developmentIterationOptions([]any{
@@ -298,6 +299,7 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"local", "ci"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			x := smallFixFixture(t, mode)
 			if mode == "ci" {
 				offerMalformedFormatArtifact(t, x)

@@ -178,6 +178,7 @@ func TestExternalIntegrationActualFourBoundaries(t *testing.T) {
 	t.Parallel()
 	for _, boundary := range []string{"editing", "ci", "publication", "mark-ready"} {
 		t.Run(boundary, func(t *testing.T) {
+			t.Parallel()
 			ctx := integrationTestContext(t)
 			r, f, request := integrationRuntime(t)
 			pin, e := r.ObserveBoundary(ctx, boundary, request)
@@ -206,6 +207,7 @@ func TestExternalIntegrationLifecycleStopsBeforeMutation(t *testing.T) {
 	t.Parallel()
 	for _, event := range []string{"closed", "merged", "deleted", "permission", "unavailable"} {
 		t.Run(event, func(t *testing.T) {
+			t.Parallel()
 			ctx := integrationTestContext(t)
 			r, f, request := integrationRuntime(t)
 			old := f.head
@@ -948,6 +950,7 @@ func TestExternalIntegrationActiveSDKEditorKeepsUnchangedScopedGeneration(t *tes
 	t.Parallel()
 	for _, scenario := range []string{"disjoint", "overlap", "unknown", "inner-before-intent", "inner-after-intent", "inner-after-accepted"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			ctx := integrationTestContext(t)
 			fixture := newImplementationFixture(t)
 			listing, e := tasks.Git(ctx, fixture.directory, "worktree", "list", "--porcelain")
@@ -1094,6 +1097,7 @@ func TestExternalIntegrationIndependentSemanticGatesDoNotGrantPermission(t *test
 	t.Parallel()
 	for _, applicability := range []string{"applicable", "not_applicable", "unknown"} {
 		t.Run(applicability, func(t *testing.T) {
+			t.Parallel()
 			ctx := integrationTestContext(t)
 			r, f, request := integrationRuntime(t)
 			request.ID = tasks.ID()
@@ -1201,6 +1205,7 @@ func TestExternalIntegrationEqualWorkingBytesStillGateIndexAndCommit(t *testing.
 	t.Parallel()
 	for _, staged := range []bool{false, true} {
 		t.Run(fmt.Sprint(staged), func(t *testing.T) {
+			t.Parallel()
 			ctx := integrationTestContext(t)
 			r, f, request := integrationRuntime(t)
 			request.ID = tasks.ID()
@@ -1303,6 +1308,7 @@ func TestExternalIntegrationNativePhaseHistoryAndOriginalProofLoss(t *testing.T)
 	t.Parallel()
 	for _, scenario := range []string{"working-index", "head-target"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			ctx := integrationTestContext(t)
 			r, f, request := integrationRuntime(t)
 			base := f.base
@@ -1439,6 +1445,7 @@ func TestExternalIntegrationSupersededConflictAndResolvedNativeContinue(t *testi
 	t.Parallel()
 	for _, resolved := range []bool{false, true} {
 		t.Run(fmt.Sprint(resolved), func(t *testing.T) {
+			t.Parallel()
 			ctx := integrationTestContext(t)
 			r, f, request := integrationRuntime(t)
 			before, e := r.Workspace.Snapshot(ctx)
@@ -1579,6 +1586,7 @@ func TestExternalIntegrationPublicationExactRefLeaseRejectsDeletionAndMovement(t
 	t.Parallel()
 	for _, deleted := range []bool{false, true} {
 		t.Run(fmt.Sprint(deleted), func(t *testing.T) {
+			t.Parallel()
 			ctx := integrationTestContext(t)
 			r, f, request, merged := integrationDiverged(t)
 			expected := f.head

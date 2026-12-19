@@ -65,6 +65,7 @@ func TestConfigurationAdmissionInterruptedBoundaries(t *testing.T) {
 	t.Parallel()
 	for _, boundary := range []string{"intent", "replacement", "receipt"} {
 		t.Run(boundary, func(t *testing.T) {
+			t.Parallel()
 			l := loader(t)
 			a := testAdmission("stable", "github.com/o/r", value.Map{}, value.Map{"skill_defaults": value.Map{"dk-workflows:dk-ci": value.Map{"options": value.Map{"timeout_seconds": 73}}}})
 			path, _ := l.ScopePath(a.Scope)

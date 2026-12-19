@@ -36,6 +36,7 @@ func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T
 	t.Parallel()
 	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
 		t.Run(string(provider), func(t *testing.T) {
+			t.Parallel()
 			f := newLifecycleFixture(t)
 			f.finishBlocked = true
 			for _, name := range []string{"src.go", "other.go"} {
@@ -305,6 +306,7 @@ func TestTypedKnowledgeCapturedExternalDocumentationReachesSDK(t *testing.T) {
 	t.Parallel()
 	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
 		t.Run(string(provider), func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			f := newLifecycleFixture(t)
 			engine := &Engine{Config: f.definition.Config}
@@ -377,6 +379,7 @@ func TestTypedKnowledgeDocumentationKeepsGitAndGitHubLiveChecks(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"code", "endpoint", "github-url"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			f := newLifecycleFixture(t)
 			runtime := Runtime{Engine: &Engine{Config: f.definition.Config}, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}
@@ -414,6 +417,7 @@ func TestTypedKnowledgeMixedClauseAreaUpdatesAreSelectiveAtAcceptance(t *testing
 	t.Parallel()
 	for _, directoryQuery := range []bool{false, true} {
 		t.Run(fmt.Sprintf("directories=%v", directoryQuery), func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			f := newLifecycleFixture(t)
 			runtime := Runtime{Engine: &Engine{Config: f.definition.Config}, Locations: f.loc, Repository: "github.com/o/r", Directory: f.directory}

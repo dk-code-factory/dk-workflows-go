@@ -111,11 +111,13 @@ Offline fixtures exercise path segments, overlaps, exclusions, renames, conditio
 
 On 2026-12-11, the read-only live GitHub fixture collected complete paginated evidence for Scylla PRs #937, #578, #1647, #1788, #2110 and #2160. Their proof indexes required 9, 2, 1, 7, 1 and 1 bounded pages respectively. This validates evidence collection/paging, not recovery or independent reconciliation of their design choices.
 
-Full native Scylla discovery, independently discovered constraints and historical reconciliation have not been validated live: the default private runtime was absent in the implementation environment. No authentication was installed or copied. Run evidence-only validation separately:
+Full native Scylla discovery, independently discovered constraints and historical reconciliation have not been validated live: the default private runtime was absent in the implementation environment. No authentication was installed or copied.
+
+The offline evidence component fixture exercises complete GitHub pagination,
+source provenance and byte-preserving proof paging through an in-memory API:
 
 ```sh
-DK_WORKFLOWS_LIVE_SCYLLA_EVIDENCE=1 \
-  go test -count=1 -run '^TestLiveScyllaDecisionEvidence$' -v ./internal/decisions
+go test -race -count=1 -run '^TestDiscussionEvidenceComponentPagesCompleteSources$' ./internal/decisions
 ```
 
 Prepare and authenticate a private SDK runtime before a full bootstrap. Completed coverage means all planned sources were assessed; it does not promise exhaustive recovery of historical rationale.

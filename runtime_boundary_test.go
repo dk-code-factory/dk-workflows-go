@@ -200,6 +200,7 @@ func TestProductionProcessBoundaryRejectsCmdConstruction(t *testing.T) {
 		{"constructor composite", `package workflow; import "os/exec";func projectProcessCommand()(*exec.Cmd,error){var command = &exec.Cmd{Path:"/bin/sh"};return command,nil}`, false},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
+			t.Parallel()
 			fset := token.NewFileSet()
 			file, err := parser.ParseFile(fset, "fixture.go", fixture.source, 0)
 			if err != nil {
@@ -230,6 +231,7 @@ func TestProductionProcessBoundaryResolvesSyscallAliases(t *testing.T) {
 		{"aliased os launch", "internal/workflow/project_process.go", `package workflow;import o "os";func escape(){_,_ = o.StartProcess("/bin/sh",nil,nil)}`, false},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
+			t.Parallel()
 			fset := token.NewFileSet()
 			file, err := parser.ParseFile(fset, "fixture.go", fixture.source, 0)
 			if err != nil {

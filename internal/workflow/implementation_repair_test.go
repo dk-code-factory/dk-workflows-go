@@ -114,6 +114,7 @@ func TestManagedImplementationRestrictiveUmask(t *testing.T) {
 	t.Run("development", testDevelopmentControllerManagedImplementationChildAllKindsAndRestart)
 	for _, kind := range []string{"add", "rename"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			f := newImplementationFixture(t)
 			effect := allImplementationEffects()[0]
 			if kind == "rename" {

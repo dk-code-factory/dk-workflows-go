@@ -28,6 +28,7 @@ func TestSetupNativeDeliveryAndAcceptanceFreshness(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{"unchanged", "unrelated", "selected"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			loc := storage.Locations{Home: t.TempDir()}
@@ -110,6 +111,7 @@ func TestSetupManagedRestartPreservesSiblingsAndOriginals(t *testing.T) {
 	t.Parallel()
 	for _, scope := range []string{"root", "subdirectory"} {
 		t.Run(scope, func(t *testing.T) {
+			t.Parallel()
 			f := newLifecycleFixture(t)
 			if scope == "subdirectory" {
 				setupWrite(t, f.directory, "src/input.go", "wrong same-named checkout-root source")
@@ -218,6 +220,7 @@ func TestSetupValidationRechecksGuidanceAndRequiredCapabilities(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{"guidance", "capability"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			b, request, calls := validationFixture(t, "ci")
 			setupWrite(t, b.Directory, "AGENTS.md", "Use exact targeted tests")
 			tools, err := b.Tools(context.Background(), request)
@@ -252,6 +255,7 @@ func TestSetupUnavailableCapabilityBlocksOnlyAffectedSDKSkills(t *testing.T) {
 	}
 	for _, skill := range []string{"example:affected", "example:unrelated"} {
 		t.Run(skill, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			calls := 0
@@ -337,6 +341,7 @@ func TestSetupPhysicalAliasGuidanceDeliveryAndAcceptance(t *testing.T) {
 	for _, binding := range []string{"file-alias", "directory-alias", "directory-alias-file"} {
 		for _, change := range []string{"changed", "unreadable"} {
 			t.Run(binding+"/"+change, func(t *testing.T) {
+				t.Parallel()
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				directory := t.TempDir()
@@ -531,6 +536,7 @@ func TestSetupGitSubdirectorySDKCoordinatesAndAcceptance(t *testing.T) {
 	for _, binding := range []string{"file.go", "alias.go"} {
 		for _, change := range []string{"changed", "unreadable"} {
 			t.Run(binding+"/"+change, func(t *testing.T) {
+				t.Parallel()
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				root := t.TempDir()
@@ -667,6 +673,7 @@ func TestSetupFailedValidationStillObservesPostCallback(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{"unchanged", "changed", "unreadable"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			b, request, calls := validationFixture(t, "ci")
 			b.Operations = b.Operations[:1]
 			setupWrite(t, b.Directory, "AGENTS.md", "Original guidance")
@@ -711,6 +718,7 @@ func TestSetupDocumentationAssetsDoNotBlockSelectedSDKGuidance(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"all", "human"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			directory := t.TempDir()
@@ -790,6 +798,7 @@ func TestSetupRecognizedAndExplicitBadGuidanceStillBlocksSDK(t *testing.T) {
 		{"custom-explicit-oversized", "custom-rule.bin", "custom", "oversized", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			directory := t.TempDir()

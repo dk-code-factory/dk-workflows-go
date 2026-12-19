@@ -649,6 +649,7 @@ func TestDecisionInvestigatorCheckoutPrerequisitesAndFreshReuse(t *testing.T) {
 	t.Parallel()
 	for _, during := range []bool{false, true} {
 		t.Run(fmt.Sprint("during-execution=", during), func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			loc := storage.Locations{Home: t.TempDir()}

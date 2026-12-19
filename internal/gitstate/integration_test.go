@@ -228,6 +228,7 @@ func TestIntegrationRecoveryRefAndReceiptWindows(t *testing.T) {
 	t.Parallel()
 	for _, point := range []string{"before-effects", "after-file:a", "after-index", "after-ref", "after-ownership"} {
 		t.Run(point, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			w, dir, base := integrationFixture(t)
 			head := integrationExternal(t, w, base, "a", "external\n")
@@ -319,6 +320,7 @@ func TestIntegrationAdvanceRequiresDisjointProvenReceiptChain(t *testing.T) {
 	t.Parallel()
 	for _, scenario := range []string{"disjoint", "overlap", "unknown", "proof-loss", "other-task"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			w, dir, base := integrationFixture(t)
 			before, e := w.Snapshot(ctx)
@@ -442,6 +444,7 @@ func TestIntegrationParentReplacementAndAliasesBlockBeforeEffects(t *testing.T) 
 	t.Parallel()
 	for _, scenario := range []string{"replaced", "symlink"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			w, dir, base := integrationFixture(t)
 			r, e := w.load()
@@ -559,6 +562,7 @@ func TestIntegrationSupersedesOriginalConflictAndResolvedRepair(t *testing.T) {
 	t.Parallel()
 	for _, resolved := range []bool{false, true} {
 		t.Run(fmt.Sprint(resolved), func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			w, dir, base := integrationFixture(t)
 			before, e := w.Snapshot(ctx)
@@ -831,6 +835,7 @@ func TestIntegrationPreservedFormerOwnedPathStaysForeignAcrossIntegrations(t *te
 	t.Parallel()
 	for _, committedConflict := range []bool{false, true} {
 		t.Run(fmt.Sprint(committedConflict), func(t *testing.T) {
+			t.Parallel()
 			ctx := context.Background()
 			w, dir, base := integrationFixture(t)
 			ours := integrationExternal(t, w, base, "a", "committed managed ancestor\n")
@@ -922,8 +927,10 @@ func TestIntegrationObjectFormatsPreserveOwnedAndConflictDeletion(t *testing.T) 
 	t.Parallel()
 	for _, format := range []string{"sha1", "sha256"} {
 		t.Run(format, func(t *testing.T) {
+			t.Parallel()
 			for _, conflictDelete := range []bool{false, true} {
 				t.Run(fmt.Sprint(conflictDelete), func(t *testing.T) {
+					t.Parallel()
 					ctx := context.Background()
 					source := t.TempDir()
 					if _, err := tasks.Git(ctx, source, "init", "--quiet", "--object-format="+format); err != nil {

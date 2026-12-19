@@ -257,6 +257,7 @@ func TestConfigurationJSONVersionedAdmissionBoundaries(t *testing.T) {
 	t.Parallel()
 	for _, workflow := range []bool{false, true} {
 		t.Run(map[bool]string{false: "cli", true: "workflow"}[workflow], func(t *testing.T) {
+			t.Parallel()
 			loc := storage.Locations{Home: t.TempDir()}
 			directory := t.TempDir()
 			repo := "github.com/o/r"
