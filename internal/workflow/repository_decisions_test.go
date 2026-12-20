@@ -189,23 +189,71 @@ func TestDecisionInvestigatorRequestsRawPhaseOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var calls atomic.Int32
+	const raw = `{"complete":true,"summary":"Found one bounded area.","findings":[],"evidence":[],"areas":[{"id":"exact-area","revision":1,"name":"Exact area","description":"Bounded fixture behavior","includes":["Fixture behavior"],"commonly_confused_behavior":[],"anchors":["fixture.go"]}]}`
+	const original = "The inventory supports one behavioral area.\n\n" + raw
 	base := &SDKWorker{
 		Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
 		Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
-			for _, instruction := range []string{"one raw JSON object", "no Markdown fences", "JSON arrays findings and evidence", "top-level areas array", `decision_source({"offset":12,"path":"fixture.go"})`} {
+			calls.Add(1)
+			for _, instruction := range []string{"one raw JSON object", "no Markdown fences", "JSON arrays findings and evidence", "top-level areas array", `"revision":1`, `"commonly_confused_behavior":[`, `decision_source({"offset":12,"path":"fixture.go"})`} {
 				if !strings.Contains(request.Agent.Instructions, instruction) {
 					return agents.Response{}, fmt.Errorf("missing plan-areas output instruction %q", instruction)
 				}
 			}
-			return agents.Response{Text: `{"complete":true,"summary":"Empty inventory fixture.","findings":[],"evidence":[],"areas":[]}`}, nil
+			return agents.Response{Text: original}, nil
 		}),
 	}
 	investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
-	report, err := investigator.Investigate(ctx, "plan-areas", value.Map{
+	input := value.Map{
 		"intervals": []decisions.Interval{{Path: "fixture.go", Start: 12}},
-	})
-	if err != nil || value.List(report["areas"]) == nil || !value.Text(report["execution_evidence"]) {
+	}
+	report, err := investigator.Investigate(ctx, "plan-areas", input)
+	if err != nil || len(value.List(report["areas"])) != 1 || !value.Text(report["execution_evidence"]) {
 		t.Fatal("structured plan-areas receipt unavailable", report, err)
+	}
+	receipt, err := storage.Read(filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", value.String(report["execution_evidence"])+".json"))
+	if err != nil || value.Obj(receipt["result"])["text"] != original {
+		t.Fatal("original report text was changed", err)
+	}
+	reused, err := investigator.Investigate(ctx, "plan-areas", input)
+	if err != nil || !value.Equal(reused["areas"], report["areas"]) || calls.Load() != 1 {
+		t.Fatal("retained report was not revalidated and reused", reused, err, calls.Load())
+	}
+}
+
+func TestInvestigationPrefaceDoesNotChangeTheReportContract(t *testing.T) {
+	t.Parallel()
+	const raw = `{"complete":true,"summary":"No new maintenance decisions.","findings":[],"evidence":[],"candidates":[],"questions":[]}`
+	const prefix = "The source_id identifies the complete scoped evidence.\n\n"
+	const fence = "```json\n" + raw + "\n```"
+	for _, text := range []string{raw, fence, prefix + raw, prefix + fence} {
+		report, err := decodeInvestigationReport(text, "maintenance")
+		if err != nil || report["summary"] != "No new maintenance decisions." {
+			t.Fatal("valid original report unavailable", report, err)
+		}
+	}
+	for _, text := range []string{
+		prefix + raw + raw, prefix + fence + "\n\n" + raw, prefix + raw + "\nTrailing prose.",
+		"Here is another object {}.\n\n" + raw, "fmt.Println(\"unrelated\");\n\n" + raw,
+		strings.Repeat("Long ", 80) + ".\n\n" + raw,
+		prefix + strings.Replace(raw, `"questions":[]`, `"questions":false`, 1),
+		prefix + strings.Replace(raw, `,"questions":[]`, "", 1),
+		prefix + strings.Replace(raw, `"summary":"No new maintenance decisions."`, `"summary":true`, 1),
+		prefix + strings.Replace(raw, `"complete":true`, `"complete":"true"`, 1),
+	} {
+		if _, err := decodeInvestigationReport(text, "maintenance"); err == nil {
+			t.Fatal("ambiguous or malformed investigator report accepted", text)
+		}
+	}
+	if _, err := DecodeReport(prefix + raw); err == nil {
+		t.Fatal("ordinary reviewer report boundary accepted an investigator preface")
+	}
+	for _, area := range []string{`null`, `{"revision":"1"}`, `{"commonly_confused_behavior":"not an array"}`, `{"revision":false}`} {
+		report, err := decodeInvestigationReport(prefix+`{"complete":true,"summary":"Area test.","findings":[],"evidence":[],"areas":[`+area+`]}`, "plan-areas")
+		if err != nil || validateInvestigationReport(nil, "plan-areas", report) == nil {
+			t.Fatal("incorrect area fields passed the phase validator", area, err)
+		}
 	}
 }
 

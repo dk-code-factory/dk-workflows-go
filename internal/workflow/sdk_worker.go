@@ -197,7 +197,11 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (Outco
 	if (w.BoundedContext || request.decisionAssessment) && len(result.Text) > 8*1024 {
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
-	report, e := parseReport(result.Text)
+	decode := request.decodeNativeReport
+	if decode == nil {
+		decode = parseReport
+	}
+	report, e := decode(result.Text)
 	if e != nil {
 		return outcome, e
 	}
