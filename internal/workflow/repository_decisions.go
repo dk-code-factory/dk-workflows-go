@@ -235,17 +235,22 @@ func investigationResponseInstructions(phase string, structured bool) string {
 	case "origins":
 		phaseFields = "Include a top-level sources array."
 		if structured {
-			phaseFields = "For complete origins provide sources, which may be empty when you find no captured supporting source. Find historical authority for this exact candidate. Leave independent verification and replacement to their separate phases."
+			phaseFields = "For complete origins provide sources, which may be empty when you find no captured supporting source. Search for historical authority for this exact candidate. Leave independent verification and replacement to their separate phases."
 		}
+		phaseFields += " Completion covers the assigned origins search and reporting its material findings."
 	case "reconcile":
 		phaseFields = "Include a top-level questions array."
 		if structured {
 			phaseFields = "For an explicit scoped replacement, provide supersedes, supersession_source and the exact supersession_quote. Preserve unresolved material questions and unaffected choices."
 		}
+		phaseFields += " Completion covers the assigned connected candidate page and reporting its material findings. The controller assigns later pages separately."
 	case "semantic-search":
 		phaseFields = "Include a top-level matched_ids array."
 	default:
 		return format
+	}
+	if phase == "origins" || phase == "reconcile" {
+		phaseFields += " A completed inspection may find no authoritative source. Leave the unproven intent provisional and preserve material unresolved questions as typed objects in questions, with text, kind (intent, boundary or contradiction), related decision IDs and any available exact proof handles. Set complete=false if required evidence is inaccessible or the assigned inspection or material report is unfinished."
 	}
 	return format + " " + phaseFields
 }
