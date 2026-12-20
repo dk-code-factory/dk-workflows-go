@@ -20,7 +20,7 @@ import (
 
 func TestReconciledProofCreatesIndependentAssessmentInOriginalCycle(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"recorded", "legacy", "legacy unrelated change", "legacy active claim"} {
+	for _, mode := range []string{"recorded", "recorded provisional", "legacy", "legacy unrelated change", "legacy active claim"} {
 		t.Run(mode, func(t *testing.T) {
 			testAssessmentGeneration(t, mode)
 		})
@@ -44,10 +44,17 @@ func testAssessmentGeneration(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	provisional := mode == "recorded provisional"
+	proofKind := "maintainer"
+	proofText := "Keep the verified ordering."
+	if provisional {
+		proofKind = "code"
+		proofText = "return stableOrder(values)"
+	}
 	for _, id := range []string{"original-proof", "additional-proof"} {
 		if _, err := store.Capture(ctx, decisions.Source{
-			ID: id, Kind: "maintainer", Author: "fixture", CheckedAt: "2026-12-20T00:00:00Z",
-		}, []byte("Keep the verified ordering.")); err != nil {
+			ID: id, Kind: proofKind, Author: "fixture", CheckedAt: "2026-12-20T00:00:00Z",
+		}, []byte(proofText)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,8 +114,22 @@ func testAssessmentGeneration(t *testing.T, mode string) {
 				if got := len(value.List(decision["sources"])); (generation == "" && got != 1) || (generation != "" && got != 2) {
 					return agents.Response{}, fmt.Errorf("unexpected proof set for %s: %d", key, got)
 				}
+				for _, instruction := range []string{
+					"A completed verification can find no authoritative statement", "leave historical intent provisional",
+					"the same proof when it is current and sufficient", "Set complete=false if required evidence is inaccessible",
+				} {
+					if !strings.Contains(request.Agent.Instructions, instruction) {
+						return agents.Response{}, fmt.Errorf("verify assignment lacks %q", instruction)
+					}
+				}
+				if !strings.HasPrefix(value.String(input["supersession_instruction"]), "If you find an explicit authoritative statement, quote it completely") ||
+					!strings.Contains(value.String(input["replacement_instruction"]), "only after newly captured current evidence") {
+					return agents.Response{}, fmt.Errorf("verify assignment changed the quote or stale-source replacement requirements")
+				}
 				report["supported"], report["explanation"] = true, "Independently checked the supplied proof."
-				report["authority_source"], report["authority_quote"] = "original-proof", "Keep the verified ordering."
+				if !provisional {
+					report["authority_source"], report["authority_quote"] = "original-proof", "Keep the verified ordering."
+				}
 			case "reconcile":
 				report["questions"] = []any{}
 				if generation == "" {
@@ -164,7 +185,7 @@ func testAssessmentGeneration(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mode != "recorded" {
+	if strings.HasPrefix(mode, "legacy") {
 		// An old binary had already committed reconciliation and left the
 		// candidate provisional in verify, with the original task completed.
 		checkpoint, err = store.Update(ctx, "", func(c *decisions.Catalog) error {
@@ -258,10 +279,18 @@ func testAssessmentGeneration(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	latest := final.Decisions[id][len(final.Decisions[id])-1]
-	if !final.Coverage.Complete || final.Coverage.Candidates[id] != "accepted" || latest.Status != "confirmed" ||
+	assessment := final.Assessments[latest.Verification]
+	wantStatus := "confirmed"
+	if provisional {
+		wantStatus = "provisional"
+		if !assessment.Supported || assessment.AuthoritySource != "" || assessment.AuthorityQuote != "" {
+			t.Fatal("code-only verification changed authority or support", assessment)
+		}
+	}
+	if !final.Coverage.Complete || final.Coverage.Candidates[id] != "accepted" || latest.Status != wantStatus ||
 		final.Coverage.AssessmentGenerations[id] != generation ||
-		final.Assessments[latest.Verification].Subject != decisions.AssessmentSubject(latest) ||
-		final.Assessments[latest.Verification].Execution == final.Assessments[prior.Verification].Execution {
+		assessment.Subject != decisions.AssessmentSubject(latest) ||
+		assessment.Execution == final.Assessments[prior.Verification].Execution {
 		t.Fatal("second assessment did not independently cover exactly the updated proof", latest, final.Coverage)
 	}
 	if calls["verify"] != 1 || calls["verify-successor"] != 2 ||

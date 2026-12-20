@@ -313,6 +313,9 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			input["authority_instruction"] = "Confirmation additionally requires authority_source (one captured source ID) and authority_quote (an exact explicit statement supporting this rationale). Repository role alone and code-only inference do not establish a decision. Missing historical intent stays provisional."
 			input["replacement_instruction"] = "During independent verify, replaced_sources may list stale supporting source IDs only after newly captured current evidence establishes the same recorded intent. Historical originals remain retained. Source edits cannot rewrite constraint, rationale or scope."
 			input["supersession_instruction"] = "Verify must quote the complete explicit authoritative statement, including any revision of an earlier choice. Reconcile may return supersedes (IDs), supersession_source, and supersession_quote only for an explicit scoped replacement covered by that independently verified statement. Preserve unaffected choices and history. Maintainer statements cannot supersede user instructions without a sourced user answer."
+			if phase == "verify" {
+				input["supersession_instruction"] = "If you find an explicit authoritative statement, quote it completely, including any revision of an earlier choice. Preserve unaffected choices and history. Maintainer statements cannot supersede user instructions without a sourced user answer."
+			}
 			if phase == "verify" || phase == "reconcile" {
 				if generation := c.Coverage.AssessmentGenerations[id]; generation != "" {
 					input["assessment_generation"] = generation
