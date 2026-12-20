@@ -348,7 +348,7 @@ CI verifies generated assets and runs protocol, queue, cancellation, interrupted
 
 ## Build and inspect
 
-Use Linux or macOS (amd64/arm64) and Go 1.22 or newer. GitHub collection also requires authenticated `gh`. The pinned SDK currently installs native model runtimes only on Linux; macOS supports the deterministic CLI commands, but native model setup/execution is not yet supported there.
+Use Linux or macOS (amd64/arm64) and Go 1.27.5 or newer to build from source. GitHub collection also requires authenticated `gh`. The pinned SDK installs native model runtimes on Linux. On macOS, use the deterministic CLI commands.
 
 ```sh
 go build -o bin/dk-workflows ./cmd/dk-workflows
