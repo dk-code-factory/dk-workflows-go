@@ -27,7 +27,10 @@ The next workflow execution returns its own earlier ready transition to draft
 before admitting a new iteration. Temporarily unavailable observations block
 the current result until a later read. Status preserves `ready_at_completion`
 and its receipt and reports the observed GitHub draft state when available.
-Matching refs and timeline leave current `ready` unknown until a full resume.
+Passive status leaves current `ready` unknown when only refs and timeline match.
+Resume checks the full proof. If repository setup blocks new work, resume
+can still reconcile a pending transition and re-draft a provably stale head
+under the original authority, then reports the setup blocker.
 Closed and merged PRs stop the workflow.
 
 GitHub's ready and draft mutations accept a PR ID rather than an expected Git

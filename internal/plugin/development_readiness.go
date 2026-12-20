@@ -8,6 +8,14 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+type developmentSetupBlockedKey struct{}
+
+// DevelopmentSetupBlocksWork is set by the manager for reconciliation of an
+// associated PR after positive setup blockers were observed.
+func DevelopmentSetupBlocksWork(ctx context.Context) bool {
+	return ctx.Value(developmentSetupBlockedKey{}) == true
+}
+
 // Status reports a retained result only as last verified. An owning resume
 // revalidates the selected review/validation evidence and can redraft.
 func (m *Manager) observeDevelopmentReadyStatus(ctx context.Context, r record, result value.Map) {

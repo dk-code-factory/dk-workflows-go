@@ -24,6 +24,24 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if r.Engine.Lifecycle == nil || request.Invocation.Skill != config.DevelopSkill {
 		return Outcome{}, errors.New("development requires retained Go admission")
 	}
+	if plugin.DevelopmentSetupBlocksWork(ctx) {
+		original, err := plugin.RetainedDevelopmentAuthority(ctx, r.Locations, request.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if !managesReadiness(original) || r.PR != original.LinkedPR {
+			return Outcome{}, errors.New("setup-blocked reconciliation requires original readiness authority")
+		}
+		// Only reconcile pending effects or return an attributable stale PR
+		// to draft. A semantic action policy that needs a worker still blocks.
+		recovery := *r
+		engine := *r.Engine
+		engine.Worker = nil
+		recovery.Engine = &engine
+		_, err = recovery.reconcileReadiness(ctx, request, original)
+		out := developmentBlocked(request, "setup", value.Map{"pr": r.PR, "ready": false})
+		return out, plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, err)
+	}
 	if r.PR != "" {
 		original, err := plugin.RetainedDevelopmentAuthority(ctx, r.Locations, request.ID)
 		if err != nil {

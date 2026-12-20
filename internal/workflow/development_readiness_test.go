@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -275,5 +278,43 @@ func TestDevelopmentReadinessRequiresNewScopedAnswerAfterHeadChange(t *testing.T
 	}
 	if next := pending(); next.ID == q.ID || next.Scope.Evidence == q.Scope.Evidence {
 		t.Fatal("the new revision reused the original scoped question", next)
+	}
+}
+
+func TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork(t *testing.T) {
+	t.Parallel()
+	x := smallFixFixture(t, "ci")
+	draft := enableDraftFixture(x)
+	status, err := x.f.run(nil)
+	if err != nil || x.created["draft"] != false || draft.ready != 1 || x.f.lastDevelop.Report["ready"] != true {
+		t.Fatal("fixture did not establish original readiness", status["error"], err)
+	}
+	before := value.Clone(x.f.calls)
+	scope, err := (config.Loader{Locations: x.f.loc}).ScopePath("github.com/o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := storage.Read(scope)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	requirement := value.Map{"name": "DK_WORKFLOWS_READINESS_ABSENT_FIXTURE_INPUT", "kind": "environment", "required": true}
+	extensions := value.Merge(value.Obj(settings["extensions"]), value.Map{"repository_setup": value.Map{"version": 1, "environment": []any{requirement}}})
+	if err = storage.Write(scope, value.Merge(settings, value.Map{"extensions": extensions})); err != nil {
+		t.Fatal(err)
+	}
+	status, err = x.f.run(&tasks.Continuation{})
+	report := value.Obj(value.Obj(status["result"])["report"])
+	if err != nil || report["prerequisite"] != "setup" || x.created["draft"] != false || draft.draft != 0 || !value.Equal(before, x.f.calls) {
+		t.Fatal("unresolved setup alone triggered a write without establishing stale source", report, err, draft)
+	}
+	advanceDraftFixture(t, x)
+	for range 2 {
+		status, err = x.f.run(&tasks.Continuation{})
+		report := value.Obj(value.Obj(status["result"])["report"])
+		if err != nil || status["error"] != nil || report["prerequisite"] != "setup" || len(value.List(report["unresolved"])) == 0 ||
+			x.created["draft"] != true || draft.draft != 1 || draft.ready != 1 || !value.Equal(before, x.f.calls) {
+			t.Fatal("setup blocker did not limit stale readiness recovery to one re-draft", report, err, draft, x.f.calls)
+		}
 	}
 }

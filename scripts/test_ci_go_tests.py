@@ -72,6 +72,7 @@ def check(report_dir):
             "TestDevelopmentReadinessChecksPublishedLocalRepair",
             "TestDevelopmentReadinessHeadMovesDuringMarkReady",
             "TestDevelopmentReadinessRequiresNewScopedAnswerAfterHeadChange",
+            "TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork",
             "TestFixCyclesHistoricalReviewCannotCompleteIteration",
             "TestFixCyclePublicationUsesCurrentReviewedHead",
             "TestFixCyclesHistoricalFindingsRepairAndResume",

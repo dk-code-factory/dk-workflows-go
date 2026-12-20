@@ -337,7 +337,11 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 	if err != nil {
 		return Outcome{}, err
 	}
+	setupBlocked := plugin.DevelopmentSetupBlocksWork(ctx)
 	if pin.Pull.Draft {
+		if setupBlocked {
+			return Outcome{}, nil
+		}
 		return r.resumePreparedReadiness(ctx, request, original, journal, pin, prepared)
 	}
 	state, err := github.ObserveDraftState(ctx, r.API, pin.Pull)
@@ -359,6 +363,9 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 			return Outcome{}, childErr
 		}
 		if value.Equal(current, prior) && effect["head"] == pin.Pull.Head && effect["base"] == pin.Pull.Base && effect["target"] == pin.Pull.BaseTip {
+			if setupBlocked {
+				return Outcome{}, nil
+			}
 			live, proofErr := r.readinessProjection(ctx, child, pin, value.Bool(proof["feedback"]))
 			if proofErr != nil && !errors.Is(proofErr, errReadinessStale) {
 				return Outcome{}, proofErr

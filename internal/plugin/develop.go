@@ -485,7 +485,8 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 			return nil, err
 		}
 	}
-	if in.LinkedPR != "" && report["prerequisite"] == "dk-workflows:dk-issue-alternatives" {
+	setupReconciliation := report["prerequisite"] == "setup" && in.LinkedPR != "" && in.Development.ManageReadiness
+	if in.LinkedPR != "" && (report["prerequisite"] == "dk-workflows:dk-issue-alternatives" || setupReconciliation) {
 		if _, err = github.ObserveLifecycle(ctx, m.api(repository, in.Directory), repository, in.LinkedPR); err != nil {
 			if in.Development.InitialPublication != nil {
 				// The native exact-ref read distinguishes a previously observed deletion
@@ -513,10 +514,13 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 		}
 		return result, runErr
 	}
-	if err = control.Transition(ctx, "blocked"); err != nil {
-		return nil, err
+	var reconcileErr error
+	if setupReconciliation && m.DevelopmentRunner != nil {
+		_, reconcileErr = m.DevelopmentRunner(context.WithValue(ctx, developmentSetupBlockedKey{}, true), id, in)
+		report["ready"] = false
 	}
-	return value.Map{"complete": false, "report": report}, nil
+	err = control.Transition(ctx, "blocked")
+	return value.Map{"complete": false, "report": report}, errors.Join(reconcileErr, err)
 }
 
 func (m *Manager) answerDevelopment(ctx context.Context, id string, a policies.Answer) (value.Map, error) {

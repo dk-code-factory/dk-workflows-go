@@ -77,6 +77,7 @@ def make_plan(catalog, split_package, target_size):
         "TestDevelopmentReadinessChecksPublishedLocalRepair",
         "TestDevelopmentReadinessHeadMovesDuringMarkReady",
         "TestDevelopmentReadinessRequiresNewScopedAnswerAfterHeadChange",
+        "TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork",
         "TestFixCyclesHistoricalReviewCannotCompleteIteration",
         "TestFixCyclePublicationUsesCurrentReviewedHead",
         "TestFixCyclesHistoricalFindingsRepairAndResume",
