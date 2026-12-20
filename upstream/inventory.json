@@ -283,11 +283,14 @@
     {
       "goImplementation": [
         "internal/ci/wait.go",
-        "internal/workflow/handlers.go"
+        "internal/workflow/handlers.go",
+        "internal/workflow/ci_round.go",
+        "internal/github/rounds.go",
+        "internal/github/required_checks.go"
       ],
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/ci_wait.py",
-      "scope": "Single-owner polling with retained deadlines and no-check grace. Live red-check waivers, diagnosis/repair/rerun remain.",
+      "scope": "Single-owner polling with retained deadlines and no-check grace; development repair admission waits for protected/observed checks on current published heads and latest workflow/job attempts. Live red-check waivers and diagnosis/repair/rerun dispatch remain.",
       "source_sha256": "282edf7c9034a8a23943527e66ef37a75474da96e7b8cdb42f2fad0b62ee81bb",
       "status": "partial",
       "symbols": [
@@ -662,11 +665,12 @@
     },
     {
       "goImplementation": [
-        "internal/ci/observation.go"
+        "internal/ci/observation.go",
+        "internal/ci/round.go"
       ],
       "kind": "runtime",
       "path": "runtime/shared/ci_observation.py",
-      "scope": "Existing observation paths, history, exclusive observer ownership and verified rerun allowance.",
+      "scope": "Existing observation paths, history, exclusive observer ownership, verified rerun allowance and monotonic development round/check/attempt ownership.",
       "source_sha256": "12e26b9c8487564d618b332f29787111592c8306bf61d88d8b81f9480fc4efca",
       "status": "partial",
       "symbols": [
@@ -781,11 +785,15 @@
     },
     {
       "goImplementation": [
-        "internal/publication/github.go"
+        "internal/publication/github.go",
+        "internal/publication/access.go",
+        "internal/publication/merge.go",
+        "internal/publication/threads.go",
+        "internal/workflow/general_publication.go"
       ],
       "kind": "runtime",
       "path": "runtime/shared/github_publications.py",
-      "scope": "Prepared edit/reply/review/request-review API payloads and read receipts. Full workflow prerequisite gates and remaining mutation kinds are unavailable.",
+      "scope": "Standalone metadata, reply, review, review-request, verified thread resolution and explicitly authorized merge dispatch with current prerequisite checks and retained receipts. Automatic recipient discovery and readiness transitions remain.",
       "source_sha256": "859a33685290cb77bd140122a47a2b3d77ebf74d0015c7bdae8194ad8b568f1d",
       "status": "partial",
       "symbols": [
@@ -1466,7 +1474,7 @@
       ],
       "kind": "runtime",
       "path": "runtime/task_storage.py",
-      "scope": "Contract-v2 manifest, immutable original reports, claims, terminal outcomes and spending evidence. Full checklist/managed recovery remains.",
+      "scope": "Contract-v2 manifest, immutable original reports, claims, terminal outcomes and spending evidence. Required generated checklist evidence, bounded completion-only managed recovery and explicit targeted semantic reassessment with retained allowances. Full legacy checklist formats and full workflow reassessment remain.",
       "source_sha256": "4d7fc60f20c5d7bbafef7bf31f3a92eae1a060cef7019e195531702f2812ed7e",
       "status": "partial",
       "symbols": [

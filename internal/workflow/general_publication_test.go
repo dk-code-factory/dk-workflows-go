@@ -1,0 +1,227 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, scenario := range []string{"recover", "moved-target", "permission-lost", "unrelated-pending"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			const pr = "https://github.com/o/r/pull/1"
+			head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
+			loc, dir := storage.Locations{Home: t.TempDir()}, t.TempDir()
+			journal, err := publication.New(loc, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sends, repoReads atomic.Int32
+			title := "original"
+			api := decisionAPI(func(ctx context.Context, method, route string, payload value.Map) (any, error) {
+				switch route {
+				case "user":
+					return value.Map{"id": 1, "login": "owner"}, nil
+				case "repos/o/r":
+					if repoReads.Add(1) > 1 && scenario == "permission-lost" {
+						return value.Map{"permissions": value.Map{"pull": false, "push": false}}, nil
+					}
+					return value.Map{"permissions": value.Map{"pull": true, "push": true}}, nil
+				case "repos/o/r/git/ref/heads/main":
+					target := base
+					if scenario == "moved-target" {
+						target = strings.Repeat("c", 40)
+					}
+					return value.Map{"object": value.Map{"sha": target}}, nil
+				case "repos/o/r/git/ref/heads/topic":
+					return value.Map{"object": value.Map{"sha": head}}, nil
+				case "repos/o/r/pulls/1":
+					if method == "PATCH" {
+						sends.Add(1)
+						operations, err := journal.Operations(pr)
+						if err != nil || len(operations) != 1 || operations[0]["status"] != "pending" || !value.Equal(value.Obj(value.Obj(operations[0]["request"])["approved"])["fields"], payload) {
+							return nil, errors.Join(err, errors.New("missing original durable publication intent at send"))
+						}
+						title = value.String(payload["title"])
+						return nil, errors.New("lost response after applying exact edit")
+					}
+					return value.Merge(handlerPull(head), value.Map{"title": title, "body": "original body"}), nil
+				default:
+					return nil, fmt.Errorf("unexpected GitHub call %s %s", method, route)
+				}
+			})
+			if scenario == "unrelated-pending" {
+				fixture := &publication.GitHubPublisher{API: api, Authorize: func(context.Context, string, value.Map) error { return nil }}
+				expected, approved, err := fixture.Prepare(ctx, value.Map{"pr": pr, "head": head, "kind": "edit-pr", "fields": value.Map{"title": "unrelated"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				prepared, err := journal.Prepare(ctx, "edit-pr", pr, expected, approved)
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := value.String(prepared["operation"])
+				prepared["status"] = "pending"
+				prepared["intent"] = value.Map{"operation_id": prepared["operation_id"], "request_hash": prepared["request_hash"]}
+				delete(prepared, "operation")
+				if err := storage.Write(path, prepared); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runner := func(ctx context.Context, id string, input plugin.Input) (value.Map, error) {
+				control, err := tasks.OpenWorkflow(loc, id, dir)
+				if err != nil {
+					return nil, err
+				}
+				engine := &Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r", Lifecycle: control}
+				runtime := Runtime{Engine: engine, Repository: engine.Repository, Locations: loc, Directory: dir, PR: pr, API: api}
+				runtime.Bind()
+				request := Request{ID: id, Invocation: config.Invocation{Skill: input.Skill, Instructions: input.Request, Options: input.Options}, Inputs: input.Inputs, ValidationProfile: input.SelectedValidation}
+				out, err := engine.Execute(ctx, request)
+				return value.Obj(value.Clone(out)), err
+			}
+			manager, err := plugin.New(ctx, loc, runner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = manager.Close(context.Background()) })
+			accepted, err := manager.Start(ctx, plugin.Input{Skill: publishSkill, PR: pr, Directory: dir, Request: "Publish the supplied exact PR title", Inputs: value.Map{"publication": value.Map{
+				"pr": pr, "kind": "edit-pr", "head": head, "base": base, "target": base, "fields": value.Map{"title": "accepted"},
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(accepted["id"])
+			first, err := manager.Wait(ctx, id, 10*time.Second)
+			if err != nil || first["state"] != "failed" {
+				t.Fatal(first, err)
+			}
+			if scenario != "recover" {
+				if sends.Load() != 0 {
+					t.Fatal("stale or uncertain authority sent a mutation", first)
+				}
+				return
+			}
+			if sends.Load() != 1 || !strings.Contains(value.String(first["error"]), "publication_uncertain") {
+				t.Fatal(first, sends.Load())
+			}
+			if _, err = manager.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
+				t.Fatal(err)
+			}
+			final, err := manager.Wait(ctx, id, 10*time.Second)
+			if err != nil || final["state"] != "succeeded" || sends.Load() != 1 {
+				t.Fatal(final, err, sends.Load())
+			}
+			result := value.Obj(value.Obj(value.Obj(final["result"])["report"])["publication"])
+			if result["status"] != "verified" || result["reused"] != true {
+				t.Fatal(result)
+			}
+		})
+	}
+}
+
+func TestMergeReviewAdmissionRejectsMutatingConfiguredStages(t *testing.T) {
+	t.Parallel()
+	engine := &Engine{}
+	for _, call := range []config.Invocation{{Skill: publishSkill}, {Skill: postReviewSkill}, {Skill: "dk-workflows:dk-pr-fix"}, {Skill: "test:custom", Role: "implementation"}} {
+		if err := validateMergeReviewer(engine, call); err == nil {
+			t.Fatal("merge review admitted a mutating assignment", call)
+		}
+	}
+	if err := validateMergeReviewer(engine, config.Invocation{Skill: "test:read-only", Role: "reviewer"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeReviewRetainsCleanIndependentVerification(t *testing.T) {
+	t.Parallel()
+	fixture := newFinalizerProofFixture(t)
+	r := fixture.runtime
+	ctx := context.Background()
+	git := func(args ...string) string {
+		t.Helper()
+		raw, err := tasks.Git(ctx, r.Directory, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	git("add", "parser.go", "other.go")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "Fixture for read-only merge review")
+	r.PR = "https://github.com/o/r/pull/9"
+	head, base := git("rev-parse", "HEAD"), strings.Repeat("b", 40)
+	title := "Original"
+	r.API = decisionAPI(func(_ context.Context, method, route string, payload value.Map) (any, error) {
+		switch {
+		case method == "GET" && route == "repos/o/r/pulls/9":
+			return value.Merge(handlerPull(head), value.Map{"html_url": r.PR, "number": 9, "draft": false, "title": title, "body": "Original body"}), nil
+		case method == "GET" && route == "repos/o/r/git/ref/heads/main":
+			return value.Map{"object": value.Map{"sha": base}}, nil
+		case method == "GET" && route == "repos/o/r/git/ref/heads/topic":
+			return value.Map{"object": value.Map{"sha": head}}, nil
+		case method == "GET" && (strings.HasPrefix(route, "repos/o/r/issues/9/comments?") || strings.HasPrefix(route, "repos/o/r/pulls/9/comments?") || strings.HasPrefix(route, "repos/o/r/pulls/9/reviews?")):
+			return []any{}, nil
+		case method == "POST" && route == "graphql" && strings.Contains(value.String(payload["query"]), "reviewThreads"):
+			thread := value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}
+			return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": r.PR, "headRefOid": head, "reviewThreads": thread}}}}, nil
+		default:
+			return nil, fmt.Errorf("unexpected or mutating GitHub call %s %s", method, route)
+		}
+	})
+	settings, err := r.Engine.Config.ScopePath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(settings, value.Map{"schema_version": 1, "skill_defaults": value.Map{configuredReviewersSkill: value.Map{"options": value.Map{
+		"reviewers": []any{value.Map{"skill": "dk-workflows:dk-code-simplify", "role": "reviewer"}},
+	}}}}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.inspect = func(request Request, report value.Map) {
+		if request.Role != "reviewer" || request.Inputs["analysis_only"] != true {
+			t.Fatal("merge reviewer lost the read-only role", request)
+		}
+		report["blockers"] = []any{}
+		if strings.HasSuffix(request.ID, "/verify") {
+			report["verified"], report["review_digest"] = true, request.Inputs["review_digest"]
+		}
+	}
+	request := Request{ID: "merge", Invocation: config.Invocation{Skill: publishSkill}, Inputs: value.Map{}}
+	approved := value.Map{"head": head, "base": base, "target": base}
+	proof, err := r.cleanMergeReview(ctx, request, approved)
+	if err != nil || !value.Text(proof["verification"]) || len(fixture.calls) != 2 {
+		t.Fatal(proof, err, fixture.calls)
+	}
+	reused, err := r.cleanMergeReview(ctx, request, approved)
+	if err != nil || !value.Equal(reused, proof) {
+		t.Fatal(reused, proof, err)
+	}
+	for id, calls := range fixture.calls {
+		if calls != 1 {
+			t.Fatal("repeated reusable clean review or independent verification", id, calls)
+		}
+	}
+	title = "Changed publication source"
+	stages, err := r.mergeReviewers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshed, err := r.mergeReviewSource(ctx, request, approved, stages)
+	if err != nil || refreshed == proof["source"] {
+		t.Fatal("changed PR metadata failed to invalidate review", refreshed, proof, err)
+	}
+}

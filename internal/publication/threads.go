@@ -8,7 +8,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-func (p GitHubPublisher) thread(ctx context.Context, request value.Map) (value.Map, error) {
+func (p GitHubPublisher) thread(ctx context.Context, request value.Map, checkHead bool) (value.Map, error) {
 	if !value.Text(request["thread"]) || !positive(request["parent"]) {
 		return nil, errors.New("verified thread and root comment identities required")
 	}
@@ -24,13 +24,21 @@ func (p GitHubPublisher) thread(ctx context.Context, request value.Map) (value.M
 	pull := value.Obj(node["pullRequest"])
 	comments := value.List(value.Obj(node["comments"])["nodes"])
 	resolved, valid := node["isResolved"].(bool)
-	if node["id"] != request["thread"] || !valid || !strings.EqualFold(value.String(pull["url"]), value.String(request["pr"])) || pull["headRefOid"] != request["head"] || len(comments) != 1 || !value.Equal(value.Obj(comments[0])["databaseId"], request["parent"]) {
+	if node["id"] != request["thread"] || !valid || !strings.EqualFold(value.String(pull["url"]), value.String(request["pr"])) || checkHead && pull["headRefOid"] != request["head"] || len(comments) != 1 || !value.Equal(value.Obj(comments[0])["databaseId"], request["parent"]) {
 		return nil, errors.New("thread identity, root, PR or reviewed head changed")
 	}
 	if request["publication_authority"] != nil && !resolved && node["viewerCanResolve"] != true {
 		return nil, errors.New("current GitHub actor cannot resolve the selected thread")
 	}
-	return value.Map{"thread": node["id"], "parent": request["parent"], "resolved": resolved}, nil
+	result := value.Map{"thread": node["id"], "parent": request["parent"], "resolved": resolved}
+	if request["publication_authority"] != nil && resolved {
+		resolver := value.Obj(node["resolvedBy"])["databaseId"]
+		if !positive(resolver) {
+			return nil, errors.New("current thread resolution actor is unavailable")
+		}
+		result["resolved_by"] = resolver
+	}
+	return result, nil
 }
 
 func (p GitHubPublisher) checkAnsweredThread(ctx context.Context, request value.Map) error {

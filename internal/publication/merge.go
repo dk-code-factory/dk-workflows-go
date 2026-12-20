@@ -53,7 +53,7 @@ func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull
 	response := value.Obj(raw)
 	status := value.Obj(value.Obj(value.Obj(response["data"])["repository"])["pullRequest"])
 	decision, present := status["reviewDecision"]
-	if response["errors"] != nil && !value.Equal(response["errors"], []any{}) || !strings.EqualFold(value.String(status["url"]), pull.URL) || status["headRefOid"] != pull.Head || status["baseRefOid"] != pull.BaseTip || status["mergeStateStatus"] != "CLEAN" || !present || decision != nil && decision != "APPROVED" {
+	if response["errors"] != nil && !value.Equal(response["errors"], []any{}) || !strings.EqualFold(value.String(status["url"]), pull.URL) || status["headRefOid"] != pull.Head || status["baseRefOid"] != pull.BaseTip || status["mergeStateStatus"] != "CLEAN" || !present || decision != nil && decision != "" && decision != "APPROVED" {
 		return nil, errors.New("GitHub has not verified current review and merge prerequisites")
 	}
 	snapshot, err := github.RoundSnapshot(ctx, p.API, pull)

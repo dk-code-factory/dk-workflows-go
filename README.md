@@ -31,7 +31,7 @@ Invoke a skill such as `$dk-workflows-go:dk-pr-iter`. A local checkout or extrac
 
 Both manifests start `dk-workflows plugin serve` directly through stdio, with no shell bootstrap, Python or JavaScript helper. Restart the host after installing/updating the executable so the MCP server uses the new binary. Plugin files and the binary must come from the same release. macOS supports deterministic controllers; native model leaves still require the SDK's Linux bindings.
 
-The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow`, `answer_workflow`, `inspect_setup`, `link_development_pr` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `validation`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`. Explicit [suggestion actions](docs/review-suggestions.md) support reviewed commits with CI observation and explicit finding dismissal; general publication and managed-edit workflows remain incomplete.
+The MCP interface is `start_workflow`, `workflow_status`, `wait_workflow`, `cancel_workflow`, `resume_workflow`, `answer_workflow`, `inspect_setup`, `link_development_pr` and `list_workflows`. Supply the original request, absolute checkout directory and optional explicit `pr`, `options`, `agent`, `validation`, `reuse_contract` and structured `inputs`. The Go frontend extracts an unambiguous PR URL when it is present only in the original request. Natural-language configuration/preference admission is not ported; those entries require an explicit structured `inputs.action`. Empty or explicit inspection/list requests can use the available read controllers. Read-only leaves use the same scoped configuration, native receipts and retained task claims as `run`. Explicit [suggestion actions](docs/review-suggestions.md) support reviewed commits with CI observation and explicit finding dismissal; [Authorized PR actions](docs/pr-publication.md) use an explicit publication request and the existing recovery journal.
 
 The Go server owns a FIFO queue with one workflow active at a time and the normal leaf concurrency within that workflow. Waiting cancels only waiting; use `cancel_workflow` to cancel accepted work. Closing the host cancels queued/running work cooperatively and preserves native receipts. Jobs are retained privately under `XDG_STATE_HOME/dk-workflows/v2/plugin-runs`, alongside the existing task namespace. Another session can inspect them; an active record whose owning server has disappeared becomes `interrupted`, never replayed automatically. After an uncertain start response, inspect `list_workflows` before submitting another request. Existing configuration, budgets and original results are not moved or reset.
 
@@ -333,8 +333,7 @@ the edit and returns `applied-needs-reconciliation` with its receipt. Editing an
 mark-ready boundary gates are independently exercisable foundations;
 compatible external-push integration and explicit initial draft creation are
 enabled. First-draft development now schedules the existing iteration plan;
-full local rounds, later general publication and readiness
-dispatch remain unavailable and block selected obligations that need them.
+full local rounds and readiness dispatch remain incomplete.
 
 Plugin manifests and thin skills are generated in Go from the embedded catalog:
 
@@ -467,7 +466,7 @@ The runner uses the upstream XDG locations rather than an application-local repl
 
 Unset XDG roots use the usual home-directory defaults. Relative XDG roots, malformed JSON, unsupported contracts and damaged original results produce errors. Reads do not reset state, restore empty finalizers or migrate history. Tests use isolated roots; development has not migrated your personal workflow stores. Existing checklist and unsupported recovery formats are deliberately blocked until their validators are ported.
 
-Commands include `task capture|inspect|start|record`, `preferences list|resolve|handoff|prepare|commit`, `ci evaluate`, and `publication list|show|prepare|reconcile`. Flags describe their JSON file inputs. Publication reconciliation is read-only: a pending/verified operation can be observed, and an unsent preparation cannot be marked dispatched. General publication dispatch remains withheld while complete workflow prerequisite gates are unported. The bounded `suggestion inspect|dismiss|prepare-dismiss|prepare|commit|reconcile` entry publishes reviewed suggestion commits with an exact branch-head comparison and CI observation. [Suggestion documentation](docs/review-suggestions.md) covers inputs, permissions, session configuration and recovery.
+Commands include `task capture|inspect|start|record`, `preferences list|resolve|handoff|prepare|commit`, `ci evaluate`, and `publication list|show|prepare|reconcile`. Flags describe their JSON file inputs. Publication reconciliation is read-only: a pending/verified operation can be observed, and an unsent preparation cannot be marked dispatched. Use the [standalone publication workflow](docs/pr-publication.md) to dispatch an explicit PR action and reconcile its retained authorization. The bounded `suggestion inspect|dismiss|prepare-dismiss|prepare|commit|reconcile` entry publishes reviewed suggestion commits with an exact branch-head comparison and CI observation. [Suggestion documentation](docs/review-suggestions.md) covers inputs, permissions, session configuration and recovery.
 
 ## Verification and delivery
 
@@ -576,7 +575,7 @@ verified issue alternatives. Source effects use durable task intents and observe
 receipts before entering the workspace ownership chain. Interrupted application
 is reconciled by reads before workspace admission. Owned commit preparation and
 explicit initial draft publication have their own controller boundaries;
-readiness and general publication orchestration remain unavailable. Linked PR workspaces now
+the mark-ready transition remains separate work. Linked PR workspaces now
 integrate compatible external head/base changes at editing, CI, publication and
 readiness boundaries, with scoped conflict repair and journaled integration-merge
 pushes under original permissions. See [external integration](docs/external-integration.md)
@@ -625,5 +624,5 @@ journal; thread resolution additionally needs its own permission and an observed
 verified reply. Own metadata/reply effects refresh affected decision maintenance
 under its original task and allowances before iteration acceptance. Unchanged
 siblings reuse their originals on restart. See
-[feedback and selected finalizers](docs/feedback-finalizers.md). General
-publication dispatch and the final mark-ready gate remain separate work.
+[feedback and selected finalizers](docs/feedback-finalizers.md). The final
+mark-ready gate remains separate work.

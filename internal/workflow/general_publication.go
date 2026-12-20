@@ -78,7 +78,7 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 	raw := value.Obj(request.Inputs["publication"])
 	if original.PR != r.PR || original.Skill != request.Invocation.Skill || original.Request != request.Invocation.Instructions ||
 		!value.Text(original.Request) || original.Inputs["analysis_only"] == true || !value.Equal(raw, original.Inputs["publication"]) ||
-		!value.Equal(original.Options, request.Invocation.Options) {
+		!value.Equal(value.Merge(original.Options, value.Map{}), value.Merge(request.Invocation.Options, value.Map{})) {
 		return Outcome{ID: request.ID}, errors.New("explicit publication authority differs from the original workflow request")
 	}
 	kind, err := explicitPublicationPayload(r.PR, raw)
@@ -143,13 +143,14 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
-		approved["access_proof"], approved["owner_policy"] = value.MustDigest(access), owner
+		approved["access_proof"], approved["owner_policy"], approved["actor_id"] = value.MustDigest(access), owner, access["actor"]
 	} else {
 		owner = value.String(approved["owner_policy"])
 	}
 	adapter.Authorize = publication.ConfigAuthorization(r.Engine.Config, owner, r.Repository, r.Engine.Upstream, nil)
 	adapter.Guard = func(call context.Context, operation value.Map, verified bool) error {
-		a := value.Obj(value.Obj(operation["request"])["approved"])
+		record := value.Obj(operation["request"])
+		a := value.Obj(record["approved"])
 		if !value.Equal(a["publication_authority"], authority) || a["kind"] != kind ||
 			!publicationPayloadMatches(raw, a) {
 			return errors.New("journaled payload differs from authorized publication")
@@ -159,7 +160,7 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 			return err
 		}
 		currentOwner, err := r.publicationOwner(access)
-		if err != nil || owner != currentOwner || a["access_proof"] != value.MustDigest(access) {
+		if err != nil || owner != currentOwner || !value.Equal(a["actor_id"], access["actor"]) || a["access_proof"] != value.MustDigest(access) {
 			return errors.Join(err, errors.New("publication actor, policy owner or source access changed"))
 		}
 		if !verified || kind != "merge-pr" {
@@ -171,6 +172,22 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 				return errors.New("reviewed PR head, base or target changed before publication")
 			}
 		}
+		if kind == "merge-pr" {
+			proof := value.Obj(value.Obj(record["expected"])["clean_review"])
+			if !value.Text(proof["source"]) || !value.Text(proof["review"]) || !value.Text(proof["verification"]) {
+				return errors.New("retained current clean review and independent verification required for merge")
+			}
+			if !verified {
+				reviewers, err := r.mergeReviewers()
+				if err != nil {
+					return err
+				}
+				current, err := r.mergeReviewSource(call, request, a, reviewers)
+				if err != nil || proof["source"] != current {
+					return errors.Join(err, errors.New("merge review source changed; refresh the affected review evidence"))
+				}
+			}
+		}
 		return r.checkPublicationAction(call, request, a, access)
 	}
 	if operation == nil {
@@ -178,9 +195,21 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
+		if kind == "merge-pr" {
+			expected["clean_review"], err = r.cleanMergeReview(ctx, request, a)
+			if err != nil {
+				return Outcome{ID: request.ID}, err
+			}
+		}
 		operation, err = journal.Prepare(ctx, kind, r.PR, expected, a)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
+		}
+	} else if kind == "merge-pr" && operation["status"] == "prepared" {
+		expected := value.Obj(value.Obj(operation["request"])["expected"])
+		current, err := r.cleanMergeReview(ctx, request, approved)
+		if err != nil || !value.Equal(expected["clean_review"], current) {
+			return Outcome{ID: request.ID, Report: value.Map{"publication_operation": operation["operation"]}}, errors.Join(err, errors.New("retained merge review and verification no longer match"))
 		}
 	}
 	path := value.String(operation["operation"])
@@ -205,7 +234,7 @@ func publicationPayloadMatches(raw, approved value.Map) bool {
 			continue
 		}
 		switch key {
-		case "publication_authority", "access_proof", "owner_policy", "actor", "existing_reply":
+		case "publication_authority", "access_proof", "owner_policy", "actor", "actor_id", "existing_reply", "existing_review":
 		case "method":
 			if raw["kind"] != "merge-pr" || item != "merge" && item != "squash" {
 				return false
