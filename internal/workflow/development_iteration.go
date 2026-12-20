@@ -46,6 +46,10 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	if err = r.Engine.Preflight(child); err != nil {
 		return blocked(nil), err
 	}
+	ctx, err = r.readinessValidationContext(ctx, request, original, pin)
+	if err != nil {
+		return blocked(nil), err
+	}
 	workCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	guard := &developmentStopGuard{control: r.Engine.Lifecycle, id: request.ID, original: original, cancel: cancel}
