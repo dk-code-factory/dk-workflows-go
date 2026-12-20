@@ -465,9 +465,24 @@ class Exercise:
                 return status
         raise FixtureError("Workflow deadline expired. Resume the retained ID.")
 
-    def resume(self, key, run):
+    def resume(self, key, run, explicit=False):
         status = self.status(key, run, wait=False)
-        self.client.tool("resume_workflow", id=run, retry=status.get("state") in {"failed", "blocked"})
+        state = status.get("state")
+        params = {"id": run, "retry": state in {"failed", "blocked"}}
+        if explicit:
+            if state == "succeeded" and self.args.recover is None:
+                return
+            require(state == "interrupted" or params["retry"],
+                    "The original fixture workflow is unavailable for continuation.")
+            if self.args.recover is not None:
+                params["recover"] = self.args.recover
+        self.client.tool("resume_workflow", **params)
+
+    def continue_retained(self, key):
+        row = self.state["workflows"].get(key, {})
+        run = row.get("id", "")
+        require(RUN.fullmatch(run), "Continuation requires the original confirmed fixture workflow ID.")
+        self.resume(key, run, explicit=True)
 
     def events(self, run, kind):
         path = self.cell / "observations.jsonl"
@@ -527,6 +542,10 @@ class Exercise:
     def run_ci(self):
         barrier_path = self.cell / "draft-barrier.json"
         self.open(hold=not barrier_path.exists())
+        if self.args.continue_workflow:
+            require(not barrier_path.exists() or self.state["evidence"].get("interrupted"),
+                    "The draft barrier has no verified interruption. Inspect the original effect before continuing.")
+            self.continue_retained("development")
         run = self.start("development", "dk-develop",
             "Correct answer() to return 2. For the first published draft, keep answerLabel() unchanged "
             "so its current GitHub CI run can demonstrate the fixture's known label failure. "
@@ -555,8 +574,7 @@ class Exercise:
         require(self.state["evidence"].get("interrupted"), "The draft barrier was observed but process interruption is unverified.")
         before = self.state["evidence"]["draft_barrier"]
         status = self.status("development", run, wait=False)
-        if status.get("state") in {"interrupted", "queued", "running"} or (
-                status.get("state") in {"failed", "blocked"} and self.args.continue_workflow):
+        if status.get("state") in {"interrupted", "queued", "running"}:
             self.resume("development", run)
         status = self.terminal("development", run)
         native = self.receipts(run)
@@ -729,6 +747,10 @@ class Exercise:
                     for key in ("provider", "connection", "operation", "scope")), "Source requirement fields are missing.")
         absent = {**connector, "connection": "fixture-absent-source"}
         self.open()
+        if self.args.continue_workflow:
+            evidence = self.state["evidence"]
+            require("missing_source" not in evidence, "The source baseline and missing-source exercise are already recorded.")
+            self.continue_retained("sources-missing" if "sources_before" in evidence else "sources")
         reviewers = [
             {"instructions": "Read the registered document and retain the returned version and content evidence.",
              "integrations": [document], "role": "reviewer", "required": True},
@@ -949,10 +971,15 @@ def main():
                               help="observe connector revocation after the changed document is accepted")
     parser.add_argument("--flake-phase", choices=("inspect", "current", "withdrawn"), default="inspect")
     parser.add_argument("--continue-workflow", action="store_true",
-                        help="explicitly retry the existing failed or blocked development workflow")
+                        help="resume or retry the original managed CI or source-baseline workflow")
+    parser.add_argument("--recover", help="matching active native claim ID from the original private store")
     args = parser.parse_args()
     if args.scenario != "sources" and (args.sources_changed or args.sources_revoked):
         parser.error("Source phase options require --scenario sources.")
+    if args.continue_workflow and (args.scenario not in {"ci", "sources"} or args.sources_changed or args.sources_revoked):
+        parser.error("--continue-workflow requires a managed CI or source-baseline scenario.")
+    if args.recover is not None and (not args.continue_workflow or not RUN.fullmatch(args.recover)):
+        parser.error("--recover requires --continue-workflow and the exact 32-character claim ID.")
     exercise = None
     try:
         config, model = admit(args)

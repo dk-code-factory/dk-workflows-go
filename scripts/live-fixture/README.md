@@ -82,8 +82,13 @@ environment, retained workflow IDs, and compact observed evidence. A phase
 waiting for an authorized input change reports `partial`. An authorization,
 transport, evidence, or model failure stops the run. A recorded start without
 a response is not sent again. Inspect the private Go store to identify its
-original run. Continue a failed or blocked development run only after
-reviewing that run's retained state and supplying `--continue-workflow`.
+original run. To continue interrupted or blocked managed CI or source
+baseline work, reuse the same cell and pass `--continue-workflow` after
+inspecting its retained state. If the private store still has an active
+native claim for that run, supply its exact ID with `--recover`. An
+unconfirmed start cannot be continued by the driver. If the managed CI
+driver recorded the draft response but did not verify the deliberate
+interruption, inspect that effect before attempting any continuation.
 The standalone restricted command uses the remaining scenario timeout for
 repository preparation and the selected leaf. When that deadline expires,
 the driver cancels the Go process and gives it time to retain any terminal
@@ -107,12 +112,13 @@ the boundary it exercised.
 | Operator authorization, environment isolation, unconfirmed start, retained receipt and attempt checks | Offline driver tests passed. |
 | Fixture regression, tagged and default Go builds | Verified offline. The default build excludes the fixture hooks. |
 | Codex restricted assignment and selected test | The dedicated native runtime required sign-in. Its supported device and browser sign-in attempts ended without authentication. The restricted leaf and selected test remain unverified. |
-| Claude restricted assignment and selected test | Authenticated Sonnet and Haiku requests produced native repository-decision prerequisite receipts. One run completed area planning before the driver's previous deadline interrupted discovery. The longer run stopped when its area-planning report exceeded the 8 KiB acceptance bound. The restricted leaf and selected test remain unverified. |
+| Claude restricted assignment and selected test | Authenticated Sonnet and Haiku requests produced native repository-decision prerequisite receipts. The latest run completed area planning and one discovery interval. The next interval exceeded the 8 KiB acceptance limit even after JSON compaction. The restricted leaf and selected test remain unverified. |
 | Live GitHub CI wait | `dk-ci` observed the same PR head `e3344cf92c4faa5cd05a7101689ff25862048106` while Actions attempt 2 was queued and reported its successful `Live fixture test` check after 22.2 seconds. [Actions attempt 2](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public/actions/runs/50590496554/attempts/2) |
-| Managed interruption and publication recovery | The first Claude CI request stopped before admission due to the fixture's initial Git environment. No fixture draft or branch appeared. Live repair, the original draft response reconciliation and the final ready PR remain unverified for both providers. |
+| Managed interruption and publication recovery | After the fixture Git setup was corrected, Claude runs stopped before implementation on malformed discovery scope fields and prose surrounding an area-planning report. Neither run created its fixture draft or branch. Live repair, the original draft response reconciliation and the final ready PR remain unverified for both providers. |
 | Current and withdrawn flake evidence | The Go controller identified the one failing fixture test at attempt 1, then reverified the maintainer declaration. After withdrawal, the same test, head and attempt remained failed and lost the flake classification. [Actions attempt 1](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public/actions/runs/50590496554/attempts/1) |
 | Live documentation and connector access | The production Go integration broker read a scoped HTTPS document and authenticated MCP resource. An unregistered connection returned `missing`. After a content change the old proof returned `needs-refresh`, and the new proof and unaffected connector were readable. Revoking that connector returned `permission-denied` for both retained and fresh reads. The scoped document remained readable. |
 | Native source review and same-run refresh | An authenticated Claude retest accepted the maintenance report, then stopped when a discovery report exceeded the 8 KiB acceptance bound. The live reviewer baseline, same-run refresh and sibling reuse remain unverified. An offline workflow test covers same-run selective refresh. |
+| Claude structured repository investigation | Offline SDK tests cover schema admission, scope types, the 8 KiB bound, and receipt reuse. The updated provider path still needs an opted-in live run. |
 
 Run the driver checks without network access.
 

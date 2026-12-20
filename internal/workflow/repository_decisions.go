@@ -81,19 +81,35 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	}
 	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
 	request.Invocation.Agent = w.Agent
-	request.Invocation.Instructions += " " + investigationResponseInstructions(phase)
+	provider, _ := worker.selection(request)
+	if provider == agents.Claude {
+		request.nativeOutputSchema = investigationOutputSchema(phase)
+	}
+	executionContract := "repository-decisions-v1"
+	if request.nativeOutputSchema != nil {
+		executionContract = tasks.StructuredInvestigationVersion
+	}
+	request.Invocation.Instructions += " " + investigationResponseInstructions(phase, request.nativeOutputSchema != nil)
 	if phase == "plan-areas" {
 		request.Invocation.Instructions += areaPlanningSourceInstructions(input["intervals"])
 	}
 	if phase == "maintenance" {
 		request.Invocation.Instructions += ` Read the exact inputs.source proof handle using read_decision_proof({"id":"<inputs.source>","offset":0}); follow next_offset until no pages remain. Use the captured source.id and source.sha256 from the proof, and actual evidence for any candidate or question. A PR description of test setup, ordinary feature description, routine edit, or a possible ambiguity alone does not establish a non-obvious repository decision or an unresolved material question. If this conversation provides no candidates or questions, return explicit empty candidates and questions arrays.`
 	}
-	if phase == "plan-areas" || phase == "discover" || phase == "maintenance" {
+	switch {
+	case phase == "discover" && request.nativeOutputSchema != nil:
+		request.decodeNativeReport = decodeClaudeDiscoveryReport
+	case request.nativeOutputSchema != nil && (phase == "origins" || phase == "verify" || phase == "reconcile"):
+		request.decodeNativeReport = decodeClaudeCandidateReview
+	case phase == "plan-areas" || phase == "discover" || phase == "maintenance":
 		request.decodeNativeReport = func(text string) (value.Map, error) {
 			return decodeInvestigationReport(text, phase)
 		}
 	}
 	request.Invocation.Instructions += " Decision scope objects require statement and clauses. Each clause supports paths [{kind:file|directory|glob,path:repository-relative}], areas [{id,revision}], conditions, exclusions (path selectors), excluded_conditions, branches, versions, and an explicitly justified repository_wide boolean. Dimensions combine with AND; clauses combine with OR. Evidence locations never automatically become selectors."
+	if phase == "discover" || phase == "maintenance" {
+		request.Invocation.Instructions += " In candidate sources, counterevidence and historical_sources, use only exact captured source IDs. Omit optional source lists when no such proof exists. Never put an explanation or a missing-evidence claim in a source list. Report relevant gaps in the summary or a material question."
+	}
 	request.Validate = func(report value.Map) error { return validateInvestigationReport(w.Store, phase, report) }
 	store, err := tasks.NewRepository(w.Locations, w.Store.Repository, w.Directory)
 	if err != nil {
@@ -104,7 +120,10 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		if err != nil {
 			return nil, err
 		}
-		consumed := value.Map{"phase": phase, "input": input, "policy": w.Store.Policy, "agent": worker.ExecutionIdentity(r, "repository-decisions-v1")}
+		consumed := value.Map{"phase": phase, "input": input, "policy": w.Store.Policy, "agent": worker.ExecutionIdentity(r, executionContract)}
+		if r.nativeOutputSchema != nil {
+			consumed["output_schema"] = value.MustDigest(r.nativeOutputSchema)
+		}
 		if setup != nil {
 			consumed["repository_setup"] = setup
 		}
@@ -123,7 +142,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 				return nil, err
 			}
 		}
-		return value.Map{"subject_kind": "repository", "repository": w.Store.Repository, "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": config.RepoDecisions, "resources": value.Map{"runtime": exe}}, "instructions": value.Map{}, "inputs": value.Map{"investigation": file}, "options": value.Map{}, "cacheable": value.String(worker.ExecutionIdentity(r, "repository-decisions-v1")["model"]) != "", "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "repository-decisions-v1", "passes": []any{}}}, ctx.Err()
+		return value.Map{"subject_kind": "repository", "repository": w.Store.Repository, "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": config.RepoDecisions, "resources": value.Map{"runtime": exe}}, "instructions": value.Map{}, "inputs": value.Map{"investigation": file}, "options": value.Map{}, "cacheable": value.String(worker.ExecutionIdentity(r, executionContract)["model"]) != "", "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": executionContract, "passes": []any{}}}, ctx.Err()
 	}
 	start := w.Start
 	reservation := activeNativeReservation(ctx, nativeCapacityOwner(base))
@@ -187,24 +206,42 @@ func areaPlanningSourceInstructions(raw any) string {
 	return instructions
 }
 
-func investigationResponseInstructions(phase string) string {
+func investigationResponseInstructions(phase string, structured bool) string {
 	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Start the final response with { and finish with }. Include a boolean complete, a one-sentence summary string, and JSON arrays findings and evidence. Use an empty array when there are no entries. Do not repeat phase-specific results in the summary or findings."
+	if structured {
+		format = "Submit the final result using the native structured output schema. Keep the summary to one sentence. Put concise standalone statements in findings and only exact broker proof handles in evidence. Use empty arrays when they would only repeat phase fields."
+		switch phase {
+		case "discover":
+			format = "Submit the final result using the native structured output schema. Use only a short progress or blocker summary. Put every material statement and exact proof handle in its candidate or boundary. A candidate needs non-obvious behavior supported by the assigned interval itself. Put a genuinely split path in boundaries with its proof handles."
+		case "origins", "verify", "reconcile":
+			format = "Submit only the fields in this phase's native structured output schema. Use a short progress or blocker summary. Cite exact captured source IDs in sources or counterevidence. Include only material unresolved questions, each as an object with text, kind (boundary, intent or contradiction), any related decision IDs in decisions and exact proof handles in proofs. If there are none, omit questions or return an empty array. Never replace an unresolved question with a conclusion."
+		}
+	}
 	var phaseFields string
 	switch phase {
 	case "plan-areas":
 		phaseFields = `Include the top-level areas array. Each area's revision is a JSON integer (1 for a new area). aliases, includes, commonly_confused_behavior, anchors and related are arrays of strings. Group closely related behavior with the same boundary. Keep each description and boundary concise. Include optional aliases, anchors or related areas only when they materially distinguish that area. Anchors are actual repository-relative paths, and related contains known area IDs. Example of the object shape only: {"id":"example-area","revision":1,"name":"Example area","description":"Behavior supported by the inventory","aliases":[],"includes":["In-scope behavior"],"commonly_confused_behavior":["Nearby out-of-scope behavior"],"anchors":["example.go"],"related":[]}. Replace all example values with observed evidence. Use an empty areas array if none are supported, and report incomplete if distinct material areas cannot fit within the 8 KB response budget.`
 	case "discover":
-		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Use one concise sentence per candidate text field and only selectors essential to its applicability. Include all material evidence and report incomplete if it cannot fit within the 8 KB response budget."
+		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Each boundary identifies a materially split path with a concise text, kind, decision references and proof handles. Evaluate only the exact assigned source interval. Consult related proof only to resolve a materially split path. Ordinary tests, documentation and implementation patterns are insufficient by themselves. Use one concise sentence per candidate text field and only selectors essential to its applicability. Completion covers the analysis of the assigned interval and reporting all its material candidates and boundaries. Capture genuinely unresolved historical intent or related call paths as material boundaries for the later investigator. Report incomplete if required interval evidence cannot be assessed or the material report cannot fit within the 8 KB response budget."
 	case "maintenance":
 		phaseFields = "Include top-level candidates and questions arrays."
 	case "verify":
 		phaseFields = "Include a top-level supported boolean and a nonempty explanation string."
+		if structured {
+			phaseFields = "For a complete assessment provide supported and a nonempty explanation. Report supported=false when the constraint is unsupported. When establishing authority provide the exact authority_source and authority_quote. List replaced_sources only after independently establishing the same intent from current proof."
+		}
 	case "boundary":
 		phaseFields = "Include a top-level settled boolean, an explanation string, and a sources array."
 	case "origins":
 		phaseFields = "Include a top-level sources array."
+		if structured {
+			phaseFields = "For complete origins provide sources, which may be empty when you find no captured supporting source. Find historical authority for this exact candidate. Leave independent verification and replacement to their separate phases."
+		}
 	case "reconcile":
 		phaseFields = "Include a top-level questions array."
+		if structured {
+			phaseFields = "For an explicit scoped replacement, provide supersedes, supersession_source and the exact supersession_quote. Preserve unresolved material questions and unaffected choices."
+		}
 	case "semantic-search":
 		phaseFields = "Include a top-level matched_ids array."
 	default:
@@ -287,6 +324,18 @@ func validateInvestigationReport(store *decisions.Store, phase string, report va
 			}
 			if err := d.Scope.Validate(c); err != nil {
 				return err
+			}
+			// Go installs the primary source when it applies this report. The
+			// other source references flow through from the proposed candidate.
+			for _, id := range d.Counterevidence {
+				if _, ok := c.Sources[id]; !ok {
+					return errors.New("candidate counterevidence references an uncaptured source")
+				}
+			}
+			for _, id := range d.HistoricalSources {
+				if _, ok := c.Sources[id]; !ok {
+					return errors.New("candidate historical evidence references an uncaptured source")
+				}
 			}
 		}
 	case "verify":

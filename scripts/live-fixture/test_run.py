@@ -23,7 +23,8 @@ class FixtureTests(unittest.TestCase):
                        "repository": "github.com/example/fixture", "models": {"codex": "gpt-fixture"}}
         self.args = SimpleNamespace(config=path / "config.json", root=path / "isolated", runtime=path,
             binary=path / "binary", provider="codex", scenario="restricted", timeout=60,
-            authorize="codex:restricted:github.com/example/fixture")
+            authorize="codex:restricted:github.com/example/fixture", continue_workflow=False, recover=None,
+            sources_changed=False, sources_revoked=False)
         self.args.binary.touch(mode=0o700)
         save(self.args.config, self.config)
 
@@ -103,6 +104,49 @@ class FixtureTests(unittest.TestCase):
         exercise.client.tool.assert_called_once()
         evidence = private_object(exercise.state_path)["evidence"]["start_error"]
         self.assertEqual(evidence, {"assignment": "key", "response": "Denied [redacted]"})
+
+    def test_pre_draft_continuation_recovers_original_without_start_or_retry(self):
+        self.args.scenario = "ci"
+        self.args.continue_workflow = True
+        self.args.recover = "b" * 32
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        run = "a" * 32
+        exercise.state = {"workflows": {"development": {"id": run}}, "evidence": {}}
+        exercise.client = Mock()
+        with patch.object(exercise, "open") as open_client, patch.object(
+                exercise, "status", side_effect=[{"state": "interrupted"}, {"state": "failed"}]):
+            with self.assertRaisesRegex(FixtureError, "before the attributable draft"):
+                exercise.run_ci()
+        open_client.assert_called_once_with(hold=True)
+        exercise.client.tool.assert_called_once_with("resume_workflow", id=run, retry=False, recover=self.args.recover)
+
+    def test_explicit_continuation_refuses_an_unconfirmed_start(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        exercise.state = {"workflows": {"development": {"state": "start-intent"}}, "evidence": {}}
+        exercise.client = Mock()
+        with self.assertRaisesRegex(FixtureError, "original confirmed fixture workflow ID"):
+            exercise.continue_retained("development")
+        exercise.client.tool.assert_not_called()
+
+    def test_source_continuation_retries_original_missing_source_workflow(self):
+        self.args.scenario = "sources"
+        self.args.continue_workflow = True
+        here = Path(__file__).resolve().parent
+        registry = self.args.config.parent / "integrations.json"
+        save(registry, read(here / "integrations.example.json"))
+        config = read(here / "settings.example.json")
+        config["registry"] = str(registry)
+        exercise = Exercise(self.args, config, "gpt-fixture")
+        baseline, missing = "a" * 32, "b" * 32
+        exercise.state = {"workflows": {"sources": {"id": baseline}, "sources-missing": {"id": missing}},
+                          "evidence": {"sources_before": {"native": {}}}}
+        exercise.client = Mock()
+        with patch.object(exercise, "open"), patch.object(exercise, "status", return_value={"state": "blocked"}), \
+                patch.object(exercise, "terminal", return_value={"state": "blocked"}), \
+                patch.object(exercise, "receipts", return_value={}), patch("run.verify_missing_source", return_value={}), \
+                patch.object(exercise, "persist"):
+            self.assertFalse(exercise.run_sources())
+        exercise.client.tool.assert_called_once_with("resume_workflow", id=missing, retry=True)
 
     def test_standalone_uses_scenario_deadline_and_retains_timeout(self):
         exercise = Exercise(self.args, self.config, "gpt-fixture")

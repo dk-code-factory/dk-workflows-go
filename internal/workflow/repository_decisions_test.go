@@ -175,12 +175,157 @@ func TestBoundedAssignmentRejectsOversizedInstructionsBeforeNativeWork(t *testin
 		calls.Add(1)
 		return agents.Response{}, nil
 	})}
-	_, err := w.Execute(context.Background(), Request{Role: "repository-decision-discover", Invocation: config.Invocation{Instructions: strings.Repeat("x", decisions.MaxContext), Options: value.Map{}}})
-	if err == nil || calls.Load() != 0 {
-		t.Fatal(err, calls.Load())
+	for _, request := range []Request{
+		{Role: "repository-decision-discover", Invocation: config.Invocation{Instructions: strings.Repeat("x", decisions.MaxContext), Options: value.Map{}}},
+		{Role: "repository-decision-discover", Invocation: config.Invocation{Options: value.Map{}},
+			nativeOutputSchema: value.Map{"type": "object", "description": strings.Repeat("x", decisions.MaxContext)}},
+	} {
+		if _, err := w.Execute(context.Background(), request); err == nil || calls.Load() != 0 {
+			t.Fatal(err, calls.Load())
+		}
 	}
 }
-func TestDecisionInvestigatorRequestsRawPhaseOutput(t *testing.T) {
+func TestDecisionInvestigatorRetainsClaudeStructuredPhaseOutput(t *testing.T) {
+	t.Parallel()
+	const raw = `{"complete":true,"summary":"Found one bounded area.","findings":[],"evidence":[],"areas":[{"id":"exact-area","revision":1,"name":"Exact area","description":"Bounded fixture behavior","includes":["Fixture behavior"],"commonly_confused_behavior":[],"anchors":["fixture.go"]}]}`
+	for name, original := range map[string]string{
+		"empty text":         "",
+		"contradictory text": `{"complete":true,"summary":"No areas.","findings":[],"evidence":[],"areas":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+					calls.Add(1)
+					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema("plan-areas")) {
+						return agents.Response{}, fmt.Errorf("missing exact native schema")
+					}
+					for _, instruction := range []string{"native structured output schema", "top-level areas array", `"revision":1`, `"commonly_confused_behavior":[`, `decision_source({"offset":12,"path":"fixture.go"})`} {
+						if !strings.Contains(request.Agent.Instructions, instruction) {
+							return agents.Response{}, fmt.Errorf("missing plan-areas output instruction %q", instruction)
+						}
+					}
+					return agents.Response{Text: original, Structured: json.RawMessage(raw)}, nil
+				}),
+			}
+			input := value.Map{"intervals": []decisions.Interval{{Path: "fixture.go", Start: 12}}}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			report, err := investigator.Investigate(ctx, "plan-areas", input)
+			if err != nil || len(value.List(report["areas"])) != 1 || !value.Text(report["execution_evidence"]) {
+				t.Fatal("structured plan-areas receipt unavailable", report, err)
+			}
+			receiptPath := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", value.String(report["execution_evidence"])+".json")
+			receipt, err := storage.Read(receiptPath)
+			native := value.Obj(receipt["result"])
+			wantStructured, _ := value.Object([]byte(raw))
+			if err != nil || native["text"] != original || !value.Equal(native["structured"], wantStructured) {
+				t.Fatal("the receipt did not retain both native outputs", err)
+			}
+			investigator.Start.ReuseOnly = true
+			reused, err := investigator.Investigate(ctx, "plan-areas", input)
+			if err != nil || !value.Equal(reused["areas"], report["areas"]) || calls.Load() != 1 {
+				t.Fatal("retained report was not revalidated and reused", reused, err, calls.Load())
+			}
+
+			repoTasks, err := tasks.NewRepository(loc, store.Repository, checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := repoTasks.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			assignment := investigationID("plan-areas", input)
+			key := tasks.Key(repoTasks.Subject, assignment, config.RepoDecisions, value.Map{})
+			entry := value.Obj(value.Obj(manifest["entries"])[key])
+			components := value.Obj(entry["components"])
+			pin := value.Obj(value.Obj(components["inputs"])["investigation"])
+			captured, err := storage.Read(filepath.Join(repoTasks.Root, "inputs", value.String(pin["sha256"])+".json"))
+			if err != nil || captured["output_schema"] != value.MustDigest(investigationOutputSchema("plan-areas")) {
+				t.Fatal("captured input lacks exact schema digest", err)
+			}
+			alteredInput := value.Merge(captured, value.Map{"output_schema": value.MustDigest(value.Map{"type": "object"})})
+			alteredComponents := value.Merge(components, value.Map{"inputs": value.Map{
+				"investigation": value.Map{"sha256": value.MustDigest(alteredInput)},
+			}})
+			alteredCapture := tasks.Capture{Key: key, Components: alteredComponents, Fingerprint: value.MustDigest(alteredComponents), Cacheable: true}
+			if description := repoTasks.Describe(alteredCapture, entry); description["reason"] != "changed_inputs" || description["reusable"] != false {
+				t.Fatal("changed output schema could reuse the original result", description)
+			}
+			for _, change := range []value.Map{{"text": original + " altered"}, {"structured": value.Map{"complete": false}}} {
+				changed := value.Merge(receipt, value.Map{"result": value.Merge(native, change)})
+				if err := storage.Write(receiptPath, changed); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := investigator.Investigate(ctx, "plan-areas", input); err == nil || !strings.Contains(err.Error(), "invalid retained native evidence") || calls.Load() != 1 {
+					t.Fatal("altered native receipt was reused or replayed", err, calls.Load())
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeStructuredInvestigationRejectsMissingInvalidOrOverlongResults(t *testing.T) {
+	t.Parallel()
+	const text = `{"complete":true,"summary":"No new decisions.","findings":[],"evidence":[],"candidates":[],"boundaries":[]}`
+	const compact = `{"complete":true,"summary":"No new decisions.","candidates":[],"boundaries":[]}`
+	const candidate = `{"id":"one","constraint":"Keep test deterministic.","rationale":"Fixture requirement.","unsafe_simplification":"Removing the guard.","consequence":"Test no longer detects the defect.","scope":{"statement":"Go test fixture","clauses":[{"paths":[{"kind":"file","path":"answer_test.go"}],"conditions":{"run":"unit"}}]},"sources":[]}`
+	tests := []struct {
+		name, output string
+	}{
+		{name: "missing structured output"},
+		{name: "wrong condition type", output: strings.Replace(compact, `"candidates":[]`, `"candidates":[`+candidate+`]`, 1)},
+		{name: "duplicate presentation arrays", output: text},
+		{name: "missing boundaries", output: strings.Replace(compact, `,"boundaries":[]`, "", 1)},
+		{name: "over budget", output: strings.Replace(compact, "No new decisions.", strings.Repeat("x", 8192), 1)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var native agents.Result
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema("discover")) {
+						return agents.Response{}, fmt.Errorf("missing exact discovery schema")
+					}
+					return agents.Response{Text: text, Structured: json.RawMessage(tc.output)}, nil
+				}),
+				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
+			}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			report, err := investigator.Investigate(ctx, "discover", value.Map{})
+			if err == nil || report != nil || native.TaskID == "" {
+				t.Fatal("invalid structured result accepted or native task was not observed", report, err, native.TaskID)
+			}
+			path := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", native.TaskID+".json")
+			receipt, err := storage.Read(path)
+			data, marshalErr := json.Marshal(native)
+			retained, decodeErr := value.Object(data)
+			if err != nil || marshalErr != nil || decodeErr != nil || !value.Equal(receipt["result"], retained) {
+				t.Fatal("invalid or overlong native result receipt was not preserved", err, marshalErr, decodeErr)
+			}
+		})
+	}
+}
+
+func TestClaudeDiscoveryRetainsDenseCandidatesAndBoundaries(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -190,36 +335,265 @@ func TestDecisionInvestigatorRequestsRawPhaseOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Match the size and record counts of the rejected live report without
+	// copying live output into the test. Candidate and boundary bytes must all
+	// survive the new transport.
+	const proof = "captured-source"
+	candidates := make([]any, 0, 5)
+	for i := 0; i < 5; i++ {
+		candidates = append(candidates, value.Map{
+			"id": fmt.Sprintf("scope-%d", i), "constraint": strings.Repeat("c", 205),
+			"rationale": strings.Repeat("r", 440), "unsafe_simplification": strings.Repeat("u", 172),
+			"consequence": strings.Repeat("x", 210), "sources": []string{proof},
+			"scope": value.Map{"statement": strings.Repeat("s", 76), "clauses": []value.Map{{
+				"paths": []value.Map{{"kind": "file", "path": "answer_test.go"}}, "conditions": []string{"fixture test"},
+			}}},
+		})
+	}
+	boundaries := []any{
+		value.Map{"kind": "boundary", "text": strings.Repeat("b", 450), "decisions": []string{"scope-0"}, "proofs": []string{proof}},
+		value.Map{"kind": "contradiction", "text": strings.Repeat("q", 450), "decisions": []string{"scope-1"}, "proofs": []string{proof}},
+	}
+	original := value.Map{"complete": true, "summary": "Discovered five constraints and two questions.", "candidates": candidates, "boundaries": boundaries}
+	raw, err := value.Canonical(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := value.Canonical(value.Merge(original, value.Map{"findings": []string{strings.Repeat("f", 1450)}, "evidence": []string{strings.Repeat("e", 190)}}))
+	if err != nil || len(raw) < 7300 || len(raw) > decisions.PageBytes || len(legacy) <= decisions.PageBytes {
+		t.Fatal("fixture does not exercise the measured transport overhead", len(raw), len(legacy), err)
+	}
 	var calls atomic.Int32
-	const raw = `{"complete":true,"summary":"Found one bounded area.","findings":[],"evidence":[],"areas":[{"id":"exact-area","revision":1,"name":"Exact area","description":"Bounded fixture behavior","includes":["Fixture behavior"],"commonly_confused_behavior":[],"anchors":["fixture.go"]}]}`
-	const original = "The inventory supports one behavioral area.\n\n" + raw
 	base := &SDKWorker{
 		Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
-		Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+		Backend: leafBackend(func(_ context.Context, req agents.Request) (agents.Response, error) {
 			calls.Add(1)
-			for _, instruction := range []string{"one raw JSON object", "no Markdown fences", "JSON arrays findings and evidence", "top-level areas array", `"revision":1`, `"commonly_confused_behavior":[`, `decision_source({"offset":12,"path":"fixture.go"})`} {
-				if !strings.Contains(request.Agent.Instructions, instruction) {
-					return agents.Response{}, fmt.Errorf("missing plan-areas output instruction %q", instruction)
-				}
+			if strings.Contains(req.Agent.Instructions, "findings (array)") {
+				return agents.Response{}, fmt.Errorf("generic presentation fields conflict with Claude discovery schema")
 			}
-			return agents.Response{Text: original}, nil
+			return agents.Response{Text: string(raw), Structured: json.RawMessage(raw)}, nil
 		}),
 	}
 	investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
-	input := value.Map{
-		"intervals": []decisions.Interval{{Path: "fixture.go", Start: 12}},
+	input := value.Map{"source": value.Map{"id": proof}}
+	report, err := investigator.Investigate(ctx, "discover", input)
+	want := value.Merge(original, value.Map{"findings": []any{}, "evidence": []any{}})
+	receiptID := value.String(report["execution_evidence"])
+	delete(report, "execution_evidence")
+	if err != nil || receiptID == "" || !value.Equal(report, want) {
+		t.Fatal("dense discovery lost candidate or boundary content", err, receiptID, len(raw))
 	}
-	report, err := investigator.Investigate(ctx, "plan-areas", input)
-	if err != nil || len(value.List(report["areas"])) != 1 || !value.Text(report["execution_evidence"]) {
-		t.Fatal("structured plan-areas receipt unavailable", report, err)
+	receipt, err := storage.Read(filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", receiptID+".json"))
+	native := value.Obj(receipt["result"])
+	if err != nil || native["text"] != string(raw) || !value.Equal(native["structured"], original) {
+		t.Fatal("normalized presentation fields changed the native receipt", err)
 	}
-	receipt, err := storage.Read(filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", value.String(report["execution_evidence"])+".json"))
-	if err != nil || value.Obj(receipt["result"])["text"] != original {
-		t.Fatal("original report text was changed", err)
+	investigator.Start.ReuseOnly = true
+	reused, err := investigator.Investigate(ctx, "discover", input)
+	if err != nil || calls.Load() != 1 || !value.Equal(reused, value.Merge(want, value.Map{"execution_evidence": receiptID})) {
+		t.Fatal("dense discovery was not reused from its original receipt", err, calls.Load())
 	}
-	reused, err := investigator.Investigate(ctx, "plan-areas", input)
-	if err != nil || !value.Equal(reused["areas"], report["areas"]) || calls.Load() != 1 {
-		t.Fatal("retained report was not revalidated and reused", reused, err, calls.Load())
+}
+
+func TestCandidateDiscoveryChecksCatalogProofsBeforeRetainingComplete(t *testing.T) {
+	t.Parallel()
+	const absent = "No PR or statement evidence was found confirming that any test actively reads live-fixture.json; the constraint is conditional on active parsing."
+	tests := []struct {
+		name, field, citation, wantError string
+		incomplete                       bool
+	}{
+		{name: "prose counterevidence", field: "counterevidence", citation: absent, wantError: "structured output"},
+		{name: "unknown counterevidence", field: "counterevidence", citation: "code-uncaptured", wantError: "counterevidence references an uncaptured source"},
+		{name: "unknown history", field: "historical_sources", citation: "code-uncaptured", wantError: "historical evidence references an uncaptured source"},
+		{name: "captured counterevidence", field: "counterevidence", citation: "code-captured"},
+		{name: "captured history", field: "historical_sources", citation: "code-captured"},
+		{name: "genuinely incomplete with a boundary", incomplete: true, wantError: "investigator incomplete"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = store.Capture(ctx, decisions.Source{
+				ID: "code-captured", Kind: "code", Author: "fixture", CheckedAt: "2026-12-20T00:00:00Z",
+			}, []byte("A captured fixture proof."))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Go supplies the assigned primary proof when applying a proposal.
+			// A well-formed but unknown primary here cannot become catalog evidence.
+			candidate := value.Map{
+				"id": "marker-version", "constraint": "Keep an integer marker version.",
+				"rationale": "The fixture versions a schema.", "unsafe_simplification": "Change it to text.",
+				"consequence": "Readers may reject the marker.", "sources": []string{"code-controller-installs-primary"},
+				"scope": value.Map{"statement": "Marker metadata", "clauses": []value.Map{{
+					"paths": []value.Map{{"kind": "file", "path": "live-fixture.json"}},
+				}}},
+			}
+			if tc.field != "" {
+				candidate[tc.field] = []string{tc.citation}
+			}
+			boundary := value.Map{
+				"kind": "boundary", "text": "Which external reader interprets the marker?",
+				"decisions": []string{"marker-version"}, "proofs": []string{"decision:marker-version"},
+			}
+			payload := value.Map{
+				"complete": !tc.incomplete, "summary": "Reviewed the selected marker.",
+				"candidates": []any{candidate}, "boundaries": []any{boundary},
+			}
+			raw, err := value.Canonical(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var native agents.Result
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, req agents.Request) (agents.Response, error) {
+					for _, phrase := range []string{"Completion covers the analysis of the assigned interval", "genuinely unresolved historical intent", "only exact captured source IDs"} {
+						if !strings.Contains(req.Agent.Instructions, phrase) {
+							return agents.Response{}, fmt.Errorf("missing discovery instruction %q", phrase)
+						}
+					}
+					return agents.Response{Text: string(raw), Structured: json.RawMessage(raw)}, nil
+				}),
+				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
+			}
+			input := value.Map{}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			report, err := investigator.Investigate(ctx, "discover", input)
+			if tc.wantError == "" {
+				if err != nil || !value.Equal(report["candidates"], payload["candidates"]) || !value.Equal(report["boundaries"], payload["boundaries"]) {
+					t.Fatal("captured evidence or wider boundary handle did not survive", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil || native.TaskID == "" {
+				t.Fatal("invalid or incomplete proof report was accepted", report, err)
+			}
+			located, err := tasks.NewRepository(loc, store.Repository, checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := located.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := tasks.Key(located.Subject, investigationID("discover", input), config.RepoDecisions, value.Map{})
+			entry := value.Obj(value.Obj(manifest["entries"])[key])
+			retained, err := located.Saved(entry)
+			if err != nil || retained["status"] == "complete" {
+				t.Fatal("invalid or incomplete report was cached as complete", err)
+			}
+		})
+	}
+}
+
+func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
+	t.Parallel()
+	question := value.Map{
+		"text": "Does this ordering apply to the other call path?",
+		"kind": "boundary", "decisions": []string{"d-related"}, "proofs": []string{"code-exact"},
+	}
+	tests := []struct {
+		name, phase string
+		fields      value.Map
+		wantError   string
+	}{
+		{name: "origins strings refused despite valid text", phase: "origins", fields: value.Map{
+			"sources": []string{"code-exact"}, "questions": []string{"Does this ordering apply elsewhere?"},
+		}, wantError: "structured output"},
+		{name: "origins captured question", phase: "origins", fields: value.Map{
+			"sources": []string{"code-exact"}, "counterevidence": []string{"code-other"}, "questions": []any{question},
+		}},
+		{name: "verification retains a negative verdict", phase: "verify", fields: value.Map{
+			"supported": false, "explanation": "Current code does not support the constraint.", "questions": []any{question},
+		}},
+		{name: "verification retains exact authority", phase: "verify", fields: value.Map{
+			"supported": true, "explanation": "The retained statement covers the constraint.",
+			"authority_source": "pr-exact", "authority_quote": "Preserve ordering here.",
+			"sources": []string{"pr-exact"}, "replaced_sources": []string{"pr-stale"},
+		}},
+		{name: "reconciliation retains replacement", phase: "reconcile", fields: value.Map{
+			"supersedes": []string{"d-earlier"}, "supersession_source": "pr-exact",
+			"supersession_quote": "This scoped decision replaces the earlier choice.", "questions": []any{question},
+		}},
+		{name: "origins permits absent questions", phase: "origins", fields: value.Map{"sources": []string{}}},
+		{name: "reconciliation permits absent questions", phase: "reconcile"},
+		{name: "blocked verification has no implied verdict", phase: "verify",
+			fields: value.Map{"complete": false}, wantError: "investigator incomplete"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := value.Merge(value.Map{"complete": true, "summary": "Observed the selected evidence."}, tc.fields)
+			structured, err := value.Canonical(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := value.Canonical(value.Map{
+				"complete": true, "summary": "The ordinary text contains valid questions.",
+				"sources": []string{"code-exact"}, "questions": []any{question}, "findings": []any{}, "evidence": []any{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			var native agents.Result
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+					calls.Add(1)
+					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema(tc.phase)) {
+						return agents.Response{}, fmt.Errorf("wrong schema for %s", tc.phase)
+					}
+					return agents.Response{Text: string(text), Structured: json.RawMessage(structured)}, nil
+				}),
+				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
+			}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			input := value.Map{"decision": value.Map{"id": "d-pinned"}}
+			report, err := investigator.Investigate(ctx, tc.phase, input)
+			if native.TaskID == "" {
+				t.Fatal("native result was not recorded", err)
+			}
+			path := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", native.TaskID+".json")
+			receipt, readErr := storage.Read(path)
+			if readErr != nil || value.Obj(receipt["result"])["text"] != string(text) {
+				t.Fatal("original text changed in the receipts", readErr)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil {
+					t.Fatal("malformed or blocked result was accepted", report, err)
+				}
+				return
+			}
+			want := value.Merge(payload, value.Map{
+				"findings": []any{}, "evidence": []any{}, "execution_evidence": native.TaskID,
+			})
+			if _, ok := want["questions"]; !ok {
+				want["questions"] = []any{}
+			}
+			if err != nil || !value.Equal(report, want) || !value.Equal(value.Obj(receipt["result"])["structured"], payload) {
+				t.Fatal("phase receipt or material fields changed", report, err)
+			}
+			investigator.Start.ReuseOnly = true
+			reused, err := investigator.Investigate(ctx, tc.phase, input)
+			if err != nil || calls.Load() != 1 || !value.Equal(reused, want) {
+				t.Fatal("retained report differs on reuse", reused, err, calls.Load())
+			}
+		})
 	}
 }
 

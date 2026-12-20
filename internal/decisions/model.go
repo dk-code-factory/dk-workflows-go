@@ -168,7 +168,10 @@ type Assessment struct {
 	Subject         string `json:"subject"`
 }
 
-var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+// SourceIDPattern is the identifier grammar used for captured source IDs.
+const SourceIDPattern = `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`
+
+var identifier = regexp.MustCompile(SourceIDPattern)
 var digest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func date(s string) bool { _, e := time.Parse(time.RFC3339, s); return e == nil }
