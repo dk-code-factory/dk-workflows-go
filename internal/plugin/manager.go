@@ -85,6 +85,7 @@ type Manager struct {
 	// DevelopmentRunner executes the original development admission, including
 	// continuation after its verified PR association. No replacement run is made.
 	DevelopmentRunner Runner
+	CheckAdmission    func(Input) error
 	GitHub            func(repository, directory string) github.API
 	ReadDecisions     func(context.Context, string, json.RawMessage) (value.Map, error)
 	locations         storage.Locations
@@ -226,6 +227,11 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	in, err = normalize(in)
 	if err != nil {
 		return nil, err
+	}
+	if m.CheckAdmission != nil {
+		if err := m.CheckAdmission(in); err != nil {
+			return nil, err
+		}
 	}
 	// Serialize development admission across hosts. A lost accepted response is
 	// recovered by listing/status; an exact duplicate start cannot create effects.

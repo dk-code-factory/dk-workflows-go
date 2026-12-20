@@ -1084,6 +1084,7 @@ func integrationDecisionWorker(r *Runtime) {
 			report["areas"] = []any{}
 		case "repository-decision-discover":
 			report["candidates"] = []any{}
+			report["boundaries"] = []any{}
 		default:
 			return agents.Response{}, fmt.Errorf("unexpected decision role %v", payload["role"])
 		}

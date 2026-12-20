@@ -52,7 +52,8 @@ type Request struct {
 	editBaseline              value.Map
 	editAllowed               bool
 	decisionAssessment        bool
-	decisionQuery             value.Map // exact controller-selected query, excluding mutable catalog generations
+	decodeNativeReport        func(string) (value.Map, error) // private schema boundary for a selected investigator phase
+	decisionQuery             value.Map                       // exact controller-selected query, excluding mutable catalog generations
 	actionGate                *decisionActionBoundary
 	actionSources             func(context.Context, any) (any, error) // transient controller-only original source projection
 	sourceEffectObservation   func(context.Context) (value.Map, error)

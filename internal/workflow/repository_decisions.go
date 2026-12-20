@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -78,8 +79,20 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		}
 		return append(EvidenceTools(collector), DecisionTools(w.Locations, w.Directory, decisions.ReadContext{Repository: w.Store.Repository, Upstream: upstream, PR: w.PR, Policy: &w.Store.Policy})...), nil
 	}
-	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Return complete, findings, evidence, summary and the explicitly requested structured fields. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
+	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
 	request.Invocation.Agent = w.Agent
+	request.Invocation.Instructions += " " + investigationResponseInstructions(phase)
+	if phase == "plan-areas" {
+		request.Invocation.Instructions += areaPlanningSourceInstructions(input["intervals"])
+	}
+	if phase == "maintenance" {
+		request.Invocation.Instructions += ` Read the exact inputs.source proof handle using read_decision_proof({"id":"<inputs.source>","offset":0}); follow next_offset until no pages remain. Use the captured source.id and source.sha256 from the proof, and actual evidence for any candidate or question. A PR description of test setup, ordinary feature description, routine edit, or a possible ambiguity alone does not establish a non-obvious repository decision or an unresolved material question. If this conversation provides no candidates or questions, return explicit empty candidates and questions arrays.`
+	}
+	if phase == "plan-areas" || phase == "discover" || phase == "maintenance" {
+		request.decodeNativeReport = func(text string) (value.Map, error) {
+			return decodeInvestigationReport(text, phase)
+		}
+	}
 	request.Invocation.Instructions += " Decision scope objects require statement and clauses. Each clause supports paths [{kind:file|directory|glob,path:repository-relative}], areas [{id,revision}], conditions, exclusions (path selectors), excluded_conditions, branches, versions, and an explicitly justified repository_wide boolean. Dimensions combine with AND; clauses combine with OR. Evidence locations never automatically become selectors."
 	request.Validate = func(report value.Map) error { return validateInvestigationReport(w.Store, phase, report) }
 	store, err := tasks.NewRepository(w.Locations, w.Store.Repository, w.Directory)
@@ -154,9 +167,86 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	if !out.Complete {
 		return nil, errors.New("decision investigator incomplete; retained progress requires explicit recovery")
 	}
+	if out.Reused && request.decodeNativeReport != nil {
+		original, err := request.decodeNativeReport(string(out.Original))
+		if err != nil || !value.Equal(original, out.Report) {
+			return nil, errors.Join(err, errors.New("retained investigator report differs from the original native receipt"))
+		}
+	}
 	out.Report = value.Merge(out.Report, value.Map{"execution_evidence": out.Evidence})
 	return out.Report, nil
 }
+func areaPlanningSourceInstructions(raw any) string {
+	instructions := " To inspect inventory source, call the Go-brokered decision_source tool with path from an intervals entry and offset from that entry's start byte offset. The response supplies pinned content and a source field containing the proof handle. Use that exact source handle if citing evidence or calling read_decision_proof. Follow next_offset only to read additional bytes from the same file."
+	var intervals []decisions.Interval
+	if err := policies.Decode(raw, &intervals); err == nil && len(intervals) > 0 && intervals[0].Path != "" {
+		first := intervals[0]
+		args, _ := json.Marshal(value.Map{"path": first.Path, "offset": first.Start})
+		instructions += " Your first available inventory source can be read with decision_source(" + string(args) + ")."
+	}
+	return instructions
+}
+
+func investigationResponseInstructions(phase string) string {
+	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Start the final response with { and finish with }. Include a boolean complete, a one-sentence summary string, and JSON arrays findings and evidence. Use an empty array when there are no entries. Do not repeat phase-specific results in the summary or findings."
+	var phaseFields string
+	switch phase {
+	case "plan-areas":
+		phaseFields = `Include the top-level areas array. Each area's revision is a JSON integer (1 for a new area). aliases, includes, commonly_confused_behavior, anchors and related are arrays of strings. Group closely related behavior with the same boundary. Keep each description and boundary concise. Include optional aliases, anchors or related areas only when they materially distinguish that area. Anchors are actual repository-relative paths, and related contains known area IDs. Example of the object shape only: {"id":"example-area","revision":1,"name":"Example area","description":"Behavior supported by the inventory","aliases":[],"includes":["In-scope behavior"],"commonly_confused_behavior":["Nearby out-of-scope behavior"],"anchors":["example.go"],"related":[]}. Replace all example values with observed evidence. Use an empty areas array if none are supported, and report incomplete if distinct material areas cannot fit within the 8 KB response budget.`
+	case "discover":
+		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Use one concise sentence per candidate text field and only selectors essential to its applicability. Include all material evidence and report incomplete if it cannot fit within the 8 KB response budget."
+	case "maintenance":
+		phaseFields = "Include top-level candidates and questions arrays."
+	case "verify":
+		phaseFields = "Include a top-level supported boolean and a nonempty explanation string."
+	case "boundary":
+		phaseFields = "Include a top-level settled boolean, an explanation string, and a sources array."
+	case "origins":
+		phaseFields = "Include a top-level sources array."
+	case "reconcile":
+		phaseFields = "Include a top-level questions array."
+	case "semantic-search":
+		phaseFields = "Include a top-level matched_ids array."
+	default:
+		return format
+	}
+	return format + " " + phaseFields
+}
+
+var investigatorReportPreface = regexp.MustCompile(`^[\pL][\pL\pN .,!?:;'’"()/_-]*[.!:]$`)
+
+// Some native turns put a brief prose paragraph before their final report.
+// Only these investigator phases accept that envelope. Their original native
+// text remains unchanged, and the paragraph is never decision evidence.
+func decodeInvestigationReport(text, phase string) (value.Map, error) {
+	report, err := parseReport(text)
+	if err != nil {
+		preface, body, ok := strings.Cut(strings.TrimSpace(text), "\n\n")
+		if !ok || len(preface) > 384 || !investigatorReportPreface.MatchString(preface) ||
+			(!strings.HasPrefix(body, "{") && !strings.HasPrefix(body, "```json\n")) {
+			return nil, err
+		}
+		report, err = parseReport(body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if _, ok := report["summary"].(string); !ok {
+		return nil, errors.New("investigator report lacks a summary string")
+	}
+	if phase == "maintenance" {
+		if _, ok := report["questions"].([]any); !ok {
+			return nil, errors.New("maintenance report requires explicit questions array")
+		}
+	}
+	if phase == "discover" {
+		if _, ok := report["boundaries"].([]any); !ok {
+			return nil, errors.New("discovery report requires explicit boundaries array")
+		}
+	}
+	return report, nil
+}
+
 func validateInvestigationReport(store *decisions.Store, phase string, report value.Map) error {
 	requireArray := func(key string) error {
 		if _, ok := report[key].([]any); !ok {
@@ -168,6 +258,15 @@ func validateInvestigationReport(store *decisions.Store, phase string, report va
 	case "plan-areas":
 		if err := requireArray("areas"); err != nil {
 			return err
+		}
+		var areas []decisions.Area
+		if err := policies.Decode(report["areas"], &areas); err != nil {
+			return fmt.Errorf("invalid planned area fields: %w", err)
+		}
+		for _, area := range areas {
+			if area.Revision < 1 || area.ID == "" || !value.Text(area.Name) || !value.Text(area.Description) || len(area.Includes) == 0 || area.ConfusedWith == nil {
+				return errors.New("planned area requires a positive integer revision, identity, description and explicit boundaries")
+			}
 		}
 	case "discover", "maintenance":
 		if err := requireArray("candidates"); err != nil {

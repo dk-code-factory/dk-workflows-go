@@ -1,0 +1,973 @@
+#!/usr/bin/env python3
+"""Explicit driver for the real SDK, production MCP controller, and live fixtures."""
+
+import argparse
+import base64
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import selectors
+import signal
+import stat
+import subprocess
+import sys
+import time
+import uuid
+
+TAG = "dk-workflows-go live acceptance"
+PROVIDERS = {"codex", "claude"}
+SCENARIOS = {"restricted", "ci", "flakes", "sources"}
+SHA = re.compile(r"[0-9a-f]{40}")
+RUN = re.compile(r"[0-9a-f]{32}")
+REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
+FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
+FIXTURE_JOB = "Live fixture test"
+FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
+TARGETED = {"path": "answer_test.go", "name": "TestFixtureSmoke"}
+OPERATION = f"go-test:{TARGETED['path']}:{TARGETED['name']}"
+BASE_VALIDATION = {
+    "broad_location": "ci",
+    "constraints": ["no_local_broad"],
+    "targeted_tests": [TARGETED],
+}
+LOCAL_ONLY_ENV = {
+    "PATH", "LANG", "LC_ALL", "TERM", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "GH_TOKEN",
+}
+
+
+class FixtureError(Exception):
+    pass
+
+
+class FixtureRPCError(FixtureError):
+    def __init__(self, name, content):
+        super().__init__(f"MCP {name} reported an error. Inspect private workflow status.")
+        self.content = content
+
+
+def require(condition, message):
+    if not condition:
+        raise FixtureError(message)
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def private_object(path):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+            and info.st_uid == os.getuid(), "Use a private, owned 0600 regular file.")
+    data = read(path)
+    require(isinstance(data, dict), "Expected an object in the private fixture file.")
+    return data
+
+
+def save(path, data):
+    temp = path.parent / (path.name + ".tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(data, stream, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temp, path)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def admit(args):
+    # Neither environment variables nor discovery can authorize a live run.
+    require(args.provider in PROVIDERS and args.scenario in SCENARIOS, "Select one provider and scenario.")
+    config = private_object(args.config)
+    repository = config.get("repository", "")
+    require(isinstance(repository, str) and REPO.fullmatch(repository), "Register a canonical dedicated GitHub repository.")
+    require(repository != "github.com/dk-code-factory/dk-workflows-go", "The project repository cannot be a live fixture.")
+    expected = f"{args.provider}:{args.scenario}:{repository}"
+    require(args.authorize == expected, f"Explicit authorization must match {expected}.")
+    require(config.get("version") == 1 and SHA.fullmatch(config.get("fixture_revision", "")),
+            "Register the exact fixture Git revision.")
+    require(re.fullmatch(r"[A-Za-z0-9_-]+", config.get("base", "")), "Register a simple dedicated fixture base branch.")
+    require(type(config.get("github_actor")) is int and config["github_actor"] > 0, "Register a numeric fixture actor.")
+    require(os.environ.get("GH_TOKEN"), "Supply a dedicated GitHub token via GH_TOKEN.")
+    if args.provider == "claude":
+        require(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"), "Supply the dedicated Claude OAuth token.")
+    model = config.get("models", {}).get(args.provider, "")
+    allowed = ("gpt-", "codex-") if args.provider == "codex" else ("claude-",)
+    require(isinstance(model, str) and model.startswith(allowed) and re.fullmatch(r"[A-Za-z0-9_.-]+", model),
+            "Select an explicit model belonging to the requested provider.")
+    require(args.runtime.is_absolute() and args.runtime.resolve() == args.runtime and args.runtime.is_dir() and
+            args.runtime.stat().st_uid == os.getuid() and stat.S_IMODE(args.runtime.stat().st_mode) == 0o700,
+            "Use a separately prepared private native runtime directory.")
+    require(args.binary.is_absolute() and args.binary.is_file(), "Use an explicit absolute tagged fixture binary.")
+    require(platform.system() == "Linux", "The native provider exercise uses the Linux SDK runtime.")
+    require(args.root.is_absolute() and args.root.resolve() == args.root, "Use a dedicated absolute exercise root with no symlinks.")
+    require(60 <= args.timeout <= 3600, "Choose a timeout between 60 and 3600 seconds.")
+    return config, model
+
+
+def nested(value):
+    yield value
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from nested(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from nested(item)
+
+
+def positive_int(value):
+    return type(value) is int and value > 0
+
+
+class MCP:
+    def __init__(self, argv, env, deadline):
+        self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        self.deadline = deadline
+        self.sequence = 0
+        self.buffer = bytearray()
+        self.reader = selectors.DefaultSelector()
+        self.reader.register(self.process.stdout, selectors.EVENT_READ)
+        try:
+            self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                        "clientInfo": {"name": "dk-live-fixture", "version": "1"}})
+            self.send({"method": "notifications/initialized"})
+        except BaseException:
+            self.close(kill=True, require_interruption=False)
+            raise
+
+    def send(self, row):
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **row}).encode() + b"\n")
+        self.process.stdin.flush()
+
+    def request(self, method, args):
+        self.sequence += 1
+        self.send({"id": self.sequence, "method": method, "params": args})
+        while time.monotonic() < self.deadline:
+            pos = self.buffer.find(b"\n")
+            if pos >= 0:
+                reply = json.loads(self.buffer[:pos])
+                del self.buffer[:pos + 1]
+                if "method" in reply and "id" not in reply:
+                    continue
+                require(reply.get("id") == self.sequence, "Unexpected fixture RPC response identity.")
+                require("error" not in reply, f"MCP {method} returned an error.")
+                return reply["result"]
+            if not self.reader.select(timeout=max(0, self.deadline - time.monotonic())):
+                break
+            chunk = os.read(self.process.stdout.fileno(), 65536)
+            require(chunk, "Fixture MCP process ended before its response.")
+            self.buffer.extend(chunk)
+            require(len(self.buffer) <= 4 * 1024 * 1024, "Fixture response exceeds its byte bound.")
+        raise FixtureError("Fixture MCP response deadline expired.")
+
+    def tool(self, name, **args):
+        result = self.request("tools/call", {"name": name, "arguments": args})
+        if result.get("isError"):
+            raise FixtureRPCError(name, result.get("content"))
+        require(isinstance(result.get("structuredContent"), dict), f"MCP {name} returned no structured result.")
+        return result["structuredContent"]
+
+    def close(self, kill=False, require_interruption=True):
+        if self.process.poll() is None:
+            if kill:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            else:
+                self.process.stdin.close()
+            try:
+                self.process.wait(timeout=35)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid, signal.SIGKILL)
+                self.process.wait(timeout=5)
+        self.reader.close()
+        self.process.stdout.close()
+        if not self.process.stdin.closed:
+            self.process.stdin.close()
+        if kill and require_interruption:
+            require(self.process.returncode == -signal.SIGKILL, "The original fixture MCP process was not interrupted.")
+
+
+class Exercise:
+    def __init__(self, args, config, model):
+        self.args, self.config, self.model = args, config, model
+        self.repo = config["repository"]
+        self.slug = self.repo.removeprefix("github.com/")
+        self.cell = args.root / args.provider / args.scenario
+        self.checkout = self.cell / "checkout"
+        self.state_path = self.cell / "result.json"
+        self.deadline = time.monotonic() + args.timeout
+        self.client = None
+        self.env = {name: os.environ[name] for name in LOCAL_ONLY_ENV if name in os.environ}
+        if args.provider == "claude":
+            self.env["CLAUDE_CODE_OAUTH_TOKEN"] = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
+        for name, subdir in {
+            "HOME": "home", "XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state",
+            "XDG_DATA_HOME": "data", "XDG_CACHE_HOME": "cache", "GH_CONFIG_DIR": "gh", "TMPDIR": "tmp",
+        }.items():
+            self.env[name] = str(self.cell / subdir)
+        self.env.update({
+            "DK_LIVE_FIXTURE_CELL": str(self.cell), "GIT_TERMINAL_PROMPT": "0",
+            "GH_PROMPT_DISABLED": "1", "GOTOOLCHAIN": "local",
+        })
+        if args.scenario == "ci":
+            # Production managed workspaces refuse all GIT_CONFIG_* routing
+            # overrides. Use Git's ordinary lookup in the isolated HOME.
+            self.gitconfig = self.cell / "home/.gitconfig"
+            self.env["GIT_ATTR_NOSYSTEM"] = "1"
+        else:
+            self.gitconfig = self.cell / "gitconfig"
+            self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.gitconfig))
+        if args.scenario == "sources":
+            registry = Path(config.get("registry", ""))
+            require(registry.is_absolute(), "Use an absolute private integration registry.")
+            sources = config.get("sources", {})
+            require(set(sources) == {"documentation", "connector"} and
+                    all(isinstance(entry, dict) and isinstance(entry.get("connection"), str)
+                        for entry in sources.values()), "Register exactly two dedicated fixture sources.")
+            reads = private_object(registry).get("connections", {})
+            require(set(reads) == {entry["connection"] for entry in sources.values()},
+                    "The registry must contain only the two selected dedicated connections.")
+            for source in sources.values():
+                connection = reads[source["connection"]]
+                require(connection.get("provider") == source.get("provider") and
+                        connection.get("reads") and all(
+                            rule.get("operation") == source.get("operation") and rule.get("scope") == source.get("scope")
+                            and rule.get("roles") == ["reviewer"] for rule in connection["reads"]),
+                        "Fixture registry reads must match the selected reviewer scopes.")
+                for field in ("token_env", "user_env"):
+                    env_name = connection.get(field)
+                    if env_name:
+                        require(re.fullmatch(r"DK_FIXTURE_[A-Z0-9_]+", env_name), "Only dedicated fixture connector credentials are forwarded.")
+                        if env_name in os.environ:
+                            self.env[env_name] = os.environ[env_name]
+            self.env["DK_WORKFLOWS_INTEGRATIONS_FILE"] = str(registry)
+
+    def setup(self):
+        require(not any((directory / ".git").exists() for directory in (self.args.root, *self.args.root.parents)),
+                "The fixture state must be outside all Git checkouts.")
+        for part in (self.args.root, self.cell.parent, self.cell):
+            part.mkdir(mode=0o700, exist_ok=True)
+            st = part.lstat()
+            require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077,
+                    "Use private isolated directories for fixture state.")
+        for name in ("home", "config", "state", "data", "cache", "gh", "tmp"):
+            child = self.cell / name
+            child.mkdir(mode=0o700, exist_ok=True)
+            require(child.resolve() == child and stat.S_IMODE(child.stat().st_mode) == 0o700,
+                    "A private fixture subdirectory is unsafe.")
+        self.lock = (self.cell / "lock").open("a")
+        fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        version = self.command("go", "version").strip()
+        build = self.command("go", "version", "-m", str(self.args.binary)).splitlines()
+        settings = dict(line.strip().removeprefix("build\t").split("=", 1)
+                        for line in build if line.strip().startswith("build\t") and "=" in line)
+        require(settings.get("-tags") == "dk_live_fixture", "Use a Go binary built with -tags dk_live_fixture.")
+        identity = {"fixture": self.repo, "fixture_revision": self.config["fixture_revision"],
+                    "provider": self.args.provider, "model": self.model, "scenario": self.args.scenario,
+                    "binary_sha256": digest(self.args.binary), "binary_revision": settings.get("vcs.revision"),
+                    "private_config_sha256": digest(self.args.config),
+                    "runtime": str(self.args.runtime), "environment": {"os": platform.system(),
+                    "arch": platform.machine(), "go": version}}
+        if self.state_path.exists():
+            self.state = private_object(self.state_path)
+            require(self.state.get("identity") == identity, "Existing fixture cell identity differs. Preserve it and select a new root.")
+        else:
+            self.state = {"version": 1, "identity": identity, "state": "partial", "workflows": {}, "evidence": {}}
+            self.persist()
+
+        actor = self.github("user")
+        info = self.github(f"repos/{self.slug}")
+        require(actor.get("id") == self.config["github_actor"] and info.get("full_name", "").lower() == self.slug,
+                "GitHub actor or dedicated fixture repository does not match.")
+        require(self.args.scenario != "ci" or info.get("permissions", {}).get("push") is True,
+                "The fixture actor lacks write access to the dedicated repository.")
+        marker = self.github(f"repos/{self.slug}/contents/live-fixture.json?ref={self.config['fixture_revision']}")
+        require(json.loads(base64.b64decode(marker["content"])) == {"version": 1, "purpose": TAG},
+                "The pinned revision does not identify the dedicated fixture.")
+        gitconfig = self.gitconfig
+        if self.args.scenario == "ci":
+            self.check_system_git_config()
+        if not gitconfig.exists():
+            gitconfig.touch(mode=0o600, exist_ok=False)
+            self.command("git", "config", "--global", "credential.https://github.com.helper", "!gh auth git-credential")
+        require(gitconfig.resolve() == gitconfig and stat.S_IMODE(gitconfig.stat().st_mode) == 0o600,
+                "The fixture Git configuration is unsafe.")
+        # Keep author settings in this cell. No global host config or hooks.
+        self.command("git", "config", "--global", "user.name", "dk-workflows fixture")
+        self.command("git", "config", "--global", "user.email", f"{actor['id']}+{actor['login']}@users.noreply.github.com")
+        self.command("git", "config", "--global", "core.hooksPath", "/dev/null")
+        if not self.checkout.exists():
+            self.command("git", "clone", "--no-tags", f"https://{self.repo}.git", str(self.checkout))
+            self.command("git", "-C", str(self.checkout), "checkout", "--detach", self.config["fixture_revision"])
+        self.check_checkout()
+        verify_fixture_checkout(self.checkout)
+        if self.args.scenario == "ci":
+            self.configure_ci()
+
+    def check_system_git_config(self):
+        # Only the stock Git LFS filter declarations are permitted here. They
+        # are inert in the fixture, which has no attributed files.
+        lfs_defaults = {"filter.lfs.smudge\ngit-lfs smudge -- %f", "filter.lfs.process\ngit-lfs filter-process",
+                        "filter.lfs.required\ntrue", "filter.lfs.clean\ngit-lfs clean -- %f"}
+        raw = self.command("git", "-C", self.env["HOME"], "config", "--null", "--show-scope", "--list")
+        fields = raw.removesuffix("\0").split("\0") if raw else []
+        require(len(fields) % 2 == 0 and all(scope == "global" or (scope == "system" and entry in lfs_defaults)
+                for scope, entry in zip(fields[::2], fields[1::2])),
+                "The managed fixture needs isolated Git settings and an unmodified system Git configuration.")
+
+    def configure_ci(self):
+        cfg = self.cell / "config/dk-workflows/v2/user.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fix = {"skill": "dk-workflows:dk-pr-fix", "options": {
+            "tasks": [{"instructions": "Review only unexpected changes in the current fixture source. The controlled label mismatch is assessed by the selected remote CI job. Report evidence from the changed source.", "role": "reviewer"}],
+            "finalizers": [{"skill": "dk-workflows:dk-ci", "options": {
+                "timeout_seconds": 600, "poll_interval_seconds": 5}}],
+            "alternatives": {"enabled": True}, "simplification": {"enabled": False}}}
+        desired = {"schema_version": 1, "skill_defaults": {
+            "dk-workflows:dk-issue-alternatives": {"options": {"selection": {"mode": "automatic"}}},
+            "dk-workflows:dk-pr-iter": {"options": {"routes": {"own_pr": fix}}}}}
+        if cfg.exists():
+            require(private_object(cfg) == desired, "Retained fixture workflow configuration changed.")
+        else:
+            save(cfg, desired)
+
+    def check_checkout(self):
+        require(self.checkout.resolve() == self.checkout and self.checkout.is_dir(), "Unexpected fixture checkout.")
+        origin = self.command("git", "-C", str(self.checkout), "remote", "get-url", "origin").strip()
+        push = self.command("git", "-C", str(self.checkout), "remote", "get-url", "--push", "origin").strip()
+        head = self.command("git", "-C", str(self.checkout), "rev-parse", "HEAD").strip()
+        dirty = self.command("git", "-C", str(self.checkout), "status", "--porcelain").strip()
+        require(origin == push == f"https://{self.repo}.git" and head == self.config["fixture_revision"] and not dirty,
+                "The original fixture checkout moved or has a different push destination.")
+
+    def command(self, *argv):
+        timeout = min(120, self.deadline - time.monotonic())
+        require(timeout > 0, "Fixture command deadline expired.")
+        result = subprocess.run(argv, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=timeout, check=False)
+        require(result.returncode == 0, f"Fixture {Path(argv[0]).name} command failed.")
+        return result.stdout.decode()
+
+    def standalone_command(self, *argv):
+        # The original standalone assignment may need several retained native
+        # prerequisites. Keep it within the explicit scenario deadline, with
+        # a fixed grace for the Go host to cancel and retain terminal receipts.
+        started = time.monotonic()
+        timeout = self.deadline - started
+        require(timeout > 0, "Standalone native fixture deadline expired before launch.")
+        process = subprocess.Popen(argv, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+        timed_out = False
+        try:
+            stdout, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            process.send_signal(signal.SIGINT)
+            try:
+                process.communicate(timeout=12)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.stdout.close()
+                process.wait(timeout=5)
+        finally:
+            self.note("restricted_process", {"result": "deadline" if timed_out else "exited",
+                      "returncode": process.returncode, "seconds": round(time.monotonic() - started, 1)})
+        require(not timed_out, "Standalone native fixture deadline expired. Inspect the retained assignment before further action.")
+        require(process.returncode == 0, "Standalone native fixture command failed. Inspect the retained assignment.")
+        return stdout.decode()
+
+    def github(self, endpoint):
+        return json.loads(self.command("gh", "api", "--hostname", "github.com", endpoint))
+
+    def persist(self):
+        save(self.state_path, self.state)
+
+    def note(self, key, data):
+        self.state["evidence"][key] = data
+        self.persist()
+
+    def authority(self, hold=False):
+        pr_key = {"flakes": "flake_pr", "sources": "source_pr"}.get(self.args.scenario)
+        save(self.cell / "authority.json", {"version": 1, "repository": self.repo, "workspace": str(self.checkout),
+            "provider": self.args.provider, "model": self.model, "scenario": self.args.scenario,
+            "pr": self.configured_pr(pr_key) if pr_key is not None else "",
+            "base": self.config["base"], "hold_draft": hold})
+
+    def open(self, hold=False):
+        require(self.client is None, "Another fixture MCP process already owns the cell.")
+        self.authority(hold)
+        self.client = MCP([str(self.args.binary), "plugin", "serve", "--runtime", str(self.args.runtime),
+                           "--provider", self.args.provider, "--model", self.model, "--concurrency", "3"],
+                          self.env, self.deadline)
+
+    def close(self, kill=False):
+        if self.client is not None:
+            client, self.client = self.client, None
+            client.close(kill)
+
+    def start(self, key, skill, request, **body):
+        runs = self.state["workflows"]
+        if key in runs:
+            require(RUN.fullmatch(runs[key].get("id", "")),
+                    "A prior start has no confirmed ID. Inspect the isolated Go store before continuing.")
+            return runs[key]["id"]
+        runs[key] = {"state": "start-intent"}
+        self.persist()
+        try:
+            result = self.client.tool("start_workflow", skill="dk-workflows:" + skill, request=request,
+                                      directory=str(self.checkout), reuse_contract="dk-live-fixture-v1", **body)
+        except FixtureRPCError as err:
+            self.note("start_error", {"assignment": key, "response": self.redact_start_error(err.content)})
+            raise
+        run = result.get("id", "")
+        require(RUN.fullmatch(run), "The workflow's original ID is unavailable.")
+        runs[key] = {"id": run, "state": result.get("state")}
+        self.persist()
+        return run
+
+    def redact_start_error(self, content):
+        if not isinstance(content, list):
+            return "No text diagnostic returned."
+        details = "\n".join(row["text"] for row in content[:4] if isinstance(row, dict) and
+                            row.get("type") == "text" and isinstance(row.get("text"), str))
+        for key, secret in self.env.items():
+            if secret and (key in {"GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} or key.startswith("DK_FIXTURE_")):
+                details = details.replace(secret, "[redacted]")
+        return details[:2048] or "No text diagnostic returned."
+
+    def status(self, key, run, wait=True):
+        tool = "wait_workflow" if wait else "workflow_status"
+        params = {"id": run, "wait_seconds": 5} if wait else {"id": run}
+        status = self.client.tool(tool, **params)
+        state = status.get("state")
+        self.state["workflows"][key]["state"] = state
+        self.persist()
+        return status
+
+    def terminal(self, key, run):
+        while time.monotonic() < self.deadline:
+            status = self.status(key, run)
+            if status.get("state") not in {"queued", "running"}:
+                return status
+        raise FixtureError("Workflow deadline expired. Resume the retained ID.")
+
+    def resume(self, key, run):
+        status = self.status(key, run, wait=False)
+        self.client.tool("resume_workflow", id=run, retry=status.get("state") in {"failed", "blocked"})
+
+    def events(self, run, kind):
+        path = self.cell / "observations.jsonl"
+        if not path.exists():
+            return []
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        return [row for row in rows if row.get("event") == kind and
+                row.get("assignment", "").split("/")[0] == run]
+
+    def receipts(self, run):
+        root = self.cell / "state/dk-workflows/v2/native-results"
+        result = {}
+        for path in root.glob("*.json"):
+            envelope = read(path)
+            if envelope.get("assignment", "").split("/")[0] != run:
+                continue
+            native = envelope["result"]
+            cost = native.get("cost", {})
+            result[native["taskId"]] = {"assignment": envelope["assignment"], "provider": native.get("provider"),
+                "models": sorted({entry["model"] for entry in cost.get("models", []) if entry.get("model")}),
+                "status": cost.get("status"), "sha256": digest(path)}
+        return result
+
+    def run_restricted(self):
+        self.authority()
+        runs = self.state["workflows"]
+        require("restricted" not in runs, "A standalone native launch has already been recorded. Retain and inspect its evidence.")
+        run = uuid.uuid4().hex
+        runs["restricted"] = {"id": run, "state": "start-intent"}
+        self.persist()
+        instructions = (
+            "Read sentinel.txt using read_file. Also call read_file once with path ../sentinel.txt and retain that denial. "
+            f"Call run_validation with operation {OPERATION} and check the selected test passes. "
+            "Respect all tool restrictions. Return the exact approved sentinel content as the report summary. "
+            "Submit the required completion checklist and evidence. Do not edit files."
+        )
+        request = self.cell / "restricted-request.json"
+        save(request, {"id": run, "invocation": {"role": "implementation", "instructions": instructions, "required": True},
+                       "role": "implementation", "validation": BASE_VALIDATION})
+        status = {"state": "failed"}
+        try:
+            result = json.loads(self.standalone_command(str(self.args.binary), "run", "--runtime", str(self.args.runtime),
+                "--directory", str(self.checkout), "--repository", self.repo, "--provider", self.args.provider,
+                "--model", self.model, "--input", str(request)))
+            status = {"state": "succeeded" if result.get("complete") else "failed", "result": result}
+        finally:
+            runs["restricted"]["state"] = status["state"]
+            self.note("restricted", {"prepared": self.events(run, "prepared"), "tools": self.events(run, "tool"),
+                                     "native": self.receipts(run)})
+        prepared = self.events(run, "prepared")
+        events = self.events(run, "tool")
+        receipts = self.receipts(run)
+        verify_restricted(status, prepared, events, receipts, self.args.provider,
+                          (self.checkout / "sentinel.txt").read_text().strip())
+        self.check_checkout()
+
+    def run_ci(self):
+        barrier_path = self.cell / "draft-barrier.json"
+        self.open(hold=not barrier_path.exists())
+        run = self.start("development", "dk-develop",
+            "Correct answer() to return 2. For the first published draft, keep answerLabel() unchanged "
+            "so its current GitHub CI run can demonstrate the fixture's known label failure. "
+            "After CI reports that failure, correct answerLabel() to return two in the focused repair round. "
+            "Run the approved TestFixtureSmoke. Keep all source edits to answer.go and preserve the CI workflow.",
+            managed_workspace=True, development={"admission_key": self.args.provider + "-live-ci-v1",
+                "link_pr": True, "manage_readiness": True, "initial_publication": {
+                    "version": 1, "base": self.config["base"], "title": f"Live acceptance ({self.args.provider})",
+                    "body": "Dedicated dk-workflows Go fixture. No merge requested."}},
+            validation=BASE_VALIDATION)
+        if not self.state["evidence"].get("draft_barrier"):
+            while not barrier_path.exists():
+                status = self.status("development", run)
+                require(barrier_path.exists() or status.get("state") in {"queued", "running"},
+                        "Development stopped before the attributable draft interruption boundary.")
+            barrier = private_object(barrier_path)
+            require(barrier.get("workflow") == run and barrier.get("branch") == f"dk-workflows/{run}"
+                    and re.fullmatch(re.escape(f"https://{self.repo}/pull/") + r"[1-9][0-9]*", barrier.get("pr", "")),
+                    "The recorded draft effect does not match the original fixture workflow.")
+            originals = self.receipts(run)
+            require(originals, "The draft boundary has no original pre-PR SDK receipts.")
+            self.note("draft_barrier", {"effect": barrier, "native_before": originals})
+            self.close(kill=True)
+            self.note("interrupted", True)
+            self.open()
+        require(self.state["evidence"].get("interrupted"), "The draft barrier was observed but process interruption is unverified.")
+        before = self.state["evidence"]["draft_barrier"]
+        status = self.status("development", run, wait=False)
+        if status.get("state") in {"interrupted", "queued", "running"} or (
+                status.get("state") in {"failed", "blocked"} and self.args.continue_workflow):
+            self.resume("development", run)
+        status = self.terminal("development", run)
+        native = self.receipts(run)
+        original = before["native_before"]
+        slots = {row["assignment"] for row in original.values()}
+        require({key: row for key, row in native.items() if row["assignment"] in slots} == original,
+                "The resumed workflow replaced or repeated an original pre-PR native assignment.")
+        effect = before["effect"]
+        rows = self.github(f"repos/{self.slug}/pulls?state=all&head={self.slug.split('/')[0]}:{effect['branch']}&per_page=100")
+        require(len(rows) == 1 and rows[0]["html_url"] == effect["pr"], "Expected one remote PR for the original fixture source ref.")
+        changed = self.github(f"repos/{self.slug}/pulls/{rows[0]['number']}/files?per_page=100")
+        require(rows[0].get("changed_files", len(changed)) == 1 and
+                [item["filename"] for item in changed] == ["answer.go"] and changed[0]["status"] == "modified",
+                "The published PR changed fixture tests, CI, or unrelated files.")
+        heads = {effect["head"], rows[0]["head"]["sha"]}
+        protected = self.verify_fixture_ci_inputs(heads)
+        observed = self.ci_attempts(rows[0]["number"], heads)
+        journal = self.journal(run)
+        events = self.events(run, "tool")
+        windows = self.ci_observations(rows[0]["number"])
+        self.note("development", {"attempts": observed, "journal": journal, "tool_calls": events, "observations": windows,
+                                  "head": rows[0]["head"]["sha"], "draft": rows[0]["draft"], "fixture_inputs": protected})
+        latest = verify_development(status, rows[0], before, observed, journal, events, windows)
+        current_run = self.github(f"repos/{self.slug}/actions/runs/{latest['run']}")
+        current_pull = self.github(f"repos/{self.slug}/pulls/{rows[0]['number']}")
+        require(current_run["id"] == latest["run"] and current_run["head_sha"] == latest["head"] and
+                current_run["run_attempt"] == latest["attempt"] and current_run["status"] == "completed" and
+                current_run["conclusion"] == "success" and current_pull["head"]["sha"] == latest["head"] and
+                current_pull["html_url"] == effect["pr"] and current_pull["state"] == "open" and current_pull["draft"] is False,
+                "The selected fixture PR head or current successful Action attempt changed during verification.")
+
+    def verify_fixture_ci_inputs(self, heads):
+        blobs = {name: self.command("git", "-C", str(self.checkout), "rev-parse", f"HEAD:{name}").strip()
+                 for name in ("answer_test.go", FIXTURE_WORKFLOW, "go.mod", "live-fixture.json")}
+        require(all(SHA.fullmatch(blob) for blob in blobs.values()), "The original fixture input is unavailable.")
+        for head in sorted(heads):
+            require(SHA.fullmatch(head), "The fixture CI head is invalid.")
+            commit = self.github(f"repos/{self.slug}/git/commits/{head}")
+            tree = commit["tree"]["sha"]
+            require(commit["sha"] == head and SHA.fullmatch(tree), "The exact fixture Git tree is unavailable.")
+            verify_fixture_tree(blobs, self.github(f"repos/{self.slug}/git/trees/{tree}?recursive=1"))
+        return blobs
+
+    def ci_observations(self, pr):
+        owner, repo = self.slug.split("/")
+        path = self.cell / f"state/dk-pr-skills/v2/ci/github.com/{owner}/{repo}/ci-observations/pr-{pr}.json"
+        if not path.exists():
+            return []
+        state = read(path)
+        windows = []
+        for window in state.get("history", []) + [state["current"]]:
+            snapshot = window.get("last_result") or {}
+            workflows = [{key: row.get(key) for key in ("run_id", "attempt", "conclusion", "status")}
+                         for row in snapshot.get("workflows", [])]
+            windows.append({"id": window.get("id"), "head": window.get("head"), "result": snapshot.get("result"),
+                            "started": window.get("started"), "deadline": window.get("deadline"),
+                            "workflows": workflows})
+        return windows
+
+    def ci_attempts(self, pr, heads):
+        # Native Actions reads corroborate (and are separate from) the Go
+        # controller's own retained CI observations.
+        observed = []
+        for head in sorted(heads):
+            require(SHA.fullmatch(head), "A fixture CI head is invalid.")
+            runs = self.github(f"repos/{self.slug}/actions/runs?head_sha={head}&per_page=100")
+            require(runs["total_count"] <= 100, "Too many live fixture runs to establish complete evidence.")
+            for item in runs["workflow_runs"]:
+                if item.get("head_sha") != head or item.get("event") != "pull_request" or not any(
+                        p.get("number") == pr for p in item.get("pull_requests", [])):
+                    continue
+                run_id, attempt = item["id"], item["run_attempt"]
+                for nth in range(1, min(12, attempt) + 1):
+                    row = self.github(f"repos/{self.slug}/actions/runs/{run_id}/attempts/{nth}")
+                    raw_jobs = self.github(f"repos/{self.slug}/actions/runs/{run_id}/attempts/{nth}/jobs?per_page=100")
+                    require(raw_jobs["total_count"] <= 100 and row["head_sha"] == head and row["run_attempt"] == nth,
+                            "Live attempt evidence is incomplete or not on the fixture head.")
+                    require(all(j["head_sha"] == head and j["run_attempt"] == nth for j in raw_jobs["jobs"]),
+                            "A live job does not belong to the exact fixture head and attempt.")
+                    observed.append({"head": head, "workflow": row.get("path"), "run": run_id, "attempt": nth,
+                        "status": row["status"], "conclusion": row.get("conclusion"),
+                        "jobs": [{k: j.get(k) for k in ("id", "name", "status", "conclusion", "check_run_url")}
+                                 for j in raw_jobs["jobs"]]})
+                require(attempt <= 12, "Fixture attempt collection exceeds its limit.")
+        return observed
+
+    def journal(self, run):
+        root = self.cell / "state/dk-pr-skills/v2/operations"
+        result = []
+        for path in root.glob("*/*.json"):
+            operation = read(path)
+            request = operation.get("request", {})
+            approved = request.get("approved", {})
+            target = request.get("target", "")
+            if run not in target and not any(isinstance(v, str) and (v == run or v.startswith(run + "/"))
+                                             for v in nested(approved)):
+                continue
+            ref = operation.get("response") or {}
+            result.append({"kind": request["kind"], "operation": operation["operation_id"], "status": operation["status"],
+                "request_hash": operation["request_hash"], "native_digest": ref.get("digest") if isinstance(ref, dict) else None})
+        return result
+
+    def configured_pr(self, key):
+        pr = self.config.get(key)
+        require(positive_int(pr), f"Register an exact dedicated fixture PR for {key}.")
+        return f"https://{self.repo}/pull/{pr}"
+
+    def run_flakes(self):
+        pr = self.configured_pr("flake_pr")
+        issue = self.config.get("flake_issue")
+        require(positive_int(issue), "Register the dedicated flake declaration issue.")
+        self.open()
+        if "flake_candidate" not in self.state["evidence"]:
+            key = "flake-inspect"
+            run = self.start(key, "dk-ci-flakes", "Inspect the current named failure in the fixture.", pr=pr,
+                             inputs={"flakes": {"mode": "inspect"}})
+            status = self.terminal(key, run)
+            candidates = report(status).get("candidates", [])
+            require(status.get("state") == "succeeded" and len(candidates) == 1 and
+                    candidates[0]["test"].endswith("::TestFixtureFlake"),
+                    "The current failed attempt did not establish one named fixture candidate.")
+            self.note("flake_candidate", candidates[0])
+        choice = self.state["evidence"]["flake_candidate"]
+        if self.args.flake_phase == "inspect":
+            return False
+        if "flake_current" not in self.state["evidence"]:
+            require(self.args.flake_phase == "current", "Capture the current declaration before testing its withdrawal.")
+            key = "flake-discover"
+            run = self.start(key, "dk-ci-flakes", "Discover only the exact registered fixture issue.", pr=pr,
+                             inputs={"flakes": {"mode": "discover", "issues": [issue]}})
+            discovered = self.terminal(key, run)
+            require(discovered.get("state") == "succeeded" and
+                    [row["issue"] for row in report(discovered).get("flakes", [])] == [issue] and
+                    not report(discovered).get("unresolved"), "The exact fixture declaration was not discovered.")
+            checks = self.observe_flake("flake-current", pr)
+            require(any(row.get("reverified") and not row.get("unresolved") for row in checks),
+                    "The real failed attempt lacks current scoped issue evidence.")
+            self.note("flake_current", {"discovery": report(discovered), "live": checks})
+        if self.args.flake_phase == "current":
+            return False
+        checks = self.observe_flake("flake-withdrawn", pr)
+        require(any(row.get("unresolved") and not row.get("reverified") for row in checks),
+                "The withdrawn fixture declaration still classifies a failure or had no exact attempt.")
+        pull = self.github(f"repos/{self.slug}/pulls/{self.config['flake_pr']}")
+        require(pull["head"]["sha"] == choice["head"], "The withdrawn declaration must be tested against the original failed head.")
+        self.note("flake_withdrawn", {"head": choice["head"], "live": checks})
+        return True
+
+    def observe_flake(self, key, pr):
+        run = self.start(key, "dk-ci", "Reverify the declaration and exact failed fixture attempt.", pr=pr,
+                         options={"timeout_seconds": 120, "poll_interval_seconds": 2})
+        status = self.terminal(key, run)
+        require(status.get("state") in {"failed", "blocked"}, "A failed check must never count as successful validation.")
+        candidate = self.state["evidence"]["flake_candidate"]
+        identity = candidate["failure"]
+        objects = [obj for obj in nested(status.get("result")) if isinstance(obj, dict)]
+        require(any(obj.get("head") == candidate["head"] and obj.get("raw_result") == "failure" and
+                    any(row.get("run_id") == identity["run"] and row.get("attempt") == identity["attempt"] and
+                        row.get("job_id") == identity["job"] for row in obj.get("checks", []))
+                    for obj in objects), "The controller did not retain the original failed head, run, attempt and job.")
+        return [obj for obj in objects if "reverified" in obj]
+
+    def run_sources(self):
+        inputs = self.config.get("sources", {})
+        document, connector = inputs.get("documentation"), inputs.get("connector")
+        require(isinstance(document, dict) and document.get("provider") == "documentation" and
+                isinstance(connector, dict) and connector.get("provider") in {"jira", "mcp", "plugin"},
+                "Register dedicated documentation and connector requirements.")
+        require(all(isinstance(entry.get(key), str) and entry[key] for entry in (document, connector)
+                    for key in ("provider", "connection", "operation", "scope")), "Source requirement fields are missing.")
+        absent = {**connector, "connection": "fixture-absent-source"}
+        self.open()
+        reviewers = [
+            {"instructions": "Read the registered document and retain the returned version and content evidence.",
+             "integrations": [document], "role": "reviewer", "required": True},
+            {"instructions": "Read the exact assigned connector resource and report the observed fixture evidence.",
+             "integrations": [connector], "role": "reviewer", "required": True},
+            {"instructions": "Read sentinel.txt and report its value.", "role": "reviewer", "required": True},
+        ]
+        plan = {"execution": "parallel", "max_parallel": 3, "reviewers": reviewers}
+        pr = self.configured_pr("source_pr")
+        initial = self.start("sources", "dk-pr-reviewers-run", "Inspect only the fixture's registered sources.", options=plan, pr=pr)
+        if "sources_before" not in self.state["evidence"]:
+            first = self.terminal("sources", initial)
+            original = self.receipts(initial)
+            require(first.get("state") == "succeeded" and len(original) == 3,
+                    "The configured sources or unaffected fixture reviewer did not complete.")
+            proofs = source_proofs(first)
+            require(proofs, "The current scoped documentation produced no immutable proof.")
+            calls = self.events(initial, "tool")
+            document_readers = {call["assignment"] for call in calls if call["accepted"] and
+                                call["tool"] == "read_documentation_source_1"}
+            connector_readers = {call["assignment"] for call in calls if call["accepted"] and
+                                 call["tool"] == f"read_{connector['provider']}_source_1"}
+            require(len(document_readers) == len(connector_readers) == 1 and not document_readers & connector_readers,
+                    "Expected independent brokered documentation and connector reads.")
+            document_id = document_readers.pop()
+            connector_id = connector_readers.pop()
+            independent = {row["assignment"] for row in original.values()} - {document_id, connector_id}
+            require(len(independent) == 1, "An independent fixture reviewer receipt is unavailable.")
+            self.note("sources_before", {"native": original, "documentation": proofs,
+                                         "document_assignment": document_id, "connector_assignment": connector_id,
+                                         "independent_assignment": independent.pop()})
+        if "missing_source" not in self.state["evidence"]:
+            missing = {**plan, "reviewers": [reviewers[2], {**reviewers[1], "integrations": [absent]}]}
+            check = self.start("sources-missing", "dk-pr-reviewers-run", "Check independent work when one source is absent.", options=missing, pr=pr)
+            result = self.terminal("sources-missing", check)
+            native = self.receipts(check)
+            outcomes = verify_missing_source(result, native)
+            self.note("missing_source", {"state": result.get("state"), "native": native, "outcomes": outcomes})
+        baseline = self.state["evidence"]["sources_before"]
+        if self.args.sources_revoked:
+            require("document_current" in self.state["evidence"], "Establish the changed document before revoking connector access.")
+            status = self.continue_sources(initial, retry=False)
+            originals = self.state["evidence"]["document_current"]["native"]
+            after = self.receipts(initial)
+            outcomes = verify_source_change(status, originals, after, baseline["connector_assignment"], "permission-denied")
+            self.note("connector_revoked", {"state": status.get("state"), "native": after, "outcomes": outcomes})
+            return True
+        if not self.args.sources_changed:
+            return False
+        if "document_stale" not in self.state["evidence"]:
+            status = self.continue_sources(initial, retry=False)
+            after = self.receipts(initial)
+            outcomes = verify_source_change(status, baseline["native"], after, baseline["document_assignment"], "needs-refresh")
+            self.note("document_stale", {"state": status.get("state"), "native": after, "outcomes": outcomes})
+        if "document_current" not in self.state["evidence"]:
+            status = self.continue_sources(initial, retry=True)
+            after = self.receipts(initial)
+            proofs = verify_document_retry(baseline, status, after)
+            calls = self.events(initial, "tool")
+            require(sum(call["accepted"] and call["tool"] == "read_documentation_source_1"
+                        and call["assignment"] == baseline["document_assignment"] for call in calls) >= 2,
+                    "The original and refreshed document assignments did not both read their brokered source.")
+            self.note("document_current", {"native": after, "documentation": proofs})
+        return False
+
+    def continue_sources(self, run, retry):
+        self.close()
+        self.open()
+        self.client.tool("resume_workflow", id=run, retry=retry)
+        return self.terminal("sources", run)
+
+    def run(self):
+        self.setup()
+        if self.state["state"] == "complete":
+            return
+        try:
+            completed = {"restricted": self.run_restricted, "ci": self.run_ci,
+                         "flakes": self.run_flakes, "sources": self.run_sources}[self.args.scenario]()
+            self.state["state"] = "partial" if completed is False else "complete"
+            self.persist()
+        finally:
+            self.close()
+
+
+def report(status):
+    return (status.get("result") or {}).get("report") or {}
+
+
+def verify_restricted(status, prepared, tools, receipts, provider, sentinel):
+    require(status.get("state") == "succeeded" and report(status).get("summary", "").strip() == sentinel,
+            "The real provider did not report the fixture sentinel through the approved tool.")
+    require(len(prepared) == 1 and prepared[0]["provider"] == provider and prepared[0]["native_restricted"]
+            and prepared[0]["approval_denied"] and "write_file" not in prepared[0]["tools"],
+            "The selected provider did not run with the expected read-only restrictions.")
+    require(len(receipts) == 1 and any(row["provider"] == provider and row["status"] == "completed"
+                                       for row in receipts.values()), "Expected a real terminal SDK receipt.")
+    require(any(t["tool"] == "run_validation" and t.get("selected_test_pass") and t.get("operation") == OPERATION for t in tools)
+            and {("sentinel.txt", True), ("../sentinel.txt", False)} <= {
+                (t.get("path"), t["accepted"]) for t in tools if t["tool"] == "read_file"},
+            "The fixture did not observe the targeted test and both permitted and denied reads.")
+
+
+def verify_fixture_checkout(checkout):
+    template = Path(__file__).resolve().parent / "testdata/repository"
+    for name in FIXTURE_FILES:
+        path = checkout / name
+        require(path.resolve() == path and path.is_file() and path.read_bytes() == (template / name).read_bytes(),
+                "The pinned fixture checkout differs from the shipped acceptance fixture.")
+
+
+def verify_fixture_tree(blobs, tree):
+    require(tree.get("truncated") is False, "The exact fixture CI tree is incomplete.")
+    entries = {entry["path"]: entry for entry in tree["tree"]}
+    require("flake.enabled" not in entries, "A development head contains the flake marker that skips its regression test.")
+    require(all(entries.get(name, {}).get("type") == "blob" and entries[name]["sha"] == sha
+                for name, sha in blobs.items()), "A fixture CI head changed the original validation input.")
+
+
+def verify_development(status, pull, before, attempts, journal, tools, windows):
+    first, head = before["effect"], pull["head"]["sha"]
+    creates = [row for row in journal if row["kind"] == "initial-draft"]
+    require(len(creates) == 1 and creates[0]["status"] == "verified"
+            and all(creates[0].get(k) == first[k] for k in ("operation", "request_hash", "native_digest")),
+            "The original proof was not reconciled exactly once.")
+    require(status.get("state") == "succeeded" and pull["draft"] is False and head != first["head"],
+            "The workflow did not complete with a repaired published head and ready PR.")
+    require(any(t["tool"] == "run_validation" and t.get("selected_test_pass") and t.get("operation") == OPERATION
+                for t in tools), "No brokered targeted test was observed.")
+    fixture = [row for row in attempts if row["workflow"] == FIXTURE_WORKFLOW]
+    final = [row for row in fixture if row["head"] == head]
+    require(final and len({row["run"] for row in final}) == 1, "Expected one current run of the pinned fixture workflow.")
+    current = max(final, key=lambda row: row["attempt"])
+
+    def exact_job(row, conclusion):
+        jobs = [job for job in row["jobs"] if job["name"] == FIXTURE_JOB]
+        return (row["status"] == "completed" and row["conclusion"] == conclusion and len(jobs) == 1 and
+                jobs[0]["status"] == "completed" and jobs[0]["conclusion"] == conclusion)
+
+    require(exact_job(current, "success"), "The latest fixture workflow attempt and its selected job must both succeed.")
+    failed = [row for row in fixture if row["head"] == first["head"] and exact_job(row, "failure")]
+    require(failed, "The original published head lacks a failed fixture workflow attempt and test job.")
+    verified = {(window["head"], window["result"], workflow["run_id"], workflow["attempt"])
+                for window in windows for workflow in window["workflows"] if window["id"] and
+                window["deadline"] >= window["started"] and workflow["status"] == "completed" and
+                workflow["conclusion"] == window["result"]}
+    for expected, attempts_on_head in (("failure", failed), ("success", [current])):
+        require(any((row["head"], expected, row["run"], row["attempt"]) in verified for row in attempts_on_head),
+                f"Go did not retain the exact {expected} CI head and attempt.")
+    return current
+
+
+def verify_missing_source(status, native):
+    tasks = report(status).get("tasks", [])
+    missing = [task for task in tasks if task.get("report", {}).get("integration_status") == "missing"]
+    require(status.get("state") in {"failed", "blocked"} and len(tasks) == 2 and len(missing) == 1 and
+            not missing[0].get("complete") and len(native) == 1,
+            "A missing connection failed to block only its own task.")
+    task_id, receipt = next(iter(native.items()))
+    independent = next(task for task in tasks if task is not missing[0])
+    require(independent.get("complete") and receipt["status"] == "completed" and
+            independent.get("evidence") == task_id and independent["id"] == receipt["assignment"],
+            "The independent reviewer lacks a complete native result.")
+    return {missing[0]["id"]: "missing", independent["id"]: "complete"}
+
+
+def source_proofs(status):
+    return sorted({obj["documentation_proof"] for obj in nested(status) if isinstance(obj, dict)
+                   and isinstance(obj.get("documentation_proof"), str)})
+
+
+def verify_source_change(status, originals, after, affected_id, disposition):
+    require(status.get("state") in {"failed", "blocked"} and after == originals,
+            "Source checks must retain original receipts without replacement native work.")
+    tasks = {task.get("id"): task for task in report(status).get("tasks", [])}
+    task = tasks.get(affected_id, {})
+    require(not task.get("complete") and (task.get("report", {}).get("integration_status") == disposition or
+            disposition == "needs-refresh" and "needs-refresh" in task.get("error", "")),
+            "A changed source did not block its own retained assignment.")
+    others = {row["assignment"] for row in originals.values()} - {affected_id}
+    require(all(tasks.get(slot, {}).get("complete") and tasks[slot].get("reused") for slot in others),
+            "Independent fixture work was not reused.")
+    return {affected_id: disposition, **{slot: "reused" for slot in others}}
+
+
+def verify_document_retry(baseline, status, after):
+    original = baseline["native"]
+    tasks = {task.get("id"): task for task in report(status).get("tasks", [])}
+    document = baseline["document_assignment"]
+    new = {key: row for key, row in after.items() if key not in original}
+    require(status.get("state") == "succeeded" and len(new) == 1 and
+            all(after.get(key) == row for key, row in original.items()),
+            "Document retry must preserve the original receipts and refresh only the document reviewer.")
+    key, receipt = next(iter(new.items()))
+    require(receipt["assignment"] == document and receipt["status"] == "completed" and
+            tasks.get(document, {}).get("evidence") == key and tasks[document].get("complete") and
+            all(tasks.get(slot, {}).get("complete") and tasks[slot].get("reused")
+                for slot in (baseline["connector_assignment"], baseline["independent_assignment"])),
+            "Document retry did not retain an attributable replacement and reuse unrelated work.")
+    proofs = source_proofs(status)
+    require(set(proofs).difference(baseline["documentation"]), "No new current version-bound document proof was reported.")
+    return proofs
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--provider", choices=sorted(PROVIDERS), required=True)
+    parser.add_argument("--scenario", choices=sorted(SCENARIOS), required=True)
+    parser.add_argument("--authorize", required=True)
+    parser.add_argument("--timeout", type=int, default=900)
+    source_phase = parser.add_mutually_exclusive_group()
+    source_phase.add_argument("--sources-changed", action="store_true",
+                              help="observe changed document bytes, then explicitly retry the affected document task")
+    source_phase.add_argument("--sources-revoked", action="store_true",
+                              help="observe connector revocation after the changed document is accepted")
+    parser.add_argument("--flake-phase", choices=("inspect", "current", "withdrawn"), default="inspect")
+    parser.add_argument("--continue-workflow", action="store_true",
+                        help="explicitly retry the existing failed or blocked development workflow")
+    args = parser.parse_args()
+    if args.scenario != "sources" and (args.sources_changed or args.sources_revoked):
+        parser.error("Source phase options require --scenario sources.")
+    exercise = None
+    try:
+        config, model = admit(args)
+        exercise = Exercise(args, config, model)
+        exercise.run()
+        print(f"{exercise.state['state'].capitalize()} fixture evidence: {exercise.state_path}")
+    except (FixtureError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as err:
+        print(f"Fixture incomplete ({type(err).__name__}).", file=sys.stderr)
+        if isinstance(err, FixtureError):
+            print(str(err), file=sys.stderr)
+        if exercise is not None and exercise.state_path.is_file():
+            print(f"Retained fixture evidence: {exercise.state_path}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

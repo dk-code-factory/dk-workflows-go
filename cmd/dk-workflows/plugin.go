@@ -58,6 +58,7 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 		return err
 	}
 	manager.DevelopmentRunner = runner
+	manager.CheckAdmission = validateLiveExerciseAdmission
 	manager.ReadDecisions = func(ctx context.Context, name string, raw json.RawMessage) (value.Map, error) {
 		base := &workflow.SDKWorker{Backend: &agents.SDKRuntime{Directory: *runtimeDir}, Provider: agents.Provider(*provider), Model: *model, Config: config.Loader{Locations: loc}}
 		return workflow.ReadDecisionTool(ctx, loc, base, name, raw)

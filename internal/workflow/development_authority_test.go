@@ -94,6 +94,7 @@ func TestDevelopmentOriginalAuthorityThroughActualPRRoutingAndSDK(t *testing.T) 
 					report["areas"] = []any{}
 				case "repository-decision-discover", "repository-decision-maintenance":
 					report["candidates"] = []any{}
+					report["boundaries"], report["questions"] = []any{}, []any{}
 				case "repository-decision-semantic-search":
 					report["matched_ids"] = []any{}
 				}

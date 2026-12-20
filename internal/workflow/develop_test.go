@@ -301,8 +301,11 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			switch {
 			case payload["role"] == "repository-decision-plan-areas":
 				report["areas"] = []any{}
+				report["summary"] = "Inspected the pinned fixture inventory."
 			case payload["role"] == "repository-decision-discover" || payload["role"] == "repository-decision-maintenance":
 				report["candidates"] = []any{}
+				report["boundaries"], report["questions"] = []any{}, []any{}
+				report["summary"] = "Inspected the pinned fixture evidence."
 			case payload["role"] == "repository-decision-semantic-search":
 				report["matched_ids"] = []any{}
 			case strings.HasSuffix(assignment, "/assessment"):
