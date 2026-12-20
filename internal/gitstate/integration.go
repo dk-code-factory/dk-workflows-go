@@ -1622,6 +1622,19 @@ func IntegrationCommitChanges(ctx context.Context, directory, before, after stri
 	return changes, nil
 }
 
+// MergePublicationChanges models the clean merge effect against the exact
+// target commit for decision policy. It does not touch the index or worktree.
+func MergePublicationChanges(ctx context.Context, directory, target, head string) ([]IntegrationChange, error) {
+	if !oid.MatchString(target) || !oid.MatchString(head) {
+		return nil, errors.New("merge policy requires the full target and head revisions")
+	}
+	tree, conflicts, err := mergeIntegration(ctx, directory, target, head)
+	if err != nil || len(conflicts) != 0 {
+		return nil, errors.Join(err, errors.New("cannot establish a clean merge effect for the selected decision policies"))
+	}
+	return IntegrationCommitChanges(ctx, directory, target, tree)
+}
+
 // CheckSourceOwnership keeps preserved foreign dirty files outside every later
 // managed write capability. Adoption as an unchanged observation never becomes
 // ownership. The same receipt-derived exclusion is consumed by integration

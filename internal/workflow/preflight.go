@@ -116,7 +116,10 @@ func (e *Engine) isController(request Request) bool {
 		return true
 	}
 	_, managed := e.Worker.(*ManagedWorker)
-	if skill == "dk-workflows:dk-pr-publish" && (!managed || e.Workspace == nil || e.Lifecycle == nil) {
+	if skill == publishSkill && request.Inputs["publication"] == nil && (!managed || e.Workspace == nil || e.Lifecycle == nil) {
+		return false
+	}
+	if skill == postReviewSkill && request.Inputs["publication"] == nil {
 		return false
 	}
 	return e.Handlers[skill] != nil && (skill != "dk-workflows:dk-pr-feedback-address" || value.String(request.Inputs["action"]) != "" || managed && e.Workspace != nil && e.Lifecycle != nil)

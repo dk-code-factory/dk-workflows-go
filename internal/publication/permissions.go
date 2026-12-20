@@ -40,6 +40,13 @@ func ConfigAuthorization(loader config.Loader, owner, repository, upstream strin
 			key = "request_review"
 		case "post-review":
 			key = "post_review"
+		case "merge-pr":
+			if request["publication_authority"] == nil || request["authorize_merge"] != true {
+				return errors.New("merge requires separate explicit authorization")
+			}
+			// The saved automatic merge switch does not grant or deny a
+			// separately requested direct merge.
+			return nil
 		default:
 			return errors.New("unsupported publication permission")
 		}

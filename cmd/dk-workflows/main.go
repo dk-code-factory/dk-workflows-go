@@ -512,6 +512,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e != nil {
 				return e
 			}
+			if value.Obj(value.Obj(retained["request"])["approved"])["publication_authority"] != nil {
+				return errors.New("resume the original publication workflow to reconcile its retained authorization and decision gates")
+			}
 			target := value.String(value.Obj(retained["request"])["target"])
 			u, e := url.Parse(target)
 			if e != nil {
@@ -540,6 +543,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			input, e := read(*inputPath)
 			if e != nil {
 				return e
+			}
+			if value.Obj(input["approved"])["publication_authority"] != nil {
+				return errors.New("standalone publication authority is owned by its original workflow")
 			}
 			result, e := j.Prepare(ctx, *kind, *pr, value.Obj(input["expected"]), value.Obj(input["approved"]))
 			if e != nil {

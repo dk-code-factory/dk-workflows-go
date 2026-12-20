@@ -23,6 +23,9 @@ type GitHubPublisher struct {
 	API          github.API
 	Authorize    Authorizer
 	ReplyJournal *Journal // resolution consumes a separately verified reply operation
+	// Guard rechecks caller-specific authority on the exact retained payload.
+	// The journal reads effects before invoking the post-effect guard.
+	Guard func(context.Context, value.Map, bool) error
 }
 
 func endpoint(pr string) (string, string, error) {
@@ -41,22 +44,25 @@ func endpoint(pr string) (string, string, error) {
 	return "repos/" + parts[0] + "/" + parts[1], parts[3], nil
 }
 func (p GitHubPublisher) metadata(ctx context.Context, pr string) (value.Map, error) {
-	_, _, e := endpoint(pr)
+	pull, e := p.currentPull(ctx, pr)
 	if e != nil {
 		return nil, e
 	}
-	u, _ := url.Parse(pr)
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	pin, e := github.ObserveLifecycle(ctx, p.API, u.Host+"/"+parts[0]+"/"+parts[1], pr)
-	if e != nil {
-		return nil, e
-	}
-	pull := pin.Pull
 	if !sha.MatchString(pull.Head) || !sha.MatchString(pull.Base) || !sha.MatchString(pull.BaseTip) {
 		return nil, errors.New("PR identity or head unavailable")
 	}
 	return value.Map{"url": pr, "headRefOid": pull.Head, "title": pull.Title, "body": pull.Body,
 		"lifecycle": value.Map{"base": pull.Base, "target": pull.BaseTip, "head_ref": pull.HeadRef, "head_repository": pull.HeadRepository, "base_ref": pull.BaseRef, "state": pull.State, "draft": pull.Draft}}, nil
+}
+
+func (p GitHubPublisher) currentPull(ctx context.Context, pr string) (github.Pull, error) {
+	root, _, err := endpoint(pr)
+	if err != nil {
+		return github.Pull{}, err
+	}
+	u, _ := url.Parse(pr)
+	pin, err := github.ObserveLifecycle(ctx, p.API, u.Host+"/"+strings.TrimPrefix(root, "repos/"), pr)
+	return pin.Pull, err
 }
 
 var sha = regexp.MustCompile(`^[a-f0-9]{40}$`)
@@ -202,6 +208,9 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 	if meta["headRefOid"] != request["head"] {
 		return nil, nil, errors.New("PR head changed")
 	}
+	if lifecycle := value.Obj(meta["lifecycle"]); request["base"] != nil && request["base"] != lifecycle["base"] || request["target"] != nil && request["target"] != lifecycle["target"] {
+		return nil, nil, errors.New("PR base or target changed")
+	}
 	expected := value.Map{"metadata": meta}
 	switch kind {
 	case "edit-pr":
@@ -321,6 +330,19 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 			return nil, nil, e
 		}
 		expected["review_ids"] = ids(reviews)
+	case "merge-pr":
+		if request["base"] == nil || request["target"] == nil {
+			return nil, nil, errors.New("merge requires an explicitly reviewed base and target")
+		}
+		pull, err := p.currentPull(ctx, pr)
+		if err != nil {
+			return nil, nil, err
+		}
+		proof, err := p.mergeProof(ctx, request, pull)
+		if err != nil {
+			return nil, nil, err
+		}
+		expected["merge"] = proof
 	default:
 		return nil, nil, fmt.Errorf("publication %s requires its Go domain handler", kind)
 	}
@@ -363,6 +385,21 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 	}
 	if e := p.authorize(ctx, request); e != nil {
 		return e
+	}
+	if p.Guard != nil {
+		if e := p.Guard(ctx, operation, verified); e != nil {
+			return e
+		}
+	}
+	if request["kind"] == "merge-pr" && verified {
+		receipt, err := p.mergedEffect(ctx, request, expected)
+		if err != nil {
+			return err
+		}
+		if !value.Equal(receipt, operation["receipt"]) {
+			return errors.New("original merge receipt changed")
+		}
+		return nil
 	}
 	meta, e := p.metadata(ctx, value.String(request["pr"]))
 	if e != nil {
@@ -430,6 +467,19 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 			return errors.New("review payload, actor or existing reviews changed")
 		}
 	}
+	if kind == "merge-pr" {
+		pull, err := p.currentPull(ctx, value.String(request["pr"]))
+		if err != nil {
+			return err
+		}
+		proof, err := p.mergeProof(ctx, request, pull)
+		if err != nil {
+			return err
+		}
+		if !value.Equal(proof, expected["merge"]) {
+			return errors.New("current merge checks, review decision or actor changed; refresh merge evidence")
+		}
+	}
 	return nil
 }
 func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, error) {
@@ -439,7 +489,13 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 	// comment/edit/review endpoints have no atomic current-head/base guard.
 	// Reviews still pin commit_id; post-send lifecycle races stay uncertain.
 	if e := p.Check(ctx, operation, false); e != nil {
-		return nil, e
+		return nil, &notDispatchedError{e}
+	}
+	if p.Guard != nil || request["kind"] == "merge-pr" {
+		current, e := p.metadata(ctx, value.String(request["pr"]))
+		if e != nil || !value.Equal(current, publicationMetadata(request, expected, false)) {
+			return nil, &notDispatchedError{errors.Join(e, errors.New("governing PR metadata changed before dispatch"))}
+		}
 	}
 	root, n, e := endpoint(value.String(request["pr"]))
 	if e != nil {
@@ -488,6 +544,8 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 			comments = []any{}
 		}
 		return p.API.Call(ctx, "POST", root+"/pulls/"+n+"/reviews", value.Map{"commit_id": request["head"], "event": request["event"], "body": request["body"], "comments": comments})
+	case "merge-pr":
+		return p.API.Call(ctx, "PUT", root+"/pulls/"+n+"/merge", value.Map{"sha": request["head"], "merge_method": request["method"]})
 	default:
 		return nil, errors.New("unsupported publication send")
 	}
@@ -585,6 +643,8 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 			return nil, e
 		}
 		return value.Map{"id": matches[0]["id"], "url": matches[0]["html_url"], "head": request["head"], "comments": comments}, nil
+	case "merge-pr":
+		return p.mergedEffect(ctx, request, expected)
 	default:
 		return nil, errors.New("unsupported publication observation")
 	}

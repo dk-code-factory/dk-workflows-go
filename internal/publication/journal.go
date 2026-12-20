@@ -91,6 +91,11 @@ func (j Journal) Load(path string) (value.Map, error) {
 			return nil, errors.New("integration no-effect evidence missing or changed")
 		}
 	}
+	if proof, ok := m["pre_dispatch_stop"]; ok {
+		if status != "not_applied" || m["response"] != nil || m["receipt"] != nil || proof != m["request_hash"] || m["intent"] == nil {
+			return nil, errors.New("publication pre-dispatch stop evidence missing or changed")
+		}
+	}
 	if kind := request["kind"]; kind == "initial-push" || kind == "initial-draft" {
 		if raw, present := m["response"]; present && raw != nil {
 			ref := value.Obj(raw)
@@ -187,10 +192,13 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 		return nil, e
 	}
 	for _, m := range existing {
+		prior := value.Obj(m["request"])
+		if authority := value.Obj(approved["publication_authority"]); authority != nil && value.Equal(value.Obj(prior["approved"])["publication_authority"], authority) {
+			return m, nil
+		}
 		if m["status"] == "pending" {
 			return nil, &Diagnostic{"publication_uncertain", value.String(m["operation"]), nil}
 		}
-		prior := value.Obj(m["request"])
 		if kind == "ci-approve" && prior["kind"] == kind {
 			a := value.Obj(prior["approved"])
 			if value.Equal(a["run_id"], approved["run_id"]) && value.Equal(a["attempt"], approved["attempt"]) {
@@ -226,6 +234,13 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 type NoEffectError struct{ Evidence value.Map }
 
 func (e *NoEffectError) Error() string { return "original conditional publication proved not applied" }
+
+// Only a check known to have returned before calling a mutating API may use
+// this disposition. Transport or server failures always remain uncertain.
+type notDispatchedError struct{ err error }
+
+func (e *notDispatchedError) Error() string { return e.err.Error() }
+func (e *notDispatchedError) Unwrap() error { return e.err }
 
 type Publisher interface {
 	Check(context.Context, value.Map, bool) error
@@ -355,6 +370,14 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return nil, &Diagnostic{"artifact_storage", path, e}
 	}
 	response, e := p.Send(ctx, m)
+	var stopped *notDispatchedError
+	if response == nil && errors.As(e, &stopped) {
+		m["status"], m["pre_dispatch_stop"] = "not_applied", m["request_hash"]
+		if saveErr := storage.Write(path, m); saveErr != nil {
+			return nil, &Diagnostic{"publication_uncertain", path, errors.Join(e, saveErr)}
+		}
+		return nil, &Diagnostic{"publication_not_ready", path, e}
+	}
 	if kind := value.Obj(m["request"])["kind"]; kind == "initial-push" || kind == "initial-draft" {
 		native, readErr := j.nativeResult(path, m)
 		if readErr != nil {
