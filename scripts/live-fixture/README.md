@@ -60,6 +60,13 @@ default combined profile and keep existing cells' settings unchanged.
    evidence root. The ordinary Git and GitHub repository investigation
    builds its own catalog before the three reviewer assignments.
 
+The source-only baseline and missing-source workflows both select repository
+decisions for the PR's `source-review.txt` change and the independent reviewer's
+`sentinel.txt` read. The document and connector reviewers still use the exact
+registered remote scopes. On resumption, the command-line driver reuses the
+original run ID and its accepted inputs. Use a fresh evidence root to start a
+new scoped request with the command-line driver.
+
 The earlier combined source fixture had seven discovery intervals and
 produced 22 candidate proposals and nine boundary records. The three-file
 profile has three default-branch intervals. The omitted files accounted for

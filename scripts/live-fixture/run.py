@@ -807,7 +807,13 @@ class Exercise:
         ]
         plan = {"execution": "parallel", "max_parallel": 3, "reviewers": reviewers}
         pr = self.configured_pr("source_pr")
-        initial = self.start("sources", "dk-pr-reviewers-run", "Inspect only the fixture's registered sources.", options=plan, pr=pr)
+        scope = {}
+        if self.fixture_profile == "source-only":
+            # The documented source-only PR changes just source-review.txt.
+            # sentinel.txt is the only checkout file assigned to a reviewer.
+            scope["inputs"] = {"decision_scope": {"paths": ["source-review.txt", "sentinel.txt"]}}
+        initial = self.start("sources", "dk-pr-reviewers-run", "Inspect only the fixture's registered sources.",
+                             options=plan, pr=pr, **scope)
         if "sources_before" not in self.state["evidence"]:
             first = self.terminal("sources", initial)
             original = self.receipts(initial)
@@ -831,7 +837,8 @@ class Exercise:
                                          "independent_assignment": independent.pop()})
         if "missing_source" not in self.state["evidence"]:
             missing = {**plan, "reviewers": [reviewers[2], {**reviewers[1], "integrations": [absent]}]}
-            check = self.start("sources-missing", "dk-pr-reviewers-run", "Check independent work when one source is absent.", options=missing, pr=pr)
+            check = self.start("sources-missing", "dk-pr-reviewers-run", "Check independent work when one source is absent.",
+                               options=missing, pr=pr, **scope)
             result = self.terminal("sources-missing", check)
             native = self.receipts(check)
             outcomes = verify_missing_source(result, native)

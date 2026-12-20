@@ -8,7 +8,7 @@ import tempfile
 import shutil
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from run import (BASE_VALIDATION, Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
                  SOURCE_FIXTURE_FILES, admit, private_object, read, save, verify_development, verify_document_retry,
@@ -181,6 +181,51 @@ class FixtureTests(unittest.TestCase):
             exercise.run_ci()
         exercise.client.tool.assert_not_called()
 
+    def test_source_starts_share_only_the_profile_governed_scope(self):
+        self.args.scenario = "sources"
+        here = Path(__file__).resolve().parent
+        registry = self.args.config.parent / "integrations.json"
+        save(registry, read(here / "integrations.example.json"))
+        shared = read(here / "settings.example.json")
+        shared["registry"] = str(registry)
+        document, connector = (shared["sources"][key] for key in ("documentation", "connector"))
+        baseline, missing = "a" * 32, "b" * 32
+        native = {f"native-{n}": {"assignment": f"{baseline}/{n}"} for n in range(3)}
+        calls = [
+            {"assignment": f"{baseline}/0", "accepted": True, "tool": "read_documentation_source_1"},
+            {"assignment": f"{baseline}/1", "accepted": True, "tool": f"read_{connector['provider']}_source_1"},
+        ]
+        sentinel_reviewer = {"instructions": "Read sentinel.txt and report its value.", "role": "reviewer", "required": True}
+        document_reviewer = {"instructions": "Read the registered document and retain the returned version and content evidence.",
+                             "integrations": [document], "role": "reviewer", "required": True}
+        connector_reviewer = {"instructions": "Read the exact assigned connector resource and report the observed fixture evidence.",
+                              "integrations": [connector], "role": "reviewer", "required": True}
+        absent = {**connector, "connection": "fixture-absent-source"}
+
+        for profile in (None, "combined", "source-only"):
+            with self.subTest(profile=profile):
+                config = {**shared, **({"fixture_profile": profile} if profile is not None else {})}
+                exercise = Exercise(self.args, config, "gpt-fixture")
+                exercise.state = {"workflows": {}, "evidence": {}}
+                exercise.client = Mock()
+                exercise.client.tool.side_effect = [{"id": baseline, "state": "queued"}, {"id": missing, "state": "queued"}]
+                with patch.object(exercise, "open"), patch.object(exercise, "persist"), patch.object(
+                        exercise, "terminal", side_effect=[{"state": "succeeded"}, {"state": "blocked"}]), patch.object(
+                        exercise, "receipts", side_effect=[native, {}]), patch.object(exercise, "events", return_value=calls), patch(
+                        "run.source_proofs", return_value=[{"version": "v1"}]), patch("run.verify_missing_source", return_value={}):
+                    self.assertFalse(exercise.run_sources())
+                expected = {"skill": "dk-workflows:dk-pr-reviewers-run", "directory": str(exercise.checkout),
+                            "pr": f"https://{config['repository']}/pull/{config['source_pr']}", "reuse_contract": "dk-live-fixture-v1"}
+                if profile == "source-only":
+                    expected["inputs"] = {"decision_scope": {"paths": ["source-review.txt", "sentinel.txt"]}}
+                plan = {"execution": "parallel", "max_parallel": 3}
+                self.assertEqual(exercise.client.tool.call_args_list, [
+                    call("start_workflow", request="Inspect only the fixture's registered sources.", **expected,
+                         options={**plan, "reviewers": [document_reviewer, connector_reviewer, sentinel_reviewer]}),
+                    call("start_workflow", request="Check independent work when one source is absent.", **expected,
+                         options={**plan, "reviewers": [sentinel_reviewer, {**connector_reviewer, "integrations": [absent]}]}),
+                ])
+
     def test_source_continuation_retries_canceled_original_baseline(self):
         self.args.scenario = "sources"
         self.args.continue_workflow = True
@@ -188,7 +233,7 @@ class FixtureTests(unittest.TestCase):
         registry = self.args.config.parent / "integrations.json"
         save(registry, read(here / "integrations.example.json"))
         config = read(here / "settings.example.json")
-        config["registry"] = str(registry)
+        config.update(registry=str(registry), fixture_profile="source-only")
         exercise = Exercise(self.args, config, "gpt-fixture")
         run = "a" * 32
         exercise.state = {"workflows": {"sources": {"id": run}}, "evidence": {}}
@@ -206,7 +251,7 @@ class FixtureTests(unittest.TestCase):
         registry = self.args.config.parent / "integrations.json"
         save(registry, read(here / "integrations.example.json"))
         config = read(here / "settings.example.json")
-        config["registry"] = str(registry)
+        config.update(registry=str(registry), fixture_profile="source-only")
         exercise = Exercise(self.args, config, "gpt-fixture")
         baseline, missing = "a" * 32, "b" * 32
         exercise.state = {"workflows": {"sources": {"id": baseline}, "sources-missing": {"id": missing}},
