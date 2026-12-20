@@ -485,6 +485,10 @@ func (r *Runtime) markDevelopmentReady(ctx context.Context, request, child Reque
 	if err != nil {
 		return blocked, err
 	}
+	if correction, _ := ctx.Value(readinessValidationKey{}).(*readinessValidationCorrection); correction != nil &&
+		(state.Latest().ID != correction.event || state.Node != correction.node || state.Viewer != correction.actor) {
+		return blocked, errors.New("local validation correction no longer names the current draft")
+	}
 	journal, err := publication.New(r.Locations, r.Directory)
 	if err != nil {
 		return blocked, err

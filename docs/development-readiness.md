@@ -29,7 +29,11 @@ A successful read that confirms changed [integration evidence](integration-prefl
 can invalidate readiness on the same Git head. The next workflow execution
 returns its own earlier ready transition to draft before admitting a new
 iteration. The fresh iteration re-observes its selected CI checks under the
-original check requirements. An unavailable, uncertain or denied read suspends
+original check requirements. In local mode, the verified re-draft event also
+authorizes fresh execution of the originally selected validation recipes whose
+prior receipts cannot be reused. The controller retains the prior receipts and
+checks the corrective draft and the new validation receipt before releasing
+readiness. An unavailable, uncertain or denied read suspends
 current readiness and leaves the GitHub draft state alone. Status preserves `ready_at_completion`
 and its receipt and reports the observed GitHub draft state when available.
 Passive status leaves current `ready` unknown when only refs and timeline match.

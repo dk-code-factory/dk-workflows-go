@@ -51,6 +51,10 @@ For a provider of `plugin`, include the registered `plugin` identity in `PLUGIN:
 
 An MCP source tool returns a successful structured result containing `scope`, `principal`, `revision` and `text`. The scope echoes the exact registration. The principal and revision identify the authenticated read and source generation across sessions. An access denial can appear as HTTP 401/403 or a structured error disposition of `permission-denied`. Tool discovery without an authenticated result establishes presence only. The model receives a source-specific tool with no arguments and cannot choose a new host, request or tool. The broker caps remote responses and delivers a bounded text projection.
 
+For a versioned HTTPS document, use the [documentation source registration](versioned-documentation.md).
+The broker keeps document text separate from instructions and revalidates its
+application version and complete content before using the task result.
+
 For independently executed reviewer assignments, see [configured independent reviewers](independent-reviewers.md). A reviewer uses a separate privately registered operation and terminal evidence contract.
 
 ## Recovery
@@ -59,8 +63,8 @@ For independently executed reviewer assignments, see [configured independent rev
 | --- | --- |
 | **missing** | The named connection or discovered read tool is absent. |
 | **permission-denied** | The scope or role lacks an allowlisted read, or the authenticated service denies access. |
+| **needs-refresh** | A current read confirms a changed source revision, access identity, documentation version or content digest. |
 | **temporarily-unavailable** | The transport, API or current source identity cannot be established. A remote 404 may conceal permission and is treated as unavailable. |
-| **needs-refresh** | An authenticated read confirms that the source revision or access identity differs from the retained evidence. |
 
 Inspect the private workflow status, restore access or its original connection, and resume using the same run ID. The runtime retains the selected task requirements even when it blocked before a native claim. The original result and consumed allowances remain available. Changed access, schema, resource identity or content prevents stale reuse or a dependent publication, and a new active assignment uses the ordinary refresh and retry controls. Completed unrelated tasks remain eligible for reuse.
 

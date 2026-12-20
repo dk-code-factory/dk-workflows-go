@@ -208,6 +208,14 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 		case "knowledge-get":
 			result, e = s.GetKnowledge(value.String(input["id"]), value.String(input["snapshot"]), value.String(input["continuation"]), value.String(input["pr"]))
+		case "documentation-proof":
+			// Local history remains available even when the remote is down. No
+			// worker or MCP method can use it as current source access.
+			offset := value.Int(input["offset"])
+			if raw, supplied := input["offset"]; supplied && !value.Equal(raw, offset) {
+				return errors.New("documentation byte offset must be an integer")
+			}
+			result, e = s.HistoricalDocumentation(value.String(input["id"]), *pr, offset)
 		case "knowledge-record":
 			var k decisions.Knowledge
 			b, _ := json.Marshal(input["knowledge"])
@@ -257,7 +265,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			e = err
 			result = value.Map{"snapshot": decisions.Snapshot(c)}
 		default:
-			return errors.New("decisions subcommand: search|resolve|get|area|capture|record|answer|configure|knowledge-search|knowledge-resolve|knowledge-get|knowledge-record; bootstrap/maintenance use run with invocation.skill dk-workflows:dk-repo-decisions")
+			return errors.New("decisions subcommand: search|resolve|get|area|capture|record|answer|configure|knowledge-search|knowledge-resolve|knowledge-get|knowledge-record|documentation-proof; bootstrap/maintenance use run with invocation.skill dk-workflows:dk-repo-decisions")
 		}
 		if e != nil {
 			return e
@@ -664,7 +672,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		host := strings.Split(strings.TrimPrefix(runtimeRepository, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: runtimeRepository, DevelopmentRepository: developmentRepository, PR: effectivePR, Directory: *directory}
 		controller.Workspace = managedWorkspace
-		engine.Integrations = &integrations.Broker{GitHub: controller.API, Repository: runtimeRepository, Checkout: contextDirectory}
+		engine.Integrations = &integrations.Broker{GitHub: controller.API, Repository: runtimeRepository, Checkout: contextDirectory, Locations: loc, PR: effectivePR}
 		controller.Validation = &workflow.ValidationBroker{Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, GoTests: true, ReuseContract: *reuseContract}
 		recovery := &workflow.RecoveryState{}
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}

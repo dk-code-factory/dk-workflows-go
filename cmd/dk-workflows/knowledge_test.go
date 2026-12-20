@@ -92,3 +92,42 @@ func TestTypedKnowledgeCLIAdmissionFreshReadsAndHistory(t *testing.T) {
 		t.Fatal(c, err)
 	}
 }
+
+func TestDocumentationProofCLIReportsOnlyHistoricalScopedEvidence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const repository, pr = "github.com/o/r", "https://github.com/o/r/pull/7"
+	const body = "Example API v2 retained reference"
+	loc := storage.Locations{Home: t.TempDir()}
+	directory := t.TempDir()
+	s, err := decisions.New(loc, repository, directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := decisions.DocumentationReference{
+		DocumentationKnowledge: decisions.DocumentationKnowledge{URL: "https://docs.example.net/v2/api", Version: "v2", ContentDigest: value.Hash([]byte(body))},
+		Product:                "example", VersionBasis: "exact version path segment", Source: value.Hash([]byte("registered source")), Repository: repository, PR: pr,
+	}
+	const capturedAt = "2026-12-11T12:00:00Z"
+	if err := s.RetainDocumentation(ctx, decisions.DocumentationCapture{Reference: ref, ObservedAt: capturedAt, Text: body}); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(t.TempDir(), "proof.json")
+	if err := storage.Write(input, value.Map{"id": ref.ID(), "offset": 8}); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	args := []string{"decisions", "documentation-proof", "--repository", repository, "--directory", directory, "--input", input}
+	if err := command(ctx, args, &out, &diag, loc); err == nil {
+		t.Fatal("CLI disclosed a PR-scoped proof without the assigned PR")
+	}
+	if err := command(ctx, append(args, "--pr", pr+"/"), &out, &diag, loc); err != nil {
+		t.Fatal(err)
+	}
+	page, err := value.Object(out.Bytes())
+	data, decodeErr := base64.StdEncoding.DecodeString(value.String(page["data"]))
+	if err != nil || decodeErr != nil || string(data) != body[8:] || page["status"] != "historical" ||
+		page["observed_at"] != capturedAt || page["proof"] != ref.ID() || page["text"] != nil {
+		t.Fatal(page, err, decodeErr)
+	}
+}

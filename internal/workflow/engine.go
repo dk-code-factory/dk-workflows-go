@@ -472,6 +472,11 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			return Outcome{ID: request.ID}, err
 		}
 	}
+	var correction string
+	var refreshCorrection bool
+	if validationController && !captured.Cacheable && ctx.Value(fixRefreshKey{}) == true {
+		correction, refreshCorrection = correctedValidationCheckpoint(ctx, request.ID, prior, captured.Fingerprint)
+	}
 	fixRefresh := ctx.Value(fixRefreshKey{}) == true && prior != nil && (validationController || !controller && onceIdentity == "") && value.Obj(prior["consumed"])["fingerprint"] != captured.Fingerprint
 	if fixRefresh {
 		authorization := tasks.Continued(ctx)
@@ -481,7 +486,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	if prior["state"] == "succeeded" {
 		// Changed candidate inputs trigger a new deterministic validation
 		// execution. Its old result remains ineligible for reuse.
-		if !captured.Cacheable && onceIdentity == "" && !(validationController && fixRefresh) {
+		if !captured.Cacheable && onceIdentity == "" && !(validationController && (fixRefresh || correction != "")) {
 			return Outcome{ID: request.ID}, errors.New("completed task is not eligible for reuse with uncaptured inputs or implicit execution controls")
 		}
 		if isManaged && (!tasks.Continued(ctx).Retry || onceIdentity != "" || value.Obj(prior["consumed"])["fingerprint"] == captured.Fingerprint) {
@@ -491,6 +496,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 	}
 	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if correction != "" {
+		consumed["readiness_correction"] = correction
+	}
 	if len(prepared.integrationUses) > 0 {
 		consumed["integration_evidence"] = value.MustDigest(prepared.integrationUses)
 	}
@@ -530,8 +538,10 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 		refreshAdmitted = true
 	}
-	if prior != nil && validationController && !value.Equal(prior["consumed"], consumed) && tasks.Continued(ctx).Retry {
-		if err = e.Lifecycle.BeginRefresh(ctx, request.ID, identity, prior, consumed, nil, "", -1); err != nil {
+	if prior != nil && validationController && !value.Equal(prior["consumed"], consumed) && (refreshCorrection || tasks.Continued(ctx).Retry) {
+		authorization := tasks.Continued(ctx)
+		authorization.Retry = true
+		if err = e.Lifecycle.BeginRefresh(tasks.WithContinuation(ctx, authorization), request.ID, identity, prior, consumed, nil, "", -1); err != nil {
 			return Outcome{ID: request.ID}, err
 		}
 		refreshAdmitted = true
@@ -644,6 +654,18 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 				}
 				if out.ID != request.ID || !outcomeSatisfied(out) {
 					return Outcome{ID: request.ID}, errors.New("invalid completed workflow outcome")
+				}
+				if correction != "" {
+					// Reconcile only an executed receipt from this exact corrective
+					// draft. No cacheability assertion is manufactured.
+					worker, _ := e.Worker.(*ManagedWorker)
+					ref := value.Obj(value.Obj(out.Report["validation"])["execution_receipt"])
+					if worker == nil || worker.Store == nil || ref == nil {
+						return needsRefresh(request.ID, errors.New("corrective validation process receipt unavailable"))
+					}
+					if err = worker.Store.ValidateProjectExecutionReference(ctx, request.ID, ref); err != nil {
+						return needsRefresh(request.ID, err)
+					}
 				}
 				if !controller || validationController {
 					var fresh tasks.Capture
