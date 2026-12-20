@@ -87,6 +87,9 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		}
 
 		request.implementation.authority = func(ctx context.Context, action policies.Action) error {
+			if err := checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
+				return err
+			}
 			if err := r.requireCIRound(ctx, request); err != nil {
 				return err
 			}
@@ -152,7 +155,11 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 				permissionErr = r.CheckBoundary(observe, "editing", *pin, request)
 			}
 		}
+		integrationErr := checkIntegrationProofs(observe, request.integrationBroker, request.integrationUses)
 		observation := value.Map{"workspace_current": workspaceErr == nil, "lifecycle_current": permissionErr == nil}
+		if integrationErr != nil {
+			observation["integration_error"] = integrationErr.Error()
+		}
 		if workspaceErr != nil {
 			observation["workspace_error"] = workspaceErr.Error()
 		}
@@ -160,12 +167,13 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 			observation["lifecycle"] = github.LifecycleDisposition(permissionErr)
 			observation["lifecycle_error"] = permissionErr.Error()
 		}
-		return observation, errors.Join(workspaceErr, permissionErr)
+		return observation, errors.Join(workspaceErr, permissionErr, integrationErr)
 	}
 	tools, err := ScopedRepositoryTools(r.Directory, write, request)
 	if err != nil {
 		return nil, err
 	}
+	tools = append(tools, integrationTools(request)...)
 	if r.Validation != nil {
 		validation, effects, err := r.validationToolsForOperation(ctx, request, selectedOperation)
 		if err != nil {
@@ -187,6 +195,9 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 				}
 				if writes && r.Workspace != nil {
 					return nil, errors.New("managed validation writes require an output-effect controller")
+				}
+				if err := checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
+					return nil, err
 				}
 				if writes {
 					if err := r.requireCIRound(ctx, request); err != nil {

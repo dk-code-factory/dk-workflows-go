@@ -19,6 +19,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
@@ -660,6 +661,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		host := strings.Split(strings.TrimPrefix(runtimeRepository, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: runtimeRepository, DevelopmentRepository: developmentRepository, PR: effectivePR, Directory: *directory}
 		controller.Workspace = managedWorkspace
+		engine.Integrations = &integrations.Broker{GitHub: controller.API, Repository: runtimeRepository, Checkout: contextDirectory}
 		controller.Validation = &workflow.ValidationBroker{Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, GoTests: true, ReuseContract: *reuseContract}
 		recovery := &workflow.RecoveryState{}
 		controller.DecisionWorker = &workflow.DecisionInvestigator{Recovery: recovery, Base: worker, Locations: loc, Directory: *directory, API: controller.API, Start: tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}}}
@@ -752,7 +754,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if err != nil {
 				return err
 			}
-			if engine.Lifecycle == nil || *write || *pr != "" || *repo != original.SelectedDevelopment.Repository || original.Request != request.Invocation.Instructions || !value.Equal(original.Inputs, request.Inputs) || !value.Equal(original.Options, request.Invocation.Options) || !value.Equal(original.Agent, request.Invocation.Agent) || !value.Equal(original.Validation, request.Validation) || !value.Equal(original.SelectedValidation, request.ValidationProfile) {
+			if engine.Lifecycle == nil || *write || *pr != "" || *repo != original.SelectedDevelopment.Repository || original.Request != request.Invocation.Instructions || !value.Equal(original.Inputs, request.Inputs) || !value.Equal(original.Options, request.Invocation.Options) || !value.Equal(original.Agent, request.Invocation.Agent) || !value.Equal(original.Integrations, request.Invocation.Integrations) || !value.Equal(original.Validation, request.Validation) || !value.Equal(original.SelectedValidation, request.ValidationProfile) {
 				return errors.New("development requires its original retained admission and read-only semantic access")
 			}
 			result, e = controller.Develop(ctx, request, func(ctx context.Context) (value.Map, error) {

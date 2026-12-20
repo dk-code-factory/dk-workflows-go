@@ -351,12 +351,13 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 		}
 		findings := fixFindings(out)
 		if len(findings) > 0 {
-			confirmed, proofs, err := r.verifyFixFindings(ctx, request, after, findings)
+			findingCtx := integrationContext(ctx, out.Integrations)
+			confirmed, proofs, err := r.verifyFixFindings(findingCtx, request, after, findings)
 			if err != nil {
 				return out, errors.Join(runErr, err)
 			}
 			if len(confirmed) > 0 {
-				if err = r.repairFixFindings(ctx, request, after, confirmed); err != nil && !errors.As(err, &failedCandidate) {
+				if err = r.repairFixFindings(findingCtx, request, after, confirmed); err != nil && !errors.As(err, &failedCandidate) {
 					return out, errors.Join(runErr, err)
 				}
 				// All dispositions must be checked against the repaired code. No
@@ -461,6 +462,7 @@ func (r *Runtime) fixRepairRecord(ctx context.Context, request Request, revision
 	}
 	key := value.MustDigest(value.Map{"task": request.ID, "revision": revision, "findings": findings})
 	var record value.Map
+	uses, _ := ctx.Value(integrationContextKey{}).([]integrationUse)
 	err = request.development.Control.PolicyControl(ctx, func(m value.Map) error {
 		state := value.Obj(m["go_fix_repairs"])
 		if state == nil {
@@ -483,6 +485,9 @@ func (r *Runtime) fixRepairRecord(ctx context.Context, request Request, revision
 				return errors.New("owning fix repair cycle allowance exhausted")
 			}
 			record = value.Map{"task": request.ID + "/fix-repair/" + key, "revision": revision, "findings": value.MustDigest(findings)}
+			if len(uses) != 0 {
+				record[integrationEvidenceKey] = value.Clone(uses)
+			}
 			rows[key] = record
 		}
 		if !value.Text(record["task"]) || record["revision"] != revision || record["findings"] != value.MustDigest(findings) {
@@ -526,6 +531,14 @@ func (r *Runtime) repairFixFindings(ctx context.Context, request Request, revisi
 	if err != nil {
 		return err
 	}
+	uses, err := decodeIntegrationUses(record[integrationEvidenceKey])
+	if err != nil {
+		return err
+	}
+	ctx = integrationContext(ctx, uses)
+	if err = checkIntegrationProofs(ctx, r.Engine.Integrations, uses); err != nil {
+		return err
+	}
 	id := value.String(record["task"])
 	child := ciChild(request, id+"/implementation", "implementation", "Repair only the supplied independently confirmed findings using supplied source tools and selected targeted validation. Report unresolved concerns, evidence and checklist. Leave Git, PR state, CI scheduling and publication to Go.", value.Map{"confirmed_findings": findings})
 	child.commitController = &request
@@ -549,6 +562,7 @@ func (r *Runtime) repairFixFindings(ctx context.Context, request Request, revisi
 }
 
 func (r *Runtime) publishSelectedFixImplementation(ctx context.Context, request Request, revision string, out Outcome) error {
+	ctx = integrationContext(ctx, out.Integrations)
 	record, err := r.fixRepairRecord(ctx, request, revision, []any{value.Map{"selected_implementation": out.ID, "native": out.NativeEvidence}})
 	if err != nil {
 		return err
@@ -568,6 +582,14 @@ func fixImplementationTask(record value.Map) string {
 }
 
 func (r *Runtime) finishFixImplementation(ctx context.Context, request Request, record value.Map) error {
+	uses, err := decodeIntegrationUses(record[integrationEvidenceKey])
+	if err != nil {
+		return err
+	}
+	ctx = integrationContext(ctx, uses)
+	if err = checkIntegrationProofs(ctx, r.Engine.Integrations, uses); err != nil {
+		return err
+	}
 	if _, err := tasks.ValidateNativeReceipt(ctx, r.Locations, fixImplementationTask(record), value.Obj(record["implementation"])); err != nil {
 		return err
 	}

@@ -1021,9 +1021,34 @@ observation; original large evidence remains in content-addressed paged proofs.
 Compact consumed references reuse current task capture rather than introducing a
 second state namespace or copying conversations/settings. Its expected avoided
 analysis cost exceeds record/hash maintenance; expiry and consumed record, proof
-or scope changes are the freshness boundary. Offline fixtures establish behavior,
-not measured API-dollar savings. Versioned remote-document
-resolution and connector preflight remain E8.2/E8.3/E8.4.
+or scope changes are the freshness boundary. Offline fixtures establish behavior.
+Versioned remote-document resolution remains E8.3.
+
+
+### Integration preflight
+
+Each invocation can select exact integration requirements. The original request
+and compact per-task selectors live in the existing workflow control. A slot
+binds its requirements before possible native execution or dependency blocking.
+A resumed plan cannot drop a selected capability by changing configuration.
+Completed independent siblings retain their original results and allowances.
+
+Go probes the selected source before claiming native work. Authenticated
+GitHub, Jira and private registered MCP/plugin reads distinguish presence,
+permission and service availability. A discovery result alone grants no read.
+The broker resolves trusted endpoints and credential references outside the
+checkout and accepts only registered reads. A task receives a role-bound tool
+with an exact preselected operation and no dynamic endpoint, tool or arguments.
+The stable principal, source identity and bounded revision projection enter the
+existing before/after capture and downstream action checks. Access changes
+invalidate affected proofs and never authorize a fallback connection or write.
+
+Persist only original selectors and hashes of consumed identity and source
+revisions alongside the existing task evidence, without credentials or remote
+payload copies. These compact records avoid repeating paid work when only
+disjoint capabilities change. A fresh authenticated read is the freshness
+boundary. Offline fixtures exercise transitions without provider quota or
+authenticated requests. See [integration preflight](docs/integration-preflight.md).
 
 
 Repository setup and configuration admission are Go-owned. The existing scoped

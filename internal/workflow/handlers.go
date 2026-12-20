@@ -312,6 +312,9 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 }
 
 func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (Request, error) {
+	if err := checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
+		return request, err
+	}
 	if original := r.originalComparisonRuntime(request); original != nil {
 		return original.RefreshConsumedContext(ctx, request)
 	}

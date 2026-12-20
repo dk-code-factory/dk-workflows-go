@@ -838,6 +838,13 @@ func (r *Runtime) verifyInitialImplementationContext(ctx context.Context, reques
 		return nil, err
 	}
 	inputs := value.Obj(value.Obj(assignment["request"])["inputs"])
+	uses, err := decodeIntegrationUses(inputs[integrationEvidenceKey])
+	if err != nil {
+		return nil, err
+	}
+	if err = checkIntegrationProofs(ctx, r.Engine.Integrations, uses); err != nil {
+		return nil, err
+	}
 
 	// Refresh the exact captured setup and decision query. Owned commits and
 	// accepted external integration have their own current workspace proofs;

@@ -351,6 +351,8 @@ Repository constraints use `dk-repo-decisions` for bootstrap and `dk-pr-decision
 
 CI verifies generated assets and runs protocol, queue, cancellation, interrupted-state, configuration and preflight integration fixtures. These checks do not claim that every catalog entry is fully implemented.
 
+Tasks can require [scoped authenticated source reads](docs/integration-preflight.md) before native execution. The Go runtime limits reads to the assigned sources and checks access again before using dependent evidence.
+
 ## Build and inspect
 
 Use Linux or macOS (amd64/arm64) and Go 1.27.5 or newer to build from source. GitHub collection also requires authenticated `gh`. The pinned SDK installs native model runtimes on Linux. On macOS, use the deterministic CLI commands.

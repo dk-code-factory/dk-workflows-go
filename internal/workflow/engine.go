@@ -15,6 +15,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -84,22 +85,26 @@ type Request struct {
 	policyOrigins             []string
 	policyReviewerOrigins     map[string][]string
 	forkReview                *forkReviewEvidence
+	integrationBroker         *integrations.Broker
+	integrationUses           []integrationUse
+	integrationOwn            []integrationUse
 }
 type Outcome struct {
-	ID                    string    `json:"id"`
-	Complete              bool      `json:"complete"`
-	State                 string    `json:"state,omitempty"`
-	Reused                bool      `json:"reused"`
-	Report                value.Map `json:"report,omitempty"`
-	Evidence              string    `json:"evidence,omitempty"`
-	Error                 string    `json:"error,omitempty"`
-	Original              []byte    `json:"-"`
-	NativeReceipt         value.Map `json:"-"`
-	NativeEvidence        value.Map `json:"native_evidence,omitempty"`
-	Accepted              bool      `json:"-"`
-	Optional              bool      `json:"optional,omitempty"`
-	Historical            bool      `json:"historical,omitempty"`
-	LiveCheck             string    `json:"live_check,omitempty"`
+	ID                    string           `json:"id"`
+	Complete              bool             `json:"complete"`
+	State                 string           `json:"state,omitempty"`
+	Reused                bool             `json:"reused"`
+	Report                value.Map        `json:"report,omitempty"`
+	Evidence              string           `json:"evidence,omitempty"`
+	Error                 string           `json:"error,omitempty"`
+	Original              []byte           `json:"-"`
+	NativeReceipt         value.Map        `json:"-"`
+	NativeEvidence        value.Map        `json:"native_evidence,omitempty"`
+	Accepted              bool             `json:"-"`
+	Optional              bool             `json:"optional,omitempty"`
+	Historical            bool             `json:"historical,omitempty"`
+	Integrations          []integrationUse `json:"integration_evidence,omitempty"`
+	LiveCheck             string           `json:"live_check,omitempty"`
 	currentReview         bool
 	currentImplementation bool
 	awaitingPublication   bool
@@ -129,6 +134,7 @@ type Engine struct {
 	ExecutionIdentity    string
 	Freshness            func(context.Context, Request) (tasks.Capture, error)
 	ValidationCapture    func(context.Context, Request) (tasks.Capture, error)
+	Integrations         *integrations.Broker
 	lifecycleRetryLimit  int
 	Config               config.Loader
 	Repository, Upstream string
@@ -187,6 +193,10 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	}
 	identity := value.MustDigest(value.Map{"request": request, "execution": e.ExecutionIdentity})
 	if err := e.Lifecycle.Admit(ctx, identity); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
+	ctx, err = e.integrationRun(ctx)
+	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
 	out, err := e.execute(ctx, request, ancestors)
@@ -250,6 +260,13 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 		request.Binding = binding
 	}
+	if err := e.pinIntegrationSlot(ctx, request); err != nil {
+		return blockedIntegration(request.ID, err), err
+	}
+	ctx, request, integrationErr := e.bindIntegrations(ctx, request)
+	if integrationErr != nil {
+		return blockedIntegration(request.ID, integrationErr), integrationErr
+	}
 	if e.BeforeWorkspace != nil {
 		if err := e.BeforeWorkspace(ctx, request); err != nil {
 			return Outcome{ID: request.ID, State: "blocked"}, err
@@ -300,7 +317,14 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	// another aggregate result. Controllers retain their own mutation journals.
 	composite := isComposite(skill)
 	if e.Lifecycle == nil || composite {
-		return e.executeTask(ctx, request, ancestors)
+		out, err := e.executeTask(ctx, request, ancestors)
+		if err == nil && out.Complete {
+			if err = checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
+				return blockedIntegration(request.ID, err), err
+			}
+			out.Integrations = mergeIntegrationUses(out.Integrations, request.integrationUses)
+		}
+		return out, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Outcome{ID: request.ID}, err
@@ -446,6 +470,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		}
 	}
 	consumed := value.Map{"fingerprint": captured.Fingerprint}
+	if len(prepared.integrationUses) > 0 {
+		consumed["integration_evidence"] = value.MustDigest(prepared.integrationUses)
+	}
 	if isSDK {
 		consumed["refresh_identity"] = value.Obj(captured.Components)["refresh_identity"]
 	}
@@ -602,6 +629,9 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 				if err := e.checkDecisionPolicies(ctx, prepared); err != nil {
 					return needsRefresh(request.ID, err)
 				}
+				if err := checkIntegrationProofs(ctx, e.Integrations, mergeIntegrationUses(prepared.integrationUses, out.Integrations)); err != nil {
+					return needsRefresh(request.ID, err)
+				}
 				out.Reused, out.Historical = true, true
 				return out, nil
 			}
@@ -656,6 +686,12 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	}
 	if out.Complete && workErr == nil {
 		workErr = e.checkDecisionPolicies(ctx, prepared)
+	}
+	if out.Complete && workErr == nil {
+		workErr = checkIntegrationProofs(ctx, prepared.integrationBroker, prepared.integrationUses)
+		if workErr == nil {
+			out.Integrations = mergeIntegrationUses(out.Integrations, prepared.integrationUses)
+		}
 	}
 	if workErr != nil {
 		out.Complete = false
@@ -758,6 +794,9 @@ func (e *Engine) leaf(ctx context.Context, request Request) (Outcome, error) {
 
 func (e *Engine) prepareLeaf(ctx context.Context, request Request) (Request, error) {
 	request.workspace = e.Workspace
+	if len(request.integrationUses) > 0 {
+		request = request.withControllerEvidence(integrationEvidenceKey, request.integrationUses)
+	}
 	request, err := bindStageInputs(request)
 	if err != nil {
 		return request, err
@@ -886,12 +925,12 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 }
 
 func (e *Engine) planRound(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
 	var approval *forkReviewEvidence
 	if request.Invocation.Skill == "dk-workflows:dk-pr-review" && e.BeginIncomingReview != nil {
-		finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
-		if err != nil {
-			return Outcome{ID: request.ID}, err
-		}
 		for _, group := range finals {
 			for _, call := range group {
 				if call.Skill == "dk-workflows:dk-ci-approve" {
@@ -914,6 +953,16 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
+	finalRequest := request
+	finalRequest.ID += "/finalizers"
+	for _, selected := range []struct {
+		parent Request
+		groups [][]config.Invocation
+	}{{request, append(prefix, tasks...)}, {finalRequest, finals}} {
+		if _, err := e.pinIntegrationGroup(ctx, selected.parent, selected.groups); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
 	if err != nil {
 		return aggregate(request.ID, started), err
@@ -923,7 +972,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	if len(started) != 0 {
 		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started))
 	}
-	body, err := e.groups(ctx, taskRequest, append(prefix, tasks...), ancestors)
+	body, err := e.groups(integrateOutcomes(ctx, started), taskRequest, append(prefix, tasks...), ancestors)
 	outcomes := append(started, body...)
 	if err != nil {
 		return aggregate(request.ID, outcomes), err
@@ -945,11 +994,6 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 		out.Complete, out.Report["complete"] = false, false
 		return out, errors.New("end reviewers reported findings; verification and fixes are required before finalizers")
 	}
-	finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
-	if err != nil {
-		return aggregate(request.ID, outcomes), err
-	}
-	finalRequest := request
 	if approval != nil {
 		if err := cleanIncomingReview(outcomes); err != nil {
 			out := aggregate(request.ID, outcomes)
@@ -959,7 +1003,6 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 		approval.evidence = value.MustDigest(dependencyOutcomes(outcomes))
 		finalRequest.forkReview = approval
 	}
-	finalRequest.ID += "/finalizers"
 	_, managedFinalizers := e.Worker.(*ManagedWorker)
 	finalRequest.selectedFinalizer = e.Finalize != nil && managedFinalizers && e.Workspace != nil && request.development != nil
 	finalRequest.policyOrigins = nil
@@ -967,7 +1010,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 		finalRequest.policyOrigins = appendPolicyOrigins(finalRequest.policyOrigins, origin+"/finalizers")
 	}
 	finalRequest = finalRequest.withControllerEvidence("tasks", phaseDependencyReport(value.Map{"tasks": outcomes})["tasks"])
-	ending, err := e.groups(ctx, finalRequest, finals, ancestors)
+	ending, err := e.groups(integrateOutcomes(ctx, outcomes), finalRequest, finals, ancestors)
 	return aggregate(request.ID, append(outcomes, ending...)), err
 }
 func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string) ([]Outcome, error) {
@@ -979,6 +1022,10 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent)
 	var groupErrors []error
 	if err := validateTaskDependencies(parent, groups); err != nil {
+		return all, err
+	}
+	changed, err := e.pinIntegrationGroup(ctx, parent, groups)
+	if err != nil {
 		return all, err
 	}
 	index := 0
@@ -998,10 +1045,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 		slots := make(chan struct{}, limit)
 		for n, call := range group {
 			n, call := n, call
-			id := fmt.Sprintf("%s/%d", parent.ID, index+n)
-			if stable := parent.reviewerIDs[reviewerAssignmentKey(call, parent.Binding)]; parent.ReviewerPhase != "" && stable != "" {
-				id = stable
-			}
+			id := e.integrationChildID(parent, call, index+n)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -1043,9 +1087,12 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					}
 				}
 				var o Outcome
+				if pinErr := changed[id]; pinErr != nil {
+					o, err = blockedIntegration(id, pinErr), pinErr
+				}
 				if err == nil {
 					child = child.withControllerEvidence("previous", dependencyOutcomes(selected))
-					o, err = e.execute(ctx, child, ancestors)
+					o, err = e.execute(integrateOutcomes(ctx, selected), child, ancestors)
 				}
 				o.ID = id
 				o.Optional = !call.Required
@@ -1067,6 +1114,9 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 		}
 		wg.Wait()
 		all = append(all, outcomes...)
+		for n, call := range group {
+			delete(changed, e.integrationChildID(parent, call, index+n))
+		}
 		index += len(group)
 		var errs []error
 		for _, err := range failures {
@@ -1078,6 +1128,15 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 		if len(errs) > 0 && !scoped {
 			return all, errors.Join(groupErrors...)
 		}
+	}
+	var removedSlots []string
+	for id := range changed {
+		removedSlots = append(removedSlots, id)
+	}
+	sort.Strings(removedSlots)
+	for _, id := range removedSlots {
+		all = append(all, blockedIntegration(id, changed[id]))
+		groupErrors = append(groupErrors, fmt.Errorf("%s: %w", id, changed[id]))
 	}
 	return all, errors.Join(groupErrors...)
 }
@@ -1138,7 +1197,11 @@ func aggregate(id string, outcomes []Outcome) Outcome {
 	complete := true
 	historical := false
 	var findings []any
+	var integrationUses []integrationUse
 	for _, o := range outcomes {
+		if outcomeSatisfied(o) {
+			integrationUses = mergeIntegrationUses(integrationUses, o.Integrations)
+		}
 		historical = historical || o.Historical
 		if !outcomeSatisfied(o) && !o.Optional {
 			complete = false
@@ -1148,7 +1211,7 @@ func aggregate(id string, outcomes []Outcome) Outcome {
 	if findings == nil {
 		findings = []any{}
 	}
-	return Outcome{ID: id, Complete: complete, Historical: historical, Report: value.Map{"complete": complete, "findings": findings, "tasks": outcomes}}
+	return Outcome{ID: id, Complete: complete, Historical: historical, Integrations: integrationUses, Report: value.Map{"complete": complete, "findings": findings, "tasks": outcomes}}
 }
 
 // Ownership uses stable numeric IDs; account names are display metadata only.

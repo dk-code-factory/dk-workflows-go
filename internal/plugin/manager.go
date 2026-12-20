@@ -31,23 +31,24 @@ const Version = "0.4.0"
 // Input preserves the user's instruction separately from structured parameters.
 // The plugin namespace maps to the existing configuration namespace in Go.
 type Input struct {
-	Development         *DevelopmentOptions       `json:"development,omitempty"`
-	SelectedDevelopment *DevelopmentAdmission     `json:"-"`
-	LinkedRepository    string                    `json:"-"`
-	LinkedPR            string                    `json:"-"`
-	DecisionPolicies    *policies.Admission       `json:"decision_policies,omitempty"`
-	SelectedPolicies    *policies.Profile         `json:"-"`
-	Skill               string                    `json:"skill"`
-	Request             string                    `json:"request"`
-	Directory           string                    `json:"directory"`
-	PR                  string                    `json:"pr,omitempty"`
-	Options             value.Map                 `json:"options,omitempty"`
-	Validation          *config.ValidationOptions `json:"validation,omitempty"`
-	SelectedValidation  *config.ValidationProfile `json:"-"`
-	Agent               value.Map                 `json:"agent,omitempty"`
-	Inputs              value.Map                 `json:"inputs,omitempty"`
-	ReuseContract       string                    `json:"reuse_contract,omitempty"`
-	ManagedWorkspace    bool                      `json:"managed_workspace,omitempty"`
+	Development         *DevelopmentOptions             `json:"development,omitempty"`
+	SelectedDevelopment *DevelopmentAdmission           `json:"-"`
+	LinkedRepository    string                          `json:"-"`
+	LinkedPR            string                          `json:"-"`
+	DecisionPolicies    *policies.Admission             `json:"decision_policies,omitempty"`
+	SelectedPolicies    *policies.Profile               `json:"-"`
+	Skill               string                          `json:"skill"`
+	Request             string                          `json:"request"`
+	Directory           string                          `json:"directory"`
+	PR                  string                          `json:"pr,omitempty"`
+	Options             value.Map                       `json:"options,omitempty"`
+	Validation          *config.ValidationOptions       `json:"validation,omitempty"`
+	SelectedValidation  *config.ValidationProfile       `json:"-"`
+	Integrations        []config.IntegrationRequirement `json:"integrations,omitempty"`
+	Agent               value.Map                       `json:"agent,omitempty"`
+	Inputs              value.Map                       `json:"inputs,omitempty"`
+	ReuseContract       string                          `json:"reuse_contract,omitempty"`
+	ManagedWorkspace    bool                            `json:"managed_workspace,omitempty"`
 	// Runtime workspace fields are supplied by the controller, never accepted JSON.
 	WorkspaceSource   string `json:"-"`
 	WorkspaceIdentity string `json:"-"`
@@ -184,6 +185,9 @@ func normalize(in Input) (Input, error) {
 	invocation := value.Map{"skill": in.Skill, "options": in.Options}
 	if len(in.Agent) > 0 {
 		invocation["agent"] = in.Agent
+	}
+	if in.Integrations != nil {
+		invocation["integrations"] = in.Integrations
 	}
 	if _, err := config.ParseInvocation(invocation); err != nil {
 		return in, errors.New("invalid workflow invocation or agent settings")
