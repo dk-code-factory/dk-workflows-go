@@ -128,6 +128,53 @@ class FixtureTests(unittest.TestCase):
             exercise.continue_retained("development")
         exercise.client.tool.assert_not_called()
 
+    def test_canceled_managed_ci_requires_explicit_continuation(self):
+        self.args.scenario = "ci"
+        run = "a" * 32
+        for explicit in (False, True):
+            with self.subTest(explicit=explicit):
+                self.args.continue_workflow = explicit
+                exercise = Exercise(self.args, self.config, "gpt-fixture")
+                exercise.state = {"workflows": {"development": {"id": run}}, "evidence": {}}
+                exercise.client = Mock()
+                with patch.object(exercise, "open"), patch.object(exercise, "status", return_value={"state": "canceled"}):
+                    with self.assertRaisesRegex(FixtureError, "before the attributable draft"):
+                        exercise.run_ci()
+                if explicit:
+                    exercise.client.tool.assert_called_once_with("resume_workflow", id=run, retry=True)
+                else:
+                    exercise.client.tool.assert_not_called()
+
+    def test_explicit_ci_continuation_refuses_unverified_draft_interruption(self):
+        self.args.scenario = "ci"
+        self.args.continue_workflow = True
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        exercise.cell.mkdir(parents=True, mode=0o700)
+        save(exercise.cell / "draft-barrier.json", {"workflow": "a" * 32})
+        exercise.state = {"workflows": {"development": {"id": "a" * 32, "state": "canceled"}}, "evidence": {}}
+        exercise.client = Mock()
+        with patch.object(exercise, "open"), self.assertRaisesRegex(FixtureError, "no verified interruption"):
+            exercise.run_ci()
+        exercise.client.tool.assert_not_called()
+
+    def test_source_continuation_retries_canceled_original_baseline(self):
+        self.args.scenario = "sources"
+        self.args.continue_workflow = True
+        here = Path(__file__).resolve().parent
+        registry = self.args.config.parent / "integrations.json"
+        save(registry, read(here / "integrations.example.json"))
+        config = read(here / "settings.example.json")
+        config["registry"] = str(registry)
+        exercise = Exercise(self.args, config, "gpt-fixture")
+        run = "a" * 32
+        exercise.state = {"workflows": {"sources": {"id": run}}, "evidence": {}}
+        exercise.client = Mock()
+        with patch.object(exercise, "open"), patch.object(exercise, "status", return_value={"state": "canceled"}), \
+                patch.object(exercise, "receipts", return_value={}):
+            with self.assertRaisesRegex(FixtureError, "unaffected fixture reviewer did not complete"):
+                exercise.run_sources()
+        exercise.client.tool.assert_called_once_with("resume_workflow", id=run, retry=True)
+
     def test_source_continuation_retries_original_missing_source_workflow(self):
         self.args.scenario = "sources"
         self.args.continue_workflow = True

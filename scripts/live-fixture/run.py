@@ -472,6 +472,10 @@ class Exercise:
         if explicit:
             if state == "succeeded" and self.args.recover is None:
                 return
+            if state == "canceled":
+                # Closing the transport can cancel the run after an attempted
+                # task failed. The retained task still requires explicit retry.
+                params["retry"] = True
             require(state == "interrupted" or params["retry"],
                     "The original fixture workflow is unavailable for continuation.")
             if self.args.recover is not None:

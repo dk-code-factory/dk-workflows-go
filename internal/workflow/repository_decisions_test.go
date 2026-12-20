@@ -524,6 +524,15 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 		}},
 		{name: "origins permits absent questions", phase: "origins", fields: value.Map{"sources": []string{}}},
 		{name: "reconciliation permits absent questions", phase: "reconcile"},
+		{name: "absence of authority leaves reconciliation provisional", phase: "reconcile", fields: value.Map{
+			"sources": []string{"code-exact"}, "questions": []any{question},
+		}},
+		{name: "inaccessible required origins evidence stays incomplete", phase: "origins", fields: value.Map{
+			"complete": false, "sources": []string{}, "questions": []any{question},
+		}, wantError: "investigator incomplete"},
+		{name: "unfinished reconciliation page stays incomplete", phase: "reconcile", fields: value.Map{
+			"complete": false, "questions": []any{question},
+		}, wantError: "investigator incomplete"},
 		{name: "blocked verification has no implied verdict", phase: "verify",
 			fields: value.Map{"complete": false}, wantError: "investigator incomplete"},
 	}
@@ -557,6 +566,22 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 					calls.Add(1)
 					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema(tc.phase)) {
 						return agents.Response{}, fmt.Errorf("wrong schema for %s", tc.phase)
+					}
+					var required []string
+					switch tc.phase {
+					case "origins":
+						required = []string{"Completion covers the assigned origins search"}
+					case "reconcile":
+						required = []string{"Completion covers the assigned connected candidate page", "controller assigns later pages separately"}
+					}
+					if len(required) != 0 {
+						required = append(required, "completed inspection may find no authoritative source", "unproven intent provisional",
+							"material unresolved questions as typed objects", "Set complete=false if required evidence is inaccessible", "material report is unfinished")
+					}
+					for _, phrase := range required {
+						if !strings.Contains(request.Agent.Instructions, phrase) {
+							return agents.Response{}, fmt.Errorf("missing %s instruction %q", tc.phase, phrase)
+						}
 					}
 					return agents.Response{Text: string(text), Structured: json.RawMessage(structured)}, nil
 				}),

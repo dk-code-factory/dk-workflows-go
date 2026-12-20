@@ -84,11 +84,13 @@ transport, evidence, or model failure stops the run. A recorded start without
 a response is not sent again. Inspect the private Go store to identify its
 original run. To continue interrupted or blocked managed CI or source
 baseline work, reuse the same cell and pass `--continue-workflow` after
-inspecting its retained state. If the private store still has an active
-native claim for that run, supply its exact ID with `--recover`. An
-unconfirmed start cannot be continued by the driver. If the managed CI
-driver recorded the draft response but did not verify the deliberate
-interruption, inspect that effect before attempting any continuation.
+inspecting its retained state. This also resumes an original run canceled
+when the driver's observation deadline expired. The flag authorizes retries
+of eligible failed tasks within the original budget. If the private store
+still has an active native claim for that run, supply its exact ID with
+`--recover`. Continuation requires a confirmed start. If the managed CI driver
+recorded the draft response but did not verify the deliberate interruption,
+inspect that effect before attempting any continuation.
 The standalone restricted command uses the remaining scenario timeout for
 repository preparation and the selected leaf. When that deadline expires,
 the driver cancels the Go process and gives it time to retain any terminal
