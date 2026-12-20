@@ -101,7 +101,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		request.decodeNativeReport = decodeClaudeDiscoveryReport
 	case request.nativeOutputSchema != nil && (phase == "origins" || phase == "verify" || phase == "reconcile"):
 		request.decodeNativeReport = decodeClaudeCandidateReview
-	case phase == "plan-areas" || phase == "discover" || phase == "maintenance":
+	case phase == "plan-areas" || phase == "discover" || phase == "maintenance" || phase == "boundary":
 		request.decodeNativeReport = func(text string) (value.Map, error) {
 			return decodeInvestigationReport(text, phase)
 		}
@@ -262,6 +262,10 @@ var investigatorReportPreface = regexp.MustCompile(`^[\pL][\pL\pN .,!?:;'’"()/
 // text remains unchanged, and the paragraph is never decision evidence.
 func decodeInvestigationReport(text, phase string) (value.Map, error) {
 	report, err := parseReport(text)
+	if err == nil && phase == "boundary" {
+		// Preserve the legacy report shape for an unadorned boundary result.
+		return report, nil
+	}
 	if err != nil {
 		preface, body, ok := strings.Cut(strings.TrimSpace(text), "\n\n")
 		if !ok || len(preface) > 384 || !investigatorReportPreface.MatchString(preface) ||
@@ -275,6 +279,18 @@ func decodeInvestigationReport(text, phase string) (value.Map, error) {
 	}
 	if _, ok := report["summary"].(string); !ok {
 		return nil, errors.New("investigator report lacks a summary string")
+	}
+	if phase == "boundary" && report["complete"] == true {
+		_, settled := report["settled"].(bool)
+		sources, hasSources := report["sources"].([]any)
+		if !settled || !value.Text(report["explanation"]) || !hasSources {
+			return nil, errors.New("prefaced boundary report requires a settled boolean, nonempty explanation and sources array")
+		}
+		for _, source := range sources {
+			if !value.Text(source) {
+				return nil, errors.New("prefaced boundary report requires source proof handles as nonempty strings")
+			}
+		}
 	}
 	if phase == "maintenance" {
 		if _, ok := report["questions"].([]any); !ok {

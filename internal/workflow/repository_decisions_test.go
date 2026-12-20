@@ -622,6 +622,88 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 	}
 }
 
+func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
+	t.Parallel()
+	const raw = `{"complete":true,"summary":"Inspected the applicable call path.","findings":[],"evidence":[],"settled":true,"explanation":"The pinned test covers this branch.","sources":["code-proof"]}`
+	const prefix = "I finished checking the assigned boundary and its exact proof.\n\n"
+	for _, tc := range []struct {
+		name, text, wantError string
+		settled               bool
+	}{
+		{name: "prefaced settlement", text: prefix + "```json\n" + raw + "\n```", settled: true},
+		{name: "prefaced unresolved", text: prefix + strings.Replace(raw, `"settled":true`, `"settled":false`, 1)},
+		{name: "incomplete", text: prefix + strings.Replace(raw, `"complete":true`, `"complete":false`, 1), wantError: "investigator incomplete"},
+		{name: "nonboolean completion", text: prefix + strings.Replace(raw, `"complete":true`, `"complete":"true"`, 1), wantError: "explicit completion"},
+		{name: "nonboolean verdict", text: prefix + strings.Replace(raw, `"settled":true`, `"settled":"true"`, 1), wantError: "settled boolean"},
+		{name: "missing explanation", text: prefix + strings.Replace(raw, `"explanation":"The pinned test covers this branch.",`, "", 1), wantError: "nonempty explanation"},
+		{name: "missing sources", text: prefix + strings.Replace(raw, `,"sources":["code-proof"]`, "", 1), wantError: "sources array"},
+		{name: "nonstring source", text: prefix + strings.Replace(raw, `["code-proof"]`, `[false]`, 1), wantError: "nonempty strings"},
+		{name: "multiple objects", text: prefix + raw + "\n" + raw, wantError: "structured report"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			var native agents.Result
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
+					calls.Add(1)
+					return agents.Response{Text: tc.text}, nil
+				}),
+				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
+			}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			input := value.Map{"question": decisions.Question{ID: "q-boundary", Kind: "boundary", Text: "Does this apply to the other call path?", Proofs: []string{"code-proof"}}}
+			report, err := investigator.Investigate(ctx, "boundary", input)
+			path := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", native.TaskID+".json")
+			original, readErr := os.ReadFile(path)
+			receipt, decodeErr := value.Object(original)
+			if readErr != nil || decodeErr != nil || value.Obj(receipt["result"])["text"] != tc.text {
+				t.Fatal("SDK receipt lost the original boundary report", readErr, decodeErr)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil {
+					t.Fatal("malformed or incomplete boundary report was accepted", report, err)
+				}
+				return
+			}
+			if err != nil || report["settled"] != tc.settled || report["execution_evidence"] != native.TaskID ||
+				report["explanation"] != "The pinned test covers this branch." || !value.Equal(report["sources"], []string{"code-proof"}) {
+				t.Fatal("boundary report did not retain the exact verdict and proof", report, err)
+			}
+			investigator.Start.ReuseOnly = true
+			reused, err := investigator.Investigate(ctx, "boundary", input)
+			after, readErr := os.ReadFile(path)
+			if err != nil || readErr != nil || string(after) != string(original) || calls.Load() != 1 || !value.Equal(reused, report) {
+				t.Fatal("retained boundary report was not revalidated from the original receipt", reused, err, readErr, calls.Load())
+			}
+		})
+	}
+}
+
+func TestBoundaryInvestigationPreservesLegacyReportFields(t *testing.T) {
+	t.Parallel()
+	const raw = `{"complete":true,"settled":false,"findings":[],"evidence":[]}`
+	for _, text := range []string{raw, "```json\n" + raw + "\n```"} {
+		want, originalErr := parseReport(text)
+		got, err := decodeInvestigationReport(text, "boundary")
+		if originalErr != nil || err != nil || !value.Equal(got, want) || validateInvestigationReport(nil, "boundary", got) != nil {
+			t.Fatal("canonical or fenced boundary report changed", got, originalErr, err)
+		}
+	}
+	wrong := strings.Replace(raw, `"settled":false`, `"settled":"false"`, 1)
+	if report, err := decodeInvestigationReport(wrong, "boundary"); err != nil || validateInvestigationReport(nil, "boundary", report) == nil {
+		t.Fatal("legacy boundary report bypassed the settled verdict check", report, err)
+	}
+}
+
 func TestInvestigationPrefaceDoesNotChangeTheReportContract(t *testing.T) {
 	t.Parallel()
 	const raw = `{"complete":true,"summary":"No new maintenance decisions.","findings":[],"evidence":[],"candidates":[],"questions":[]}`
