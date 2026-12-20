@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,8 +35,7 @@ func TestValidationSDKPreparationCancellationStopsMetadataAdmission(t *testing.T
 	original := value.MustDigest(request)
 	marker := filepath.Join(t.TempDir(), "metadata-starts")
 	stop := filepath.Join(t.TempDir(), "stop")
-	source := "package main\nimport(\"os\";\"time\")\nfunc main(){f,e:=os.OpenFile(" + strconv.Quote(marker) + ",os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString(\"started\\n\");_=f.Close();for{if _,e:=os.Stat(" + strconv.Quote(stop) + ");e==nil{os.Exit(1)};time.Sleep(time.Millisecond)}}\n"
-	directory := nativeProjectToolFixture(t, source, "go")
+	directory := nativeProjectToolFixture(t, "go", map[string]string{"mode": "metadata", "marker": marker, "stop": stop, "fail": "true"})
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	backend := &preparationBackend{}
 	worker := SDKWorker{Config: r.Validation.Config, Directory: r.Directory, Backend: backend, ToolsContext: func(ctx context.Context, request Request) ([]agents.Tool, error) {

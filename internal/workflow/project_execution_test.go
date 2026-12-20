@@ -22,36 +22,19 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/testfixture"
 	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
-func nativeProjectToolFixture(t *testing.T, source, name string) string {
+func nativeProjectToolFixture(t *testing.T, name string, config map[string]string) string {
 	t.Helper()
-	directory := t.TempDir()
-	file := filepath.Join(directory, "fixture.go")
-	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	path := filepath.Join(directory, name)
-	started := time.Now()
-	// These protocol/process fixtures neither inspect nor use debugger data.
-	// Avoid repeatedly generating/linking/hash-reading it for each private tool;
-	// the executable is still compiled natively and independently identified.
-	command := exec.CommandContext(ctx, "go", "build", "-ldflags=-s -w", "-o", path, file)
-	command.Env = goValidationEnvironment()
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("necessary native fixture compilation: %v: %s", err, output)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("native_fixture_compile=%s executable_bytes=%d", time.Since(started), info.Size())
-	return directory
+	return testfixture.Native(t, name, config, func(ctx context.Context, args, environment []string) ([]byte, error) {
+		command := exec.CommandContext(ctx, "go", args...)
+		command.Env = environment
+		return command.CombinedOutput()
+	})
 }
 
 func projectSDKTools(t *testing.T, r *Runtime, request Request, provider agents.Provider) agents.AgentConfig {
@@ -427,11 +410,7 @@ func TestProjectExecutionCargoConfiguredControllerAndSDK(t *testing.T) {
 	}
 	// A compiled fixture checks the Cargo arguments and sanitized environment offline.
 	marker := filepath.Join(t.TempDir(), "cargo-starts")
-	source := `package main
-import("os";"strings")
-func main(){if len(os.Args)!=5||(os.Args[1]!="build"&&os.Args[1]!="test")||strings.Join(os.Args[2:]," ")!="--offline --locked --all-targets"||os.Getenv("CARGO_NET_OFFLINE")!="true"||os.Getenv("RUSTUP_AUTO_INSTALL")!="0"||os.Getenv("RUSTC_WRAPPER")!=""||os.Getenv("CARGO_TARGET_DIR")==""{os.Exit(23)};f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(24)};defer f.Close();_,_=f.WriteString(os.Args[1]+"\n");_,_=os.Stdout.WriteString("native cargo fixture completed\n")}
-`
-	toolDirectory := nativeProjectToolFixture(t, source, "cargo")
+	toolDirectory := nativeProjectToolFixture(t, "cargo", map[string]string{"mode": "cargo", "marker": marker})
 	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("RUSTC_WRAPPER", "must-not-be-forwarded")
 	for _, location := range []string{"ci", "local"} {
@@ -496,11 +475,7 @@ func TestProjectExecutionParentExitBoundsInheritedPipesAndStderr(t *testing.T) {
 	pidPath := filepath.Join(t.TempDir(), "child.pid")
 	stopPath := filepath.Join(t.TempDir(), "stop")
 	independentProjectTeardown(t, stopPath, pidPath)
-	source := `package main
-import("os";"os/exec";"time";"strings";"strconv")
-func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strconv.Quote(pidPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{os.Exit(4)};for{if _,e:=os.Stat(` + strconv.Quote(stopPath) + `);e==nil{return};time.Sleep(time.Millisecond)}};c:=exec.Command(os.Args[0],"child");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{os.Exit(2)};deadline:=time.Now().Add(time.Second);for{if _,e:=os.Stat(` + strconv.Quote(pidPath) + `);e==nil{break};if time.Now().After(deadline){_ = c.Process.Kill();_ = c.Wait();os.Exit(5)};time.Sleep(time.Millisecond)};_,_=os.Stdout.WriteString(strings.Repeat("o",200000));_,_=os.Stderr.WriteString(strings.Repeat("e",200000))}
-`
-	toolDirectory := nativeProjectToolFixture(t, source, "go")
+	toolDirectory := nativeProjectToolFixture(t, "go", map[string]string{"mode": "pipes", "child": pidPath, "stop": stopPath})
 	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	r, request := nativeValidationFixture(t, "local", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"})
 	request.Validation.TargetedTests = nil
@@ -545,12 +520,7 @@ func TestProjectExecutionCargoCallerDeadlineRetainsTerminalReceipt(t *testing.T)
 	}
 	pidPath, childPath, stopPath := filepath.Join(t.TempDir(), "cargo.pid"), filepath.Join(t.TempDir(), "child.pid"), filepath.Join(t.TempDir(), "stop")
 	independentProjectTeardown(t, stopPath, pidPath, childPath)
-	source := `package main
-import("os";"os/exec";"strconv";"time")
-func wait(){for{if _,e:=os.Stat(` + strconv.Quote(stopPath) + `);e==nil{return};time.Sleep(time.Millisecond)}}
-func main(){if len(os.Args)>1&&os.Args[1]=="child"{if e:=os.WriteFile(` + strconv.Quote(childPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{os.Exit(4)};wait();return};if e:=os.WriteFile(` + strconv.Quote(pidPath) + `,[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{os.Exit(4)};c:=exec.Command(os.Args[0],"child");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{os.Exit(5)};wait()}
-`
-	toolDirectory := nativeProjectToolFixture(t, source, "cargo")
+	toolDirectory := nativeProjectToolFixture(t, "cargo", map[string]string{"mode": "cargo-deadline", "pid": pidPath, "child": childPath, "stop": stopPath})
 	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	directory := t.TempDir()
 	if err := os.WriteFile(filepath.Join(directory, "Cargo.toml"), []byte("[package]\nname=\"fixture\"\nversion=\"0.1.0\"\n"), 0600); err != nil {
@@ -817,10 +787,7 @@ func TestProjectExecutionIndependentFixtureTeardown(t *testing.T) {
 	t.Parallel()
 	// The host retains child.Process independently of a PID file. The second
 	// case injects a noncooperating startup failure with no usable PID file.
-	source := `package main
-import("os";"strconv";"time")
-func main(){if e:=os.WriteFile(os.Args[1],[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{if len(os.Args)<3{os.Exit(2)};if os.WriteFile(os.Args[2],[]byte("pid-write-failed"),0600)!=nil{os.Exit(3)}};for{time.Sleep(time.Second)}}`
-	directory := nativeProjectToolFixture(t, source, "fixture")
+	directory := nativeProjectToolFixture(t, "fixture", map[string]string{"mode": "pid"})
 	for _, failed := range []bool{false, true} {
 		var joined bool
 		t.Run(fmt.Sprint("missing-pid=", failed), func(t *testing.T) {
@@ -960,7 +927,7 @@ func TestProjectExecutionDarwinZombieAndLiveObservations(t *testing.T) {
 	}
 	// Exercise the same BSD-compatible query on a real live process and then
 	// an un-reaped direct-child zombie, on Linux and on supported macOS CI.
-	directory := nativeProjectToolFixture(t, `package main;import("os";"time");func main(){if os.Args[1]=="exit"{return};for{time.Sleep(time.Second)}}`, "fixture")
+	directory := nativeProjectToolFixture(t, "fixture", map[string]string{"mode": "wait"})
 	for _, mode := range []string{"live", "exit"} {
 		t.Run(mode, func(t *testing.T) {
 			child := exec.Command(filepath.Join(directory, "fixture"), mode)
@@ -1063,11 +1030,7 @@ func TestProjectExecutionSelectedControllerAvoidsUnrelatedPreparationAndPinsTool
 	// The execution log distinguishes controller selection from SDK catalog preparation.
 	marker := filepath.Join(t.TempDir(), "executions")
 	replace := filepath.Join(t.TempDir(), "replace-tool")
-	source := `package main
-import("os";"strings")
-func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString(strings.Join(os.Args[1:]," ")+"\n");_ = f.Close();if len(os.Args)<2||os.Args[1]!="build"{os.Exit(99)};if _,e:=os.Stat(` + strconv.Quote(replace) + `);e==nil{executable,e:=os.Executable();if e!=nil{os.Exit(4)};p:=executable+".replacement";if os.WriteFile(p,[]byte("#!/bin/sh\nexit 0\n"),0700)!=nil||os.Rename(p,executable)!=nil{os.Exit(3)}}}
-`
-	directory := nativeProjectToolFixture(t, source, "go")
+	directory := nativeProjectToolFixture(t, "go", map[string]string{"mode": "selected-controller", "marker": marker, "replace": replace})
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
 	r, request := nativeValidationFixture(t, "local", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, selected)
@@ -1124,10 +1087,7 @@ func TestProjectExecutionFormatterEscapedNamesDurableRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(t.TempDir(), "formatter-executions")
-	source := `package main
-import("os";"os/exec")
-func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString("run\n");_ = f.Close();c:=exec.Command(` + strconv.Quote(formatter) + `,os.Args[1:]...);c.Stdout=os.Stdout;c.Stderr=os.Stderr;if c.Run()!=nil{os.Exit(3)}}`
-	toolDirectory := nativeProjectToolFixture(t, source, "gofmt")
+	toolDirectory := nativeProjectToolFixture(t, "gofmt", map[string]string{"mode": "formatter", "marker": marker, "delegate": formatter})
 	t.Setenv("PATH", toolDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	directory := t.TempDir()
 	if err = os.WriteFile(filepath.Join(directory, "go.mod"), []byte("module fixture\n\ngo 1.22\n"), 0600); err != nil {
@@ -1382,11 +1342,7 @@ func losslessProjectToolFixture(t *testing.T) (modePath, marker string) {
 	}
 	modePath = filepath.Join(t.TempDir(), "mode")
 	marker = filepath.Join(t.TempDir(), "executions")
-	source := `package main
-import("os";"os/exec";"strings")
-func main(){f,e:=os.OpenFile(` + strconv.Quote(marker) + `,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600);if e!=nil{os.Exit(2)};_,_=f.WriteString("run\n");_ = f.Close();if len(os.Args)<2{os.Exit(3)};if os.Args[1]=="list"{c:=exec.Command(` + strconv.Quote(realGo) + `,os.Args[1:]...);c.Stdout=os.Stdout;c.Stderr=os.Stderr;if c.Run()!=nil{os.Exit(4)};return};mode,e:=os.ReadFile(` + strconv.Quote(modePath) + `);if e!=nil{os.Exit(5)};prefix:="";if os.Args[1]=="test"{prefix="{\"Action\":\"run\",\"Test\":\"TestSelected\"}\n"};stdout:=[]byte(prefix);stderr:=[]byte{};if string(mode)=="invalid"{stdout=append(stdout,0xff);stderr=[]byte{0xfe,0xff}}else{stdout=append(stdout,[]byte(strings.Repeat("a",65535-len(prefix))+"€")...);stderr=[]byte(strings.Repeat("b",65535)+"€")};_,_=os.Stdout.Write(stdout);_,_=os.Stderr.Write(stderr);if os.Args[1]=="test"{_,_=os.Stdout.WriteString("\n{\"Action\":\"pass\",\"Test\":\"TestSelected\"}\n")}}
-`
-	directory := nativeProjectToolFixture(t, source, "go")
+	directory := nativeProjectToolFixture(t, "go", map[string]string{"mode": "lossless", "marker": marker, "stream_mode": modePath, "delegate": realGo})
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return modePath, marker
 }
