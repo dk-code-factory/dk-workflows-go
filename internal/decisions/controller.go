@@ -307,6 +307,11 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			input["authority_instruction"] = "Confirmation additionally requires authority_source (one captured source ID) and authority_quote (an exact explicit statement supporting this rationale). Repository role alone and code-only inference do not establish a decision. Missing historical intent stays provisional."
 			input["replacement_instruction"] = "During independent verify, replaced_sources may list stale supporting source IDs only after newly captured current evidence establishes the same recorded intent. Historical originals remain retained. Source edits cannot rewrite constraint, rationale or scope."
 			input["supersession_instruction"] = "Verify must quote the complete explicit authoritative statement, including any revision of an earlier choice. Reconcile may return supersedes (IDs), supersession_source, and supersession_quote only for an explicit scoped replacement covered by that independently verified statement. Preserve unaffected choices and history. Maintainer statements cannot supersede user instructions without a sourced user answer."
+			if phase == "verify" || phase == "reconcile" {
+				if generation := c.Coverage.AssessmentGenerations[id]; generation != "" {
+					input["assessment_generation"] = generation
+				}
+			}
 			topicEnd, topicTotal := 0, 0
 			if phase == "reconcile" {
 				all := connected(c, d)
@@ -472,11 +477,18 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 						d.Conflicts = append(d.Conflicts, q.ID)
 					}
 				}
-				if phase == "reconcile" && c.Assessments[d.Verification].Subject != AssessmentSubject(d) {
-					// Reconciliation can introduce new proof or a scoped replacement.
-					// A fresh independent assessment must cover that exact projection.
-					d.Status = "provisional"
-					c.Coverage.Candidates[id] = "verify"
+				if phase == "reconcile" {
+					subject := AssessmentSubject(d)
+					if c.Assessments[d.Verification].Subject != subject {
+						// The accepted transition retains the old assessment
+						// and admits a separate exact verification sequence.
+						if c.Coverage.AssessmentGenerations == nil {
+							c.Coverage.AssessmentGenerations = map[string]string{}
+						}
+						c.Coverage.AssessmentGenerations[id] = value.MustDigest([]string{d.Verification, subject})
+						d.Status = "provisional"
+						c.Coverage.Candidates[id] = "verify"
+					}
 				}
 				if e := ValidateDecision(d, *c, r.Store.Policy); e != nil {
 					return e

@@ -394,6 +394,11 @@ func investigationID(phase string, input value.Map) string {
 	case "semantic-search":
 		subject = input["semantic_identity"]
 	}
+	if phase == "verify" || phase == "reconcile" {
+		if generation := value.String(input["assessment_generation"]); generation != "" {
+			subject = []any{subject, generation}
+		}
+	}
 	return "repo-decisions/" + phase + "/" + value.MustDigest(subject)[:24]
 }
 

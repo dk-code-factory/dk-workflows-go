@@ -143,6 +143,10 @@ type Coverage struct {
 	Candidates map[string]string `json:"candidates"`
 	Questions  []Question        `json:"questions"`
 	Complete   bool              `json:"complete"`
+
+	// AssessmentGenerations identifies a new verify/reconcile sequence after
+	// accepted reconciliation changed the independently assessed decision.
+	AssessmentGenerations map[string]string `json:"assessment_generations,omitempty"`
 }
 type Catalog struct {
 	// Raw histories preserve unknown types until their scoped consumption is checked.
