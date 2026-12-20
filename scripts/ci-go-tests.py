@@ -72,7 +72,7 @@ def make_plan(catalog, split_package, target_size):
         "TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
         "TestFixCyclesPublishesBeforeNextSelectedSourceOwner",
         "TestFixCyclesDismissedFindingRetainsRequiredFailure",
-        "TestFixCyclesSmallBugLocalAndCI",
+        "TestDevelopmentAcceptanceSmallBugLocalAndCI",
         "TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush",
         "TestDevelopmentReadinessChecksPublishedLocalRepair",
         "TestDevelopmentReadinessHeadMovesDuringMarkReady",

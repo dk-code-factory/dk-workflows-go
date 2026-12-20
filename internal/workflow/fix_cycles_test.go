@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,8 +13,11 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 const brokenAnswer = "package first\nfunc answer() int { return 1 }\n"
@@ -295,25 +300,122 @@ func smallFixFixture(t *testing.T, mode string) *initialFixture {
 	return x
 }
 
-func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
+func TestDevelopmentAcceptanceSmallBugLocalAndCI(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"local", "ci"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			x := smallFixFixture(t, mode)
+			seedAcceptanceBug(t, x)
+			draft := enableDraftFixture(x)
+			draft.lostReady = true
+			const pr = "https://github.com/o/r/pull/9"
+			ctx := context.Background()
+			firstHead := ""
+			x.mutate = func(created value.Map) error {
+				head := value.String(value.Obj(created["head"])["sha"])
+				first, err := tasks.Git(ctx, x.remote, "show", head+":first.go")
+				if err != nil || string(first) != brokenAnswer || created["draft"] != true || x.creates != 1 {
+					return fmt.Errorf("first code was not published as a draft: %q, %v", first, err)
+				}
+				for assignment, count := range x.f.calls {
+					if count > 0 && strings.Contains(assignment, "/pr-iteration/") {
+						return errors.New("iteration started before first-code draft")
+					}
+				}
+				firstHead = head
+				return nil
+			}
+			var testedTarget bool
+			x.f.nativeCall = func(ctx context.Context, id string, native agents.Request) error {
+				if id == x.f.id+"/implementation" && x.f.calls[x.f.id+"/issue-alternatives/assessment"] != 1 {
+					return errors.New("managed implementation started before issue alternatives")
+				}
+				if mode != "ci" || !strings.Contains(id, "/ci-repair/") || !strings.HasSuffix(id, "/implementation") {
+					return nil
+				}
+				var run agents.Tool
+				for _, tool := range native.Agent.Tools {
+					if tool.Name == "run_validation" {
+						run = tool
+						break
+					}
+				}
+				if run.Execute == nil {
+					return errors.New("focused repair lacks the validation broker")
+				}
+				if _, err := run.Execute(ctx, json.RawMessage(`{"operation":"go-suite"}`)); err == nil || !strings.Contains(err.Error(), "prohibits broad local validation") {
+					return fmt.Errorf("CI worker did not refuse local suite: %v", err)
+				}
+				test := config.GoTestSelection{Path: "first_test.go", Name: "TestRegression"}
+				raw, err := json.Marshal(value.Map{"operation": GoTestOperationID(test)})
+				if err != nil {
+					return err
+				}
+				result, err := run.Execute(ctx, raw)
+				check := value.Obj(result)
+				if err == nil || check["selected_test_result"] != "fail" || check["process_joined"] != true {
+					return fmt.Errorf("targeted regression did not execute and fail: %v, %v", check, err)
+				}
+				testedTarget = true
+				return nil
+			}
 			if mode == "ci" {
 				offerMalformedFormatArtifact(t, x)
+				x.ci = func(head string) ([]any, []any, []any) {
+					if head == firstHead {
+						return fixtureRound(head, 1, false)
+					}
+					checks, runs, jobs := fixtureRound(head, 2, false)
+					value.Obj(checks[0])["conclusion"] = "success"
+					value.Obj(runs[0])["conclusion"] = "success"
+					value.Obj(jobs[0])["conclusion"] = "success"
+					return checks, runs, jobs
+				}
+			} else {
+				x.f.iterationOptions = developmentIterationOptions([]any{
+					value.Map{"skill": config.ValidationSkill},
+					value.Map{"instructions": "Review the current implementation and regression test.", "role": "reviewer"},
+				}, []any{value.Map{"instructions": "Verify the selected regression remains present in the final revision.", "role": "verifier"}})
 			}
 			status, err := x.f.run(nil)
-			if err != nil || iterationReport(status)["iteration_complete"] != true {
-				t.Fatal("failed validation did not repair and refresh review", status, err, x.f.calls)
+			if err != nil || status["state"] != "blocked" || firstHead == "" || iterationReport(status)["iteration_complete"] != true ||
+				draft.ready != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] == true {
+				t.Fatal("lost readiness response did not interrupt the original iteration", status, err, x.f.calls)
 			}
-			data, err := os.ReadFile(filepath.Join(x.f.last.Directory, "first.go"))
-			if err != nil || string(data) != fixedAnswer || x.creates != 1 || x.created["draft"] != true {
-				t.Fatal("actual managed repair or original draft identity lost", string(data), err)
+			if value.Obj(status["development_pr"])["url"] != pr || initialReport(status)["initial_publication_complete"] != true ||
+				x.f.calls[x.f.id+"/issue-alternatives/assessment"] != 1 || x.f.calls[x.f.id+"/implementation"] != 1 ||
+				x.f.calls[x.f.id+"/commit-preparation"] != 1 || x.creates != 1 {
+				t.Fatal("lost original issue-first development identity or first draft", status, x.f.calls)
 			}
+			head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+			if err != nil || head == firstHead {
+				t.Fatal("repair did not publish a new commit", head, firstHead, err)
+			}
+			for path, want := range map[string]string{"first.go": fixedAnswer, "first_test.go": x.f.implementationEffects[1].Content} {
+				data, err := tasks.Git(ctx, x.remote, "show", head+":"+path)
+				if err != nil || string(data) != want {
+					t.Fatal("ready candidate lacks the repaired code or regression", path, string(data), err)
+				}
+			}
+			journal, err := publication.New(x.f.loc, x.f.last.Directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending := acceptanceReadinessOperation(t, journal, pr, "pending")
+			proof := value.Obj(value.Obj(value.Obj(pending["request"])["approved"])["proof"])
 			if mode == "ci" {
-				assertSmallFixCIPublication(t, x, status)
+				assertAcceptanceCI(t, x, status, head)
+				policy, err := policies.Read(ctx, x.f.last.Engine.Lifecycle)
+				if !testedTarget || err != nil || len(policy.Questions) != 0 {
+					t.Fatal("CI targeted test did not run without a decision question", testedTarget, err)
+				}
+			} else {
+				finalizer := x.f.id + "/pr-iteration/own_pr/finalizers/0"
+				if len(value.List(proof["local_validation"])) != 1 || x.f.calls[finalizer] != 1 ||
+					value.Obj(x.f.observed[finalizer]["inputs"])["head"] != head {
+					t.Fatal("local readiness lacked the selected regression or current finalizer evidence", proof, x.f.calls)
+				}
 			}
 			reviewID := x.f.id + "/pr-iteration/own_pr/0"
 			if mode == "local" {
@@ -323,8 +425,11 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 			if mode == "local" {
 				wantReviews = 1 // Failed predecessor prevents the initial review.
 			}
-			if x.f.calls[reviewID] != wantReviews {
-				t.Fatal("required affected review did not run on repaired source", reviewID, x.f.calls)
+			if x.f.calls[reviewID] != wantReviews || value.Obj(x.f.observed[reviewID]["inputs"])["head"] != head {
+				t.Fatal("required affected review did not run on the repaired head", reviewID, x.f.calls)
+			}
+			if ops := x.operations(t); len(ops) != 2 || ops[0]["status"] != "verified" || ops[1]["status"] != "verified" {
+				t.Fatal("first branch and draft must each have one verified operation", ops)
 			}
 			owner, err := tasks.NewImplementationStore(x.f.loc, x.f.last.Repository, "", x.f.last.Directory)
 			if err != nil {
@@ -338,8 +443,17 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 			// environment reuse assertion remains restrictive in local mode.
 			calls := value.Clone(x.f.calls)
 			status, err = x.f.run(&tasks.Continuation{})
-			if err != nil || !value.Equal(calls, x.f.calls) || x.creates != 1 {
+			report := iterationReport(status)
+			if err != nil || status["id"] != x.f.id || status["state"] != "succeeded" || report["ready_at_completion"] != true ||
+				report["ready"] != nil || report["observed_pr_draft"] != false || x.f.lastDevelop.Report["ready"] != true ||
+				!value.Equal(calls, x.f.calls) || x.creates != 1 || draft.ready != 1 || draft.draft != 0 {
 				t.Fatal("restart repeated paid siblings or publication", status, err, calls, x.f.calls)
+			}
+			verified := acceptanceReadinessOperation(t, journal, pr, "verified")
+			receipt := value.Obj(verified["receipt"])
+			if verified["operation_id"] != pending["operation_id"] || receipt["head"] != head ||
+				!value.Equal(receipt, value.Obj(report["readiness"])["receipt"]) {
+				t.Fatal("restart did not verify the original ready effect at the published repair", receipt, pending, verified)
 			}
 			after, err := owner.Read()
 			if err != nil || !value.Equal(before["runs"], after["runs"]) {
@@ -349,25 +463,79 @@ func TestFixCyclesSmallBugLocalAndCI(t *testing.T) {
 	}
 }
 
-func assertSmallFixCIPublication(t *testing.T, x *initialFixture, status value.Map) {
+func seedAcceptanceBug(t *testing.T, x *initialFixture) {
 	t.Helper()
 	ctx := context.Background()
-	head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
-	if err != nil || head == value.Obj(x.created["head"])["sha"] {
-		t.Fatal("CI repair did not publish a new head", head, err)
+	const original = "package first\nfunc answer() int { return 0 }\n"
+	for path, content := range map[string]string{"first.go": original, "go.mod": x.f.implementationEffects[2].Content} {
+		if err := os.WriteFile(filepath.Join(x.f.dir, path), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	data, err := tasks.Git(ctx, x.remote, "show", head+":first.go")
-	if err != nil || string(data) != fixedAnswer {
-		t.Fatal("latest published commit lacks the repair", string(data), err)
+	for _, args := range [][]string{
+		{"add", "first.go", "go.mod"},
+		{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "Seed original regression"},
+		{"push", "file://" + x.remote, "HEAD:refs/heads/main"},
+	} {
+		if _, err := tasks.Git(ctx, x.f.dir, args...); err != nil {
+			t.Fatal(err)
+		}
 	}
+	tip, err := gitstate.Resolve(ctx, x.f.dir, "HEAD", "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.f.tip = tip
+	x.f.body = "Correct answer from zero to two and add TestRegression.\n- [ ] Preserve bytes"
+	x.f.implementationEffects = []fileEffect{
+		{Kind: "modify", Path: "first.go", Content: brokenAnswer, Expected: value.Hash([]byte(original)), Mode: 0644, ExpectedMode: 0644},
+		x.f.implementationEffects[1],
+	}
+	x.f.beforeDevelop = func(r *Runtime) {
+		if r.PR == "" {
+			info, err := os.Stat(filepath.Join(r.Directory, "first.go"))
+			if err == nil {
+				x.f.implementationEffects[0].ExpectedMode = uint32(info.Mode().Perm())
+			}
+		}
+	}
+}
+
+func acceptanceReadinessOperation(t *testing.T, journal publication.Journal, pr, state string) value.Map {
+	t.Helper()
+	ops, err := journal.Operations(pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found value.Map
+	for _, op := range ops {
+		if value.Obj(op["request"])["kind"] == publication.MarkReady {
+			if found != nil || op["status"] != state || value.Obj(op["intent"]) == nil {
+				t.Fatal("expected exactly one readiness send at the requested state", state, ops)
+			}
+			found = op
+		}
+	}
+	if found == nil {
+		t.Fatal("missing journaled readiness operation", state, ops)
+	}
+	return found
+}
+
+func assertAcceptanceCI(t *testing.T, x *initialFixture, status value.Map, head string) {
+	t.Helper()
+	ctx := context.Background()
 	iteration := value.Obj(iterationReport(status)["iteration"])
 	tasksOut := value.List(value.Obj(iteration["report"])["tasks"])
 	if len(tasksOut) != 2 {
 		t.Fatal("missing review and CI results", tasksOut)
 	}
 	ciReport := value.Obj(value.Obj(tasksOut[1])["report"])
-	if ciReport["complete"] != true || value.Obj(ciReport["ci"])["head"] != head {
-		t.Fatal("CI did not complete for the repaired head", head, ciReport)
+	snapshot := value.Obj(ciReport["ci"])
+	workflows := value.List(snapshot["workflows"])
+	if ciReport["complete"] != true || snapshot["head"] != head || len(workflows) != 1 ||
+		!value.Equal(value.Obj(workflows[0])["attempt"], 2) {
+		t.Fatal("CI did not complete for the repaired head and actual attempt", head, ciReport)
 	}
 
 	var evidence value.Map
@@ -389,9 +557,17 @@ func assertSmallFixCIPublication(t *testing.T, x *initialFixture, status value.M
 	if len(artifacts) != 1 || value.Obj(artifacts[0])["ref"] != ignoredFormatArtifactRef {
 		t.Fatal("the fixture did not offer the unrelated artifact", artifacts)
 	}
-	operations := repairOperations(t, x)
-	if len(operations) != 1 || operations[0]["status"] != "verified" {
-		t.Fatal("repair push lacks a single verified journal receipt", operations)
+	pushes := 0
+	for _, op := range repairOperations(t, x) {
+		if value.Obj(op["request"])["kind"] == "ci-repair-push" {
+			pushes++
+			if op["status"] != "verified" || value.Obj(op["receipt"])["head"] != head {
+				t.Fatal("repair push lacks a verified receipt for the published head", op)
+			}
+		}
+	}
+	if pushes != 1 {
+		t.Fatal("expected one CI repair push", pushes)
 	}
 	if err := x.f.last.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
 		if len(value.Obj(value.Obj(m["go_ci_repairs"])["rounds"])) != 1 {
