@@ -182,10 +182,10 @@ wrapped or joined errors are inspected for terminal observations. Restoration
 cannot release that original authority for later work or resume.
 
 `iteration_complete` requires successful completion of the complete selected
-graph, including independent comparisons and optional work. Even then the
-development result remains blocked at `readiness`, with `ready:false`: current-head
-mark-ready proof and its separate authority are still required. This transition
-does not establish CI success or mark the PR ready. Ordinary tests
+graph, including independent comparisons and optional work. The separate
+[readiness boundary](development-readiness.md) requires current-head proof and
+original `development.manage_readiness` permission. Without that authority, the
+completed iteration leaves the draft blocked at `readiness` with `ready:false`. Ordinary tests
 use isolated native Git, simulated APIs and real child-process death at retained
 intent/result boundaries; they spend no provider quota or external writes.
 

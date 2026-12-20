@@ -760,7 +760,13 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			})
 			// The plugin owns root admission; retain its existing identity while
 			// semantic children own their ordinary immutable task checkpoints.
-			if transitionErr := engine.Lifecycle.Transition(context.WithoutCancel(ctx), "blocked"); transitionErr != nil {
+			if e == nil && result.Complete {
+				raw, marshalErr := json.Marshal(result)
+				if marshalErr == nil {
+					marshalErr = engine.Lifecycle.FinishRun(context.WithoutCancel(ctx), "succeeded", raw)
+				}
+				e = errors.Join(e, marshalErr)
+			} else if transitionErr := engine.Lifecycle.Transition(context.WithoutCancel(ctx), "blocked"); transitionErr != nil {
 				e = errors.Join(e, transitionErr)
 			}
 		} else {

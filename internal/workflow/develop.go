@@ -24,6 +24,15 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if r.Engine.Lifecycle == nil || request.Invocation.Skill != config.DevelopSkill {
 		return Outcome{}, errors.New("development requires retained Go admission")
 	}
+	if r.PR != "" {
+		original, err := plugin.RetainedDevelopmentAuthority(ctx, r.Locations, request.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if outcome, err := r.reconcileReadiness(ctx, request, original); outcome.Complete || err != nil {
+			return outcome, plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, err)
+		}
+	}
 	requirements, err := current(ctx)
 	if err != nil {
 		return Outcome{}, err

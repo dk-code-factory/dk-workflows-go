@@ -73,6 +73,8 @@ def make_plan(catalog, split_package, target_size):
         "TestFixCyclesPublishesBeforeNextSelectedSourceOwner",
         "TestFixCyclesDismissedFindingRetainsRequiredFailure",
         "TestFixCyclesSmallBugLocalAndCI",
+        "TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush",
+        "TestDevelopmentReadinessChecksPublishedLocalRepair",
         "TestFixCyclesHistoricalReviewCannotCompleteIteration",
         "TestFixCyclePublicationUsesCurrentReviewedHead",
         "TestFixCyclesHistoricalFindingsRepairAndResume",

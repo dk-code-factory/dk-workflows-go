@@ -1,0 +1,186 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+type draftFixture struct {
+	ready, draft         int
+	lostReady, lostDraft bool
+	events               []any
+	afterReady           func() error
+}
+
+func enableDraftFixture(x *initialFixture) *draftFixture {
+	x.f.manageReadiness = true
+	f := &draftFixture{}
+	base := x.f.apiOverride
+	x.f.apiOverride = func() github.API {
+		upstream := base()
+		return issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			if method != "POST" || path != "graphql" {
+				return upstream.Call(ctx, method, path, body)
+			}
+			query := value.String(body["query"])
+			if strings.Contains(query, "timelineItems(last:2,itemTypes:[READY_FOR_REVIEW_EVENT") {
+				p, err := github.FetchPull(ctx, upstream, "github.com/o/r", "https://github.com/o/r/pull/9")
+				if err != nil {
+					return nil, err
+				}
+				events := append([]any{}, f.events...)
+				if len(events) > 2 {
+					events = events[len(events)-2:]
+				}
+				state := "OPEN"
+				if p.Merged {
+					state = "MERGED"
+				} else if p.State == "closed" {
+					state = "CLOSED"
+				}
+				pull := value.Map{"id": "fixture-pr", "url": p.URL, "isDraft": p.Draft, "headRefOid": p.Head, "baseRefOid": p.Base, "state": state, "timelineItems": value.Map{"nodes": events}}
+				return value.Map{"data": value.Map{"viewer": value.Map{"databaseId": 7}, "repository": value.Map{"pullRequest": pull}}}, nil
+			}
+			for _, field := range []string{"markPullRequestReadyForReview", "convertPullRequestToDraft"} {
+				if !strings.Contains(query, field+"(input:") {
+					continue
+				}
+				vars := value.Obj(body["variables"])
+				draft := field == "convertPullRequestToDraft"
+				if vars["id"] != "fixture-pr" || !value.Text(vars["operation"]) || x.created["draft"] != !draft {
+					return nil, errors.New("unexpected readiness mutation")
+				}
+				x.created["draft"] = draft
+				kind := "ReadyForReviewEvent"
+				lost := f.lostReady
+				if draft {
+					f.draft++
+					lost = f.lostDraft
+					kind = "ConvertToDraftEvent"
+				} else {
+					f.ready++
+				}
+				f.events = append(f.events, value.Map{"__typename": kind, "id": fmt.Sprint("event-", len(f.events)+1), "actor": value.Map{"databaseId": 7}})
+				if !draft && f.afterReady != nil {
+					if err := f.afterReady(); err != nil {
+						return nil, err
+					}
+				}
+				if lost {
+					return nil, errors.New("fixture lost result after mutation")
+				}
+				return value.Map{"data": value.Map{field: value.Map{"clientMutationId": vars["operation"], "pullRequest": value.Map{"id": "fixture-pr", "isDraft": draft}}}}, nil
+			}
+			return upstream.Call(ctx, method, path, body)
+		})
+	}
+	return f
+}
+
+func advanceDraftFixture(t *testing.T, x *initialFixture) string {
+	t.Helper()
+	ctx := context.Background()
+	ref := "refs/heads/dk-workflows/" + x.f.id
+	old, err := gitstate.Resolve(ctx, x.remote, ref, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := gitstate.Resolve(ctx, x.remote, old, "tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := tasks.Git(ctx, x.remote, "-c", "user.name=External", "-c", "user.email=external@example.test", "commit-tree", tree, "-p", old, "-m", "external movement")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(string(raw))
+	if _, err := tasks.Git(ctx, x.remote, "update-ref", ref, head, old); err != nil {
+		t.Fatal(err)
+	}
+	return head
+}
+
+func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
+	t.Parallel()
+	x := smallFixFixture(t, "ci")
+	draft := enableDraftFixture(x)
+	draft.lostReady = true
+	status, err := x.f.run(nil)
+	if err != nil || draft.ready != 1 || x.created["draft"] != false || iterationReport(status)["ready"] == true {
+		t.Fatal("lost mark-ready result was not retained as uncertain", status, err, draft)
+	}
+	old := value.Clone(x.f.calls)
+	status, err = x.f.run(&tasks.Continuation{})
+	if err != nil || draft.ready != 1 || iterationReport(status)["ready"] != true || status["state"] != "succeeded" || !value.Equal(old, x.f.calls) {
+		t.Fatal("original ready effect failed to reconcile", status, err, draft, x.f.calls)
+	}
+	draft.lostReady, draft.lostDraft = false, true
+	newHead := advanceDraftFixture(t, x)
+	status, err = x.f.run(&tasks.Continuation{})
+	if err != nil || draft.draft != 1 || x.created["draft"] != true || iterationReport(status)["ready"] == true {
+		t.Fatal("external head did not invalidate and redraft before a new cycle", status, err, draft)
+	}
+	status, err = x.f.run(&tasks.Continuation{})
+	receipt := value.Obj(value.Obj(iterationReport(status)["readiness"])["receipt"])
+	if err != nil || draft.ready != 2 || draft.draft != 1 || x.created["draft"] != false || iterationReport(status)["ready"] != true || receipt["head"] != newHead {
+		t.Fatal("second iteration failed to establish exact current readiness", status, err, draft, receipt)
+	}
+	x.apiMutation = func(_ string, path string) error {
+		if strings.Contains(path, "/actions/runs") {
+			return errors.New("temporary CI read failure")
+		}
+		return nil
+	}
+	status, err = x.f.run(&tasks.Continuation{})
+	if err != nil || draft.draft != 1 || x.created["draft"] != false || iterationReport(status)["ready"] == true {
+		t.Fatal("unavailable CI reads must suspend readiness without a draft transition", status, err, draft)
+	}
+}
+
+func TestDevelopmentReadinessChecksPublishedLocalRepair(t *testing.T) {
+	t.Parallel()
+	x := smallFixFixture(t, "local")
+	draft := enableDraftFixture(x)
+	const rejected = "package first\nfunc answer() int { return 3 }\n"
+	repairs := 0
+	x.f.nativeCall = func(ctx context.Context, id string, _ agents.Request) error {
+		if !strings.Contains(id, "/fix-repair/") || !strings.HasSuffix(id, "/implementation") {
+			return nil
+		}
+		repairs++
+		ref := "refs/heads/dk-workflows/" + x.f.id
+		before, err := tasks.Git(ctx, x.remote, "show", ref+":first.go")
+		if err != nil || string(before) != brokenAnswer {
+			return fmt.Errorf("unvalidated bytes reached the published branch: %q, %v", before, err)
+		}
+		effect := &x.f.iterationEffects[0]
+		if repairs == 1 {
+			effect.Content = rejected
+		} else {
+			effect.Expected, effect.Content = value.Hash([]byte(rejected)), fixedAnswer
+		}
+		return nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || repairs != 2 || draft.ready != 1 || iterationReport(status)["ready"] != true || x.created["draft"] != false {
+		t.Fatal("failed candidate did not enter a later validated repair and ready transition", status, err, repairs, draft)
+	}
+	receipt := value.Obj(value.Obj(iterationReport(status)["readiness"])["receipt"])
+	got, err := tasks.Git(context.Background(), x.remote, "show", value.String(receipt["head"])+":first.go")
+	if err != nil || string(got) != fixedAnswer {
+		t.Fatal("ready used a different tree than the corrected publication", string(got), err, receipt)
+	}
+	parent, err := tasks.Git(context.Background(), x.remote, "show", value.String(receipt["head"])+"^:first.go")
+	if err != nil || string(parent) != brokenAnswer {
+		t.Fatal("the rejected candidate became a published ancestor", string(parent), err)
+	}
+}

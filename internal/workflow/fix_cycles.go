@@ -190,6 +190,10 @@ func (r *Runtime) fixRevision(ctx context.Context, request Request) (string, err
 	if err != nil {
 		return "", err
 	}
+	return r.fixRevisionAtPin(ctx, pin, request)
+}
+
+func (r *Runtime) fixRevisionAtPin(ctx context.Context, pin github.LifecyclePin, request Request) (string, error) {
 	tree, err := sourceEffectTree(ctx, r.Directory)
 	if err != nil {
 		return "", err
@@ -240,6 +244,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 	ctx = context.WithValue(ctx, fixRefreshKey{}, true)
 	ctx = context.WithValue(ctx, fixLifecycleKey{}, r.Engine.Lifecycle)
 	var validation Outcome
+	var failedCandidate *localCandidateFailure
 	for {
 		request.lifecycle = nil
 		if err := r.reconcileCIRepairs(ctx, request); err != nil {
@@ -261,13 +266,35 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
+		ciMode, err := r.developmentCIRound(ctx, request)
+		if err != nil {
+			return Outcome{}, err
+		}
+		managedReadiness := request.development != nil && managesReadiness(request.development.Original)
 		var out Outcome
 		var runErr error
-		if hasRepairs {
+		if failedCandidate == nil && hasRepairs && !ciMode {
+			failedCandidate, err = r.retainedLocalCandidateFailure(ctx, request)
+			if err != nil {
+				return out, err
+			}
+		}
+		if failedCandidate != nil {
+			validation, runErr = failedCandidate.outcome, failedCandidate.err
+			failedCandidate = nil
+			out = validation
+		} else if hasRepairs || managedReadiness && !ciMode {
 			validation, runErr = r.validateFixRepair(ctx, request)
 			out = validation
 		}
 		if runErr == nil {
+			if validation.ID != "" {
+				request.lifecycle = nil
+				request, err = r.RefreshStageContext(ctx, request)
+				if err != nil {
+					return out, err
+				}
+			}
 			out, runErr = round(ctx, request)
 		}
 		if err = ctx.Err(); err != nil {
@@ -286,18 +313,14 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 		if err != nil {
 			return out, errors.Join(runErr, err)
 		}
-		if before != after && len(fixFindings(out)) > 0 || fixAwaitingPublication(out) {
-			ciMode, err := r.developmentCIRound(ctx, request)
-			if err != nil {
-				return out, err
-			}
-			if implementation := selectedFixImplementation(out); ciMode && implementation.ID != "" {
+		if fixAwaitingPublication(out) || before != after && (managedReadiness || ciMode && len(fixFindings(out)) > 0) {
+			if implementation := selectedFixImplementation(out); implementation.ID != "" && (ciMode || managedReadiness) {
 				_, paths, err := r.Workspace.CommitChanges(ctx)
 				if err != nil {
 					return out, err
 				}
 				if len(paths) > 0 {
-					if err = r.publishSelectedFixImplementation(ctx, request, after, implementation); err != nil {
+					if err = r.publishSelectedFixImplementation(ctx, request, after, implementation); err != nil && !errors.As(err, &failedCandidate) {
 						return out, errors.Join(runErr, err)
 					}
 					clear(dispositions)
@@ -312,7 +335,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 				return out, errors.Join(runErr, err)
 			}
 			if len(confirmed) > 0 {
-				if err = r.repairFixFindings(ctx, request, after, confirmed); err != nil {
+				if err = r.repairFixFindings(ctx, request, after, confirmed); err != nil && !errors.As(err, &failedCandidate) {
 					return out, errors.Join(runErr, err)
 				}
 				// All dispositions must be checked against the repaired code. No
@@ -533,12 +556,22 @@ func (r *Runtime) finishFixImplementation(ctx context.Context, request Request, 
 	}
 	request.commitImplementation = value.Obj(record["implementation"])
 	request.ID = value.String(record["task"])
+	localProof, err := r.validateBeforeFixPublication(ctx, request, record)
+	if err != nil {
+		return err
+	}
 	plan, err := r.PrepareDevelopmentCommits(ctx, request)
 	if err != nil {
 		return err
 	}
 	if plan.ID == "" || plan.After.Head == pin.Pull.Head && !value.Text(record["operation"]) {
 		return errors.New("confirmed finding repair produced no new owned commit")
+	}
+	if localProof != nil {
+		if err = r.requireLocalFixPublication(ctx, request, plan.After.Head, localProof); err != nil {
+			return err
+		}
+		record = value.Merge(record, value.Map{"local_validation": localProof})
 	}
 	if err = r.publishFixRepair(ctx, request, pin, plan, record); err != nil {
 		return err
@@ -567,7 +600,7 @@ func (r *Runtime) reconcileFixRepairs(ctx context.Context, request Request) erro
 			if row == nil || !value.Text(row["task"]) {
 				return errors.New("damaged retained fix repair record")
 			}
-			if row["phase"] != "complete" && strings.HasPrefix(value.String(row["task"]), request.ID+"/fix-repair/") {
+			if row["phase"] != "complete" && row["phase"] != "validation-failed" && strings.HasPrefix(value.String(row["task"]), request.ID+"/fix-repair/") {
 				copy := value.Clone(row).(value.Map)
 				copy["key"] = key
 				records = append(records, copy)
@@ -721,19 +754,8 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 	if request.ValidationProfile == nil {
 		return Outcome{}, errors.New("local repair validation requires the accepted validation profile")
 	}
-	operations := []string{}
-	for _, test := range request.ValidationProfile.TargetedTests {
-		operations = append(operations, GoTestOperationID(test))
-	}
-	if len(operations) == 0 {
-		operations = append(operations, "go-suite")
-	}
 	var all []Outcome
-	for _, operation := range operations {
-		call := child
-		call.ID += "/" + value.Hash([]byte(operation))
-		call.Invocation.Skill = config.ValidationSkill
-		call.Inputs = value.Map{"operation": operation}
+	for _, call := range localFixValidationRequests(request) {
 		out, err := r.Engine.execute(ctx, call, nil)
 		all = append(all, out)
 		if err != nil || !outcomeSatisfied(out) {
@@ -742,6 +764,34 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 	}
 	return aggregate(child.ID, all), nil
 }
+
+func localFixValidationRequests(request Request) []Request {
+	child := ciChild(request, request.ID+"/cycle-validation", "validation-controller", "", nil)
+	operations := []string{}
+	for _, test := range request.ValidationProfile.TargetedTests {
+		operations = append(operations, GoTestOperationID(test))
+	}
+	if len(operations) == 0 {
+		operations = append(operations, "go-suite")
+	}
+	calls := make([]Request, 0, len(operations))
+	for _, operation := range operations {
+		call := child
+		call.ID += "/" + value.Hash([]byte(operation))
+		call.Invocation.Skill = config.ValidationSkill
+		call.Inputs = value.Map{"operation": operation}
+		calls = append(calls, call)
+	}
+	return calls
+}
+
+type localCandidateFailure struct {
+	outcome Outcome
+	err     error
+}
+
+func (e *localCandidateFailure) Error() string { return e.err.Error() }
+func (e *localCandidateFailure) Unwrap() error { return e.err }
 
 // Keep generated validation and verification assignments out of coverage. Only
 // an ordinary selected reviewer can establish current-head code review.

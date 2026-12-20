@@ -68,6 +68,8 @@ def check(report_dir):
             "TestFixCyclesPublishesBeforeNextSelectedSourceOwner",
             "TestFixCyclesDismissedFindingRetainsRequiredFailure",
             "TestFixCyclesSmallBugLocalAndCI",
+            "TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush",
+            "TestDevelopmentReadinessChecksPublishedLocalRepair",
             "TestFixCyclesHistoricalReviewCannotCompleteIteration",
             "TestFixCyclePublicationUsesCurrentReviewedHead",
             "TestFixCyclesHistoricalFindingsRepairAndResume",

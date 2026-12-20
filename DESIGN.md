@@ -1755,3 +1755,23 @@ component architecture check rejects direct live SDK/GitHub adapter construction
 The complete CI inventory remains selected, with obsolete parent exceptions
 removed from the shard planner. Test scheduling and controller decomposition
 create no durable state and claim no measured native API-dollar savings.
+
+## Managed development readiness
+
+The owning development controller prepares readiness after the current iteration
+succeeds. The original permission and scoped policy are distinct from initial
+publication. An intent pins the exact PR lifecycle, head, base and target, and
+holds digests of selected lifecycle checkpoints and current CI attempts. Both
+dispatch and later live resume revalidate the selected original outcome, native
+receipt and applicable local execution evidence. Local repairs keep an original
+process receipt and the tested source projection before commit. The existing
+leased push guard compares that proof with the actual committed checkout.
+
+Ready and draft use the existing publication journal. Recovery observes the
+immediate ready/draft transition and its authenticated actor in GitHub's
+timeline. It never resends an uncertain request. GitHub supplies no head
+precondition on these mutations and cannot identify two indistinguishable actions
+from the same identity in the same interval. Readback rejects a stale head even
+if it established that a transition occurred. On verified staleness the owning
+workflow returns its previously established ready state to draft. Unavailable
+live evidence suspends current readiness until it can be positively observed.

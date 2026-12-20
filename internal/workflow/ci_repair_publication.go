@@ -92,6 +92,19 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 	if err = r.verifyCommitAssessment(ctx, plan); err != nil {
 		return err
 	}
+	if !after && req["kind"] == "fix-repair-push" {
+		local := p.request
+		local.ID = value.String(a["task"])
+		ciMode, modeErr := r.developmentCIRound(ctx, local)
+		if modeErr != nil {
+			return modeErr
+		}
+		if !ciMode {
+			if err = r.requireLocalFixPublication(ctx, local, plan.After.Head, value.Obj(a["local_validation"])); err != nil {
+				return err
+			}
+		}
+	}
 	scope := gitstate.CommitScope{Task: plan.Task, Base: plan.Base, Governing: plan.Governing, Rules: plan.Rules}
 	request := p.request
 	request.ID = value.String(a["task"])
@@ -223,7 +236,11 @@ func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github
 			operation["operation"] = path
 		}
 	} else {
-		operation, err = journal.Prepare(ctx, kind, r.PR, integrationExpected(pin), value.Map{"task": record["task"], "plan": plan.ID, "commit": plan.After.Head})
+		approved := value.Map{"task": record["task"], "plan": plan.ID, "commit": plan.After.Head}
+		if proof := record["local_validation"]; proof != nil {
+			approved["local_validation"] = proof
+		}
+		operation, err = journal.Prepare(ctx, kind, r.PR, integrationExpected(pin), approved)
 	}
 	if err != nil {
 		return err
