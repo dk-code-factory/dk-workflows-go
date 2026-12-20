@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -70,6 +71,7 @@ func TestDevelopmentReadinessRetainsSelectedLocalSuiteBeforePush(t *testing.T) {
 func TestDevelopmentReadinessRetainsObservedCheckBeforeFirstMark(t *testing.T) {
 	t.Parallel()
 	x := newInitialFixture(t)
+	x.f.observationTimeout = 2 * time.Minute
 	draft := enableDraftFixture(x)
 	x.f.iterationOptions = developmentIterationOptions(
 		[]any{value.Map{"instructions": "Review the exact implementation.", "role": "reviewer"}},
