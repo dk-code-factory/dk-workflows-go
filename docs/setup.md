@@ -1,5 +1,8 @@
 # Repository setup and configuration admission
 
+For a first managed Go change in local or CI mode, see the
+[managed development guide](development-workflow.md).
+
 `dk-workflows setup --directory CHECKOUT` and MCP `inspect_setup` read a live
 inventory without creating or repairing private state. Repository and upstream
 identities resolve as for `config`; explicit `--repository`/`--upstream` remain

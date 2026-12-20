@@ -51,7 +51,9 @@ settled choice cannot silently change: a differing new winner needs its own
 current scoped human answer. Superseded requirement questions cannot authorize
 the new comparison.
 
-A request file uses the same input as MCP `start_workflow`:
+For examples that also authorize the draft and readiness transitions, see the
+[managed development guide](development-workflow.md). The admission-only
+request below uses the same input as MCP `start_workflow`:
 
 ```json
 {

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "validation": {"broad_location": "local"},
+  "skill_defaults": {
+    "dk-workflows:dk-pr-iter": {
+      "options": {
+        "routes": {
+          "own_pr": {
+            "skill": "dk-workflows:dk-pr-fix",
+            "required": true,
+            "options": {
+              "tasks": [
+                {"skill": "dk-workflows:dk-validation"},
+                {"instructions": "Review the current parser change and its regression test.", "role": "reviewer"}
+              ],
+              "finalizers": [],
+              "alternatives": {"enabled": true},
+              "simplification": {"enabled": false}
+            }
+          }
+        }
+      }
+    }
+  }
+}

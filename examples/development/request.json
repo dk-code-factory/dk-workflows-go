@@ -1,0 +1,23 @@
+{
+  "skill": "dk-workflows:dk-develop",
+  "directory": "/absolute/checkout",
+  "request": "Fix the incorrect parser result without changing its public interface or weakening TestRegression.",
+  "managed_workspace": true,
+  "development": {
+    "admission_key": "parser-regression-1",
+    "link_pr": true,
+    "initial_publication": {
+      "version": 1,
+      "base": "main",
+      "title": "Fix the parser regression",
+      "body": "Restore the expected parser result and preserve the regression test."
+    },
+    "manage_readiness": true
+  },
+  "validation": {
+    "targeted_tests": [{"path": "parser_test.go", "name": "TestRegression"}]
+  },
+  "inputs": {
+    "operation": "go-test:parser_test.go:TestRegression"
+  }
+}

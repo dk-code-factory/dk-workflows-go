@@ -1,6 +1,8 @@
 # Deterministic Go workflow runner
 
 This describes the target architecture. [FEATURES.md](FEATURES.md) and [upstream/coverage.json](upstream/coverage.json) record the implemented scope and remaining ports; unavailable controllers fail preflight.
+The [managed development guide](docs/development-workflow.md) describes the
+supported setup, request-to-ready path and recovery.
 
 The executable owns routing, configuration resolution, task graphs, ordered and parallel execution, result validation, retries, retained budgets, cache freshness, CI polling and publication state transitions. Model agents are workers for semantic assessment, review, verification, editing and drafting. A model cannot advance a workflow, grant itself authorization, reset a budget or assert that an uncertain write succeeded.
 

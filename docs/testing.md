@@ -137,8 +137,8 @@ remote provider will behave or claim measured API-dollar savings.
 
 ## Live acceptance
 
-The [opt-in live fixture driver](../scripts/live-fixture/README.md) exercises
-the actual Codex and Claude SDK paths, brokered Go validation, GitHub CI and
+The [opt-in live fixture driver](https://github.com/dk-code-factory/dk-workflows-go/tree/main/scripts/live-fixture)
+is designed to exercise the actual Codex and Claude SDK paths, brokered Go validation, GitHub CI and
 publication recovery, and scoped flake and integration evidence. See its
 inventory for verification status and its runbook for dedicated fixtures and
-explicit per-run authorization.
+explicit per-run authorization. Current automated checks do not run live scenarios.
