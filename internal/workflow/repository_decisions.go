@@ -83,7 +83,11 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	request.Invocation.Agent = w.Agent
 	provider, _ := worker.selection(request)
 	if provider == agents.Claude {
-		request.nativeOutputSchema = investigationOutputSchema(phase)
+		if phase == "boundary" {
+			request.nativeOutputSchema = boundaryInvestigationOutputSchema()
+		} else {
+			request.nativeOutputSchema = investigationOutputSchema(phase)
+		}
 	}
 	executionContract := "repository-decisions-v1"
 	if request.nativeOutputSchema != nil {
@@ -101,7 +105,9 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		request.decodeNativeReport = decodeClaudeDiscoveryReport
 	case request.nativeOutputSchema != nil && (phase == "origins" || phase == "verify" || phase == "reconcile"):
 		request.decodeNativeReport = decodeClaudeCandidateReview
-	case phase == "plan-areas" || phase == "discover" || phase == "maintenance":
+	case phase == "boundary" && request.nativeOutputSchema != nil:
+		request.decodeNativeReport = decodeClaudeBoundaryReport
+	case phase == "plan-areas" || phase == "discover" || phase == "maintenance" || phase == "boundary":
 		request.decodeNativeReport = func(text string) (value.Map, error) {
 			return decodeInvestigationReport(text, phase)
 		}
@@ -215,6 +221,8 @@ func investigationResponseInstructions(phase string, structured bool) string {
 			format = "Submit the final result using the native structured output schema. Use only a short progress or blocker summary. Put every material statement and exact proof handle in its candidate or boundary. A candidate needs non-obvious behavior supported by the assigned interval itself. Put a genuinely split path in boundaries with its proof handles."
 		case "origins", "verify", "reconcile":
 			format = "Submit only the fields in this phase's native structured output schema. Use a short progress or blocker summary. Cite exact captured source IDs in sources or counterevidence. Include only material unresolved questions, each as an object with text, kind (boundary, intent or contradiction), any related decision IDs in decisions and exact proof handles in proofs. If there are none, omit questions or return an empty array. Never replace an unresolved question with a conclusion."
+		case "boundary":
+			format = "Submit only the final native structured output. Keep the summary to one sentence and put the material rationale in explanation. Use the broker to inspect proof and keep commentary out of the response."
 		}
 	}
 	var phaseFields string
@@ -232,6 +240,9 @@ func investigationResponseInstructions(phase string, structured bool) string {
 		}
 	case "boundary":
 		phaseFields = "Include a top-level settled boolean, an explanation string, and a sources array."
+		if structured {
+			phaseFields = "For a complete inspection, give an explicit settled verdict, a concise nonempty explanation, and sources containing only exact proof handles. Use an empty sources array when there is no proof to cite. An inspected question can remain unsettled. Set complete=false when the assigned investigation is unfinished or required proof is inaccessible."
+		}
 	case "origins":
 		phaseFields = "Include a top-level sources array."
 		if structured {
@@ -257,11 +268,63 @@ func investigationResponseInstructions(phase string, structured bool) string {
 
 var investigatorReportPreface = regexp.MustCompile(`^[\pL][\pL\pN .,!?:;'’"()/_-]*[.!:]$`)
 
+func boundaryInvestigationOutputSchema() value.Map {
+	text := value.Map{"type": "string"}
+	boolean := value.Map{"type": "boolean"}
+	return value.Map{
+		"type": "object", "additionalProperties": false,
+		"required": []string{"complete", "summary"},
+		"properties": value.Map{
+			"complete": boolean, "summary": text, "settled": boolean, "explanation": text,
+			"sources": value.Map{"type": "array", "items": text},
+		},
+	}
+}
+
+func decodeClaudeBoundaryReport(original string) (value.Map, error) {
+	report, err := value.Object([]byte(original))
+	if err != nil {
+		return nil, err
+	}
+	_, completion := report["complete"].(bool)
+	_, summary := report["summary"].(string)
+	if !completion || !summary {
+		return nil, errors.New("structured boundary report requires explicit completion and a summary string")
+	}
+	if err := validateDetailedBoundaryReport(report); err != nil {
+		return nil, err
+	}
+	// The native schema carries material rationale and proof only once.
+	report["findings"], report["evidence"] = []any{}, []any{}
+	return report, nil
+}
+
+func validateDetailedBoundaryReport(report value.Map) error {
+	if report["complete"] != true {
+		return nil
+	}
+	_, settled := report["settled"].(bool)
+	sources, hasSources := report["sources"].([]any)
+	if !settled || !value.Text(report["explanation"]) || !hasSources {
+		return errors.New("boundary report requires a settled boolean, nonempty explanation and sources array")
+	}
+	for _, source := range sources {
+		if !value.Text(source) {
+			return errors.New("boundary report requires source proof handles as nonempty strings")
+		}
+	}
+	return nil
+}
+
 // Some native turns put a brief prose paragraph before their final report.
 // Only these investigator phases accept that envelope. Their original native
 // text remains unchanged, and the paragraph is never decision evidence.
 func decodeInvestigationReport(text, phase string) (value.Map, error) {
 	report, err := parseReport(text)
+	if err == nil && phase == "boundary" {
+		// Preserve the legacy report shape for an unadorned boundary result.
+		return report, nil
+	}
 	if err != nil {
 		preface, body, ok := strings.Cut(strings.TrimSpace(text), "\n\n")
 		if !ok || len(preface) > 384 || !investigatorReportPreface.MatchString(preface) ||
@@ -275,6 +338,11 @@ func decodeInvestigationReport(text, phase string) (value.Map, error) {
 	}
 	if _, ok := report["summary"].(string); !ok {
 		return nil, errors.New("investigator report lacks a summary string")
+	}
+	if phase == "boundary" {
+		if err := validateDetailedBoundaryReport(report); err != nil {
+			return nil, err
+		}
 	}
 	if phase == "maintenance" {
 		if _, ok := report["questions"].([]any); !ok {
