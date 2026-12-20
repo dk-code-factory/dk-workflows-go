@@ -83,6 +83,7 @@ func TestDecisionWorkflowResumesRetainedPinBeforeLiveTip(t *testing.T) {
 			src := value.Obj(value.Obj(m["inputs"])["source"])
 			discovered = append(discovered, value.String(src["commit"]))
 			report["candidates"] = []any{}
+			report["boundaries"] = []any{}
 		default:
 			return agents.Response{}, fmt.Errorf("unexpected role %v", m["role"])
 		}
@@ -246,8 +247,26 @@ func TestInvestigationPrefaceDoesNotChangeTheReportContract(t *testing.T) {
 			t.Fatal("ambiguous or malformed investigator report accepted", text)
 		}
 	}
+	for _, malformed := range []string{
+		strings.Replace(raw, `"questions":[]`, `"questions":false`, 1),
+		strings.Replace(raw, `,"questions":[]`, "", 1),
+		strings.Replace(raw, `"summary":"No new maintenance decisions."`, `"summary":true`, 1),
+		strings.Replace(raw, `"summary":"No new maintenance decisions.",`, "", 1),
+	} {
+		for _, text := range []string{malformed, "```json\n" + malformed + "\n```"} {
+			if _, err := decodeInvestigationReport(text, "maintenance"); err == nil {
+				t.Fatal("exact framing bypassed required maintenance fields", text)
+			}
+		}
+	}
 	if _, err := DecodeReport(prefix + raw); err == nil {
 		t.Fatal("ordinary reviewer report boundary accepted an investigator preface")
+	}
+	if _, err := decodeInvestigationReport(raw, "discover"); err == nil {
+		t.Fatal("discovery bypassed its required boundaries array")
+	}
+	if _, err := decodeInvestigationReport(prefix+strings.Replace(raw, `"questions":[]`, `"boundaries":[]`, 1), "discover"); err != nil {
+		t.Fatal("single compact discovery response was rejected", err)
 	}
 	for _, area := range []string{`null`, `{"revision":"1"}`, `{"commonly_confused_behavior":"not an array"}`, `{"revision":false}`} {
 		report, err := decodeInvestigationReport(prefix+`{"complete":true,"summary":"Area test.","findings":[],"evidence":[],"areas":[`+area+`]}`, "plan-areas")

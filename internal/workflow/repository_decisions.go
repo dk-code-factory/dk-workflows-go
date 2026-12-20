@@ -88,7 +88,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	if phase == "maintenance" {
 		request.Invocation.Instructions += ` Read the exact inputs.source proof handle using read_decision_proof({"id":"<inputs.source>","offset":0}); follow next_offset until no pages remain. Use the captured source.id and source.sha256 from the proof, and actual evidence for any candidate or question. A PR description of test setup, ordinary feature description, routine edit, or a possible ambiguity alone does not establish a non-obvious repository decision or an unresolved material question. If this conversation provides no candidates or questions, return explicit empty candidates and questions arrays.`
 	}
-	if phase == "plan-areas" || phase == "maintenance" {
+	if phase == "plan-areas" || phase == "discover" || phase == "maintenance" {
 		request.decodeNativeReport = func(text string) (value.Map, error) {
 			return decodeInvestigationReport(text, phase)
 		}
@@ -188,13 +188,13 @@ func areaPlanningSourceInstructions(raw any) string {
 }
 
 func investigationResponseInstructions(phase string) string {
-	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Start the final response with { and finish with }. Include a boolean complete, a string summary, and JSON arrays findings and evidence. Use an empty array when there are no entries."
+	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Start the final response with { and finish with }. Include a boolean complete, a one-sentence summary string, and JSON arrays findings and evidence. Use an empty array when there are no entries. Do not repeat phase-specific results in the summary or findings."
 	var phaseFields string
 	switch phase {
 	case "plan-areas":
-		phaseFields = `Include the top-level areas array. Each area's revision is a JSON integer (1 for a new area). aliases, includes, commonly_confused_behavior, anchors and related are arrays of strings. Anchors are actual repository-relative paths, and related contains known area IDs. Example of the object shape only: {"id":"example-area","revision":1,"name":"Example area","description":"Behavior supported by the inventory","aliases":[],"includes":["In-scope behavior"],"commonly_confused_behavior":["Nearby out-of-scope behavior"],"anchors":["example.go"],"related":[]}. Replace all example values with observed evidence. If the inventory supports no areas, return an empty areas array.`
+		phaseFields = `Include the top-level areas array. Each area's revision is a JSON integer (1 for a new area). aliases, includes, commonly_confused_behavior, anchors and related are arrays of strings. Group closely related behavior with the same boundary. Keep each description and boundary concise. Include optional aliases, anchors or related areas only when they materially distinguish that area. Anchors are actual repository-relative paths, and related contains known area IDs. Example of the object shape only: {"id":"example-area","revision":1,"name":"Example area","description":"Behavior supported by the inventory","aliases":[],"includes":["In-scope behavior"],"commonly_confused_behavior":["Nearby out-of-scope behavior"],"anchors":["example.go"],"related":[]}. Replace all example values with observed evidence. Use an empty areas array if none are supported, and report incomplete if distinct material areas cannot fit within the 8 KB response budget.`
 	case "discover":
-		phaseFields = "Include top-level candidates and boundaries arrays."
+		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Use one concise sentence per candidate text field and only selectors essential to its applicability. Include all material evidence and report incomplete if it cannot fit within the 8 KB response budget."
 	case "maintenance":
 		phaseFields = "Include top-level candidates and questions arrays."
 	case "verify":
@@ -220,24 +220,28 @@ var investigatorReportPreface = regexp.MustCompile(`^[\pL][\pL\pN .,!?:;'’"()/
 // text remains unchanged, and the paragraph is never decision evidence.
 func decodeInvestigationReport(text, phase string) (value.Map, error) {
 	report, err := parseReport(text)
-	if err == nil {
-		return report, nil
-	}
-	preface, body, ok := strings.Cut(strings.TrimSpace(text), "\n\n")
-	if !ok || len(preface) > 384 || !investigatorReportPreface.MatchString(preface) ||
-		(!strings.HasPrefix(body, "{") && !strings.HasPrefix(body, "```json\n")) {
-		return nil, err
-	}
-	report, err = parseReport(body)
 	if err != nil {
-		return nil, err
+		preface, body, ok := strings.Cut(strings.TrimSpace(text), "\n\n")
+		if !ok || len(preface) > 384 || !investigatorReportPreface.MatchString(preface) ||
+			(!strings.HasPrefix(body, "{") && !strings.HasPrefix(body, "```json\n")) {
+			return nil, err
+		}
+		report, err = parseReport(body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if _, ok := report["summary"].(string); !ok {
 		return nil, errors.New("investigator report lacks a summary string")
 	}
 	if phase == "maintenance" {
 		if _, ok := report["questions"].([]any); !ok {
-			return nil, errors.New("prefaced maintenance report requires explicit questions array")
+			return nil, errors.New("maintenance report requires explicit questions array")
+		}
+	}
+	if phase == "discover" {
+		if _, ok := report["boundaries"].([]any); !ok {
+			return nil, errors.New("discovery report requires explicit boundaries array")
 		}
 	}
 	return report, nil
