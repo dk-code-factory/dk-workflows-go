@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -41,7 +42,9 @@ func ValidateSkill(skill string) error {
 	}
 	return nil
 }
-func Catalog() []string {
+
+// Keep the embedded inventory private; Catalog callers receive their own copy.
+var bundledCatalog = sync.OnceValue(func() []string {
 	entries, _ := fs.ReadDir(workflows.Assets, "upstream/codex/skills")
 	names := []string{RepoDecisions, ValidationSkill, DevelopSkill}
 	for _, e := range entries {
@@ -54,14 +57,15 @@ func Catalog() []string {
 	}
 	sort.Strings(names)
 	return names
+})
+
+func Catalog() []string {
+	return append([]string(nil), bundledCatalog()...)
 }
 func bundled(skill string) bool {
-	for _, s := range Catalog() {
-		if s == skill {
-			return true
-		}
-	}
-	return false
+	names := bundledCatalog()
+	i := sort.SearchStrings(names, skill)
+	return i < len(names) && names[i] == skill
 }
 func Defaults(skill string) (value.Map, error) {
 	skill = CanonicalSkill(skill)
