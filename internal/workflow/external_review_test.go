@@ -402,7 +402,7 @@ func TestConfiguredReviewerCapabilityBlocksBeforeWorkspacePreparation(t *testing
 					}
 					return nil
 				}
-				if name == "native provider" {
+				if name == "native provider" || name == "native skill" {
 					engine.Worker = &ManagedWorker{Worker: &SDKWorker{}, Store: managed.Store, Spec: managed.Spec, Start: managed.Start}
 				}
 			}
@@ -428,6 +428,9 @@ func TestConfiguredReviewerCapabilityBlocksBeforeWorkspacePreparation(t *testing
 			started, _ := service.count()
 			if err == nil || out.Complete || currentFixReview(out) || preparation != 0 || started != 0 {
 				t.Fatal(out, err, preparation, started)
+			}
+			if name == "native skill" && !strings.Contains(err.Error(), "behavior is owned only for bundled skills") {
+				t.Fatal("unregistered native skill escaped SDK preflight", err)
 			}
 		})
 	}

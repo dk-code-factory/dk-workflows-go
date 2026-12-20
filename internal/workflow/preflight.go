@@ -147,18 +147,19 @@ func (e *Engine) preflightNativeReviewer(request Request) error {
 		return err
 	}
 	worker := e.Worker
-	managed, retained := worker.(*ManagedWorker)
-	if retained {
+	if managed, ok := worker.(*ManagedWorker); ok {
 		worker = managed.Worker
 	}
 	sdk, ok := worker.(*SDKWorker)
-	if ok {
-		provider, _ := sdk.selection(resolved)
-		if provider != agents.Codex && provider != agents.Claude {
-			return errors.New("selected reviewer model has no supported restricted native provider")
-		}
+	if !ok {
+		// Injected workers own their assignment and capture rules.
+		return nil
 	}
-	if resolved.Invocation.Skill != "" && (ok || retained) {
+	provider, _ := sdk.selection(resolved)
+	if provider != agents.Codex && provider != agents.Claude {
+		return errors.New("selected reviewer model has no supported restricted native provider")
+	}
+	if resolved.Invocation.Skill != "" {
 		_, err := e.Config.Behavior(resolved.Invocation.Skill, resolved.BehaviorRole, e.Repository, e.Upstream, resolved.Invocation.Behavior, resolved.Invocation.Options)
 		return err
 	}
