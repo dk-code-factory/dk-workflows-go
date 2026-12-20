@@ -279,6 +279,9 @@ func investigationResponseInstructions(phase string, structured bool) string {
 	if phase == "origins" || phase == "reconcile" {
 		phaseFields += " A completed inspection may find no authoritative source. Leave the unproven intent provisional and preserve material unresolved questions as typed objects in questions, with text, kind (intent, boundary or contradiction), related decision IDs and any available exact proof handles. Set complete=false if required evidence is inaccessible or the assigned inspection or material report is unfinished."
 	}
+	if phase == "origins" || phase == "verify" || phase == "reconcile" {
+		phaseFields += " Use kind=contradiction only for two supported claims that cannot both hold for the same subject and applicable scope. State both incompatible claims and cite their exact proof handles. Different labels for compatible roles can both be correct. Use kind=intent for unresolved historical rationale and kind=boundary for uncertain applicability. Omit questions when the evidence is compatible and no material uncertainty remains."
+	}
 	return format + " " + phaseFields
 }
 
