@@ -2,6 +2,10 @@
 
 A standalone Go workflow runner built on [universal-ai-sdk](https://github.com/dkropachev/universal-ai-sdk). Go owns routing, configured task order, concurrency, retained state, validation, CI polling and publication bookkeeping. Native Codex and Claude processes perform assigned semantic work.
 
+An opt-in [selected knowledge cache pilot](docs/knowledge-cache-pilot.md) uses
+the SDK's typed datasets to deliver already validated repository knowledge through
+pinned read-only tools. Inline delivery remains the default.
+
 **This is a partial port of dk-workflows, not yet a complete replacement.** The default full fix/review workflows fail preflight where a required controller is unavailable. An unavailable controller is never handed to a model to improvise. [FEATURES.md](FEATURES.md), [upstream/coverage.json](upstream/coverage.json) and the generated [source inventory](upstream/inventory.json) distinguish implemented portions from remaining work.
 
 Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus closed Go-owned project recipes using `go`, `gofmt` and `cargo`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.

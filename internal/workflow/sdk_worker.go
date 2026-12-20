@@ -13,6 +13,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/knowledgecache"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -119,9 +120,9 @@ func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, erro
 	return result, errors.Join(workErr, reservation.drain(ctx))
 }
 
-func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (Outcome, error) {
-	outcome := Outcome{ID: request.ID}
-	request, err := ResolveRole(request)
+func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outcome Outcome, err error) {
+	outcome = Outcome{ID: request.ID}
+	request, err = ResolveRole(request)
 	if err != nil {
 		return outcome, err
 	}
@@ -131,7 +132,19 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (Outco
 	if setupErr != nil {
 		return outcome, setupErr
 	}
-	cfg, prompt, e := w.prepare(ctx, request, cancel)
+	cache, err := w.openKnowledgeCache(ctx, request)
+	if err != nil {
+		return outcome, err
+	}
+	if cache != nil {
+		defer func() {
+			if closeErr := cache.Close(); closeErr != nil {
+				err = errors.Join(err, closeErr)
+				outcome.Complete = false
+			}
+		}()
+	}
+	cfg, prompt, e := w.prepareWithKnowledge(ctx, request, cancel, cache)
 	if e != nil {
 		return outcome, e
 	}
@@ -243,6 +256,10 @@ func (w *SDKWorker) Prepare(ctx context.Context, request Request) (agents.AgentC
 	return w.prepare(ctx, request, nil)
 }
 func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context.CancelFunc) (agents.AgentConfig, string, error) {
+	return w.prepareWithKnowledge(ctx, request, cancel, nil)
+}
+
+func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, cancel context.CancelFunc, cache *knowledgecache.Handle) (agents.AgentConfig, string, error) {
 	if err := ctx.Err(); err != nil {
 		return agents.AgentConfig{}, "", err
 	}
@@ -351,6 +368,9 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 		return agents.Deny, nil
 	}}
 	payload := value.Map{"repository_setup": setup, "assignment": request.ID, "role": request.Role, "skill": request.Invocation.Skill, "options": selected.Options, "inputs": request.Inputs, "validation_profile": request.ValidationProfile}
+	if err := w.deliverKnowledgeCache(request, &cfg, payload, cache); err != nil {
+		return agents.AgentConfig{}, "", err
+	}
 	if request.DecisionPolicies != nil {
 		payload["decision_policy_profile"] = request.DecisionPolicies
 		payload["decision_policy_clarifications"] = request.policyClarifications
