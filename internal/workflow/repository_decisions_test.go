@@ -375,7 +375,7 @@ func TestClaudeDiscoveryRetainsDenseCandidatesAndBoundaries(t *testing.T) {
 		}),
 	}
 	investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
-	input := value.Map{"source": value.Map{"id": proof}}
+	input := value.Map{"source": value.Map{"id": proof}, "interval": decisions.Interval{ID: "fixture-interval"}}
 	report, err := investigator.Investigate(ctx, "discover", input)
 	want := value.Merge(original, value.Map{"findings": []any{}, "evidence": []any{}})
 	receiptID := value.String(report["execution_evidence"])
@@ -400,13 +400,16 @@ func TestCandidateDiscoveryChecksCatalogProofsBeforeRetainingComplete(t *testing
 	const absent = "No PR or statement evidence was found confirming that any test actively reads live-fixture.json; the constraint is conditional on active parsing."
 	tests := []struct {
 		name, field, citation, wantError string
-		incomplete                       bool
+		incomplete, duplicateLabel       bool
+		unknownRef                       string
 	}{
 		{name: "prose counterevidence", field: "counterevidence", citation: absent, wantError: "structured output"},
 		{name: "unknown counterevidence", field: "counterevidence", citation: "code-uncaptured", wantError: "counterevidence references an uncaptured source"},
 		{name: "unknown history", field: "historical_sources", citation: "code-uncaptured", wantError: "historical evidence references an uncaptured source"},
 		{name: "captured counterevidence", field: "counterevidence", citation: "code-captured"},
 		{name: "captured history", field: "historical_sources", citation: "code-captured"},
+		{name: "unknown decision reference", unknownRef: "unassigned-label", wantError: "unknown decision reference"},
+		{name: "ambiguous decision reference", duplicateLabel: true, wantError: "ambiguous decision reference"},
 		{name: "genuinely incomplete with a boundary", incomplete: true, wantError: "investigator incomplete"},
 	}
 	for _, tc := range tests {
@@ -442,9 +445,16 @@ func TestCandidateDiscoveryChecksCatalogProofsBeforeRetainingComplete(t *testing
 				"kind": "boundary", "text": "Which external reader interprets the marker?",
 				"decisions": []string{"marker-version"}, "proofs": []string{"decision:marker-version"},
 			}
+			if tc.unknownRef != "" {
+				boundary["decisions"] = []string{tc.unknownRef}
+			}
+			candidates := []any{candidate}
+			if tc.duplicateLabel {
+				candidates = append(candidates, value.Merge(candidate, value.Map{"constraint": "Keep the marker distinct from the answer."}))
+			}
 			payload := value.Map{
 				"complete": !tc.incomplete, "summary": "Reviewed the selected marker.",
-				"candidates": []any{candidate}, "boundaries": []any{boundary},
+				"candidates": candidates, "boundaries": []any{boundary},
 			}
 			raw, err := value.Canonical(payload)
 			if err != nil {
@@ -463,7 +473,7 @@ func TestCandidateDiscoveryChecksCatalogProofsBeforeRetainingComplete(t *testing
 				}),
 				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
 			}
-			input := value.Map{}
+			input := value.Map{"interval": decisions.Interval{ID: "fixture-interval"}}
 			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
 			report, err := investigator.Investigate(ctx, "discover", input)
 			if tc.wantError == "" {
@@ -755,12 +765,12 @@ func TestBoundaryInvestigationPreservesLegacyReportFields(t *testing.T) {
 	for _, text := range []string{raw, "```json\n" + raw + "\n```"} {
 		want, originalErr := parseReport(text)
 		got, err := decodeInvestigationReport(text, "boundary")
-		if originalErr != nil || err != nil || !value.Equal(got, want) || validateInvestigationReport(nil, "boundary", got) != nil {
+		if originalErr != nil || err != nil || !value.Equal(got, want) || validateInvestigationReport(nil, "boundary", nil, got) != nil {
 			t.Fatal("canonical or fenced boundary report changed", got, originalErr, err)
 		}
 	}
 	wrong := strings.Replace(raw, `"settled":false`, `"settled":"false"`, 1)
-	if report, err := decodeInvestigationReport(wrong, "boundary"); err != nil || validateInvestigationReport(nil, "boundary", report) == nil {
+	if report, err := decodeInvestigationReport(wrong, "boundary"); err != nil || validateInvestigationReport(nil, "boundary", nil, report) == nil {
 		t.Fatal("legacy boundary report bypassed the settled verdict check", report, err)
 	}
 }
@@ -812,7 +822,7 @@ func TestInvestigationPrefaceDoesNotChangeTheReportContract(t *testing.T) {
 	}
 	for _, area := range []string{`null`, `{"revision":"1"}`, `{"commonly_confused_behavior":"not an array"}`, `{"revision":false}`} {
 		report, err := decodeInvestigationReport(prefix+`{"complete":true,"summary":"Area test.","findings":[],"evidence":[],"areas":[`+area+`]}`, "plan-areas")
-		if err != nil || validateInvestigationReport(nil, "plan-areas", report) == nil {
+		if err != nil || validateInvestigationReport(nil, "plan-areas", nil, report) == nil {
 			t.Fatal("incorrect area fields passed the phase validator", area, err)
 		}
 	}

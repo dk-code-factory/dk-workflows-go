@@ -123,7 +123,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		request.Invocation.Instructions += " In candidate sources, counterevidence and historical_sources, use only exact captured source IDs. Omit optional source lists when no such proof exists. Never put an explanation or a missing-evidence claim in a source list. Report relevant gaps in the summary or a material question."
 	}
 	request.Validate = func(report value.Map) error {
-		if err := validateInvestigationReport(w.Store, phase, report); err != nil {
+		if err := validateInvestigationReport(w.Store, phase, input, report); err != nil {
 			return err
 		}
 		if phase == "verify" {
@@ -245,6 +245,7 @@ func investigationResponseInstructions(phase string, structured bool) string {
 		phaseFields = `Include the top-level areas array. Each area's revision is a JSON integer (1 for a new area). aliases, includes, commonly_confused_behavior, anchors and related are arrays of strings. Group closely related behavior with the same boundary. Keep each description and boundary concise. Include optional aliases, anchors or related areas only when they materially distinguish that area. Anchors are actual repository-relative paths, and related contains known area IDs. Example of the object shape only: {"id":"example-area","revision":1,"name":"Example area","description":"Behavior supported by the inventory","aliases":[],"includes":["In-scope behavior"],"commonly_confused_behavior":["Nearby out-of-scope behavior"],"anchors":["example.go"],"related":[]}. Replace all example values with observed evidence. Use an empty areas array if none are supported, and report incomplete if distinct material areas cannot fit within the 8 KB response budget.`
 	case "discover":
 		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Each boundary identifies a materially split path with a concise text, kind, decision references and proof handles. Evaluate only the exact assigned source interval. Consult related proof only to resolve a materially split path. Ordinary tests, documentation and implementation patterns are insufficient by themselves. Use one concise sentence per candidate text field and only selectors essential to its applicability. Completion covers the analysis of the assigned interval and reporting all its material candidates and boundaries. Capture genuinely unresolved historical intent or related call paths as material boundaries for the later investigator. Report incomplete if required interval evidence cannot be assessed or the material report cannot fit within the 8 KB response budget."
+		phaseFields += " Give each referenced proposal a unique ID within this report. In a question's decisions and decision: proof handles, use that proposal ID or the exact ID of a catalog decision. Keep questions with no known decision and give them an empty decisions array."
 	case "maintenance":
 		phaseFields = "Include top-level candidates and questions arrays."
 	case "verify":
@@ -372,7 +373,7 @@ func decodeInvestigationReport(text, phase string) (value.Map, error) {
 	return report, nil
 }
 
-func validateInvestigationReport(store *decisions.Store, phase string, report value.Map) error {
+func validateInvestigationReport(store *decisions.Store, phase string, input, report value.Map) error {
 	requireArray := func(key string) error {
 		if _, ok := report[key].([]any); !ok {
 			return fmt.Errorf("%s investigation requires explicit %s array", phase, key)
@@ -397,12 +398,21 @@ func validateInvestigationReport(store *decisions.Store, phase string, report va
 		if err := requireArray("candidates"); err != nil {
 			return err
 		}
-		data, _ := json.Marshal(report["candidates"])
-		var ds []decisions.Decision
-		if err := json.Unmarshal(data, &ds); err != nil {
+		c, err := store.Read("")
+		if err != nil {
 			return err
 		}
-		c, err := store.Read("")
+		var ds []decisions.Decision
+		if phase == "discover" {
+			var interval decisions.Interval
+			if err := policies.Decode(input["interval"], &interval); err != nil {
+				return err
+			}
+			ds, _, err = decisions.BindDiscoveryReport(c, interval.ID, report)
+		} else {
+			data, _ := json.Marshal(report["candidates"])
+			err = json.Unmarshal(data, &ds)
+		}
 		if err != nil {
 			return err
 		}

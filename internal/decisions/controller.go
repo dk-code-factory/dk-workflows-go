@@ -231,21 +231,12 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 		if e != nil {
 			return c, e
 		}
-		var proposed []Decision
-		raw, _ := json.Marshal(report["candidates"])
-		if e = json.Unmarshal(raw, &proposed); e != nil || report["candidates"] == nil {
-			return c, errors.New("discovery needs explicit candidates array")
-		}
-		var boundaries []Question
-		if x := report["boundaries"]; x != nil {
-			raw, _ = json.Marshal(x)
-			if e = json.Unmarshal(raw, &boundaries); e != nil {
-				return c, e
-			}
-		}
 		c, e = r.Store.Update(ctx, "", func(c *Catalog) error {
+			proposed, boundaries, err := BindDiscoveryReport(*c, i.ID, report)
+			if err != nil {
+				return err
+			}
 			for _, d := range proposed {
-				d.ID = "d-" + value.MustDigest([]any{i.ID, d.ID, d.Constraint})[:24]
 				if history := c.Decisions[d.ID]; len(history) > 0 {
 					old := history[len(history)-1]
 					old.Revision++
