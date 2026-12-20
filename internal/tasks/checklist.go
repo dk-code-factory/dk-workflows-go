@@ -136,6 +136,7 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 	if !ok || used > value.Int(value.Obj(c["contract"])["max_checks"]) {
 		return nil, errors.New("damaged completion allowance")
 	}
+	var lastCheckReport value.Map
 	rounds := map[string]bool{}
 	for _, raw := range checks {
 		ref := value.Obj(raw)
@@ -165,6 +166,8 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 		if native["text"] != string(original) {
 			return nil, errors.New("completion original differs from SDK receipt")
 		}
+		// A failed last check must replace any earlier successful report with nil.
+		lastCheckReport = value.Obj(saved["report"])
 	}
 	if raw, exists := c["stopped_result"]; exists {
 		ref := value.Obj(raw)
@@ -183,14 +186,10 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 	}
 	switch c["outcome"] {
 	case "complete":
-		var report value.Map
+		report := lastCheckReport
 		if len(checks) == 0 {
-			saved, err := s.Saved(entry)
-			if err != nil {
-				return nil, err
-			}
-			report = value.Obj(saved["normalized"])
-			original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
+			report = value.Obj(primary["normalized"])
+			original, err := base64.StdEncoding.Strict().DecodeString(value.String(primary["original"]))
 			if err != nil {
 				return nil, err
 			}
@@ -198,12 +197,6 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 			if err != nil || !value.Equal(parsed["checklist"], report["checklist"]) {
 				return nil, errors.New("primary completion evidence differs from original")
 			}
-		} else {
-			saved, err := storage.Read(filepath.Join(s.Root, "results", value.String(value.Obj(checks[len(checks)-1])["file"])))
-			if err != nil {
-				return nil, err
-			}
-			report = value.Obj(saved["report"])
 		}
 		if err := ValidateChecklistReport(value.Obj(c["contract"]), report); err != nil {
 			return nil, err
