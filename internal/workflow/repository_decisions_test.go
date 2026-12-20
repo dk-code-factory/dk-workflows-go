@@ -395,6 +395,104 @@ func TestClaudeDiscoveryRetainsDenseCandidatesAndBoundaries(t *testing.T) {
 	}
 }
 
+func TestCandidateDiscoveryChecksCatalogProofsBeforeRetainingComplete(t *testing.T) {
+	t.Parallel()
+	const absent = "No PR or statement evidence was found confirming that any test actively reads live-fixture.json; the constraint is conditional on active parsing."
+	tests := []struct {
+		name, field, citation, wantError string
+		incomplete                       bool
+	}{
+		{name: "prose counterevidence", field: "counterevidence", citation: absent, wantError: "structured output"},
+		{name: "unknown counterevidence", field: "counterevidence", citation: "code-uncaptured", wantError: "counterevidence references an uncaptured source"},
+		{name: "unknown history", field: "historical_sources", citation: "code-uncaptured", wantError: "historical evidence references an uncaptured source"},
+		{name: "captured counterevidence", field: "counterevidence", citation: "code-captured"},
+		{name: "captured history", field: "historical_sources", citation: "code-captured"},
+		{name: "genuinely incomplete with a boundary", incomplete: true, wantError: "investigator incomplete"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = store.Capture(ctx, decisions.Source{
+				ID: "code-captured", Kind: "code", Author: "fixture", CheckedAt: "2026-12-20T00:00:00Z",
+			}, []byte("A captured fixture proof."))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Go supplies the assigned primary proof when applying a proposal.
+			// A well-formed but unknown primary here cannot become catalog evidence.
+			candidate := value.Map{
+				"id": "marker-version", "constraint": "Keep an integer marker version.",
+				"rationale": "The fixture versions a schema.", "unsafe_simplification": "Change it to text.",
+				"consequence": "Readers may reject the marker.", "sources": []string{"code-controller-installs-primary"},
+				"scope": value.Map{"statement": "Marker metadata", "clauses": []value.Map{{
+					"paths": []value.Map{{"kind": "file", "path": "live-fixture.json"}},
+				}}},
+			}
+			if tc.field != "" {
+				candidate[tc.field] = []string{tc.citation}
+			}
+			boundary := value.Map{
+				"kind": "boundary", "text": "Which external reader interprets the marker?",
+				"decisions": []string{"marker-version"}, "proofs": []string{"decision:marker-version"},
+			}
+			payload := value.Map{
+				"complete": !tc.incomplete, "summary": "Reviewed the selected marker.",
+				"candidates": []any{candidate}, "boundaries": []any{boundary},
+			}
+			raw, err := value.Canonical(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var native agents.Result
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, req agents.Request) (agents.Response, error) {
+					for _, phrase := range []string{"Completion covers the analysis of the assigned interval", "genuinely unresolved historical intent", "only exact captured source IDs"} {
+						if !strings.Contains(req.Agent.Instructions, phrase) {
+							return agents.Response{}, fmt.Errorf("missing discovery instruction %q", phrase)
+						}
+					}
+					return agents.Response{Text: string(raw), Structured: json.RawMessage(raw)}, nil
+				}),
+				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
+			}
+			input := value.Map{}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			report, err := investigator.Investigate(ctx, "discover", input)
+			if tc.wantError == "" {
+				if err != nil || !value.Equal(report["candidates"], payload["candidates"]) || !value.Equal(report["boundaries"], payload["boundaries"]) {
+					t.Fatal("captured evidence or wider boundary handle did not survive", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil || native.TaskID == "" {
+				t.Fatal("invalid or incomplete proof report was accepted", report, err)
+			}
+			located, err := tasks.NewRepository(loc, store.Repository, checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := located.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := tasks.Key(located.Subject, investigationID("discover", input), config.RepoDecisions, value.Map{})
+			entry := value.Obj(value.Obj(manifest["entries"])[key])
+			retained, err := located.Saved(entry)
+			if err != nil || retained["status"] == "complete" {
+				t.Fatal("invalid or incomplete report was cached as complete", err)
+			}
+		})
+	}
+}
+
 func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 	t.Parallel()
 	question := value.Map{

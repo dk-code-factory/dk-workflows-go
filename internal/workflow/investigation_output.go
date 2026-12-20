@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -60,9 +61,10 @@ func investigationOutputSchema(phase string) value.Map {
 		// Clauses must contain a material selector or an explicit repository-wide
 		// statement. Scope.Validate checks that rule and the referenced catalog.
 		scope := object(value.Map{"statement": text, "clauses": array(clause)}, "statement", "clauses")
+		sourceIDs := array(value.Map{"type": "string", "pattern": decisions.SourceIDPattern})
 		fields["candidates"] = array(object(value.Map{
 			"id": text, "constraint": text, "rationale": text, "unsafe_simplification": text, "consequence": text,
-			"scope": scope, "sources": texts, "counterevidence": texts, "historical_sources": texts,
+			"scope": scope, "sources": sourceIDs, "counterevidence": sourceIDs, "historical_sources": sourceIDs,
 		}, "id", "constraint", "rationale", "unsafe_simplification", "consequence", "scope", "sources"))
 		question := array(object(value.Map{
 			"kind": text, "text": text, "decisions": texts, "proofs": texts,

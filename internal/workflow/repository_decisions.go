@@ -107,6 +107,9 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		}
 	}
 	request.Invocation.Instructions += " Decision scope objects require statement and clauses. Each clause supports paths [{kind:file|directory|glob,path:repository-relative}], areas [{id,revision}], conditions, exclusions (path selectors), excluded_conditions, branches, versions, and an explicitly justified repository_wide boolean. Dimensions combine with AND; clauses combine with OR. Evidence locations never automatically become selectors."
+	if phase == "discover" || phase == "maintenance" {
+		request.Invocation.Instructions += " In candidate sources, counterevidence and historical_sources, use only exact captured source IDs. Omit optional source lists when no such proof exists. Never put an explanation or a missing-evidence claim in a source list. Report relevant gaps in the summary or a material question."
+	}
 	request.Validate = func(report value.Map) error { return validateInvestigationReport(w.Store, phase, report) }
 	store, err := tasks.NewRepository(w.Locations, w.Store.Repository, w.Directory)
 	if err != nil {
@@ -219,7 +222,7 @@ func investigationResponseInstructions(phase string, structured bool) string {
 	case "plan-areas":
 		phaseFields = `Include the top-level areas array. Each area's revision is a JSON integer (1 for a new area). aliases, includes, commonly_confused_behavior, anchors and related are arrays of strings. Group closely related behavior with the same boundary. Keep each description and boundary concise. Include optional aliases, anchors or related areas only when they materially distinguish that area. Anchors are actual repository-relative paths, and related contains known area IDs. Example of the object shape only: {"id":"example-area","revision":1,"name":"Example area","description":"Behavior supported by the inventory","aliases":[],"includes":["In-scope behavior"],"commonly_confused_behavior":["Nearby out-of-scope behavior"],"anchors":["example.go"],"related":[]}. Replace all example values with observed evidence. Use an empty areas array if none are supported, and report incomplete if distinct material areas cannot fit within the 8 KB response budget.`
 	case "discover":
-		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Each boundary identifies a materially split path with a concise text, kind, decision references and proof handles. Evaluate only the exact assigned source interval. Consult related proof only to resolve a materially split path. Ordinary tests, documentation and implementation patterns are insufficient by themselves. Use one concise sentence per candidate text field and only selectors essential to its applicability. Include all material evidence and report incomplete if it cannot fit within the 8 KB response budget."
+		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Each boundary identifies a materially split path with a concise text, kind, decision references and proof handles. Evaluate only the exact assigned source interval. Consult related proof only to resolve a materially split path. Ordinary tests, documentation and implementation patterns are insufficient by themselves. Use one concise sentence per candidate text field and only selectors essential to its applicability. Completion covers the analysis of the assigned interval and reporting all its material candidates and boundaries. Capture genuinely unresolved historical intent or related call paths as material boundaries for the later investigator. Report incomplete if required interval evidence cannot be assessed or the material report cannot fit within the 8 KB response budget."
 	case "maintenance":
 		phaseFields = "Include top-level candidates and questions arrays."
 	case "verify":
@@ -321,6 +324,18 @@ func validateInvestigationReport(store *decisions.Store, phase string, report va
 			}
 			if err := d.Scope.Validate(c); err != nil {
 				return err
+			}
+			// Go installs the primary source when it applies this report. The
+			// other source references flow through from the proposed candidate.
+			for _, id := range d.Counterevidence {
+				if _, ok := c.Sources[id]; !ok {
+					return errors.New("candidate counterevidence references an uncaptured source")
+				}
+			}
+			for _, id := range d.HistoricalSources {
+				if _, ok := c.Sources[id]; !ok {
+					return errors.New("candidate historical evidence references an uncaptured source")
+				}
 			}
 		}
 	case "verify":
