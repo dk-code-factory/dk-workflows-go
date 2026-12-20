@@ -9,11 +9,11 @@ its observer and interruption handler.
 
 ## Prepare the isolated inputs
 
-- Copy [the fixture repository](testdata/repository), including its hidden
-  workflow directory, into a dedicated GitHub repository. Keep the project
-  repository and production service data out of the fixture. Commit these
-  files on a dedicated base and retain its full SHA. Enable GitHub Actions.
-  The fixture job checks out the exact PR head.
+- For the default combined profile, copy [the fixture repository](testdata/repository),
+  including its hidden workflow directory, into a dedicated GitHub repository.
+  Keep the project repository and production service data out of the fixture.
+  Commit these files on a dedicated base and retain its full SHA. Enable
+  GitHub Actions. The fixture job checks out the exact PR head.
 - For the flake exercise, open a same-repository fixture PR adding only
   `flake.enabled`. The first Action attempt fails its named test. Leave this
   attempt current through the withdrawal check. Create an issue without a
@@ -37,6 +37,36 @@ its observer and interruption handler.
   `CLAUDE_CODE_OAUTH_TOKEN` in the environment. For Codex, prepare and log in to
   the dedicated runtime with the ordinary CLI. Do not copy existing user or
   project runtime directories into the fixture.
+
+### Source-only repository
+
+For a new `sources` cell, set `"fixture_profile": "source-only"` in its private
+settings to reduce the repository inventory. Leave the key absent for the
+default combined profile and keep existing cells' settings unchanged.
+
+1. Create a dedicated synthetic GitHub repository. On its default branch,
+   commit exactly the shipped `go.mod`, `live-fixture.json`, and `sentinel.txt`
+   from [the fixture repository](testdata/repository). Set `base` to that
+   branch name and `fixture_revision` to its full tip SHA. Keep the default
+   branch at that commit throughout the exercise.
+2. Open one PR from a branch in the same repository. Add only
+   `source-review.txt` as a harmless tracked change and preserve the three
+   base files. Use a factual title and description of the synthetic
+   change. Set `source_pr` to the PR number and keep the PR open and its
+   branch available through the source checks.
+3. Use the same [private TLS integration registry](integrations.example.json)
+   with the new repository and PR scope, the registered versioned document,
+   and the authorized read-only connector. Begin with a fresh private
+   evidence root. The ordinary Git and GitHub repository investigation
+   builds its own catalog before the three reviewer assignments.
+
+The earlier combined source fixture had seven discovery intervals and
+produced 22 candidate proposals and nine boundary records. The three-file
+profile has three default-branch intervals. The omitted files accounted for
+13 of those proposals and six of those boundary records. These counts come
+from the earlier run. The source-only profile has offline admission coverage.
+
+### Run an exercise
 
 Use Linux, Python 3.11 or later, Go, Git, and `gh`. Use the normal CLI runtime
 commands covered in the [main README](../../README.md#native-setup-and-a-leaf-run) to

@@ -1,5 +1,6 @@
 """Offline tests for the operator driver."""
 
+import base64
 from pathlib import Path
 import signal
 import subprocess
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from run import (BASE_VALIDATION, Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
-                 admit, private_object, read, save, verify_development, verify_document_retry,
+                 SOURCE_FIXTURE_FILES, admit, private_object, read, save, verify_development, verify_document_retry,
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
 
 
@@ -33,6 +34,29 @@ class FixtureTests(unittest.TestCase):
         with patch("run.subprocess.run") as command, self.assertRaisesRegex(FixtureError, "Explicit authorization"):
             admit(self.args)
         command.assert_not_called()
+        self.assertFalse(self.args.root.exists())
+
+    def test_source_only_profile_requires_explicit_source_admission(self):
+        with patch.dict("run.os.environ", {"GH_TOKEN": "fixture"}, clear=True), patch("run.subprocess.run") as run:
+            for profile, scenario, error in (
+                    ("unknown", "sources", "Unknown fixture profile"),
+                    (None, "sources", "Unknown fixture profile"),
+                    ("source-only", "restricted", "requires the sources scenario"),
+                    ("source-only", "ci", "requires the sources scenario"),
+                    ("source-only", "flakes", "requires the sources scenario"),
+                    ("source-only", "sources", None),
+                    ("combined", "sources", None)):
+                with self.subTest(fixture_profile=profile, scenario=scenario):
+                    save(self.args.config, {**self.config, "fixture_profile": profile})
+                    self.args.scenario = scenario
+                    self.args.authorize = f"codex:{scenario}:{self.config['repository']}"
+                    if error:
+                        with self.assertRaisesRegex(FixtureError, error):
+                            admit(self.args)
+                    else:
+                        config, _ = admit(self.args)
+                        self.assertEqual(config["fixture_profile"], profile)
+            run.assert_not_called()
         self.assertFalse(self.args.root.exists())
 
     def test_ambient_credentials_and_git_settings_excluded(self):
@@ -311,6 +335,105 @@ class FixtureTests(unittest.TestCase):
         (checkout / "answer_test.go").write_text("package fixture\n")
         with self.assertRaisesRegex(FixtureError, "differs from the shipped"):
             verify_fixture_checkout(checkout)
+
+    def prepare_source_checkout(self, files=None):
+        templates = Path(__file__).resolve().parent
+        registry = self.args.config.parent / "integrations.json"
+        save(registry, read(templates / "integrations.example.json"))
+        config = read(templates / "settings.example.json")
+        config["registry"] = str(registry)
+        if files is not None:
+            config["fixture_profile"] = "source-only"
+        self.args.scenario = "sources"
+        exercise = Exercise(self.args, config, "gpt-fixture")
+        for part in (self.args.root, exercise.cell.parent, exercise.cell):
+            part.mkdir(mode=0o700)
+        source = templates / "testdata/repository"
+        if files is None:
+            shutil.copytree(source, exercise.checkout)
+            (exercise.checkout / "README.md").write_text("Existing combined fixture\n")
+        else:
+            exercise.checkout.mkdir()
+            for name in files:
+                shutil.copyfile(source / name, exercise.checkout / name)
+        git = ("git", "-C", str(exercise.checkout))
+        exercise.command(*git, "init", "-b", "main")
+        exercise.command(*git, "add", ".")
+        exercise.command(*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                         "commit", "--no-gpg-sign", "-m", "Fixture")
+        exercise.command(*git, "remote", "add", "origin", f"https://{exercise.repo}.git")
+        config["fixture_revision"] = exercise.command(*git, "rev-parse", "HEAD").strip()
+        exercise.command(*git, "update-ref", "refs/remotes/origin/main", config["fixture_revision"])
+        save(self.args.config, config)
+        return exercise, git
+
+    def setup_source_checkout(self, exercise, default_branch="main", live_tip=None):
+        repo_endpoint = f"repos/{exercise.slug}"
+        revision = exercise.config["fixture_revision"]
+        github = {
+            "user": {"id": exercise.config["github_actor"], "login": "fixture"},
+            repo_endpoint: {"full_name": exercise.slug, "default_branch": default_branch},
+            repo_endpoint + "/git/ref/heads/main": {"object": {"sha": live_tip or revision}},
+            repo_endpoint + f"/contents/live-fixture.json?ref={revision}": {
+                "content": base64.b64encode((exercise.checkout / "live-fixture.json").read_bytes())},
+        }
+        real_command = exercise.command
+
+        def command(*argv):
+            if argv == ("go", "version"):
+                return "go version go1.24.0 linux/amd64"
+            if argv[:3] == ("go", "version", "-m"):
+                return "\tbuild\t-tags=dk_live_fixture\n"
+            return real_command(*argv)
+
+        with patch.object(exercise, "github", side_effect=github.__getitem__), patch.object(
+                exercise, "command", side_effect=command):
+            try:
+                exercise.setup()
+            finally:
+                exercise.lock.close()
+
+    def test_combined_source_checkout_reuses_legacy_state_with_extra_tracked_files(self):
+        exercise, _ = self.prepare_source_checkout()
+        self.setup_source_checkout(exercise)
+        retained = private_object(exercise.state_path)
+        self.assertNotIn("fixture_profile", retained["identity"])
+        retained["workflows"]["sources"] = {"id": "a" * 32}
+        save(exercise.state_path, retained)
+        self.setup_source_checkout(exercise)
+        self.assertEqual(exercise.state, retained)
+
+    def test_source_only_setup_retains_profile_and_requires_live_default_pin(self):
+        exercise, _ = self.prepare_source_checkout(SOURCE_FIXTURE_FILES)
+        self.setup_source_checkout(exercise)
+        retained = private_object(exercise.state_path)
+        self.assertEqual(retained["identity"]["fixture_profile"], "source-only")
+        with self.assertRaisesRegex(FixtureError, "must be the GitHub default branch"):
+            self.setup_source_checkout(exercise, default_branch="another")
+        with self.assertRaisesRegex(FixtureError, "default branch no longer matches"):
+            self.setup_source_checkout(exercise, live_tip="b" * 40)
+        self.assertEqual(private_object(exercise.state_path), retained)
+
+    def test_source_only_tree_rejects_changed_or_unexpected_files(self):
+        exercise, git = self.prepare_source_checkout(SOURCE_FIXTURE_FILES)
+        exercise.command(*git, "update-ref", "-d", "refs/remotes/origin/main")
+        with self.assertRaisesRegex(FixtureError, "git command failed"):
+            exercise.check_source_fixture_tree()
+        exercise.command(*git, "update-ref", "refs/remotes/origin/main", exercise.config["fixture_revision"])
+        sentinel = exercise.checkout / "sentinel.txt"
+        original = sentinel.read_bytes()
+        sentinel.write_bytes(b"different\n")
+        with self.assertRaisesRegex(FixtureError, "differs from the shipped"):
+            exercise.check_source_fixture_tree()
+        sentinel.write_bytes(original)
+        (exercise.checkout / "README.md").write_text("Unexpected tracked file\n")
+        exercise.command(*git, "add", "README.md")
+        exercise.command(*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                         "commit", "--no-gpg-sign", "-m", "Unexpected")
+        exercise.config["fixture_revision"] = exercise.command(*git, "rev-parse", "HEAD").strip()
+        exercise.command(*git, "update-ref", "refs/remotes/origin/main", exercise.config["fixture_revision"])
+        with self.assertRaisesRegex(FixtureError, "exactly the three shipped"):
+            exercise.check_source_fixture_tree()
 
     def test_development_tree_rejects_flake_marker(self):
         tree = {"truncated": False, "tree": [{"path": "answer_test.go", "type": "blob", "sha": "fixed"}]}
