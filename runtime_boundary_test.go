@@ -45,6 +45,7 @@ func TestProductionProcessBoundary(t *testing.T) {
 
 func productionProcessViolations(fset *token.FileSet, path string, file *ast.File, report func(string, ...any)) {
 	allowedTypes := map[token.Pos]bool{}
+	nativeFixture := filepath.ToSlash(path) == "internal/testfixture/native.go"
 	if filepath.ToSlash(path) == "internal/workflow/project_process.go" {
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
@@ -84,7 +85,7 @@ func productionProcessViolations(fset *token.FileSet, path string, file *ast.Fil
 			}
 			if p == "syscall" {
 				syscallAlias = alias
-				if filepath.ToSlash(path) != "internal/storage/storage.go" && filepath.ToSlash(path) != "internal/workflow/project_process.go" {
+				if filepath.ToSlash(path) != "internal/storage/storage.go" && filepath.ToSlash(path) != "internal/workflow/project_process.go" && !nativeFixture {
 					report("%s: process syscalls must not bypass the command boundary", path)
 				}
 			} else {
@@ -112,6 +113,9 @@ func productionProcessViolations(fset *token.FileSet, path string, file *ast.Fil
 		}
 		if osAlias != "" && id.Name == osAlias && s.Sel.Name == "StartProcess" {
 			report("%s: os.StartProcess bypasses runtime boundary", fset.Position(s.Pos()))
+		}
+		if syscallAlias != "" && id.Name == syscallAlias && nativeFixture && s.Sel.Name != "ForkLock" {
+			report("%s: native fixture may only coordinate forks with ForkLock", fset.Position(s.Pos()))
 		}
 		if syscallAlias != "" && id.Name == syscallAlias && filepath.ToSlash(path) == "internal/workflow/project_process.go" {
 			switch s.Sel.Name {
@@ -227,6 +231,14 @@ func TestProductionProcessBoundaryResolvesSyscallAliases(t *testing.T) {
 		{"aliased lifecycle", "internal/workflow/project_process.go", `package workflow;import sc "syscall";func cleanup(){_ = sc.Kill(-123,sc.SIGKILL);_ = sc.ESRCH;_ = sc.SysProcAttr{Setpgid:true}}`, true},
 		{"aliased storage", "internal/storage/storage.go", `package storage;import sc "syscall";func lock(){_ = sc.Flock(123,sc.LOCK_EX|sc.LOCK_NB)}`, true},
 		{"dot storage", "internal/storage/storage.go", `package storage;import . "syscall";func lock(){_ = Flock(123,LOCK_EX)}`, false},
+		{"native fork guard", "internal/testfixture/native.go", `package testfixture;import sc "syscall";func copy(){sc.ForkLock.RLock();defer sc.ForkLock.RUnlock()}`, true},
+		{"native exec", "internal/testfixture/native.go", `package testfixture;import sc "syscall";func escape(){_ = sc.Exec("/bin/sh",nil,nil)}`, false},
+		{"native fork exec", "internal/testfixture/native.go", `package testfixture;import sc "syscall";func escape(){_,_ = sc.ForkExec("/bin/sh",nil,nil)}`, false},
+		{"native kill", "internal/testfixture/native.go", `package testfixture;import sc "syscall";func escape(){_ = sc.Kill(123,0)}`, false},
+		{"native raw syscall", "internal/testfixture/native.go", `package testfixture;import sc "syscall";func escape(){_,_,_ = sc.RawSyscall(0,0,0,0)}`, false},
+		{"dot native fork guard", "internal/testfixture/native.go", `package testfixture;import . "syscall";func copy(){ForkLock.RLock()}`, false},
+		{"blank native syscall", "internal/testfixture/native.go", `package testfixture;import _ "syscall"`, false},
+		{"other fixture fork guard", "internal/testfixture/other.go", `package testfixture;import sc "syscall";func copy(){sc.ForkLock.RLock()}`, false},
 		{"other syscall import", "internal/workflow/other.go", `package workflow;import sc "syscall";func escape(){_ = sc.Exec("/bin/sh",nil,nil)}`, false},
 		{"aliased os launch", "internal/workflow/project_process.go", `package workflow;import o "os";func escape(){_,_ = o.StartProcess("/bin/sh",nil,nil)}`, false},
 	} {

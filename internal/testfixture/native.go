@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
@@ -68,7 +69,7 @@ func Native(t *testing.T, name string, config map[string]string, run Runner) str
 		t.Fatal("native fixture needs a plain executable name")
 	}
 	path := filepath.Join(directory, name)
-	if err := os.WriteFile(path, binary, 0700); err != nil {
+	if err := writeNativeExecutable(path, binary); err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(config)
@@ -80,6 +81,15 @@ func Native(t *testing.T, name string, config map[string]string, run Runner) str
 	}
 	t.Logf("native_fixture_cache_hit=%t preparation=%s executable_bytes=%d", hit, time.Since(started), len(binary))
 	return directory
+}
+
+func writeNativeExecutable(path string, binary []byte) error {
+	// O_CLOEXEC closes at exec, so a concurrent fork could retain this writer
+	// after we close it and make the fixture fail with ETXTBSY. Exclude forks
+	// through close; see https://go.dev/issue/22315.
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(path, binary, 0700)
 }
 
 func buildEnvironment() []string {
