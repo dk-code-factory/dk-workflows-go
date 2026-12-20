@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -60,10 +61,89 @@ type ValidationKnowledge struct {
 	Checks        []string `json:"checks"`
 }
 type FlakeKnowledge struct {
-	Test        string `json:"test"`
-	Environment string `json:"environment"`
-	Observation string `json:"observation"`
+	Test        string         `json:"test"`
+	Environment string         `json:"environment"`
+	Observation string         `json:"observation"`
+	Evidence    *FlakeEvidence `json:"evidence,omitempty"`
 }
+
+// FlakeEvidence binds an issue declaration and original Actions results to
+// exact scope. Older descriptive records have no Evidence.
+type FlakeEvidence struct {
+	Workflow   string        `json:"workflow"`
+	WorkflowID int           `json:"workflow_id"`
+	Job        string        `json:"job"`
+	Signature  string        `json:"signature"`
+	Issue      int           `json:"issue"`
+	Revisions  []string      `json:"revisions,omitempty"`
+	Version    *FlakeVersion `json:"version,omitempty"`
+	Failure    FlakeRun      `json:"failure"`
+	Pass       *FlakeRun     `json:"pass,omitempty"`
+}
+
+type FlakeVersion struct {
+	Path   string   `json:"path"`
+	Values []string `json:"values"`
+}
+
+type FlakeRun struct {
+	Run         int    `json:"run"`
+	Attempt     int    `json:"attempt"`
+	Job         int    `json:"job"`
+	Step        int    `json:"step"`
+	Head        string `json:"head"`
+	Repository  string `json:"source_repository"`
+	LogDigest   string `json:"log_digest"`
+	CompletedAt string `json:"completed_at"`
+}
+
+func (p FlakeEvidence) Validate() error {
+	if !relative(p.Workflow) || !strings.HasPrefix(p.Workflow, ".github/workflows/") ||
+		p.WorkflowID <= 0 || !value.Text(p.Job) || !digest.MatchString(p.Signature) || p.Issue <= 0 ||
+		(len(p.Revisions) == 0 && p.Version == nil) || len(p.Revisions) > 32 {
+		return errors.New("flake evidence requires a named failure, issue and explicit revision/version scope")
+	}
+	unique := map[string]bool{}
+	for _, rev := range p.Revisions {
+		if !validFlakeHead(rev) || unique[rev] {
+			return errors.New("invalid flake revision scope")
+		}
+		unique[rev] = true
+	}
+	if p.Version != nil {
+		if !relative(p.Version.Path) || strings.ContainsAny(p.Version.Path, "?#%") || len(p.Version.Values) == 0 || len(p.Version.Values) > 32 {
+			return errors.New("invalid flake version scope")
+		}
+		unique = map[string]bool{}
+		for _, v := range p.Version.Values {
+			if !value.Text(v) || len(v) > 128 || strings.TrimSpace(v) != v || strings.ContainsAny(v, "\r\n") || unique[v] {
+				return errors.New("invalid flake version value")
+			}
+			unique[v] = true
+		}
+	}
+	if !p.Failure.valid() {
+		return errors.New("invalid flake failure provenance")
+	}
+	if p.Pass != nil {
+		failedAt, _ := time.Parse(time.RFC3339, p.Failure.CompletedAt)
+		passedAt, _ := time.Parse(time.RFC3339, p.Pass.CompletedAt)
+		if !p.Pass.valid() || p.Pass.Head != p.Failure.Head || !strings.EqualFold(p.Pass.Repository, p.Failure.Repository) || p.Pass.Job == p.Failure.Job || !passedAt.After(failedAt) {
+			return errors.New("invalid same-commit named pass provenance")
+		}
+	}
+	return nil
+}
+
+func validFlakeHead(s string) bool { return len(s) == 40 && strings.Trim(s, "0123456789abcdef") == "" }
+
+var flakeRunRepository = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+func (r FlakeRun) valid() bool {
+	return r.Run > 0 && r.Attempt > 0 && r.Job > 0 && r.Step > 0 && validFlakeHead(r.Head) &&
+		flakeRunRepository.MatchString(r.Repository) && digest.MatchString(r.LogDigest) && date(r.CompletedAt)
+}
+
 type DocumentationKnowledge struct {
 	URL           string `json:"url"`
 	Version       string `json:"version"`
@@ -161,6 +241,20 @@ func validateKnowledge(k Knowledge, c Catalog) error {
 		p := k.Flake
 		if p == nil || strings.TrimSpace(p.Test) == "" || strings.TrimSpace(p.Environment) == "" || strings.TrimSpace(p.Observation) == "" {
 			return errors.New("invalid flaky-test evidence")
+		}
+		if p.Evidence != nil {
+			if err := p.Evidence.Validate(); err != nil {
+				return err
+			}
+			endpoint := fmt.Sprintf("repos/%s/issues/%d", strings.SplitN(c.Repository, "/", 2)[1], p.Evidence.Issue)
+			backed := false
+			for _, id := range k.Sources {
+				src := c.Sources[id]
+				backed = backed || src.Kind == "comment" && src.Endpoint == endpoint
+			}
+			if !backed {
+				return errors.New("flake evidence requires its retained issue proof")
+			}
 		}
 	case "external-documentation":
 		p := k.Documentation
@@ -525,6 +619,9 @@ func (s *Store) ConsumeKnowledge(q Query) (value.Map, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
+		if k.Flake != nil && k.Flake.Evidence != nil {
+			continue
+		}
 		until, _ := time.Parse(time.RFC3339, k.Freshness.ValidUntil)
 		observed, _ := time.Parse(time.RFC3339, k.Freshness.ObservedAt)
 		if !at.Before(until) || at.Before(observed) {
@@ -570,4 +667,38 @@ func (s *Store) ConsumeKnowledge(q Query) (value.Map, []string, error) {
 		return nil, nil, errors.New("selected knowledge exceeds assignment limit; narrow the task scope and use paged knowledge reads")
 	}
 	return r, sources, nil
+}
+
+// CurrentFlakes exposes the latest typed attempts to the CI controller. It
+// does not establish freshness or authorize a retry. Legacy descriptive
+// records remain available through the ordinary knowledge readers.
+func (s *Store) CurrentFlakes(pr string) ([]Knowledge, error) {
+	catalog, err := s.Read("")
+	if err != nil {
+		return nil, err
+	}
+	var flakes []Knowledge
+	for id := range catalog.Knowledge {
+		if !strings.HasPrefix(id, "flake-") {
+			continue
+		}
+		history, err := knowledgeHistory(catalog, id)
+		if err != nil {
+			return nil, err
+		}
+		k := history[len(history)-1]
+		if k.Flake != nil && k.Flake.Evidence != nil && (k.OverlayPR == "" || k.OverlayPR == pr) {
+			flakes = append(flakes, k)
+		}
+	}
+	sort.Slice(flakes, func(i, j int) bool { return flakes[i].ID < flakes[j].ID })
+	return flakes, nil
+}
+
+// VerifyOriginalSource checks the private content-addressed source bytes.
+func (s *Store) VerifyOriginalSource(src Source) error {
+	if !digest.MatchString(src.SHA256) {
+		return errors.New("invalid retained source digest")
+	}
+	return s.checkQuote(src, "")
 }

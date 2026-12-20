@@ -1,0 +1,281 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+const ciFlakesSkill = "dk-workflows:dk-ci-flakes"
+const flakeMaxJobReads = 24
+
+func (r *Runtime) observeRoundFlakes(ctx context.Context, request Request, pin github.LifecyclePin, snapshot value.Map) (value.Map, error) {
+	if !value.Equal(snapshot["round_version"], 1) {
+		store, err := r.decisionStore()
+		if err != nil {
+			return nil, err
+		}
+		records, err := store.CurrentFlakes(r.PR)
+		if err != nil || len(records) == 0 {
+			return nil, err
+		}
+		initial := snapshot
+		snapshot, err = github.RoundSnapshot(ctx, r.API, pin.Pull)
+		if err != nil || snapshot["result"] != initial["result"] || snapshot["head"] != initial["head"] {
+			return nil, errors.Join(err, errors.New("current exact failed workflow attempt unavailable"))
+		}
+	}
+	verified, err := r.verifyRoundFlakes(ctx, pin.Pull, snapshot)
+	if err != nil || verified == nil {
+		return nil, err
+	}
+	fresh, err := github.RoundSnapshot(ctx, r.API, pin.Pull)
+	if err != nil || !sameFlakeRound(snapshot, fresh) {
+		return nil, errors.Join(err, errors.New("CI attempt changed while revalidating flaky-test evidence"))
+	}
+	if err := r.CheckBoundary(ctx, "ci", pin, request); err != nil {
+		return nil, err
+	}
+	return verified, nil
+}
+
+func sameFlakeRound(original, fresh value.Map) bool {
+	if original["head"] != fresh["head"] || original["result"] != fresh["result"] {
+		return false
+	}
+	for _, key := range []string{"checks", "workflows", "required_checks"} {
+		digests := func(rows []any) []string {
+			keys := make([]string, len(rows))
+			for i, row := range rows {
+				keys[i] = value.MustDigest(row)
+			}
+			slices.Sort(keys)
+			return keys
+		}
+		if !slices.Equal(digests(value.List(original[key])), digests(value.List(fresh[key]))) {
+			return false
+		}
+	}
+	return true
+}
+
+func flakeRoundJobs(snapshot value.Map) ([]value.Map, error) {
+	if snapshot["result"] != "failure" || !value.Equal(snapshot["round_version"], 1) ||
+		value.List(snapshot["required_checks"]) == nil || value.List(snapshot["workflows"]) == nil {
+		return nil, errors.New("failed current CI round and required checks are unavailable")
+	}
+	checks := value.List(snapshot["checks"])
+	for _, raw := range value.List(snapshot["required_checks"]) {
+		required := value.Obj(raw)
+		if !slices.ContainsFunc(checks, func(raw any) bool {
+			check := value.Obj(raw)
+			return check["name"] == required["name"] && (value.Int(required["app_id"]) == 0 || value.Equal(check["app_id"], required["app_id"]))
+		}) {
+			return nil, errors.New("required CI check is missing")
+		}
+	}
+	var jobs []value.Map
+	for _, raw := range checks {
+		check := value.Obj(raw)
+		switch check["bucket"] {
+		case "pass":
+			continue
+		case "fail":
+			if check["app"] != "github-actions" || check["status"] != "completed" || check["conclusion"] != "failure" ||
+				value.Int(check["job_id"]) <= 0 || value.Int(check["run_id"]) <= 0 || value.Int(check["attempt"]) <= 0 ||
+				!value.Equal(check["job_attempt"], check["attempt"]) || !value.Text(check["link"]) {
+				return nil, errors.New("failed job lacks an exact terminal current attempt")
+			}
+			jobs = append(jobs, check)
+		default:
+			return nil, errors.New("pending, cancelled, skipped, or unavailable checks remain")
+		}
+	}
+	if len(jobs) == 0 || len(jobs) > 8 {
+		return nil, errors.New("current failed job count is outside the verification bound")
+	}
+	return jobs, nil
+}
+
+func loadFailedFlakeJob(ctx context.Context, c *flakeCollector, check value.Map, pull github.Pull) (github.FlakeJob, error) {
+	ref := flakeRunRef{Run: value.Int(check["run_id"]), Attempt: value.Int(check["attempt"]), Job: value.Int(check["job_id"])}
+	job, err := c.job(ctx, ref)
+	if err != nil || job.Head != pull.Head || !strings.EqualFold(job.HeadRepository, pull.HeadRepository) || job.Job != check["name"] || !value.Equal(job.WorkflowID, check["workflow"]) || job.Conclusion != "failure" {
+		return github.FlakeJob{}, errors.Join(err, errors.New("named test log job differs from current failed CI check"))
+	}
+	return job, nil
+}
+
+func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot value.Map) (value.Map, error) {
+	store, err := r.decisionStore()
+	if err != nil {
+		return nil, err
+	}
+	records, err := store.CurrentFlakes(r.PR)
+	if err != nil || len(records) == 0 {
+		return nil, err
+	}
+	jobs, err := flakeRoundJobs(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	matchingCheck := func(check value.Map) bool {
+		return slices.ContainsFunc(records, func(k decisions.Knowledge) bool {
+			proof := k.Flake.Evidence
+			return proof.Job == check["name"] && value.Equal(proof.WorkflowID, check["workflow"]) &&
+				(len(proof.Revisions) == 0 || slices.Contains(proof.Revisions, p.Head))
+		})
+	}
+	if !slices.ContainsFunc(jobs, matchingCheck) {
+		return nil, nil
+	}
+	c, err := newFlakeCollector(r.API, r.Repository, flakeMaxJobReads)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := store.Read("")
+	if err != nil {
+		return nil, err
+	}
+	checkedAt := c.now.Format(time.RFC3339Nano)
+	evidence, entries, receipts := []any{}, []any{}, []any{}
+	unresolved := []any{}
+	for _, check := range jobs {
+		if !matchingCheck(check) {
+			continue // The classifier will reject this uncovered job.
+		}
+		job, err := loadFailedFlakeJob(ctx, c, check, p)
+		if err != nil {
+			return nil, err
+		}
+		steps := []any{}
+		for _, step := range job.Steps {
+			report, digest, err := c.namedTests(ctx, job, step, "")
+			if err != nil {
+				return nil, err
+			}
+			tests := []any{}
+			for _, test := range report {
+				if test.Outcome != "fail" {
+					continue
+				}
+				if len(receipts)+len(unresolved) >= 32 {
+					return nil, errors.New("current named failures exceed the flake proof limit")
+				}
+				tests = append(tests, value.Map{"test": test.Test, "outcome": test.Outcome, "signature": test.Signature})
+				found, err := c.currentProof(ctx, store, catalog, records, job, flakeRunProof(job, step, digest), test)
+				if err != nil {
+					unresolved = append(unresolved, value.Map{"test": test.Test, "reason": err.Error()})
+					continue
+				}
+				receipts = append(receipts, found)
+				entries = append(entries, value.Map{"workflow": job.Workflow, "job": job.Job, "test": test.Test,
+					"signature": test.Signature, "active": true, "issue_state": "open", "checked_at": checkedAt,
+					"proof": value.MustDigest(found), "issue_url": found["issue_url"]})
+			}
+			steps = append(steps, value.Map{"number": step.Number, "status": "completed", "conclusion": "failure",
+				"report": value.Map{"tests": tests, "complete": true}})
+		}
+		evidence = append(evidence, value.Map{"link": check["link"], "run_id": job.Run, "attempt": job.Attempt, "job_id": job.JobID,
+			"workflow": job.Workflow, "job": job.Job, "status": "completed", "conclusion": job.Conclusion, "steps": steps})
+	}
+	decision := ci.Evaluate(snapshot, value.Map{"repo": r.Repository, "head": p.Head, "checks": evidence},
+		value.Map{"checked_at": checkedAt, "entries": entries}, r.Repository, nil)
+	decision["flake_checks"] = value.Map{"verified_at": checkedAt, "reverified": receipts, "unresolved": unresolved}
+	if decision["result"] == "known_flakes" {
+		decision["summary"] = "CI failed; every failed named test has current flake evidence"
+		// The intent digest is stable across two live verification passes.
+		// Observation time is reported separately and never grants authority.
+		keys := make([]string, len(receipts))
+		for i, receipt := range receipts {
+			keys[i] = value.MustDigest(receipt)
+		}
+		slices.Sort(keys)
+		decision["flake_rerun_proof"] = value.MustDigest(value.Map{"head": p.Head, "receipts": keys})
+	}
+	return decision, nil
+}
+
+func (c *flakeCollector) currentProof(ctx context.Context, store *decisions.Store, catalog decisions.Catalog, records []decisions.Knowledge, job github.FlakeJob, current decisions.FlakeRun, test ci.NamedTest) (value.Map, error) {
+	var diagnostic error
+	var receipt value.Map
+	issueReads := 0
+	for _, k := range records {
+		f := k.Flake.Evidence
+		if f.Workflow != job.Workflow || f.WorkflowID != job.WorkflowID || f.Job != job.Job || k.Flake.Test != test.Test || f.Signature != test.Signature {
+			continue
+		}
+		issueReads++
+		if issueReads > 16 {
+			return nil, errors.New("matching flake declarations exceed live verification bound")
+		}
+		issue := c.issue(ctx, f.Issue)
+		if issue.err != nil {
+			diagnostic = issue.err
+			continue
+		}
+		// Withdrawals use the scope in the live declaration. A previous
+		// positive receipt's age or scope cannot suppress a withdrawal.
+		for _, d := range issue.declarations {
+			if d.Flaky != nil && !*d.Flaky && flakeMaintainer(issue.data) &&
+				d.Workflow == f.Workflow && d.Job == f.Job && d.Test == test.Test && d.Signature == test.Signature {
+				contra := *f
+				contra.Revisions, contra.Version = d.Revisions, d.Version
+				if err := contra.Validate(); err == nil {
+					if _, err := c.applies(ctx, contra, job.HeadRepository, job.Head); err == nil {
+						return nil, errors.New("applicable maintainer declaration explicitly withdraws this flake")
+					}
+				}
+			}
+		}
+		until, _ := time.Parse(time.RFC3339, k.Freshness.ValidUntil)
+		from, _ := time.Parse(time.RFC3339, k.Freshness.ObservedAt)
+		if !c.now.Before(until) || c.now.Before(from) {
+			diagnostic = fmt.Errorf("%s has expired or invalid freshness; refresh flake evidence", k.ID)
+			continue
+		}
+		scope, err := c.applies(ctx, *f, job.HeadRepository, job.Head)
+		if err != nil {
+			diagnostic = err
+			continue
+		}
+		digest := value.MustDigest(issue.data)
+		if !slices.ContainsFunc(k.Sources, func(ref string) bool {
+			s := catalog.Sources[ref]
+			return !s.Stale && s.ReplacedBy == "" && s.Endpoint == c.issueEndpoint(f.Issue) && s.SHA256 == digest && store.VerifyOriginalSource(s) == nil
+		}) {
+			diagnostic = errors.New("linked issue changed; refresh flake evidence")
+			continue
+		}
+		for _, d := range issue.declarations {
+			if d.Workflow != f.Workflow || d.Job != f.Job || d.Test != test.Test || d.Signature != test.Signature {
+				continue
+			}
+			fresh, err := c.prove(ctx, f.Issue, d, issue.data)
+			if err != nil || value.MustDigest(fresh) != value.MustDigest(f) {
+				diagnostic = errors.Join(err, errors.New("supporting issue or attempt changed; refresh flake evidence"))
+				continue
+			}
+			if receipt == nil {
+				receipt = value.Map{"knowledge": k.ID, "revision": k.Revision, "issue_url": issue.data["html_url"],
+					"issue_sha256": digest, "scope": scope, "workflow": job.Workflow, "workflow_id": job.WorkflowID, "job": job.Job,
+					"test": test.Test, "signature": test.Signature, "current": current, "support": fresh}
+			}
+		}
+	}
+	if receipt != nil {
+		return receipt, nil
+	}
+	if diagnostic == nil {
+		diagnostic = errors.New("no exact test, signature, workflow and job proof")
+	}
+	return nil, diagnostic
+}

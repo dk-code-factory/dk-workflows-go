@@ -1022,7 +1022,7 @@ Compact consumed references reuse current task capture rather than introducing a
 second state namespace or copying conversations/settings. Its expected avoided
 analysis cost exceeds record/hash maintenance; expiry and consumed record, proof
 or scope changes are the freshness boundary. Offline fixtures establish behavior,
-not measured API-dollar savings. Full flake diagnosis, versioned remote-document
+not measured API-dollar savings. Versioned remote-document
 resolution and connector preflight remain E8.2/E8.3/E8.4.
 
 
@@ -1484,6 +1484,26 @@ evidence against the current published head before dispatch. The
 [standalone publisher](docs/pr-publication.md) admits separately authorized PR
 actions. Existing checkpoints and journal receipts retain uncertainty and
 consumed allowances. Offline fixtures prove recovery behavior.
+
+## Scoped flaky-test evidence
+
+Collect named Actions failures from an exact repository, workflow, job and
+attempt. A direct supported Go test step must have complete named outcomes for
+every failure. The existing typed knowledge catalog keeps append-only flake
+evidence with exact test/signature, source scope, issue and supporting
+attempts. Issue proof bytes are retained through the existing evidence store.
+The catalog prevents repeated discovery and reconstruction of candidate
+contexts across sessions. Current issue state and bytes, scope and native
+attempt logs are independently re-read before use. Repeated observations
+consume a compact proof digest in the existing publication journal, not a
+separate state store or another rerun budget.
+
+The classifier can identify an exact known flake without approving CI. It
+rechecks the same source and attempt immediately before any authorized failed-job
+rerun. Changes after the last read remain observable races. Required checks and
+actual new-attempt success stay independently required. A lost response
+reconciles read-only against the original run and attempt. Existing descriptive
+knowledge remains readable without becoming a retry proof.
 
 ## CI diagnosis and focused repairs
 

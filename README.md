@@ -319,6 +319,10 @@ possibilities. Restore access and explicitly continue the accepted request; insp
 retained stale results/claims before recovery. No controller recreates a branch or
 reopens/replaces a PR implicitly.
 
+Use [flaky-test evidence](docs/ci-flakes.md) to inspect exact Actions attempts,
+collect version-scoped issue proof and understand when a managed CI rerun is
+allowed. A verified flake leaves CI failed until a current attempt passes.
+
 CI checks lifecycle before and after every check snapshot. Publication adapters
 recheck lifecycle and authorization after durable intent and before dispatch,
 then reobserve effects and readiness. Existing comment, review and metadata APIs
