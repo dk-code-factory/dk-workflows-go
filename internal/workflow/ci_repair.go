@@ -234,6 +234,11 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 	if err != nil {
 		return err
 	}
+	if proof := value.String(snapshot["flake_rerun_proof"]); proof != "" {
+		// The controller verified every failed named test. A rerun is still
+		// separately gated and consumes the original round allowance.
+		return r.rerunCI(ctx, request, pin, snapshot, record)
+	}
 	task := value.String(record["task"])
 	child := ciChild(request, task+"/implementation", "implementation", "Repair only the supplied named CI failures using the relevant logs and artifact references. Apply the supplied verified remote formatting replacements exactly through apply_file_effect; never run formatters locally. Use selected targeted tests when needed. Do not run Git or publish; Go owns commit preparation, push and validation. Return concerns, evidence and required checklist.", nil)
 	child.ciFailureRound = snapshot
@@ -272,6 +277,9 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			return err
 		}
 		if rerun {
+			if value.Obj(snapshot["flake_checks"]) != nil || snapshot["flake_evidence_blocker"] != nil {
+				return errors.New("unverified named-test failures cannot use an infrastructure rerun")
+			}
 			return r.rerunCI(ctx, request, pin, snapshot, record)
 		}
 		var patch *remoteFormatPatch
@@ -362,7 +370,7 @@ func (r *Runtime) waitCIRepairRounds(ctx context.Context, request Request) (Outc
 			return out, waitErr
 		}
 		snapshot := value.Obj(out.Report["ci"])
-		if snapshot["result"] != "failure" || !value.Equal(snapshot["round_version"], 1) {
+		if (snapshot["result"] != "failure" && snapshot["result"] != "known_flakes") || !value.Equal(snapshot["round_version"], 1) {
 			return out, waitErr
 		}
 		pin, err := r.ObserveBoundary(ctx, "ci", request)

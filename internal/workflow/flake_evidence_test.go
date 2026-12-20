@@ -1,0 +1,303 @@
+package workflow
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+const knownFlakeWorkflow = ".github/workflows/test.yml"
+const knownFlakeTest = "fixture::TestIntermittent"
+const knownFlakeOutput = "    app_test.go:7: connection timed out"
+
+func makeFlakeArchive(t *testing.T, name, test, output, outcome string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	w, err := z.Create(name + "/3_Run go test.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{"##[group]Run go test -json ./...", "go test -json ./...", "shell: /usr/bin/bash -e {0}", "##[endgroup]"}
+	for _, event := range []value.Map{
+		{"Action": "start", "Package": "fixture"},
+		{"Action": "run", "Package": "fixture", "Test": test},
+		{"Action": "output", "Package": "fixture", "Test": test, "Output": output + "\n"},
+		{"Action": outcome, "Package": "fixture", "Test": test},
+		{"Action": outcome, "Package": "fixture"},
+	} {
+		row, err := value.Canonical(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(row))
+	}
+	if _, err = w.Write([]byte(strings.Join(lines, "\n") + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func flakeFixtureIssue(t *testing.T, declaration flakeDeclaration) value.Map {
+	t.Helper()
+	raw, err := value.Canonical(declaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value.Map{"number": 42, "state": "open", "html_url": "https://github.com/o/r/issues/42",
+		"user": value.Map{"id": 77}, "author_association": "OWNER",
+		"body":       "```dk-flaky\n" + string(raw) + "\n```",
+		"created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z"}
+}
+
+func flakeAttemptResponses(run, attempt, id int, head, workflow, name, outcome, ended string) (value.Map, value.Map) {
+	a := value.Map{"id": run, "run_attempt": attempt, "status": "completed", "head_sha": head, "path": workflow,
+		"workflow_id": 7, "repository": value.Map{"full_name": "o/r"}, "head_repository": value.Map{"full_name": "o/r"}}
+	job := value.Map{"id": id, "head_sha": head, "run_id": run, "run_attempt": attempt, "name": name, "status": "completed",
+		"conclusion": outcome, "completed_at": ended,
+		"steps": []any{value.Map{"number": 3, "status": "completed", "conclusion": outcome}}}
+	return a, value.Map{"total_count": 1, "jobs": []any{job}}
+}
+
+func newFlakeProofFixture(t *testing.T) (*Runtime, *decisions.Store, github.Pull, value.Map, value.Map, map[string][]byte) {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	const repository = "github.com/o/r"
+	const head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	loc := storage.Locations{Home: t.TempDir()}
+	r := &Runtime{Engine: &Engine{Config: config.Loader{Locations: loc}}, Locations: loc, Directory: dir, Repository: repository}
+	e := flakeDeclaration{Workflow: knownFlakeWorkflow, Job: "failed", Test: knownFlakeTest,
+		Signature: value.MustDigest([]string{knownFlakeOutput}), Version: &decisions.FlakeVersion{Path: "VERSION", Values: []string{"1.2"}},
+		Flaky: true, Failure: flakeRunRef{10, 1, 101}}
+	issue := flakeFixtureIssue(t, e)
+	responses := map[string]any{"repos/o/r/issues/42": issue,
+		"repos/o/r/contents/VERSION?ref=" + head: flakeFixtureVersion("1.2")}
+	for _, run := range []struct{ run, id int }{{10, 101}, {11, 100}} {
+		ref := fmt.Sprintf("repos/o/r/actions/runs/%d/attempts/1", run.run)
+		responses[ref], responses[ref+"/jobs?per_page=100"] = flakeAttemptResponses(run.run, 1, run.id, head, knownFlakeWorkflow, "failed", "failure", "2026-12-01T00:00:00Z")
+	}
+	archive := makeFlakeArchive(t, "failed", "TestIntermittent", knownFlakeOutput, "fail")
+	archives := map[string][]byte{
+		"repos/o/r/actions/runs/10/attempts/1/logs": archive,
+		"repos/o/r/actions/runs/11/attempts/1/logs": archive,
+	}
+	r.API = repairEvidenceAPI{call: func(_ context.Context, method, endpoint string, _ value.Map) (any, error) {
+		if raw, ok := responses[endpoint]; method == "GET" && ok {
+			return raw, nil
+		}
+		return nil, fmt.Errorf("unavailable fixture API %s %s", method, endpoint)
+	}, read: func(_ context.Context, endpoint string, limit int) ([]byte, bool, error) {
+		if raw, ok := archives[endpoint]; ok {
+			return raw, len(raw) > limit, nil
+		}
+		return nil, false, errors.New("unavailable fixture log")
+	}}
+	store, err := r.decisionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := Request{ID: "discover", Invocation: config.Invocation{Skill: ciFlakesSkill}}
+	out, err := r.discoverFlakeEvidence(ctx, req, store, value.Map{"issues": []any{42}})
+	if err != nil || len(value.List(out.Report["flakes"])) != 1 {
+		t.Fatal(out, err)
+	}
+	check := value.Map{"link": "job-link", "bucket": "fail", "app": "github-actions", "name": "failed", "status": "completed",
+		"conclusion": "failure", "workflow": 7, "run_id": 11, "attempt": 1, "job_attempt": 1, "job_id": 100}
+	snapshot := value.Map{"result": "failure", "raw_result": "failure", "round_version": 1, "head": head, "checks": []any{check},
+		"workflows":       []any{value.Map{"run_id": 11, "attempt": 1, "workflow_id": 7, "status": "completed", "conclusion": "failure"}},
+		"required_checks": []any{value.Map{"name": "failed", "app_id": 7}}}
+	check["app_id"] = 7
+	return r, store, github.Pull{Head: head, Repository: "o/r", HeadRepository: "o/r"}, snapshot, value.Map(responses), archives
+}
+
+func flakeFixtureVersion(v string) value.Map {
+	return value.Map{"type": "file", "path": "VERSION", "encoding": "base64", "size": len(v),
+		"content": base64.StdEncoding.EncodeToString([]byte(v))}
+}
+
+func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, name := range []string{"exact", "expired", "edited-issue", "closed-issue", "unavailable-issue", "old-log-changed", "old-log-unavailable", "test-changed",
+		"signature-changed", "version-changed", "workflow-changed", "job-changed", "wrong-attempt", "cancelled", "skipped-required", "missing-required", "another-failure"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, store, pull, snapshot, data, logs := newFlakeProofFixture(t)
+			check := value.Obj(value.List(snapshot["checks"])[0])
+			issue := value.Obj(data["repos/o/r/issues/42"])
+			switch name {
+			case "expired":
+				records, err := store.CurrentFlakes("")
+				if err != nil || len(records) != 1 {
+					t.Fatal(records, err)
+				}
+				record := records[0]
+				record.Revision++
+				record.Freshness.ObservedAt = "2025-01-01T00:00:00Z"
+				record.Freshness.ValidUntil = "2025-01-02T00:00:00Z"
+				if _, err = store.PutKnowledge(ctx, "", record); err != nil {
+					t.Fatal(err)
+				}
+			case "edited-issue":
+				issue["body"] = value.String(issue["body"]) + "\nIssue changed"
+			case "closed-issue":
+				issue["state"] = "closed"
+			case "unavailable-issue":
+				delete(data, "repos/o/r/issues/42")
+			case "old-log-changed":
+				logs["repos/o/r/actions/runs/10/attempts/1/logs"] = makeFlakeArchive(t, "failed", "TestIntermittent", "different old signature", "fail")
+			case "old-log-unavailable":
+				delete(logs, "repos/o/r/actions/runs/10/attempts/1/logs")
+			case "test-changed":
+				logs["repos/o/r/actions/runs/11/attempts/1/logs"] = makeFlakeArchive(t, "failed", "TestOther", knownFlakeOutput, "fail")
+			case "signature-changed":
+				logs["repos/o/r/actions/runs/11/attempts/1/logs"] = makeFlakeArchive(t, "failed", "TestIntermittent", "different failure output", "fail")
+			case "version-changed":
+				data["repos/o/r/contents/VERSION?ref="+pull.Head] = flakeFixtureVersion("2.0")
+			case "workflow-changed":
+				value.Obj(data["repos/o/r/actions/runs/11/attempts/1"])["path"] = ".github/workflows/other.yml"
+			case "job-changed":
+				check["name"] = "other"
+			case "wrong-attempt":
+				check["attempt"] = 2
+			case "cancelled":
+				check["bucket"] = "cancel"
+			case "skipped-required":
+				check["bucket"] = "skipping"
+			case "missing-required":
+				snapshot["required_checks"] = []any{value.Map{"name": "missing"}}
+			case "another-failure":
+				snapshot["checks"] = append(value.List(snapshot["checks"]), value.Merge(check, value.Map{"name": "different", "link": "other-link"}))
+			}
+			decision, err := r.verifyRoundFlakes(ctx, pull, snapshot)
+			if name == "exact" {
+				proof := value.Obj(decision["flake_checks"])
+				if err != nil || decision["result"] != "known_flakes" || len(value.List(proof["reverified"])) != 1 ||
+					!value.Text(decision["flake_rerun_proof"]) {
+					t.Fatal(decision, err)
+				}
+				obs := value.Obj(value.List(proof["reverified"])[0])
+				if value.Obj(obs["scope"])["version"] != "1.2" || obs["issue_url"] != "https://github.com/o/r/issues/42" {
+					t.Fatal(obs)
+				}
+			} else if decision["result"] == "known_flakes" || decision["result"] == "success" || decision["flake_rerun_proof"] != nil {
+				t.Fatal("bad evidence established successful/rerunnable CI", decision, err)
+			}
+		})
+	}
+}
+
+func TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "unknown")
+	attempt, sends := 1, 0
+	const historical = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	archive := makeFlakeArchive(t, "failed", "TestIntermittent", knownFlakeOutput, "fail")
+	issue := flakeFixtureIssue(t, flakeDeclaration{Workflow: knownFlakeWorkflow, Job: "failed", Test: knownFlakeTest,
+		Signature: value.MustDigest([]string{knownFlakeOutput}), Version: &decisions.FlakeVersion{Path: "VERSION", Values: []string{"1.2"}},
+		Flaky: true, Failure: flakeRunRef{10, 1, 101}})
+	x.ci = func(head string) ([]any, []any, []any) {
+		checks, runs, jobs := fixtureRound(head, attempt, false)
+		for i := range checks {
+			value.Obj(checks[i])["html_url"] = fmt.Sprintf("https://github.com/o/r/actions/runs/11/job/%d", attempt*100+i)
+		}
+		if attempt == 2 {
+			value.Obj(checks[0])["conclusion"] = "success"
+			value.Obj(jobs[0])["conclusion"] = "success"
+			value.Obj(runs[0])["conclusion"] = "success"
+		}
+		return checks, runs, jobs
+	}
+	previous := x.f.runtimeSetup
+	var seeded bool
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := previous(r); err != nil || r.PR == "" {
+			return err
+		}
+		a := r.API.(repairEvidenceAPI)
+		base, read := a.call, a.read
+		a.read = func(ctx context.Context, endpoint string, limit int) ([]byte, bool, error) {
+			if strings.Contains(endpoint, "/attempts/1/logs") {
+				return archive, false, nil
+			}
+			return read(ctx, endpoint, limit)
+		}
+		a.call = func(ctx context.Context, method, endpoint string, body value.Map) (any, error) {
+			head, _ := tasks.Git(ctx, x.remote, "rev-parse", "refs/heads/dk-workflows/"+x.f.id)
+			h := strings.TrimSpace(string(head))
+			switch {
+			case endpoint == "repos/o/r/issues/42":
+				return issue, nil
+			case strings.HasPrefix(endpoint, "repos/o/r/contents/VERSION?ref="):
+				return flakeFixtureVersion("1.2"), nil
+			case strings.HasPrefix(endpoint, "repos/o/r/actions/runs/10/attempts/1"):
+				meta, jobs := flakeAttemptResponses(10, 1, 101, historical, knownFlakeWorkflow, "failed", "failure", "2026-12-01T00:00:00Z")
+				if strings.Contains(endpoint, "/jobs?") {
+					return jobs, nil
+				}
+				return meta, nil
+			case strings.HasPrefix(endpoint, "repos/o/r/actions/runs/11/attempts/1"):
+				meta, jobs := flakeAttemptResponses(11, 1, 100, h, knownFlakeWorkflow, "failed", "failure", "2026-12-01T00:00:00Z")
+				if strings.Contains(endpoint, "/jobs?") {
+					return jobs, nil
+				}
+				return meta, nil
+			case endpoint == "repos/o/r/actions/runs/11/rerun-failed-jobs" && method == "POST":
+				attempt++
+				sends++
+				return nil, errors.New("fixture rerun response lost")
+			case endpoint == "repos/o/r/actions/runs/11" && method == "GET":
+				return value.Map{"id": 11, "head_sha": h, "run_attempt": attempt, "status": "completed"}, nil
+			}
+			return base(ctx, method, endpoint, body)
+		}
+		r.API = a
+		if !seeded {
+			store, err := r.decisionStore()
+			if err != nil {
+				return err
+			}
+			out, err := r.discoverFlakeEvidence(context.Background(), Request{ID: "fixture", Invocation: config.Invocation{Skill: ciFlakesSkill}},
+				store, value.Map{"issues": []any{42}})
+			if err != nil || len(value.List(out.Report["flakes"])) != 1 {
+				return fmt.Errorf("seed flake fixture: %v, %v", err, out)
+			}
+			seeded = true
+		}
+		return nil
+	}
+	first, err := x.f.run(nil)
+	if err != nil || attempt != 2 || sends != 1 || iterationReport(first)["iteration_complete"] != false {
+		t.Fatal(first, err, attempt, sends)
+	}
+	status, err := x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || sends != 1 {
+		t.Fatal(status, err, attempt, sends)
+	}
+	found := false
+	for _, op := range repairOperations(t, x) {
+		if request := value.Obj(op["request"]); request["kind"] == "ci-rerun" {
+			found = op["status"] == "verified" && value.Text(value.Obj(request["approved"])["flake_rerun_proof"]) &&
+				value.Equal(value.Obj(op["receipt"])["attempt"], 2)
+		}
+	}
+	if !found {
+		t.Fatal("known-flake rerun did not retain its proof and verified exact attempt")
+	}
+}

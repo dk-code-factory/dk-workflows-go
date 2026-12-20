@@ -73,6 +73,7 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers["dk-workflows:dk-repo-onboard"] = r.setup
 	r.Engine.Handlers["dk-workflows:dk-preferences"] = r.preference
 	r.Engine.Handlers["dk-workflows:dk-ci"] = r.waitCI
+	r.Engine.Handlers[ciFlakesSkill] = r.flakeEvidence
 	r.Engine.Handlers["dk-workflows:dk-ci-approve"] = r.approveForkCI
 	r.Engine.BeginIncomingReview = r.beginIncomingReview
 	r.Engine.Handlers[config.ValidationSkill] = r.runValidation
@@ -380,11 +381,26 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 		return Outcome{ID: request.ID, State: "blocked", Report: value.Merge(result, value.Map{"complete": false, "lifecycle": github.LifecycleDisposition(e)})}, e
 	}
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
+	if decision["result"] == "failure" {
+		call, cancel := context.WithTimeout(ctx, 45*time.Second)
+		verified, verifyErr := r.observeRoundFlakes(call, request, pin, result)
+		cancel()
+		if verified != nil {
+			decision = verified
+		}
+		if verifyErr != nil {
+			decision["flake_evidence_blocker"] = verifyErr.Error()
+		}
+	}
 	if decision["result"] == "timeout" {
 		return Outcome{ID: request.ID, Report: decision}, errors.New("CI observation timed out")
 	}
 	if decision["result"] != "success" {
-		return Outcome{ID: request.ID, Report: value.Merge(decision, value.Map{"ci": decision})}, errors.New("CI requires current failure provenance and verified issue/exception classification")
+		out := Outcome{ID: request.ID, Report: value.Merge(decision, value.Map{"ci": decision})}
+		if decision["result"] == "known_flakes" {
+			return out, errors.New("CI remains failed; exact known-flake evidence can support an authorized rerun")
+		}
+		return out, errors.New("CI requires current failure provenance and verified issue/exception classification")
 	}
 	// This gate has no required/optional-check policy proof. A skipped or neutral
 	// check cannot stand in for a successful required check at admission.

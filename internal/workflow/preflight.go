@@ -10,6 +10,7 @@ import (
 
 var controlled = map[string]bool{
 	config.ValidationSkill:           true,
+	ciFlakesSkill:                    true,
 	"dk-workflows:dk-repo-onboard":   true,
 	"dk-workflows:dk-repo-decisions": true, "dk-workflows:dk-pr-decisions": true,
 	"dk-workflows:dk-pr-iter": true, "dk-workflows:dk-pr-publish": true, "dk-workflows:dk-pr-review-post": true, "dk-workflows:dk-ci-approve": true, "dk-workflows:dk-ci": true, "dk-workflows:dk-config": true, "dk-workflows:dk-preferences": true,

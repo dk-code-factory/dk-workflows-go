@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
@@ -61,6 +62,22 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 		}
 	}
 	if req["kind"] == "ci-rerun" {
+		if !after && a["flake_rerun_proof"] != nil {
+			call, cancel := context.WithTimeout(ctx, 45*time.Second)
+			defer cancel()
+			snapshot, err := github.RoundSnapshot(call, r.API, pin.Pull)
+			if err != nil {
+				return err
+			}
+			verified, err := r.verifyRoundFlakes(call, pin.Pull, snapshot)
+			if err != nil || verified["result"] != "known_flakes" || !value.Equal(verified["flake_rerun_proof"], a["flake_rerun_proof"]) {
+				return errors.Join(err, errors.New("flake rerun evidence changed or is unavailable"))
+			}
+			fresh, err := github.RoundSnapshot(call, r.API, pin.Pull)
+			if err != nil || !sameFlakeRound(snapshot, fresh) {
+				return errors.Join(err, errors.New("flake rerun attempt changed while checking proof"))
+			}
+		}
 		run, err := r.API.Call(ctx, "GET", fmt.Sprintf("repos/%s/actions/runs/%d", pin.Pull.Repository, value.Int(a["run_id"])), nil)
 		m := value.Obj(run)
 		attempt := value.Int(a["attempt"])
@@ -135,16 +152,19 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 	return err
 }
 func (p *ciRepairPublisher) Send(ctx context.Context, operation value.Map) (any, error) {
+	req := value.Obj(operation["request"])
 	if err := p.Check(ctx, operation, false); err != nil {
+		if req["kind"] == "ci-rerun" {
+			err = publication.BeforeDispatch(err)
+		}
 		return nil, err
 	}
 	r := p.runtime
-	req := value.Obj(operation["request"])
 	a, e := value.Obj(req["approved"]), value.Obj(req["expected"])
 	if req["kind"] == "ci-rerun" {
 		pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
-		if err != nil {
-			return nil, err
+		if err != nil || !value.Equal(integrationExpected(pin), e) {
+			return nil, publication.BeforeDispatch(errors.Join(err, errors.New("CI rerun lifecycle changed before send")))
 		}
 		return r.API.Call(ctx, "POST", fmt.Sprintf("repos/%s/actions/runs/%d/rerun-failed-jobs", pin.Pull.Repository, value.Int(a["run_id"])), nil)
 	}
@@ -276,13 +296,23 @@ func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.Lifec
 	}
 	for run, attempt := range runs {
 		var operation value.Map
+		approved := value.Map{"task": record["task"], "head": pin.Pull.Head, "run_id": run, "attempt": attempt}
+		if snapshot["flake_rerun_proof"] != nil {
+			approved["flake_rerun_proof"] = snapshot["flake_rerun_proof"]
+		}
 		if path := value.String(record["operation"]); path != "" {
 			operation, err = journal.Load(path)
-			if err == nil {
-				operation["operation"] = path
+			if err != nil {
+				return err
 			}
-		} else {
-			operation, err = journal.Prepare(ctx, "ci-rerun", r.PR, integrationExpected(pin), value.Map{"task": record["task"], "head": pin.Pull.Head, "run_id": run, "attempt": attempt})
+			operation["operation"] = path
+			if status := operation["status"]; status == "not_applied" || status == "prepared" &&
+				!value.Equal(value.Obj(operation["request"])["approved"], approved) {
+				operation = nil // A prior intent is proved unsent. Prepare current evidence.
+			}
+		}
+		if operation == nil {
+			operation, err = journal.Prepare(ctx, "ci-rerun", r.PR, integrationExpected(pin), approved)
 		}
 		if err != nil {
 			return err

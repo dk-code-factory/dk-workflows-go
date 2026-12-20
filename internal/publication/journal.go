@@ -239,6 +239,10 @@ func (e *NoEffectError) Error() string { return "original conditional publicatio
 // this disposition. Transport or server failures always remain uncertain.
 type notDispatchedError struct{ err error }
 
+// BeforeDispatch records a local refusal proved to precede any mutating call.
+// It must never wrap an error returned by a mutating transport.
+func BeforeDispatch(err error) error { return &notDispatchedError{err} }
+
 func (e *notDispatchedError) Error() string { return e.err.Error() }
 func (e *notDispatchedError) Unwrap() error { return e.err }
 
