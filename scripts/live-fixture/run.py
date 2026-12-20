@@ -28,6 +28,7 @@ REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
+SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
 TARGETED = {"path": "answer_test.go", "name": "TestFixtureSmoke"}
 OPERATION = f"go-test:{TARGETED['path']}:{TARGETED['name']}"
 RESTRICTED_ROLE = "validation-controller"
@@ -95,6 +96,10 @@ def admit(args):
     # Neither environment variables nor discovery can authorize a live run.
     require(args.provider in PROVIDERS and args.scenario in SCENARIOS, "Select one provider and scenario.")
     config = private_object(args.config)
+    profile = config.get("fixture_profile", "combined")
+    require(profile in ("combined", "source-only"), "Unknown fixture profile.")
+    require(profile != "source-only" or args.scenario == "sources",
+            "The source-only fixture profile requires the sources scenario.")
     repository = config.get("repository", "")
     require(isinstance(repository, str) and REPO.fullmatch(repository), "Register a canonical dedicated GitHub repository.")
     require(repository != "github.com/dk-code-factory/dk-workflows-go", "The project repository cannot be a live fixture.")
@@ -206,6 +211,7 @@ class MCP:
 class Exercise:
     def __init__(self, args, config, model):
         self.args, self.config, self.model = args, config, model
+        self.fixture_profile = config.get("fixture_profile", "combined")
         self.repo = config["repository"]
         self.slug = self.repo.removeprefix("github.com/")
         self.cell = args.root / args.provider / args.scenario
@@ -284,6 +290,8 @@ class Exercise:
                     "private_config_sha256": digest(self.args.config),
                     "runtime": str(self.args.runtime), "environment": {"os": platform.system(),
                     "arch": platform.machine(), "go": version}}
+        if self.fixture_profile == "source-only":
+            identity["fixture_profile"] = self.fixture_profile
         if self.state_path.exists():
             self.state = private_object(self.state_path)
             require(self.state.get("identity") == identity, "Existing fixture cell identity differs. Preserve it and select a new root.")
@@ -297,6 +305,13 @@ class Exercise:
                 "GitHub actor or dedicated fixture repository does not match.")
         require(self.args.scenario != "ci" or info.get("permissions", {}).get("push") is True,
                 "The fixture actor lacks write access to the dedicated repository.")
+        if self.fixture_profile == "source-only":
+            base = self.config["base"]
+            require(info.get("default_branch") == base,
+                    "The source-only fixture base must be the GitHub default branch.")
+            ref = self.github(f"repos/{self.slug}/git/ref/heads/{base}")
+            require(ref.get("object", {}).get("sha") == self.config["fixture_revision"],
+                    "The source-only GitHub default branch no longer matches the pinned revision.")
         marker = self.github(f"repos/{self.slug}/contents/live-fixture.json?ref={self.config['fixture_revision']}")
         require(json.loads(base64.b64decode(marker["content"])) == {"version": 1, "purpose": TAG},
                 "The pinned revision does not identify the dedicated fixture.")
@@ -316,9 +331,27 @@ class Exercise:
             self.command("git", "clone", "--no-tags", f"https://{self.repo}.git", str(self.checkout))
             self.command("git", "-C", str(self.checkout), "checkout", "--detach", self.config["fixture_revision"])
         self.check_checkout()
-        verify_fixture_checkout(self.checkout)
+        if self.fixture_profile == "source-only":
+            self.check_source_fixture_tree()
+        else:
+            verify_fixture_checkout(self.checkout)
         if self.args.scenario == "ci":
             self.configure_ci()
+
+    def check_source_fixture_tree(self):
+        verify_fixture_checkout(self.checkout, SOURCE_FIXTURE_FILES)
+        git = ("git", "-C", str(self.checkout))
+        base = self.config["base"]
+        local_tip = self.command(*git, "rev-parse", "--verify", f"refs/remotes/origin/{base}").strip()
+        require(local_tip == self.config["fixture_revision"],
+                "The source-only checkout's default branch does not match the pinned revision.")
+        expected = []
+        for name in SOURCE_FIXTURE_FILES:
+            blob = self.command(*git, "hash-object", "--no-filters", name).strip()
+            expected.append(f"100644 blob {blob}\t{name}\0")
+        tree = self.command(*git, "ls-tree", "--full-tree", "-z", "HEAD")
+        require(tree == "".join(expected),
+                "The pinned source-only tree must contain exactly the three shipped fixture files.")
 
     def check_system_git_config(self):
         # Only the stock Git LFS filter declarations are permitted here. They
@@ -871,9 +904,9 @@ def verify_restricted(status, prepared, tools, receipts, provider, sentinel):
             "The fixture did not observe the targeted test with its receipt and both permitted and denied reads.")
 
 
-def verify_fixture_checkout(checkout):
+def verify_fixture_checkout(checkout, files=FIXTURE_FILES):
     template = Path(__file__).resolve().parent / "testdata/repository"
-    for name in FIXTURE_FILES:
+    for name in files:
         path = checkout / name
         require(path.resolve() == path and path.is_file() and path.read_bytes() == (template / name).read_bytes(),
                 "The pinned fixture checkout differs from the shipped acceptance fixture.")
