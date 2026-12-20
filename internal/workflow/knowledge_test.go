@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -59,13 +60,18 @@ func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T
 		name          string
 		provider      agents.Provider
 		documentation bool
+		cache         bool
 	}{
 		{name: "codex-flake", provider: agents.Codex},
 		{name: "claude-flake", provider: agents.Claude},
 		{name: "codex-changed-documentation", provider: agents.Codex, documentation: true},
+		{name: "codex-cached-documentation", provider: agents.Codex, documentation: true, cache: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			if tc.cache && runtime.GOOS != "linux" {
+				t.Skip("SDK file stores require Linux")
+			}
 			f := newLifecycleFixture(t)
 			f.finishBlocked = true
 			for _, name := range []string{"src.go", "other.go"} {
@@ -98,11 +104,22 @@ func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T
 				r.Inputs = value.Map{"task_dependencies": value.Map{"1": []any{}, "2": []any{"0"}}, "task_bindings": value.Map{"0": value.Map{"paths": []any{"src.go"}, "inputs": []any{}}, "1": value.Map{"paths": []any{"other.go"}, "inputs": []any{}}, "2": value.Map{"paths": []any{}}}}
 				return r
 			}
+			if tc.cache {
+				override := f.requestOverride
+				f.requestOverride = func(r Request) Request {
+					r = override(r)
+					r.Inputs["knowledge_cache"] = true
+					for _, slot := range []string{"0", "1"} {
+						value.Obj(value.Obj(r.Inputs["task_bindings"])[slot])["inputs"] = []any{"knowledge_cache"}
+					}
+					return r
+				}
+			}
 			seen := map[string]int{}
 			f.configure = func(_ *Engine, m *ManagedWorker) {
-				sdk := &SDKWorker{Provider: tc.provider, Model: "fixture-model", Directory: f.directory, Config: f.definition.Config}
+				sdk := &SDKWorker{Provider: tc.provider, Model: "fixture-model", Directory: f.directory, Config: f.definition.Config, Repository: runtime.Repository}
 				sdk.OnResult = sdk.RecordResult
-				sdk.Backend = leafBackend(func(_ context.Context, n agents.Request) (agents.Response, error) {
+				sdk.Backend = leafBackend(func(ctx context.Context, n agents.Request) (agents.Response, error) {
 					payload, err := value.Object([]byte(n.Prompt[strings.IndexByte(n.Prompt, '{'):]))
 					if err != nil {
 						return agents.Response{}, err
@@ -113,6 +130,29 @@ func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T
 					selected := value.Obj(value.Obj(payload["inputs"])["repository_decisions"])
 					if strings.HasSuffix(id, "/0") || strings.HasSuffix(id, "/1") {
 						entries := value.List(value.Obj(selected["knowledge"])["entries"])
+						if tc.cache && strings.HasSuffix(id, "/0") {
+							if len(entries) != 0 {
+								return agents.Response{}, fmt.Errorf("cached delivery duplicated inline records")
+							}
+							for _, tool := range n.Agent.Tools {
+								if tool.Name != "knowledge_cache_get" {
+									continue
+								}
+								got, err := tool.Execute(ctx, json.RawMessage(`{"key":"api-reference"}`))
+								if err != nil {
+									return agents.Response{}, err
+								}
+								bytes, err := json.Marshal(got)
+								if err != nil {
+									return agents.Response{}, err
+								}
+								cached, err := value.Object(bytes)
+								if err != nil {
+									return agents.Response{}, err
+								}
+								entries = []any{cached["value"]}
+							}
+						}
 						if strings.HasSuffix(id, "/0") {
 							if len(entries) != 1 || !value.Equal(value.Obj(entries[0])["record"], value.Clone(k)) {
 								return agents.Response{}, fmt.Errorf("actual SDK lost typed evidence: %v", payload)

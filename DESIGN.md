@@ -1,5 +1,13 @@
 # Deterministic Go workflow runner
 
+The opt-in selected knowledge cache derives an SDK `data` dataset from the exact
+controller-validated knowledge projection. It changes native delivery, keeping
+authoritative stores, consumed-input captures, task allowances and live source
+checks intact. One content-addressed key serves identical projections across
+workflows; each native session owns pinned reader access and closes it after
+settlement. Configuration inspection describes delivery without opening a store.
+See [the pilot contract](docs/knowledge-cache-pilot.md).
+
 This describes the target architecture. [FEATURES.md](FEATURES.md) and [upstream/coverage.json](upstream/coverage.json) record the implemented scope and remaining ports; unavailable controllers fail preflight.
 The [managed development guide](docs/development-workflow.md) describes the
 supported setup, request-to-ready path and recovery.
