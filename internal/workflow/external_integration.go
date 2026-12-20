@@ -523,6 +523,9 @@ func (r *Runtime) prepareIntegrationAction(ctx context.Context, request Request,
 	if g == nil {
 		return nil, errors.New("integration lacks current action authority")
 	}
+	if err := checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
+		return nil, err
+	}
 	for _, original := range []bool{false, true} {
 		profile, resolver, candidate := request.DecisionPolicies, g.resolver, request
 		if original {

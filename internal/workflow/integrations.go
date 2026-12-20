@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -65,6 +67,16 @@ func integrationContext(ctx context.Context, use []integrationUse) context.Conte
 	}
 	inherited, _ := ctx.Value(integrationContextKey{}).([]integrationUse)
 	return context.WithValue(ctx, integrationContextKey{}, mergeIntegrationUses(inherited, use))
+}
+
+func decodeIntegrationUses(raw any) ([]integrationUse, error) {
+	var uses []integrationUse
+	if raw != nil {
+		if err := policies.Decode(raw, &uses); err != nil {
+			return nil, errors.New("original integration evidence is invalid")
+		}
+	}
+	return uses, nil
 }
 
 func integrateOutcomes(ctx context.Context, outcomes []Outcome) context.Context {
@@ -183,13 +195,16 @@ func (e *Engine) pinIntegrationGroup(ctx context.Context, parent Request, groups
 			index++
 		}
 	}
+	if parent.ReviewerPhase == "" {
+		return e.pinIntegrationSlots(ctx, ids, parent.ID)
+	}
 	return e.pinIntegrationSlots(ctx, ids)
 }
 
 // A slot keeps its original obligations even if it was blocked before its
 // first claim. The checkpoint records only typed selectors, never remote state
 // or credentials. Existing workflows with no requirements need no extra state.
-func (e *Engine) pinIntegrationSlots(ctx context.Context, slots map[string][]config.IntegrationRequirement) (map[string]error, error) {
+func (e *Engine) pinIntegrationSlots(ctx context.Context, slots map[string][]config.IntegrationRequirement, directParents ...string) (map[string]error, error) {
 	failures := map[string]error{}
 	if e.Lifecycle == nil {
 		return failures, nil
@@ -211,6 +226,16 @@ func (e *Engine) pinIntegrationSlots(ctx context.Context, slots map[string][]con
 		}
 		if rows == nil {
 			rows = value.Map{}
+		}
+		for _, parent := range directParents {
+			for id := range rows {
+				tail, direct := strings.CutPrefix(id, parent+"/")
+				if slot, err := strconv.Atoi(tail); direct && err == nil && slot >= 0 && strconv.Itoa(slot) == tail {
+					if _, selected := slots[id]; !selected {
+						failures[id] = errors.New("retained task with integration requirements is missing from the current plan")
+					}
+				}
+			}
 		}
 		for id, requirements := range slots {
 			if err := config.ValidateIntegrationRequirements(requirements); err != nil {

@@ -260,6 +260,13 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 		}
 		request.Binding = binding
 	}
+	if err := e.pinIntegrationSlot(ctx, request); err != nil {
+		return blockedIntegration(request.ID, err), err
+	}
+	ctx, request, integrationErr := e.bindIntegrations(ctx, request)
+	if integrationErr != nil {
+		return blockedIntegration(request.ID, integrationErr), integrationErr
+	}
 	if e.BeforeWorkspace != nil {
 		if err := e.BeforeWorkspace(ctx, request); err != nil {
 			return Outcome{ID: request.ID, State: "blocked"}, err
@@ -293,13 +300,6 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	return out, err
 }
 func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
-	if err := e.pinIntegrationSlot(ctx, request); err != nil {
-		return blockedIntegration(request.ID, err), err
-	}
-	ctx, request, integrationErr := e.bindIntegrations(ctx, request)
-	if integrationErr != nil {
-		return blockedIntegration(request.ID, integrationErr), integrationErr
-	}
 	if raw, exists := value.Obj(request.Inputs["task_bindings"])[request.ID]; exists {
 		binding, err := parseStageBinding(raw)
 		if err != nil {
@@ -629,7 +629,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 				if err := e.checkDecisionPolicies(ctx, prepared); err != nil {
 					return needsRefresh(request.ID, err)
 				}
-				if err := checkIntegrationProofs(ctx, prepared.integrationBroker, prepared.integrationUses); err != nil {
+				if err := checkIntegrationProofs(ctx, e.Integrations, mergeIntegrationUses(prepared.integrationUses, out.Integrations)); err != nil {
 					return needsRefresh(request.ID, err)
 				}
 				out.Reused, out.Historical = true, true
@@ -925,12 +925,12 @@ func (e *Engine) plan(ctx context.Context, request Request, ancestors []string) 
 }
 
 func (e *Engine) planRound(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
+	finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
 	var approval *forkReviewEvidence
 	if request.Invocation.Skill == "dk-workflows:dk-pr-review" && e.BeginIncomingReview != nil {
-		finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
-		if err != nil {
-			return Outcome{ID: request.ID}, err
-		}
 		for _, group := range finals {
 			for _, call := range group {
 				if call.Skill == "dk-workflows:dk-ci-approve" {
@@ -952,6 +952,16 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	stages, err := e.reviewerStages(request, append(prefix, tasks...))
 	if err != nil {
 		return Outcome{ID: request.ID}, err
+	}
+	finalRequest := request
+	finalRequest.ID += "/finalizers"
+	for _, selected := range []struct {
+		parent Request
+		groups [][]config.Invocation
+	}{{request, append(prefix, tasks...)}, {finalRequest, finals}} {
+		if _, err := e.pinIntegrationGroup(ctx, selected.parent, selected.groups); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 	}
 	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
 	if err != nil {
@@ -984,11 +994,6 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 		out.Complete, out.Report["complete"] = false, false
 		return out, errors.New("end reviewers reported findings; verification and fixes are required before finalizers")
 	}
-	finals, _, err := e.Config.Plan(request.Invocation.Skill, "finalizers", e.Repository, e.Upstream, request.Invocation.Options)
-	if err != nil {
-		return aggregate(request.ID, outcomes), err
-	}
-	finalRequest := request
 	if approval != nil {
 		if err := cleanIncomingReview(outcomes); err != nil {
 			out := aggregate(request.ID, outcomes)
@@ -998,7 +1003,6 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 		approval.evidence = value.MustDigest(dependencyOutcomes(outcomes))
 		finalRequest.forkReview = approval
 	}
-	finalRequest.ID += "/finalizers"
 	_, managedFinalizers := e.Worker.(*ManagedWorker)
 	finalRequest.selectedFinalizer = e.Finalize != nil && managedFinalizers && e.Workspace != nil && request.development != nil
 	finalRequest.policyOrigins = nil
@@ -1110,6 +1114,9 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 		}
 		wg.Wait()
 		all = append(all, outcomes...)
+		for n, call := range group {
+			delete(changed, e.integrationChildID(parent, call, index+n))
+		}
 		index += len(group)
 		var errs []error
 		for _, err := range failures {
@@ -1121,6 +1128,15 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 		if len(errs) > 0 && !scoped {
 			return all, errors.Join(groupErrors...)
 		}
+	}
+	var removedSlots []string
+	for id := range changed {
+		removedSlots = append(removedSlots, id)
+	}
+	sort.Strings(removedSlots)
+	for _, id := range removedSlots {
+		all = append(all, blockedIntegration(id, changed[id]))
+		groupErrors = append(groupErrors, fmt.Errorf("%s: %w", id, changed[id]))
 	}
 	return all, errors.Join(groupErrors...)
 }

@@ -473,6 +473,7 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 		return errors.New("implementation requires current verified issue alternatives")
 	}
 	reports := map[string]value.Map{}
+	var uses []integrationUse
 	questions := value.Map{}
 	history := value.Map{}
 	err := r.Engine.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
@@ -513,11 +514,17 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 				return errors.New("alternatives original differs from native semantic evidence")
 			}
 			reports[name] = out.Report
+			uses = mergeIntegrationUses(uses, out.Integrations)
 		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	if current {
+		if err = checkIntegrationProofs(ctx, r.Engine.Integrations, uses); err != nil {
+			return err
+		}
 	}
 	assessment := reports["assessment"]
 	if err = alternatives.Assessment(assessment); err != nil {
@@ -702,6 +709,9 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 		return nil, err
 	}
 	historical := Runtime{Locations: locations, Engine: &Engine{Lifecycle: w}}
+	if r.Engine != nil {
+		historical.Engine.Integrations = r.Engine.Integrations
+	}
 	proof, err := historical.developmentProof(ctx)
 	if err != nil {
 		return nil, err

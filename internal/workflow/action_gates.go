@@ -29,6 +29,9 @@ func (r *Runtime) bindActionGate(request Request, contexts ...context.Context) R
 	var control *tasks.Workflow
 	if r.Engine != nil {
 		control = r.Engine.Lifecycle
+		inherited, _ := ctx.Value(integrationContextKey{}).([]integrationUse)
+		request.integrationUses = mergeIntegrationUses(request.integrationUses, inherited)
+		request.integrationBroker = r.Engine.Integrations
 	}
 	resolver, resourceErr := r.policyResolver().PinResources(ctx, control, request.DecisionPolicies)
 	var originalResolver *policies.Resolver
@@ -40,6 +43,9 @@ func (r *Runtime) bindActionGate(request Request, contexts ...context.Context) R
 	request.actionGate = &decisionActionBoundary{control: control, resolver: resolver, originalResolver: originalResolver, resourceError: resourceErr, evidence: func(ctx context.Context, request Request) (string, error) {
 		if resourceErr != nil {
 			return "", resourceErr
+		}
+		if err := checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
+			return "", err
 		}
 		// Assessing the original request and consuming its prepared editing leaf
 		// must use the same selected inputs without mutating either request.
@@ -96,8 +102,10 @@ func checkDecisionAction(ctx context.Context, request Request, paths []string, a
 	if err := action.Validate(); err != nil {
 		return err
 	}
-	if err := checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
-		return err
+	if request.actionGate == nil || request.DecisionPolicies == nil && request.development == nil {
+		if err := checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
+			return err
+		}
 	}
 	if request.DecisionPolicies == nil && request.development == nil {
 		return nil
@@ -169,11 +177,6 @@ func checkDecisionAction(ctx context.Context, request Request, paths []string, a
 // Callers derive current changes themselves and call immediately before effect;
 // a successful preparation is never a reusable execution capability.
 func (r *Runtime) CheckDecisionAction(ctx context.Context, request Request, action policies.Action) error {
-	if r.Engine != nil {
-		inherited, _ := ctx.Value(integrationContextKey{}).([]integrationUse)
-		request.integrationUses = mergeIntegrationUses(request.integrationUses, inherited)
-		request.integrationBroker = r.Engine.Integrations
-	}
 	var err error
 	request, err = r.attachDevelopment(ctx, request)
 	if err != nil {

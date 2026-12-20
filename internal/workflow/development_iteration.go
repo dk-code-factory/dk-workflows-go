@@ -103,6 +103,9 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 			boundaryErr = errors.Join(err, errors.New("selected current-head review coverage changed before iteration acceptance; needs-refresh"))
 		}
 	}
+	if boundaryErr == nil && runErr == nil {
+		boundaryErr = checkIntegrationProofs(ctx, r.Engine.Integrations, out.Integrations)
+	}
 	done := runErr == nil && boundaryErr == nil && iterationObligationsSatisfied(out)
 	report := value.Map{"iteration": out, "iteration_complete": done, "ready": false, "pr": r.PR}
 	if done {
@@ -110,7 +113,7 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 			report["reason"] = "the original request must explicitly authorize managing readiness"
 			return developmentBlocked(request, "readiness", report), nil
 		}
-		out, err := r.markDevelopmentReady(ctx, request, child, original, out, report)
+		out, err := r.markDevelopmentReady(integrationContext(ctx, out.Integrations), request, child, original, out, report)
 		return out, plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, err)
 	}
 	return blocked(report), errors.Join(runErr, boundaryErr)

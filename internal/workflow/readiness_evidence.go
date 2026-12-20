@@ -78,6 +78,7 @@ func (r *Runtime) verifyReadinessCheckpoints(ctx context.Context, refs value.Map
 		return nil, err
 	}
 	var ciEvidence []value.Map
+	var uses []integrationUse
 	for _, row := range selected {
 		id := value.String(row["id"])
 		raw, err := r.Engine.Lifecycle.Outcome(row)
@@ -95,6 +96,7 @@ func (r *Runtime) verifyReadinessCheckpoints(ctx context.Context, refs value.Map
 			}
 			ciEvidence = append(ciEvidence, evidence)
 		}
+		uses = mergeIntegrationUses(uses, accepted.Integrations)
 		consumed := value.Obj(row["consumed"])
 		if key := value.String(consumed["managed_key"]); key != "" {
 			if err = r.Effects.ValidateOriginal(key, value.Obj(row["native_result"]), value.String(consumed["completion_contract"])); err != nil {
@@ -118,6 +120,9 @@ func (r *Runtime) verifyReadinessCheckpoints(ctx context.Context, refs value.Map
 				return nil, err
 			}
 		}
+	}
+	if err = checkIntegrationProofs(ctx, r.Engine.Integrations, uses); err != nil {
+		return nil, err
 	}
 	return ciEvidence, nil
 }

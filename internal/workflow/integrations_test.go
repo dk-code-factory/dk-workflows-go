@@ -51,8 +51,15 @@ func TestIntegrationGateBlocksOnlyDependentWorkAndRetainsOriginalSlots(t *testin
 	g := &integrationGitHub{}
 	g.revoked.Store(true)
 	adapter := &integrations.Broker{GitHub: g, Repository: "github.com/o/r"}
+	var workspaceChecks atomic.Int32
 	f.configure = func(e *Engine, managed *ManagedWorker) {
 		e.Integrations = adapter
+		e.BeforeWorkspace = func(_ context.Context, request Request) error {
+			if request.ID == f.id+"/0" {
+				workspaceChecks.Add(1)
+			}
+			return nil
+		}
 		finish := managed.Spec
 		managed.Spec = func(ctx context.Context, r Request) (value.Map, error) {
 			if err := checkIntegrationProofs(ctx, r.integrationBroker, r.integrationUses); err != nil {
@@ -76,6 +83,9 @@ func TestIntegrationGateBlocksOnlyDependentWorkAndRetainsOriginalSlots(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	if workspaceChecks.Load() != 0 {
+		t.Fatal("denied task reached its workspace boundary")
+	}
 	if len(value.Obj(before["entries"])) != 1 {
 		t.Fatalf("denied task created a native attempt: %v", before)
 	}
@@ -92,6 +102,10 @@ func TestIntegrationGateBlocksOnlyDependentWorkAndRetainsOriginalSlots(t *testin
 	mismatched, err := e.pinIntegrationSlots(context.Background(), map[string][]config.IntegrationRequirement{f.id + "/0": nil, f.id + "/1": nil})
 	if err != nil || len(mismatched) != 1 || !strings.Contains(mismatched[f.id+"/0"].Error(), "retained integration requirements changed") {
 		t.Fatalf("removed requirement was not isolated: %v %v", mismatched, err)
+	}
+	omitted, err := e.pinIntegrationGroup(context.Background(), Request{ID: f.id}, nil)
+	if err != nil || len(omitted) != 1 || !strings.Contains(omitted[f.id+"/0"].Error(), "missing from the current plan") {
+		t.Fatalf("removed task lost its original integration selector: %v %v", omitted, err)
 	}
 	g.revoked.Store(false)
 	out, err = f.resume(t, tasks.Continuation{})
@@ -127,8 +141,13 @@ func TestIntegrationToolAndActionRejectRevokedGeneration(t *testing.T) {
 			if data, err := tool.Execute(ctx, []byte("{}")); err == nil || data != nil {
 				return Outcome{}, errors.New("revoked source returned cached data")
 			}
-			if err := runtime.CheckDecisionAction(ctx, request, policies.Action{Boundary: "publication", Paths: []string{}, Evidence: value.Hash([]byte("publication"))}); err == nil {
+			action := policies.Action{Boundary: "publication", Paths: []string{}, Evidence: value.Hash([]byte("publication"))}
+			if err := runtime.CheckDecisionAction(ctx, request, action); err == nil {
 				return Outcome{}, errors.New("revoked evidence did not block publication action")
+			}
+			controller := runtime.bindActionGate(Request{ID: "controller"}, ctx)
+			if _, err := runtime.prepareIntegrationAction(ctx, controller, action, nil); err == nil || !strings.Contains(err.Error(), "permission-denied") {
+				return Outcome{}, errors.New("revoked inherited evidence escaped the direct action transition gate")
 			}
 			return Outcome{Complete: true, Report: value.Map{"complete": true}}, nil
 		}

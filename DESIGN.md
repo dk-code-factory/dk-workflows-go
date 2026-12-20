@@ -1021,9 +1021,8 @@ observation; original large evidence remains in content-addressed paged proofs.
 Compact consumed references reuse current task capture rather than introducing a
 second state namespace or copying conversations/settings. Its expected avoided
 analysis cost exceeds record/hash maintenance; expiry and consumed record, proof
-or scope changes are the freshness boundary. Offline fixtures establish behavior,
-not measured API-dollar savings. Versioned remote-document
-resolution and connector preflight remain E8.2/E8.3/E8.4.
+or scope changes are the freshness boundary. Offline fixtures establish behavior.
+Versioned remote-document resolution remains E8.3.
 
 
 ### Integration preflight

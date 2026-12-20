@@ -180,8 +180,9 @@ Kinds are `executable` (PATH name), `environment` (presence only), `file` (safe
 repository-relative text), and `capability`. Omitted/empty `skills` applies to every
 semantic leaf. Required unavailable entries block only affected skills. Manifest
 prerequisites are observations; explicit required entries supply admission gates.
-Capability records deliberately report an unavailable phase-3 adapter/preflight;
-configuration and typed knowledge cannot assert that an integration is implemented.
+Setup capability records are inventory entries. For authenticated checks of a specific
+provider, operation and scope, declare [integration requirements](integration-preflight.md)
+on the invocation.
 User/upstream/repository setup objects use existing merge/list replacement rules.
 
 An externally reported failed guidance refresh can be retained as
@@ -190,8 +191,7 @@ inside `repository_setup`. Native work stays blocked while this failure is retai
 missing/unreadable live selected sources also block independently. An explicit
 sourced admission can set `guidance_refresh` to null after the external refresh is
 resolved. Go does not execute arbitrary refresh commands, synthesize a success
-receipt, or treat an index as a permission source. This inventory and admission do
-not complete general development/iteration controllers or phase-3 integrations.
+receipt, or treat an index as a permission source.
 
 
 Native admission and validation use a guidance/required-requirement projection,
