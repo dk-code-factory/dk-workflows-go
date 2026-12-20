@@ -122,5 +122,9 @@ with a nonempty catalog and native concurrency one.
 
 Offline fixtures traverse the actual managed/controller/SDK tool routes for all
 five kinds, native semantic proof and exact human permits, startup/repeated
-reconciliation, foreign-state preservation and immutable reuse. Full draft,
-commit, push, iteration and readiness orchestration remain separate work.
+reconciliation, foreign-state preservation and immutable reuse. The managed
+development workflow passes accepted effects to
+[commit preparation](commit-preparation.md) and
+[initial publication](initial-publication.md) under their original authority,
+then runs the selected iteration and checks
+[readiness](development-readiness.md) when authorized.

@@ -285,12 +285,14 @@
         "internal/ci/wait.go",
         "internal/workflow/handlers.go",
         "internal/workflow/ci_round.go",
+        "internal/workflow/ci_repair.go",
+        "internal/workflow/ci_repair_publication.go",
         "internal/github/rounds.go",
         "internal/github/required_checks.go"
       ],
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/ci_wait.py",
-      "scope": "Single-owner polling with retained deadlines and no-check grace; development repair admission waits for protected/observed checks on current published heads and latest workflow/job attempts. Live red-check waivers and diagnosis/repair/rerun dispatch remain.",
+      "scope": "Single-owner exact-head and latest-attempt polling with retained deadlines, protected checks and no-check grace. Managed development diagnoses terminal failures and dispatches bounded repairs or reruns, then observes the resulting published head and attempt. Live issue-backed proof discovery remains.",
       "source_sha256": "282edf7c9034a8a23943527e66ef37a75474da96e7b8cdb42f2fad0b62ee81bb",
       "status": "partial",
       "symbols": [
@@ -789,11 +791,12 @@
         "internal/publication/access.go",
         "internal/publication/merge.go",
         "internal/publication/threads.go",
-        "internal/workflow/general_publication.go"
+        "internal/workflow/general_publication.go",
+        "internal/workflow/development_readiness.go"
       ],
       "kind": "runtime",
       "path": "runtime/shared/github_publications.py",
-      "scope": "Standalone metadata, reply, review, review-request, verified thread resolution and explicitly authorized merge dispatch with current prerequisite checks and retained receipts. Automatic recipient discovery and readiness transitions remain.",
+      "scope": "Standalone metadata, reply, review, review-request, verified thread resolution and explicitly authorized merge dispatch with current prerequisite checks and retained receipts. Separately authorized managed development journals ready and re-draft transitions. Automatic recipient discovery remains.",
       "source_sha256": "859a33685290cb77bd140122a47a2b3d77ebf74d0015c7bdae8194ad8b568f1d",
       "status": "partial",
       "symbols": [
@@ -1717,7 +1720,7 @@
     },
     {
       "defaults": "codex/skills/dk-ci/config.json",
-      "scope": "Read-only Go CI polling and pure classifier; repair/rerun/live waiver controllers remain.",
+      "scope": "Go CI polling and proof-based classification, with bounded managed diagnosis, repair and rerun dispatch. Live issue-backed proof discovery remains.",
       "skill": "dk-workflows:dk-ci",
       "source_sha256": "ab1b6bbafa66c8d47c67f575a112de8b6d43c267e59162ba1d1385c35a9d6ad9",
       "status": "partial"

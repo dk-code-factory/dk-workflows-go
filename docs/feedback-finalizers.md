@@ -57,7 +57,9 @@ Offline fixtures exercise real managed source edits, local Git commits/pushes,
 complete fake GitHub conversation reads and real publication-journal execution.
 They do not spend provider quota or establish live-provider verification.
 The [standalone publisher](pr-publication.md) accepts an explicit action through
-its own retained authorization. The final mark-ready gate remains separate work.
+its own retained authorization. The opt-in
+[readiness controller](development-readiness.md) checks selected finalizer
+evidence for the current published head before it marks the PR ready.
 
 The fix controller also observes relevant conversation and decision-catalogue
 changes at its round boundary. Its own metadata/reply effects can change the PR

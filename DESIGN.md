@@ -341,9 +341,9 @@ publication inputs; they grant neither permission nor fresh readiness.
 
 The repository write broker checks editing lifecycle and live write access around
 each local effect. A post-write race preserves its result for reconciliation.
-Future readiness/edit controllers share exercisable boundary gates without gaining
-mutation capabilities. Existing GitHub comment/edit/review endpoints lack atomic
-head/base guards; review commit IDs remain explicit. Post-send drift returns a
+Managed readiness and edit controllers also use these lifecycle gates.
+GitHub comment, edit and review endpoints lack atomic head/base guards. Review
+commit IDs remain explicit. Post-send drift returns a
 residual-race disposition and only read reconciliation may follow. Effect receipts
 can survive closure while readiness stays blocked. Pre/post reads cannot exclude
 changes after the final observation. Automatic push integration, reopening,
@@ -436,9 +436,9 @@ custom managed definitions keep their own captured contracts; definitions withou
 These compact references avoid paying for repeated primary analysis or reconstructing
 uncertain accepted work in a fresh session. The expected avoided native analysis
 cost exceeds creating and validating small checklist artifacts; fixture execution
-counts are proxies, with no measured API-dollar savings claimed. Full iteration and readiness dispatch remain blocked; managed integration and
-explicit initial draft publication have separate controller boundaries.
-Managed implementation effects are described below.
+counts are proxies, with no measured API-dollar savings claimed.
+Managed implementation effects, integration, initial draft publication and
+readiness each have their own controller boundary.
 
 Managed workspace admission is an explicit immutable plugin request option.
 The manager prepares a private intent under the existing XDG task-state root
@@ -493,11 +493,10 @@ Workspace observations run twice and compare around controller operations, but
 external writers do not share the private ledger lock. These finite reads cannot
 prove absence of a write after the last observation, and native worktree removal
 is not an atomic comparison with outside writers. No-force Git removal preserves
-observed dirty content; failures retain intent for reconciliation. Later edit,
+observed dirty content; failures retain intent for reconciliation. Edit,
 staging and publication controllers must validate their exact intended effects
-and repeat the gates immediately before and after mutation. The current workspace
-write broker remains disabled pending durable edit effects; development intake,
-commit/push, draft/readiness publication and external integration remain separate.
+and repeat the gates immediately before and after mutation. Managed writes
+use the durable effect controller with the original workspace authority.
 
 Validation profile admission is a Go-only extension to the pinned configuration
 schemas. Broad location resolves once at request acceptance through defaults,
@@ -640,7 +639,8 @@ reuse and acceptance, and preserves historical originals on changes or uncertain
 launches. It does not replay interrupted test processes or claim current CI or
 readiness from a historical validation result. Offline native
 fixtures prove exact selected pass/failure, compile failure, excluded tests and
-local repair in both profiles without provider calls. Full local/CI rounds remain separate.
+local repair in both profiles without provider calls. The managed development
+loop uses these receipts alongside its own local or CI round evidence.
 
 Project adapters are typed Go code, not repository-supplied command declarations.
 `go.mod` enables fixed `go-build`, `go-suite`, `go-format` and `go-lint` recipes;
@@ -892,13 +892,11 @@ These observations do not provide an atomic filesystem snapshot.
 Suggestion commit/push and finding-dismissal authorization consume the same gate
 using the reviewed payload and current source; fork-CI publication retains its
 unknown-scope restriction. Existing journals still own sends and reconciliation.
-The Runtime action boundary also defines stage/commit/push/readiness consumption
-for subsequent controllers, with current observed effects required at every call.
-It does not enable the still-unavailable full managed edit/commit/push/readiness
-orchestration. Private reporting and explicit answer/continuation use the same
-questions and controller boundaries. Checks
-are finite observations with pre/post validation, not atomicity against unrelated
-writers or GitHub operations. Automatic policy extraction remains unavailable.
+Managed edit, stage, commit, push and readiness controllers also consume the
+Runtime action boundary with current observed effects. Private reporting and
+explicit answer and continuation use the same questions and controller
+boundaries. Checks observe before and after effects. Concurrent writes outside
+those observations remain possible. Automatic policy extraction remains unavailable.
 
 The compact profile/question/answer extension avoids repeating semantic policy
 interpretation and reconstructing unresolved decisions in a fresh session. Its
@@ -1393,8 +1391,9 @@ Every source commit maps to a resulting author/date/trailer identity, and the
 final tree equals the original plus accepted owned changes. Original/candidate
 private refs preserve recovery objects; receipts do not adopt unchanged foreign
 source paths. See [commit preparation](docs/commit-preparation.md) for supported
-policy syntax and explicit restrictive cases. Initial publication then uses
-the existing publication journal; full iteration and readiness remain separate.
+policy syntax and explicit restrictive cases. Authorized initial publication
+then uses the existing publication journal, followed by the selected iteration
+and any separately authorized readiness transition.
 
 
 Initial publication extends the existing operation adapter with original
@@ -1477,12 +1476,14 @@ even after restoration. A stop-only guard cancels the live joined iteration;
 already delivered source/validation capabilities independently recheck the
 original durable stop, and stopped SDK results cannot establish completion.
 Original applied-effect receipts still reconcile under bounded recording grace.
-Missing or unsuccessful selected tasks, optional obligations, validation, human decisions
-or finalizers leave iteration incomplete and the PR draft. Successful selected
-iteration still stops at the separate readiness boundary; later general
-publication and mark-ready dispatch remain separate ports. Existing
-checkpoints and journal receipts retain uncertainty and consumed allowances;
-offline fixtures prove recovery behavior, not measured API-dollar savings.
+Missing or unsuccessful selected tasks, optional obligations, validation, human
+decisions or finalizers leave iteration incomplete and the PR draft. With
+original `development.manage_readiness` authority, the
+[readiness controller](docs/development-readiness.md) checks complete iteration
+evidence against the current published head before dispatch. The
+[standalone publisher](docs/pr-publication.md) admits separately authorized PR
+actions. Existing checkpoints and journal receipts retain uncertainty and
+consumed allowances. Offline fixtures prove recovery behavior.
 
 ## CI diagnosis and focused repairs
 
@@ -1630,7 +1631,8 @@ movement only by observing the same exact existing reply; their send allowance
 is never renewed. Unknown registered controllers selected as finalizers are
 rejected before executing without a completion contract. GitHub supplies no atomic
 current-head precondition for these endpoints, so pre/post reads expose the
-remaining race. The mark-ready transition still needs its own completion gate.
+remaining race. The [managed readiness controller](docs/development-readiness.md)
+checks selected finalizer evidence at its own completion gate.
 
 Standalone publication admits one exact action from the retained MCP root
 envelope. The journal binds that action to its workflow ID and payload digest.
