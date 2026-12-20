@@ -257,6 +257,44 @@ func (e *Engine) selectRetainedReviewers(ctx context.Context, request Request, p
 	if err != nil {
 		return request, nil, nil, err
 	}
+	request, retained := retainedReviewerGroups(request, groups, slots, missing, blocked)
+	return request, retained, request.unavailableReviewSlots, nil
+}
+
+// A preflight check sees the original graph identities without pinning a new
+// configuration. The controller will recheck them at execution admission.
+func (e *Engine) retainedReviewerDependencyGraph(request Request, groups [][]config.Invocation) (Request, [][]config.Invocation, error) {
+	if e.Lifecycle == nil || hasReviewerPhase(groups, "start") || hasReviewerPhase(groups, "end") ||
+		request.Inputs["task_bindings"] == nil && request.Inputs["task_dependencies"] == nil {
+		return request, groups, nil
+	}
+	if raw, ok := value.Obj(request.Inputs["task_bindings"])[request.ID]; ok {
+		binding, err := parseStageBinding(raw)
+		if err != nil {
+			return request, nil, err
+		}
+		request.Binding = binding
+	}
+	var missing []string
+	var blocked map[string]bool
+	slots := collectReviewerSlots(request.ID, "each_cycle", request.Binding, groups)
+	err := e.Lifecycle.InspectPolicies(context.Background(), func(control value.Map) error {
+		record, err := requiredReviewerRecord(control)
+		if err != nil {
+			return err
+		}
+		scope := request.ID + "/each_cycle"
+		missing, blocked, err = reconcileReviewerSlots(record, scope, slots.ids, slots.required)
+		return err
+	})
+	if err != nil {
+		return request, nil, err
+	}
+	request, retained := retainedReviewerGroups(request, groups, slots, missing, blocked)
+	return request, retained, nil
+}
+
+func retainedReviewerGroups(request Request, groups [][]config.Invocation, slots reviewerSlotPlan, missing []string, blocked map[string]bool) (Request, [][]config.Invocation) {
 	var retained [][]config.Invocation
 	request.reviewerSlots = []string{}
 	index := 0
@@ -274,5 +312,45 @@ func (e *Engine) selectRetainedReviewers(ctx context.Context, request Request, p
 			retained = append(retained, selected)
 		}
 	}
-	return request, retained, missingReviewerOutcomes(missing), nil
+	request.unavailableReviewSlots = missingReviewerOutcomes(missing)
+	return request, retained
+}
+
+func directReviewerSlot(owner, id string) (int, bool) {
+	tail, direct := strings.CutPrefix(id, owner+"/")
+	n, err := strconv.Atoi(tail)
+	return n, direct && err == nil && n >= 0 && strconv.Itoa(n) == tail
+}
+
+func unavailableReviewerSlot(parent Request, id string) bool {
+	if _, direct := directReviewerSlot(parent.ID, id); !direct {
+		return false
+	}
+	for _, omitted := range parent.unavailableReviewSlots {
+		if omitted.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// An unresolved retained slot remains an unavailable dependency. Explicit
+// selections can name it, and sequential reviewers still require originally
+// earlier slots when they have no narrower dependency selection.
+func reviewerPredecessors(parent, child Request, prior []Outcome) []Outcome {
+	if len(parent.unavailableReviewSlots) == 0 {
+		return prior
+	}
+	_, explicit := value.Obj(child.Inputs["task_dependencies"])[child.ID]
+	if !explicit && !parent.sequentialReviewers {
+		return prior
+	}
+	childIndex, _ := directReviewerSlot(parent.ID, child.ID)
+	out := prior[:len(prior):len(prior)]
+	for _, missing := range parent.unavailableReviewSlots {
+		if index, direct := directReviewerSlot(parent.ID, missing.ID); direct && (explicit || index < childIndex) {
+			out = append(out, missing)
+		}
+	}
+	return out
 }

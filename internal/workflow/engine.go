@@ -82,6 +82,8 @@ type Request struct {
 	reviewerPlanOwned         bool
 	reviewerOwner             string
 	reviewerSlots             []string
+	unavailableReviewSlots    []Outcome
+	sequentialReviewers       bool
 	omittedReviewStages       map[string]bool
 	sourceFiles               map[string]bool
 	lifecycle                 *github.LifecyclePin
@@ -1110,7 +1112,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					err = errors.New("retained required reviewer must complete before dependent plan work")
 				}
 				if err == nil {
-					selected, err = selectTaskDependencies(child, prior)
+					selected, err = selectTaskDependencies(child, reviewerPredecessors(parent, child, prior))
 				}
 				if err == nil && e.Dependencies != nil {
 					selected, err = e.Dependencies(child, selected)

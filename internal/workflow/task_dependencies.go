@@ -14,45 +14,48 @@ import (
 // tasks can be selected, so the configured execution order remains acyclic.
 func validateTaskDependencies(parent Request, groups [][]config.Invocation) error {
 	bindings := value.Obj(parent.Inputs["task_bindings"])
-	if len(bindings) != 0 {
-		count := 0
-		for _, group := range groups {
-			count += len(group)
-		}
-		for id := range bindings {
-			tail := strings.TrimPrefix(id, parent.ID+"/")
-			if tail == id || strings.Contains(tail, "/") {
-				continue
+	raw, hasDependencies := parent.Inputs["task_dependencies"]
+	if len(bindings) == 0 && !hasDependencies {
+		return nil
+	}
+	indexes := map[string]int{}
+	i := 0
+	for g, group := range groups {
+		for range group {
+			id := fmt.Sprintf("%s/%d", parent.ID, i)
+			if i < len(parent.reviewerSlots) {
+				id = parent.reviewerSlots[i]
 			}
-			n, err := strconv.Atoi(tail)
-			if err != nil || n < 0 || n >= count {
-				return fmt.Errorf("unknown stage binding task %s", id)
-			}
+			indexes[id] = g
+			i++
 		}
 	}
-	raw, exists := parent.Inputs["task_dependencies"]
-	if !exists {
+	known := func(id string) bool {
+		_, active := indexes[id]
+		return active || unavailableReviewerSlot(parent, id)
+	}
+	for id := range bindings {
+		tail, direct := strings.CutPrefix(id, parent.ID+"/")
+		if !direct || strings.Contains(tail, "/") {
+			continue
+		}
+		if !known(id) {
+			return fmt.Errorf("unknown stage binding task %s", id)
+		}
+	}
+	if !hasDependencies {
 		return nil
 	}
 	deps := value.Obj(raw)
 	if deps == nil {
 		return errors.New("task_dependencies must be an object")
 	}
-	indexes := map[string]int{}
-	i := 0
-	for g, group := range groups {
-		for range group {
-			indexes[fmt.Sprintf("%s/%d", parent.ID, i)] = g
-			i++
-		}
-	}
 	for id, raw := range deps {
-		tail := strings.TrimPrefix(id, parent.ID+"/")
-		if tail == id || strings.Contains(tail, "/") {
+		tail, direct := strings.CutPrefix(id, parent.ID+"/")
+		if !direct || strings.Contains(tail, "/") {
 			continue
 		} // nested controller owns its graph
-		g, ok := indexes[id]
-		if !ok {
+		if !known(id) {
 			return fmt.Errorf("unknown dependency task %s", id)
 		}
 		list, ok := raw.([]any)
@@ -62,8 +65,10 @@ func validateTaskDependencies(parent Request, groups [][]config.Invocation) erro
 		seen := map[string]bool{}
 		for _, ref := range list {
 			s, ok := ref.(string)
-			p, known := indexes[s]
-			if !ok || !known || p >= g || seen[s] {
+			if !ok || !known(s) || s == id || seen[s] {
+				return fmt.Errorf("invalid predecessor of %s", id)
+			}
+			if !unavailableReviewerSlot(parent, s) && !unavailableReviewerSlot(parent, id) && indexes[s] >= indexes[id] {
 				return fmt.Errorf("invalid predecessor of %s", id)
 			}
 			seen[s] = true

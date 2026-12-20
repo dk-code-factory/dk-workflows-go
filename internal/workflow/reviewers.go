@@ -258,6 +258,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			selected = [][]config.Invocation{all}
 		}
 	} else {
+		request.sequentialReviewers = true
 		var serial [][]config.Invocation
 		for _, g := range selected {
 			for _, call := range g {

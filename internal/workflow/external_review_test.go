@@ -446,12 +446,22 @@ func TestRetainedRequiredReviewerCannotBeRemovedOrDemoted(t *testing.T) {
 					value.Obj(raw)["schedule"] = phase
 				}
 			}
+			var dependent value.Map
+			if phase == "each_cycle" {
+				dependent = value.Map{"instructions": "Wait for the bound external reviewer", "required": true}
+				selection = append(selection, dependent)
+			}
 			const reviewer = "dk-workflows:dk-pr-reviewers-run"
 			const fix = "dk-workflows:dk-pr-fix"
 			planStage := value.Map{"skill": reviewer, "required": true}
 			f.requestOverride = func(r Request) Request {
 				r.Inputs = value.Map{}
 				r.Invocation = config.Invocation{Skill: reviewer, Options: value.Map{"execution": "parallel", "max_parallel": 1}}
+				if phase == "each_cycle" {
+					r.Invocation.Options["execution"] = "sequential"
+					r.Inputs["task_bindings"] = template.Inputs["task_bindings"]
+					r.Inputs["task_dependencies"] = value.Map{"2": []any{"1"}}
+				}
 				if phase == "plan" {
 					r.Invocation = config.Invocation{Skill: fix, Options: value.Map{"alternatives": value.Map{"enabled": false},
 						"simplification": value.Map{"enabled": false}, "finalizers": []any{}}}
@@ -482,11 +492,36 @@ func TestRetainedRequiredReviewerCannotBeRemovedOrDemoted(t *testing.T) {
 			}
 			demoted := value.Merge(value.Obj(selection[1]), value.Map{"required": false})
 			for _, next := range [][]any{{selection[0], demoted}, {selection[0]}} {
+				if dependent != nil {
+					next = append(next, dependent)
+				}
 				configure(next, []any{planStage})
 				out, err = f.resume(t, tasks.Continuation{})
 				if err == nil || !strings.Contains(err.Error(), "retained required reviewer") || out.Complete ||
 					cleanIncomingReview([]Outcome{out}) == nil || iterationObligationsSatisfied(out) {
 					t.Fatal("original required reviewer was omitted", out, err)
+				}
+				find := func(id string) Outcome {
+					var visit func(Outcome) Outcome
+					visit = func(parent Outcome) Outcome {
+						if parent.ID == id {
+							return parent
+						}
+						children, _ := parent.Report["tasks"].([]Outcome)
+						for _, child := range children {
+							if found := visit(child); found.ID != "" {
+								return found
+							}
+						}
+						return Outcome{}
+					}
+					return visit(out)
+				}
+				if phase == "each_cycle" {
+					sibling, blocked := find(f.id+"/0"), find(f.id+"/2")
+					if !sibling.Complete || !sibling.Reused || blocked.Complete || !strings.Contains(blocked.Error, "blocked by dependency") {
+						t.Fatal("bound omission rejected original native evidence or released its dependent", sibling, blocked, out)
+					}
 				}
 				for id, calls := range f.counts {
 					if calls != 1 {

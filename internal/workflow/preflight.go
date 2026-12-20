@@ -74,7 +74,14 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		if kind == "finalizers" {
 			graphRequest.ID += "/finalizers"
 		}
-		if err := validateTaskDependencies(graphRequest, groups); err != nil {
+		graph := groups
+		if kind == "reviewers" {
+			graphRequest, graph, err = e.retainedReviewerDependencyGraph(graphRequest, groups)
+			if err != nil {
+				return err
+			}
+		}
+		if err := validateTaskDependencies(graphRequest, graph); err != nil {
 			return err
 		}
 		index := 0
