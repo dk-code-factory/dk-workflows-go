@@ -33,6 +33,7 @@ func (l schemaLoader) Load(url string) (any, error) {
 	if err == nil && url == schemaBase+"schemas/invocation.schema.json" {
 		// Go-only extension: keep the pinned upstream reference unchanged.
 		settings := value.Obj(value.Obj(value.Obj(v)["$defs"])["settings"])
+		value.Obj(settings["properties"])["integrations"] = IntegrationRequirementSchema()
 		value.Obj(settings["properties"])["schedule"] = value.Map{
 			"type": "string", "enum": []any{"each_cycle", "start", "end", "both"},
 			"description": "Reviewer timing within one Go workflow run; omission means each_cycle.",

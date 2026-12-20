@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,14 +10,15 @@ import (
 )
 
 type Invocation struct {
-	Skill             string    `json:"skill,omitempty"`
-	Instructions      string    `json:"instructions,omitempty"`
-	Options           value.Map `json:"options"`
-	Agent             value.Map `json:"agent,omitempty"`
-	Required          bool      `json:"required"`
-	Behavior          value.Map `json:"behavior,omitempty"`
-	Schedule          string    `json:"schedule,omitempty"`
-	Role              string    `json:"role,omitempty"`
+	Skill             string                   `json:"skill,omitempty"`
+	Instructions      string                   `json:"instructions,omitempty"`
+	Options           value.Map                `json:"options"`
+	Agent             value.Map                `json:"agent,omitempty"`
+	Required          bool                     `json:"required"`
+	Behavior          value.Map                `json:"behavior,omitempty"`
+	Schedule          string                   `json:"schedule,omitempty"`
+	Role              string                   `json:"role,omitempty"`
+	Integrations      []IntegrationRequirement `json:"integrations,omitempty"`
 	requiredDefaulted bool
 }
 
@@ -48,6 +50,18 @@ func ParseInvocation(v any) (Invocation, error) {
 	}
 	i := Invocation{Skill: CanonicalSkill(value.String(m["skill"])), Instructions: value.String(m["instructions"]), Options: value.Obj(m["options"]), Agent: value.Obj(m["agent"]), Required: true, Behavior: value.Obj(m["behavior"]), Schedule: value.String(m["schedule"])}
 	i.Role = value.String(m["role"])
+	if raw, present := m["integrations"]; present {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return i, err
+		}
+		if err = json.Unmarshal(encoded, &i.Integrations); err != nil {
+			return i, err
+		}
+		if err = ValidateIntegrationRequirements(i.Integrations); err != nil {
+			return i, err
+		}
+	}
 	if i.Role != "" {
 		if err := ValidateRole(i.Role); err != nil {
 			return i, err
@@ -143,6 +157,9 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 	}
 	if i.Role != "" {
 		own["role"] = i.Role
+	}
+	if i.Integrations != nil {
+		own["integrations"] = i.Integrations
 	}
 	merged := value.Merge(m, own)
 	configured, err := ParseInvocation(merged)

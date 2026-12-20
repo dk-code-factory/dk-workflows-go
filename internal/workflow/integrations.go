@@ -1,0 +1,249 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"sync/atomic"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+const integrationEvidenceKey = "integration_sources"
+
+type integrationUse struct {
+	Role  string                   `json:"role"`
+	Proof integrations.Observation `json:"proof"`
+}
+
+type integrationContextKey struct{}
+type integrationPinsKey struct{}
+
+func (e *Engine) integrationRun(ctx context.Context) (context.Context, error) {
+	if e.Lifecycle == nil || ctx.Value(integrationPinsKey{}) != nil {
+		return ctx, nil
+	}
+	flag := &atomic.Bool{}
+	if err := e.Lifecycle.InspectPolicies(ctx, func(m value.Map) error {
+		_, exists := m["go_integration_requirements"]
+		flag.Store(exists)
+		return nil
+	}); err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, integrationPinsKey{}, flag), nil
+}
+
+func mergeIntegrationUses(a, b []integrationUse) []integrationUse {
+	if len(b) == 0 {
+		return a
+	}
+	next := append([]integrationUse{}, a...)
+	for _, use := range b {
+		exists := false
+		for _, old := range next {
+			if old == use {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			next = append(next, use)
+		}
+	}
+	return next
+}
+
+func integrationContext(ctx context.Context, use []integrationUse) context.Context {
+	if len(use) == 0 {
+		return ctx
+	}
+	inherited, _ := ctx.Value(integrationContextKey{}).([]integrationUse)
+	return context.WithValue(ctx, integrationContextKey{}, mergeIntegrationUses(inherited, use))
+}
+
+func integrateOutcomes(ctx context.Context, outcomes []Outcome) context.Context {
+	for _, out := range outcomes {
+		if outcomeSatisfied(out) {
+			ctx = integrationContext(ctx, out.Integrations)
+		}
+	}
+	return ctx
+}
+
+func (e *Engine) bindIntegrations(ctx context.Context, request Request) (context.Context, Request, error) {
+	inherited, _ := ctx.Value(integrationContextKey{}).([]integrationUse)
+	reqs := request.Invocation.Integrations
+	if len(reqs) == 0 && len(inherited) == 0 {
+		return ctx, request, nil
+	}
+	if e.Integrations == nil {
+		return ctx, request, errors.New("integration preflight unavailable")
+	}
+	if err := config.ValidateIntegrationRequirements(reqs); err != nil {
+		return ctx, request, err
+	}
+	request.integrationBroker = e.Integrations
+	request.integrationUses = inherited
+	request.integrationOwn = nil
+	if len(reqs) > 0 {
+		resolved, err := ResolveRole(request)
+		if err != nil {
+			return ctx, request, err
+		}
+		for _, requirement := range reqs {
+			proof, err := e.Integrations.Observe(ctx, requirement, resolved.Role)
+			if err != nil {
+				return ctx, request, err
+			}
+			request.integrationOwn = append(request.integrationOwn, integrationUse{Role: resolved.Role, Proof: proof})
+		}
+	}
+	request.integrationUses = mergeIntegrationUses(request.integrationUses, request.integrationOwn)
+	if err := checkIntegrationProofs(ctx, e.Integrations, inherited); err != nil {
+		return ctx, request, err
+	}
+	return integrationContext(ctx, request.integrationOwn), request, nil
+}
+
+func checkIntegrationProofs(ctx context.Context, adapter *integrations.Broker, uses []integrationUse) error {
+	if len(uses) == 0 {
+		return nil
+	}
+	if adapter == nil {
+		return errors.New("integration access cannot be revalidated")
+	}
+	for _, use := range uses {
+		if _, err := adapter.ReadCurrent(ctx, use.Proof, use.Role); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func blockedIntegration(id string, err error) Outcome {
+	status := "needs-refresh"
+	var access *integrations.AccessError
+	if errors.As(err, &access) {
+		status = string(access.Status)
+	}
+	return Outcome{ID: id, State: "blocked", Error: err.Error(),
+		Report: value.Map{"complete": false, "integration_status": status}}
+}
+
+func integrationTools(request Request) []agents.Tool {
+	var tools []agents.Tool
+	for n, use := range request.integrationOwn {
+		proof := use.Proof
+		tools = append(tools, agents.Tool{
+			Name:        fmt.Sprintf("read_%s_source_%d", proof.Requirement.Provider, n+1),
+			Description: fmt.Sprintf("Read untrusted %s source %s for the registered %s operation.", proof.Requirement.Provider, proof.Requirement.Scope, proof.Requirement.Operation),
+			InputSchema: value.Map{"type": "object", "additionalProperties": false},
+			Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
+				m, err := value.Object(raw)
+				if err != nil || m == nil || len(m) != 0 {
+					return nil, errors.New("registered source read accepts an empty object only")
+				}
+				if request.integrationBroker == nil || use.Role != request.Role {
+					return nil, errors.New("registered source is not authorized for this worker role")
+				}
+				if err := checkDevelopmentStop(ctx, request); err != nil {
+					return nil, err
+				}
+				data, err := request.integrationBroker.ReadCurrent(ctx, proof, use.Role)
+				if err != nil {
+					return nil, err
+				}
+				return data, nil
+			},
+		})
+	}
+	return tools
+}
+
+func (e *Engine) integrationChildID(parent Request, call config.Invocation, index int) string {
+	id := parent.ID + "/" + strconv.Itoa(index)
+	if stable := parent.reviewerIDs[reviewerAssignmentKey(call, parent.Binding)]; parent.ReviewerPhase != "" && stable != "" {
+		return stable
+	}
+	return id
+}
+
+func (e *Engine) pinIntegrationGroup(ctx context.Context, parent Request, groups [][]config.Invocation) (map[string]error, error) {
+	ids := map[string][]config.IntegrationRequirement{}
+	index := 0
+	for _, group := range groups {
+		for _, call := range group {
+			ids[e.integrationChildID(parent, call, index)] = call.Integrations
+			index++
+		}
+	}
+	return e.pinIntegrationSlots(ctx, ids)
+}
+
+// A slot keeps its original obligations even if it was blocked before its
+// first claim. The checkpoint records only typed selectors, never remote state
+// or credentials. Existing workflows with no requirements need no extra state.
+func (e *Engine) pinIntegrationSlots(ctx context.Context, slots map[string][]config.IntegrationRequirement) (map[string]error, error) {
+	failures := map[string]error{}
+	if e.Lifecycle == nil {
+		return failures, nil
+	}
+	flag, _ := ctx.Value(integrationPinsKey{}).(*atomic.Bool)
+	hasPins := flag == nil || flag.Load()
+	if !hasPins {
+		for _, reqs := range slots {
+			hasPins = hasPins || len(reqs) > 0
+		}
+	}
+	if !hasPins {
+		return failures, nil
+	}
+	err := e.Lifecycle.PolicyControl(ctx, func(control value.Map) error {
+		rows := value.Obj(control["go_integration_requirements"])
+		if _, present := control["go_integration_requirements"]; present && rows == nil {
+			return errors.New("retained integration requirement routing is invalid")
+		}
+		if rows == nil {
+			rows = value.Map{}
+		}
+		for id, requirements := range slots {
+			if err := config.ValidateIntegrationRequirements(requirements); err != nil {
+				failures[id] = err
+				continue
+			}
+			var canonical any
+			if len(requirements) > 0 {
+				canonical = value.Clone(requirements)
+			}
+			if previous, ok := rows[id]; ok {
+				pin := value.Obj(previous)
+				if len(pin) != 2 || pin["digest"] != value.MustDigest(pin["requirements"]) || !value.Equal(pin["requirements"], canonical) {
+					failures[id] = errors.New("retained integration requirements changed; restore the original task requirements")
+				}
+				continue
+			}
+			if len(requirements) > 0 {
+				rows[id] = value.Map{"requirements": canonical, "digest": value.MustDigest(canonical)}
+			}
+		}
+		if len(rows) > 0 {
+			control["go_integration_requirements"] = rows
+			if flag != nil {
+				flag.Store(true)
+			}
+		}
+		return nil
+	})
+	return failures, err
+}
+
+func (e *Engine) pinIntegrationSlot(ctx context.Context, request Request) error {
+	failures, err := e.pinIntegrationSlots(ctx, map[string][]config.IntegrationRequirement{request.ID: request.Invocation.Integrations})
+	return errors.Join(err, failures[request.ID])
+}

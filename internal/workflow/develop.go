@@ -24,6 +24,17 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if r.Engine.Lifecycle == nil || request.Invocation.Skill != config.DevelopSkill {
 		return Outcome{}, errors.New("development requires retained Go admission")
 	}
+	ctx, startErr := r.Engine.integrationRun(ctx)
+	if startErr != nil {
+		return blockedIntegration(request.ID, startErr), startErr
+	}
+	if err := r.Engine.pinIntegrationSlot(ctx, request); err != nil {
+		return blockedIntegration(request.ID, err), err
+	}
+	ctx, request, integrationErr := r.Engine.bindIntegrations(ctx, request)
+	if integrationErr != nil {
+		return blockedIntegration(request.ID, integrationErr), integrationErr
+	}
 	if plugin.DevelopmentSetupBlocksWork(ctx) {
 		original, err := plugin.RetainedDevelopmentAuthority(ctx, r.Locations, request.ID)
 		if err != nil {
@@ -769,6 +780,7 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if err = r.verifyDevelopmentGoverning(ctx, proof, request.Validation); err != nil {
 		return developmentBlocked(request, "alternatives", nil), err
 	}
+	ctx = integrationContext(ctx, out.Integrations)
 	request.commitImplementation = out.NativeEvidence
 	prepared, err := r.PrepareDevelopmentCommits(ctx, request)
 	if err != nil {

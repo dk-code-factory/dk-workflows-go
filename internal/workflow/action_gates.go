@@ -96,6 +96,9 @@ func checkDecisionAction(ctx context.Context, request Request, paths []string, a
 	if err := action.Validate(); err != nil {
 		return err
 	}
+	if err := checkIntegrationProofs(ctx, request.integrationBroker, request.integrationUses); err != nil {
+		return err
+	}
 	if request.DecisionPolicies == nil && request.development == nil {
 		return nil
 	}
@@ -166,6 +169,11 @@ func checkDecisionAction(ctx context.Context, request Request, paths []string, a
 // Callers derive current changes themselves and call immediately before effect;
 // a successful preparation is never a reusable execution capability.
 func (r *Runtime) CheckDecisionAction(ctx context.Context, request Request, action policies.Action) error {
+	if r.Engine != nil {
+		inherited, _ := ctx.Value(integrationContextKey{}).([]integrationUse)
+		request.integrationUses = mergeIntegrationUses(request.integrationUses, inherited)
+		request.integrationBroker = r.Engine.Integrations
+	}
 	var err error
 	request, err = r.attachDevelopment(ctx, request)
 	if err != nil {

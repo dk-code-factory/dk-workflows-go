@@ -92,6 +92,9 @@ func workflowRunner(loc storage.Locations, runtimeDir, provider, model string, c
 		}
 		requestFile := filepath.Join(root, "plugin-runs", id, "request.json")
 		request := value.Map{"id": id, "invocation": value.Map{"skill": in.Skill, "instructions": in.Request, "options": in.Options}, "inputs": in.Inputs, "retained_workflow": true}
+		if in.Integrations != nil {
+			value.Obj(request["invocation"])["integrations"] = in.Integrations
+		}
 		if in.SelectedPolicies != nil {
 			request["decision_policy_profile"] = in.SelectedPolicies
 		}

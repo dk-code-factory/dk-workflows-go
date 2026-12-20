@@ -680,6 +680,9 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 	if request.Invocation.Schedule != "" {
 		invocation["schedule"] = request.Invocation.Schedule
 	}
+	if len(request.Invocation.Integrations) > 0 {
+		invocation["integrations"] = request.Invocation.Integrations
+	}
 	payload := value.Map{"request": value.Map{"id": request.ID, "invocation": invocation, "inputs": request.Inputs, "role": request.Role, "contract": request.Contract}, "configured": settings, "selected_behavior": behavior, "source_files": resources, "execution": execution, "uncaptured_ignored_inputs": hasIgnored}
 	if !d.ReadOnly {
 		payload["source_write_contract"] = "source-effects-v1"

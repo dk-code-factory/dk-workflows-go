@@ -107,9 +107,12 @@ func bindStageInputs(request Request) (Request, error) {
 	inputs := value.Merge(request.Inputs, value.Map{})
 	delete(inputs, "task_bindings")
 	delete(inputs, "task_dependencies")
+	if !request.hasControllerEvidence(integrationEvidenceKey) {
+		delete(inputs, integrationEvidenceKey)
+	}
 	if request.Binding != nil && request.Binding.Inputs != nil {
 		selected := value.Map{}
-		for _, key := range append(append([]string{}, *request.Binding.Inputs...), "previous", "tasks", "run_start", "review_context", "repository_decisions", "development_alternatives") {
+		for _, key := range append(append([]string{}, *request.Binding.Inputs...), "previous", "tasks", "run_start", "review_context", "repository_decisions", "development_alternatives", integrationEvidenceKey) {
 			if v, exists := inputs[key]; exists {
 				selected[key] = v
 			}

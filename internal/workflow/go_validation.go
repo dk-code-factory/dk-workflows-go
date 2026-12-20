@@ -371,7 +371,7 @@ func (request Request) withControllerEvidence(key string, evidence any) Request 
 
 func controllerEvidenceField(key string) bool {
 	switch key {
-	case "previous", "run_start", "tasks", "review_context", "repository_decisions", "development_alternatives", "ownership", "head", "base", "target":
+	case "previous", "run_start", "tasks", "review_context", "repository_decisions", "development_alternatives", integrationEvidenceKey, "ownership", "head", "base", "target":
 		return true
 	}
 	return false
