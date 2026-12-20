@@ -81,6 +81,9 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
 	request.Invocation.Agent = w.Agent
 	request.Invocation.Instructions += " " + investigationResponseInstructions(phase)
+	if phase == "plan-areas" {
+		request.Invocation.Instructions += areaPlanningSourceInstructions(input["intervals"])
+	}
 	request.Invocation.Instructions += " Decision scope objects require statement and clauses. Each clause supports paths [{kind:file|directory|glob,path:repository-relative}], areas [{id,revision}], conditions, exclusions (path selectors), excluded_conditions, branches, versions, and an explicitly justified repository_wide boolean. Dimensions combine with AND; clauses combine with OR. Evidence locations never automatically become selectors."
 	request.Validate = func(report value.Map) error { return validateInvestigationReport(w.Store, phase, report) }
 	store, err := tasks.NewRepository(w.Locations, w.Store.Repository, w.Directory)
@@ -158,6 +161,17 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	out.Report = value.Merge(out.Report, value.Map{"execution_evidence": out.Evidence})
 	return out.Report, nil
 }
+func areaPlanningSourceInstructions(raw any) string {
+	instructions := " To inspect inventory source, call the Go-brokered decision_source tool with path from an intervals entry and offset from that entry's start byte offset. The response supplies pinned content and a source handle. Use proof readers only with actual returned handles."
+	var intervals []decisions.Interval
+	if err := policies.Decode(raw, &intervals); err == nil && len(intervals) > 0 && intervals[0].Path != "" {
+		first := intervals[0]
+		args, _ := json.Marshal(value.Map{"path": first.Path, "offset": first.Start})
+		instructions += " Your first available inventory source can be read with decision_source(" + string(args) + ")."
+	}
+	return instructions
+}
+
 func investigationResponseInstructions(phase string) string {
 	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Include a boolean complete, a string summary, and JSON arrays findings and evidence. Use an empty array when there are no entries."
 	var phaseFields string

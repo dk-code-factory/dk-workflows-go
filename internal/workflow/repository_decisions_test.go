@@ -192,7 +192,7 @@ func TestDecisionInvestigatorRequestsRawPhaseOutput(t *testing.T) {
 	base := &SDKWorker{
 		Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
 		Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
-			for _, instruction := range []string{"one raw JSON object", "no Markdown fences", "JSON arrays findings and evidence", "top-level areas array"} {
+			for _, instruction := range []string{"one raw JSON object", "no Markdown fences", "JSON arrays findings and evidence", "top-level areas array", `decision_source({"offset":12,"path":"fixture.go"})`} {
 				if !strings.Contains(request.Agent.Instructions, instruction) {
 					return agents.Response{}, fmt.Errorf("missing plan-areas output instruction %q", instruction)
 				}
@@ -201,7 +201,9 @@ func TestDecisionInvestigatorRequestsRawPhaseOutput(t *testing.T) {
 		}),
 	}
 	investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
-	report, err := investigator.Investigate(ctx, "plan-areas", value.Map{"intervals": []any{}})
+	report, err := investigator.Investigate(ctx, "plan-areas", value.Map{
+		"intervals": []decisions.Interval{{Path: "fixture.go", Start: 12}},
+	})
 	if err != nil || value.List(report["areas"]) == nil || !value.Text(report["execution_evidence"]) {
 		t.Fatal("structured plan-areas receipt unavailable", report, err)
 	}
