@@ -156,7 +156,7 @@ class FixtureTests(unittest.TestCase):
         open_client.assert_called_once_with(hold=True)
         exercise.client.tool.assert_called_once_with("resume_workflow", id=run, retry=False, recover=self.args.recover)
 
-    def test_managed_ci_starts_with_complete_fixture_decision_scope(self):
+    def test_managed_ci_starts_with_complete_fixture_scope_and_ordered_literal_edits(self):
         self.args.scenario = "ci"
         run = "a" * 32
         exercise = Exercise(self.args, self.config, "gpt-fixture")
@@ -171,15 +171,27 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        self.assertEqual(start["development"]["admission_key"], "codex-live-ci-design-handoff-v7")
+        admission = "codex-live-ci-exact-literal-rounds-v8"
+        self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
-        self.assertEqual(exercise.state["workflows"]["development"]["id"], run)
+        self.assertEqual(read(exercise.state_path)["workflows"]["development"],
+                         {"id": run, "state": "queued", "admission_key": admission})
+        request = start["request"]
+        first = request.index("replace only the existing integer literal 1 with 2 in answer()")
+        failed = request.index("After that exact draft head's fixture CI fails")
+        repair = request.index('existing string literal "one" with "two" in answerLabel()')
+        self.assertLess(first, failed)
+        self.assertLess(failed, repair)
+        self.assertIn('Keep the existing answerLabel() literal "one" in that revision', request)
+        self.assertIn("Both revisions are required parts of the design", request)
+        self.assertIn("Preserve every other source byte in each revision", request)
 
     def test_managed_ci_with_saved_id_does_not_use_the_new_admission_key(self):
         self.args.scenario = "ci"
         run = "b" * 32
         exercise = Exercise(self.args, self.config, "gpt-fixture")
-        exercise.state = {"workflows": {"development": {"id": run}}, "evidence": {}}
+        saved = {"id": run, "admission_key": "codex-live-ci-design-handoff-v7"}
+        exercise.state = {"workflows": {"development": saved.copy()}, "evidence": {}}
         exercise.client = Mock()
         with patch.object(exercise, "open"), patch.object(
                 exercise, "status", return_value={"state": "blocked"}) as status:
@@ -187,6 +199,7 @@ class FixtureTests(unittest.TestCase):
                 exercise.run_ci()
         status.assert_called_once_with("development", run)
         exercise.client.tool.assert_not_called()
+        self.assertEqual(exercise.state["workflows"]["development"], saved)
 
     def test_explicit_continuation_refuses_an_unconfirmed_start(self):
         exercise = Exercise(self.args, self.config, "gpt-fixture")
@@ -581,6 +594,49 @@ class FixtureTests(unittest.TestCase):
         tree["tree"].append({"path": "flake.enabled", "type": "blob", "sha": "marker"})
         with self.assertRaisesRegex(FixtureError, "flake marker"):
             verify_fixture_tree(protected, tree)
+
+    def test_development_checks_exact_source_at_both_published_heads(self):
+        exercise, git = self.prepare_source_checkout()
+        first, repaired = "a" * 40, "b" * 40
+        trees = {first: "c" * 40, repaired: "d" * 40}
+        original = []
+        for row in exercise.command(*git, "ls-tree", "-r", "-t", "--full-tree", "-z", "HEAD").rstrip("\0").split("\0"):
+            metadata, path = row.split("\t", 1)
+            mode, kind, sha = metadata.split()
+            original.append({"path": path, "mode": mode, "type": kind, "sha": sha})
+
+        def source_blob(source):
+            return subprocess.run((*git, "hash-object", "--stdin"), input=source, check=True,
+                                  env=exercise.env, stdout=subprocess.PIPE).stdout.decode().strip()
+
+        draft = b'package fixture\n\nfunc answer() int { return 2 }\n\nfunc answerLabel() string { return "one" }\n'
+        repair = b'package fixture\n\nfunc answer() int { return 2 }\n\nfunc answerLabel() string { return "two" }\n'
+        expected = {first: source_blob(draft), repaired: source_blob(repair)}
+
+        def verify(draft_blob, repair_blob, extra=None, *, literal_rounds=True):
+            responses = {}
+            for head, sha in ((first, draft_blob), (repaired, repair_blob)):
+                tree = trees[head]
+                entries = [{**row, "sha": sha} if row["path"] == "answer.go" else row for row in original]
+                if head == first and extra is not None:
+                    entries.append(extra)
+                responses[f"repos/{exercise.slug}/git/commits/{head}"] = {"sha": head, "tree": {"sha": tree}}
+                responses[f"repos/{exercise.slug}/git/trees/{tree}?recursive=1"] = {"truncated": False, "tree": entries}
+            with patch.object(exercise, "github", side_effect=responses.__getitem__):
+                return exercise.verify_fixture_ci_inputs(first, repaired, literal_rounds)
+
+        self.assertEqual(verify(expected[first], expected[repaired])["answer.go"], expected)
+        refactor = source_blob(draft.replace(b"func answer() int { return 2 }",
+                                            b"const value = 2\nfunc answer() int { return value }"))
+        self.assertNotIn("answer.go", verify(refactor, expected[repaired], literal_rounds=False))
+        extra = {"path": "transient.go", "mode": "100644", "type": "blob", "sha": "e" * 40}
+        cases = {"equivalent refactor": (refactor, expected[repaired]),
+                 "early repair": (expected[repaired], expected[repaired]),
+                 "absent repair": (expected[first], expected[first]),
+                 "transient extra file": (expected[first], expected[repaired], extra)}
+        for case, revisions in cases.items():
+            with self.subTest(case=case), self.assertRaisesRegex(FixtureError, "required literal-only tree"):
+                verify(*revisions)
 
     def test_missing_source_requires_independent_completed_receipt(self):
         independent, accepted = source_completion("independent", 1)
