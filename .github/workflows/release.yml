@@ -12,6 +12,7 @@ jobs:
   verify:
     uses: ./.github/workflows/ci.yml
     with:
+      run-race: true
       include-linux-arm64: true
       # Scope the validation exception to this version and its preparation branch.
       include-macos: ${{ github.ref != 'refs/tags/v0.4.0' && github.ref != 'refs/heads/release/v0.4.0' }}

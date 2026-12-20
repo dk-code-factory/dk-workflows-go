@@ -124,7 +124,16 @@ run and profile; groups without a matching timing use a fixed fallback. Timings 
 select tests or change command bounds. The native Cargo probe still runs first
 on shard zero. Every manifest records the deterministic group assignment, and
 reconciliation checks that every group ran exactly once on its assigned shard.
-Refresh the hints from completed successful runs when test costs change.
+The current hints come from Linux race checks and remain advisory for nonrace
+assignment; they do not establish measured nonrace durations. Refresh the hints
+from completed successful runs when test costs change.
+
+Regular PR, main, nightly, manual CI and compatibility runs execute the complete
+Linux inventory without the race detector. The Release workflow enables
+`run-race` on the shared CI workflow and requires the complete race inventory on
+every selected native platform before publication. Both profiles retain shard
+manifest reconciliation. The isolated runner fixture also checks race-profile
+argument handling without running the project suite under the race detector.
 
 ```sh
 go test -race -count=1 -parallel=8 ./...

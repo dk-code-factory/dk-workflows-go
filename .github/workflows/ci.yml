@@ -8,6 +8,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      run-race:
+        description: Run the complete Go inventory with the race detector before publishing a release.
+        type: boolean
+        default: false
       compatibility-inventory:
         description: Verify the latest stable Go release for the upstream inventory without packaging release archives.
         type: boolean
@@ -74,7 +78,7 @@ jobs:
       - run: go mod verify
       - name: Run tests
         env:
-          RUN_RACE: 'true'
+          RUN_RACE: ${{ inputs.run-race }}
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_COUNT: ${{ env.GO_TEST_SHARD_COUNT }}
         run: |
