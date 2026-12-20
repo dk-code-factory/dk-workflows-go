@@ -114,6 +114,9 @@ func testAssessmentGeneration(t *testing.T, mode string) {
 				if got := len(value.List(decision["sources"])); (generation == "" && got != 1) || (generation != "" && got != 2) {
 					return agents.Response{}, fmt.Errorf("unexpected proof set for %s: %d", key, got)
 				}
+				if !value.Equal(input["stale_supporting_sources"], []string{}) {
+					return agents.Response{}, fmt.Errorf("current sources were assigned for replacement: %v", input["stale_supporting_sources"])
+				}
 				for _, instruction := range []string{
 					"A completed verification can find no authoritative statement", "leave historical intent provisional",
 					"the same proof when it is current and sufficient", "Set complete=false if required evidence is inaccessible",
