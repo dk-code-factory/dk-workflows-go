@@ -855,12 +855,23 @@ func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t 
 			"/issue-alternatives/comparison-0": "Use the retained rubric without copying its weights or anchors into the report.",
 			"/issue-alternatives/selection-0":  "Leave choice null when support or policy is insufficient.",
 		} {
-			if strings.HasSuffix(id, suffix) && (request.Agent.OutputSchema != nil || !strings.Contains(request.Agent.Instructions, wanted) || !strings.Contains(request.Agent.Instructions, "8192-byte")) {
+			if !strings.HasSuffix(id, suffix) {
+				continue
+			}
+			instructions := request.Agent.Instructions
+			if request.Agent.OutputSchema != nil || !strings.Contains(instructions, wanted) || !strings.Contains(instructions, "8192-byte") {
 				return fmt.Errorf("%s did not receive its raw bounded report instructions", suffix)
 			}
+			if !strings.Contains(instructions, "cite the applicable test scope") ||
+				!strings.Contains(instructions, "test execution still deferred to the implementation") ||
+				!strings.Contains(instructions, "does not satisfy the later targeted test, current CI or readiness gates") ||
+				strings.Contains(instructions, "Validation execution uses only run_validation") {
+				return fmt.Errorf("%s did not receive the source-based validation checklist instructions", suffix)
+			}
 		}
-		if strings.HasSuffix(id, "/implementation") && strings.Contains(request.Agent.Instructions, "Assessment fields are") {
-			return errors.New("implementation inherited assessment report instructions")
+		if strings.HasSuffix(id, "/implementation") && (strings.Contains(request.Agent.Instructions, "Assessment fields are") ||
+			!strings.Contains(request.Agent.Instructions, "Validation execution uses only run_validation")) {
+			return errors.New("implementation did not keep its original validation instructions")
 		}
 		return nil
 	}

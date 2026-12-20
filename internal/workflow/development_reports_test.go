@@ -49,3 +49,60 @@ func TestBoundedDevelopmentReportIsScopedToManagedAlternatives(t *testing.T) {
 		t.Fatalf("bounded report enabled an unsupported provider: %v", err)
 	}
 }
+
+func TestDevelopmentAlternativesSDKValidationUsesReadOnlyEvidence(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestFixtureSmoke"}
+	r, request := nativeValidationFixture(t, "ci", map[string]string{
+		"answer_test.go": `package fixture
+import "testing"
+func TestFixtureSmoke(t *testing.T) {}
+func TestUnselected(t *testing.T) { t.Fatal("broad tests must stay in CI") }
+`,
+	}, selected)
+	implementation := request
+	request.Role, request.BehaviorRole = "reviewer", "assessment"
+	request.originalComparison = true
+	request.Invocation.Skill = "dk-workflows:dk-issue-alternatives"
+	operation := GoTestOperationID(selected)
+	worker := &SDKWorker{Provider: agents.Claude, Config: r.Validation.Config}
+	if got := worker.ExecutionIdentity(request, "fixture")["development_alternatives_validation"]; got != developmentAlternativesValidationVersion {
+		t.Fatalf("under-budget reviewer did not pin its validation contract: %v", got)
+	}
+
+	review := projectSDKTools(t, r, request, agents.Claude)
+	for _, tool := range review.Tools {
+		if tool.Name == "run_validation" {
+			t.Fatal("read-only alternatives review was offered test execution")
+		}
+	}
+	policy, err := validationTool(t, review.Tools, "validation_policy").Execute(ctx, []byte(`{}`))
+	if err != nil || !value.Equal(value.Obj(policy)["available_operations"], []string{operation}) {
+		t.Fatalf("reviewer lost access to exact planned test scope: %v (%v)", policy, err)
+	}
+	validationTool(t, review.Tools, "refresh_validation")
+	receipt, err := runValidation(validationTool(t, review.Tools, "validation_receipt"), operation)
+	if err != nil || value.Obj(receipt)["state"] != "not-started" || value.Int(value.Obj(receipt)["attempts"]) != 0 {
+		t.Fatalf("reviewer inspection did not preserve missing execution: %v (%v)", receipt, err)
+	}
+
+	ordinary := request
+	ordinary.originalComparison = false
+	ordinaryReview := projectSDKTools(t, r, ordinary, agents.Claude)
+	if worker.ExecutionIdentity(ordinary, "fixture")["development_alternatives_validation"] != nil ||
+		strings.Contains(ordinaryReview.Instructions, "source-based check") {
+		t.Fatal("ordinary reviewer inherited managed alternatives' validation contract")
+	}
+	if receipt, err := runValidation(validationTool(t, ordinaryReview.Tools, "run_validation"), operation); receipt != nil ||
+		err == nil || !strings.Contains(err.Error(), "requires an implementation assignment") {
+		t.Fatalf("broker execution gate changed: %v (%v)", receipt, err)
+	}
+
+	action := projectSDKTools(t, r, implementation, agents.Claude)
+	executed, err := runValidation(validationTool(t, action.Tools, "run_validation"), operation)
+	result := value.Obj(executed)
+	if err != nil || result["selected_test_result"] != "pass" || result["process_joined"] != true || value.Obj(result["execution_receipt"])["hash"] == nil {
+		t.Fatalf("implementation lost approved targeted execution and receipt: %v (%v)", result, err)
+	}
+}

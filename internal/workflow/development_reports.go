@@ -2,14 +2,21 @@ package workflow
 
 import "github.com/dk-code-factory/dk-workflows-go/internal/config"
 
-const boundedDevelopmentReportVersion = 1
+const (
+	boundedDevelopmentReportVersion          = 1
+	developmentAlternativesValidationVersion = 1
+)
+
+func developmentAlternativesReviewer(request Request) bool {
+	return request.originalComparison && request.Role == "reviewer" &&
+		config.CanonicalSkill(request.Invocation.Skill) == "dk-workflows:dk-issue-alternatives"
+}
 
 // The ordinary alternatives report remains a raw SDK result. In particular,
 // assessments use arbitrary criterion names in their weights and anchors maps.
 // Keep the report shape and authoritative Go validators intact.
 func boundedDevelopmentReportGuide(request Request) string {
-	if request.decisionDelivery == nil || request.retainedCompletionCheck || !request.originalComparison ||
-		config.CanonicalSkill(request.Invocation.Skill) != "dk-workflows:dk-issue-alternatives" || request.Role != "reviewer" {
+	if request.decisionDelivery == nil || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) {
 		return ""
 	}
 	var fields string
