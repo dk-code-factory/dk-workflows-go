@@ -23,7 +23,7 @@ func TestProductionProcessBoundary(t *testing.T) {
 			return e
 		}
 		if d.IsDir() {
-			if d.Name() == "upstream" || d.Name() == ".git" || d.Name() == "candidate-source" {
+			if d.Name() == "upstream" || d.Name() == ".git" || d.Name() == "candidate-source" || d.Name() == "testdata" {
 				return filepath.SkipDir
 			}
 			return nil

@@ -20,6 +20,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/testfixture"
 	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"github.com/dk-code-factory/dk-workflows-go/internal/workflow"
@@ -240,21 +241,11 @@ func TestValidationCLIInitialAdmissionHonorsCancellation(t *testing.T) {
 	}
 	marker := filepath.Join(t.TempDir(), "metadata-starts")
 	stop := filepath.Join(t.TempDir(), "stop")
-	toolDir := t.TempDir()
-	// The production gate admits native tools only. Compile this controlled
-	// metadata fixture before replacing PATH; no shell/interpreter fallback.
-	source := "package main\nimport(\"os\";\"time\")\nfunc main(){if e:=os.WriteFile(" + strconv.Quote(marker) + ",[]byte(\"started\"),0600);e!=nil{os.Exit(2)};for{if _,e:=os.Stat(" + strconv.Quote(stop) + ");e==nil{return};time.Sleep(time.Millisecond)}}\n"
-	fixtureSource := filepath.Join(toolDir, "fixture.go")
-	if err = os.WriteFile(fixtureSource, []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
-	compileCtx, compileCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer compileCancel()
-	compiler := exec.CommandContext(compileCtx, "go", "build", "-o", filepath.Join(toolDir, "go"), fixtureSource)
-	compiler.Env = append(os.Environ(), "GOENV=off", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local")
-	if output, compileErr := compiler.CombinedOutput(); compileErr != nil {
-		t.Fatalf("necessary native metadata fixture compilation: %v: %s", compileErr, output)
-	}
+	toolDir := testfixture.Native(t, "go", map[string]string{"mode": "metadata", "marker": marker, "stop": stop}, func(ctx context.Context, args, environment []string) ([]byte, error) {
+		compiler := exec.CommandContext(ctx, "go", args...)
+		compiler.Env = environment
+		return compiler.CombinedOutput()
+	})
 	t.Setenv("PATH", toolDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

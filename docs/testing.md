@@ -53,6 +53,25 @@ Controller regression fixtures may assemble these local components when the
 assertion crosses a durable boundary. Do not use that setup for a pure decision
 already covered at the unit level.
 
+Native process/tool shims use the checked-in executable source in
+`internal/testfixture/testdata/nativefixture/main.go`. The helper compiles it once
+per source, build flags and native Go toolchain/target into
+`$(go env GOCACHE)/dk-workflows-native-fixtures/v1`. Existing CI Go-cache storage
+also retains these binaries. Concurrent test processes share a build lock;
+incomplete or damaged entries rebuild. Each test receives a separate executable
+copy and adjacent JSON configuration with its own temporary paths. A test can
+replace its copy without changing the cached binary or another fixture.
+`GOCACHE=off` disables persistent fixture reuse.
+
+Precompile the helper before running selected tests:
+
+```sh
+go test -count=1 -run '^TestNativeFixtureExecutable$' ./internal/testfixture
+```
+
+Cache hits still run every subprocess assertion. Actual project compilation and
+selected Go tests performed by the validation broker retain their normal behavior.
+
 Commit preparation retains a component regression proving invalid configured
 policy blocks effects. Assessment component regressions retain malformed-report
 and mismatched-scope cases that prove no assessment is stored and source bytes

@@ -198,10 +198,7 @@ func TestProjectExecutionDiagnosticsOwnedScopeAndCancellation(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux process-group observation")
 	}
-	directory := nativeProjectToolFixture(t, `package main
-import "time"
-func main() { for { time.Sleep(time.Second) } }
-`, "diagnostic-fixture")
+	directory := nativeProjectToolFixture(t, "diagnostic-fixture", map[string]string{"mode": "wait"})
 	command := exec.Command(filepath.Join(directory, "diagnostic-fixture"))
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	joined := make(chan error, 1)
