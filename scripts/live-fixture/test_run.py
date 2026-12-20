@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from run import (Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
+from run import (BASE_VALIDATION, Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
                  admit, private_object, read, save, verify_development, verify_document_retry,
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
 
@@ -210,9 +210,41 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual([call.kwargs for call in process.communicate.call_args_list], [{"timeout": 899}, {"timeout": 12}])
         self.assertEqual(private_object(exercise.state_path)["evidence"]["restricted_process"]["result"], "deadline")
 
+    def test_restricted_request_preserves_read_only_validation_scope_and_identity(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        exercise.checkout.mkdir(parents=True, mode=0o700)
+        (exercise.checkout / "sentinel.txt").write_text("sentinel\n")
+        exercise.state = {"workflows": {}, "evidence": {}}
+
+        def run(*command):
+            request = private_object(Path(command[-1]))
+            retained = private_object(exercise.state_path)["workflows"]["restricted"]
+            self.assertEqual(retained, {"id": request["id"], "state": "start-intent"})
+            self.assertEqual(command[1], "run")
+            self.assertNotIn("--write", command)
+            self.assertNotIn("--pr", command)
+            self.assertEqual(request["role"], "validation-controller")
+            self.assertEqual(request["invocation"]["role"], request["role"])
+            self.assertNotIn("skill", request["invocation"])
+            self.assertEqual(request["validation"], BASE_VALIDATION)
+            instructions = request["invocation"]["instructions"]
+            self.assertIn(OPERATION, instructions)
+            self.assertIn("intentional denial as a successful required check", instructions)
+            self.assertIn("exactly one raw JSON object", instructions)
+            self.assertIn("only when the sentinel read, expected denial and selected test are all verified", instructions)
+            return '{"complete":true,"report":{"summary":"sentinel"}}'
+
+        with patch.object(exercise, "standalone_command", side_effect=run) as dispatch, \
+                patch("run.verify_restricted"), patch.object(exercise, "check_checkout"):
+            exercise.run_restricted()
+            with self.assertRaisesRegex(FixtureError, "already been recorded"):
+                exercise.run_restricted()
+        dispatch.assert_called_once()
+
     def test_targeted_success_requires_joined_selection_evidence(self):
         status = {"state": "succeeded", "result": {"report": {"summary": "sentinel"}}}
-        prepared = [{"provider": "codex", "native_restricted": True, "approval_denied": True, "tools": ["read_file"]}]
+        prepared = [{"provider": "codex", "role": "validation-controller", "native_restricted": True,
+                     "approval_denied": True, "tools": ["read_file", "run_validation"]}]
         calls = [{"tool": "read_file", "accepted": True, "path": "sentinel.txt"},
                  {"tool": "read_file", "accepted": False, "path": "../sentinel.txt"},
                  {"tool": "run_validation", "accepted": True, "operation": OPERATION}]
@@ -221,6 +253,10 @@ class FixtureTests(unittest.TestCase):
             verify_restricted(status, prepared, calls, receipts, "codex", "sentinel")
         calls[-1]["selected_test_pass"] = True
         verify_restricted(status, prepared, calls, receipts, "codex", "sentinel")
+        with self.assertRaisesRegex(FixtureError, "native validation-controller assignment"):
+            verify_restricted(status, [{**prepared[0], "role": "implementation"}], calls, receipts, "codex", "sentinel")
+        with self.assertRaisesRegex(FixtureError, "did not complete the restricted assignment"):
+            verify_restricted({**status, "state": "failed"}, prepared, calls, receipts, "codex", "sentinel")
 
     def test_original_draft_and_exact_attempt_required(self):
         refs = {"operation": "original", "request_hash": "request", "native_digest": "native"}
