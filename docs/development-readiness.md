@@ -25,9 +25,12 @@ marking ready. Resume revalidates the retained accepted evidence and can reuse
 unchanged selected work under its original budget.
 
 A confirmed external head, base or relevant input change invalidates readiness.
-The next workflow execution returns its own earlier ready transition to draft
-before admitting a new iteration. Temporarily unavailable observations block
-the current result until a later read. Status preserves `ready_at_completion`
+A successful read that confirms changed [integration evidence](integration-preflight.md)
+can invalidate readiness on the same Git head. The next workflow execution
+returns its own earlier ready transition to draft before admitting a new
+iteration. The fresh iteration re-observes its selected CI checks under the
+original check requirements. An unavailable, uncertain or denied read suspends
+current readiness and leaves the GitHub draft state alone. Status preserves `ready_at_completion`
 and its receipt and reports the observed GitHub draft state when available.
 Passive status leaves current `ready` unknown when only refs and timeline match.
 Resume checks the full proof. If repository setup blocks new work, resume
@@ -70,6 +73,7 @@ Focused tests exercise the remaining fault conditions at their owning boundaries
 | A competing push during editing, CI waiting, publication or readiness | `TestExternalIntegrationActualFourBoundaries` discards the prior head's proof and integrates the compatible commit. `TestDevelopmentReadinessHeadMovesDuringMarkReady` and `TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush` check the remote draft transition and the later ready receipt for the new head. |
 | Closure, merge, ref deletion, permission or API loss | `TestExternalIntegrationLifecycleStopsBeforeMutation` checks stopped edits. `TestInitialPublicationTerminalObservationWindowsRetainStop` and `TestDevelopmentDraftIterationRechecksLifecycleAndPermission` check retained workflow stops around publication and iteration. |
 | Missing, cancelled, skipped, unavailable or pending checks | `TestReadinessEvidenceRequiresSuccessfulSelectedChecks` rejects incomplete snapshots. `TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush` rejects current readiness during unavailable CI reads and re-drafts when it observes a pending newer attempt despite retained successful older jobs. |
+| Same-head integration evidence change | `TestDevelopmentReadinessRedraftsOnConfirmedIntegrationDrift` suspends readiness during unavailable or denied reads, re-drafts on confirmed drift, and recovers a lost response before refreshing only the affected review. |
 | Foreign files and interrupted edits, commits, pushes and draft creation | `TestExternalIntegrationManagerRestartRoutesForeignDirtThroughController`, `TestManagedImplementationInterruptedEffectsReconcileWithoutReplay`, `TestCommitPreparationInterruptionWindows` and `TestInitialPublicationProcessDeathRecovery` verify ownership and original effect recovery. `TestDevelopmentReadinessChecksPublishedLocalRepair` excludes a rejected local candidate from published history. |
 | Path and semantic decision scopes | `TestActionGatePausesDependentsReusesSiblingsAndWholeStop` and `TestActionGateIndependentSemanticAssessmentCannotGrantPermission` exercise selective pause and explicit authorization. `TestDevelopmentReadinessRequiresNewScopedAnswerAfterHeadChange` checks that each changed ready revision requires its own answer. |
 | Stale flake and documentation evidence and missing capabilities | `TestEveryFailureRequiresFreshExactIssueProof` rejects old flake evidence. `TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation` replaces a valid versioned document and checks that the consumer and its dependent become incomplete while an unaffected sibling reuses its original SDK result. `TestTypedKnowledgeCapturedExternalDocumentationReachesSDK` also covers expired and damaged captures. `TestSetupUnavailableCapabilityBlocksOnlyAffectedSDKSkills` checks scoped blocking, and `TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork` verifies that a missing connector remains visible during readiness recovery. |

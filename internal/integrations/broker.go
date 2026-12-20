@@ -36,6 +36,8 @@ const (
 	Missing     Status = "missing"
 	Denied      Status = "permission-denied"
 	Unavailable Status = "temporarily-unavailable"
+	// Drifted means a successful current read confirmed different evidence.
+	Drifted Status = "needs-refresh"
 )
 
 type AccessError struct {
@@ -193,7 +195,7 @@ func (b Broker) ReadCurrent(ctx context.Context, proof Observation, role string)
 		return nil, err
 	}
 	if observed(proof.Requirement, result) != proof {
-		return nil, accessError(proof.Requirement, Unavailable, "source or access identity changed; refresh the affected task")
+		return nil, accessError(proof.Requirement, Drifted, "source or access identity changed; refresh the affected task")
 	}
 	return result.source, nil
 }
