@@ -335,7 +335,10 @@ type StartOptions struct {
 	// recovery checks or retained cycle/retry budgets.
 	Fresh   bool
 	Refresh bool // Explicit controller reassessment; consumes a new retained cycle.
-	Limits  value.Map
+	// RefreshAttempt pins the terminal attempt when converting a run's retry to
+	// a refresh. An independently authorized refresh can leave it empty.
+	RefreshAttempt string `json:",omitempty"`
+	Limits         value.Map
 	// OnceIdentity binds a historical obligation to its governing assignment.
 	// The caller namespaces its task ID by run and phase. Source changes do not
 	// repeat completed work; returned results are historical, not fresh coverage.
@@ -429,6 +432,16 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		if o.Refresh {
 			if o.Run == "" || o.Cycle == "" || o.Retry || o.Recover != "" {
 				return errors.New("refresh requires an existing run and new cycle authorization")
+			}
+			if o.RefreshAttempt != "" {
+				attempts := value.List(entry["attempts"])
+				if len(attempts) == 0 {
+					return errors.New("retry refresh lost its original terminal attempt")
+				}
+				last := value.Obj(attempts[len(attempts)-1])
+				if last["id"] != o.RefreshAttempt || last["run"] != o.Run || last["result"] != value.Obj(entry["result"])["file"] {
+					return errors.New("retry refresh original terminal attempt changed")
+				}
 			}
 			if err := s.validateRefresh(m, entry, c, o.Cycle); err != nil {
 				return err

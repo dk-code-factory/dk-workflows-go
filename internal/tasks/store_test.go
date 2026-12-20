@@ -6,6 +6,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -231,5 +232,43 @@ func TestFreshSubjectReadIsReadOnlyAndPreparationInitializationIsDurable(t *test
 	after, _ := os.ReadFile(s.Manifest())
 	if string(before) != string(after) {
 		t.Fatal("existing manifest changed during preparation")
+	}
+}
+
+func TestRetryRefreshRechecksTerminalAttemptUnderStoreLock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store, _, captured := testStore(t)
+	complete := func(run string, fresh bool) string {
+		t.Helper()
+		result, err := store.Start(ctx, captured, StartOptions{Run: run, Cycle: ID(), Fresh: fresh})
+		if err != nil || result["action"] != "invoke" {
+			t.Fatal(result, err)
+		}
+		claim := value.String(value.Obj(result["claim"])["id"])
+		report := value.Map{"complete": true, "findings": []any{}, "evidence": []any{}}
+		raw, _ := value.Canonical(report)
+		if _, err := store.Finish(ctx, captured, claim, raw, report, "complete"); err != nil {
+			t.Fatal(err)
+		}
+		return claim
+	}
+	first := ID()
+	original := complete(first, false)
+	second := ID()
+	foreign := complete(second, true)
+	before, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, claim := range []string{original, foreign} {
+		if _, err := store.Start(ctx, captured, StartOptions{Run: first, Cycle: ID(), Refresh: true, RefreshAttempt: claim}); err == nil ||
+			!strings.Contains(err.Error(), "retry refresh original terminal attempt changed") {
+			t.Fatalf("retry-derived refresh accepted a displaced or foreign terminal attempt: %v", err)
+		}
+	}
+	after, err := store.Read()
+	if err != nil || !value.Equal(before, after) {
+		t.Fatal("refused refresh changed attempts, results or allowances", err)
 	}
 }
