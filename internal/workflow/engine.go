@@ -77,6 +77,8 @@ type Request struct {
 	seenReviewers             map[string]bool
 	failedReviewers           map[string]Outcome
 	reviewerIDs               map[string]string
+	omittedReviewers          map[string]bool
+	missingStartReview        bool
 	sourceFiles               map[string]bool
 	lifecycle                 *github.LifecyclePin
 	policyClarifications      []policies.Clarification
@@ -978,21 +980,24 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	}
 	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
 	if err != nil {
-		return aggregate(request.ID, started), err
+		return aggregate(request.ID, append(started.outcomes, started.missing...)), errors.Join(err, missingReviewerError(started.missing))
 	}
 	taskRequest := request
 	taskRequest.reviewersInPlan = true
-	if len(started) != 0 {
-		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started))
+	taskRequest.missingStartReview = len(started.missing) != 0
+	if len(started.outcomes) != 0 {
+		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started.outcomes))
 	}
-	body, err := e.groups(integrateOutcomes(ctx, started), taskRequest, append(prefix, tasks...), ancestors)
-	outcomes := append(started, body...)
+	body, err := e.groups(integrateOutcomes(ctx, started.outcomes), taskRequest, append(prefix, tasks...), ancestors)
+	outcomes := append(started.outcomes, body...)
 	if err != nil {
-		return aggregate(request.ID, outcomes), err
+		return aggregate(request.ID, append(outcomes, started.missing...)), errors.Join(err, missingReviewerError(started.missing))
 	}
-	endingReviews, err := e.runReviewerStages(ctx, request, stages, "end", outcomes, ancestors)
-	outcomes = append(outcomes, endingReviews...)
-	if err != nil {
+	ended, err := e.runReviewerStages(ctx, request, stages, "end", outcomes, ancestors)
+	outcomes = append(outcomes, ended.outcomes...)
+	missing := append(started.missing, ended.missing...)
+	outcomes = append(outcomes, missing...)
+	if err = errors.Join(err, missingReviewerError(missing)); err != nil {
 		return aggregate(request.ID, outcomes), err
 	}
 	if request.development != nil && request.Invocation.Skill == "dk-workflows:dk-pr-fix" {
@@ -1002,7 +1007,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 			out.Complete, out.Report["complete"] = false, false
 			return out, errors.New("selected findings or unresolved concerns require verification before finalizers")
 		}
-	} else if len(value.List(aggregate(request.ID, endingReviews).Report["findings"])) != 0 {
+	} else if len(value.List(aggregate(request.ID, ended.outcomes).Report["findings"])) != 0 {
 		out := aggregate(request.ID, outcomes)
 		out.Complete, out.Report["complete"] = false, false
 		return out, errors.New("end reviewers reported findings; verification and fixes are required before finalizers")
@@ -1032,7 +1037,7 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 
 func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string, role string) ([]Outcome, error) {
 	all := []Outcome{}
-	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent)
+	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent) || parent.missingStartReview
 	var groupErrors []error
 	if err := validateTaskDependencies(parent, groups); err != nil {
 		return all, err
@@ -1080,11 +1085,16 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					}
 				}
 				child.ReviewerPhase = parent.ReviewerPhase
+				child.missingStartReview = parent.missingStartReview
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior
 				// Parent roles describe the parent task, not each child's purpose.
 				// Reviewer lists supply their role explicitly for every phase.
 				child, err := ResolveRole(child)
+				if err == nil && child.missingStartReview && child.Invocation.Skill != "dk-workflows:dk-pr-reviewers-run" &&
+					(child.Role != "reviewer" || e.isController(child) || isComposite(child.Invocation.Skill)) {
+					err = errors.New("retained required start reviewer must complete before dependent plan work")
+				}
 				if err == nil {
 					selected, err = selectTaskDependencies(child, prior)
 				}

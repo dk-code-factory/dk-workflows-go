@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -55,8 +57,12 @@ func (e *Engine) reviewerStages(request Request, tasks [][]config.Invocation) ([
 	return stages, nil
 }
 
-func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages []reviewerStage, phase string, prior []Outcome, ancestors []string) ([]Outcome, error) {
-	var all []Outcome
+type reviewerStageResults struct {
+	outcomes, missing []Outcome
+}
+
+func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages []reviewerStage, phase string, prior []Outcome, ancestors []string) (reviewerStageResults, error) {
+	var results reviewerStageResults
 	seen := map[string]bool{}
 	failed := map[string]Outcome{}
 	// Pin each reviewer's first declared slot before executing any stage. A
@@ -64,6 +70,8 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 	// stage must still claim the same retained task, including on next resume.
 	scheduled := map[string]map[string]string{"start": {}, "end": {}}
 	ids := scheduled[phase]
+	required := map[string]map[string]bool{"start": {}, "end": {}}
+	reviewIntegrations := map[string][]config.IntegrationRequirement{}
 	integrationSlots := map[string][]config.IntegrationRequirement{}
 	policyOrigins := map[string][]string{}
 	plans := make([][][]config.Invocation, len(stages))
@@ -71,7 +79,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		call := stage.Invocation
 		groups, _, err := e.Config.Plan(call.Skill, "reviewers", e.Repository, e.Upstream, call.Options)
 		if err != nil {
-			return all, err
+			return results, err
 		}
 		plans[n] = groups
 		index := 0
@@ -84,7 +92,10 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 					}
 					if slots[key] == "" {
 						slots[key] = fmt.Sprintf("%s/reviewer-stages/%d/%s/%d", request.ID, n, when, index)
-						integrationSlots[slots[key]] = reviewer.Integrations
+						reviewIntegrations[key] = reviewer.Integrations
+					}
+					if call.Required && reviewer.Required {
+						required[when][key] = true
 					}
 					integrationSlots[fmt.Sprintf("%s/reviewer-stages/%d/%s", request.ID, n, when)] = call.Integrations
 					if when == phase {
@@ -97,8 +108,22 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 			}
 		}
 	}
+	missing, blocked, err := e.pinBoundaryReviewers(ctx, request.ID, phase, scheduled, required)
+	if err != nil {
+		return results, err
+	}
+	for _, slots := range scheduled {
+		for key, id := range slots {
+			if id != "" {
+				integrationSlots[id] = reviewIntegrations[key]
+			}
+		}
+	}
 	if _, err := e.pinIntegrationSlots(ctx, integrationSlots); err != nil {
-		return all, err
+		return results, err
+	}
+	for _, id := range missing {
+		results.missing = append(results.missing, Outcome{ID: id, State: "blocked", Error: "retained required reviewer is missing or changed", Report: value.Map{"complete": false}})
 	}
 	for n, stage := range stages {
 		call := stage.Invocation
@@ -114,24 +139,27 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		child.seenReviewers = seen
 		child.failedReviewers = failed
 		child.reviewerIDs = ids
+		child.omittedReviewers = blocked
 		child.policyOrigins = append([]string{}, stage.Origins...)
 		child.policyReviewerOrigins = policyOrigins
-		previous := append(prior[:len(prior):len(prior)], all...)
+		previous := append(prior[:len(prior):len(prior)], results.outcomes...)
 		child = child.withControllerEvidence("previous", dependencyOutcomes(previous))
 		out, err := e.execute(integrateOutcomes(ctx, previous), child, ancestors)
 		out.Optional, out.configuredReview = !call.Required, true
 		if err != nil {
 			out.Error = err.Error()
 		}
-		all = append(all, out)
+		if children, _ := out.Report["tasks"].([]Outcome); err != nil || len(children) != 0 || len(missing) == 0 {
+			results.outcomes = append(results.outcomes, out)
+		}
 		if call.Required && (err != nil || !out.Complete) {
 			if err == nil {
 				err = fmt.Errorf("required %s reviewers incomplete", phase)
 			}
-			return all, err
+			return results, err
 		}
 	}
-	return all, nil
+	return results, nil
 }
 
 func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []string) (Outcome, error) {
@@ -195,6 +223,9 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			if schedule == phase || schedule == "both" && (phase == "start" || phase == "end") {
 				if phase != "each_cycle" {
 					key := reviewerAssignmentKey(call, request.Binding)
+					if request.omittedReviewers[key] {
+						continue
+					}
 					if prior, exists := failed[key]; exists {
 						if call.Required {
 							prior.Optional = false
@@ -293,4 +324,83 @@ func hasReviewerPhase(groups [][]config.Invocation, phase string) bool {
 func omittedConfiguredReview(out Outcome) bool {
 	return out.configuredReview && out.Optional && !outcomeSatisfied(out) &&
 		len(value.List(out.Report["findings"])) == 0 && len(value.List(out.Report["blockers"])) == 0
+}
+
+// Hoisted phases can disappear from effective configuration before any leaf is
+// admitted. Pin their originally required assignments for both boundaries at
+// the first phase, outside the ordinary child checkpoint.
+func (e *Engine) pinBoundaryReviewers(ctx context.Context, owner, phase string, scheduled map[string]map[string]string,
+	required map[string]map[string]bool) ([]string, map[string]bool, error) {
+	if e.Lifecycle == nil {
+		return nil, nil, nil
+	}
+	var missing []string
+	blocked := map[string]bool{}
+	err := e.Lifecycle.PolicyControl(ctx, func(control value.Map) error {
+		record := value.Obj(control["go_required_boundary_reviewers"])
+		if record == nil {
+			if control["go_required_boundary_reviewers"] != nil {
+				return errors.New("retained required reviewer routing is damaged")
+			}
+			record = value.Map{}
+		}
+		for boundary, selected := range required {
+			key := owner + "/" + boundary
+			original := value.Obj(record[key])
+			if original == nil {
+				if record[key] != nil {
+					return errors.New("retained required reviewer slots are damaged")
+				}
+				original = value.Map{}
+			}
+			priorSlots := map[string]string{}
+			for id, assignment := range original {
+				identity := value.String(assignment)
+				if !value.Text(identity) || priorSlots[identity] != "" {
+					return errors.New("retained required reviewer assignment is damaged")
+				}
+				priorSlots[identity] = id
+				if boundary == phase && !selected[identity] {
+					missing = append(missing, id)
+				}
+			}
+			slots := scheduled[boundary]
+			for identity, id := range slots {
+				if prior := priorSlots[identity]; prior != "" && selected[identity] {
+					slots[identity] = prior
+				} else if original[id] != nil {
+					// An edited or optional replacement cannot take ownership of
+					// an original required slot, even before its first claim.
+					if boundary == phase {
+						blocked[identity] = true
+						if selected[identity] && selected[value.String(original[id])] {
+							missing = append(missing, id+"/selection/"+identity)
+						}
+					}
+					slots[identity] = ""
+				}
+			}
+			for identity, id := range slots {
+				if id != "" && selected[identity] && original[id] == nil {
+					original[id] = identity
+				}
+			}
+			if len(original) > 0 {
+				record[key] = original
+			}
+		}
+		if len(record) > 0 {
+			control["go_required_boundary_reviewers"] = record
+		}
+		return nil
+	})
+	sort.Strings(missing)
+	return missing, blocked, err
+}
+
+func missingReviewerError(missing []Outcome) error {
+	if len(missing) != 0 {
+		return errors.New("retained required reviewer selection changed")
+	}
+	return nil
 }
