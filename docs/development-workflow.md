@@ -153,8 +153,14 @@ A dedicated GitHub fixture observed a queued attempt through success on the same
 published head. It also verified a current named-test declaration and rejected
 the classification after withdrawal on the same failed head and attempt.
 Separate Go broker checks confirmed changed documentation and connector
-credential revocation. The native source review, same-run refresh and managed
-publication-recovery scenarios still need live verification. Running the
-fixtures requires a source checkout, dedicated services and explicit
-authorization for the named repository, provider and scenario.
+credential revocation. In a separate source-only fixture, Claude completed the
+initial document, connector and independent reviews. A missing connection
+blocked only its own review. After the document changed, a bounded retry on the
+same workflow ID refreshed its review and reused both sibling results. Revoking
+the connector then blocked only its review and preserved the other results and
+all original receipts. Managed draft publication and recovery still need live
+verification. The isolated Codex runtime still requires sign-in before its
+restricted assignment and targeted test can be verified. Running the fixtures
+requires a source checkout, dedicated services and explicit authorization for
+the named repository, provider and scenario.
 [Live verification inventory](https://github.com/dk-code-factory/dk-workflows-go/blob/main/scripts/live-fixture/README.md#verification-inventory)
