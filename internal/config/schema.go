@@ -86,6 +86,58 @@ func compilePattern(s string) (jsonschema.Regexp, error) {
 
 var schemas sync.Map
 
+const (
+	schemaValidationCacheEntries = 256
+	schemaValidationCacheKeySize = 16 << 10
+)
+
+type schemaValidationKey struct {
+	path, canonical string
+}
+
+// Keep only successful predicates over immutable embedded schemas and exact
+// canonical bytes. Entry and key-size limits bound retained payload to 4 MiB.
+type schemaValidationCache struct {
+	mu      sync.Mutex
+	entries map[schemaValidationKey]struct{}
+	order   [schemaValidationCacheEntries]schemaValidationKey
+	oldest  int
+}
+
+func (c *schemaValidationCache) contains(key schemaValidationKey) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.entries[key]
+	return ok
+}
+
+func (c *schemaValidationCache) remember(key schemaValidationKey) {
+	if len(key.path) > schemaValidationCacheKeySize || len(key.canonical) > schemaValidationCacheKeySize-len(key.path) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.entries[key]; ok {
+		return
+	}
+	if c.entries == nil {
+		c.entries = make(map[schemaValidationKey]struct{}, schemaValidationCacheEntries)
+	}
+	// Own the path bytes rather than retain a caller's larger backing string.
+	// canonical is already an owned conversion from Canonical's byte slice.
+	key.path = strings.Clone(key.path)
+	index := len(c.entries)
+	if index == len(c.order) {
+		index = c.oldest
+		delete(c.entries, c.order[index])
+		c.oldest = (c.oldest + 1) % len(c.order)
+	}
+	c.order[index] = key
+	c.entries[key] = struct{}{}
+}
+
+var successfulSchemaValidations schemaValidationCache
+
 func ValidateSchema(path string, v any) error {
 	existing, ok := schemas.Load(path)
 	if !ok {
@@ -103,12 +155,23 @@ func ValidateSchema(path string, v any) error {
 	if e != nil {
 		return e
 	}
+	cacheable := len(path) <= schemaValidationCacheKeySize && len(b) <= schemaValidationCacheKeySize-len(path)
+	var key schemaValidationKey
+	if cacheable {
+		key = schemaValidationKey{path: path, canonical: string(b)}
+		if successfulSchemaValidations.contains(key) {
+			return nil
+		}
+	}
 	decoded, e := value.Decode(b)
 	if e != nil {
 		return e
 	}
 	if e = existing.(*jsonschema.Schema).Validate(decoded); e != nil {
 		return fmt.Errorf("configuration fails %s: %w", path, e)
+	}
+	if cacheable {
+		successfulSchemaValidations.remember(key)
 	}
 	return nil
 }
