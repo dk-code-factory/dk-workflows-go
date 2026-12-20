@@ -81,6 +81,7 @@ def make_plan(catalog, split_package, target_size):
         "TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork",
         "TestDevelopmentReadinessRetainsSelectedLocalSuiteBeforePush",
         "TestDevelopmentReadinessRetainsObservedCheckBeforeFirstMark",
+        "TestDevelopmentReadinessRedraftsOnConfirmedIntegrationDrift",
         "TestFixCyclesHistoricalReviewCannotCompleteIteration",
         "TestFixCyclePublicationUsesCurrentReviewedHead",
         "TestFixCyclesHistoricalFindingsRepairAndResume",

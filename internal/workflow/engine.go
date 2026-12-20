@@ -519,6 +519,17 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 		consumed["managed_key"] = captured.Key
 	}
 	refreshAdmitted := false
+	if skill == "dk-workflows:dk-ci" && liveCheck && ctx.Value(fixRefreshKey{}) == true && request.development != nil &&
+		managesReadiness(request.development.Original) && changedIntegrationEvidenceOnly(prior, consumed) {
+		// The same CI controller re-observes the selected checks. Preserve the
+		// original checkpoint for history and authorize only this transaction.
+		authorization := tasks.Continued(ctx)
+		authorization.Retry = true
+		if err = e.Lifecycle.BeginRefresh(tasks.WithContinuation(ctx, authorization), request.ID, identity, prior, consumed, nil, "", -1); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		refreshAdmitted = true
+	}
 	if prior != nil && validationController && !value.Equal(prior["consumed"], consumed) && tasks.Continued(ctx).Retry {
 		if err = e.Lifecycle.BeginRefresh(ctx, request.ID, identity, prior, consumed, nil, "", -1); err != nil {
 			return Outcome{ID: request.ID}, err

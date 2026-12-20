@@ -165,6 +165,13 @@ func checkIntegrationProofs(ctx context.Context, adapter *integrations.Broker, u
 	return nil
 }
 
+func changedIntegrationEvidenceOnly(prior, current value.Map) bool {
+	previous := value.Obj(prior["consumed"])
+	before, after := value.String(previous["integration_evidence"]), value.String(current["integration_evidence"])
+	return prior["state"] == "succeeded" && before != "" && after != "" && before != after &&
+		value.Equal(value.Merge(previous, value.Map{"integration_evidence": after}), current)
+}
+
 func blockedIntegration(id string, err error) Outcome {
 	status := "needs-refresh"
 	var access *integrations.AccessError

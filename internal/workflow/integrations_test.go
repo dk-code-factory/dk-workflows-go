@@ -160,8 +160,10 @@ func TestIntegrationToolAndActionRejectRevokedGeneration(t *testing.T) {
 	}
 	g.revoked.Store(false)
 	g.revision.Add(1)
-	if access, err := adapter.ReadCurrent(context.Background(), bound.integrationOwn[0].Proof, "reviewer"); access != nil || err == nil {
-		t.Fatal("changed source reused its old proof", err)
+	data, err := adapter.ReadCurrent(context.Background(), bound.integrationOwn[0].Proof, "reviewer")
+	var access *integrations.AccessError
+	if data != nil || !errors.As(err, &access) || access.Status != integrations.Drifted {
+		t.Fatal("changed source did not return confirmed drift", err)
 	}
 	bound.Role = "implementation"
 	if got, err := integrationTools(bound)[0].Execute(context.Background(), []byte("{}")); got != nil || err == nil {

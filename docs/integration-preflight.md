@@ -60,6 +60,7 @@ For independently executed reviewer assignments, see [configured independent rev
 | **missing** | The named connection or discovered read tool is absent. |
 | **permission-denied** | The scope or role lacks an allowlisted read, or the authenticated service denies access. |
 | **temporarily-unavailable** | The transport, API or current source identity cannot be established. A remote 404 may conceal permission and is treated as unavailable. |
+| **needs-refresh** | An authenticated read confirms that the source revision or access identity differs from the retained evidence. |
 
 Inspect the private workflow status, restore access or its original connection, and resume using the same run ID. The runtime retains the selected task requirements even when it blocked before a native claim. The original result and consumed allowances remain available. Changed access, schema, resource identity or content prevents stale reuse or a dependent publication, and a new active assignment uses the ordinary refresh and retry controls. Completed unrelated tasks remain eligible for reuse.
 

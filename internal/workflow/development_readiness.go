@@ -12,6 +12,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
@@ -21,6 +22,11 @@ import (
 
 func managesReadiness(original plugin.Input) bool {
 	return original.Development != nil && original.Development.ManageReadiness && original.LinkedPR != ""
+}
+
+func readinessStale(err error) bool {
+	var access *integrations.AccessError
+	return errors.Is(err, errReadinessStale) || errors.As(err, &access) && access.Status == integrations.Drifted
 }
 
 func (r *Runtime) readinessPublisher(guard func(context.Context, value.Map, github.LifecyclePin, bool) error) publication.DraftPublisher {
@@ -372,7 +378,7 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 				return Outcome{}, nil
 			}
 			live, proofErr := r.readinessProjection(ctx, child, pin, value.Bool(proof["feedback"]), value.Obj(approved["checkpoints"]))
-			if proofErr != nil && !errors.Is(proofErr, errReadinessStale) {
+			if proofErr != nil && !readinessStale(proofErr) {
 				return Outcome{}, proofErr
 			}
 			if proofErr == nil && value.Equal(live, proof) {
@@ -385,6 +391,10 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 				}
 				if err == nil {
 					return r.retainReadyDevelopment(ctx, request, value.Map{"pr": r.PR}, op)
+				}
+				var access *integrations.AccessError
+				if errors.As(err, &access) && access.Status != integrations.Drifted {
+					return Outcome{}, err
 				}
 			}
 		}
@@ -416,7 +426,7 @@ func (r *Runtime) resumePreparedReadiness(ctx context.Context, request Request, 
 		approved := value.Obj(req["approved"])
 		proof := value.Obj(approved["proof"])
 		live, err := r.readinessProjection(ctx, child, pin, value.Bool(proof["feedback"]), value.Obj(approved["checkpoints"]))
-		if errors.Is(err, errReadinessStale) || err == nil && !value.Equal(live, proof) {
+		if readinessStale(err) || err == nil && !value.Equal(live, proof) {
 			continue
 		}
 		if err != nil {
