@@ -103,6 +103,10 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	if phase != "semantic-search" {
 		request.Invocation.Instructions += " Read assigned proof handles first with read_decision_proof using the exact captured source ID and offset 0. The default view of a captured GitHub statement is its exact body with source metadata and both hashes. Follow next_offset until you have read the complete proof in the selected view. Start again at offset 0 with raw=true only when the original GitHub object is material, such as for specific thread or diff metadata."
 	}
+	switch phase {
+	case "origins", "verify", "reconcile", "boundary":
+		request.Invocation.Instructions += " For source citations, copy only captured source IDs supplied in the assignment or returned by the broker. Copy every character verbatim. Do not derive an ID from a hash, path, area or decision reference. Keep area and decision locators in question proofs rather than source citations."
+	}
 	if phase == "plan-areas" {
 		request.Invocation.Instructions += areaPlanningSourceInstructions(input["intervals"])
 	}
@@ -461,6 +465,66 @@ func validateInvestigationReport(store *decisions.Store, phase string, input, re
 		}
 	case "semantic-search":
 		return requireArray("matched_ids")
+	}
+	return validateInvestigationCitations(store, phase, report)
+}
+
+// Check declared source identities before a report can be retained as complete.
+// The controller still checks quote, authority and scope when applying it.
+func validateInvestigationCitations(store *decisions.Store, phase string, report value.Map) error {
+	var lists []string
+	var single string
+	switch phase {
+	case "origins", "verify", "reconcile":
+		lists = []string{"sources", "counterevidence"}
+		if phase == "verify" {
+			single = "authority_source"
+		} else if phase == "reconcile" {
+			single = "supersession_source"
+		}
+	case "boundary":
+		lists = []string{"sources"}
+	default:
+		return nil
+	}
+	type citation struct{ id, field string }
+	var citations []citation
+	for _, field := range lists {
+		if report[field] == nil {
+			continue
+		}
+		refs, ok := report[field].([]any)
+		if !ok {
+			return fmt.Errorf("%s investigation %s must be an array of captured source IDs", phase, field)
+		}
+		for _, raw := range refs {
+			id := value.String(raw)
+			if !value.Text(id) {
+				return fmt.Errorf("%s investigation %s requires nonempty captured source IDs", phase, field)
+			}
+			citations = append(citations, citation{id, field})
+		}
+	}
+	if raw := report[single]; single != "" && raw != nil {
+		id, ok := raw.(string)
+		if !ok {
+			return fmt.Errorf("%s investigation %s must be a captured source ID", phase, single)
+		}
+		if id != "" {
+			citations = append(citations, citation{id, single})
+		}
+	}
+	if len(citations) == 0 {
+		return nil
+	}
+	c, err := store.Read("")
+	if err != nil {
+		return err
+	}
+	for _, ref := range citations {
+		if _, captured := c.Sources[ref.id]; !captured {
+			return fmt.Errorf("investigator cited uncaptured source %q in %s", ref.id, ref.field)
+		}
 	}
 	return nil
 }

@@ -863,7 +863,7 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 	t.Parallel()
 	question := value.Map{
 		"text": "Does this ordering apply to the other call path?",
-		"kind": "boundary", "decisions": []string{"d-related"}, "proofs": []string{"code-exact"},
+		"kind": "boundary", "decisions": []string{"d-related"}, "proofs": []string{"code-exact", "area:ordering", "decision:d-related"},
 	}
 	tests := []struct {
 		name, phase            string
@@ -878,6 +878,19 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 		{name: "origins captured question", phase: "origins", fields: value.Map{
 			"sources": []string{"code-exact"}, "counterevidence": []string{"code-other"}, "questions": []any{question},
 		}},
+		{name: "origins typo in a captured commit citation", phase: "origins", fields: value.Map{
+			"sources": []string{"code-exact", "commit-22e942e3ad42c5c4e60aabd9b"}, "questions": []any{question},
+		}, wantError: `uncaptured source "commit-22e942e3ad42c5c4e60aabd9b" in sources`},
+		{name: "verify refuses uncaptured authority", phase: "verify", fields: value.Map{
+			"supported": true, "explanation": "Checked current scope.", "authority_source": "area:ordering",
+			"authority_quote": "Preserve ordering here.",
+		}, wantError: `uncaptured source "area:ordering" in authority_source`},
+		{name: "reconcile refuses uncaptured counterevidence", phase: "reconcile", fields: value.Map{
+			"counterevidence": []string{"commit-uncaptured"},
+		}, wantError: `uncaptured source "commit-uncaptured" in counterevidence`},
+		{name: "reconcile refuses uncaptured supersession source", phase: "reconcile", fields: value.Map{
+			"supersedes": []string{"d-earlier"}, "supersession_source": "missing-pr", "supersession_quote": "Replace the earlier choice.",
+		}, wantError: `uncaptured source "missing-pr" in supersession_source`},
 		{name: "verification retains a negative verdict", phase: "verify", fields: value.Map{
 			"supported": false, "explanation": "Current code does not support the constraint.", "questions": []any{question},
 		}},
@@ -922,6 +935,16 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 			loc := storage.Locations{Home: t.TempDir()}
 			checkout := t.TempDir()
 			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"code-exact", "code-other", "pr-exact", "pr-stale", "commit-22e942e3ad42c5c4e60aabd9"} {
+				if _, err := store.Capture(ctx, decisions.Source{ID: id, Kind: "comment", Author: "github:42",
+					CheckedAt: "2026-12-11T12:00:00Z", Stale: id == "pr-stale"}, []byte("Captured fixture proof: "+id)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			catalog, err := store.Read("")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -973,7 +996,7 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 					}
 					required = append(required, "two supported claims that cannot both hold for the same subject and applicable scope",
 						"Different labels for compatible roles can both be correct", "kind=intent for unresolved historical rationale",
-						"kind=boundary for uncertain applicability")
+						"kind=boundary for uncertain applicability", "Copy every character verbatim")
 					for _, phrase := range required {
 						if !strings.Contains(request.Agent.Instructions, phrase) {
 							return agents.Response{}, fmt.Errorf("missing %s instruction %q", tc.phase, phrase)
@@ -993,17 +1016,25 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 				t.Fatal("native result was not recorded", err)
 			}
 			path := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", native.TaskID+".json")
-			receipt, readErr := storage.Read(path)
-			if readErr != nil || value.Obj(receipt["result"])["text"] != string(text) {
-				t.Fatal("original text changed in the receipts", readErr)
+			receiptBytes, readErr := os.ReadFile(path)
+			receipt, decodeErr := value.Object(receiptBytes)
+			if readErr != nil || decodeErr != nil || value.Obj(receipt["result"])["text"] != string(text) {
+				t.Fatal("original text changed in the receipts", readErr, decodeErr)
 			}
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil {
 					t.Fatal("malformed or blocked result was accepted", report, err)
 				}
+				if strings.Contains(tc.wantError, "uncaptured source") {
+					checkRejectedInvestigationCitation(t, store, catalog, loc, checkout, tc.phase, input, payload, receipt)
+				}
 				investigator.Start.ReuseOnly = true
 				if reused, err := investigator.Investigate(ctx, tc.phase, input); err == nil || reused != nil || calls.Load() != 1 {
 					t.Fatal("invalid or incomplete report was retained as reusable completion", reused, err, calls.Load())
+				}
+				retainedBytes, err := os.ReadFile(path)
+				if err != nil || string(retainedBytes) != string(receiptBytes) {
+					t.Fatal("reuse check changed the immutable SDK receipt", err)
 				}
 				return
 			}
@@ -1022,6 +1053,35 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 				t.Fatal("retained report differs on reuse", reused, err, calls.Load())
 			}
 		})
+	}
+}
+
+func checkRejectedInvestigationCitation(t *testing.T, store *decisions.Store, before decisions.Catalog, loc storage.Locations, checkout, phase string, input, payload, receipt value.Map) {
+	t.Helper()
+	after, err := store.Read("")
+	if err != nil || decisions.Snapshot(after) != decisions.Snapshot(before) {
+		t.Fatal("invalid citation changed the decision catalog", err)
+	}
+	repoTasks, err := tasks.NewRepository(loc, store.Repository, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := repoTasks.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := tasks.Key(repoTasks.Subject, investigationID(phase, input), config.RepoDecisions, value.Map{})
+	entry := value.Obj(value.Obj(manifest["entries"])[key])
+	saved, err := repoTasks.Saved(entry)
+	if err != nil || entry["claim"] != nil || saved["status"] != "failed" || value.Obj(saved["normalized"])["complete"] != false {
+		t.Fatal("invalid citation became complete rather than retaining a failed attempt", err, saved["status"])
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
+	original, decodeErr := value.Object(raw)
+	result := value.Obj(receipt["result"])
+	if err != nil || decodeErr != nil || !value.Equal(original, payload) || !value.Equal(result["structured"], payload) ||
+		value.Obj(result["cost"])["status"] != "completed" {
+		t.Fatal("validation altered the returned original or the SDK receipt", err, decodeErr)
 	}
 }
 
@@ -1052,6 +1112,8 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 		{name: "Claude missing structured verdict", claude: true, text: raw, output: strings.Replace(structured, `"settled":true,`, "", 1), wantError: "settled boolean"},
 		{name: "Claude missing structured explanation", claude: true, text: raw, output: strings.Replace(structured, `"explanation":"The pinned test covers this branch.",`, "", 1), wantError: "nonempty explanation"},
 		{name: "Claude missing structured sources", claude: true, text: raw, output: strings.Replace(structured, `,"sources":["code-proof"]`, "", 1), wantError: "sources array"},
+		{name: "Claude refuses area locator in sources", claude: true, text: raw, output: strings.Replace(structured, `"code-proof"`, `"area:fixture"`, 1), wantError: `uncaptured source "area:fixture" in sources`},
+		{name: "Codex refuses unknown declared source", text: strings.Replace(raw, `"code-proof"`, `"missing-proof"`, 1), wantError: `uncaptured source "missing-proof" in sources`},
 		{name: "Claude oversize structured result", claude: true, text: raw, output: strings.Replace(structured, "Inspected the applicable call path.", strings.Repeat("x", decisions.PageBytes), 1), wantError: "output exceeds reserved 8 KB"},
 		{name: "Claude oversize raw text", claude: true, text: strings.Repeat("x", decisions.PageBytes+1), output: structured, wantError: "output exceeds reserved 8 KB"},
 	} {
@@ -1062,6 +1124,10 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 			checkout := t.TempDir()
 			store, err := decisions.New(loc, "github.com/o/r", checkout)
 			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Capture(ctx, decisions.Source{ID: "code-proof", Kind: "code", Author: "git-blob",
+				CheckedAt: "2026-12-11T12:00:00Z"}, []byte("Pinned boundary proof")); err != nil {
 				t.Fatal(err)
 			}
 			var calls atomic.Int32
@@ -1084,7 +1150,7 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
 			}
 			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
-			input := value.Map{"question": decisions.Question{ID: "q-boundary", Kind: "boundary", Text: "Does this apply to the other call path?", Proofs: []string{"code-proof"}}}
+			input := value.Map{"question": decisions.Question{ID: "q-boundary", Kind: "boundary", Text: "Does this apply to the other call path?", Proofs: []string{"code-proof", "area:fixture"}}}
 			report, err := investigator.Investigate(ctx, "boundary", input)
 			path := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", native.TaskID+".json")
 			original, readErr := os.ReadFile(path)
@@ -1095,6 +1161,10 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil {
 					t.Fatal("malformed or incomplete boundary report was accepted", report, err)
+				}
+				investigator.Start.ReuseOnly = true
+				if reused, err := investigator.Investigate(ctx, "boundary", input); err == nil || reused != nil || calls.Load() != 1 {
+					t.Fatal("invalid boundary work became reusable", reused, err, calls.Load())
 				}
 				return
 			}
