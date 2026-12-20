@@ -252,6 +252,13 @@ class FixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(FixtureError, "targeted test"):
             verify_restricted(status, prepared, calls, receipts, "codex", "sentinel")
         calls[-1]["selected_test_pass"] = True
+        with self.assertRaisesRegex(FixtureError, "targeted test with its receipt"):
+            verify_restricted(status, prepared, calls, receipts, "codex", "sentinel")
+        for invalid_hash in ("", "a" * 63, "A" * 64):
+            with self.subTest(receipt_hash=invalid_hash), self.assertRaisesRegex(FixtureError, "targeted test with its receipt"):
+                verify_restricted(status, prepared, calls[:-1] + [{**calls[-1], "receipt_hash": invalid_hash}],
+                                  receipts, "codex", "sentinel")
+        calls[-1]["receipt_hash"] = "a" * 64
         verify_restricted(status, prepared, calls, receipts, "codex", "sentinel")
         with self.assertRaisesRegex(FixtureError, "native validation-controller assignment"):
             verify_restricted(status, [{**prepared[0], "role": "implementation"}], calls, receipts, "codex", "sentinel")

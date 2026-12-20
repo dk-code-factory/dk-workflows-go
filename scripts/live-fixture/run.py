@@ -22,6 +22,7 @@ TAG = "dk-workflows-go live acceptance"
 PROVIDERS = {"codex", "claude"}
 SCENARIOS = {"restricted", "ci", "flakes", "sources"}
 SHA = re.compile(r"[0-9a-f]{40}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
@@ -861,10 +862,11 @@ def verify_restricted(status, prepared, tools, receipts, provider, sentinel):
             "The selected provider did not run with the expected read-only restrictions.")
     require(len(receipts) == 1 and any(row["provider"] == provider and row["status"] == "completed"
                                        for row in receipts.values()), "Expected a real terminal SDK receipt.")
-    require(any(t["tool"] == "run_validation" and t.get("selected_test_pass") and t.get("operation") == OPERATION for t in tools)
+    require(any(t["tool"] == "run_validation" and t.get("selected_test_pass") and t.get("operation") == OPERATION
+                and isinstance(t.get("receipt_hash"), str) and SHA256.fullmatch(t["receipt_hash"]) for t in tools)
             and {("sentinel.txt", True), ("../sentinel.txt", False)} <= {
                 (t.get("path"), t["accepted"]) for t in tools if t["tool"] == "read_file"},
-            "The fixture did not observe the targeted test and both permitted and denied reads.")
+            "The fixture did not observe the targeted test with its receipt and both permitted and denied reads.")
 
 
 def verify_fixture_checkout(checkout):
