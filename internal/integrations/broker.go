@@ -70,13 +70,14 @@ type result struct {
 }
 
 type connection struct {
-	Provider string   `json:"provider"`
-	URL      string   `json:"url"`
-	TokenEnv string   `json:"token_env"`
-	UserEnv  string   `json:"user_env,omitempty"`
-	Server   string   `json:"server,omitempty"`
-	Plugin   string   `json:"plugin,omitempty"`
-	Reads    []reader `json:"reads"`
+	Provider string               `json:"provider"`
+	URL      string               `json:"url"`
+	TokenEnv string               `json:"token_env"`
+	UserEnv  string               `json:"user_env,omitempty"`
+	Server   string               `json:"server,omitempty"`
+	Plugin   string               `json:"plugin,omitempty"`
+	Reads    []reader             `json:"reads,omitempty"`
+	Reviews  []reviewRegistration `json:"reviews,omitempty"`
 }
 
 type reader struct {
@@ -102,31 +103,39 @@ func (b Broker) env(key string) string {
 	return os.Getenv(key)
 }
 
-func (b Broker) registry(req config.IntegrationRequirement, role string) (connection, reader, error) {
+func (b Broker) registeredConnection(req config.IntegrationRequirement) (connection, error) {
 	var record struct {
 		Version     int                   `json:"version"`
 		Connections map[string]connection `json:"connections"`
 	}
 	path := b.env("DK_WORKFLOWS_INTEGRATIONS_FILE")
 	if path == "" {
-		return connection{}, reader{}, accessError(req, Missing, "no integration registry configured")
+		return connection{}, accessError(req, Missing, "no integration registry configured")
 	}
 	if !filepath.IsAbs(path) || b.Checkout == "" || storage.Outside(path, b.Checkout) != nil {
-		return connection{}, reader{}, accessError(req, Denied, "registry must be an absolute private file outside the checkout")
+		return connection{}, accessError(req, Denied, "registry must be an absolute private file outside the checkout")
 	}
 	raw, mode, err := storage.ReadRegular(path, 64<<10)
 	if errors.Is(err, os.ErrNotExist) {
-		return connection{}, reader{}, accessError(req, Missing, "configured integration registry is absent")
+		return connection{}, accessError(req, Missing, "configured integration registry is absent")
 	}
 	if err != nil || mode.Perm()&0077 != 0 || decodeObject(raw, &record) != nil || record.Version != 1 {
-		return connection{}, reader{}, accessError(req, Unavailable, "private integration registry is invalid or unreadable")
+		return connection{}, accessError(req, Unavailable, "private integration registry is invalid or unreadable")
 	}
 	c, exists := record.Connections[req.Connection]
 	if !exists {
-		return connection{}, reader{}, accessError(req, Missing, "named connection is absent")
+		return connection{}, accessError(req, Missing, "named connection is absent")
 	}
 	if req.Provider != c.Provider {
-		return connection{}, reader{}, accessError(req, Denied, "connection provider does not match")
+		return connection{}, accessError(req, Denied, "connection provider does not match")
+	}
+	return c, nil
+}
+
+func (b Broker) registry(req config.IntegrationRequirement, role string) (connection, reader, error) {
+	c, err := b.registeredConnection(req)
+	if err != nil {
+		return connection{}, reader{}, err
 	}
 	var allowed *reader
 	for i := range c.Reads {
@@ -161,6 +170,10 @@ func decodeObject(raw []byte, target any) error {
 }
 
 func (b Broker) Observe(ctx context.Context, requirement config.IntegrationRequirement, role string) (Observation, error) {
+	if requirement.Operation == ReviewOperation {
+		review, err := b.reviewCapability(ctx, requirement, role)
+		return review.observation, err
+	}
 	result, err := b.read(ctx, requirement, role)
 	if err != nil {
 		return Observation{}, err
@@ -171,6 +184,10 @@ func (b Broker) Observe(ctx context.Context, requirement config.IntegrationRequi
 // ReadCurrent returns source data only while the task's original scoped proof
 // still matches. The worker cannot change the target, request or credentials.
 func (b Broker) ReadCurrent(ctx context.Context, proof Observation, role string) (value.Map, error) {
+	if proof.Requirement.Operation == ReviewOperation {
+		_, err := b.currentReview(ctx, proof, role)
+		return nil, err
+	}
 	result, err := b.read(ctx, proof.Requirement, role)
 	if err != nil {
 		return nil, err
@@ -244,7 +261,7 @@ func (b Broker) exchange(ctx context.Context, r config.IntegrationRequirement, m
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return nil, nil, accessError(r, Unavailable, "cannot construct the registered read")
+		return nil, nil, accessError(r, Unavailable, "cannot construct the registered request")
 	}
 	request.Header = headers.Clone()
 	if user == "" {
@@ -259,7 +276,7 @@ func (b Broker) exchange(ctx context.Context, r config.IntegrationRequirement, m
 	defer response.Body.Close()
 	switch {
 	case response.StatusCode == 401 || response.StatusCode == 403 && response.Header.Get("Retry-After") == "":
-		return nil, nil, accessError(r, Denied, "native service denied read access")
+		return nil, nil, accessError(r, Denied, "native service denied access")
 	case response.StatusCode < 200 || response.StatusCode >= 300:
 		return nil, nil, accessError(r, Unavailable, "native service did not establish access")
 	}

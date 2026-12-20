@@ -28,6 +28,9 @@ func (r *Runtime) readinessCheckpoints(ctx context.Context, iteration Outcome, p
 			if !strings.HasPrefix(out.ID, prefix+"/") {
 				return errors.New("iteration outcome leaves its owning task scope")
 			}
+			if omittedConfiguredReview(out) {
+				return nil
+			}
 			row := value.Obj(rows[out.ID])
 			if row != nil {
 				if row["state"] != "succeeded" || row["result"] == nil {

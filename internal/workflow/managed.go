@@ -174,9 +174,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			if err != nil {
 				return Outcome{}, err
 			}
-			out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
-			out.NativeEvidence = value.Obj(value.Obj(native["invocation"])["native_result"])
-			out.Evidence = value.String(out.NativeReceipt["taskId"])
+			restoreReviewEvidence(&out, value.Obj(native["invocation"]))
 		}
 		if request.Validate != nil {
 			if err := request.Validate(out.Report); err != nil {
@@ -204,7 +202,19 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			request.implementation.ownedReads[path] = true
 		}
 	}
-	result, workErr := w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), request)
+	var result Outcome
+	var workErr error
+	var observations []byte
+	if value.Obj(captured.Components["go_external_review"]) != nil {
+		result, observations, workErr = w.executeExternalReview(ctx, request, captured, claim)
+		if result.Accepted && result.NativeReceipt == nil {
+			// Keep the original active claim. Explicit continuation will
+			// observe the same admission without another launch.
+			return result, workErr
+		}
+	} else {
+		result, workErr = w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), request)
+	}
 	result.Historical = request.ReviewerPhase != ""
 	if stopErr := checkDevelopmentStop(ctx, request); stopErr != nil {
 		result.Complete = false
@@ -213,7 +223,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if workErr == nil && result.Complete && request.Validate != nil {
 		workErr = request.Validate(result.Report)
 	}
-	if result.Accepted && !value.Text(result.NativeReceipt["taskId"]) {
+	if result.Accepted && len(observations) == 0 && !value.Text(result.NativeReceipt["taskId"]) {
 		return result, errors.Join(workErr, errors.New("accepted native work has no terminal receipt; original claim retained"))
 	}
 	// Capture again after native work. A concurrent change keeps the original
@@ -245,8 +255,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	} else if result.Complete {
 		status = "complete"
 	}
-	var observations []byte
-	if result.NativeReceipt != nil && value.Text(result.NativeReceipt["taskId"]) && result.Evidence == result.NativeReceipt["taskId"] {
+	if len(observations) == 0 && result.NativeReceipt != nil && value.Text(result.NativeReceipt["taskId"]) && result.Evidence == result.NativeReceipt["taskId"] {
 		binding, e := tasks.NativeBinding(fresh.Components, claim)
 		if e == nil {
 			binding["availability"], binding["tool_observations"], binding["passes"] = "available", false, []any{}
@@ -259,7 +268,13 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			if receiptErr == nil {
 				result.NativeEvidence = reference
 			}
-			binding["invocation"] = value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt, "native_result": reference}
+			root := value.Map{"handle": result.NativeReceipt["taskId"], "state": state, "output_sha256": value.Hash(result.Original), "receipt": result.NativeReceipt, "native_result": reference}
+			if receiptErr == nil && request.Role == "reviewer" && request.lifecycle != nil {
+				root["review"] = value.Map{"kind": "native", "provider": result.NativeReceipt["provider"], "agent": result.NativeReceipt["agent"],
+					"reviewer": request.Invocation.Skill, "handle": result.NativeReceipt["taskId"], "head": request.lifecycle.Pull.Head}
+				result.Review = value.Obj(root["review"])
+			}
+			binding["invocation"] = root
 			observations, e = value.Canonical(binding)
 			if e != nil {
 				return result, errors.Join(workErr, e)
@@ -471,9 +486,7 @@ func restoredTerminal(saved value.Map, id string) (Outcome, error) {
 		if err != nil {
 			return out, err
 		}
-		out.NativeReceipt = value.Obj(value.Obj(native["invocation"])["receipt"])
-		out.NativeEvidence = value.Obj(value.Obj(native["invocation"])["native_result"])
-		out.Evidence = value.String(out.NativeReceipt["taskId"])
+		restoreReviewEvidence(&out, value.Obj(native["invocation"]))
 	}
 	return out, nil
 }
@@ -587,8 +600,14 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		// Reviewers retain ordinary read-only captures even in an edit-capable workflow.
 		d.ReadOnly = true
 	}
+	external, err := externalReviewAssignment(ctx, d, request)
+	if err != nil {
+		return nil, err
+	}
 	execution := value.Map{}
-	if d.Execution != nil {
+	if external != nil {
+		execution = value.Obj(external["execution"])
+	} else if d.Execution != nil {
 		var e error
 		execution, e = d.Execution(request)
 		if e != nil {
@@ -604,26 +623,35 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 			return nil, e
 		}
 		settings = selected.Options
-		selectedBehavior, e := d.Config.Behavior(request.Invocation.Skill, request.BehaviorRole, d.Repository, d.Upstream, request.Invocation.Behavior, request.Invocation.Options)
-		if e != nil {
-			return nil, e
+		if external == nil {
+			selectedBehavior, e := d.Config.Behavior(request.Invocation.Skill, request.BehaviorRole, d.Repository, d.Upstream, request.Invocation.Behavior, request.Invocation.Options)
+			if e != nil {
+				return nil, e
+			}
+			behavior = value.Map{"role": selectedBehavior.Role, "fingerprint": selectedBehavior.Fingerprint}
 		}
-		behavior = value.Map{"role": selectedBehavior.Role, "fingerprint": selectedBehavior.Fingerprint}
 	}
-	files, e := tasks.Git(ctx, d.Directory, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	args := []string{"ls-files", "-z", "--cached"}
+	if external == nil {
+		args = append(args, "--others", "--exclude-standard")
+	}
+	files, e := tasks.Git(ctx, d.Directory, args...)
 	if e != nil {
 		return nil, e
 	}
 	// Repository read tools can inspect ignored files too. Their content is not
 	// part of the source capture below; conservatively refuse cache reuse rather
 	// than read potentially secret/generated ignored inputs into retained state.
-	ignored, e := tasks.Git(ctx, d.Directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
-	if e != nil {
-		return nil, e
+	hasIgnored := false
+	if external == nil {
+		ignored, e := tasks.Git(ctx, d.Directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+		if e != nil {
+			return nil, e
+		}
+		hasIgnored = len(ignored) != 0
+		cacheable = cacheable && !hasIgnored
 	}
-	hasIgnored := len(ignored) != 0
-	cacheable = cacheable && !hasIgnored
-	if cacheable {
+	if cacheable && external == nil {
 		// Git may skip an unreadable untracked directory with only a warning.
 		// Establish traversal ourselves before declaring the capture complete.
 		if e = filepath.WalkDir(d.Directory, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -734,6 +762,10 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		instructions = "Perform the assigned semantic leaf using the captured options and source evidence"
 	}
 	spec := value.Map{"repository": d.Store.Subject["repository"], "pr": d.Store.Subject["pr"], "task": value.Map{"id": request.ID, "instructions": instructions}, "skill": value.Map{"identity": identity, "resources": value.Map{"go_runtime": executable}}, "instructions": value.Map{}, "inputs": value.Map{"assignment": snapshot}, "options": value.Map{"invocation": invocation, "configured": settings}, "cacheable": cacheable, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}}}
+	if external != nil {
+		spec["go_external_review"] = external
+		spec["native_review"] = value.Map{"schema": 2, "required": true, "skill_version": external["version"], "passes": external["passes"]}
+	}
 	if d.Store.Subject["subject_kind"] == "repository" {
 		spec["subject_kind"] = "repository"
 		delete(spec, "pr")

@@ -470,6 +470,13 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			if value.String(claim["run"]) != o.Run || (claim["fingerprint"] == c.Fingerprint && value.String(claim["cycle"]) != o.Cycle) {
 				return errors.New("recovery must retain original run and unchanged-input cycle")
 			}
+			if value.Obj(value.Obj(entry["components"])["go_external_review"]) != nil {
+				if claim["fingerprint"] != c.Fingerprint || !value.Equal(entry["components"], c.Components) {
+					return errors.New("active external review requires its original captured work; preserve the claim")
+				}
+				result = value.Map{"action": "invoke", "claim": claim, "manifest": s.Manifest()}
+				return nil
+			}
 			attempts := value.List(entry["attempts"])
 			if len(attempts) == 0 {
 				return errors.New("damaged attempt history")
@@ -739,6 +746,9 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 		envelope := value.Map{"contract": Contract, "key": c.Key, "fingerprint": c.Fingerprint, "cacheable": claim["cacheable"], "provenance": claim["provenance"], "claim": claimID, "status": status, "original": base64.StdEncoding.EncodeToString(original), "original_sha256": value.Hash(original), "normalized": report}
 		if native != nil {
 			envelope["native_execution"] = native
+		}
+		if marker := value.Obj(claim["go_external_review"]); marker != nil {
+			envelope["go_external_review"] = marker
 		}
 		digest := value.MustDigest(envelope)
 		filename := digest + ".json"

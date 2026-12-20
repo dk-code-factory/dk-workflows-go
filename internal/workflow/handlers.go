@@ -259,7 +259,11 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 	head, base, target := inputSelected(request, "head"), inputSelected(request, "base"), inputSelected(request, "target")
 	// Consumed conversation snapshots carry all three pins. Their consistency
 	// remains strict even if individual pin fields were omitted from the binding.
-	if feedbackSelected {
+	review, err := externalReviewProof(request)
+	if err != nil {
+		return request, err
+	}
+	if feedbackSelected || review.Identity != "" {
 		head, base, target = true, true, true
 	}
 	pin, err := github.ObserveSelectedLifecycle(ctx, r.API, r.Repository, r.PR, head, base, target)

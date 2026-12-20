@@ -369,6 +369,9 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	if review, ok := spec["native_review"]; ok {
 		components["native_review"] = review
 	}
+	if review := value.Obj(spec["go_external_review"]); review != nil {
+		components["go_external_review"] = review
+	}
 	c = Capture{Key: Key(subject, value.String(task["id"]), value.String(skill["identity"]), options), Fingerprint: value.MustDigest(components), Components: components, Provenance: provenance, Subject: subject, Cacheable: cacheable}
 	if raw, ok := spec["go_checklist"]; ok {
 		c.Checklist = value.Obj(raw)

@@ -29,6 +29,9 @@ func cleanIncomingReview(outcomes []Outcome) error {
 	var visit func([]Outcome) error
 	visit = func(items []Outcome) error {
 		for _, out := range items {
+			if omittedConfiguredReview(out) {
+				continue
+			}
 			if !out.Complete || out.Error != "" || out.Report["complete"] != true || len(value.List(out.Report["blockers"])) > 0 || len(value.List(out.Report["findings"])) > 0 {
 				return errors.New("fork CI requires complete current review without findings or blockers")
 			}

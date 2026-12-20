@@ -119,7 +119,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		previous := append(prior[:len(prior):len(prior)], all...)
 		child = child.withControllerEvidence("previous", dependencyOutcomes(previous))
 		out, err := e.execute(integrateOutcomes(ctx, previous), child, ancestors)
-		out.Optional = !call.Required
+		out.Optional, out.configuredReview = !call.Required, true
 		if err != nil {
 			out.Error = err.Error()
 		}
@@ -271,8 +271,10 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 		}
 	}
 	out := aggregate(request.ID, outcomes)
-	if phase == "each_cycle" && len(outcomes) > 0 && err == nil {
-		out.currentReview = true
+	if phase == "each_cycle" && err == nil {
+		for _, candidate := range outcomes {
+			out.currentReview = out.currentReview || currentFixReview(candidate)
+		}
 	}
 	return out, err
 }
@@ -286,4 +288,9 @@ func hasReviewerPhase(groups [][]config.Invocation, phase string) bool {
 		}
 	}
 	return false
+}
+
+func omittedConfiguredReview(out Outcome) bool {
+	return out.configuredReview && out.Optional && !outcomeSatisfied(out) &&
+		len(value.List(out.Report["findings"])) == 0 && len(value.List(out.Report["blockers"])) == 0
 }

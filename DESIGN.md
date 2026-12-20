@@ -60,6 +60,17 @@ same role reaches tools, prompts, SDK agent names and retained input fingerprint
 Repository-decision selection uses these roles rather than skill-name matching.
 Go-only controller envelopes may omit roles because they never start agents.
 
+Configured external PR reviewers use the scoped integration registry and a fixed
+HTTPS review protocol. A read-only access observation precedes selection. The
+managed task retains one dispatch marker and observed handle in the existing
+claim and attempt, so recovery can read the same job without another charge.
+The terminal receipt binds the authenticated identity, exact PR and Git
+revisions, original request digest and immutable output. It enters the existing
+result envelope and completion gate. Optional omissions never establish
+coverage, and external findings still go through independent verification.
+The broker sends only the selected review instructions, registered options,
+bounded path selection and original identity and source pins.
+
 Reviewer schedules are a Go-only overlay on the pinned invocation schema; bundled
 upstream reference files stay unchanged. A reviewer may run at each selected
 review stage (default), once at run start, once at run end, or at both boundaries.

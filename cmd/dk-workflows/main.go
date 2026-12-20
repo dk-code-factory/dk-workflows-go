@@ -374,6 +374,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if len(spec) == 0 {
 			return errors.New("--spec required")
 		}
+		if _, external := spec["go_external_review"]; external {
+			return errors.New("external review evidence requires the managed reviewer controller")
+		}
 		c, e := tasks.CaptureSpec(ctx, spec)
 		if e != nil {
 			return e

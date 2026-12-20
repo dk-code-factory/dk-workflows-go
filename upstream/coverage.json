@@ -37,5 +37,5 @@
   "dk-workflows:dk-pr-iter": {"status":"partial","scope":"Go ownership/configured routing; downstream workflows retain their own incomplete controller coverage."},
   "dk-workflows:dk-pr-fix": {"status":"partial","scope":"Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers."},
   "dk-workflows:dk-pr-review": {"status":"partial","scope":"Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers."},
-  "dk-workflows:dk-pr-reviewers-run": {"status":"partial","scope":"Configured sequential/parallel scheduling. External reviewer plugin contracts and finding-verification publication gates remain."}
+  "dk-workflows:dk-pr-reviewers-run": {"status":"partial","scope":"Configured sequential/parallel native and scoped HTTPS external reviewers, historical boundary schedules, current-head terminal evidence and retained claim recovery. Default publication orchestration and live external service verification remain."}
 }
