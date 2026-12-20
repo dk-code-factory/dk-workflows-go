@@ -84,19 +84,35 @@ transport, evidence, or model failure stops the run. A recorded start without
 a response is not sent again. Inspect the private Go store to identify its
 original run. Continue a failed or blocked development run only after
 reviewing that run's retained state and supplying `--continue-workflow`.
+The standalone restricted command uses the remaining scenario timeout for
+repository preparation and the selected leaf. When that deadline expires,
+the driver cancels the Go process and gives it time to retain any terminal
+receipt.
 
 Keep the fixture state private. The controller's own receipts and transcripts
-live alongside `result.json` and can include dedicated fixture data. Share
-only reviewed evidence from fulfilled cells. No live provider, fixture GitHub,
-or source outcomes are included in the repository. The initial inventory
-records the current verification state.
+live alongside `result.json` and can include dedicated fixture data. Keep
+private runtime paths, transcripts, credentials and source endpoints out of
+shared results.
+
+## Verification inventory
+
+The December 20, 2026 live exercise used the synthetic [public fixture](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public)
+at base `a64a3a58a426c4e44b27c7334fb235e90c554290`. The first private fixture
+returned HTTP 403 for the GitHub branch rules read. The public fixture
+allowed the same read under the active account. Each result below describes
+the boundary it exercised.
 
 | Coverage | State |
 | --- | --- |
-| Explicit operator authorization, environment isolation, no replay after unconfirmed start, retained receipt and attempt checks | Offline driver tests |
-| Fixture Go source, regression test, tagged controller build and default build | Offline |
-| Codex and Claude live restrictions, selected test, publication recovery and real CI | Pending fixture and quota authorization |
-| Current and withdrawn flake evidence, current and refreshed documentation, missing and revoked connector | Pending dedicated GitHub and source fixture authorization |
+| Operator authorization, environment isolation, unconfirmed start, retained receipt and attempt checks | Offline driver tests passed. |
+| Fixture regression, tagged and default Go builds | Verified offline. The default build excludes the fixture hooks. |
+| Codex restricted assignment and selected test | The dedicated native runtime required sign-in. Its supported device and browser sign-in attempts ended without authentication. The restricted leaf and selected test remain unverified. |
+| Claude restricted assignment and selected test | Authenticated Sonnet and Haiku requests produced native repository-decision prerequisite receipts. The latest completed the area planning phase before the driver's previous command deadline interrupted discovery. The restricted leaf and selected test remain unverified. |
+| Live GitHub CI wait | `dk-ci` observed the same PR head `e3344cf92c4faa5cd05a7101689ff25862048106` while Actions attempt 2 was queued and reported its successful `Live fixture test` check after 22.2 seconds. [Actions attempt 2](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public/actions/runs/50590496554/attempts/2) |
+| Managed interruption and publication recovery | Live repair, the original draft response reconciliation and the final ready PR remain unverified for both providers. |
+| Current and withdrawn flake evidence | The Go controller identified the one failing fixture test at attempt 1, then reverified the maintainer declaration. After withdrawal, the same test, head and attempt remained failed and lost the flake classification. [Actions attempt 1](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public/actions/runs/50590496554/attempts/1) |
+| Live documentation and connector access | The production Go integration broker read a scoped HTTPS document and authenticated MCP resource. An unregistered connection returned `missing`. After a content change the old proof returned `needs-refresh`, and the new proof and unaffected connector were readable. Revoking that connector returned `permission-denied` for both retained and fresh reads. The scoped document remained readable. |
+| Native source review and same-run refresh | The first authenticated Claude source attempt stopped in repository-decision maintenance. The live reviewer baseline, same-run refresh and sibling reuse remain unverified. An offline workflow test covers same-run selective refresh. |
 
 Run the driver checks without network access.
 

@@ -1,6 +1,8 @@
 """Offline tests for the operator driver."""
 
 from pathlib import Path
+import signal
+import subprocess
 import tempfile
 import shutil
 from types import SimpleNamespace
@@ -73,6 +75,21 @@ class FixtureTests(unittest.TestCase):
             exercise.start("key", "example", "fixture")
         self.assertEqual(exercise.client.tool.call_count, 1)
         self.assertEqual(private_object(exercise.state_path)["workflows"]["key"], {"state": "start-intent"})
+
+    def test_standalone_uses_scenario_deadline_and_retains_timeout(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        exercise.cell.mkdir(parents=True, mode=0o700)
+        exercise.state = {"workflows": {}, "evidence": {}}
+        exercise.deadline = 900
+        with patch("run.time.monotonic", side_effect=[1, 902]), patch("run.subprocess.Popen") as start:
+            process = start.return_value
+            process.communicate.side_effect = [subprocess.TimeoutExpired("fixture", 899), (b"", None)]
+            process.returncode = 1
+            with self.assertRaisesRegex(FixtureError, "deadline expired"):
+                exercise.standalone_command("fixture", "run")
+            process.send_signal.assert_called_once_with(signal.SIGINT)
+            self.assertEqual([call.kwargs for call in process.communicate.call_args_list], [{"timeout": 899}, {"timeout": 12}])
+        self.assertEqual(private_object(exercise.state_path)["evidence"]["restricted_process"]["result"], "deadline")
 
     def test_targeted_success_requires_joined_selection_evidence(self):
         status = {"state": "succeeded", "result": {"report": {"summary": "sentinel"}}}

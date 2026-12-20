@@ -335,6 +335,34 @@ class Exercise:
         require(result.returncode == 0, f"Fixture {Path(argv[0]).name} command failed.")
         return result.stdout.decode()
 
+    def standalone_command(self, *argv):
+        # The original standalone assignment may need several retained native
+        # prerequisites. Keep it within the explicit scenario deadline, with
+        # a fixed grace for the Go host to cancel and retain terminal receipts.
+        started = time.monotonic()
+        timeout = self.deadline - started
+        require(timeout > 0, "Standalone native fixture deadline expired before launch.")
+        process = subprocess.Popen(argv, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+        timed_out = False
+        try:
+            stdout, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            process.send_signal(signal.SIGINT)
+            try:
+                process.communicate(timeout=12)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.stdout.close()
+                process.wait(timeout=5)
+        finally:
+            self.note("restricted_process", {"result": "deadline" if timed_out else "exited",
+                      "returncode": process.returncode, "seconds": round(time.monotonic() - started, 1)})
+        require(not timed_out, "Standalone native fixture deadline expired. Inspect the retained assignment before further action.")
+        require(process.returncode == 0, "Standalone native fixture command failed. Inspect the retained assignment.")
+        return stdout.decode()
+
     def github(self, endpoint):
         return json.loads(self.command("gh", "api", "--hostname", "github.com", endpoint))
 
@@ -440,7 +468,7 @@ class Exercise:
                        "role": "implementation", "validation": BASE_VALIDATION})
         status = {"state": "failed"}
         try:
-            result = json.loads(self.command(str(self.args.binary), "run", "--runtime", str(self.args.runtime),
+            result = json.loads(self.standalone_command(str(self.args.binary), "run", "--runtime", str(self.args.runtime),
                 "--directory", str(self.checkout), "--repository", self.repo, "--provider", self.args.provider,
                 "--model", self.model, "--input", str(request)))
             status = {"state": "succeeded" if result.get("complete") else "failed", "result": result}
