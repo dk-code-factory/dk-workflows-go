@@ -20,6 +20,15 @@ import (
 
 func TestReconciledProofCreatesIndependentAssessmentInOriginalCycle(t *testing.T) {
 	t.Parallel()
+	for _, mode := range []string{"recorded", "legacy", "legacy unrelated change", "legacy active claim"} {
+		t.Run(mode, func(t *testing.T) {
+			testAssessmentGeneration(t, mode)
+		})
+	}
+}
+
+func testAssessmentGeneration(t *testing.T, mode string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	loc := storage.Locations{Home: t.TempDir()}
@@ -70,8 +79,12 @@ func TestReconciledProofCreatesIndependentAssessmentInOriginalCycle(t *testing.T
 	calls := map[string]int{}
 	terminal := map[string]string{}
 	interrupt := false
+	provider := agents.Codex
+	if mode != "recorded" {
+		provider = agents.Claude
+	}
 	base := &SDKWorker{
-		Provider: agents.Codex, Model: "fixture-model", Config: config.Loader{Locations: loc},
+		Provider: provider, Model: "fixture-model", Config: config.Loader{Locations: loc},
 		Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
 			prompt, err := value.Object([]byte(request.Prompt))
 			if err != nil {
@@ -103,6 +116,12 @@ func TestReconciledProofCreatesIndependentAssessmentInOriginalCycle(t *testing.T
 				}
 			default:
 				return agents.Response{}, fmt.Errorf("unexpected phase %s", phase)
+			}
+			if provider == agents.Claude {
+				delete(report, "findings")
+				delete(report, "evidence")
+				raw, err := value.Canonical(report)
+				return agents.Response{Text: string(raw), Structured: raw}, err
 			}
 			raw, err := value.Canonical(report)
 			return agents.Response{Text: string(raw)}, err
@@ -144,6 +163,64 @@ func TestReconciledProofCreatesIndependentAssessmentInOriginalCycle(t *testing.T
 	originalReceipt, err := os.ReadFile(originalPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode != "recorded" {
+		// An old binary had already committed reconciliation and left the
+		// candidate provisional in verify, with the original task completed.
+		checkpoint, err = store.Update(ctx, "", func(c *decisions.Catalog) error {
+			c.Coverage.AssessmentGenerations = nil
+			if mode == "legacy unrelated change" {
+				h := c.Decisions[id]
+				h[len(h)-1].Scope.Statement = "Different current scope"
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkpointHash = decisions.Snapshot(checkpoint)
+	}
+	if mode == "legacy active claim" {
+		managed, err := tasks.NewRepository(loc, store.Repository, checkout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest, err := managed.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := tasks.Key(managed.Subject, initialID, config.RepoDecisions, value.Map{})
+		entry := value.Obj(value.Obj(manifest["entries"])[key])
+		components := value.Obj(entry["components"])
+		start := worker.Start
+		start.Fresh, start.Retry = true, true
+		started, err := managed.Start(ctx, tasks.Capture{
+			Key: key, Components: components, Fingerprint: value.MustDigest(components), Subject: managed.Subject,
+			Cacheable: true, Provenance: value.Map{},
+		}, start)
+		if err != nil || started["action"] != "invoke" {
+			t.Fatal("could not retain an original verification claim", err, started)
+		}
+		claim := value.Obj(started["claim"])
+		if _, err := controller.Bootstrap(ctx, "HEAD"); err == nil || !strings.Contains(err.Error(), "legacy verification claim still active") {
+			t.Fatal("legacy migration bypassed the original active claim", err)
+		}
+		manifest, err = managed.Read()
+		if err != nil || !value.Equal(value.Obj(value.Obj(manifest["entries"])[key])["claim"], claim) ||
+			calls["verify"] != 1 || calls["verify-successor"] != 0 {
+			t.Fatal("original claim or native calls changed", err, calls)
+		}
+		return
+	}
+	if mode == "legacy unrelated change" {
+		if _, err := controller.Bootstrap(ctx, "HEAD"); err == nil || !strings.Contains(err.Error(), "changed review inputs require a new cycle") {
+			t.Fatal("an unrelated decision change received a successor identity", err)
+		}
+		state, err := store.Read("")
+		if err != nil || state.Coverage.AssessmentGenerations[id] != "" || calls["verify-successor"] != 0 {
+			t.Fatal("unproven transition was retained or dispatched", err, calls)
+		}
+		return
 	}
 
 	interrupt = true
@@ -196,7 +273,8 @@ func TestReconciledProofCreatesIndependentAssessmentInOriginalCycle(t *testing.T
 		t.Fatal("original verification receipt changed", err)
 	}
 	history, err := store.Read(checkpointHash)
-	if err != nil || history.Coverage.AssessmentGenerations[id] != generation || history.Coverage.Candidates[id] != "verify" {
+	if err != nil || history.Coverage.AssessmentGenerations[id] != checkpoint.Coverage.AssessmentGenerations[id] ||
+		history.Coverage.Candidates[id] != "verify" {
 		t.Fatal("original transition checkpoint changed", err)
 	}
 	manifest, err = managed.Read()
