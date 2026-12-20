@@ -10,13 +10,25 @@ import (
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
+type deliveryLimitError struct {
+	code    string
+	message string
+}
+
+func (e *deliveryLimitError) Error() string { return e.message }
+
+var (
+	errDeliveryContextExhausted = &deliveryLimitError{"context_exhausted", "controller context delivery budget exhausted"}
+	errDeliveryPageTooLarge     = &deliveryLimitError{"tool_page_too_large", "controller tool response exceeds the 8 KB page limit"}
+)
+
 // DeliveryBudget bounds controller-delivered context, including schemas, tool
 // arguments/results, instructions and assignment bytes. Provider internals are
 // opaque. Output has a separate 8 KB reserve; denied delivery is charged too.
 type DeliveryBudget struct {
 	mu     sync.Mutex
 	used   int
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 }
 
 func (b *DeliveryBudget) admit(n int) error {
@@ -24,9 +36,9 @@ func (b *DeliveryBudget) admit(n int) error {
 	defer b.mu.Unlock()
 	if n < 0 || b.used+n > decisions.MaxContext-decisions.PageBytes {
 		if b.cancel != nil {
-			b.cancel()
+			b.cancel(errDeliveryContextExhausted)
 		}
-		return errors.New("controller context exhausted; resume in a fresh investigation")
+		return errDeliveryContextExhausted
 	}
 	b.used += n
 	return nil
@@ -50,9 +62,9 @@ func (b *DeliveryBudget) Wrap(t agents.Tool) agents.Tool {
 		}
 		if len(data) > decisions.PageBytes {
 			if b.cancel != nil {
-				b.cancel()
+				b.cancel(errDeliveryPageTooLarge)
 			}
-			return nil, errors.New("tool response exceeds 8 KB; request a smaller page")
+			return nil, errDeliveryPageTooLarge
 		}
 		if err := b.admit(len(data) + 128); err != nil {
 			return nil, err
@@ -61,7 +73,7 @@ func (b *DeliveryBudget) Wrap(t agents.Tool) agents.Tool {
 	}
 	return t
 }
-func boundAssignment(cfg *agents.AgentConfig, prompt string, cancel context.CancelFunc) error {
+func boundAssignment(cfg *agents.AgentConfig, prompt string, cancel context.CancelCauseFunc) error {
 	b := &DeliveryBudget{cancel: cancel}
 	initial := len(cfg.Instructions) + len(prompt)
 	if cfg.OutputSchema != nil {

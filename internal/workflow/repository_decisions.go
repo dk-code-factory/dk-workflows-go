@@ -254,6 +254,7 @@ func investigationResponseInstructions(phase string, structured bool) string {
 			phaseFields = "For a complete assessment provide supported and a nonempty explanation. Report supported=false when the constraint is unsupported. When establishing authority provide the exact authority_source and authority_quote."
 		}
 		phaseFields += " Set complete=true after independently checking current code, every rationale, and all required proof for this assignment and reporting the findings. A completed verification can find no authoritative statement. In that case omit authority_source and authority_quote and leave historical intent provisional, even when the current constraint is supported. Inspect current captured proof independently of any prior assessment. A new independent assessment may use the same proof when it is current and sufficient. Set complete=false if required evidence is inaccessible or the assigned verification or material report is unfinished."
+		phaseFields += " For a captured GitHub rationale or quotation, first call read_decision_statement with the exact captured source ID and offset 0. Follow next_offset until you have read the complete statement. When using it to establish authority, cite that same source ID and quote a relevant exact excerpt. Use read_decision_proof when the raw captured content or metadata is material to the assessment."
 	case "boundary":
 		phaseFields = "Include a top-level settled boolean, an explanation string, and a sources array."
 		if structured {

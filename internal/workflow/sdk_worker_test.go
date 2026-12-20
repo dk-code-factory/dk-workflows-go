@@ -202,25 +202,30 @@ func TestSDKCallbackFailureReturnsTerminal(t *testing.T) {
 
 func TestCanceledLeafCollectsTerminalAccounting(t *testing.T) {
 	t.Parallel()
-	started := make(chan struct{})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var recorded atomic.Int32
-	w := SDKWorker{Provider: agents.Claude, Directory: t.TempDir(), Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, Backend: leafBackend(func(ctx context.Context, _ agents.Request) (agents.Response, error) {
-		close(started)
-		<-ctx.Done()
-		time.Sleep(10 * time.Millisecond)
-		return agents.Response{}, ctx.Err()
-	}), OnResult: func(_ Request, result agents.Result) error {
-		if result.TaskID == "" || result.Cost.Status != "cancelled" {
-			return fmt.Errorf("missing terminal canceled receipt: %#v", result)
-		}
-		recorded.Add(1)
-		return nil
-	}}
-	go func() { <-started; cancel() }()
-	outcome, err := w.Execute(ctx, Request{ID: "canceled", Role: "assessor", Invocation: config.Invocation{Instructions: "Assess", Options: value.Map{}}})
-	if err == nil || !outcome.Accepted || outcome.Evidence == "" || recorded.Load() != 1 {
-		t.Fatal(outcome, err, recorded.Load())
+	for _, tc := range []struct{ source, status string }{{"parent", "cancelled"}, {"provider", "failed"}} {
+		t.Run(tc.source, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var recorded atomic.Int32
+			w := SDKWorker{Provider: agents.Claude, BoundedContext: true, Directory: t.TempDir(), Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, Backend: leafBackend(func(ctx context.Context, _ agents.Request) (agents.Response, error) {
+				if tc.source == "parent" {
+					cancel()
+					<-ctx.Done()
+					time.Sleep(10 * time.Millisecond)
+				}
+				return agents.Response{}, context.Canceled
+			}), OnResult: func(_ Request, result agents.Result) error {
+				if result.TaskID == "" || result.Cost.Status != tc.status {
+					return fmt.Errorf("expected %s terminal receipt: %#v", tc.status, result)
+				}
+				recorded.Add(1)
+				return nil
+			}}
+			outcome, err := w.Execute(ctx, Request{ID: "canceled", Role: "assessor", Invocation: config.Invocation{Instructions: "Assess", Options: value.Map{}}})
+			if !errors.Is(err, context.Canceled) || outcome.Report["delivery_diagnostic"] != nil ||
+				!outcome.Accepted || outcome.Evidence == "" || recorded.Load() != 1 {
+				t.Fatal(outcome, err, recorded.Load())
+			}
+		})
 	}
 }

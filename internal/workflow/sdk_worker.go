@@ -126,8 +126,8 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 	if err != nil {
 		return outcome, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	initialSetup, setupErr := w.repositorySetup(ctx, request)
 	if setupErr != nil {
 		return outcome, setupErr
@@ -183,6 +183,18 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 			result = terminal
 		}
 		e = errors.Join(e, terminalErr)
+	}
+	// The tool refusal can be lost when cancellation closes the native
+	// transport. Retain the controller's reason separately from SDK evidence.
+	var deliveryFailure *deliveryLimitError
+	if errors.As(context.Cause(ctx), &deliveryFailure) {
+		if !errors.Is(e, deliveryFailure) {
+			e = errors.Join(e, deliveryFailure)
+		}
+		outcome.Report = value.Map{
+			"complete": false, "findings": []any{}, "evidence": []any{},
+			"delivery_diagnostic": value.Map{"code": deliveryFailure.code, "message": deliveryFailure.message},
+		}
 	}
 	if result.TaskID == "" {
 		return outcome, errors.Join(e, errors.New("accepted native work has no terminal receipt; explicit recovery required"))
@@ -255,11 +267,11 @@ func (w *SDKWorker) Prepare(ctx context.Context, request Request) (agents.AgentC
 	}
 	return w.prepare(ctx, request, nil)
 }
-func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context.CancelFunc) (agents.AgentConfig, string, error) {
+func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context.CancelCauseFunc) (agents.AgentConfig, string, error) {
 	return w.prepareWithKnowledge(ctx, request, cancel, nil)
 }
 
-func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, cancel context.CancelFunc, cache *knowledgecache.Handle) (agents.AgentConfig, string, error) {
+func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, cancel context.CancelCauseFunc, cache *knowledgecache.Handle) (agents.AgentConfig, string, error) {
 	if err := ctx.Err(); err != nil {
 		return agents.AgentConfig{}, "", err
 	}
