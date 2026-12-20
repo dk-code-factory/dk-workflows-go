@@ -22,6 +22,8 @@ func (m *Manager) observeDevelopmentReadyStatus(ctx context.Context, r record, r
 	}
 	result["result"] = value.Clone(out)
 	projected := value.Obj(value.Obj(result["result"])["report"])
+	projected["ready_at_completion"] = true
+	projected["ready"] = nil
 	prior := value.Obj(ready["receipt"])
 	checked, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -35,6 +37,7 @@ func (m *Manager) observeDevelopmentReadyStatus(ctx context.Context, r record, r
 	if err == nil {
 		disposition = "stale"
 		p := pin.Pull
+		projected["observed_pr_draft"] = p.Draft
 		if !p.Draft && p.Head == prior["head"] && p.Base == prior["base"] && p.BaseTip == prior["target"] {
 			state, stateErr := github.ObserveDraftState(checked, api, p)
 			if stateErr != nil {
@@ -50,7 +53,7 @@ func (m *Manager) observeDevelopmentReadyStatus(ctx context.Context, r record, r
 		}
 	}
 	projected["readiness_observation"] = disposition
-	if disposition != "last_verified_head" {
+	if disposition == "stale" {
 		projected["ready"] = false
 		value.Obj(result["result"])["complete"] = false
 	}

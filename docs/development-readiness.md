@@ -25,7 +25,9 @@ unchanged selected work under its original budget.
 A confirmed external head, base or relevant input change invalidates readiness.
 The next workflow execution returns its own earlier ready transition to draft
 before admitting a new iteration. Temporarily unavailable observations block
-the current result until a later read. Status may show a last verified head.
+the current result until a later read. Status preserves `ready_at_completion`
+and its receipt and reports the observed GitHub draft state when available.
+Matching refs and timeline leave current `ready` unknown until a full resume.
 Closed and merged PRs stop the workflow.
 
 GitHub's ready and draft mutations accept a PR ID rather than an expected Git

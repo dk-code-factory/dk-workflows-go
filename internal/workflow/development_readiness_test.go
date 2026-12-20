@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -115,24 +117,38 @@ func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
 	draft := enableDraftFixture(x)
 	draft.lostReady = true
 	status, err := x.f.run(nil)
-	if err != nil || draft.ready != 1 || x.created["draft"] != false || iterationReport(status)["ready"] == true {
+	if err != nil || draft.ready != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] == true {
 		t.Fatal("lost mark-ready result was not retained as uncertain", status, err, draft)
 	}
 	old := value.Clone(x.f.calls)
 	status, err = x.f.run(&tasks.Continuation{})
-	if err != nil || draft.ready != 1 || iterationReport(status)["ready"] != true || status["state"] != "succeeded" || !value.Equal(old, x.f.calls) {
+	if err != nil || draft.ready != 1 || x.f.lastDevelop.Report["ready"] != true || status["state"] != "succeeded" || !value.Equal(old, x.f.calls) {
 		t.Fatal("original ready effect failed to reconcile", status, err, draft, x.f.calls)
 	}
 	draft.lostReady, draft.lostDraft = false, true
 	newHead := advanceDraftFixture(t, x)
 	status, err = x.f.run(&tasks.Continuation{})
-	if err != nil || draft.draft != 1 || x.created["draft"] != true || iterationReport(status)["ready"] == true {
+	if err != nil || draft.draft != 1 || x.created["draft"] != true || x.f.lastDevelop.Report["ready"] == true {
 		t.Fatal("external head did not invalidate and redraft before a new cycle", status, err, draft)
 	}
 	status, err = x.f.run(&tasks.Continuation{})
 	receipt := value.Obj(value.Obj(iterationReport(status)["readiness"])["receipt"])
-	if err != nil || draft.ready != 2 || draft.draft != 1 || x.created["draft"] != false || iterationReport(status)["ready"] != true || receipt["head"] != newHead {
+	if err != nil || draft.ready != 2 || draft.draft != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] != true || receipt["head"] != newHead {
 		t.Fatal("second iteration failed to establish exact current readiness", status, err, draft, receipt)
+	}
+	x.ci = func(head string) ([]any, []any, []any) {
+		checks, runs, jobs := fixtureRound(head, 2, false)
+		value.Obj(checks[0])["status"], value.Obj(checks[0])["conclusion"] = "in_progress", nil
+		value.Obj(runs[0])["status"], value.Obj(runs[0])["conclusion"] = "in_progress", nil
+		value.Obj(jobs[0])["status"], value.Obj(jobs[0])["conclusion"] = "in_progress", nil
+		return checks, runs, jobs
+	}
+	m := x.f.manager()
+	status, err = m.StatusContext(context.Background(), x.f.id)
+	closeIssueAlternativeManager(t, m)
+	projected := iterationReport(status)
+	if err != nil || projected["ready"] != nil || projected["ready_at_completion"] != true || projected["observed_pr_draft"] != false {
+		t.Fatal("status conflated prior readiness with the current same-head pending attempt", projected, err)
 	}
 	x.apiMutation = func(_ string, path string) error {
 		if strings.Contains(path, "/actions/runs") {
@@ -141,8 +157,14 @@ func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
 		return nil
 	}
 	status, err = x.f.run(&tasks.Continuation{})
-	if err != nil || draft.draft != 1 || x.created["draft"] != false || iterationReport(status)["ready"] == true {
+	if err != nil || draft.draft != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] == true {
 		t.Fatal("unavailable CI reads must suspend readiness without a draft transition", status, err, draft)
+	}
+	x.apiMutation = nil
+	draft.lostDraft = true
+	status, err = x.f.run(&tasks.Continuation{})
+	if err != nil || draft.draft != 2 || x.created["draft"] != true || x.f.lastDevelop.Report["ready"] == true {
+		t.Fatal("same-head pending rerun did not return the owned PR to draft", status, err, draft)
 	}
 }
 
@@ -171,7 +193,7 @@ func TestDevelopmentReadinessChecksPublishedLocalRepair(t *testing.T) {
 		return nil
 	}
 	status, err := x.f.run(nil)
-	if err != nil || repairs != 2 || draft.ready != 1 || iterationReport(status)["ready"] != true || x.created["draft"] != false {
+	if err != nil || repairs != 2 || draft.ready != 1 || x.f.lastDevelop.Report["ready"] != true || x.created["draft"] != false {
 		t.Fatal("failed candidate did not enter a later validated repair and ready transition", status, err, repairs, draft)
 	}
 	receipt := value.Obj(value.Obj(iterationReport(status)["readiness"])["receipt"])
@@ -182,5 +204,76 @@ func TestDevelopmentReadinessChecksPublishedLocalRepair(t *testing.T) {
 	parent, err := tasks.Git(context.Background(), x.remote, "show", value.String(receipt["head"])+"^:first.go")
 	if err != nil || string(parent) != brokenAnswer {
 		t.Fatal("the rejected candidate became a published ancestor", string(parent), err)
+	}
+}
+
+func TestDevelopmentReadinessHeadMovesDuringMarkReady(t *testing.T) {
+	t.Parallel()
+	x := smallFixFixture(t, "ci")
+	draft := enableDraftFixture(x)
+	var newHead string
+	draft.afterReady = func() error {
+		newHead = advanceDraftFixture(t, x)
+		return nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || newHead == "" || draft.ready != 1 || draft.draft != 1 || x.created["draft"] != true || x.f.lastDevelop.Report["ready"] == true {
+		t.Fatal("head movement during mutation did not return the PR to draft", status, err, draft)
+	}
+	draft.afterReady = nil
+	status, err = x.f.run(&tasks.Continuation{})
+	receipt := value.Obj(value.Obj(iterationReport(status)["readiness"])["receipt"])
+	if err != nil || draft.ready != 2 || draft.draft != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] != true || receipt["head"] != newHead {
+		t.Fatal("the competing head did not get its own ready transition", status, err, draft)
+	}
+}
+
+func TestDevelopmentReadinessRequiresNewScopedAnswerAfterHeadChange(t *testing.T) {
+	t.Parallel()
+	x := smallFixFixture(t, "ci")
+	draft := enableDraftFixture(x)
+	const quote = "Ask before marking this change ready."
+	x.f.requestText = "Implement https://github.com/o/r/issues/7. Ask before implementation changes. " + quote
+	x.f.additionalPolicies = []policies.Policy{{
+		ID: "ready-first-file", Source: policies.Source{Kind: "request", Quote: quote}, Instruction: quote,
+		Scope:          policies.Scope{Tasks: []string{"pr-iteration/readiness"}, Paths: []decisions.Selector{{Kind: "file", Path: "first.go"}}},
+		Interpretation: "structured",
+	}}
+	pending := func() policies.Question {
+		t.Helper()
+		state, err := policies.Read(context.Background(), x.f.last.Engine.Lifecycle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range state.Questions {
+			if q.Purpose == "action" && q.Scope.Boundary == "ready" && q.Answer == nil {
+				return q
+			}
+		}
+		t.Fatal("current ready authority did not request a scoped answer")
+		return policies.Question{}
+	}
+	status, err := x.f.run(nil)
+	if err != nil || x.created["draft"] != true || draft.ready != 0 || x.f.lastDevelop.Report["ready"] == true {
+		t.Fatal("readiness did not wait for original scoped authority", status, err, draft)
+	}
+	q := pending()
+	m := x.f.manager()
+	_, err = m.Answer(context.Background(), x.f.id, policies.Answer{Question: q.ID, Governing: q.Governing, Statement: "I authorize marking this exact revision ready.", Interpretation: "authorize marking this exact revision ready", Permit: true})
+	closeIssueAlternativeManager(t, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err = x.f.run(&tasks.Continuation{})
+	if err != nil || x.created["draft"] != false || draft.ready != 1 || x.f.lastDevelop.Report["ready"] != true {
+		t.Fatal("the exact scoped answer did not authorize readiness", status, err, draft)
+	}
+	advanceDraftFixture(t, x)
+	status, err = x.f.run(&tasks.Continuation{})
+	if err != nil || x.created["draft"] != true || draft.ready != 1 || draft.draft != 1 || x.f.lastDevelop.Report["ready"] == true {
+		t.Fatal("the previous answer authorized a different revision", status, err, draft)
+	}
+	if next := pending(); next.ID == q.ID || next.Scope.Evidence == q.Scope.Evidence {
+		t.Fatal("the new revision reused the original scoped question", next)
 	}
 }

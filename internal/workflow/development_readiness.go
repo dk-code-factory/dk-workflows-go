@@ -35,15 +35,18 @@ func (r *Runtime) readinessProjection(ctx context.Context, request Request, pin 
 	if err != nil || head != pin.Pull.Head {
 		return nil, errors.Join(err, errors.New("readiness requires the current published head in the owned checkout"))
 	}
-	tree, err := cleanCandidateTree(ctx, r.Directory, head)
-	if err != nil {
-		return nil, err
-	}
 	request, err = r.attachDevelopment(ctx, request)
 	if err != nil {
+		if errors.Is(err, errDevelopmentRequirementsChanged) {
+			err = errors.Join(errReadinessStale, err)
+		}
 		return nil, err
 	}
 	ciMode, err := r.developmentCIRound(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := cleanCandidateTree(ctx, r.Directory, head, !ciMode)
 	if err != nil {
 		return nil, err
 	}
@@ -114,10 +117,14 @@ func (r *Runtime) readinessProjection(ctx context.Context, request Request, pin 
 }
 
 // cleanCandidateTree binds the controller's in-place validation to committed
-// bytes. Staged or unstaged tracked changes and untracked inputs cannot be
-// represented as the accepted Git tree. They are left intact for recovery.
-func cleanCandidateTree(ctx context.Context, directory, head string) (string, error) {
-	state, err := tasks.Git(ctx, directory, "--no-replace-objects", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+// bytes. Local recipes can consume ignored files, so they matter for local
+// tree equivalence as well as staged, unstaged and untracked source changes.
+func cleanCandidateTree(ctx context.Context, directory, head string, localValidation bool) (string, error) {
+	args := []string{"--no-replace-objects", "status", "--porcelain=v1", "-z", "--untracked-files=normal"}
+	if localValidation {
+		args = append(args, "--ignored=matching")
+	}
+	state, err := tasks.Git(ctx, directory, args...)
 	if err != nil {
 		return "", err
 	}
@@ -250,6 +257,12 @@ func (r *Runtime) prepareReadinessTransition(ctx context.Context, request Reques
 	if approved["request"] == "" {
 		approved["request"] = request.ID
 	}
+	// Keep the completed selection while an exact human answer is pending.
+	// Preparing the journal records no dispatch intent or mutation.
+	prepared, err := journal.Prepare(ctx, kind, r.PR, expected, approved)
+	if err != nil {
+		return nil, err
+	}
 	consume, err := r.readinessPolicy(ctx, request, original, pin, kind, expected, approved)
 	if err != nil {
 		return nil, err
@@ -274,10 +287,6 @@ func (r *Runtime) prepareReadinessTransition(ctx context.Context, request Reques
 		}
 		return consume(ctx)
 	})
-	prepared, err := journal.Prepare(ctx, kind, r.PR, expected, approved)
-	if err != nil {
-		return nil, err
-	}
 	return journal.Execute(ctx, value.String(prepared["operation"]), p, false)
 }
 
@@ -296,7 +305,7 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 	if err != nil {
 		return Outcome{}, err
 	}
-	var verified []value.Map
+	var verified, prepared []value.Map
 	for _, op := range ops {
 		req := value.Obj(op["request"])
 		if req["kind"] != publication.MarkReady && req["kind"] != publication.ConvertToDraft {
@@ -320,13 +329,16 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 		if req["kind"] == publication.MarkReady && op["status"] == "verified" {
 			verified = append(verified, op)
 		}
+		if req["kind"] == publication.MarkReady && op["status"] == "prepared" {
+			prepared = append(prepared, req)
+		}
 	}
 	pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
 	if err != nil {
 		return Outcome{}, err
 	}
 	if pin.Pull.Draft {
-		return Outcome{}, nil
+		return r.resumePreparedReadiness(ctx, request, original, journal, pin, prepared)
 	}
 	state, err := github.ObserveDraftState(ctx, r.API, pin.Pull)
 	if err != nil {
@@ -376,6 +388,44 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 		return Outcome{}, err
 	}
 	return Outcome{}, errors.New("ready PR has no transition attributable to this development workflow")
+}
+
+func (r *Runtime) resumePreparedReadiness(ctx context.Context, request Request, original plugin.Input, journal publication.Journal, pin github.LifecyclePin, prepared []value.Map) (Outcome, error) {
+	if len(prepared) == 0 {
+		return Outcome{}, nil
+	}
+	state, err := github.ObserveDraftState(ctx, r.API, pin.Pull)
+	if err != nil {
+		return Outcome{}, err
+	}
+	current := publication.DraftExpected(pin, state)
+	child, err := r.developmentIterationRequest(request)
+	if err != nil {
+		return Outcome{}, err
+	}
+	for _, req := range prepared {
+		if !value.Equal(current, req["expected"]) {
+			continue
+		}
+		approved := value.Obj(req["approved"])
+		proof := value.Obj(approved["proof"])
+		live, err := r.readinessProjection(ctx, child, pin, value.Bool(proof["feedback"]))
+		if errors.Is(err, errReadinessStale) || err == nil && !value.Equal(live, proof) {
+			continue
+		}
+		if err != nil {
+			return Outcome{}, err
+		}
+		err = r.verifyReadinessCheckpoints(ctx, value.Obj(approved["checkpoints"]), child.ID)
+		if errors.Is(err, errReadinessStale) {
+			continue
+		}
+		if err != nil {
+			return Outcome{}, err
+		}
+		return r.dispatchDevelopmentReadiness(ctx, request, child, original, journal, pin, state, approved, value.Map{"pr": r.PR})
+	}
+	return Outcome{}, nil
 }
 
 func (r *Runtime) retainReadyDevelopment(ctx context.Context, request Request, iteration value.Map, operation value.Map) (Outcome, error) {
@@ -430,8 +480,12 @@ func (r *Runtime) markDevelopmentReady(ctx context.Context, request, child Reque
 	if err != nil {
 		return blocked, err
 	}
-	op, err := r.prepareReadinessTransition(ctx, child, original, journal, pin, state, publication.MarkReady,
-		value.Map{"proof": proof, "checkpoints": checkpoints})
+	return r.dispatchDevelopmentReadiness(ctx, request, child, original, journal, pin, state, value.Map{"proof": proof, "checkpoints": checkpoints}, report)
+}
+
+func (r *Runtime) dispatchDevelopmentReadiness(ctx context.Context, request, child Request, original plugin.Input, journal publication.Journal, pin github.LifecyclePin, state github.DraftState, approved, report value.Map) (Outcome, error) {
+	blocked := developmentBlocked(request, "readiness", value.Merge(value.Map{"ready": false, "iteration_complete": true}, report))
+	op, err := r.prepareReadinessTransition(ctx, child, original, journal, pin, state, publication.MarkReady, approved)
 	if err != nil {
 		var failure *publication.Diagnostic
 		if errors.As(err, &failure) && failure.Code == "publication_not_ready" {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -16,6 +17,10 @@ func (r *Runtime) validateBeforeFixPublication(ctx context.Context, request Requ
 	ciMode, err := r.developmentCIRound(ctx, request)
 	if err != nil || ciMode {
 		return nil, err
+	}
+	ignored, err := tasks.Git(ctx, r.Directory, "--no-replace-objects", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	if err != nil || len(ignored) != 0 {
+		return nil, errors.Join(err, errors.New("ignored files prevent exact local candidate validation"))
 	}
 	before, err := sourceEffectTree(ctx, r.Directory)
 	if err != nil {
@@ -123,7 +128,7 @@ func (r *Runtime) requireLocalFixPublication(ctx context.Context, request Reques
 	if err != nil || actual != head {
 		return errors.Join(err, errors.New("local published candidate head changed"))
 	}
-	if _, err = cleanCandidateTree(ctx, r.Directory, head); err != nil {
+	if _, err = cleanCandidateTree(ctx, r.Directory, head, true); err != nil {
 		return err
 	}
 	before, err := sourceEffectTree(ctx, r.Directory)

@@ -70,6 +70,8 @@ def check(report_dir):
             "TestFixCyclesSmallBugLocalAndCI",
             "TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush",
             "TestDevelopmentReadinessChecksPublishedLocalRepair",
+            "TestDevelopmentReadinessHeadMovesDuringMarkReady",
+            "TestDevelopmentReadinessRequiresNewScopedAnswerAfterHeadChange",
             "TestFixCyclesHistoricalReviewCannotCompleteIteration",
             "TestFixCyclePublicationUsesCurrentReviewedHead",
             "TestFixCyclesHistoricalFindingsRepairAndResume",

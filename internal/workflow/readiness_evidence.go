@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -89,6 +90,10 @@ func (r *Runtime) verifyReadinessCheckpoints(ctx context.Context, refs value.Map
 		consumed := value.Obj(row["consumed"])
 		if key := value.String(consumed["managed_key"]); key != "" {
 			if err = r.Effects.ValidateOriginal(key, value.Obj(row["native_result"]), value.String(consumed["completion_contract"])); err != nil {
+				return err
+			}
+		} else if consumed["native_receipt_required"] == true {
+			if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, id, accepted.NativeEvidence); err != nil {
 				return err
 			}
 		}

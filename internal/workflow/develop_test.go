@@ -70,6 +70,7 @@ type issueAlternativeFixture struct {
 	dir, runtime, id, body, fail, mode string
 	calls                              map[string]int
 	last                               *Runtime
+	lastDevelop                        Outcome
 	observed                           map[string]value.Map
 }
 
@@ -453,6 +454,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		out, runErr := r.Develop(ctx, Request{ID: id, Invocation: config.Invocation{Skill: config.DevelopSkill, Instructions: in.Request, Agent: in.Agent}, Inputs: in.Inputs, Validation: in.Validation, ValidationProfile: in.SelectedValidation, DecisionPolicies: in.SelectedPolicies}, func(ctx context.Context) (value.Map, error) {
 			return plugin.CurrentDevelopment(ctx, f.loc, id, f.api())
 		})
+		f.lastDevelop = out
 		if f.afterDevelop != nil {
 			if err := f.afterDevelop(r, out); err != nil {
 				return nil, errors.Join(runErr, err)

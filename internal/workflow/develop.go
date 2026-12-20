@@ -30,6 +30,9 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			return Outcome{}, err
 		}
 		if outcome, err := r.reconcileReadiness(ctx, request, original); outcome.Complete || err != nil {
+			if err != nil && outcome.Report == nil {
+				outcome = developmentBlocked(request, "readiness", value.Map{"pr": r.PR, "ready": false})
+			}
 			return outcome, plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, err)
 		}
 	}
@@ -629,6 +632,8 @@ func developmentApproach(compared value.Map, choice string) (string, error) {
 // DevelopmentAlternatives is consumed by the actual PR routing controller. It
 // follows the manifest's origin reference without moving task keys or treating
 // historical alternatives as fresh CI, implementation alignment or permission.
+var errDevelopmentRequirementsChanged = errors.New("development requirements changed; resume the original alternatives with explicit reassessment")
+
 func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error) {
 	if r.PR == "" {
 		return nil, nil
@@ -680,7 +685,7 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 		return nil, err
 	}
 	if value.MustDigest(current) != proof["requirements"] {
-		return nil, errors.New("development requirements changed; resume the original alternatives with explicit reassessment")
+		return nil, errDevelopmentRequirementsChanged
 	}
 	if err = historical.RequireDevelopmentAlternatives(ctx, value.String(origin["request"]), value.String(proof["requirements"])); err != nil {
 		return nil, err
