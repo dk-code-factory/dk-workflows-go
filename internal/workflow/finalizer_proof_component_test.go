@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,13 +82,12 @@ func newFinalizerProofFixture(t *testing.T) *finalizerProofFixture {
 	return f
 }
 
-func (f *finalizerProofFixture) prove(t *testing.T, request Request) (value.Map, Outcome, error) {
-	t.Helper()
-	out, err := f.runtime.Engine.execute(context.Background(), request, nil)
+func (f *finalizerProofFixture) prove(ctx context.Context, request Request) (value.Map, Outcome, error) {
+	out, err := f.runtime.Engine.execute(ctx, request, nil)
 	if err != nil {
 		return nil, out, err
 	}
-	return f.runtime.verifySemanticOutput(context.Background(), request, out, "Check the selected producer contract.")
+	return f.runtime.verifySemanticOutput(ctx, request, out, "Check the selected producer contract.")
 }
 
 func descriptionComponentRequest() Request {
@@ -120,7 +120,7 @@ func TestFinalizerProofSelectedContractAndIndependentVerification(t *testing.T) 
 					t.Fatal("verifier lost selected producer criteria", request)
 				}
 			}
-			proof, _, err := f.prove(t, descriptionComponentRequest())
+			proof, _, err := f.prove(context.Background(), descriptionComponentRequest())
 			if !seen || verified && (err != nil || len(proof) == 0) || !verified && (err == nil || proof != nil) {
 				t.Fatal(proof, err, seen)
 			}
@@ -132,7 +132,7 @@ func TestFinalizerProofRestartAndScopedFreshness(t *testing.T) {
 	t.Parallel()
 	f := newFinalizerProofFixture(t)
 	request := descriptionComponentRequest()
-	proof, _, err := f.prove(t, request)
+	proof, _, err := f.prove(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestFinalizerProofRestartAndScopedFreshness(t *testing.T) {
 		if err := f.runtime.validateSemanticProof(context.Background(), proof); err != nil {
 			t.Fatal("reopened proof rejected", err)
 		}
-		if _, _, err := f.prove(t, request); err != nil || !value.Equal(calls, f.calls) {
+		if _, _, err := f.prove(context.Background(), request); err != nil || !value.Equal(calls, f.calls) {
 			t.Fatal("reopen repeated semantic work", err, calls, f.calls)
 		}
 	}
@@ -168,17 +168,115 @@ func TestFinalizerProofRestartAndScopedFreshness(t *testing.T) {
 	}
 }
 
+func TestFinalizerProofDescriptionMetadataRefreshReusesReply(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFinalizerProofFixture(t)
+	r := f.runtime
+	r.PR = "https://github.com/o/r/pull/9"
+	head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	pull := handlerPull(head)
+	pull["number"], pull["html_url"] = 9, r.PR
+	pull["title"], pull["body"] = "Original", "Fixes #7\n"
+	comment := value.Map{"id": 101, "body": "Please explain this change.", "html_url": r.PR + "#issuecomment-101", "user": value.Map{"login": "reviewer"}}
+	r.API = decisionAPI(func(_ context.Context, method, path string, input value.Map) (any, error) {
+		switch method + " " + path {
+		case "GET repos/o/r/pulls/9":
+			return value.Clone(pull), nil
+		case "GET repos/o/r/git/ref/heads/topic":
+			return value.Map{"object": value.Map{"sha": head}}, nil
+		case "GET repos/o/r/git/ref/heads/main":
+			return value.Map{"object": value.Map{"sha": base}}, nil
+		case "GET repos/o/r/issues/9/comments?per_page=100&page=1":
+			return []any{comment}, nil
+		case "GET repos/o/r/pulls/9/reviews?per_page=100&page=1", "GET repos/o/r/pulls/9/comments?per_page=100&page=1":
+			return []any{}, nil
+		case "POST graphql":
+			if strings.Contains(value.String(input["query"]), "reviewThreads(first:") {
+				connection := value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}
+				pr := value.Map{"url": r.PR, "headRefOid": head, "reviewThreads": connection}
+				return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": pr}}}, nil
+			}
+		}
+		return nil, fmt.Errorf("unexpected feedback API request: %s %s", method, path)
+	})
+	r.Engine.BeforeLeaf = r.RefreshStageContext
+
+	description := descriptionComponentRequest()
+	description.Inputs["description_feedback"] = []any{}
+	*description.Binding.Inputs = append(*description.Binding.Inputs, "description_feedback")
+	reply := Request{ID: "reply/finalizer", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-feedback-reply"}, Binding: &StageBinding{Paths: description.Binding.Paths}, Inputs: value.Map{}}
+	policy, err := r.feedbackPolicy(reply.Invocation.Skill, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinator := feedbackCoordinator{
+		execute: func(ctx context.Context, request Request) (Outcome, error) {
+			return r.Engine.execute(ctx, request, nil)
+		},
+		verify: r.verifySemanticOutput,
+	}
+	proveReply := func(ctx context.Context) value.Map {
+		t.Helper()
+		items, err := r.currentFeedbackItems(ctx)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("expected one current feedback item: %v, %v", items, err)
+		}
+		out, err := coordinator.run(ctx, reply, true, policy, items)
+		answers := value.List(out.Report["feedback_answers"])
+		if err != nil || !out.Complete || len(answers) != 1 {
+			t.Fatalf("expected one verified reply: %v, %v", out, err)
+		}
+		return value.Obj(value.Obj(answers[0])["proof"])
+	}
+	firstDescription, _, err := f.prove(ctx, description)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstReply := proveReply(ctx)
+
+	pull["body"] = "Fixes #7\n\nMaintainer notes."
+	if err := r.validateSemanticProof(ctx, firstDescription); err == nil || !strings.Contains(err.Error(), "consumed inputs changed") {
+		t.Fatalf("old description proof survived external metadata edit: %v", err)
+	}
+	retry := tasks.WithContinuation(ctx, tasks.Continuation{Retry: true})
+	refreshed, _, err := f.prove(retry, description)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignment, _, err := r.validatedSemanticOutput(ctx, refreshed)
+	if err != nil || !value.Equal(value.Obj(value.Obj(assignment["inputs"])["description_current"])["body"], pull["body"]) {
+		t.Fatalf("refreshed description proof did not consume the external edit: %v, %v", assignment, err)
+	}
+	if secondReply := proveReply(retry); !value.Equal(firstReply, secondReply) {
+		t.Fatalf("metadata edit changed the unchanged reply proof: %v, %v", firstReply, secondReply)
+	}
+	if err := r.validateSemanticProof(ctx, firstReply); err != nil {
+		t.Fatalf("unchanged reply proof lost authority: %v", err)
+	}
+	replyID := reply.ID + "/feedback-item/" + value.MustDigest("comments:101")
+	wantCalls := map[string]int{
+		description.ID: 2,
+		description.ID + "/finalizer-verification": 2,
+		replyID:                             1,
+		replyID + "/finalizer-verification": 1,
+	}
+	if !value.Equal(f.calls, wantCalls) {
+		t.Fatalf("unexpected producer or verifier calls: got %v, want %v", f.calls, wantCalls)
+	}
+}
+
 func TestFinalizerProofCannotBorrowAnotherProducer(t *testing.T) {
 	t.Parallel()
 	f := newFinalizerProofFixture(t)
 	first := descriptionComponentRequest()
-	proof, _, err := f.prove(t, first)
+	proof, _, err := f.prove(context.Background(), first)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second := first
 	second.ID = "another-description/work"
-	other, _, err := f.prove(t, second)
+	other, _, err := f.prove(context.Background(), second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +305,7 @@ func TestFinalizerProofRejectsDamagedReferences(t *testing.T) {
 		t.Run(damage, func(t *testing.T) {
 			t.Parallel()
 			f := newFinalizerProofFixture(t)
-			proof, _, err := f.prove(t, descriptionComponentRequest())
+			proof, _, err := f.prove(context.Background(), descriptionComponentRequest())
 			if err != nil {
 				t.Fatal(err)
 			}

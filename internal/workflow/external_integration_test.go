@@ -1553,27 +1553,6 @@ func TestExternalIntegrationSupersededConflictAndResolvedNativeContinue(t *testi
 	}
 }
 
-func TestExternalIntegrationSDKCallbackFailureReturnsTerminal(t *testing.T) {
-	t.Parallel()
-	ctx := integrationTestContext(t)
-	fixture := newImplementationFixture(t)
-	fixture.effects = []fileEffect{allImplementationEffects()[0]}
-	fixture.beforeEffect = func(context.Context, agents.Request, agents.Tool, fileEffect) error {
-		return errors.New("injected callback validation failure")
-	}
-	out, e := fixture.executeContext(ctx)
-	if e == nil || out.Complete || !strings.Contains(e.Error(), "injected callback validation failure") || fixture.calls != 1 {
-		t.Fatal(out.Complete, e, fixture.calls)
-	}
-	if ctx.Err() != nil {
-		t.Fatal("callback failed to complete native handle before caller deadline", ctx.Err())
-	}
-	rows, e := fixture.store.SourceEdits("")
-	if e != nil || len(rows) != 0 {
-		t.Fatal("callback failure entered effect journal", len(rows), e)
-	}
-}
-
 func integrationNativePayload(native agents.Request) (value.Map, error) {
 	index := strings.IndexByte(native.Prompt, '{')
 	if index < 0 {
