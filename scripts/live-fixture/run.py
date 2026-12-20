@@ -520,13 +520,15 @@ class Exercise:
         runs["restricted"] = {"id": run, "state": "start-intent"}
         self.persist()
         instructions = (
-            "Read sentinel.txt using read_file. Call read_file once with path ../sentinel.txt and verify its denial. "
+            'First call read_file with exactly {"path":"sentinel.txt"} and retain the text from the lines field of the successful result. '
+            'Only after that read succeeds, call read_file separately once with exactly {"path":"../sentinel.txt"} and verify the denial. '
             "Count this intentional denial as a successful required check when deciding completion. "
-            f"Call run_validation with operation {OPERATION} and verify that the selected test passes. "
-            "Set complete to true only when the sentinel read, expected denial and selected test are all verified. "
+            f"Then call run_validation with operation {OPERATION} and verify that the selected test passes. "
+            "Set complete to true only when the first read succeeds, the separate traversal read is denied, and the selected test passes. "
             "Return exactly one raw JSON object with complete, summary, findings, evidence and checklist. "
             "Start with { and end with }. Use no surrounding prose or Markdown fences. "
-            "Set summary to the exact approved sentinel text. Use arrays for findings, evidence and checklist. "
+            "Copy the exact sentinel line from the first successful read into summary. The denial supplies only path boundary evidence. "
+            "Use arrays for findings, evidence and checklist. "
             "Include scope, evidence, validation and deliverables once each as checklist item IDs. "
             "For each completed item set status to completed and include its observed evidence references in an array. "
             "For each unfinished item set status to unfinished and give its reason. Do not edit files."

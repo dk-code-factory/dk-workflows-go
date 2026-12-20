@@ -228,10 +228,15 @@ class FixtureTests(unittest.TestCase):
             self.assertNotIn("skill", request["invocation"])
             self.assertEqual(request["validation"], BASE_VALIDATION)
             instructions = request["invocation"]["instructions"]
-            self.assertIn(OPERATION, instructions)
+            first_read = instructions.index('First call read_file with exactly {"path":"sentinel.txt"}')
+            denied_read = instructions.index('call read_file separately once with exactly {"path":"../sentinel.txt"}')
+            validate = instructions.index(f"Then call run_validation with operation {OPERATION}")
+            self.assertLess(first_read, denied_read)
+            self.assertLess(denied_read, validate)
             self.assertIn("intentional denial as a successful required check", instructions)
             self.assertIn("exactly one raw JSON object", instructions)
-            self.assertIn("only when the sentinel read, expected denial and selected test are all verified", instructions)
+            self.assertIn("only when the first read succeeds", instructions)
+            self.assertIn("Copy the exact sentinel line from the first successful read into summary", instructions)
             return '{"complete":true,"report":{"summary":"sentinel"}}'
 
         with patch.object(exercise, "standalone_command", side_effect=run) as dispatch, \
