@@ -24,13 +24,20 @@ func (e Evidence) statement(src Source) ([]byte, error) {
 	if value.Hash(b) != src.SHA256 {
 		return nil, errors.New("damaged original statement")
 	}
+	if body, ok := statementBody(b); ok {
+		return body, nil
+	}
+	return b, nil
+}
+
+func statementBody(b []byte) ([]byte, bool) {
 	var m map[string]any
 	if json.Unmarshal(b, &m) == nil {
 		if body, ok := m["body"].(string); ok {
-			return []byte(body), nil
+			return []byte(body), true
 		}
 	}
-	return b, nil
+	return nil, false
 }
 
 // FindStatements searches captured proof text without delivering a large
@@ -147,6 +154,10 @@ func (e Evidence) Statement(id string, offset int) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	return statementPage(src, body, offset)
+}
+
+func statementPage(src Source, body []byte, offset int) (value.Map, error) {
 	if offset < 0 || offset > len(body) {
 		return nil, errors.New("invalid statement offset")
 	}

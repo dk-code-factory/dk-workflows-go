@@ -25,21 +25,50 @@ type Evidence struct {
 }
 
 func (e Evidence) Proof(id string, offset int) (value.Map, error) {
-	c, err := e.Store.Read("")
+	src, data, err := e.readProof(id)
 	if err != nil {
 		return nil, err
+	}
+	return proofPage(src, data, offset)
+}
+
+// VerificationProof defaults to the exact statement and its captured source
+// metadata when repository GitHub evidence has a body. Raw offsets refer to
+// the original object, and statement offsets refer to the decoded body.
+func (e Evidence) VerificationProof(id string, offset int, raw bool) (value.Map, error) {
+	src, data, err := e.readProof(id)
+	if err != nil {
+		return nil, err
+	}
+	_, repository, _ := strings.Cut(e.Store.Repository, "/")
+	if !raw && src.Kind != "code" && strings.HasPrefix(strings.ToLower(src.Endpoint), "repos/"+repository+"/") {
+		if body, ok := statementBody(data); ok {
+			return statementPage(src, body, offset)
+		}
+	}
+	return proofPage(src, data, offset)
+}
+
+func (e Evidence) readProof(id string) (Source, []byte, error) {
+	c, err := e.Store.Read("")
+	if err != nil {
+		return Source{}, nil, err
 	}
 	src, ok := c.Sources[id]
 	if !ok {
-		return nil, errors.New("unknown proof source")
+		return Source{}, nil, errors.New("unknown proof source")
 	}
 	b, err := os.ReadFile(filepath.Join(e.Store.Root, "proofs", src.SHA256))
 	if err != nil {
-		return nil, err
+		return Source{}, nil, err
 	}
 	if value.Hash(b) != src.SHA256 {
-		return nil, errors.New("damaged proof")
+		return Source{}, nil, errors.New("damaged proof")
 	}
+	return src, b, nil
+}
+
+func proofPage(src Source, b []byte, offset int) (value.Map, error) {
 	if offset < 0 || offset > len(b) {
 		return nil, errors.New("invalid source offset")
 	}

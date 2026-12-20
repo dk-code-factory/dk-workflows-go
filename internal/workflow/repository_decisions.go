@@ -83,7 +83,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		if phase == "semantic-search" {
 			return nil, nil
 		}
-		return append(EvidenceTools(collector), DecisionTools(w.Locations, w.Directory, decisions.ReadContext{Repository: w.Store.Repository, Upstream: upstream, PR: w.PR, Policy: &w.Store.Policy})...), nil
+		return append(evidenceTools(collector, phase == "verify"), DecisionTools(w.Locations, w.Directory, decisions.ReadContext{Repository: w.Store.Repository, Upstream: upstream, PR: w.PR, Policy: &w.Store.Policy})...), nil
 	}
 	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
 	request.Invocation.Agent = w.Agent
@@ -254,7 +254,7 @@ func investigationResponseInstructions(phase string, structured bool) string {
 			phaseFields = "For a complete assessment provide supported and a nonempty explanation. Report supported=false when the constraint is unsupported. When establishing authority provide the exact authority_source and authority_quote."
 		}
 		phaseFields += " Set complete=true after independently checking current code, every rationale, and all required proof for this assignment and reporting the findings. A completed verification can find no authoritative statement. In that case omit authority_source and authority_quote and leave historical intent provisional, even when the current constraint is supported. Inspect current captured proof independently of any prior assessment. A new independent assessment may use the same proof when it is current and sufficient. Set complete=false if required evidence is inaccessible or the assigned verification or material report is unfinished."
-		phaseFields += " For a captured GitHub rationale or quotation, first call read_decision_statement with the exact captured source ID and offset 0. Follow next_offset until you have read the complete statement. When using it to establish authority, cite that same source ID and quote a relevant exact excerpt. Use read_decision_proof when the raw captured content or metadata is material to the assessment."
+		phaseFields += " Read assigned proof handles first with read_decision_proof using the exact captured source ID and offset 0. The default view of a captured GitHub statement is its exact body with source metadata and both hashes. Follow next_offset until you have read the complete proof in the selected view. When using a statement to establish authority, cite that same source ID and quote a relevant exact excerpt. Start again at offset 0 with raw=true only when the original GitHub object is material. Collect additional evidence when needed, including current proof for a stale source replacement."
 	case "boundary":
 		phaseFields = "Include a top-level settled boolean, an explanation string, and a sources array."
 		if structured {
@@ -579,6 +579,10 @@ func ReadDecisionTool(ctx context.Context, loc storage.Locations, base *SDKWorke
 }
 
 func EvidenceTools(e decisions.Evidence) []agents.Tool {
+	return evidenceTools(e, false)
+}
+
+func evidenceTools(e decisions.Evidence, verify bool) []agents.Tool {
 	str := map[string]any{"type": "string"}
 	integer := map[string]any{"type": "integer", "minimum": 0}
 	makeTool := func(name, desc string, props map[string]any, required []string, fn func(context.Context, value.Map) (value.Map, error)) agents.Tool {
@@ -590,10 +594,28 @@ func EvidenceTools(e decisions.Evidence) []agents.Tool {
 			return fn(ctx, m)
 		}}
 	}
+	proofFields := map[string]any{"id": str, "offset": integer}
+	proofDescription := "Read up to 3 KB of exact captured proof bytes; follow next_offset."
+	readProof := func(_ context.Context, m value.Map) (value.Map, error) {
+		return e.Proof(value.String(m["id"]), value.Int(m["offset"]))
+	}
+	if verify {
+		proofFields["raw"] = map[string]any{"type": "boolean"}
+		proofDescription = "Read exact captured proof in 3 KB pages. GitHub statements default to their exact body with captured source metadata and hashes. Use raw=true for the original object when material. Begin at offset 0 and follow next_offset with the same raw setting."
+		readProof = func(_ context.Context, m value.Map) (value.Map, error) {
+			var raw bool
+			if flag, present := m["raw"]; present {
+				var ok bool
+				raw, ok = flag.(bool)
+				if !ok {
+					return nil, errors.New("raw proof selector must be boolean")
+				}
+			}
+			return e.VerificationProof(value.String(m["id"]), value.Int(m["offset"]), raw)
+		}
+	}
 	return []agents.Tool{
-		makeTool("read_decision_proof", "Read up to 3 KB of exact captured proof bytes; follow next_offset.", map[string]any{"id": str, "offset": integer}, []string{"id"}, func(ctx context.Context, m value.Map) (value.Map, error) {
-			return e.Proof(value.String(m["id"]), value.Int(m["offset"]))
-		}),
+		makeTool("read_decision_proof", proofDescription, proofFields, []string{"id"}, readProof),
 		makeTool("decision_git_history", "Capture ten pinned commits with original metadata/messages; read the proof pages before citing.", map[string]any{"path": str, "offset": integer}, []string{"path"}, func(ctx context.Context, m value.Map) (value.Map, error) {
 			return e.History(ctx, value.String(m["path"]), value.Int(m["offset"]))
 		}),

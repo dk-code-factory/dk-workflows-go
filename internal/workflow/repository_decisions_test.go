@@ -158,8 +158,8 @@ func TestContextAdmissionCountsArgumentsResponsesAndCancels(t *testing.T) {
 
 func TestVerifyUsesExactStatementAndRetainsDeliveryFailure(t *testing.T) {
 	t.Parallel()
-	for _, toolName := range []string{"read_decision_statement", "read_decision_proof"} {
-		t.Run(toolName, func(t *testing.T) {
+	for _, raw := range []bool{false, true} {
+		t.Run(fmt.Sprintf("raw=%t", raw), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			loc := storage.Locations{Home: t.TempDir()}
@@ -170,12 +170,12 @@ func TestVerifyUsesExactStatementAndRetainsDeliveryFailure(t *testing.T) {
 			}
 			const quote = "Keep the fixture marker unchanged."
 			statement := quote + "\n" + strings.Repeat("Scoped rationale.\n", 200)
-			raw, err := value.Canonical(value.Map{"body": statement, "metadata": strings.Repeat("x", 16*1024)})
+			original, err := value.Canonical(value.Map{"body": statement, "metadata": strings.Repeat("x", 16*1024)})
 			if err != nil {
 				t.Fatal(err)
 			}
 			source, err := store.Capture(ctx, decisions.Source{ID: "captured-pr", Kind: "maintainer",
-				Author: "github:1", CheckedAt: "2026-12-11T12:00:00Z"}, raw)
+				Author: "github:1", Endpoint: "repos/o/r/pulls/1", CheckedAt: "2026-12-11T12:00:00Z"}, original)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -183,48 +183,55 @@ func TestVerifyUsesExactStatementAndRetainsDeliveryFailure(t *testing.T) {
 			var native agents.Result
 			worker := &SDKWorker{Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
 				Backend: leafBackend(func(ctx context.Context, request agents.Request) (agents.Response, error) {
-					if !strings.Contains(request.Agent.Instructions, "first call read_decision_statement with the exact captured source ID and offset 0") ||
-						!strings.Contains(request.Agent.Instructions, "Follow next_offset until you have read the complete statement") ||
+					if !strings.Contains(request.Agent.Instructions, "Read assigned proof handles first with read_decision_proof using the exact captured source ID and offset 0") ||
+						!strings.Contains(request.Agent.Instructions, "Follow next_offset until you have read the complete proof in the selected view") ||
 						!strings.Contains(request.Agent.Instructions, "cite that same source ID and quote a relevant exact excerpt") ||
-						!strings.Contains(request.Agent.Instructions, "Use read_decision_proof when the raw captured content or metadata is material") {
+						!strings.Contains(request.Agent.Instructions, "offset 0 with raw=true only when the original GitHub object is material") {
 						return agents.Response{}, fmt.Errorf("missing exact verification proof instructions")
 					}
 					var tool agents.Tool
 					for _, offered := range request.Agent.Tools {
-						if offered.Name == toolName {
+						if offered.Name == "read_decision_proof" {
 							tool = offered
 							break
 						}
 					}
 					if tool.Execute == nil {
-						return agents.Response{}, fmt.Errorf("missing %s", toolName)
+						return agents.Response{}, fmt.Errorf("missing read_decision_proof")
 					}
 					var read strings.Builder
 					offset := 0
 					for range 32 {
-						args, _ := value.Canonical(value.Map{"id": source.ID, "offset": offset})
+						parameters := value.Map{"id": source.ID, "offset": offset}
+						if raw {
+							parameters["raw"] = true
+						}
+						args, _ := value.Canonical(parameters)
 						result, err := tool.Execute(ctx, args)
 						if err != nil {
-							if toolName == "read_decision_proof" && errors.Is(err, errDeliveryContextExhausted) && result == nil {
+							if raw && errors.Is(err, errDeliveryContextExhausted) && result == nil {
 								// The native transport may lose the tool refusal itself.
 								return agents.Response{Text: partial}, ctx.Err()
 							}
 							return agents.Response{}, err
 						}
 						page := value.Obj(result)
-						offset = value.Int(page["next_offset"])
-						if toolName == "read_decision_proof" {
-							continue
-						}
-						if page["original_sha256"] != source.SHA256 || page["statement_sha256"] != value.Hash([]byte(statement)) ||
-							!value.Equal(page["source"], source) {
-							return agents.Response{}, fmt.Errorf("statement detached from captured proof")
-						}
 						text, err := base64.StdEncoding.DecodeString(value.String(page["data"]))
 						if err != nil {
 							return agents.Response{}, err
 						}
+						if raw {
+							if page["statement_sha256"] != nil || !strings.HasPrefix(string(original[offset:]), string(text)) || !value.Equal(page["source"], source) {
+								return agents.Response{}, fmt.Errorf("explicit raw view did not return original bytes")
+							}
+							offset = value.Int(page["next_offset"])
+							continue
+						}
+						if page["original_sha256"] != source.SHA256 || page["statement_sha256"] != value.Hash([]byte(statement)) || !value.Equal(page["source"], source) {
+							return agents.Response{}, fmt.Errorf("statement detached from captured proof")
+						}
 						read.Write(text)
+						offset = value.Int(page["next_offset"])
 						if offset != 0 {
 							continue
 						}
@@ -243,7 +250,7 @@ func TestVerifyUsesExactStatementAndRetainsDeliveryFailure(t *testing.T) {
 			investigator := DecisionInvestigator{Base: worker, Store: store, Locations: loc, Directory: checkout}
 			input := value.Map{"decision": value.Map{"id": "fixture-marker"}, "proof_handles": []string{source.ID}}
 			report, err := investigator.Investigate(ctx, "verify", input)
-			if toolName == "read_decision_statement" {
+			if !raw {
 				if err != nil || report["complete"] != true || report["authority_source"] != source.ID || report["authority_quote"] != quote {
 					t.Fatal("exact statement verification failed", report, err)
 				}
@@ -277,6 +284,76 @@ func TestVerifyUsesExactStatementAndRetainsDeliveryFailure(t *testing.T) {
 			want, parseErr := value.Object(rawResult)
 			if err != nil || marshalErr != nil || parseErr != nil || !value.Equal(receipt["result"], want) {
 				t.Fatal("diagnostic altered the immutable native receipt", err, marshalErr, parseErr)
+			}
+		})
+	}
+}
+
+func TestVerificationProofKeepsLegacyAndStaleSourceAccess(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	store, err := decisions.New(loc, "github.com/o/r", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const raw = `{"body":"Exact historical rationale","other":"Original metadata"}`
+	const noBody = `{"body":null,"other":"Original metadata"}`
+	for _, tc := range []struct {
+		id, kind, endpoint, original, projected string
+		stale                                   bool
+	}{
+		{id: "stale-github", kind: "maintainer", endpoint: "repos/O/R/pulls/3", original: raw, projected: "Exact historical rationale", stale: true},
+		{id: "github-without-body", kind: "maintainer", endpoint: "repos/o/r/pulls/4", original: noBody, projected: noBody},
+		{id: "other-repository", kind: "maintainer", endpoint: "repos/o/other/pulls/4", original: raw, projected: raw},
+		{id: "local-code", kind: "code", original: raw, projected: raw},
+		{id: "local-history", kind: "comment", original: raw, projected: raw},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			source, err := store.Capture(ctx, decisions.Source{ID: tc.id, Kind: tc.kind, Endpoint: tc.endpoint,
+				Author: "github:1", CheckedAt: "2026-12-11T12:00:00Z", Stale: tc.stale}, []byte(tc.original))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range []struct{ verify, raw bool }{{false, false}, {true, false}, {true, true}} {
+				collector := decisions.Evidence{Store: store}
+				var available []agents.Tool
+				if route.verify {
+					available = evidenceTools(collector, true)
+				} else {
+					available = EvidenceTools(collector)
+				}
+				var tool agents.Tool
+				for _, offered := range available {
+					if offered.Name == "read_decision_proof" {
+						tool = offered
+						break
+					}
+				}
+				if tool.Execute == nil {
+					t.Fatal("missing read_decision_proof", route)
+				}
+				arguments := value.Map{"id": source.ID, "offset": 0}
+				if route.raw {
+					arguments["raw"] = true
+				}
+				args, err := value.Canonical(arguments)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := tool.Execute(ctx, args)
+				page := value.Obj(got)
+				want := tc.original
+				if route.verify && !route.raw {
+					want = tc.projected
+				}
+				text, decodeErr := base64.StdEncoding.DecodeString(value.String(page["data"]))
+				if err != nil || decodeErr != nil || string(text) != want || !value.Equal(page["source"], source) {
+					t.Fatal("incorrect proof bytes or source metadata", route, err, decodeErr)
+				}
+				if want != tc.original && (page["original_sha256"] != source.SHA256 || page["statement_sha256"] != value.Hash([]byte(want))) {
+					t.Fatal("projected proof detached from the captured original", route)
+				}
 			}
 		})
 	}
