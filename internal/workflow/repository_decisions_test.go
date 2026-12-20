@@ -535,6 +535,8 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 		}, wantError: "investigator incomplete"},
 		{name: "blocked verification has no implied verdict", phase: "verify",
 			fields: value.Map{"complete": false}, wantError: "investigator incomplete"},
+		{name: "missing required verification proof blocks despite partial support", phase: "verify",
+			fields: value.Map{"complete": false, "supported": true, "explanation": "A required current source could not be inspected."}, wantError: "investigator incomplete"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
