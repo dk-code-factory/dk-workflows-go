@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -136,7 +137,8 @@ func TestUserResolutionInvalidatesOnGoverningEvidenceChange(t *testing.T) {
 	}
 	assertBlocked(false)
 	newer := proof(t, s, "proof", "maintainer", "changed governing rationale")
-	r.Worker = investigatorFunc(func(_ context.Context, phase string, _ value.Map) (value.Map, error) {
+	quote := "unverified rationale"
+	r.Worker = investigatorFunc(func(_ context.Context, phase string, input value.Map) (value.Map, error) {
 		switch phase {
 		case "plan-areas":
 			return value.Map{"areas": []Area{}}, nil
@@ -145,7 +147,10 @@ func TestUserResolutionInvalidatesOnGoverningEvidenceChange(t *testing.T) {
 		case "origins":
 			return value.Map{"sources": []any{newer.ID}}, nil
 		case "verify":
-			return value.Map{"supported": true, "explanation": "current code still supports this constraint", "execution_evidence": "fresh", "replaced_sources": []any{"proof"}, "authority_source": newer.ID, "authority_quote": "changed governing rationale"}, nil
+			if !value.Equal(input["stale_supporting_sources"], []string{"proof"}) {
+				t.Fatalf("wrong stale supporting sources: %v", input["stale_supporting_sources"])
+			}
+			return value.Map{"supported": true, "explanation": "current code still supports this constraint", "execution_evidence": "fresh", "replaced_sources": []any{"proof"}, "authority_source": newer.ID, "authority_quote": quote}, nil
 		case "reconcile":
 			return value.Map{"questions": []any{}}, nil
 		default:
@@ -153,9 +158,23 @@ func TestUserResolutionInvalidatesOnGoverningEvidenceChange(t *testing.T) {
 			return nil, nil
 		}
 	})
+	blocked, err := r.Bootstrap(ctx, "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "authoritative quotation is absent") {
+		t.Fatal("eligible stale proof bypassed the authority check", err)
+	}
+	history := blocked.Decisions[d.ID]
+	if latest := history[len(history)-1]; len(latest.HistoricalSources) != 0 || !contains(latest.Sources, "proof") || latest.Status == "confirmed" {
+		t.Fatal("invalid authority changed the decision or its proof history", latest)
+	}
+	quote = "changed governing rationale"
 	c, err := r.Bootstrap(ctx, "HEAD")
 	if err != nil || !c.Coverage.Complete {
 		t.Fatal(c.Coverage, err)
+	}
+	history = c.Decisions[d.ID]
+	if latest := history[len(history)-1]; !value.Equal(latest.HistoricalSources, []string{"proof"}) ||
+		!value.Equal(latest.Sources, []string{newer.ID}) || latest.Status != "confirmed" || c.Assessments[latest.Verification].AuthorityQuote != quote {
+		t.Fatal("exact independent authority did not replace the stale proof", latest)
 	}
 	assertBlocked(true)
 	// Old resolution stays available as stale history, not an effective answer.

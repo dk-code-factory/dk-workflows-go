@@ -49,6 +49,12 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	if w.Base == nil {
 		return nil, errors.New("restricted native decision worker unavailable")
 	}
+	var staleSupportingSources []string
+	if phase == "verify" && input["stale_supporting_sources"] != nil {
+		if err := policies.Decode(input["stale_supporting_sources"], &staleSupportingSources); err != nil {
+			return nil, fmt.Errorf("invalid assigned stale supporting sources: %w", err)
+		}
+	}
 	if w.Start.Recover != "" {
 		recoveryState(&w.Recovery)
 	}
@@ -86,7 +92,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		if phase == "boundary" {
 			request.nativeOutputSchema = boundaryInvestigationOutputSchema()
 		} else {
-			request.nativeOutputSchema = investigationOutputSchema(phase)
+			request.nativeOutputSchema = investigationOutputSchema(phase, staleSupportingSources)
 		}
 	}
 	executionContract := "repository-decisions-v1"
@@ -116,7 +122,15 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	if phase == "discover" || phase == "maintenance" {
 		request.Invocation.Instructions += " In candidate sources, counterevidence and historical_sources, use only exact captured source IDs. Omit optional source lists when no such proof exists. Never put an explanation or a missing-evidence claim in a source list. Report relevant gaps in the summary or a material question."
 	}
-	request.Validate = func(report value.Map) error { return validateInvestigationReport(w.Store, phase, report) }
+	request.Validate = func(report value.Map) error {
+		if err := validateInvestigationReport(w.Store, phase, report); err != nil {
+			return err
+		}
+		if phase == "verify" {
+			return validateAssignedSourceReplacements(report, staleSupportingSources)
+		}
+		return nil
+	}
 	store, err := tasks.NewRepository(w.Locations, w.Store.Repository, w.Directory)
 	if err != nil {
 		return nil, err
@@ -236,7 +250,7 @@ func investigationResponseInstructions(phase string, structured bool) string {
 	case "verify":
 		phaseFields = "Include a top-level supported boolean and a nonempty explanation string."
 		if structured {
-			phaseFields = "For a complete assessment provide supported and a nonempty explanation. Report supported=false when the constraint is unsupported. When establishing authority provide the exact authority_source and authority_quote. List replaced_sources only after independently establishing the same intent from current proof."
+			phaseFields = "For a complete assessment provide supported and a nonempty explanation. Report supported=false when the constraint is unsupported. When establishing authority provide the exact authority_source and authority_quote."
 		}
 		phaseFields += " Set complete=true after independently checking current code, every rationale, and all required proof for this assignment and reporting the findings. A completed verification can find no authoritative statement. In that case omit authority_source and authority_quote and leave historical intent provisional, even when the current constraint is supported. Inspect current captured proof independently of any prior assessment. A new independent assessment may use the same proof when it is current and sufficient. Set complete=false if required evidence is inaccessible or the assigned verification or material report is unfinished."
 	case "boundary":

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -313,8 +314,19 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			input["authority_instruction"] = "Confirmation additionally requires authority_source (one captured source ID) and authority_quote (an exact explicit statement supporting this rationale). Repository role alone and code-only inference do not establish a decision. Missing historical intent stays provisional."
 			input["replacement_instruction"] = "During independent verify, replaced_sources may list stale supporting source IDs only after newly captured current evidence establishes the same recorded intent. Historical originals remain retained. Source edits cannot rewrite constraint, rationale or scope."
 			input["supersession_instruction"] = "Verify must quote the complete explicit authoritative statement, including any revision of an earlier choice. Reconcile may return supersedes (IDs), supersession_source, and supersession_quote only for an explicit scoped replacement covered by that independently verified statement. Preserve unaffected choices and history. Maintainer statements cannot supersede user instructions without a sourced user answer."
+			var staleSupportingSources []string
 			if phase == "verify" {
 				input["supersession_instruction"] = "If you find an explicit authoritative statement, quote it completely, including any revision of an earlier choice. Preserve unaffected choices and history. Maintainer statements cannot supersede user instructions without a sourced user answer."
+				staleSupportingSources = []string{}
+				for _, sid := range d.Sources {
+					if c.Sources[sid].Stale {
+						staleSupportingSources = append(staleSupportingSources, sid)
+					}
+				}
+				slices.Sort(staleSupportingSources)
+				staleSupportingSources = slices.Compact(staleSupportingSources)
+				input["stale_supporting_sources"] = staleSupportingSources
+				input["replacement_instruction"] = "Omit replaced_sources when stale_supporting_sources is empty or no replacement was established. Otherwise list only IDs from stale_supporting_sources, and only after newly captured current evidence establishes the same recorded intent. Keep current supporting proofs even if another proof also supports the constraint. Historical originals remain retained. Source edits cannot rewrite constraint, rationale or scope."
 			}
 			if phase == "verify" || phase == "reconcile" {
 				if generation := c.Coverage.AssessmentGenerations[id]; generation != "" {
@@ -382,7 +394,7 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 				case "verify":
 					for _, raw := range value.List(report["replaced_sources"]) {
 						sid := value.String(raw)
-						if !c.Sources[sid].Stale || !contains(d.Sources, sid) {
+						if !contains(staleSupportingSources, sid) || !c.Sources[sid].Stale || !contains(d.Sources, sid) {
 							return errors.New("only independently assessed stale supporting sources can move to history")
 						}
 						kept := []string{}

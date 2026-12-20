@@ -206,7 +206,7 @@ func TestDecisionInvestigatorRetainsClaudeStructuredPhaseOutput(t *testing.T) {
 				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
 				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
 					calls.Add(1)
-					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema("plan-areas")) {
+					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema("plan-areas", nil)) {
 						return agents.Response{}, fmt.Errorf("missing exact native schema")
 					}
 					for _, instruction := range []string{"native structured output schema", "top-level areas array", `"revision":1`, `"commonly_confused_behavior":[`, `decision_source({"offset":12,"path":"fixture.go"})`} {
@@ -250,7 +250,7 @@ func TestDecisionInvestigatorRetainsClaudeStructuredPhaseOutput(t *testing.T) {
 			components := value.Obj(entry["components"])
 			pin := value.Obj(value.Obj(components["inputs"])["investigation"])
 			captured, err := storage.Read(filepath.Join(repoTasks.Root, "inputs", value.String(pin["sha256"])+".json"))
-			if err != nil || captured["output_schema"] != value.MustDigest(investigationOutputSchema("plan-areas")) {
+			if err != nil || captured["output_schema"] != value.MustDigest(investigationOutputSchema("plan-areas", nil)) {
 				t.Fatal("captured input lacks exact schema digest", err)
 			}
 			alteredInput := value.Merge(captured, value.Map{"output_schema": value.MustDigest(value.Map{"type": "object"})})
@@ -302,7 +302,7 @@ func TestClaudeStructuredInvestigationRejectsMissingInvalidOrOverlongResults(t *
 			base := &SDKWorker{
 				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
 				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
-					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema("discover")) {
+					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema("discover", nil)) {
 						return agents.Response{}, fmt.Errorf("missing exact discovery schema")
 					}
 					return agents.Response{Text: text, Structured: json.RawMessage(tc.output)}, nil
@@ -493,16 +493,18 @@ func TestCandidateDiscoveryChecksCatalogProofsBeforeRetainingComplete(t *testing
 	}
 }
 
-func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
+func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 	t.Parallel()
 	question := value.Map{
 		"text": "Does this ordering apply to the other call path?",
 		"kind": "boundary", "decisions": []string{"d-related"}, "proofs": []string{"code-exact"},
 	}
 	tests := []struct {
-		name, phase string
-		fields      value.Map
-		wantError   string
+		name, phase            string
+		fields                 value.Map
+		staleSupportingSources []string
+		provider               agents.Provider
+		wantError              string
 	}{
 		{name: "origins strings refused despite valid text", phase: "origins", fields: value.Map{
 			"sources": []string{"code-exact"}, "questions": []string{"Does this ordering apply elsewhere?"},
@@ -513,11 +515,20 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 		{name: "verification retains a negative verdict", phase: "verify", fields: value.Map{
 			"supported": false, "explanation": "Current code does not support the constraint.", "questions": []any{question},
 		}},
-		{name: "verification retains exact authority", phase: "verify", fields: value.Map{
+		{name: "verification retains exact authority", phase: "verify", staleSupportingSources: []string{"pr-stale"}, fields: value.Map{
 			"supported": true, "explanation": "The retained statement covers the constraint.",
 			"authority_source": "pr-exact", "authority_quote": "Preserve ordering here.",
 			"sources": []string{"pr-exact"}, "replaced_sources": []string{"pr-stale"},
 		}},
+		{name: "Claude refuses any replacement on an empty list", phase: "verify", fields: value.Map{
+			"supported": true, "explanation": "Another proof suffices.", "replaced_sources": []string{"blob-current"},
+		}, wantError: "structured output"},
+		{name: "Claude refuses replacement outside its enum", phase: "verify", staleSupportingSources: []string{"pr-stale"}, fields: value.Map{
+			"supported": true, "explanation": "Another proof suffices.", "replaced_sources": []string{"blob-current"},
+		}, wantError: "structured output"},
+		{name: "Codex refuses unassigned replacement before reuse", phase: "verify", provider: agents.Codex, fields: value.Map{
+			"supported": true, "explanation": "Another proof suffices.", "replaced_sources": []string{"blob-current"},
+		}, wantError: "not an assigned stale supporting source"},
 		{name: "reconciliation retains replacement", phase: "reconcile", fields: value.Map{
 			"supersedes": []string{"d-earlier"}, "supersession_source": "pr-exact",
 			"supersession_quote": "This scoped decision replaces the earlier choice.", "questions": []any{question},
@@ -560,13 +571,27 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
+			provider := tc.provider
+			if provider == "" {
+				provider = agents.Claude
+			}
+			var schema value.Map
+			if provider == agents.Claude {
+				schema = investigationOutputSchema(tc.phase, tc.staleSupportingSources)
+			} else {
+				text, err = value.Canonical(value.Merge(payload, value.Map{"findings": []any{}, "evidence": []any{}}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				structured = nil
+			}
 			var calls atomic.Int32
 			var native agents.Result
 			base := &SDKWorker{
-				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Provider: provider, Model: "fixture-model", Config: config.Loader{Locations: loc},
 				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
 					calls.Add(1)
-					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema(tc.phase)) {
+					if !value.Equal(request.Agent.OutputSchema, schema) {
 						return agents.Response{}, fmt.Errorf("wrong schema for %s", tc.phase)
 					}
 					var required []string
@@ -591,6 +616,9 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 			}
 			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
 			input := value.Map{"decision": value.Map{"id": "d-pinned"}}
+			if tc.phase == "verify" {
+				input["stale_supporting_sources"] = append([]string{}, tc.staleSupportingSources...)
+			}
 			report, err := investigator.Investigate(ctx, tc.phase, input)
 			if native.TaskID == "" {
 				t.Fatal("native result was not recorded", err)
@@ -603,6 +631,10 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil {
 					t.Fatal("malformed or blocked result was accepted", report, err)
+				}
+				investigator.Start.ReuseOnly = true
+				if reused, err := investigator.Investigate(ctx, tc.phase, input); err == nil || reused != nil || calls.Load() != 1 {
+					t.Fatal("invalid or incomplete report was retained as reusable completion", reused, err, calls.Load())
 				}
 				return
 			}

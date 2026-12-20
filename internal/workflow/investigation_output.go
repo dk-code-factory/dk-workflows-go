@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -10,7 +12,7 @@ import (
 // investigationOutputSchema describes the fields the investigator supplies.
 // Decision IDs, dates, status and other controller-owned history are applied
 // by the existing discovery and maintenance paths.
-func investigationOutputSchema(phase string) value.Map {
+func investigationOutputSchema(phase string, staleSupportingSources []string) value.Map {
 	text := value.Map{"type": "string"}
 	boolean := value.Map{"type": "boolean"}
 	integer := value.Map{"type": "integer"}
@@ -46,7 +48,9 @@ func investigationOutputSchema(phase string) value.Map {
 		case "verify":
 			fields["supported"], fields["explanation"] = boolean, text
 			fields["authority_source"], fields["authority_quote"] = text, text
-			fields["replaced_sources"] = texts
+			if len(staleSupportingSources) > 0 {
+				fields["replaced_sources"] = array(value.Map{"type": "string", "enum": staleSupportingSources})
+			}
 		case "reconcile":
 			fields["supersedes"] = texts
 			fields["supersession_source"], fields["supersession_quote"] = text, text
@@ -79,6 +83,29 @@ func investigationOutputSchema(phase string) value.Map {
 		return nil
 	}
 	return object(fields, required...)
+}
+
+func validateAssignedSourceReplacements(report value.Map, staleSupportingSources []string) error {
+	raw, present := report["replaced_sources"]
+	if !present {
+		return nil
+	}
+	replacements, ok := raw.([]any)
+	if !ok {
+		return errors.New("replaced_sources must be an array of assigned stale supporting source IDs")
+	}
+	seen := map[string]bool{}
+	for _, replacement := range replacements {
+		id := value.String(replacement)
+		if !slices.Contains(staleSupportingSources, id) {
+			return fmt.Errorf("replacement source %q is not an assigned stale supporting source", id)
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate replacement source %q", id)
+		}
+		seen[id] = true
+	}
+	return nil
 }
 
 // Claude discovery carries every material statement and proof in its candidate
