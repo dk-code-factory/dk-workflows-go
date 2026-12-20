@@ -175,51 +175,151 @@ func TestBoundedAssignmentRejectsOversizedInstructionsBeforeNativeWork(t *testin
 		calls.Add(1)
 		return agents.Response{}, nil
 	})}
-	_, err := w.Execute(context.Background(), Request{Role: "repository-decision-discover", Invocation: config.Invocation{Instructions: strings.Repeat("x", decisions.MaxContext), Options: value.Map{}}})
-	if err == nil || calls.Load() != 0 {
-		t.Fatal(err, calls.Load())
+	for _, request := range []Request{
+		{Role: "repository-decision-discover", Invocation: config.Invocation{Instructions: strings.Repeat("x", decisions.MaxContext), Options: value.Map{}}},
+		{Role: "repository-decision-discover", Invocation: config.Invocation{Options: value.Map{}},
+			nativeOutputSchema: value.Map{"type": "object", "description": strings.Repeat("x", decisions.MaxContext)}},
+	} {
+		if _, err := w.Execute(context.Background(), request); err == nil || calls.Load() != 0 {
+			t.Fatal(err, calls.Load())
+		}
 	}
 }
-func TestDecisionInvestigatorRequestsRawPhaseOutput(t *testing.T) {
+func TestDecisionInvestigatorRetainsClaudeStructuredPhaseOutput(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	loc := storage.Locations{Home: t.TempDir()}
-	checkout := t.TempDir()
-	store, err := decisions.New(loc, "github.com/o/r", checkout)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var calls atomic.Int32
 	const raw = `{"complete":true,"summary":"Found one bounded area.","findings":[],"evidence":[],"areas":[{"id":"exact-area","revision":1,"name":"Exact area","description":"Bounded fixture behavior","includes":["Fixture behavior"],"commonly_confused_behavior":[],"anchors":["fixture.go"]}]}`
-	const original = "The inventory supports one behavioral area.\n\n" + raw
-	base := &SDKWorker{
-		Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
-		Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
-			calls.Add(1)
-			for _, instruction := range []string{"one raw JSON object", "no Markdown fences", "JSON arrays findings and evidence", "top-level areas array", `"revision":1`, `"commonly_confused_behavior":[`, `decision_source({"offset":12,"path":"fixture.go"})`} {
-				if !strings.Contains(request.Agent.Instructions, instruction) {
-					return agents.Response{}, fmt.Errorf("missing plan-areas output instruction %q", instruction)
+	for name, original := range map[string]string{
+		"empty text":         "",
+		"contradictory text": `{"complete":true,"summary":"No areas.","findings":[],"evidence":[],"areas":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+					calls.Add(1)
+					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema("plan-areas")) {
+						return agents.Response{}, fmt.Errorf("missing exact native schema")
+					}
+					for _, instruction := range []string{"native structured output schema", "top-level areas array", `"revision":1`, `"commonly_confused_behavior":[`, `decision_source({"offset":12,"path":"fixture.go"})`} {
+						if !strings.Contains(request.Agent.Instructions, instruction) {
+							return agents.Response{}, fmt.Errorf("missing plan-areas output instruction %q", instruction)
+						}
+					}
+					return agents.Response{Text: original, Structured: json.RawMessage(raw)}, nil
+				}),
+			}
+			input := value.Map{"intervals": []decisions.Interval{{Path: "fixture.go", Start: 12}}}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			report, err := investigator.Investigate(ctx, "plan-areas", input)
+			if err != nil || len(value.List(report["areas"])) != 1 || !value.Text(report["execution_evidence"]) {
+				t.Fatal("structured plan-areas receipt unavailable", report, err)
+			}
+			receiptPath := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", value.String(report["execution_evidence"])+".json")
+			receipt, err := storage.Read(receiptPath)
+			native := value.Obj(receipt["result"])
+			wantStructured, _ := value.Object([]byte(raw))
+			if err != nil || native["text"] != original || !value.Equal(native["structured"], wantStructured) {
+				t.Fatal("the receipt did not retain both native outputs", err)
+			}
+			investigator.Start.ReuseOnly = true
+			reused, err := investigator.Investigate(ctx, "plan-areas", input)
+			if err != nil || !value.Equal(reused["areas"], report["areas"]) || calls.Load() != 1 {
+				t.Fatal("retained report was not revalidated and reused", reused, err, calls.Load())
+			}
+
+			repoTasks, err := tasks.NewRepository(loc, store.Repository, checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := repoTasks.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			assignment := investigationID("plan-areas", input)
+			key := tasks.Key(repoTasks.Subject, assignment, config.RepoDecisions, value.Map{})
+			entry := value.Obj(value.Obj(manifest["entries"])[key])
+			components := value.Obj(entry["components"])
+			pin := value.Obj(value.Obj(components["inputs"])["investigation"])
+			captured, err := storage.Read(filepath.Join(repoTasks.Root, "inputs", value.String(pin["sha256"])+".json"))
+			if err != nil || captured["output_schema"] != value.MustDigest(investigationOutputSchema("plan-areas")) {
+				t.Fatal("captured input lacks exact schema digest", err)
+			}
+			alteredInput := value.Merge(captured, value.Map{"output_schema": value.MustDigest(value.Map{"type": "object"})})
+			alteredComponents := value.Merge(components, value.Map{"inputs": value.Map{
+				"investigation": value.Map{"sha256": value.MustDigest(alteredInput)},
+			}})
+			alteredCapture := tasks.Capture{Key: key, Components: alteredComponents, Fingerprint: value.MustDigest(alteredComponents), Cacheable: true}
+			if description := repoTasks.Describe(alteredCapture, entry); description["reason"] != "changed_inputs" || description["reusable"] != false {
+				t.Fatal("changed output schema could reuse the original result", description)
+			}
+			for _, change := range []value.Map{{"text": original + " altered"}, {"structured": value.Map{"complete": false}}} {
+				changed := value.Merge(receipt, value.Map{"result": value.Merge(native, change)})
+				if err := storage.Write(receiptPath, changed); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := investigator.Investigate(ctx, "plan-areas", input); err == nil || !strings.Contains(err.Error(), "invalid retained native evidence") || calls.Load() != 1 {
+					t.Fatal("altered native receipt was reused or replayed", err, calls.Load())
 				}
 			}
-			return agents.Response{Text: original}, nil
-		}),
+		})
 	}
-	investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
-	input := value.Map{
-		"intervals": []decisions.Interval{{Path: "fixture.go", Start: 12}},
+}
+
+func TestClaudeStructuredInvestigationRejectsMissingInvalidOrOverlongResults(t *testing.T) {
+	t.Parallel()
+	const text = `{"complete":true,"summary":"No new decisions.","findings":[],"evidence":[],"candidates":[],"boundaries":[]}`
+	const candidate = `{"id":"one","constraint":"Keep test deterministic.","rationale":"Fixture requirement.","unsafe_simplification":"Removing the guard.","consequence":"Test no longer detects the defect.","scope":{"statement":"Go test fixture","clauses":[{"paths":[{"kind":"file","path":"answer_test.go"}],"conditions":{"run":"unit"}}]},"sources":[]}`
+	tests := []struct {
+		name, output string
+	}{
+		{name: "missing structured output"},
+		{name: "wrong condition type", output: strings.Replace(text, `"candidates":[]`, `"candidates":[`+candidate+`]`, 1)},
+		{name: "missing boundaries", output: strings.Replace(text, `,"boundaries":[]`, "", 1)},
+		{name: "over budget", output: strings.Replace(text, "No new decisions.", strings.Repeat("x", 8192), 1)},
 	}
-	report, err := investigator.Investigate(ctx, "plan-areas", input)
-	if err != nil || len(value.List(report["areas"])) != 1 || !value.Text(report["execution_evidence"]) {
-		t.Fatal("structured plan-areas receipt unavailable", report, err)
-	}
-	receipt, err := storage.Read(filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", value.String(report["execution_evidence"])+".json"))
-	if err != nil || value.Obj(receipt["result"])["text"] != original {
-		t.Fatal("original report text was changed", err)
-	}
-	reused, err := investigator.Investigate(ctx, "plan-areas", input)
-	if err != nil || !value.Equal(reused["areas"], report["areas"]) || calls.Load() != 1 {
-		t.Fatal("retained report was not revalidated and reused", reused, err, calls.Load())
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var native agents.Result
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema("discover")) {
+						return agents.Response{}, fmt.Errorf("missing exact discovery schema")
+					}
+					return agents.Response{Text: text, Structured: json.RawMessage(tc.output)}, nil
+				}),
+				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
+			}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			report, err := investigator.Investigate(ctx, "discover", value.Map{})
+			if err == nil || report != nil || native.TaskID == "" {
+				t.Fatal("invalid structured result accepted or native task was not observed", report, err, native.TaskID)
+			}
+			path := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", native.TaskID+".json")
+			receipt, err := storage.Read(path)
+			data, marshalErr := json.Marshal(native)
+			retained, decodeErr := value.Object(data)
+			if err != nil || marshalErr != nil || decodeErr != nil || !value.Equal(receipt["result"], retained) {
+				t.Fatal("invalid or overlong native result receipt was not preserved", err, marshalErr, decodeErr)
+			}
+		})
 	}
 }
 

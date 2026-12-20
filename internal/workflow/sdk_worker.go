@@ -194,14 +194,21 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (Outco
 	if e != nil {
 		return outcome, e
 	}
-	if (w.BoundedContext || request.decisionAssessment) && len(result.Text) > 8*1024 {
+	if request.nativeOutputSchema != nil {
+		output, err := tasks.NativeReceiptOutput(outcome.NativeReceipt, true)
+		if err != nil {
+			return outcome, err
+		}
+		outcome.Original = output
+	}
+	if (w.BoundedContext || request.decisionAssessment) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	decode := request.decodeNativeReport
 	if decode == nil {
 		decode = parseReport
 	}
-	report, e := decode(result.Text)
+	report, e := decode(string(outcome.Original))
 	if e != nil {
 		return outcome, e
 	}
@@ -334,7 +341,7 @@ func (w *SDKWorker) prepare(ctx context.Context, request Request, cancel context
 	if request.Invocation.Instructions != "" {
 		instructions += "\n\n" + request.Invocation.Instructions
 	}
-	cfg := agents.AgentConfig{Provider: provider, Model: model, Directory: w.Directory, Billing: agents.Subscription, Native: native, Instructions: instructions, Tools: tools, OnInput: w.OnInput, OnApproval: func(context.Context, agents.ApprovalRequest) (agents.ApprovalDecision, error) {
+	cfg := agents.AgentConfig{Provider: provider, Model: model, Directory: w.Directory, Billing: agents.Subscription, Native: native, Instructions: instructions, Tools: tools, OutputSchema: request.nativeOutputSchema, OnInput: w.OnInput, OnApproval: func(context.Context, agents.ApprovalRequest) (agents.ApprovalDecision, error) {
 		return agents.Deny, nil
 	}}
 	payload := value.Map{"repository_setup": setup, "assignment": request.ID, "role": request.Role, "skill": request.Invocation.Skill, "options": selected.Options, "inputs": request.Inputs, "validation_profile": request.ValidationProfile}

@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -8,8 +9,13 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
+
+// StructuredInvestigationVersion selects the original SDK result field for
+// controller-owned Claude repository investigation schemas.
+const StructuredInvestigationVersion = "repository-decisions-claude-structured-v1"
 
 var legacyReview = regexp.MustCompile(`(^|[-_:])review($|[-_:])`)
 
@@ -70,6 +76,10 @@ func NativeRequired(components value.Map) (bool, error) {
 		m := value.Obj(raw)
 		if e := NativeContract(m); e != nil {
 			return false, e
+		}
+		if m["skill_version"] == StructuredInvestigationVersion &&
+			(value.Obj(components["skill"])["identity"] != config.RepoDecisions || value.Obj(components["go_external_review"]) != nil) {
+			return false, errors.New("structured investigation evidence requires a native repository-decisions assignment")
 		}
 		return value.Int(m["schema"]) == 1 || m["required"] == true, nil
 	}
@@ -187,12 +197,14 @@ func AssessNative(components, claim value.Map, original, evidence []byte) value.
 		cost := value.Obj(receipt["cost"])
 		ref := value.Obj(root["native_result"])
 		assignment := value.String(value.Obj(components["task"])["id"])
-		if receipt["taskId"] != rootHandle || receipt["text"] != string(original) || cost["status"] != "completed" || cost["taskId"] != rootHandle || !value.Text(receipt["provider"]) || !value.Text(receipt["agent"]) || cost["provider"] != receipt["provider"] || cost["agent"] != receipt["agent"] {
+		structured := expected["skill_version"] == StructuredInvestigationVersion
+		output, outputErr := NativeReceiptOutput(receipt, structured)
+		if receipt["taskId"] != rootHandle || outputErr != nil || !bytes.Equal(output, original) || cost["status"] != "completed" || cost["taskId"] != rootHandle || !value.Text(receipt["provider"]) || !value.Text(receipt["agent"]) || cost["provider"] != receipt["provider"] || cost["agent"] != receipt["agent"] {
 			return diagnostic("sdk_receipt_mismatch")
 		}
 		_, marked := observed["sdk_result"]
 		_, referenced := root["native_result"]
-		if !value.Text(assignment) || (marked || referenced) && (len(ref) != 5 || ref["assignment"] != assignment || ref["task_id"] != rootHandle || ref["file"] != rootHandle+".json" || !workflowHash.MatchString(value.String(ref["hash"])) || ref["original_sha256"] != value.Hash(original)) {
+		if !value.Text(assignment) || (structured || marked || referenced) && (len(ref) != 5 || ref["assignment"] != assignment || ref["task_id"] != rootHandle || ref["file"] != rootHandle+".json" || !workflowHash.MatchString(value.String(ref["hash"])) || ref["original_sha256"] != value.Hash(original)) {
 			return diagnostic("sdk_authority_mismatch")
 		}
 	}
@@ -279,7 +291,7 @@ func sdkInvocation(components, observed value.Map) bool {
 		return true
 	}
 	version := value.Obj(components["native_review"])["skill_version"]
-	if version == "go-leaf-0.1.0" || version == "repository-decisions-v1" {
+	if version == "go-leaf-0.1.0" || version == "repository-decisions-v1" || version == StructuredInvestigationVersion {
 		return true
 	}
 	receipt := value.Obj(value.Obj(observed["invocation"])["receipt"])
@@ -316,7 +328,8 @@ func (s *Store) assessNative(components, claim value.Map, original, evidence []b
 		// an incomplete SDK map as an opaque historical host receipt.
 		_, native, err = readNativeReceiptPath(context.Background(), path, assignment, id)
 	} else {
-		native, err = validateNativeReceiptPath(context.Background(), path, assignment, ref)
+		structured := value.Obj(components["native_review"])["skill_version"] == StructuredInvestigationVersion
+		native, err = validateTerminalReceiptPath(context.Background(), path, assignment, ref, false, structured)
 	}
 	if err != nil || !value.Equal(native, root["receipt"]) {
 		return diagnostic("sdk_authority_mismatch")

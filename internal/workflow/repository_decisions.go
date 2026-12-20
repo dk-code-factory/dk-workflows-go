@@ -81,7 +81,15 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	}
 	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
 	request.Invocation.Agent = w.Agent
-	request.Invocation.Instructions += " " + investigationResponseInstructions(phase)
+	provider, _ := worker.selection(request)
+	if provider == agents.Claude {
+		request.nativeOutputSchema = investigationOutputSchema(phase)
+	}
+	executionContract := "repository-decisions-v1"
+	if request.nativeOutputSchema != nil {
+		executionContract = tasks.StructuredInvestigationVersion
+	}
+	request.Invocation.Instructions += " " + investigationResponseInstructions(phase, request.nativeOutputSchema != nil)
 	if phase == "plan-areas" {
 		request.Invocation.Instructions += areaPlanningSourceInstructions(input["intervals"])
 	}
@@ -104,7 +112,10 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		if err != nil {
 			return nil, err
 		}
-		consumed := value.Map{"phase": phase, "input": input, "policy": w.Store.Policy, "agent": worker.ExecutionIdentity(r, "repository-decisions-v1")}
+		consumed := value.Map{"phase": phase, "input": input, "policy": w.Store.Policy, "agent": worker.ExecutionIdentity(r, executionContract)}
+		if r.nativeOutputSchema != nil {
+			consumed["output_schema"] = value.MustDigest(r.nativeOutputSchema)
+		}
 		if setup != nil {
 			consumed["repository_setup"] = setup
 		}
@@ -123,7 +134,7 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 				return nil, err
 			}
 		}
-		return value.Map{"subject_kind": "repository", "repository": w.Store.Repository, "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": config.RepoDecisions, "resources": value.Map{"runtime": exe}}, "instructions": value.Map{}, "inputs": value.Map{"investigation": file}, "options": value.Map{}, "cacheable": value.String(worker.ExecutionIdentity(r, "repository-decisions-v1")["model"]) != "", "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": "repository-decisions-v1", "passes": []any{}}}, ctx.Err()
+		return value.Map{"subject_kind": "repository", "repository": w.Store.Repository, "task": value.Map{"id": r.ID, "instructions": r.Invocation.Instructions}, "skill": value.Map{"identity": config.RepoDecisions, "resources": value.Map{"runtime": exe}}, "instructions": value.Map{}, "inputs": value.Map{"investigation": file}, "options": value.Map{}, "cacheable": value.String(worker.ExecutionIdentity(r, executionContract)["model"]) != "", "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": true, "skill_version": executionContract, "passes": []any{}}}, ctx.Err()
 	}
 	start := w.Start
 	reservation := activeNativeReservation(ctx, nativeCapacityOwner(base))
@@ -187,14 +198,17 @@ func areaPlanningSourceInstructions(raw any) string {
 	return instructions
 }
 
-func investigationResponseInstructions(phase string) string {
+func investigationResponseInstructions(phase string, structured bool) string {
 	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Start the final response with { and finish with }. Include a boolean complete, a one-sentence summary string, and JSON arrays findings and evidence. Use an empty array when there are no entries. Do not repeat phase-specific results in the summary or findings."
+	if structured {
+		format = "Submit the final result using the native structured output schema. Keep the summary to one sentence. Put concise standalone statements in findings and only exact broker proof handles in evidence. Use empty arrays when they would only repeat phase fields."
+	}
 	var phaseFields string
 	switch phase {
 	case "plan-areas":
 		phaseFields = `Include the top-level areas array. Each area's revision is a JSON integer (1 for a new area). aliases, includes, commonly_confused_behavior, anchors and related are arrays of strings. Group closely related behavior with the same boundary. Keep each description and boundary concise. Include optional aliases, anchors or related areas only when they materially distinguish that area. Anchors are actual repository-relative paths, and related contains known area IDs. Example of the object shape only: {"id":"example-area","revision":1,"name":"Example area","description":"Behavior supported by the inventory","aliases":[],"includes":["In-scope behavior"],"commonly_confused_behavior":["Nearby out-of-scope behavior"],"anchors":["example.go"],"related":[]}. Replace all example values with observed evidence. Use an empty areas array if none are supported, and report incomplete if distinct material areas cannot fit within the 8 KB response budget.`
 	case "discover":
-		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Use one concise sentence per candidate text field and only selectors essential to its applicability. Include all material evidence and report incomplete if it cannot fit within the 8 KB response budget."
+		phaseFields = "Include top-level candidates and boundaries arrays. Cite the supplied source.id or exact broker proof handles without copying the source metadata or source bytes. Each boundary identifies a materially split path with a concise text, kind, decision references and proof handles. Evaluate only the exact assigned source interval. Consult related proof only to resolve a materially split path. Ordinary tests, documentation and implementation patterns are insufficient by themselves. Use one concise sentence per candidate text field and only selectors essential to its applicability. Include all material evidence and report incomplete if it cannot fit within the 8 KB response budget."
 	case "maintenance":
 		phaseFields = "Include top-level candidates and questions arrays."
 	case "verify":

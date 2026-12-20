@@ -64,6 +64,13 @@ func (b *DeliveryBudget) Wrap(t agents.Tool) agents.Tool {
 func boundAssignment(cfg *agents.AgentConfig, prompt string, cancel context.CancelFunc) error {
 	b := &DeliveryBudget{cancel: cancel}
 	initial := len(cfg.Instructions) + len(prompt)
+	if cfg.OutputSchema != nil {
+		data, err := json.Marshal(cfg.OutputSchema)
+		if err != nil {
+			return err
+		}
+		initial += len(data) + 128
+	}
 	for _, t := range cfg.Tools {
 		data, err := json.Marshal(t.InputSchema)
 		if err != nil {

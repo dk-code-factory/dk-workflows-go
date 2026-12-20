@@ -86,6 +86,25 @@ func readTerminalReceiptPath(ctx context.Context, path, assignment, id string, f
 	}
 	return raw, result, nil
 }
+
+// NativeReceiptOutput projects the output selected by the captured contract.
+// Structured output must be present in the SDK result itself. The envelope
+// retains both the raw native text and the validated structured value.
+func NativeReceiptOutput(result value.Map, structured bool) ([]byte, error) {
+	text, ok := result["text"].(string)
+	if !ok {
+		return nil, errors.New("native receipt has no original output")
+	}
+	if !structured {
+		return []byte(text), nil
+	}
+	report := value.Obj(result["structured"])
+	if result["provider"] != "claude" || report == nil {
+		return nil, errors.New("Claude SDK receipt has no structured investigation output")
+	}
+	return value.Canonical(report)
+}
+
 func NativeReceiptReference(ctx context.Context, loc storage.Locations, assignment, id string, original []byte, native value.Map) (value.Map, error) {
 	path, err := nativeReceiptPath(loc, id)
 	if err != nil {
@@ -102,17 +121,19 @@ func (s *Store) PrimaryReceiptReference(ctx context.Context, c Capture, original
 	if err != nil {
 		return nil, err
 	}
-	return nativeReceiptReferencePath(ctx, path, value.String(value.Obj(c.Components["task"])["id"]), id, original, native)
+	structured := value.Obj(c.Components["native_review"])["skill_version"] == StructuredInvestigationVersion
+	return terminalReceiptReferencePath(ctx, path, value.String(value.Obj(c.Components["task"])["id"]), id, original, native, false, structured)
 }
 func nativeReceiptReferencePath(ctx context.Context, path, assignment, id string, original []byte, native value.Map) (value.Map, error) {
-	return terminalReceiptReferencePath(ctx, path, assignment, id, original, native, false)
+	return terminalReceiptReferencePath(ctx, path, assignment, id, original, native, false, false)
 }
-func terminalReceiptReferencePath(ctx context.Context, path, assignment, id string, original []byte, native value.Map, failed bool) (value.Map, error) {
+func terminalReceiptReferencePath(ctx context.Context, path, assignment, id string, original []byte, native value.Map, failed, structured bool) (value.Map, error) {
 	raw, result, err := readTerminalReceiptPath(ctx, path, assignment, id, failed)
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal([]byte(value.String(result["text"])), original) || !value.Equal(result, native) {
+	output, err := NativeReceiptOutput(result, structured)
+	if err != nil || !bytes.Equal(output, original) || !value.Equal(result, native) {
 		return nil, errors.New("native receipt differs from original result")
 	}
 	return value.Map{"file": id + ".json", "hash": value.Hash(raw), "task_id": id, "assignment": assignment, "original_sha256": value.Hash(original)}, nil
@@ -126,9 +147,9 @@ func ValidateNativeReceipt(ctx context.Context, loc storage.Locations, assignmen
 	return validateNativeReceiptPath(ctx, path, assignment, reference)
 }
 func validateNativeReceiptPath(ctx context.Context, path, assignment string, reference value.Map) (value.Map, error) {
-	return validateTerminalReceiptPath(ctx, path, assignment, reference, false)
+	return validateTerminalReceiptPath(ctx, path, assignment, reference, false, false)
 }
-func validateTerminalReceiptPath(ctx context.Context, path, assignment string, reference value.Map, failed bool) (value.Map, error) {
+func validateTerminalReceiptPath(ctx context.Context, path, assignment string, reference value.Map, failed, structured bool) (value.Map, error) {
 	id := value.String(reference["task_id"])
 	if len(reference) != 5 || reference["file"] != id+".json" || reference["assignment"] != assignment {
 		return nil, errors.New("missing or damaged original native receipt reference")
@@ -137,7 +158,8 @@ func validateTerminalReceiptPath(ctx context.Context, path, assignment string, r
 	if err != nil {
 		return nil, err
 	}
-	if value.Hash(raw) != reference["hash"] || value.Hash([]byte(value.String(result["text"]))) != reference["original_sha256"] {
+	output, err := NativeReceiptOutput(result, structured)
+	if err != nil || value.Hash(raw) != reference["hash"] || value.Hash(output) != reference["original_sha256"] {
 		return nil, errors.New("original native receipt changed")
 	}
 	return result, nil
@@ -156,7 +178,7 @@ func (s *Store) completionTerminalReference(ctx context.Context, key, round stri
 	if err != nil {
 		return nil, err
 	}
-	ref, err := terminalReceiptReferencePath(ctx, path, CompletionAssignment(key, round), id, original, native, failed)
+	ref, err := terminalReceiptReferencePath(ctx, path, CompletionAssignment(key, round), id, original, native, failed, false)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +194,7 @@ func (s *Store) validateCompletionTerminal(ctx context.Context, key, round strin
 	if err != nil {
 		return nil, err
 	}
-	native, err := validateTerminalReceiptPath(ctx, path, CompletionAssignment(key, round), ref, failed)
+	native, err := validateTerminalReceiptPath(ctx, path, CompletionAssignment(key, round), ref, failed, false)
 	if err != nil {
 		return nil, err
 	}
