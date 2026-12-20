@@ -76,7 +76,8 @@ native Git commits/pushes, current-source reviews, historical findings and resta
 They use isolated state, simulated model/GitHub providers and a local bare remote;
 they do not establish live provider support or measured spending savings.
 
-Selected unavailable finalizers still block preflight. Feedback completion,
-general publication/readiness and mark-ready dispatch remain separate work.
+Selected unavailable finalizers still block preflight. The final mark-ready
+gate remains separate work. The [standalone publisher](pr-publication.md)
+handles separately requested actions.
 Git leases and GitHub pre/post observations are separate finite checks, so they
 cannot provide an atomic transaction across Git, GitHub and outside writers.

@@ -56,7 +56,8 @@ not renew its send allowance, and an absent completed reply blocks resend.
 Offline fixtures exercise real managed source edits, local Git commits/pushes,
 complete fake GitHub conversation reads and real publication-journal execution.
 They do not spend provider quota or establish live-provider verification.
-General publication dispatch and the final mark-ready gate remain separate work.
+The [standalone publisher](pr-publication.md) accepts an explicit action through
+its own retained authorization. The final mark-ready gate remains separate work.
 
 The fix controller also observes relevant conversation and decision-catalogue
 changes at its round boundary. Its own metadata/reply effects can change the PR

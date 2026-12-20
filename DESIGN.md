@@ -1630,8 +1630,25 @@ movement only by observing the same exact existing reply; their send allowance
 is never renewed. Unknown registered controllers selected as finalizers are
 rejected before executing without a completion contract. GitHub supplies no atomic
 current-head precondition for these endpoints, so pre/post reads expose the
-remaining race. General publication operations and the mark-ready transition
-remain separate controllers; these completions alone do not make a draft ready.
+remaining race. The mark-ready transition still needs its own completion gate.
+
+Standalone publication admits one exact action from the retained MCP root
+envelope. The journal binds that action to its workflow ID and payload digest.
+Current operation checks consume numeric actor and recipient identities, the
+reviewed head and base, the live target tip, and existing decision policy
+resources. Managed feedback keeps its separate controller-authenticated
+finalizer proofs. Standalone thread resolution follows a separately verified
+reply and attributes the observed resolution to the authorized actor.
+
+A separately authorized merge uses a read-only configured native review
+followed by independent verification. Reusable results stay in their normal
+native task receipts. The journal carries compact consumed evidence references
+so a restart can recover without repeating valid paid review or duplicating a
+write. Reviewer configuration, checked-out source, PR discussion and pinned
+revisions bound reuse. Current check and review-state evidence stays separate
+from the native review. GitHub offers an exact-head merge precondition. Recovery
+uses the actual merged actor, revision, method and commit parents to detect a
+raced target or unrelated merge. See [authorized publication](docs/pr-publication.md).
 
 For plans selecting feedback/metadata/decision work, the fix round revision also
 observes the original feedback-item projection and current decision catalogue.

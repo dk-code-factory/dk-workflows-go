@@ -136,5 +136,5 @@ still cause an uncertain outcome.
 After verified commit preparation, original explicit
 [initial publication](initial-publication.md) authority can release the first
 push and draft creation. Without that authority, development stops at the
-`draft` prerequisite. Complete iteration, readiness and general publication
-orchestration remain separate work.
+`draft` prerequisite. Complete iteration and readiness remain separate work.
+Later explicit PR actions use the [standalone publisher](pr-publication.md).

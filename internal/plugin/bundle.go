@@ -74,6 +74,11 @@ Relay the Go result or blocker. Go owns routing, configuration, state, budgets, 
 			body = strings.Replace(body, "For a queued or running result,", "Keep the caller admission_key for this intent; a deliberately new request uses a new key. Leave pr empty at admission. Associate an eventual actual PR with link_development_pr and the existing ID only when the original request explicitly authorized local link_pr; an originless admission also needs an explicit canonical repository binding. Follow list_workflows next_before with before until the original request is found.\n\nFor a queued or running result,", 1)
 			files[path] = []byte(body)
 		}
+		if name == "dk-pr-publish" || name == "dk-pr-review-post" {
+			path := "skills/" + name + "/SKILL.md"
+			guidance := "Forward one explicit action in inputs.publication. Use the canonical PR URL, full reviewed head and base SHA, and current target branch tip. Forward the exact authorized payload. Merge requires its own explicit user authorization. Review posting accepts the post-review action. See ../../docs/pr-publication.md for action fields and recovery.\n\n"
+			files[path] = []byte(strings.Replace(string(files[path]), "For a queued or running result,", guidance+"For a queued or running result,", 1))
+		}
 	}
 	return files, nil
 }

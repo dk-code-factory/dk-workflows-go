@@ -336,7 +336,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			liveKind = "fork-ci"
 		}
 	}
-	if request.selectedFinalizer || controller && (skill == "dk-workflows:dk-pr-publish" || skill == "dk-workflows:dk-pr-decisions") {
+	if request.selectedFinalizer || controller && (skill == publishSkill || skill == postReviewSkill || skill == "dk-workflows:dk-pr-decisions") {
 		liveKind = "finalizer"
 	}
 	liveCheck := liveKind != ""

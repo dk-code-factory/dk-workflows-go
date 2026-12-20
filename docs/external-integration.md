@@ -122,8 +122,9 @@ checks cannot detect every intervening change that returns to the same state
 
 Closed/merged PRs, deleted head repositories/branches, permission loss, unavailable
 APIs/checks and unresolved effects stop dependent work. Reopening or replacing a
-PR needs a new authorized action. These boundaries do not implement the later
-full develop/fix loop, general commit-series rewrites, first-code draft creation,
-or general readiness/merge dispatch. Offline tests use real temporary Git repos
+PR needs a new authorized action. The integration boundary handles compatible
+source effects. [Initial publication](initial-publication.md) and
+[authorized PR publication](pr-publication.md) own their distinct actions.
+Offline tests use real temporary Git repos
 and remotes plus simulated GitHub and SDK providers; they spend no provider quota
 and do not write to live external services.

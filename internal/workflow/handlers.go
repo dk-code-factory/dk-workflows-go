@@ -66,7 +66,8 @@ func (r *Runtime) Bind() {
 	}
 	r.Engine.Handlers["dk-workflows:dk-pr-iter"] = r.route
 	r.Engine.Handlers["dk-workflows:dk-pr-feedback-read"] = r.feedback
-	r.Engine.Handlers["dk-workflows:dk-pr-publish"] = r.publishFeedback
+	r.Engine.Handlers[publishSkill] = r.publishPR
+	r.Engine.Handlers[postReviewSkill] = r.publishPR
 	r.Engine.Handlers["dk-workflows:dk-pr-feedback-address"] = r.addressFeedback
 	r.Engine.Handlers["dk-workflows:dk-config"] = r.configuration
 	r.Engine.Handlers["dk-workflows:dk-repo-onboard"] = r.setup

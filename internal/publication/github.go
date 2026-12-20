@@ -23,6 +23,9 @@ type GitHubPublisher struct {
 	API          github.API
 	Authorize    Authorizer
 	ReplyJournal *Journal // resolution consumes a separately verified reply operation
+	// Guard rechecks caller-specific authority on the exact retained payload.
+	// The journal reads effects before invoking the post-effect guard.
+	Guard func(context.Context, value.Map, bool) error
 }
 
 func endpoint(pr string) (string, string, error) {
@@ -41,22 +44,25 @@ func endpoint(pr string) (string, string, error) {
 	return "repos/" + parts[0] + "/" + parts[1], parts[3], nil
 }
 func (p GitHubPublisher) metadata(ctx context.Context, pr string) (value.Map, error) {
-	_, _, e := endpoint(pr)
+	pull, e := p.currentPull(ctx, pr)
 	if e != nil {
 		return nil, e
 	}
-	u, _ := url.Parse(pr)
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	pin, e := github.ObserveLifecycle(ctx, p.API, u.Host+"/"+parts[0]+"/"+parts[1], pr)
-	if e != nil {
-		return nil, e
-	}
-	pull := pin.Pull
 	if !sha.MatchString(pull.Head) || !sha.MatchString(pull.Base) || !sha.MatchString(pull.BaseTip) {
 		return nil, errors.New("PR identity or head unavailable")
 	}
 	return value.Map{"url": pr, "headRefOid": pull.Head, "title": pull.Title, "body": pull.Body,
 		"lifecycle": value.Map{"base": pull.Base, "target": pull.BaseTip, "head_ref": pull.HeadRef, "head_repository": pull.HeadRepository, "base_ref": pull.BaseRef, "state": pull.State, "draft": pull.Draft}}, nil
+}
+
+func (p GitHubPublisher) currentPull(ctx context.Context, pr string) (github.Pull, error) {
+	root, _, err := endpoint(pr)
+	if err != nil {
+		return github.Pull{}, err
+	}
+	u, _ := url.Parse(pr)
+	pin, err := github.ObserveLifecycle(ctx, p.API, u.Host+"/"+strings.TrimPrefix(root, "repos/"), pr)
+	return pin.Pull, err
 }
 
 var sha = regexp.MustCompile(`^[a-f0-9]{40}$`)
@@ -124,39 +130,6 @@ func containsIdentity(list []any, identity any) bool {
 	}
 	return false
 }
-func (p GitHubPublisher) requested(ctx context.Context, request value.Map) (value.Map, error) {
-	root, n, e := endpoint(value.String(request["pr"]))
-	if e != nil {
-		return nil, e
-	}
-	raw, e := p.API.Call(ctx, "GET", root+"/pulls/"+n+"/requested_reviewers", nil)
-	if e != nil {
-		return nil, e
-	}
-	m := value.Obj(raw)
-	result := value.Map{}
-	for key, field := range map[string]string{"reviewers": "users", "team_reviewers": "teams"} {
-		list := value.List(m[field])
-		if list == nil {
-			return nil, errors.New("incomplete requested reviewer response")
-		}
-		names := []string{}
-		for _, r := range list {
-			prop := "login"
-			if key == "team_reviewers" {
-				prop = "slug"
-			}
-			name := value.String(value.Obj(r)[prop])
-			if name == "" {
-				return nil, errors.New("review recipient identity missing")
-			}
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		result[key] = names
-	}
-	return result, nil
-}
 func projection(m value.Map, keys ...string) value.Map {
 	result := value.Map{}
 	for _, k := range keys {
@@ -174,6 +147,10 @@ func (p GitHubPublisher) actor(ctx context.Context) (value.Map, error) {
 		return nil, errors.New("complete current GitHub actor identity required")
 	}
 	return m, nil
+}
+
+func matchesPublicationActor(request, actor value.Map) bool {
+	return actor["login"] == request["actor"] && (request["actor_id"] == nil || value.Equal(request["actor_id"], actor["id"]))
 }
 
 // Prepare captures exact current metadata and preexisting object IDs. It is a
@@ -201,6 +178,9 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 	}
 	if meta["headRefOid"] != request["head"] {
 		return nil, nil, errors.New("PR head changed")
+	}
+	if lifecycle := value.Obj(meta["lifecycle"]); request["base"] != nil && request["base"] != lifecycle["base"] || request["target"] != nil && request["target"] != lifecycle["target"] {
+		return nil, nil, errors.New("PR base or target changed")
 	}
 	expected := value.Map{"metadata": meta}
 	switch kind {
@@ -236,7 +216,7 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		var identical []value.Map
 		for _, raw := range items {
 			m := value.Obj(raw)
-			if m["body"] == request["body"] && value.Obj(m["user"])["login"] == request["actor"] {
+			if m["body"] == request["body"] && matchesPublicationActor(request, value.Obj(m["user"])) {
 				identical = append(identical, m)
 			}
 		}
@@ -250,7 +230,7 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		if e = p.checkAnsweredThread(ctx, request); e != nil {
 			return nil, nil, e
 		}
-		thread, e := p.thread(ctx, request)
+		thread, e := p.thread(ctx, request, true)
 		if e != nil {
 			return nil, nil, e
 		}
@@ -279,8 +259,7 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		if count == 0 {
 			return nil, nil, errors.New("review recipient required")
 		}
-		expected["requested"], e = p.requested(ctx, request)
-		if e != nil {
+		if e = p.prepareReviewRequest(ctx, request, expected); e != nil {
 			return nil, nil, e
 		}
 	case "post-review":
@@ -299,6 +278,9 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		}
 		if e = p.validateComments(ctx, request); e != nil {
 			return nil, nil, e
+		}
+		if event != "APPROVE" && !value.Text(request["body"]) && len(value.List(request["comments"])) == 0 {
+			return nil, nil, errors.New("review requires a body or inline comments")
 		}
 		actor, e := p.actor(ctx)
 		if e != nil {
@@ -321,6 +303,38 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 			return nil, nil, e
 		}
 		expected["review_ids"] = ids(reviews)
+		if request["publication_authority"] != nil {
+			delete(request, "existing_review")
+			for _, raw := range reviews {
+				review := value.Obj(raw)
+				if !matchesReview(request, review) {
+					continue
+				}
+				if _, err := p.observeComments(ctx, request, review); err != nil {
+					if errors.Is(err, errDifferentReviewComments) {
+						continue
+					}
+					return nil, nil, errors.Join(err, errors.New("existing similar review requires reconciliation before publication"))
+				}
+				if request["existing_review"] != nil {
+					return nil, nil, errors.New("existing identical reviews are ambiguous")
+				}
+				request["existing_review"] = review["id"]
+			}
+		}
+	case "merge-pr":
+		if request["base"] == nil || request["target"] == nil {
+			return nil, nil, errors.New("merge requires an explicitly reviewed base and target")
+		}
+		pull, err := p.currentPull(ctx, pr)
+		if err != nil {
+			return nil, nil, err
+		}
+		proof, err := p.mergeProof(ctx, request, pull)
+		if err != nil {
+			return nil, nil, err
+		}
+		expected["merge"] = proof
 	default:
 		return nil, nil, fmt.Errorf("publication %s requires its Go domain handler", kind)
 	}
@@ -364,6 +378,21 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 	if e := p.authorize(ctx, request); e != nil {
 		return e
 	}
+	if p.Guard != nil {
+		if e := p.Guard(ctx, operation, verified); e != nil {
+			return e
+		}
+	}
+	if request["kind"] == "merge-pr" && verified {
+		receipt, err := p.mergedEffect(ctx, request, expected)
+		if err != nil {
+			return err
+		}
+		if !value.Equal(receipt, operation["receipt"]) {
+			return errors.New("original merge receipt changed")
+		}
+		return nil
+	}
 	meta, e := p.metadata(ctx, value.String(request["pr"]))
 	if e != nil {
 		return e
@@ -380,13 +409,16 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 		if e := p.checkAnsweredThread(ctx, request); e != nil {
 			return e
 		}
-		thread, e := p.thread(ctx, request)
+		thread, e := p.thread(ctx, request, true)
 		if e != nil {
 			return e
 		}
 		wanted := value.Obj(expected["thread"])
-		if verified {
+		if verified && wanted["resolved"] != true {
 			wanted = value.Merge(wanted, value.Map{"resolved": true})
+			if request["actor_id"] != nil {
+				wanted["resolved_by"] = request["actor_id"]
+			}
 		}
 		if !value.Equal(thread, wanted) {
 			return errors.New("answered thread changed before resolution")
@@ -407,19 +439,13 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 		if e != nil {
 			return e
 		}
-		if actor["login"] != request["actor"] {
+		if !matchesPublicationActor(request, actor) {
 			return errors.New("reply actor changed")
 		}
 		return nil
 	}
 	if kind == "request-review" {
-		current, e := p.requested(ctx, request)
-		if e != nil {
-			return e
-		}
-		if !value.Equal(current, expected["requested"]) {
-			return errors.New("review requests changed before dispatch")
-		}
+		return p.checkReviewRequest(ctx, request, expected)
 	}
 	if kind == "post-review" {
 		captured, approved, e := p.Prepare(ctx, request)
@@ -428,6 +454,19 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 		}
 		if !value.Equal(captured, expected) || !value.Equal(approved, request) {
 			return errors.New("review payload, actor or existing reviews changed")
+		}
+	}
+	if kind == "merge-pr" {
+		pull, err := p.currentPull(ctx, value.String(request["pr"]))
+		if err != nil {
+			return err
+		}
+		proof, err := p.mergeProof(ctx, request, pull)
+		if err != nil {
+			return err
+		}
+		if !value.Equal(proof, expected["merge"]) {
+			return errors.New("current merge checks, review decision or actor changed; refresh merge evidence")
 		}
 	}
 	return nil
@@ -439,7 +478,13 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 	// comment/edit/review endpoints have no atomic current-head/base guard.
 	// Reviews still pin commit_id; post-send lifecycle races stay uncertain.
 	if e := p.Check(ctx, operation, false); e != nil {
-		return nil, e
+		return nil, &notDispatchedError{e}
+	}
+	if p.Guard != nil || request["kind"] == "merge-pr" {
+		current, e := p.metadata(ctx, value.String(request["pr"]))
+		if e != nil || !value.Equal(current, publicationMetadata(request, expected, false)) {
+			return nil, &notDispatchedError{errors.Join(e, errors.New("governing PR metadata changed before dispatch"))}
+		}
 	}
 	root, n, e := endpoint(value.String(request["pr"]))
 	if e != nil {
@@ -471,23 +516,25 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 		}
 		return p.API.Call(ctx, "POST", "graphql", value.Map{"query": `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`, "variables": value.Map{"id": request["thread"]}})
 	case "request-review":
-		requested := value.Obj(expected["requested"])
-		satisfied := true
-		for _, k := range []string{"reviewers", "team_reviewers"} {
-			for _, v := range value.List(request[k]) {
-				satisfied = satisfied && contains(value.List(value.Clone(requested[k])), v)
-			}
+		missing := value.Obj(value.Obj(expected["review_request_timeline"])["dispatch"])
+		if missing == nil {
+			missing = reviewRequestSubset(request, value.Obj(expected["requested"]))
 		}
-		if satisfied {
+		if !hasReviewRecipients(missing) {
 			return value.Map{"already_satisfied": true}, nil
 		}
-		return p.API.Call(ctx, "POST", root+"/pulls/"+n+"/requested_reviewers", projection(request, "reviewers", "team_reviewers"))
+		return p.API.Call(ctx, "POST", root+"/pulls/"+n+"/requested_reviewers", missing)
 	case "post-review":
+		if request["existing_review"] != nil {
+			return value.Map{"already_satisfied": true}, nil
+		}
 		comments := request["comments"]
 		if comments == nil {
 			comments = []any{}
 		}
 		return p.API.Call(ctx, "POST", root+"/pulls/"+n+"/reviews", value.Map{"commit_id": request["head"], "event": request["event"], "body": request["body"], "comments": comments})
+	case "merge-pr":
+		return p.API.Call(ctx, "PUT", root+"/pulls/"+n+"/merge", value.Map{"sha": request["head"], "merge_method": request["method"]})
 	default:
 		return nil, errors.New("unsupported publication send")
 	}
@@ -533,7 +580,7 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 			if original != nil {
 				candidate = value.Equal(m["id"], original)
 			}
-			if candidate && m["body"] == request["body"] && value.Obj(m["user"])["login"] == request["actor"] {
+			if candidate && m["body"] == request["body"] && matchesPublicationActor(request, value.Obj(m["user"])) {
 				matches = append(matches, m)
 			}
 		}
@@ -542,38 +589,37 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 		}
 		return value.Map{"id": matches[0]["id"], "url": matches[0]["html_url"]}, nil
 	case "resolve-thread":
-		thread, e := p.thread(ctx, request)
+		thread, e := p.thread(ctx, request, false)
 		if e != nil || thread["resolved"] != true {
 			return nil, errors.Join(e, errors.New("thread resolution not observed; do not resend"))
 		}
+		before := value.Obj(expected["thread"])
+		actor := request["actor_id"]
+		if before["resolved"] == true {
+			actor = before["resolved_by"]
+		}
+		if request["publication_authority"] != nil && !value.Equal(thread["resolved_by"], actor) {
+			return nil, errors.New("observed resolution belongs to a different actor; do not resend")
+		}
 		return thread, nil
 	case "request-review":
-		current, e := p.requested(ctx, request)
-		if e != nil {
-			return nil, e
-		}
-		for _, k := range []string{"reviewers", "team_reviewers"} {
-			for _, v := range value.List(request[k]) {
-				if !containsIdentity(value.List(value.Clone(current[k])), v) {
-					return nil, errors.New("requested reviewer not observable; do not resend")
-				}
-			}
-		}
-		return value.Merge(current, value.Map{"head": request["head"]}), nil
+		return p.observeReviewRequest(ctx, operation, request, expected)
 	case "post-review":
 		reviews, e := github.Pages(ctx, p.API, root+"/pulls/"+n+"/reviews", "")
 		if e != nil {
 			return nil, e
 		}
-		state := map[string]string{"COMMENT": "COMMENTED", "APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}[value.String(request["event"])]
 		matches := []value.Map{}
 		for _, raw := range reviews {
 			m := value.Obj(raw)
 			candidate := !contains(value.List(expected["review_ids"]), m["id"])
+			if request["existing_review"] != nil {
+				candidate = value.Equal(m["id"], request["existing_review"])
+			}
 			if operation["status"] == "verified" {
 				candidate = positive(value.Obj(operation["receipt"])["id"]) && value.Equal(m["id"], value.Obj(operation["receipt"])["id"])
 			}
-			if candidate && m["commit_id"] == request["head"] && m["state"] == state && m["body"] == request["body"] && value.Obj(m["user"])["login"] == request["actor"] {
+			if candidate && matchesReview(request, m) {
 				matches = append(matches, m)
 			}
 		}
@@ -585,12 +631,21 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 			return nil, e
 		}
 		return value.Map{"id": matches[0]["id"], "url": matches[0]["html_url"], "head": request["head"], "comments": comments}, nil
+	case "merge-pr":
+		return p.mergedEffect(ctx, request, expected)
 	default:
 		return nil, errors.New("unsupported publication observation")
 	}
 }
 
+func matchesReview(request, review value.Map) bool {
+	state := map[string]string{"COMMENT": "COMMENTED", "APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}[value.String(request["event"])]
+	return positive(review["id"]) && review["commit_id"] == request["head"] && review["state"] == state &&
+		review["body"] == request["body"] && matchesPublicationActor(request, value.Obj(review["user"]))
+}
+
 var hunk = regexp.MustCompile(`^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@`)
+var errDifferentReviewComments = errors.New("published comments differ from the reviewed payload")
 
 func (p GitHubPublisher) validateComments(ctx context.Context, request value.Map) error {
 	comments := value.List(request["comments"])
@@ -663,7 +718,7 @@ func (p GitHubPublisher) observeComments(ctx context.Context, request, review va
 	}
 	expected := value.List(request["comments"])
 	if len(comments) != len(expected) {
-		return nil, errors.New("published comment count differs from reviewed payload")
+		return nil, errDifferentReviewComments
 	}
 	result := []any{}
 	observed := []string{}
@@ -686,7 +741,7 @@ func (p GitHubPublisher) observeComments(ctx context.Context, request, review va
 		if u.Host == "github.com" {
 			apiURL = "https://api.github.com/" + root + "/pulls/" + n
 		}
-		if !value.Equal(comment["id"], listed["id"]) || !value.Equal(comment["pull_request_review_id"], review["id"]) || !strings.EqualFold(value.String(comment["pull_request_url"]), apiURL) || value.Obj(comment["user"])["login"] != request["actor"] || comment["original_commit_id"] != request["head"] || comment["in_reply_to_id"] != nil || comment["start_line"] != nil || comment["original_start_line"] != nil {
+		if !value.Equal(comment["id"], listed["id"]) || !value.Equal(comment["pull_request_review_id"], review["id"]) || !strings.EqualFold(value.String(comment["pull_request_url"]), apiURL) || !matchesPublicationActor(request, value.Obj(comment["user"])) || comment["original_commit_id"] != request["head"] || comment["in_reply_to_id"] != nil || comment["start_line"] != nil || comment["original_start_line"] != nil {
 			return nil, errors.New("published comment identity differs from prepared review")
 		}
 		for _, k := range []string{"path", "body", "line", "side", "original_line", "commit_id", "original_commit_id", "pull_request_review_id", "pull_request_url", "in_reply_to_id", "start_line", "original_start_line"} {
@@ -711,7 +766,7 @@ func (p GitHubPublisher) observeComments(ctx context.Context, request, review va
 	sort.Strings(observed)
 	sort.Strings(wanted)
 	if !value.Equal(observed, wanted) {
-		return nil, errors.New("published review differs from prepared payload")
+		return nil, errDifferentReviewComments
 	}
 	return result, nil
 }
