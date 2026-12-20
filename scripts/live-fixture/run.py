@@ -27,6 +27,7 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
+CI_LITERAL_ADMISSION = "live-ci-exact-literal-rounds-v8"
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
 TARGETED = {"path": "answer_test.go", "name": "TestFixtureSmoke"}
@@ -471,6 +472,8 @@ class Exercise:
         run = result.get("id", "")
         require(RUN.fullmatch(run), "The workflow's original ID is unavailable.")
         runs[key] = {"id": run, "state": result.get("state")}
+        if admission := body.get("development", {}).get("admission_key"):
+            runs[key]["admission_key"] = admission
         self.persist()
         return run
 
@@ -593,13 +596,17 @@ class Exercise:
             require(not barrier_path.exists() or self.state["evidence"].get("interrupted"),
                     "The draft barrier has no verified interruption. Inspect the original effect before continuing.")
             self.continue_retained("development")
+        admission = f"{self.args.provider}-{CI_LITERAL_ADMISSION}"
         run = self.start("development", "dk-develop",
-            "Correct answer() to return 2. For the first published draft, keep answerLabel() unchanged "
-            "so its current GitHub CI run can demonstrate the fixture's known label failure. "
-            "After CI reports that failure, correct answerLabel() to return two in the focused repair round. "
-            "Run the approved TestFixtureSmoke. Keep all source edits to answer.go and preserve the CI workflow.",
+            "Complete this single ordered two-revision requirement. In the first published draft revision, "
+            "replace only the existing integer literal 1 with 2 in answer() in answer.go. Keep the existing "
+            'answerLabel() literal "one" in that revision so GitHub CI demonstrates the known label failure. '
+            "After that exact draft head's fixture CI fails, publish the repair revision by replacing only the "
+            'existing string literal "one" with "two" in answerLabel(). Both revisions are required parts of the design. '
+            "Preserve every other source byte in each revision. Do not refactor, extract constants, or change "
+            "tests or CI files. Run the approved TestFixtureSmoke.",
             inputs={"decision_scope": {"paths": list(FIXTURE_FILES)}},
-            managed_workspace=True, development={"admission_key": self.args.provider + "-live-ci-design-handoff-v7",
+            managed_workspace=True, development={"admission_key": admission,
                 "link_pr": True, "manage_readiness": True, "initial_publication": {
                     "version": 1, "base": self.config["base"], "title": f"Live acceptance ({self.args.provider})",
                     "body": "Dedicated dk-workflows Go fixture. No merge requested."}},
@@ -637,9 +644,10 @@ class Exercise:
         require(rows[0].get("changed_files", len(changed)) == 1 and
                 [item["filename"] for item in changed] == ["answer.go"] and changed[0]["status"] == "modified",
                 "The published PR changed fixture tests, CI, or unrelated files.")
-        heads = {effect["head"], rows[0]["head"]["sha"]}
-        protected = self.verify_fixture_ci_inputs(heads)
-        observed = self.ci_attempts(rows[0]["number"], heads)
+        first, repaired = effect["head"], rows[0]["head"]["sha"]
+        literal_rounds = self.state["workflows"]["development"].get("admission_key") == admission
+        protected = self.verify_fixture_ci_inputs(first, repaired, literal_rounds)
+        observed = self.ci_attempts(rows[0]["number"], {first, repaired})
         journal = self.journal(run)
         events = self.events(run, "tool")
         windows = self.ci_observations(rows[0]["number"])
@@ -654,16 +662,40 @@ class Exercise:
                 current_pull["html_url"] == effect["pr"] and current_pull["state"] == "open" and current_pull["draft"] is False,
                 "The selected fixture PR head or current successful Action attempt changed during verification.")
 
-    def verify_fixture_ci_inputs(self, heads):
-        blobs = {name: self.command("git", "-C", str(self.checkout), "rev-parse", f"HEAD:{name}").strip()
+    def verify_fixture_ci_inputs(self, first, repaired, literal_rounds):
+        git = ("git", "-C", str(self.checkout))
+        revision = self.config["fixture_revision"]
+        blobs = {name: self.command(*git, "rev-parse", f"{revision}:{name}").strip()
                  for name in ("answer_test.go", FIXTURE_WORKFLOW, "go.mod", "live-fixture.json")}
         require(all(SHA.fullmatch(blob) for blob in blobs.values()), "The original fixture input is unavailable.")
-        for head in sorted(heads):
+        if literal_rounds:
+            require(first != repaired, "The fixture requires separate draft and repair revisions.")
+            base = self.command(*git, "ls-tree", "-r", "-t", "--full-tree", "-z", revision)
+            baseline = {}
+            for row in base.removesuffix("\0").split("\0"):
+                metadata, path = row.split("\t", 1)
+                baseline[path] = tuple(metadata.split(" "))
+            source = self.command(*git, "show", f"{revision}:answer.go").encode("utf-8")
+            require(source.count(b"return 1") == source.count(b'return "one"') == 1 and "answer.go" in baseline,
+                    "The pinned fixture does not contain the original answer literals.")
+            draft = source.replace(b"return 1", b"return 2", 1)
+            repair = draft.replace(b'return "one"', b'return "two"', 1)
+            answer_blobs = {first: git_blob_id(draft), repaired: git_blob_id(repair)}
+        for head in sorted({first, repaired}):
             require(SHA.fullmatch(head), "The fixture CI head is invalid.")
             commit = self.github(f"repos/{self.slug}/git/commits/{head}")
             tree = commit["tree"]["sha"]
             require(commit["sha"] == head and SHA.fullmatch(tree), "The exact fixture Git tree is unavailable.")
-            verify_fixture_tree(blobs, self.github(f"repos/{self.slug}/git/trees/{tree}?recursive=1"))
+            published = self.github(f"repos/{self.slug}/git/trees/{tree}?recursive=1")
+            verify_fixture_tree(blobs, published)
+            if literal_rounds:
+                mode, kind, _ = baseline["answer.go"]
+                expected = {**baseline, "answer.go": (mode, kind, answer_blobs[head])}
+                actual = {entry["path"]: (entry["mode"], entry["type"], entry["sha"]) for entry in published["tree"]}
+                require(len(actual) == len(published["tree"]) and actual == expected,
+                        "A fixture revision differs from its required literal-only tree.")
+        if literal_rounds:
+            blobs["answer.go"] = answer_blobs
         return blobs
 
     def ci_observations(self, pr):
@@ -938,6 +970,11 @@ def verify_fixture_checkout(checkout, files=FIXTURE_FILES):
         path = checkout / name
         require(path.resolve() == path and path.is_file() and path.read_bytes() == (template / name).read_bytes(),
                 "The pinned fixture checkout differs from the shipped acceptance fixture.")
+
+
+def git_blob_id(source):
+    header = f"blob {len(source)}\0".encode("ascii")
+    return hashlib.sha1(header + source, usedforsecurity=False).hexdigest()
 
 
 def verify_fixture_tree(blobs, tree):
