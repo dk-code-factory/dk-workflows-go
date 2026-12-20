@@ -659,3 +659,72 @@ func TestReconciliationReverifiesItsNewSupersession(t *testing.T) {
 		t.Fatal("replacement escaped fresh independent verification", c.Coverage, verified, reconciled, latest)
 	}
 }
+
+func TestReconciliationReceivesRetainedConflictWithoutSettlingIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, _ := fixture(t)
+	workflowProof := proof(t, s, "proof", "code", "Run the Go suite on the pull request head")
+	testProof := proof(t, s, "test-proof", "code", "Skip the fixture round only when its marker is present")
+	dir := t.TempDir()
+	git(t, dir, "init")
+	git(t, dir, "config", "user.name", "Fixture")
+	git(t, dir, "config", "user.email", "fixture@example.test")
+	git(t, dir, "commit", "--allow-empty", "-m", "fixture")
+	r := Controller{Store: s, Directory: dir, Budget: 4}
+	if _, err := r.Inventory(ctx, "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	d := decision("fixture-round", scoped("src"))
+	d.Status, d.Verification = "conflicting", "assessment-retained"
+	conflict := Question{ID: "q-retained", Kind: "contradiction", Text: "Does the fixture round run on every pull request head?", Decisions: []string{d.ID}, Proofs: []string{workflowProof.ID, testProof.ID}}
+	d.Conflicts = []string{conflict.ID}
+	related := decision("fixture-runner", scoped("src"))
+	put(t, s, d)
+	put(t, s, related)
+	if _, err := s.Update(ctx, "", func(c *Catalog) error {
+		c.Coverage.Candidates[d.ID] = "reconcile"
+		c.Coverage.Candidates[related.ID] = "accepted"
+		c.Assessments[d.Verification] = Assessment{Decision: d.ID, Supported: true, Subject: AssessmentSubject(d)}
+		c.Coverage.Questions = []Question{
+			conflict,
+			{ID: "q-unrelated", Kind: "intent", Text: "What originally motivated this choice?", Decisions: []string{d.ID}, Disposition: "investigated", Answer: "unrelated resolution"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reconciles, boundaries := 0, 0
+	r.Worker = investigatorFunc(func(_ context.Context, phase string, input value.Map) (value.Map, error) {
+		switch phase {
+		case "reconcile":
+			reconciles++
+			want := []value.Map{{"id": conflict.ID, "kind": conflict.Kind, "text": conflict.Text, "decisions": conflict.Decisions, "proofs": conflict.Proofs, "disposition": ""}}
+			if !value.Equal(input["retained_conflicts"], want) || !value.Equal(input["proof_handles"], d.Sources) {
+				t.Fatalf("wrong retained conflict or primary proof references: %v", input)
+			}
+			if !value.Equal(input["connected_candidates"], []value.Map{{"id": related.ID, "scope": related.Scope.Statement, "constraint": related.Constraint, "proofs": related.Sources}}) || input["more_connected"] != false {
+				t.Fatalf("retained conflict changed the connected candidates: %v", input)
+			}
+			return value.Map{"questions": []any{}}, nil
+		case "boundary":
+			boundaries++
+			assigned := input["question"].(Question)
+			if assigned.ID != conflict.ID || !value.Equal(input["proof_handles"], conflict.Proofs) || input["retained_conflicts"] != nil {
+				t.Fatalf("wrong boundary assignment: %v", input)
+			}
+			return value.Map{"settled": true, "explanation": "A native assertion alone cannot settle a contradiction."}, nil
+		default:
+			t.Fatalf("unexpected investigation phase %s", phase)
+			return nil, nil
+		}
+	})
+	c, err := r.Bootstrap(ctx, "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "unresolved decision question "+conflict.ID) || reconciles != 1 || boundaries != 3 || c.Coverage.Complete {
+		t.Fatalf("contradiction gate changed: reconciles=%d boundaries=%d coverage=%+v err=%v", reconciles, boundaries, c.Coverage, err)
+	}
+	conflict.Rounds = 3
+	if len(c.Coverage.Questions) != 2 || !value.Equal(c.Coverage.Questions[0], conflict) || !value.Equal(c.Sources[workflowProof.ID], workflowProof) || !value.Equal(c.Sources[testProof.ID], testProof) {
+		t.Fatal("reconciliation changed retained questions or captured proof", c.Coverage.Questions)
+	}
+}
