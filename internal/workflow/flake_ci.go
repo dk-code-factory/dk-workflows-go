@@ -24,7 +24,7 @@ func (r *Runtime) observeRoundFlakes(ctx context.Context, request Request, pin g
 			return nil, err
 		}
 		records, err := store.CurrentFlakes(r.PR)
-		if err != nil || len(records) == 0 {
+		if err != nil || !slices.ContainsFunc(records, supportedFlakeScope) {
 			return nil, err
 		}
 		initial := snapshot
@@ -120,8 +120,12 @@ func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot
 		return nil, err
 	}
 	records, err := store.CurrentFlakes(r.PR)
-	if err != nil || len(records) == 0 {
+	if err != nil {
 		return nil, err
+	}
+	records = slices.DeleteFunc(records, func(k decisions.Knowledge) bool { return !supportedFlakeScope(k) })
+	if len(records) == 0 {
+		return nil, nil
 	}
 	jobs, err := flakeRoundJobs(snapshot)
 	if err != nil {

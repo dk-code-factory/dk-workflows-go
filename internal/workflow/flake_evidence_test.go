@@ -131,10 +131,126 @@ func flakeFixtureVersion(v string) value.Map {
 		"content": base64.StdEncoding.EncodeToString([]byte(v))}
 }
 
+func reviseFlakeFixtureScope(t *testing.T, store *decisions.Store, clauses []decisions.Clause, merge string) decisions.Knowledge {
+	t.Helper()
+	records, err := store.CurrentFlakes("")
+	if err != nil || len(records) != 1 {
+		t.Fatal(records, err)
+	}
+	record := records[0]
+	record.Revision++
+	record.Scope.Clauses = clauses
+	record.MergeCommit = merge
+	if _, err := store.PutKnowledge(context.Background(), "", record); err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func TestFlakeCIExcludesUnsupportedKnowledgeScope(t *testing.T) {
+	t.Parallel()
+	scopes := []struct {
+		name   string
+		clause decisions.Clause
+		merge  string
+	}{
+		{name: "branch", clause: decisions.Clause{RepositoryWide: true, Branches: []string{"release"}, Versions: []string{"1.2"}}},
+		{name: "path", clause: decisions.Clause{Paths: []decisions.Selector{{Kind: "file", Path: "release/test.go"}}, Versions: []string{"1.2"}}},
+		{name: "excluded-path", clause: decisions.Clause{RepositoryWide: true, Exclusions: []decisions.Selector{{Kind: "directory", Path: "tests"}}, Versions: []string{"1.2"}}},
+		{name: "condition", clause: decisions.Clause{RepositoryWide: true, Conditions: []string{"on release runners"}, Versions: []string{"1.2"}}},
+		{name: "excluded-condition", clause: decisions.Clause{RepositoryWide: true, ExcludedConditions: []string{"on development runners"}, Versions: []string{"1.2"}}},
+		{name: "contradictory-version", clause: decisions.Clause{RepositoryWide: true, Versions: []string{"2.0"}}},
+		{name: "merge-ancestry", clause: decisions.Clause{RepositoryWide: true, Versions: []string{"1.2"}}, merge: strings.Repeat("b", 40)},
+	}
+	for _, scope := range scopes {
+		t.Run(scope.name, func(t *testing.T) {
+			t.Parallel()
+			r, store, pull, snapshot, _, _ := newFlakeProofFixture(t)
+			pull.HeadRef = "work"
+			reviseFlakeFixtureScope(t, store, []decisions.Clause{scope.clause}, scope.merge)
+			got, err := r.verifyRoundFlakes(context.Background(), pull, snapshot)
+			if err != nil || got["result"] == "known_flakes" || got["result"] == "success" || got["flake_rerun_proof"] != nil {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+func TestFlakeDiscoveryRestoresSupportedScope(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, store, pull, snapshot, _, _ := newFlakeProofFixture(t)
+	old := reviseFlakeFixtureScope(t, store, []decisions.Clause{{RepositoryWide: true, Branches: []string{"release"}, Versions: []string{"1.2"}}}, "")
+	before, err := store.Read("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := Request{ID: "rediscover", Invocation: config.Invocation{Skill: ciFlakesSkill}}
+	for range 2 {
+		out, err := r.discoverFlakeEvidence(ctx, request, store, value.Map{"issues": []any{42}})
+		rows := value.List(out.Report["flakes"])
+		if err != nil || len(rows) != 1 || value.Obj(rows[0])["knowledge"] != old.ID || !value.Equal(value.Obj(rows[0])["revision"], old.Revision+1) {
+			t.Fatal(out, err)
+		}
+	}
+	after, err := store.Read("")
+	if err != nil || len(after.Knowledge[old.ID]) != 3 || !bytes.Equal(after.Knowledge[old.ID][1], before.Knowledge[old.ID][1]) {
+		t.Fatal("discovery failed to retain the prior scope revision", err)
+	}
+	got, err := r.verifyRoundFlakes(ctx, pull, snapshot)
+	if err != nil || got["result"] != "known_flakes" || !value.Text(got["flake_rerun_proof"]) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestFlakeCIRespectsPROverlays(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, collected, pull, snapshot, data, _ := newFlakeProofFixture(t)
+	old := reviseFlakeFixtureScope(t, collected, []decisions.Clause{{RepositoryWide: true, Branches: []string{"release"}, Versions: []string{"1.2"}}}, "")
+	catalog, err := collected.Read("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed a separate catalog with the same issue proof captured in a PR overlay.
+	r.Locations = storage.Locations{Home: t.TempDir()}
+	store, err := r.decisionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := value.Canonical(data["repos/o/r/issues/42"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Capture(ctx, catalog.Sources[old.Sources[0]], raw); err != nil {
+		t.Fatal(err)
+	}
+	overlay := "https://github.com/o/r/pull/1"
+	old.OverlayPR, old.Revision = overlay, 1
+	if _, err := store.PutKnowledge(ctx, "", old); err != nil {
+		t.Fatal(err)
+	}
+	r.PR = overlay
+	request := Request{ID: "rediscover-overlay", Invocation: config.Invocation{Skill: ciFlakesSkill}}
+	out, err := r.discoverFlakeEvidence(ctx, request, store, value.Map{"issues": []any{42}})
+	rows := value.List(out.Report["flakes"])
+	if err != nil || len(rows) != 1 || !value.Equal(value.Obj(rows[0])["revision"], 2) {
+		t.Fatal(out, err)
+	}
+	for _, pr := range []string{"https://github.com/o/r/pull/2", overlay} {
+		r.PR = pr
+		got, err := r.verifyRoundFlakes(ctx, pull, snapshot)
+		wantKnown := pr == overlay
+		if err != nil || (got["result"] == "known_flakes") != wantKnown || value.Text(got["flake_rerun_proof"]) != wantKnown {
+			t.Fatal(pr, got, err)
+		}
+	}
+}
+
 func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	for _, name := range []string{"exact", "expired", "edited-issue", "contradictory-declaration", "withdrawal-after-expiry", "closed-issue", "unavailable-issue", "old-log-changed", "old-log-unavailable", "test-changed",
+	for _, name := range []string{"exact", "expired", "edited-issue", "contradictory-declaration", "withdrawal-after-expiry", "excluded-withdrawal", "closed-issue", "unavailable-issue", "old-log-changed", "old-log-unavailable", "test-changed",
 		"signature-changed", "version-changed", "workflow-changed", "job-changed", "wrong-attempt", "cancelled", "skipped-required", "missing-required", "another-failure"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -157,7 +273,11 @@ func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 			switch name {
 			case "edited-issue":
 				issue["body"] = value.String(issue["body"]) + "\nIssue changed"
-			case "contradictory-declaration", "withdrawal-after-expiry":
+			case "contradictory-declaration", "withdrawal-after-expiry", "excluded-withdrawal":
+				if name == "excluded-withdrawal" {
+					pull.HeadRef = "work"
+					reviseFlakeFixtureScope(t, store, []decisions.Clause{{RepositoryWide: true, Branches: []string{"release"}, Versions: []string{"1.2"}}}, "")
+				}
 				data["repos/o/r/issues/43"] = value.Merge(issue, value.Map{"number": 43, "html_url": "https://github.com/o/r/issues/43"})
 				req := Request{ID: "another-active-issue", Invocation: config.Invocation{Skill: ciFlakesSkill}}
 				out, err := r.discoverFlakeEvidence(ctx, req, store, value.Map{"issues": []any{43}})
@@ -195,14 +315,18 @@ func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 				snapshot["checks"] = append(value.List(snapshot["checks"]), value.Merge(check, value.Map{"name": "different", "link": "other-link"}))
 			}
 			decision, err := r.verifyRoundFlakes(ctx, pull, snapshot)
-			if name == "exact" {
+			if name == "exact" || name == "excluded-withdrawal" {
 				proof := value.Obj(decision["flake_checks"])
 				if err != nil || decision["result"] != "known_flakes" || len(value.List(proof["reverified"])) != 1 ||
 					!value.Text(decision["flake_rerun_proof"]) {
 					t.Fatal(decision, err)
 				}
 				obs := value.Obj(value.List(proof["reverified"])[0])
-				if value.Obj(obs["scope"])["version"] != "1.2" || obs["issue_url"] != "https://github.com/o/r/issues/42" {
+				expectedIssue := "https://github.com/o/r/issues/42"
+				if name == "excluded-withdrawal" {
+					expectedIssue = "https://github.com/o/r/issues/43"
+				}
+				if value.Obj(obs["scope"])["version"] != "1.2" || obs["issue_url"] != expectedIssue {
 					t.Fatal(obs)
 				}
 			} else if decision["result"] == "known_flakes" || decision["result"] == "success" || decision["flake_rerun_proof"] != nil {

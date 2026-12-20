@@ -264,6 +264,22 @@ func (c *flakeCollector) prove(ctx context.Context, issue int, d flakeDeclaratio
 	return e, err
 }
 
+func flakeScopeClause(proof decisions.FlakeEvidence) decisions.Clause {
+	clause := decisions.Clause{RepositoryWide: true}
+	if proof.Version != nil {
+		clause.Versions = proof.Version.Values
+	}
+	return clause
+}
+
+// CI verifies revision and version scope from the issue and the Actions job.
+// Only that scope may contribute a classification or a live withdrawal. The
+// store separately filters PR overlays.
+func supportedFlakeScope(k decisions.Knowledge) bool {
+	return k.Flake != nil && k.Flake.Evidence != nil && k.MergeCommit == "" && len(k.Scope.Clauses) == 1 &&
+		value.Equal(k.Scope.Clauses[0], flakeScopeClause(*k.Flake.Evidence))
+}
+
 func (c *flakeCollector) persist(ctx context.Context, store *decisions.Store, d flakeDeclaration, proof decisions.FlakeEvidence, issue value.Map, freshFor time.Duration) (decisions.Knowledge, error) {
 	raw, err := value.Canonical(issue)
 	if err != nil || len(raw) > 128<<10 {
@@ -290,6 +306,7 @@ func (c *flakeCollector) persist(ctx context.Context, store *decisions.Store, d 
 			return decisions.Knowledge{}, err
 		}
 		old := catalog.Knowledge[id]
+		overlay := ""
 		if len(old) != 0 {
 			last, err := decisions.DecodeKnowledge(old[len(old)-1])
 			if err != nil {
@@ -299,19 +316,17 @@ func (c *flakeCollector) persist(ctx context.Context, store *decisions.Store, d 
 			if last.Flake == nil || last.Flake.Evidence == nil {
 				return decisions.Knowledge{}, errors.New("flake evidence identity conflicts with retained knowledge")
 			}
+			overlay = last.OverlayPR
 			encoded, _ := value.Canonical(last.Flake.Evidence)
 			current, _ := value.Canonical(proof)
-			if err == nil && c.now.Add(freshFor/2).Before(expiry) && slices.Equal(last.Sources, []string{sid}) && bytes.Equal(encoded, current) {
+			if err == nil && supportedFlakeScope(last) && c.now.Add(freshFor/2).Before(expiry) && slices.Equal(last.Sources, []string{sid}) && bytes.Equal(encoded, current) {
 				return last, nil
 			}
 		}
-		clause := decisions.Clause{RepositoryWide: true}
-		if proof.Version != nil {
-			clause.Versions = proof.Version.Values
-		}
 		record := decisions.Knowledge{ID: id, Revision: len(old) + 1, Kind: "flaky-test", Summary: "Scoped named-test flake evidence",
-			Scope:   decisions.Scope{Statement: "Same repository, workflow, job, named test, signature and affected source", Clauses: []decisions.Clause{clause}},
-			Sources: []string{sid}, Freshness: decisions.KnowledgeFreshness{ObservedAt: c.now.Format(time.RFC3339),
+			Scope:     decisions.Scope{Statement: "Same repository, workflow, job, named test, signature and affected source", Clauses: []decisions.Clause{flakeScopeClause(proof)}},
+			OverlayPR: overlay,
+			Sources:   []string{sid}, Freshness: decisions.KnowledgeFreshness{ObservedAt: c.now.Format(time.RFC3339),
 				ValidUntil: c.now.Add(freshFor).Format(time.RFC3339), Basis: "Open issue and exact original Actions attempt logs verified"},
 			Flake: &decisions.FlakeKnowledge{Test: d.Test, Environment: proof.Workflow + " / " + proof.Job,
 				Observation: "Named failure observed in the recorded Actions job", Evidence: &proof}}

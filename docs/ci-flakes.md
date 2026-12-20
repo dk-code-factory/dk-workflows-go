@@ -63,6 +63,13 @@ discovery again. Closed issues, changed test signatures or versions, and
 unavailable evidence leave CI incomplete. Decisions and publication
 authorization do not come from issue or log text.
 
+CI uses saved evidence with one repository-wide clause whose version values
+match the issue-backed version scope. The same scope check applies to records
+that lead CI to a linked withdrawal. A PR overlay applies only to its own PR.
+Records with other scope selectors or merge ancestry remain available in
+knowledge history. Run `discover` again to reverify the issue and save a new
+revision in the supported CI scope.
+
 When every failed named test is verified, the CI result is still failed. An
 authorized managed fix workflow can reserve one rerun using its existing
 round allowance and publication journal. Go verifies the same proof just
