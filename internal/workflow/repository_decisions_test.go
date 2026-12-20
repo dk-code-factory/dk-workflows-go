@@ -1947,3 +1947,128 @@ func TestDecisionInvestigatorCheckoutPrerequisitesAndFreshReuse(t *testing.T) {
 		})
 	}
 }
+
+func TestSemanticMatcherContinuationScopesRetryToOwningRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	catalog, err := decisions.New(loc, "github.com/o/r", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tasks.NewRepository(loc, catalog.Repository, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := t.TempDir()
+	firstRuntime, secondRuntime := filepath.Join(files, "first-runtime"), filepath.Join(files, "second-runtime")
+	if err := storage.Atomic(firstRuntime, []byte("first pinned runtime")); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Atomic(secondRuntime, []byte("second pinned runtime")); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	base := &SDKWorker{Provider: agents.Claude, Model: "claude-fixture", Config: config.Loader{Locations: loc},
+		Backend: leafBackend(func(_ context.Context, r agents.Request) (agents.Response, error) {
+			if len(r.Agent.Tools) != 0 {
+				return agents.Response{}, errors.New("semantic search must remain tool-free")
+			}
+			switch calls.Add(1) {
+			case 2:
+				return agents.Response{Text: `{"complete":false,"findings":[],"evidence":[],"matched_ids":[]}`}, nil
+			case 4:
+				// Retain a genuine active claim when the admitted resource changes
+				// in flight, using only the synthetic local runtime file.
+				if err := storage.Atomic(firstRuntime, []byte("moved during native work")); err != nil {
+					return agents.Response{}, err
+				}
+			}
+			return agents.Response{Text: `{"complete":true,"findings":[],"evidence":[],"matched_ids":["scope"]}`}, nil
+		}),
+	}
+	first := DecisionInvestigator{Base: base, Store: catalog, Locations: loc, runtimeResource: firstRuntime,
+		Start: tasks.StartOptions{Run: tasks.ID(), Cycle: tasks.ID()}}
+	second := DecisionInvestigator{Base: base, Store: catalog, Locations: loc, runtimeResource: secondRuntime,
+		Start: tasks.StartOptions{Run: tasks.ID(), Cycle: tasks.ID()}}
+	docs := []decisions.ScopeDocument{{ID: "scope", Text: "Captured behavior and scope."}}
+	taskKey := func(query string) string {
+		id := investigationID("semantic-search", value.Map{"semantic_identity": []any{query, "scope", "scope", 0}})
+		return tasks.Key(store.Subject, id, config.RepoDecisions, nil)
+	}
+	read := func() value.Map {
+		t.Helper()
+		m, err := store.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	entry := func(m value.Map, query string) value.Map {
+		return value.Obj(value.Obj(m["entries"])[taskKey(query)])
+	}
+	retry := tasks.WithContinuation(ctx, tasks.Continuation{Retry: true})
+	if _, err := first.Match(ctx, "same query", docs); err != nil || calls.Load() != 1 {
+		t.Fatal("first run did not retain a terminal semantic search", err, calls.Load())
+	}
+	prior := value.Clone(entry(read(), "same query")).(value.Map)
+	originalResult, err := store.CompletedNativeReport(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equivalent := second.copy()
+	equivalent.runtimeResource = firstRuntime
+	if _, err := equivalent.Match(retry, "same query", docs); err != nil || calls.Load() != 1 {
+		t.Fatal("current result was not reusable by another run", err, calls.Load())
+	}
+
+	if _, err := second.Match(retry, "same query", docs); err == nil || !strings.Contains(err.Error(), "investigator incomplete") || calls.Load() != 2 {
+		t.Fatal("foreign terminal task suppressed fresh work on the second runtime", err, calls.Load())
+	}
+	firstSecond := read()
+	attempts := value.List(entry(firstSecond, "same query")["attempts"])
+	if len(attempts) != 2 || value.Obj(attempts[1])["run"] != second.Start.Run ||
+		value.Obj(attempts[1])["cycle"] != second.Start.Cycle || !value.Equal(value.Obj(attempts[0]), value.List(prior["attempts"])[0]) {
+		t.Fatal("first attempt in the second run changed original history or ownership")
+	}
+	budget := value.Obj(value.Obj(firstSecond["runs"])[second.Start.Run])
+	if len(value.Obj(budget["retries"])) != 0 {
+		t.Fatal("fresh work consumed a retry on a foreign attempt")
+	}
+	if _, err := second.Match(tasks.WithContinuation(ctx, tasks.Continuation{}), "same query", docs); err == nil ||
+		!strings.Contains(err.Error(), "same-cycle work requires retry") || calls.Load() != 2 {
+		t.Fatal("continuation without retry repeated a current-run incomplete attempt", err, calls.Load())
+	}
+	if _, err := second.Match(retry, "same query", docs); err != nil || calls.Load() != 3 {
+		t.Fatal("owned same-run retry did not finish", err, calls.Load())
+	}
+	retried := read()
+	budget = value.Obj(value.Obj(retried["runs"])[second.Start.Run])
+	if value.Int(value.Obj(budget["retries"])[second.Start.Cycle+":"+taskKey("same query")]) != 1 ||
+		len(value.List(entry(retried, "same query")["attempts"])) != 3 {
+		t.Fatal("same-run retry was not charged to the original cycle")
+	}
+	if retained, err := store.CompletedNativeReport(prior); err != nil || !value.Equal(retained, originalResult) {
+		t.Fatal("the original result was not preserved", err)
+	}
+
+	if _, err := first.Match(ctx, "active claim", docs); err == nil || !strings.Contains(err.Error(), "inputs changed") || calls.Load() != 4 {
+		t.Fatal("first run did not retain a native claim", err, calls.Load())
+	}
+	before := read()
+	foreign := value.Obj(entry(before, "active claim")["claim"])
+	claimID := value.String(foreign["id"])
+	if claimID == "" || foreign["run"] != first.Start.Run {
+		t.Fatal("missing first run's retained claim")
+	}
+	if _, err := second.Match(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true, Recover: claimID}), "active claim", docs); err == nil ||
+		calls.Load() != 4 || !value.Equal(before, read()) {
+		t.Fatal("foreign recovery changed the manifest or started native work", err, calls.Load())
+	}
+	if err := storage.Atomic(firstRuntime, []byte("first pinned runtime")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Match(tasks.WithContinuation(ctx, tasks.Continuation{Recover: claimID}), "active claim", docs); err != nil || calls.Load() != 5 {
+		t.Fatal("matching owned recovery did not complete", err, calls.Load())
+	}
+}

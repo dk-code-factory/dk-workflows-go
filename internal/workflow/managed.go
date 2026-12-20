@@ -91,36 +91,46 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			return Outcome{ID: request.ID}, err
 		}
 	}
-	// Workflow continuation targets only already attempted work. A global retry
-	// or recovery request cannot consume allowances for newly eligible siblings.
-	if tasks.IsContinuation(ctx) {
-		continuation := tasks.Continued(ctx)
-		start.Retry, start.Recover = continuation.Retry, continuation.Recover
-		manifest, err := w.Store.Read()
-		if err != nil {
-			return Outcome{ID: request.ID}, err
-		}
-		entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
-		if len(value.List(entry["attempts"])) == 0 {
-			start.Retry = false
-		}
-		if claim := value.Obj(entry["claim"]); claim["id"] != start.Recover {
-			start.Recover = ""
-		}
-	}
 	manifest, err := w.Store.Read()
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
 	entry := value.Obj(value.Obj(manifest["entries"])[captured.Key])
 	attempts := value.List(entry["attempts"])
-	if tasks.IsContinuation(ctx) && len(attempts) > 0 {
-		last := value.Obj(attempts[len(attempts)-1])
-		if last["run"] == start.Run && last["fingerprint"] == captured.Fingerprint {
-			start.Cycle = value.String(last["cycle"])
+	var latest value.Map
+	if len(attempts) > 0 {
+		latest = value.Obj(attempts[len(attempts)-1])
+	}
+	// The store can share task keys across workflows. Continuation applies only
+	// to attempts admitted by this run; current results may still be reused.
+	if tasks.IsContinuation(ctx) {
+		continuation := tasks.Continued(ctx)
+		start.Retry, start.Recover = continuation.Retry, continuation.Recover
+		if start.Run != "" {
+			var owned value.Map
+			for i := len(attempts) - 1; i >= 0; i-- {
+				if attempt := value.Obj(attempts[i]); attempt["run"] == start.Run {
+					owned = attempt
+					break
+				}
+			}
+			start.Retry = start.Retry && owned != nil
+			if owned["fingerprint"] == captured.Fingerprint {
+				start.Cycle = value.String(owned["cycle"])
+			}
+		} else if len(attempts) == 0 {
+			start.Retry = false
+		}
+		if claim := value.Obj(entry["claim"]); claim["id"] != start.Recover {
+			start.Recover = ""
 		}
 	}
-	if start.Retry && start.OnceIdentity == "" && entry["claim"] == nil && entry["result"] != nil && value.Obj(entry["result"])["fingerprint"] != captured.Fingerprint {
+	if start.Retry && start.OnceIdentity == "" && start.Run != "" && latest["run"] == start.Run &&
+		entry["claim"] == nil && entry["result"] != nil && value.Obj(entry["result"])["fingerprint"] != captured.Fingerprint {
+		start.RefreshAttempt = value.String(latest["id"])
+		if start.RefreshAttempt == "" {
+			return Outcome{ID: request.ID}, errors.New("retry refresh lost its original terminal attempt")
+		}
 		cycle := tasks.Continued(ctx).RefreshCycle
 		if cycle == "" {
 			cycle = tasks.ID()
