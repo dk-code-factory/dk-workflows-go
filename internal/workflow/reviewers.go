@@ -62,7 +62,9 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 	// Pin each reviewer's first declared slot before executing any stage. A
 	// failed optional stage may stop before reaching that reviewer; a later
 	// stage must still claim the same retained task, including on next resume.
-	ids := map[string]string{}
+	scheduled := map[string]map[string]string{"start": {}, "end": {}}
+	ids := scheduled[phase]
+	integrationSlots := map[string][]config.IntegrationRequirement{}
 	policyOrigins := map[string][]string{}
 	plans := make([][][]config.Invocation, len(stages))
 	for n, stage := range stages {
@@ -76,17 +78,27 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		for _, group := range groups {
 			for _, reviewer := range group {
 				key := reviewerAssignmentKey(reviewer, stage.Binding)
-				if reviewer.Schedule == phase || reviewer.Schedule == "both" {
-					if ids[key] == "" {
-						ids[key] = fmt.Sprintf("%s/reviewer-stages/%d/%s/%d", request.ID, n, phase, index)
+				for when, slots := range scheduled {
+					if reviewer.Schedule != when && reviewer.Schedule != "both" {
+						continue
 					}
-					for _, origin := range stage.Origins {
-						policyOrigins[key] = appendPolicyOrigins(policyOrigins[key], fmt.Sprintf("%s/%d", origin, index))
+					if slots[key] == "" {
+						slots[key] = fmt.Sprintf("%s/reviewer-stages/%d/%s/%d", request.ID, n, when, index)
+						integrationSlots[slots[key]] = reviewer.Integrations
+					}
+					integrationSlots[fmt.Sprintf("%s/reviewer-stages/%d/%s", request.ID, n, when)] = call.Integrations
+					if when == phase {
+						for _, origin := range stage.Origins {
+							policyOrigins[key] = appendPolicyOrigins(policyOrigins[key], fmt.Sprintf("%s/%d", origin, index))
+						}
 					}
 				}
 				index++
 			}
 		}
+	}
+	if _, err := e.pinIntegrationSlots(ctx, integrationSlots); err != nil {
+		return all, err
 	}
 	for n, stage := range stages {
 		call := stage.Invocation
@@ -104,8 +116,9 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		child.reviewerIDs = ids
 		child.policyOrigins = append([]string{}, stage.Origins...)
 		child.policyReviewerOrigins = policyOrigins
-		child = child.withControllerEvidence("previous", dependencyOutcomes(append(prior[:len(prior):len(prior)], all...)))
-		out, err := e.execute(ctx, child, ancestors)
+		previous := append(prior[:len(prior):len(prior)], all...)
+		child = child.withControllerEvidence("previous", dependencyOutcomes(previous))
+		out, err := e.execute(integrateOutcomes(ctx, previous), child, ancestors)
 		out.Optional = !call.Required
 		if err != nil {
 			out.Error = err.Error()
@@ -150,7 +163,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			}
 			child.ReviewerPhase = phase
 			child = child.withControllerEvidence("previous", dependencyOutcomes(all))
-			out, err := e.reviewers(ctx, child, ancestors)
+			out, err := e.reviewers(integrateOutcomes(ctx, all), child, ancestors)
 			all = append(all, out)
 			if err != nil {
 				return aggregate(request.ID, all), err

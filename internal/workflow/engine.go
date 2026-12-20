@@ -972,7 +972,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	if len(started) != 0 {
 		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started))
 	}
-	body, err := e.groups(ctx, taskRequest, append(prefix, tasks...), ancestors)
+	body, err := e.groups(integrateOutcomes(ctx, started), taskRequest, append(prefix, tasks...), ancestors)
 	outcomes := append(started, body...)
 	if err != nil {
 		return aggregate(request.ID, outcomes), err
