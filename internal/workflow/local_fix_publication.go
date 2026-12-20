@@ -35,6 +35,12 @@ func (r *Runtime) validateBeforeFixPublication(ctx context.Context, request Requ
 	if validationErr != nil && len(fixFindings(validation)) == 0 {
 		return nil, validationErr
 	}
+	if validationErr != nil && value.Text(record["operation"]) {
+		// An earlier version may already have prepared this commit without
+		// the full local check set. Keep that operation blocked so a later
+		// repair cannot publish its failed candidate as an ancestor.
+		return nil, errors.Join(validationErr, errors.New("prepared local publication failed current validation"))
+	}
 	refs, err := r.localValidationReferences(ctx, validation)
 	if err != nil {
 		return nil, errors.Join(validationErr, err)
@@ -78,16 +84,20 @@ func (r *Runtime) localValidationOutcomes(ctx context.Context, request Request, 
 		return nil, errors.New("local candidate lacks original validation evidence")
 	}
 	refs := value.Obj(proof["checkpoints"])
+	calls, err := r.localFixValidationRequests(request)
+	if err != nil {
+		return nil, err
+	}
 	var all []Outcome
 	var rows value.Map
-	err := r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
+	err = r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
 		rows = value.Clone(value.Obj(control["tasks"])).(value.Map)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, call := range localFixValidationRequests(request) {
+	for _, call := range calls {
 		row := value.Obj(rows[call.ID])
 		if refs[call.ID] != readinessCheckpointDigest(row) || row["state"] != "succeeded" && (success || row["state"] != "blocked") {
 			return nil, errors.New("local candidate validation checkpoint changed")

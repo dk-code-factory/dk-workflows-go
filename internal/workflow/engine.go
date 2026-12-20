@@ -427,13 +427,16 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			return Outcome{ID: request.ID}, err
 		}
 	}
-	if ctx.Value(fixRefreshKey{}) == true && prior != nil && (validationController || !controller && onceIdentity == "") && value.Obj(prior["consumed"])["fingerprint"] != captured.Fingerprint {
+	fixRefresh := ctx.Value(fixRefreshKey{}) == true && prior != nil && (validationController || !controller && onceIdentity == "") && value.Obj(prior["consumed"])["fingerprint"] != captured.Fingerprint
+	if fixRefresh {
 		authorization := tasks.Continued(ctx)
 		authorization.Retry = true
 		ctx = tasks.WithContinuation(ctx, authorization)
 	}
 	if prior["state"] == "succeeded" {
-		if !captured.Cacheable && onceIdentity == "" {
+		// Changed candidate inputs trigger a new deterministic validation
+		// execution. Its old result remains ineligible for reuse.
+		if !captured.Cacheable && onceIdentity == "" && !(validationController && fixRefresh) {
 			return Outcome{ID: request.ID}, errors.New("completed task is not eligible for reuse with uncaptured inputs or implicit execution controls")
 		}
 		if isManaged && (!tasks.Continued(ctx).Retry || onceIdentity != "" || value.Obj(prior["consumed"])["fingerprint"] == captured.Fingerprint) {

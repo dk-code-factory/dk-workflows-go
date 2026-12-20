@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -122,12 +124,30 @@ func fixFindings(out Outcome) []any {
 	// Only an actually executed, joined, failing controller check can become
 	// a repair assignment. Admission errors, skipped tests and unknown effects
 	// retain their blocking diagnostics instead of being treated as code bugs.
-	validation := value.Obj(out.Report["validation"])
-	if out.validationFailure && !out.Complete && validation["process_started"] == true && validation["process_joined"] == true && validation["inputs_current"] == true && validation["canceled"] == false && validation["deadline_exceeded"] == false && value.Int(validation["exit_status"]) != 0 && value.Obj(validation["execution_receipt"]) != nil {
+	if validation := executedFixValidationFailure(out); validation != nil {
 		finding := value.Map{"kind": "validation_failure", "operation": validation["arguments"], "result": validation}
 		findings = append(findings, value.Map{"id": fixFindingID(out, finding), "task": out.ID, "finding": finding, "execution_receipt": validation["execution_receipt"]})
 	}
 	return findings
+}
+
+func executedFixValidationFailure(out Outcome) value.Map {
+	validation := value.Obj(out.Report["validation"])
+	if out.validationFailure && !out.Complete && validation["process_started"] == true && validation["process_joined"] == true && validation["inputs_current"] == true && validation["canceled"] == false && validation["deadline_exceeded"] == false && value.Int(validation["exit_status"]) != 0 && value.Obj(validation["execution_receipt"]) != nil {
+		return validation
+	}
+	return nil
+}
+
+func failedSelectedFixValidation(out Outcome) bool {
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			if failedSelectedFixValidation(child) {
+				return true
+			}
+		}
+	}
+	return out.validationFailure && !out.Complete
 }
 
 func currentFixReview(out Outcome) bool {
@@ -313,7 +333,8 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 		if err != nil {
 			return out, errors.Join(runErr, err)
 		}
-		if fixAwaitingPublication(out) || before != after && (managedReadiness || ciMode && len(fixFindings(out)) > 0) {
+		publishCandidate := fixAwaitingPublication(out) || before != after && (managedReadiness || ciMode && len(fixFindings(out)) > 0)
+		if publishCandidate && (ciMode || !failedSelectedFixValidation(out)) {
 			if implementation := selectedFixImplementation(out); implementation.ID != "" && (ciMode || managedReadiness) {
 				_, paths, err := r.Workspace.CommitChanges(ctx)
 				if err != nil {
@@ -751,11 +772,12 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 		child.Invocation.Skill = "dk-workflows:dk-ci"
 		return r.Engine.execute(ctx, child, nil)
 	}
-	if request.ValidationProfile == nil {
-		return Outcome{}, errors.New("local repair validation requires the accepted validation profile")
+	calls, err := r.localFixValidationRequests(request)
+	if err != nil {
+		return Outcome{}, err
 	}
 	var all []Outcome
-	for _, call := range localFixValidationRequests(request) {
+	for _, call := range calls {
 		out, err := r.Engine.execute(ctx, call, nil)
 		all = append(all, out)
 		if err != nil || !outcomeSatisfied(out) {
@@ -765,7 +787,10 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 	return aggregate(child.ID, all), nil
 }
 
-func localFixValidationRequests(request Request) []Request {
+func (r *Runtime) localFixValidationRequests(request Request) ([]Request, error) {
+	if request.ValidationProfile == nil {
+		return nil, errors.New("local repair validation requires the accepted validation profile")
+	}
 	child := ciChild(request, request.ID+"/cycle-validation", "validation-controller", "", nil)
 	operations := []string{}
 	for _, test := range request.ValidationProfile.TargetedTests {
@@ -773,6 +798,13 @@ func localFixValidationRequests(request Request) []Request {
 	}
 	if len(operations) == 0 {
 		operations = append(operations, "go-suite")
+	}
+	selected, err := r.selectedLocalFixOperation(request)
+	if err != nil {
+		return nil, err
+	}
+	if selected != "" && !slices.Contains(operations, selected) {
+		operations = append(operations, selected)
 	}
 	calls := make([]Request, 0, len(operations))
 	for _, operation := range operations {
@@ -782,7 +814,65 @@ func localFixValidationRequests(request Request) []Request {
 		call.Inputs = value.Map{"operation": operation}
 		calls = append(calls, call)
 	}
-	return calls
+	return calls, nil
+}
+
+// A plan's explicit validation controller selects one original input. Keep that
+// recipe alongside the profile's named tests, respecting each stage's binding.
+func (r *Runtime) selectedLocalFixOperation(request Request) (string, error) {
+	if request.Invocation.Skill == "dk-workflows:dk-pr-iter" {
+		settings, err := r.Engine.Config.Effective(request.Invocation.Skill, r.Repository, r.Engine.Upstream, request.Invocation.Options)
+		if err != nil {
+			return "", err
+		}
+		request.Invocation, err = config.ParseInvocation(value.Obj(settings.Options["routes"])["own_pr"])
+		if err != nil {
+			return "", err
+		}
+		request.ID += "/own_pr"
+	}
+	if request.Invocation.Skill != "dk-workflows:dk-pr-fix" {
+		return "", nil
+	}
+	request.ID, _, _ = strings.Cut(request.ID, "/fix-repair/")
+	prefix, tasks, err := r.Engine.planGroups(request)
+	if err != nil {
+		return "", err
+	}
+	finals, _, err := r.Engine.Config.Plan(request.Invocation.Skill, "finalizers", r.Repository, r.Engine.Upstream, request.Invocation.Options)
+	if err != nil {
+		return "", err
+	}
+	var selected string
+	for _, plan := range []struct {
+		id     string
+		groups [][]config.Invocation
+	}{{request.ID, append(prefix, tasks...)}, {request.ID + "/finalizers", finals}} {
+		index := 0
+		for _, group := range plan.groups {
+			for _, stage := range group {
+				id := plan.id + "/" + strconv.Itoa(index)
+				index++
+				if stage.Skill != config.ValidationSkill {
+					continue
+				}
+				candidate := request
+				candidate.ID = id
+				bound, err := bindStageInputs(candidate)
+				if err != nil {
+					return "", err
+				}
+				operation := value.String(bound.Inputs["operation"])
+				if operation == "" && stage.Required {
+					return "", errors.New("required local validation stage has no configured operation")
+				}
+				if operation != "" {
+					selected = operation
+				}
+			}
+		}
+	}
+	return selected, nil
 }
 
 type localCandidateFailure struct {

@@ -23,8 +23,9 @@ unchanged round or another paid verification.
 After publication of a finding repair, CI mode observes the published head and actual workflow
 attempt through `dk-ci`, including the existing diagnosis/repair/rerun controller.
 Before committing or pushing a local finding repair, the controller runs every
-accepted targeted test. Without a selected test it requires the registered local
-`go-suite` adapter. A confirmed executed failure enters the bounded repair cycle
+accepted targeted test and any local validation recipe selected by the fix plan.
+Without a selected test it requires the registered local `go-suite` adapter.
+A confirmed executed failure enters the bounded repair cycle
 without committing or pushing that candidate. At push the controller compares the
 committed tree and current validation inputs with their original process receipts. Unsupported adapters block. Broad local
 execution remains denied under an original CI constraint. The ordinary validation
