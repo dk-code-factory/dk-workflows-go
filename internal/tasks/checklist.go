@@ -103,6 +103,12 @@ func ValidateChecklistReport(c, report value.Map) error {
 	return nil
 }
 func (s *Store) completion(entry value.Map) (value.Map, error) {
+	return s.completionWithVerifiedReadHistory(entry, nil)
+}
+
+// A nonnil history is supplied only by Read after validating every attempt of
+// this entry. All standalone and mutating callers retain full history checks.
+func (s *Store) completionWithVerifiedReadHistory(entry value.Map, history *verifiedReadHistoryChecks) (value.Map, error) {
 	raw, exists := entry["go_completion"]
 	if !exists {
 		return nil, nil
@@ -129,7 +135,12 @@ func (s *Store) completion(entry value.Map) (value.Map, error) {
 		return nil, errors.New("completion claim or original capture changed")
 	}
 	checks, ok := c["checks"].([]any)
-	used, err := s.completionUsage(entry, checks)
+	var used int
+	if history == nil {
+		used, err = s.completionUsage(entry, checks)
+	} else {
+		used = history.withCurrent(checks)
+	}
 	if err != nil {
 		return nil, err
 	}

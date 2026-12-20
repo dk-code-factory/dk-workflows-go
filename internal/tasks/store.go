@@ -127,9 +127,14 @@ func (s *Store) Read() (value.Map, error) {
 		if entry == nil || entry["key"] != key || value.List(entry["attempts"]) == nil {
 			return nil, errors.New("damaged retained task entry")
 		}
+		var verified verifiedReadHistoryChecks
+		var history *verifiedReadHistoryChecks
+		if _, exists := entry["go_completion"]; exists {
+			history = &verified
+		}
 		for _, rawAttempt := range value.List(entry["attempts"]) {
 			attempt := value.Obj(rawAttempt)
-			if err := s.validateAttemptHistory(entry, attempt); err != nil {
+			if err := s.validateAttemptHistoryForRead(entry, attempt, history); err != nil {
 				return nil, err
 			}
 			switch attempt["status"] {
@@ -157,7 +162,7 @@ func (s *Store) Read() (value.Map, error) {
 		if err := s.validateSourceEdits(key, entry); err != nil {
 			return nil, err
 		}
-		if _, err := s.completion(entry); err != nil {
+		if _, err := s.completionWithVerifiedReadHistory(entry, history); err != nil {
 			return nil, err
 		}
 	}

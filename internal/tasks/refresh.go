@@ -165,7 +165,44 @@ func (s *Store) retainAcceptance(entry value.Map) error {
 	}
 	return nil
 }
+
+// verifiedReadHistoryChecks lives only in Read's current entry validation. Its
+// hashes are collected after complete historical validation and consumed once
+// by that entry's current completion. It never certifies current evidence.
+type verifiedReadHistoryChecks struct {
+	hashes map[string]bool
+}
+
+func (h *verifiedReadHistoryChecks) add(checks []any) {
+	for _, raw := range checks {
+		if h.hashes == nil {
+			h.hashes = map[string]bool{}
+		}
+		h.hashes[value.String(value.Obj(raw)["hash"])] = true
+	}
+}
+
+func (h *verifiedReadHistoryChecks) withCurrent(checks []any) int {
+	if len(checks) == 0 {
+		return len(h.hashes)
+	}
+	seen := h.hashes
+	if seen == nil {
+		seen = map[string]bool{}
+	}
+	for _, raw := range checks {
+		seen[value.String(value.Obj(raw)["hash"])] = true
+	}
+	return len(seen)
+}
+
 func (s *Store) validateAttemptHistory(entry, attempt value.Map) error {
+	return s.validateAttemptHistoryForRead(entry, attempt, nil)
+}
+
+// Only Read supplies a collector, immediately before the same entry's current
+// completion. Ordinary callers always validate without retaining accounting.
+func (s *Store) validateAttemptHistoryForRead(entry, attempt value.Map, history *verifiedReadHistoryChecks) error {
 	if ref := value.Obj(attempt["capture"]); attempt["capture"] != nil {
 		if _, err := s.captureReference(ref, value.String(attempt["fingerprint"])); err != nil {
 			return err
@@ -189,8 +226,12 @@ func (s *Store) validateAttemptHistory(entry, attempt value.Map) error {
 			return err
 		}
 		historical := value.Map{"key": entry["key"], "components": components, "result": artifact["result"], "go_completion": artifact["go_completion"]}
-		if _, err = s.completion(historical); err != nil {
+		completion, err := s.completion(historical)
+		if err != nil {
 			return err
+		}
+		if history != nil {
+			history.add(value.List(completion["checks"]))
 		}
 	}
 	return nil
