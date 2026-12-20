@@ -277,14 +277,16 @@ func TestDecisionInvestigatorRetainsClaudeStructuredPhaseOutput(t *testing.T) {
 func TestClaudeStructuredInvestigationRejectsMissingInvalidOrOverlongResults(t *testing.T) {
 	t.Parallel()
 	const text = `{"complete":true,"summary":"No new decisions.","findings":[],"evidence":[],"candidates":[],"boundaries":[]}`
+	const compact = `{"complete":true,"summary":"No new decisions.","candidates":[],"boundaries":[]}`
 	const candidate = `{"id":"one","constraint":"Keep test deterministic.","rationale":"Fixture requirement.","unsafe_simplification":"Removing the guard.","consequence":"Test no longer detects the defect.","scope":{"statement":"Go test fixture","clauses":[{"paths":[{"kind":"file","path":"answer_test.go"}],"conditions":{"run":"unit"}}]},"sources":[]}`
 	tests := []struct {
 		name, output string
 	}{
 		{name: "missing structured output"},
-		{name: "wrong condition type", output: strings.Replace(text, `"candidates":[]`, `"candidates":[`+candidate+`]`, 1)},
-		{name: "missing boundaries", output: strings.Replace(text, `,"boundaries":[]`, "", 1)},
-		{name: "over budget", output: strings.Replace(text, "No new decisions.", strings.Repeat("x", 8192), 1)},
+		{name: "wrong condition type", output: strings.Replace(compact, `"candidates":[]`, `"candidates":[`+candidate+`]`, 1)},
+		{name: "duplicate presentation arrays", output: text},
+		{name: "missing boundaries", output: strings.Replace(compact, `,"boundaries":[]`, "", 1)},
+		{name: "over budget", output: strings.Replace(compact, "No new decisions.", strings.Repeat("x", 8192), 1)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -320,6 +322,76 @@ func TestClaudeStructuredInvestigationRejectsMissingInvalidOrOverlongResults(t *
 				t.Fatal("invalid or overlong native result receipt was not preserved", err, marshalErr, decodeErr)
 			}
 		})
+	}
+}
+
+func TestClaudeDiscoveryRetainsDenseCandidatesAndBoundaries(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	loc := storage.Locations{Home: t.TempDir()}
+	checkout := t.TempDir()
+	store, err := decisions.New(loc, "github.com/o/r", checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Match the size and record counts of the rejected live report without
+	// copying live output into the test. Candidate and boundary bytes must all
+	// survive the new transport.
+	const proof = "captured-source"
+	candidates := make([]any, 0, 5)
+	for i := 0; i < 5; i++ {
+		candidates = append(candidates, value.Map{
+			"id": fmt.Sprintf("scope-%d", i), "constraint": strings.Repeat("c", 205),
+			"rationale": strings.Repeat("r", 440), "unsafe_simplification": strings.Repeat("u", 172),
+			"consequence": strings.Repeat("x", 210), "sources": []string{proof},
+			"scope": value.Map{"statement": strings.Repeat("s", 76), "clauses": []value.Map{{
+				"paths": []value.Map{{"kind": "file", "path": "answer_test.go"}}, "conditions": []string{"fixture test"},
+			}}},
+		})
+	}
+	boundaries := []any{
+		value.Map{"kind": "boundary", "text": strings.Repeat("b", 450), "decisions": []string{"scope-0"}, "proofs": []string{proof}},
+		value.Map{"kind": "contradiction", "text": strings.Repeat("q", 450), "decisions": []string{"scope-1"}, "proofs": []string{proof}},
+	}
+	original := value.Map{"complete": true, "summary": "Discovered five constraints and two questions.", "candidates": candidates, "boundaries": boundaries}
+	raw, err := value.Canonical(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := value.Canonical(value.Merge(original, value.Map{"findings": []string{strings.Repeat("f", 1450)}, "evidence": []string{strings.Repeat("e", 190)}}))
+	if err != nil || len(raw) < 7300 || len(raw) > decisions.PageBytes || len(legacy) <= decisions.PageBytes {
+		t.Fatal("fixture does not exercise the measured transport overhead", len(raw), len(legacy), err)
+	}
+	var calls atomic.Int32
+	base := &SDKWorker{
+		Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+		Backend: leafBackend(func(_ context.Context, req agents.Request) (agents.Response, error) {
+			calls.Add(1)
+			if strings.Contains(req.Agent.Instructions, "findings (array)") {
+				return agents.Response{}, fmt.Errorf("generic presentation fields conflict with Claude discovery schema")
+			}
+			return agents.Response{Text: string(raw), Structured: json.RawMessage(raw)}, nil
+		}),
+	}
+	investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+	input := value.Map{"source": value.Map{"id": proof}}
+	report, err := investigator.Investigate(ctx, "discover", input)
+	want := value.Merge(original, value.Map{"findings": []any{}, "evidence": []any{}})
+	receiptID := value.String(report["execution_evidence"])
+	delete(report, "execution_evidence")
+	if err != nil || receiptID == "" || !value.Equal(report, want) {
+		t.Fatal("dense discovery lost candidate or boundary content", err, receiptID, len(raw))
+	}
+	receipt, err := storage.Read(filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", receiptID+".json"))
+	native := value.Obj(receipt["result"])
+	if err != nil || native["text"] != string(raw) || !value.Equal(native["structured"], original) {
+		t.Fatal("normalized presentation fields changed the native receipt", err)
+	}
+	investigator.Start.ReuseOnly = true
+	reused, err := investigator.Investigate(ctx, "discover", input)
+	if err != nil || calls.Load() != 1 || !value.Equal(reused, value.Merge(want, value.Map{"execution_evidence": receiptID})) {
+		t.Fatal("dense discovery was not reused from its original receipt", err, calls.Load())
 	}
 }
 

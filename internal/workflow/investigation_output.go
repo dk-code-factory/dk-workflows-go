@@ -1,6 +1,10 @@
 package workflow
 
-import "github.com/dk-code-factory/dk-workflows-go/internal/value"
+import (
+	"errors"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
 
 // investigationOutputSchema describes the fields the investigator supplies.
 // Decision IDs, dates, status and other controller-owned history are applied
@@ -18,8 +22,12 @@ func investigationOutputSchema(phase string) value.Map {
 		return schema
 	}
 	texts := array(text)
-	fields := value.Map{"complete": boolean, "summary": text, "findings": texts, "evidence": texts}
-	required := []string{"complete", "summary", "findings", "evidence"}
+	fields := value.Map{"complete": boolean, "summary": text}
+	required := []string{"complete", "summary"}
+	if phase != "discover" {
+		fields["findings"], fields["evidence"] = texts, texts
+		required = append(required, "findings", "evidence")
+	}
 	switch phase {
 	case "plan-areas":
 		fields["areas"] = array(object(value.Map{
@@ -54,4 +62,22 @@ func investigationOutputSchema(phase string) value.Map {
 		return nil
 	}
 	return object(fields, required...)
+}
+
+// Claude discovery carries every material statement and proof in its candidate
+// or boundary record. The generic report arrays are local envelope fields.
+func decodeClaudeDiscoveryReport(original string) (value.Map, error) {
+	report, err := value.Object([]byte(original))
+	if err != nil {
+		return nil, err
+	}
+	_, complete := report["complete"].(bool)
+	_, summary := report["summary"].(string)
+	_, candidates := report["candidates"].([]any)
+	_, boundaries := report["boundaries"].([]any)
+	if len(report) != 4 || !complete || !summary || !candidates || !boundaries {
+		return nil, errors.New("structured discovery requires completion, summary, candidates and boundaries")
+	}
+	report["findings"], report["evidence"] = []any{}, []any{}
+	return report, nil
 }

@@ -96,7 +96,10 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	if phase == "maintenance" {
 		request.Invocation.Instructions += ` Read the exact inputs.source proof handle using read_decision_proof({"id":"<inputs.source>","offset":0}); follow next_offset until no pages remain. Use the captured source.id and source.sha256 from the proof, and actual evidence for any candidate or question. A PR description of test setup, ordinary feature description, routine edit, or a possible ambiguity alone does not establish a non-obvious repository decision or an unresolved material question. If this conversation provides no candidates or questions, return explicit empty candidates and questions arrays.`
 	}
-	if phase == "plan-areas" || phase == "discover" || phase == "maintenance" {
+	switch {
+	case phase == "discover" && request.nativeOutputSchema != nil:
+		request.decodeNativeReport = decodeClaudeDiscoveryReport
+	case phase == "plan-areas" || phase == "discover" || phase == "maintenance":
 		request.decodeNativeReport = func(text string) (value.Map, error) {
 			return decodeInvestigationReport(text, phase)
 		}
@@ -202,6 +205,9 @@ func investigationResponseInstructions(phase string, structured bool) string {
 	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Start the final response with { and finish with }. Include a boolean complete, a one-sentence summary string, and JSON arrays findings and evidence. Use an empty array when there are no entries. Do not repeat phase-specific results in the summary or findings."
 	if structured {
 		format = "Submit the final result using the native structured output schema. Keep the summary to one sentence. Put concise standalone statements in findings and only exact broker proof handles in evidence. Use empty arrays when they would only repeat phase fields."
+		if phase == "discover" {
+			format = "Submit the final result using the native structured output schema. Use only a short progress or blocker summary. Put every material statement and exact proof handle in its candidate or boundary. A candidate needs non-obvious behavior supported by the assigned interval itself. Put a genuinely split path in boundaries with its proof handles."
+		}
 	}
 	var phaseFields string
 	switch phase {

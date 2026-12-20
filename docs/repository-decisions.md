@@ -84,7 +84,8 @@ the context budget includes the serialized schema. The private native receipt
 retains both the original text and the SDK-validated structured value. Go uses
 the structured value for these phases, applies the same 8 KiB acceptance limit,
 and verifies the full receipt before reuse. The schema types the report and
-its scope fields. Repository proof and independent verification requirements
+its scope fields. Discovery carries material proof handles with each candidate
+or boundary and uses no separate findings or evidence lists in the native report. Repository proof and independent verification requirements
 still apply. A missing or invalid structured result leaves the investigation
 incomplete. Previously retained reports keep their original evidence contract.
 
