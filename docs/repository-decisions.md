@@ -78,14 +78,17 @@ Go inventories a pinned Git tree and records source intervals, exclusions, hashe
 
 Each native session runs in an isolated working directory with shell/native tools disabled and controller-provided evidence/decision tools only. Initial serialized context targets 48 KB; accumulated instructions, assignments, schemas, tool arguments and tool results cannot consume the 8 KB output reserve within the 60 KB ceiling. Oversized delivery cancels the session and preserves native accounting. Provider-internal context remains opaque. Semantic matching likewise fragments large scopes and uses fresh bounded sessions.
 
-Claude area planning, interval discovery and maintenance use a controller-owned
-SDK output schema. The managed assignment captures the exact schema digest, and
+Claude area planning, interval discovery, maintenance and candidate assessment
+phases use controller-owned SDK output schemas. The managed assignment captures the exact schema digest, and
 the context budget includes the serialized schema. The private native receipt
 retains both the original text and the SDK-validated structured value. Go uses
 the structured value for these phases, applies the same 8 KiB acceptance limit,
 and verifies the full receipt before reuse. The schema types the report and
 its scope fields. Discovery carries material proof handles with each candidate
-or boundary and uses no separate findings or evidence lists in the native report. Repository proof and independent verification requirements
+or boundary. Origins, verification and reconciliation carry exact source IDs and
+optional typed question records. Verification retains its own verdict and
+authority proof. Reconciliation retains explicit scoped replacement proof.
+These reports use no separate findings or evidence lists in the native result. Repository proof and independent verification requirements
 still apply. A missing or invalid structured result leaves the investigation
 incomplete. Previously retained reports keep their original evidence contract.
 

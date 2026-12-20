@@ -395,6 +395,110 @@ func TestClaudeDiscoveryRetainsDenseCandidatesAndBoundaries(t *testing.T) {
 	}
 }
 
+func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
+	t.Parallel()
+	question := value.Map{
+		"text": "Does this ordering apply to the other call path?",
+		"kind": "boundary", "decisions": []string{"d-related"}, "proofs": []string{"code-exact"},
+	}
+	tests := []struct {
+		name, phase string
+		fields      value.Map
+		wantError   string
+	}{
+		{name: "origins strings refused despite valid text", phase: "origins", fields: value.Map{
+			"sources": []string{"code-exact"}, "questions": []string{"Does this ordering apply elsewhere?"},
+		}, wantError: "structured output"},
+		{name: "origins captured question", phase: "origins", fields: value.Map{
+			"sources": []string{"code-exact"}, "counterevidence": []string{"code-other"}, "questions": []any{question},
+		}},
+		{name: "verification retains a negative verdict", phase: "verify", fields: value.Map{
+			"supported": false, "explanation": "Current code does not support the constraint.", "questions": []any{question},
+		}},
+		{name: "verification retains exact authority", phase: "verify", fields: value.Map{
+			"supported": true, "explanation": "The retained statement covers the constraint.",
+			"authority_source": "pr-exact", "authority_quote": "Preserve ordering here.",
+			"sources": []string{"pr-exact"}, "replaced_sources": []string{"pr-stale"},
+		}},
+		{name: "reconciliation retains replacement", phase: "reconcile", fields: value.Map{
+			"supersedes": []string{"d-earlier"}, "supersession_source": "pr-exact",
+			"supersession_quote": "This scoped decision replaces the earlier choice.", "questions": []any{question},
+		}},
+		{name: "origins permits absent questions", phase: "origins", fields: value.Map{"sources": []string{}}},
+		{name: "reconciliation permits absent questions", phase: "reconcile"},
+		{name: "blocked verification has no implied verdict", phase: "verify",
+			fields: value.Map{"complete": false}, wantError: "investigator incomplete"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := value.Merge(value.Map{"complete": true, "summary": "Observed the selected evidence."}, tc.fields)
+			structured, err := value.Canonical(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := value.Canonical(value.Map{
+				"complete": true, "summary": "The ordinary text contains valid questions.",
+				"sources": []string{"code-exact"}, "questions": []any{question}, "findings": []any{}, "evidence": []any{},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			var native agents.Result
+			base := &SDKWorker{
+				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+					calls.Add(1)
+					if !value.Equal(request.Agent.OutputSchema, investigationOutputSchema(tc.phase)) {
+						return agents.Response{}, fmt.Errorf("wrong schema for %s", tc.phase)
+					}
+					return agents.Response{Text: string(text), Structured: json.RawMessage(structured)}, nil
+				}),
+				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
+			}
+			investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+			input := value.Map{"decision": value.Map{"id": "d-pinned"}}
+			report, err := investigator.Investigate(ctx, tc.phase, input)
+			if native.TaskID == "" {
+				t.Fatal("native result was not recorded", err)
+			}
+			path := filepath.Join(loc.Home, ".local/state/dk-workflows/v2/native-results", native.TaskID+".json")
+			receipt, readErr := storage.Read(path)
+			if readErr != nil || value.Obj(receipt["result"])["text"] != string(text) {
+				t.Fatal("original text changed in the receipts", readErr)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil {
+					t.Fatal("malformed or blocked result was accepted", report, err)
+				}
+				return
+			}
+			want := value.Merge(payload, value.Map{
+				"findings": []any{}, "evidence": []any{}, "execution_evidence": native.TaskID,
+			})
+			if _, ok := want["questions"]; !ok {
+				want["questions"] = []any{}
+			}
+			if err != nil || !value.Equal(report, want) || !value.Equal(value.Obj(receipt["result"])["structured"], payload) {
+				t.Fatal("phase receipt or material fields changed", report, err)
+			}
+			investigator.Start.ReuseOnly = true
+			reused, err := investigator.Investigate(ctx, tc.phase, input)
+			if err != nil || calls.Load() != 1 || !value.Equal(reused, want) {
+				t.Fatal("retained report differs on reuse", reused, err, calls.Load())
+			}
+		})
+	}
+}
+
 func TestInvestigationPrefaceDoesNotChangeTheReportContract(t *testing.T) {
 	t.Parallel()
 	const raw = `{"complete":true,"summary":"No new maintenance decisions.","findings":[],"evidence":[],"candidates":[],"questions":[]}`

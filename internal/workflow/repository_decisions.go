@@ -99,6 +99,8 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	switch {
 	case phase == "discover" && request.nativeOutputSchema != nil:
 		request.decodeNativeReport = decodeClaudeDiscoveryReport
+	case request.nativeOutputSchema != nil && (phase == "origins" || phase == "verify" || phase == "reconcile"):
+		request.decodeNativeReport = decodeClaudeCandidateReview
 	case phase == "plan-areas" || phase == "discover" || phase == "maintenance":
 		request.decodeNativeReport = func(text string) (value.Map, error) {
 			return decodeInvestigationReport(text, phase)
@@ -205,8 +207,11 @@ func investigationResponseInstructions(phase string, structured bool) string {
 	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Start the final response with { and finish with }. Include a boolean complete, a one-sentence summary string, and JSON arrays findings and evidence. Use an empty array when there are no entries. Do not repeat phase-specific results in the summary or findings."
 	if structured {
 		format = "Submit the final result using the native structured output schema. Keep the summary to one sentence. Put concise standalone statements in findings and only exact broker proof handles in evidence. Use empty arrays when they would only repeat phase fields."
-		if phase == "discover" {
+		switch phase {
+		case "discover":
 			format = "Submit the final result using the native structured output schema. Use only a short progress or blocker summary. Put every material statement and exact proof handle in its candidate or boundary. A candidate needs non-obvious behavior supported by the assigned interval itself. Put a genuinely split path in boundaries with its proof handles."
+		case "origins", "verify", "reconcile":
+			format = "Submit only the fields in this phase's native structured output schema. Use a short progress or blocker summary. Cite exact captured source IDs in sources or counterevidence. Include only material unresolved questions, each as an object with text, kind (boundary, intent or contradiction), any related decision IDs in decisions and exact proof handles in proofs. If there are none, omit questions or return an empty array. Never replace an unresolved question with a conclusion."
 		}
 	}
 	var phaseFields string
@@ -219,12 +224,21 @@ func investigationResponseInstructions(phase string, structured bool) string {
 		phaseFields = "Include top-level candidates and questions arrays."
 	case "verify":
 		phaseFields = "Include a top-level supported boolean and a nonempty explanation string."
+		if structured {
+			phaseFields = "For a complete assessment provide supported and a nonempty explanation. Report supported=false when the constraint is unsupported. When establishing authority provide the exact authority_source and authority_quote. List replaced_sources only after independently establishing the same intent from current proof."
+		}
 	case "boundary":
 		phaseFields = "Include a top-level settled boolean, an explanation string, and a sources array."
 	case "origins":
 		phaseFields = "Include a top-level sources array."
+		if structured {
+			phaseFields = "For complete origins provide sources, which may be empty when you find no captured supporting source. Find historical authority for this exact candidate. Leave independent verification and replacement to their separate phases."
+		}
 	case "reconcile":
 		phaseFields = "Include a top-level questions array."
+		if structured {
+			phaseFields = "For an explicit scoped replacement, provide supersedes, supersession_source and the exact supersession_quote. Preserve unresolved material questions and unaffected choices."
+		}
 	case "semantic-search":
 		phaseFields = "Include a top-level matched_ids array."
 	default:
