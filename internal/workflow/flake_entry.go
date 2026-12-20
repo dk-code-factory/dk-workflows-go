@@ -11,6 +11,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -140,6 +141,14 @@ func (r *Runtime) discoverFlakeEvidence(ctx context.Context, request Request, st
 	if err != nil {
 		return Outcome{}, err
 	}
+	selectedPR := ""
+	if r.PR != "" {
+		identity, err := tasks.Identity(c.repository, r.PR)
+		if err != nil {
+			return Outcome{}, err
+		}
+		selectedPR = value.String(identity["pr"])
+	}
 	var numbers []int
 	more := false
 	if raw["issues"] != nil {
@@ -176,11 +185,15 @@ func (r *Runtime) discoverFlakeEvidence(ctx context.Context, request Request, st
 				unresolved = append(unresolved, value.Map{"issue": n, "test": d.Test, "reason": err.Error()})
 				continue
 			}
-			record, err := c.persist(ctx, store, d, proof, issue.data, window)
-			if err != nil {
+			record, err := c.persist(ctx, store, selectedPR, d, proof, issue.data, window)
+			switch {
+			case errors.Is(err, errFlakeScopeCollision):
+				unresolved = append(unresolved, value.Map{"issue": n, "test": d.Test, "reason": err.Error()})
+			case err != nil:
 				return Outcome{}, err
+			default:
+				discovered = append(discovered, value.Map{"issue": n, "test": d.Test, "knowledge": record.ID, "revision": record.Revision})
 			}
-			discovered = append(discovered, value.Map{"issue": n, "test": d.Test, "knowledge": record.ID, "revision": record.Revision})
 			if len(discovered)+len(unresolved) >= 32 {
 				more = true
 				break

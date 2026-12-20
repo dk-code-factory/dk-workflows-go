@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
@@ -203,8 +204,8 @@ func TestFlakeDiscoveryRestoresSupportedScope(t *testing.T) {
 	}
 }
 
-func TestFlakeCIRespectsPROverlays(t *testing.T) {
-	t.Parallel()
+func newFlakeOverlayFixture(t *testing.T) (*Runtime, *decisions.Store, github.Pull, value.Map, value.Map, decisions.Knowledge) {
+	t.Helper()
 	ctx := context.Background()
 	r, collected, pull, snapshot, data, _ := newFlakeProofFixture(t)
 	old := reviseFlakeFixtureScope(t, collected, []decisions.Clause{{RepositoryWide: true, Branches: []string{"release"}, Versions: []string{"1.2"}}}, "")
@@ -225,16 +226,25 @@ func TestFlakeCIRespectsPROverlays(t *testing.T) {
 	if _, err := store.Capture(ctx, catalog.Sources[old.Sources[0]], raw); err != nil {
 		t.Fatal(err)
 	}
+	old.Revision = 1
+	return r, store, pull, snapshot, data, old
+}
+
+func TestFlakeCIRespectsPROverlays(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, store, pull, snapshot, _, old := newFlakeOverlayFixture(t)
 	overlay := "https://github.com/o/r/pull/1"
-	old.OverlayPR, old.Revision = overlay, 1
+	old.OverlayPR = overlay
 	if _, err := store.PutKnowledge(ctx, "", old); err != nil {
 		t.Fatal(err)
 	}
-	r.PR = overlay
-	request := Request{ID: "rediscover-overlay", Invocation: config.Invocation{Skill: ciFlakesSkill}}
-	out, err := r.discoverFlakeEvidence(ctx, request, store, value.Map{"issues": []any{42}})
+	r.PR = "https://GitHub.com/O/R/pull/1"
+	request := Request{ID: "rediscover-overlay", Invocation: config.Invocation{Skill: ciFlakesSkill},
+		Inputs: value.Map{"flakes": value.Map{"mode": "discover", "issues": []any{42}}}}
+	out, err := r.flakeEvidence(ctx, request)
 	rows := value.List(out.Report["flakes"])
-	if err != nil || len(rows) != 1 || !value.Equal(value.Obj(rows[0])["revision"], 2) {
+	if err != nil || len(rows) != 1 || value.Obj(rows[0])["knowledge"] != old.ID || !value.Equal(value.Obj(rows[0])["revision"], 2) {
 		t.Fatal(out, err)
 	}
 	for _, pr := range []string{"https://github.com/o/r/pull/2", overlay} {
@@ -243,6 +253,136 @@ func TestFlakeCIRespectsPROverlays(t *testing.T) {
 		wantKnown := pr == overlay
 		if err != nil || (got["result"] == "known_flakes") != wantKnown || value.Text(got["flake_rerun_proof"]) != wantKnown {
 			t.Fatal(pr, got, err)
+		}
+	}
+}
+
+func TestFlakeDiscoveryRoutesForeignOverlays(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"no-PR", "foreign-PR", "fallback-overlay", "fallback-unrelated-record"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			r, store, pull, snapshot, data, old := newFlakeOverlayFixture(t)
+			old.OverlayPR = "https://github.com/o/r/pull/1"
+			if _, err := store.PutKnowledge(ctx, "", old); err != nil {
+				t.Fatal(err)
+			}
+			fallbackID := "flake-repository-" + strings.TrimPrefix(old.ID, "flake-")
+			if name != "no-PR" {
+				r.PR = "https://github.com/o/r/pull/2"
+			}
+			issues := []any{42}
+			collision := strings.HasPrefix(name, "fallback-")
+			if collision {
+				occupied := old
+				occupied.ID, occupied.OverlayPR = fallbackID, r.PR
+				if name == "fallback-unrelated-record" {
+					flake := *occupied.Flake
+					flake.Test = "fixture::TestUnrelated"
+					occupied.Flake, occupied.OverlayPR = &flake, ""
+				}
+				if _, err := store.PutKnowledge(ctx, "", occupied); err != nil {
+					t.Fatal(err)
+				}
+				data["repos/o/r/issues/43"] = value.Merge(value.Obj(data["repos/o/r/issues/42"]), value.Map{"number": 43, "html_url": "https://github.com/o/r/issues/43"})
+				issues = append(issues, 43)
+			}
+			before, err := store.Read("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := Request{ID: "rediscover", Invocation: config.Invocation{Skill: ciFlakesSkill},
+				Inputs: value.Map{"flakes": value.Map{"mode": "discover", "issues": issues}}}
+			for range 2 {
+				out, err := r.flakeEvidence(ctx, request)
+				flakes, unresolved := value.List(out.Report["flakes"]), value.List(out.Report["unresolved"])
+				if err != nil || len(flakes) != 1 || !value.Equal(value.Obj(flakes[0])["revision"], 1) {
+					t.Fatal(out, err)
+				}
+				if collision {
+					want := []any{value.Map{"issue": 42, "test": knownFlakeTest, "reason": errFlakeScopeCollision.Error()}}
+					if !value.Equal(value.Obj(flakes[0])["issue"], 43) || !value.Equal(unresolved, want) {
+						t.Fatal(out)
+					}
+				} else if value.Obj(flakes[0])["knowledge"] != fallbackID || len(unresolved) != 0 {
+					t.Fatal(out)
+				}
+			}
+			after, err := store.Read("")
+			if err != nil || len(after.Knowledge) != len(before.Knowledge)+1 || !value.Equal(after.Knowledge[old.ID], before.Knowledge[old.ID]) {
+				t.Fatal("discovery changed the foreign overlay or used an unbounded fallback", err)
+			}
+			if collision {
+				if !value.Equal(after.Knowledge[fallbackID], before.Knowledge[fallbackID]) {
+					t.Fatal("repository fallback modified an overlay")
+				}
+				return
+			}
+			latest, err := decisions.DecodeKnowledge(after.Knowledge[fallbackID][0])
+			if err != nil || latest.OverlayPR != "" {
+				t.Fatal(latest, err)
+			}
+			got, err := r.verifyRoundFlakes(ctx, pull, snapshot)
+			if err != nil || got["result"] != "known_flakes" || !value.Text(got["flake_rerun_proof"]) {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+type competeForFlakeScope struct {
+	*decisions.Store
+	beforePut func(decisions.Knowledge)
+}
+
+func (s competeForFlakeScope) PutKnowledge(ctx context.Context, expected string, k decisions.Knowledge) (decisions.Catalog, error) {
+	s.beforePut(k)
+	return s.Store.PutKnowledge(ctx, expected, k)
+}
+
+func TestFlakeDiscoveryRechecksScopeOnConcurrentCatalogChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, store, _, _, data, old := newFlakeOverlayFixture(t)
+	collector, err := newFlakeCollector(r.API, r.Repository, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := value.Obj(data["repos/o/r/issues/42"])
+	declarations, err := decodeFlakeDeclarations(value.String(issue["body"]))
+	if err != nil || len(declarations) != 1 {
+		t.Fatal(declarations, err)
+	}
+	d := declarations[0]
+	proof, err := collector.prove(ctx, 42, d, issue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{old.ID, "flake-repository-" + strings.TrimPrefix(old.ID, "flake-")}
+	writes := 0
+	competing := competeForFlakeScope{Store: store, beforePut: func(k decisions.Knowledge) {
+		if writes >= len(ids) || k.ID != ids[writes] || k.OverlayPR != "" {
+			t.Fatal("unexpected write route", k.ID, k.OverlayPR)
+		}
+		writes++
+		foreign := old
+		foreign.ID, foreign.OverlayPR = k.ID, "https://github.com/o/r/pull/1"
+		if _, err := store.PutKnowledge(ctx, "", foreign); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	record, err := collector.persist(ctx, competing, "", d, proof, issue, 24*time.Hour)
+	if !errors.Is(err, errFlakeScopeCollision) || record.ID != "" || writes != 2 {
+		t.Fatal(record, err, writes)
+	}
+	catalog, err := store.Read("")
+	if err != nil || len(catalog.Knowledge) != 2 {
+		t.Fatal(catalog.Knowledge, err)
+	}
+	for _, id := range ids {
+		if len(catalog.Knowledge[id]) != 1 {
+			t.Fatal("CAS retry altered a foreign history", id)
 		}
 	}
 }
