@@ -552,7 +552,7 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			if budget <= 0 {
 				return c, errors.New("reconciliation budget exhausted; dependent work remains paused")
 			}
-			report, e := r.Worker.Investigate(ctx, "boundary", value.Map{"question": q, "proof_handles": q.Proofs, "instruction": "Investigate only this connected question with source tools. Return settled boolean, explanation and sources. A material contradiction requires explicit authoritative resolution. Missing intent remains provisional. Do not override or broaden scope."})
+			report, e := r.Worker.Investigate(ctx, "boundary", boundaryInput(c, q))
 			budget--
 			if e != nil {
 				return c, e
