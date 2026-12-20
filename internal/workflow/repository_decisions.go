@@ -1026,7 +1026,7 @@ func (r *Runtime) resolveDecisionContext(ctx context.Context, request Request, q
 	if err != nil {
 		return request, err
 	}
-	selected, err := s.ResolveContext(ctx, q)
+	selected, overflow, err := s.ResolveAssignmentContext(ctx, q)
 	if err != nil {
 		return request, err
 	}
@@ -1038,6 +1038,14 @@ func (r *Runtime) resolveDecisionContext(ctx context.Context, request Request, q
 	}
 	if selected["requires_paging"] == true {
 		return request, errors.New("applicable decision projection exceeds assignment limit; split task scope before native work")
+	}
+	request.decisionDelivery = nil
+	if overflow {
+		request.decisionDelivery, err = newDecisionAssignmentDelivery(s, selected)
+		if err != nil {
+			return request, err
+		}
+		selected["proof_source_fingerprint"] = value.MustDigest(request.decisionDelivery.sources)
 	}
 	// Normalize service projections once; keep consumed proof checks selective.
 	ids := []string{}
@@ -1073,7 +1081,11 @@ func (r *Runtime) resolveDecisionContext(ctx context.Context, request Request, q
 	}
 	// Evidence shares freshness capture, but never the governing commitments list.
 	selected["knowledge"] = knowledge
-	selected["selection_fingerprint"] = value.MustDigest([]any{selected["selection_fingerprint"], knowledge["selection_fingerprint"]})
+	fingerprint := []any{selected["selection_fingerprint"], knowledge["selection_fingerprint"]}
+	if request.decisionDelivery != nil {
+		fingerprint = append(fingerprint, selected["proof_source_fingerprint"])
+	}
+	selected["selection_fingerprint"] = value.MustDigest(fingerprint)
 	delete(selected, "snapshot") // reuse follows the projection, not unrelated catalog generations
 	delete(selected, "coverage_complete")
 	request = request.withControllerEvidence("repository_decisions", selected)

@@ -40,6 +40,23 @@ func (e Evidence) VerificationProof(id string, offset int, raw bool) (value.Map,
 	if err != nil {
 		return nil, err
 	}
+	return e.verificationProof(src, data, offset, raw)
+}
+
+// AssignedProof reads immutable evidence for a source pinned by its caller
+// from a controller selection. The caller owns the exact source allowlist.
+func (e Evidence) AssignedProof(src Source, offset int, raw bool) (value.Map, error) {
+	if len(src.SHA256) != 64 || strings.Trim(src.SHA256, "0123456789abcdef") != "" {
+		return nil, errors.New("invalid assigned source hash")
+	}
+	data, err := e.proofBytes(src)
+	if err != nil {
+		return nil, err
+	}
+	return e.verificationProof(src, data, offset, raw)
+}
+
+func (e Evidence) verificationProof(src Source, data []byte, offset int, raw bool) (value.Map, error) {
 	_, repository, _ := strings.Cut(e.Store.Repository, "/")
 	if !raw && src.Kind != "code" && strings.HasPrefix(strings.ToLower(src.Endpoint), "repos/"+repository+"/") {
 		if body, ok := statementBody(data); ok {
@@ -58,14 +75,19 @@ func (e Evidence) readProof(id string) (Source, []byte, error) {
 	if !ok {
 		return Source{}, nil, errors.New("unknown proof source")
 	}
+	b, err := e.proofBytes(src)
+	return src, b, err
+}
+
+func (e Evidence) proofBytes(src Source) ([]byte, error) {
 	b, err := os.ReadFile(filepath.Join(e.Store.Root, "proofs", src.SHA256))
 	if err != nil {
-		return Source{}, nil, err
+		return nil, err
 	}
 	if value.Hash(b) != src.SHA256 {
-		return Source{}, nil, errors.New("damaged proof")
+		return nil, errors.New("damaged proof")
 	}
-	return src, b, nil
+	return b, nil
 }
 
 func proofPage(src Source, b []byte, offset int) (value.Map, error) {

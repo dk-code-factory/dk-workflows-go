@@ -79,7 +79,11 @@ func (w *SDKWorker) selection(request Request) (agents.Provider, string) {
 // authorize reuse. This method does not inspect or retain credentials.
 func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Map {
 	provider, model := w.selection(request)
-	return value.Map{"provider": string(provider), "model": model, "effort": config.ReasoningEffort(request.Invocation.Agent), "billing": string(agents.Subscription), "contract": contract}
+	identity := value.Map{"provider": string(provider), "model": model, "effort": config.ReasoningEffort(request.Invocation.Agent), "billing": string(agents.Subscription), "contract": contract}
+	if request.decisionDelivery != nil {
+		identity["repository_decision_delivery"] = decisionAssignmentDeliveryVersion
+	}
+	return identity
 }
 
 func (w *SDKWorker) acquire(ctx context.Context) (func(), error) {
@@ -228,6 +232,9 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 	}
 	if (w.BoundedContext || request.decisionAssessment) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
+	}
+	if request.decisionDelivery != nil && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
+		return outcome, errors.New("assignment output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	decode := request.decodeNativeReport
 	if decode == nil {
@@ -383,6 +390,11 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	if err := w.deliverKnowledgeCache(request, &cfg, payload, cache); err != nil {
 		return agents.AgentConfig{}, "", err
 	}
+	if request.decisionDelivery != nil {
+		if err := request.decisionDelivery.prepare(request, &cfg, payload); err != nil {
+			return agents.AgentConfig{}, "", err
+		}
+	}
 	if request.DecisionPolicies != nil {
 		payload["decision_policy_profile"] = request.DecisionPolicies
 		payload["decision_policy_clarifications"] = request.policyClarifications
@@ -413,7 +425,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		}
 		prompt = append([]byte("Use the installed "+nativeName+" skill only for this assigned leaf responsibility. Call read_assignment to read its SKILL.md before beginning. The Go controller already resolved configuration and bookkeeping.\n"), prompt...)
 	}
-	if w.BoundedContext || request.decisionAssessment {
+	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil {
 		if err := boundAssignment(&cfg, string(prompt), cancel); err != nil {
 			return cfg, "", err
 		}

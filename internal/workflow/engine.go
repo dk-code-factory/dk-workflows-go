@@ -55,6 +55,8 @@ type Request struct {
 	decodeNativeReport        func(string) (value.Map, error) // private schema boundary for a selected investigator phase
 	nativeOutputSchema        value.Map                       // controller-owned structured investigation format
 	decisionQuery             value.Map                       // exact controller-selected query, excluding mutable catalog generations
+	decisionDelivery          *decisionAssignmentDelivery     // private overflow delivery using the complete selected context
+	retainedCompletionCheck   bool                            // Go-owned follow-up to a captured primary assignment
 	actionGate                *decisionActionBoundary
 	actionSources             func(context.Context, any) (any, error) // transient controller-only original source projection
 	sourceEffectObservation   func(context.Context) (value.Map, error)

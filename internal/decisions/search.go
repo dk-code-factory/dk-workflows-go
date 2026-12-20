@@ -523,6 +523,33 @@ func (s *Store) Resolve(q Query) (value.Map, error) {
 	return s.ResolveContext(context.Background(), q)
 }
 func (s *Store) ResolveContext(ctx context.Context, q Query) (value.Map, error) {
+	r, overflow, err := s.ResolveAssignmentContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	if overflow {
+		r["commitments"] = []any{}
+		r["proofs"] = []string{}
+		r["requires_paging"] = true
+		r["search_query"] = q
+		r["summary"] = fmt.Sprintf("%d constraints require paged search/get before dependent work", r["count"])
+	}
+	return bounded(r)
+}
+
+// ResolveAssignmentContext returns private controller data before read-page
+// serialization. A large complete selection and incomplete semantic search
+// are distinct: only the former can be delivered as a bounded assignment.
+func (s *Store) ResolveAssignmentContext(ctx context.Context, q Query) (value.Map, bool, error) {
+	r, err := s.resolveContext(ctx, q)
+	if err != nil {
+		return nil, false, err
+	}
+	b, err := value.Canonical(r)
+	return r, len(b) > PageBytes, err
+}
+
+func (s *Store) resolveContext(ctx context.Context, q Query) (value.Map, error) {
 	if err := q.validate(); err != nil {
 		return nil, err
 	}
@@ -646,13 +673,5 @@ func (s *Store) ResolveContext(ctx context.Context, q Query) (value.Map, error) 
 		r["semantic_gap"] = "Native semantic selection incomplete; use paged search or narrow the task before accepting dependent work."
 		r["search_query"] = q
 	}
-	b, _ := value.Canonical(r)
-	if len(b) > PageBytes {
-		r["commitments"] = []any{}
-		r["proofs"] = []string{}
-		r["requires_paging"] = true
-		r["search_query"] = q
-		r["summary"] = fmt.Sprintf("%d constraints require paged search/get before dependent work", len(projection))
-	}
-	return bounded(r)
+	return r, nil
 }
