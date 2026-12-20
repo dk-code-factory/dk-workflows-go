@@ -608,10 +608,19 @@ class FixtureTests(unittest.TestCase):
 
         refreshed, fresh = source_completion("document", 6, document="b" * 64)
         status = {"state": "succeeded", "result": {"report": {"tasks": [refreshed, connector, independent]}}}
-        after = {**native, **fresh}
+        _, incomplete_refresh = source_completion("document", 7)
+        after = {**native, **fresh, **incomplete_refresh}
         proof, selected = verify_document_retry(baseline, status, after, "codex")
         self.assertEqual(proof, ["b" * 64])
         self.assertEqual(selected, {**accepted, "document": refreshed["evidence"]})
+        self.assertNotIn(next(iter(incomplete_refresh)), selected.values())
+        stale_receipt = {"state": "succeeded", "result": {"report": {
+            "tasks": [{**document, "integration_evidence": refreshed["integration_evidence"]}, connector, independent]}}}
+        with self.assertRaisesRegex(FixtureError, "attributable replacement"):
+            verify_document_retry(baseline, stale_receipt, after, "codex")
+        _, extra_connector = source_completion("connector", 8)
+        with self.assertRaisesRegex(FixtureError, "refresh only the document reviewer"):
+            verify_document_retry(baseline, status, {**after, **extra_connector}, "codex")
         with self.assertRaisesRegex(FixtureError, "preserve the original receipts"):
             verify_document_retry(baseline, status, {**originals, **fresh}, "codex")
         current = {"native": after, "accepted_native": selected, "documentation": proof}
@@ -628,9 +637,60 @@ class FixtureTests(unittest.TestCase):
         del refreshed["integration_evidence"]
         with self.assertRaisesRegex(FixtureError, "No new current version-bound document proof"):
             verify_document_retry(baseline, status, after, "codex")
-        after[refreshed["evidence"]]["assignment"] = "independent"
+        after[refreshed["evidence"]] = {**after[refreshed["evidence"]], "sha256": "0" * 64}
         with self.assertRaisesRegex(FixtureError, "exact complete native result"):
             verify_document_retry(baseline, status, after, "codex")
+
+    def test_document_phase_observes_existing_success_and_its_latest_broker_read(self):
+        self.args.scenario = "sources"
+        self.args.sources_changed = True
+        here = Path(__file__).resolve().parent
+        registry = self.args.config.parent / "integrations.json"
+        save(registry, read(here / "integrations.example.json"))
+        config = read(here / "settings.example.json")
+        config["registry"] = str(registry)
+        run = "a" * 32
+        document, connector, independent = (f"{run}/{idx}" for idx in range(3))
+        doc, doc_receipt = source_completion(document, 1, document="a" * 64)
+        con, con_receipt = source_completion(connector, 2, reused=True)
+        sentinel, sentinel_receipt = source_completion(independent, 3, reused=True)
+        _, rejected = source_completion(document, 4)
+        refreshed, fresh = source_completion(document, 5, document="b" * 64)
+        originals = {**doc_receipt, **con_receipt, **sentinel_receipt}
+        after = {**originals, **rejected, **fresh}
+        before = {"native": originals, "accepted_native": {t["id"]: t["evidence"] for t in (doc, con, sentinel)},
+                  "documentation": ["a" * 64], "documentation_reads": 1, "document_assignment": document,
+                  "connector_assignment": connector, "independent_assignment": independent}
+        success = {"state": "succeeded", "result": {"report": {"tasks": [refreshed, con, sentinel]}}}
+        prepared = {"assignment": document, "event": "prepared"}
+        read_doc = {"assignment": document, "event": "tool", "tool": "read_documentation_source_1", "accepted": True}
+
+        for initial_state, latest_read in (("succeeded", True), ("blocked", True), ("succeeded", False)):
+            with self.subTest(initial_state=initial_state, latest_read=latest_read):
+                exercise = Exercise(self.args, config, "gpt-fixture")
+                exercise.state = {"workflows": {"sources": {"id": run}}, "evidence": {
+                    "sources_before": before, "missing_source": {}, "document_stale": {}}}
+                exercise.client = Mock()
+                exercise.client.tool.return_value = success if initial_state == "succeeded" else {"state": initial_state}
+                events = [prepared, read_doc, prepared, read_doc, prepared, {**read_doc, "accepted": latest_read}]
+                with patch.object(exercise, "open"), patch.object(exercise, "persist"), patch.object(
+                        exercise, "continue_sources", return_value=success) as continue_sources, patch.object(
+                        exercise, "receipts", return_value=after), patch.object(exercise, "events", return_value=events):
+                    if latest_read:
+                        self.assertFalse(exercise.run_sources())
+                        current = exercise.state["evidence"]["document_current"]
+                        self.assertEqual(current["native"], after)
+                        self.assertEqual(current["accepted_native"][document], refreshed["evidence"])
+                    else:
+                        with self.assertRaisesRegex(FixtureError, "did not both read their brokered source"):
+                            exercise.run_sources()
+                        self.assertNotIn("document_current", exercise.state["evidence"])
+                exercise.client.tool.assert_called_once_with("workflow_status", id=run)
+                if initial_state == "blocked":
+                    continue_sources.assert_called_once_with(run, retry=True)
+                else:
+                    continue_sources.assert_not_called()
+
 
 
 if __name__ == "__main__":

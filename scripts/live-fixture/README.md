@@ -73,7 +73,9 @@ The earlier combined source fixture had seven discovery intervals and
 produced 22 candidate proposals and nine boundary records. The three-file
 profile has three default-branch intervals. The omitted files accounted for
 13 of those proposals and six of those boundary records. These counts come
-from the earlier run. The source-only profile has offline admission coverage.
+from the earlier run. Offline checks cover source-only admission. The
+[verification inventory](#verification-inventory) records the completed live
+source-only exercise.
 
 ### Run an exercise
 
@@ -104,6 +106,12 @@ configuration, and state directories.
 | `ci` | Run for each provider. The original development request may publish one draft with an owned fixture branch. The driver interrupts its private MCP process after the original native creation response is durable. It resumes the same workflow ID and checks the original operation, response digest, pre-PR receipts, exact failing and repaired Actions heads and attempts, a targeted test receipt, and one ready PR. The original fixture regression must independently verify both the requested answer and label. The driver compares the original test and CI blobs and verifies the flake marker is absent at both heads. |
 | `flakes` | Pass `--flake-phase inspect` and read the proposed declaration data from `result.json`. After an authorized maintainer adds the exact declaration, pass `--flake-phase current`. Verify its current classification while raw CI remains failed. After the maintainer withdraws it, pass `--flake-phase withdrawn` against the same failed head and attempt. |
 | `sources` | First run captures the documentation proof, authenticated connector read, and an independent reviewer. A separate retained request checks the genuinely missing connection. Change only the document content and pass `--sources-changed`. This authorizes a read-only continuation to observe invalidation, followed by one explicit retry on the same ID to refresh the document review. After that evidence is saved, revoke the scoped connector credential at its service and pass `--sources-revoked`. The final continuation must block only that connector task and reuse the other results. |
+
+If the document refresh ends incomplete, keep the changed document in place.
+Reissue `--sources-changed` against the same cell to observe an already
+successful refresh or explicitly retry within the controller's retained
+allowance. Verification keeps earlier attempts and credits the exact current
+document receipt. The sibling receipts must remain unchanged.
 
 For the flake issue body, create a standalone `dk-flaky` fenced JSON block.
 Copy the inspected `workflow`, `job`, `test`, `signature` and `failure` fields,
@@ -149,11 +157,12 @@ shared results.
 
 This December 20, 2026 snapshot records verified milestones from the live
 exercise. Follow [issue #69](https://github.com/dk-code-factory/dk-workflows-go/issues/69)
-for current run status. The exercise used the synthetic [public fixture](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public)
+for current run status. The combined scenarios used the synthetic [public fixture](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public)
 at base `a64a3a58a426c4e44b27c7334fb235e90c554290`. The first private fixture
-returned HTTP 403 for the GitHub branch rules read. The public fixture
-allowed the same read under the active account. Each result below describes
-the boundary it exercised.
+returned HTTP 403 for the GitHub branch rules read. The combined public
+fixture allowed that read under the active account. The native source
+exercise used a separate source-only fixture with private documentation and
+connector services.
 
 | Coverage | State |
 | --- | --- |
@@ -165,7 +174,7 @@ the boundary it exercised.
 | Managed interruption and publication recovery | The earlier Claude run stopped at the assessment identity guard before creating a branch or draft. A later run started on the tagged build with the assessment fix. The managed draft interruption, reconciliation of its original response, repair and final ready PR remain unverified for both providers. [Managed run status](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7883595961) |
 | Current and withdrawn flake evidence | The Go controller identified the one failing fixture test at attempt 1, then reverified the maintainer declaration. After withdrawal, the same test, head and attempt remained failed and lost the flake classification. [Actions attempt 1](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public/actions/runs/50590496554/attempts/1) |
 | Live documentation and connector access | The production Go integration broker read a scoped HTTPS document and authenticated MCP resource. An unregistered connection returned `missing`. After a content change the old proof returned `needs-refresh`, and the new proof and unaffected connector were readable. Revoking that connector returned `permission-denied` for both retained and fresh reads. The scoped document remained readable. |
-| Native source review and same-run refresh | A Claude source run retained a native discovery receipt that exceeded the 8 KiB acceptance limit. The original workflow ID was resumed on the same binary while the document and connector remained at baseline. The native reviewer baseline, same-ID document refresh and sibling reuse remain unverified. An offline workflow test covers selective refresh. [Source run status](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7883595961) |
+| Native source review, same-ID refresh and revocation | Claude Sonnet 4.6 on Linux completed the source-only exercise with tagged Go build `d88e2ba5a7faf4cc439ee9590df8d7764b47270a` at fixture revision `0e862c5f96f92d6c65f5f271f7ea6e6b9bc139ce`. The baseline verified the brokered document and authenticated connector reads and the independent sentinel review. A separate request blocked only the missing connection. The document change produced `needs-refresh` without new receipts. A bounded retry on the same workflow ID accepted a changed proof, retained the incomplete refresh attempt and reused both sibling receipts. Revocation blocked only the connector with `permission-denied` and reused the document and sentinel. All five SDK receipt digests stayed unchanged during revocation, with no new native receipt. [Verified source exercise](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7892655873) |
 | Claude structured repository investigation | The live managed run accepted typed native reports for area planning, all seven discovery intervals, origins, verification and reconciliation. A read-only audit matched the retained managed and source reconciliation receipts to their exact changed catalog revisions. Offline regression tests cover legacy recovery and interrupted independent verification. [Live native receipts](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7883327268) and [recovery evidence](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7883595961) |
 
 Run the driver checks without network access.

@@ -523,12 +523,12 @@ class Exercise:
         require(RUN.fullmatch(run), "Continuation requires the original confirmed fixture workflow ID.")
         self.resume(key, run, explicit=True)
 
-    def events(self, run, kind):
+    def events(self, run, kind=None):
         path = self.cell / "observations.jsonl"
         if not path.exists():
             return []
         rows = [json.loads(line) for line in path.read_text().splitlines()]
-        return [row for row in rows if row.get("event") == kind and
+        return [row for row in rows if (kind is None or row.get("event") == kind) and
                 row.get("assignment", "").split("/")[0] == run]
 
     def receipts(self, run):
@@ -876,13 +876,16 @@ class Exercise:
                                             "needs-refresh", self.args.provider)
             self.note("document_stale", {"state": status.get("state"), "native": after, "outcomes": outcomes})
         if "document_current" not in self.state["evidence"]:
-            status = self.continue_sources(initial, retry=True)
+            status = self.status("sources", initial, wait=False)
+            if status.get("state") != "succeeded":
+                status = self.continue_sources(initial, retry=True)
             after = self.receipts(initial)
             proofs, accepted = verify_document_retry(baseline, status, after, self.args.provider)
-            calls = self.events(initial, "tool")
-            require(sum(call["accepted"] and call["tool"] == "read_documentation_source_1"
-                        and call["assignment"] == baseline["document_assignment"] for call in calls) >
-                    baseline.get("documentation_reads", 1),
+            events = [event for event in self.events(initial) if event["assignment"] == baseline["document_assignment"]]
+            latest_preparation = max((i for i, event in enumerate(events) if event["event"] == "prepared"), default=len(events))
+            reads = [i for i, event in enumerate(events) if event.get("tool") == "read_documentation_source_1"
+                     and event.get("accepted") is True]
+            require(len(reads) > baseline.get("documentation_reads", 1) and any(i > latest_preparation for i in reads),
                     "The original and refreshed document assignments did not both read their brokered source.")
             self.note("document_current", {"native": after, "accepted_native": accepted, "documentation": proofs})
         return False
@@ -1065,13 +1068,14 @@ def verify_document_retry(baseline, status, after, provider):
     tasks = source_tasks(status)
     document = baseline["document_assignment"]
     new = {key: row for key, row in after.items() if key not in original}
-    require(status.get("state") == "succeeded" and len(new) == 1 and
-            all(after.get(key) == row for key, row in original.items()),
+    require(status.get("state") == "succeeded" and new and
+            all(after.get(key) == row for key, row in original.items()) and
+            all(row["assignment"] == document and row.get("provider") == provider for row in new.values()),
             "Document retry must preserve the original receipts and refresh only the document reviewer.")
-    key = next(iter(new))
-    expected = {**retained_source_receipts(baseline), document: key}
     selected = complete_source_receipts(tasks, after, provider)
-    require(tasks.keys() == expected.keys() and selected == expected and
+    key = selected.get(document)
+    expected = {**retained_source_receipts(baseline), document: key}
+    require(key in new and tasks.keys() == expected.keys() and selected == expected and
             all(tasks[slot].get("reused") for slot in (baseline["connector_assignment"], baseline["independent_assignment"])),
             "Document retry did not retain an attributable replacement and reuse unrelated work.")
     proofs = source_proofs(tasks[document])
