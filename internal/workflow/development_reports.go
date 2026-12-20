@@ -5,11 +5,23 @@ import "github.com/dk-code-factory/dk-workflows-go/internal/config"
 const (
 	boundedDevelopmentReportVersion          = 3
 	developmentAlternativesValidationVersion = 1
+	developmentComparisonGuideVersion        = 1
 )
 
 func developmentAlternativesReviewer(request Request) bool {
 	return request.originalComparison && request.Role == "reviewer" &&
 		config.CanonicalSkill(request.Invocation.Skill) == "dk-workflows:dk-issue-alternatives"
+}
+
+func developmentComparisonGuide(request Request) string {
+	if request.BehaviorRole != "comparison" || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) {
+		return ""
+	}
+	guide := " Each option must address the whole problem. Describe every requested phase, including any deferred repair, and preserve its required order and checkpoints. Apply this rubric to each complete design."
+	if request.Inputs["earlier_selected_design"] != nil {
+		guide += " Consider earlier_selected_design as a candidate. For that same supported design, reuse option_id and copy all ten design fields verbatim. Independently assess the scope's feasibility, estimates, ratings and evidence. If new evidence requires materially different design fields, give the different proposal its own ID and explain the difference. Score independently; Go handles selection."
+	}
+	return guide
 }
 
 // The ordinary alternatives report remains a raw SDK result. In particular,

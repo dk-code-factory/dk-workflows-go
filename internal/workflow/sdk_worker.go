@@ -89,6 +89,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if boundedDevelopmentSelection(request) {
 		identity["development_selection_delivery"] = developmentSelectionDeliveryVersion
 	}
+	if developmentComparisonGuide(request) != "" {
+		identity["development_comparison_guide"] = developmentComparisonGuideVersion
+	}
 	if boundedDevelopmentReportGuide(request) != "" {
 		identity["bounded_development_report"] = boundedDevelopmentReportVersion
 	}
@@ -425,6 +428,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		payload["completion_checklist"] = request.Checklist
 		cfg.Instructions += " Include checklist as an array covering every completion_checklist item exactly once. Each completed item needs status completed and a nonempty evidence array of source/result references; unfinished items need status unfinished and a reason. complete must agree with every item. Checklist evidence never substitutes for native receipts, current CI, authorization or publication journals."
 	}
+	cfg.Instructions += developmentComparisonGuide(request)
 	cfg.Instructions += boundedDevelopmentReportGuide(request)
 	prompt, e := value.Canonical(payload)
 	if e != nil {

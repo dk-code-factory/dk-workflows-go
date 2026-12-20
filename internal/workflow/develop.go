@@ -253,12 +253,18 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if err != nil {
 		return developmentBlocked(request, "assessment", nil), err
 	}
-	for n, raw := range value.List(assessment.Report["rubrics"]) {
+	rubrics := value.List(assessment.Report["rubrics"])
+	var earlierDesign value.Map
+	for n, raw := range rubrics {
 		rubric := value.Obj(raw)
 		rubricID := value.String(rubric["id"])
 		name := fmt.Sprintf("comparison-%d", n)
 		var compared value.Map
-		comparison, err := stage(name, "Compare materially distinct whole-problem approaches against the supplied accepted assessment and this scoped rubric. Include the smallest viable approach and alternatives; cover the complete requirements and mandatory constraints, supported feasibility, edges, production LOC bounds, complexity, intrusiveness, all anchored ratings/evidence and reasonable alternative coverage. Bind rubric and target_revision exactly. Return evidence and the completion checklist; do not implement or select without supplied authority.", value.Map{"assessment": assessment.Report, "rubric": rubricID}, func(report value.Map) error {
+		comparisonInputs := value.Map{"assessment": assessment.Report, "rubric": rubricID}
+		if earlierDesign != nil {
+			comparisonInputs["earlier_selected_design"] = earlierDesign
+		}
+		comparison, err := stage(name, "Compare materially distinct whole-problem approaches against the supplied accepted assessment and this scoped rubric. Include the smallest viable approach and alternatives; cover the complete requirements and mandatory constraints, supported feasibility, edges, production LOC bounds, complexity, intrusiveness, all anchored ratings/evidence and reasonable alternative coverage. Bind rubric and target_revision exactly. Return evidence and the completion checklist; do not implement or select without supplied authority.", comparisonInputs, func(report value.Map) error {
 			var e error
 			compared, e = alternatives.AssessedComparison(report, assessment.Report, rubricID, target, false)
 			return e
@@ -370,6 +376,14 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			value.Obj(proof["sources"])[rubricID] = value.Map{"question": q.ID, "governing": q.Governing, "source": q.Answer.Source}
 		}
 		value.Obj(proof["choices"])[rubricID] = choice
+		if n == 0 && len(rubrics) > 1 {
+			id := value.String(choice)
+			design, err := developmentMaterialDesign(compared, id)
+			if err != nil {
+				return developmentBlocked(request, "selection", nil), err
+			}
+			earlierDesign = value.Map{"rubric": rubricID, "option_id": id, "design": design}
+		}
 	}
 	// Every scope describes the same whole-problem design. Compare material
 	// content across scoped winners; local option IDs have no cross-report identity.
@@ -663,6 +677,14 @@ func (r *Runtime) developmentComparison(proof value.Map, scope string) (value.Ma
 // design equality is deliberately conservative: changed prose needs a sourced
 // choice rather than a model assertion that two designs are equivalent.
 func developmentApproach(compared value.Map, choice string) (string, error) {
+	design, err := developmentMaterialDesign(compared, choice)
+	if err != nil {
+		return "", err
+	}
+	return value.MustDigest(design), nil
+}
+
+func developmentMaterialDesign(compared value.Map, choice string) (value.Map, error) {
 	for _, raw := range value.List(compared["solutions"]) {
 		option := value.Obj(raw)
 		if option["id"] != choice {
@@ -671,13 +693,13 @@ func developmentApproach(compared value.Map, choice string) (string, error) {
 		design := value.Map{}
 		for _, key := range []string{"approach", "components", "pros", "cons", "handled_edges", "unhandled_edges", "complexity_reason", "intrusiveness_reason", "feasibility_reason", "recommendation_reason"} {
 			if !value.Text(option[key]) {
-				return "", errors.New("previous approach lacks material design evidence")
+				return nil, errors.New("previous approach lacks material design evidence")
 			}
 			design[key] = option[key]
 		}
-		return value.MustDigest(design), nil
+		return design, nil
 	}
-	return "", errors.New("previous chosen approach absent from original comparison")
+	return nil, errors.New("previous chosen approach absent from original comparison")
 }
 
 // DevelopmentAlternatives is consumed by the actual PR routing controller. It

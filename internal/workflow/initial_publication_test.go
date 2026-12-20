@@ -1433,3 +1433,87 @@ func TestInitialPublicationDistinctScopedPushAndCreateAnswers(t *testing.T) {
 		t.Fatal("association/retry changed original permission or receipt", status, err)
 	}
 }
+
+func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
+	t.Parallel()
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprintf("conflict=%t", conflict), func(t *testing.T) {
+			t.Parallel()
+			x, _ := newScopedDevelopmentReportFixture(t)
+			x.f.multiscope = true
+			x.f.inputs["earlier_selected_design"] = value.Map{"option_id": "user-supplied-lookalike"}
+			x.f.nativeCall = func(_ context.Context, id string, request agents.Request) error {
+				if !strings.Contains(id, "/issue-alternatives/comparison-") {
+					return nil
+				}
+				if !strings.Contains(request.Agent.Instructions, "every requested phase, including any deferred repair") {
+					return errors.New("comparison did not receive whole-problem phase guidance")
+				}
+				inputs := value.Obj(x.f.observed[id]["inputs"])
+				if strings.HasSuffix(id, "/comparison-0") {
+					if inputs["earlier_selected_design"] != nil {
+						return errors.New("first comparison received an unverified earlier design")
+					}
+					return nil
+				}
+				expected, err := developmentMaterialDesign(value.Map{"solutions": []any{issueSolution("a", "alternative", 90)}}, "a")
+				if err != nil {
+					return err
+				}
+				handoff := value.Obj(inputs["earlier_selected_design"])
+				if handoff["option_id"] != "a" || handoff["rubric"] != "whole" || !value.Equal(handoff["design"], expected) ||
+					!strings.Contains(request.Agent.Instructions, "copy all ten design fields verbatim") ||
+					!strings.Contains(request.Agent.Instructions, "Independently assess") {
+					return errors.New("later comparison did not receive the earlier exact design and independent scoring instruction")
+				}
+				return nil
+			}
+			x.f.semanticReport = func(id string, report value.Map) value.Map {
+				if strings.HasSuffix(id, "/comparison-1") {
+					options := value.List(report["solutions"])
+					option := value.Obj(options[0])
+					handoff := value.Obj(value.Obj(x.f.observed[id]["inputs"])["earlier_selected_design"])
+					for key, field := range value.Obj(handoff["design"]) {
+						option[key] = field
+					}
+					option["ratings"] = value.Map{"quality": 84}
+					option["rating_evidence"] = value.Map{"quality": "The secondary scope independently verifies the trade-off."}
+					if conflict {
+						option["id"] = "different-design"
+						option["approach"] = "Replace the two-phase design with a one-phase migration."
+					}
+				}
+				return report
+			}
+			status, err := x.f.run(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if conflict {
+				report := issueAlternativesReport(status)
+				if x.creates != 0 || x.f.calls[x.f.id+"/implementation"] != 0 ||
+					report["prerequisite"] != "selection" || !strings.Contains(value.String(report["reason"]), "designs conflict") {
+					t.Fatalf("divergent selected design escaped its exact blocking gate: %v", status)
+				}
+				return
+			}
+			if x.creates != 1 {
+				t.Fatalf("the same supported design did not reach the original draft: %v", status)
+			}
+			proof, err := x.f.last.developmentProof(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rubric, expected := range map[string]float64{"whole": 90, "secondary": 84} {
+				compared, err := x.f.last.developmentComparison(proof, rubric)
+				if err != nil {
+					t.Fatal(err)
+				}
+				option := value.Obj(value.List(compared["solutions"])[0])
+				if option["total"] != expected {
+					t.Errorf("rubric %s retained score %v, want %v", rubric, option["total"], expected)
+				}
+			}
+		})
+	}
+}
