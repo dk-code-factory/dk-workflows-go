@@ -6,6 +6,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 var controlled = map[string]bool{
@@ -73,7 +74,14 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 		if kind == "finalizers" {
 			graphRequest.ID += "/finalizers"
 		}
-		if err := validateTaskDependencies(graphRequest, groups); err != nil {
+		graph := groups
+		if kind == "reviewers" {
+			graphRequest, graph, err = e.retainedReviewerDependencyGraph(graphRequest, groups)
+			if err != nil {
+				return err
+			}
+		}
+		if err := validateTaskDependencies(graphRequest, graph); err != nil {
 			return err
 		}
 		index := 0
@@ -124,4 +132,36 @@ func (e *Engine) isController(request Request) bool {
 		return false
 	}
 	return e.Handlers[skill] != nil && (skill != "dk-workflows:dk-pr-feedback-address" || value.String(request.Inputs["action"]) != "" || managed && e.Workspace != nil && e.Lifecycle != nil)
+}
+
+// preflightNativeReviewer checks the selected native capability before source
+// preparation and admission. Provider-side availability still depends on the
+// provider opening the requested assignment and returning its terminal result.
+func (e *Engine) preflightNativeReviewer(request Request) error {
+	resolved, err := ResolveRole(request)
+	if err != nil || resolved.Role != "reviewer" || e.isController(request) || isComposite(request.Invocation.Skill) {
+		return nil
+	}
+	proof, err := externalReviewProof(resolved)
+	if err != nil || proof.Identity != "" {
+		return err
+	}
+	worker := e.Worker
+	if managed, ok := worker.(*ManagedWorker); ok {
+		worker = managed.Worker
+	}
+	sdk, ok := worker.(*SDKWorker)
+	if !ok {
+		// Injected workers own their assignment and capture rules.
+		return nil
+	}
+	provider, _ := sdk.selection(resolved)
+	if provider != agents.Codex && provider != agents.Claude {
+		return errors.New("selected reviewer model has no supported restricted native provider")
+	}
+	if resolved.Invocation.Skill != "" {
+		_, err := e.Config.Behavior(resolved.Invocation.Skill, resolved.BehaviorRole, e.Repository, e.Upstream, resolved.Invocation.Behavior, resolved.Invocation.Options)
+		return err
+	}
+	return nil
 }

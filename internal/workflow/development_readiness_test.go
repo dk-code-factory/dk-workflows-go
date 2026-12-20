@@ -118,11 +118,18 @@ func advanceDraftFixture(t *testing.T, x *initialFixture) string {
 func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
 	t.Parallel()
 	x := smallFixFixture(t, "ci")
+	routes := value.Obj(x.f.iterationOptions["routes"])
+	fix := value.Obj(value.Obj(routes["own_pr"])["options"])
+	native := value.List(fix["tasks"])[0]
+	fix["tasks"] = []any{value.Map{"skill": "dk-workflows:dk-pr-reviewers-run", "required": true,
+		"options": value.Map{"reviewers": []any{native, value.Map{"skill": "offline:missing", "required": false,
+			"integrations": []any{value.Map{"provider": "plugin", "connection": "offline-missing", "operation": "review", "scope": "o/r#9"}}}}}}}
 	draft := enableDraftFixture(x)
 	draft.lostReady = true
 	status, err := x.f.run(nil)
-	if err != nil || draft.ready != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] == true {
-		t.Fatal("lost mark-ready result was not retained as uncertain", status, err, draft)
+	if err != nil || draft.ready != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] == true ||
+		iterationReport(status)["iteration_complete"] != true || x.f.calls[x.f.id+"/pr-iteration/own_pr/0/1"] != 0 {
+		t.Fatal("optional reviewer omission blocked readiness or ran as a native leaf", status, err, draft)
 	}
 	old := value.Clone(x.f.calls)
 	status, err = x.f.run(&tasks.Continuation{})
@@ -153,7 +160,7 @@ func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
 	if err != nil || draft.ready != 2 || draft.draft != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] != true || receipt["head"] != newHead {
 		t.Fatal("second iteration failed to establish exact current readiness", status, err, draft, receipt)
 	}
-	reviewID := x.f.id + "/pr-iteration/own_pr/0"
+	reviewID := x.f.id + "/pr-iteration/own_pr/0/0"
 	source, err := os.ReadFile(filepath.Join(x.f.last.Directory, "external.go"))
 	if err != nil || string(source) != externalCode || value.Obj(x.f.observed[reviewID]["inputs"])["head"] != newHead {
 		t.Fatal("new readiness lost external source or reused historical review", string(source), x.f.observed[reviewID], err)

@@ -70,8 +70,15 @@ func (s *Store) validateRefresh(m, entry value.Map, c Capture, cycle string) err
 		return errors.New("refresh cannot change governing assignment, options, behavior or runtime controls")
 	}
 	oldComponents, newComponents := value.Clone(old.Components).(value.Map), value.Clone(c.Components).(value.Map)
-	delete(oldComponents, "inputs")
-	delete(newComponents, "inputs")
+	for _, components := range []value.Map{oldComponents, newComponents} {
+		delete(components, "inputs")
+		// Revision movement refreshes the evidence an external reviewer
+		// consumes. The original PR and execution registration still govern it.
+		source := value.Obj(value.Obj(components["go_external_review"])["source"])
+		delete(source, "head")
+		delete(source, "base")
+		delete(source, "target")
+	}
 	if !value.Equal(oldComponents, newComponents) {
 		return errors.New("refresh governing capture changed")
 	}

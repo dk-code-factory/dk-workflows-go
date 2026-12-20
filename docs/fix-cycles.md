@@ -42,8 +42,10 @@ dependency reports with a compact native-evidence digest; it never rewrites the
 original. Historical reviewers alone cannot establish current-head code review.
 Query-only source-scope expansion does not change a historical phase's identity;
 its selected commitments, knowledge, revisions and proofs remain governing inputs.
-At least one successful ordinary selected reviewer is required. Final iteration
-acceptance compares the controller's reviewed revision with a new source/lifecycle
+At least one successful ordinary selected reviewer is required. A registered
+external reviewer follows the same [schedule and verification rules](independent-reviewers.md)
+and contributes coverage only with terminal evidence for the exact pinned PR.
+Final iteration acceptance compares the controller's reviewed revision with a new source/lifecycle
 observation, independently of historical initial-publication evidence.
 
 Selected implementation actions use the existing governed historical-obligation

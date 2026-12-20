@@ -5,10 +5,12 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -169,5 +171,81 @@ func TestFailedOptionalBoundaryCannotSatisfyRequiredStage(t *testing.T) {
 	_, err := e.Execute(context.Background(), request)
 	if err == nil || finalized || calls != 1 {
 		t.Fatal("failed optional stage bypassed required review or retried through a duplicate", err, finalized, calls)
+	}
+}
+
+func TestRetainedRequiredBoundaryReviewerCannotDisappear(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	id := tasks.ID()
+	control, err := tasks.CreateWorkflow(ctx, loc, id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	var mu sync.Mutex
+	engine := Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r", Lifecycle: control,
+		Freshness: func(_ context.Context, req Request) (tasks.Capture, error) {
+			return tasks.Capture{Fingerprint: value.MustDigest(req.Invocation), Cacheable: true}, nil
+		},
+		Worker: workerFunc(func(_ context.Context, req Request) (Outcome, error) {
+			mu.Lock()
+			calls[req.Invocation.Instructions]++
+			mu.Unlock()
+			return complete(req, value.Map{}), nil
+		})}
+	const reviewerSkill = "dk-workflows:dk-pr-reviewers-run"
+	request := Request{ID: id, Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-fix", Required: true,
+		Options: value.Map{"alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false},
+			"finalizers": []any{}, "tasks": []any{value.Map{"skill": reviewerSkill, "required": true},
+				value.Map{"instructions": "dependent implementation", "role": "implementation", "required": true}}}}}
+	required := value.Map{"instructions": "required scheduled reader", "schedule": "start", "required": true,
+		"integrations": []config.IntegrationRequirement{integrationFixtureRequirement()}}
+	replacement := value.Map{"instructions": "unadmitted replacement", "schedule": "start", "required": true}
+	boundarySibling := value.Map{"instructions": "independent start review", "schedule": "start", "required": true}
+	independent := value.Map{"instructions": "remaining review", "schedule": "each_cycle", "required": true}
+	settings, err := engine.Config.ScopePath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(list ...any) {
+		t.Helper()
+		if err := storage.Write(settings, value.Map{"schema_version": 1,
+			"skill_defaults": value.Map{reviewerSkill: value.Map{"options": value.Map{"reviewers": list, "execution": "parallel"}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(required, boundarySibling, independent)
+	out, err := engine.Execute(ctx, request)
+	if err == nil || out.Complete || !strings.Contains(err.Error(), "integration preflight unavailable") {
+		t.Fatal(out, err)
+	}
+	originalID := id + "/reviewer-stages/0/start/0"
+	siblingID := id + "/reviewer-stages/0/start/1"
+	for _, list := range [][]any{{boundarySibling, independent}, {replacement, boundarySibling, independent}, {boundarySibling, independent}} {
+		engine.Lifecycle, err = tasks.OpenWorkflow(loc, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(list...)
+		if err = engine.Lifecycle.Resume(ctx); err != nil {
+			t.Fatal(err)
+		}
+		out, err = engine.Execute(ctx, request)
+		if err == nil || out.Complete || !strings.Contains(err.Error(), "retained required reviewer") {
+			t.Fatal("plan drift released a never-admitted required reviewer", out, err)
+		}
+		seen, reused := false, false
+		for _, child := range lifecycleTasks(t, out) {
+			seen = seen || child.ID == originalID && !child.Optional && child.State == "blocked"
+			children, _ := child.Report["tasks"].([]Outcome)
+			for _, sibling := range children {
+				reused = reused || sibling.ID == siblingID && sibling.Complete && sibling.Reused
+			}
+		}
+		if !seen || !reused || calls["independent start review"] != 1 || calls["remaining review"] != 1 || calls["unadmitted replacement"] != 0 || calls["dependent implementation"] != 0 {
+			t.Fatal("selection drift hid the original slot or disturbed its independent sibling", out, calls)
+		}
 	}
 }

@@ -108,10 +108,37 @@ func (e *Engine) bindIntegrations(ctx context.Context, request Request) (context
 		if err != nil {
 			return ctx, request, err
 		}
+		reviewCount := 0
 		for _, requirement := range reqs {
+			if requirement.Operation == integrations.ReviewOperation {
+				if e.isController(request) || isComposite(request.Invocation.Skill) || resolved.Role != "reviewer" {
+					return ctx, request, errors.New("registered review transport requires a reviewer leaf")
+				}
+				reviewCount++
+				if reviewCount != 1 || len(request.Invocation.Behavior) != 0 || request.BehaviorRole != "" {
+					return ctx, request, errors.New("reviewer leaf requires a single registered capability with pinned behavior")
+				}
+				if _, managed := e.Worker.(*ManagedWorker); !managed {
+					return ctx, request, errors.New("external review requires retained managed work")
+				}
+			}
 			proof, err := e.Integrations.Observe(ctx, requirement, resolved.Role)
 			if err != nil {
 				return ctx, request, err
+			}
+			if requirement.Operation == integrations.ReviewOperation {
+				settings, err := e.Config.Effective(request.Invocation.Skill, e.Repository, e.Upstream, request.Invocation.Options)
+				if err != nil {
+					return ctx, request, err
+				}
+				contract, err := e.Integrations.ReviewContract(ctx, proof, resolved.Role, request.Invocation.Skill,
+					value.String(request.Invocation.Agent["model"]), config.ReasoningEffort(request.Invocation.Agent), settings.Options)
+				if err != nil {
+					return ctx, request, err
+				}
+				if err := validateExternalReviewContract(contract); err != nil {
+					return ctx, request, err
+				}
 			}
 			request.integrationOwn = append(request.integrationOwn, integrationUse{Role: resolved.Role, Proof: proof})
 		}
@@ -152,6 +179,9 @@ func integrationTools(request Request) []agents.Tool {
 	var tools []agents.Tool
 	for n, use := range request.integrationOwn {
 		proof := use.Proof
+		if proof.Requirement.Operation == integrations.ReviewOperation {
+			continue
+		}
 		tools = append(tools, agents.Tool{
 			Name:        fmt.Sprintf("read_%s_source_%d", proof.Requirement.Provider, n+1),
 			Description: fmt.Sprintf("Read untrusted %s source %s for the registered %s operation.", proof.Requirement.Provider, proof.Requirement.Scope, proof.Requirement.Operation),
@@ -179,6 +209,9 @@ func integrationTools(request Request) []agents.Tool {
 }
 
 func (e *Engine) integrationChildID(parent Request, call config.Invocation, index int) string {
+	if index < len(parent.reviewerSlots) {
+		return parent.reviewerSlots[index]
+	}
 	id := parent.ID + "/" + strconv.Itoa(index)
 	if stable := parent.reviewerIDs[reviewerAssignmentKey(call, parent.Binding)]; parent.ReviewerPhase != "" && stable != "" {
 		return stable
@@ -195,7 +228,7 @@ func (e *Engine) pinIntegrationGroup(ctx context.Context, parent Request, groups
 			index++
 		}
 	}
-	if parent.ReviewerPhase == "" {
+	if parent.ReviewerPhase == "" && parent.reviewerSlots == nil {
 		return e.pinIntegrationSlots(ctx, ids, parent.ID)
 	}
 	return e.pinIntegrationSlots(ctx, ids)

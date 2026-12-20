@@ -77,6 +77,14 @@ type Request struct {
 	seenReviewers             map[string]bool
 	failedReviewers           map[string]Outcome
 	reviewerIDs               map[string]string
+	omittedReviewers          map[string]bool
+	requiredReviewMissing     bool
+	reviewerPlanOwned         bool
+	reviewerOwner             string
+	reviewerSlots             []string
+	unavailableReviewSlots    []Outcome
+	sequentialReviewers       bool
+	omittedReviewStages       map[string]bool
 	sourceFiles               map[string]bool
 	lifecycle                 *github.LifecyclePin
 	policyClarifications      []policies.Clarification
@@ -99,6 +107,7 @@ type Outcome struct {
 	Error                 string           `json:"error,omitempty"`
 	Original              []byte           `json:"-"`
 	NativeReceipt         value.Map        `json:"-"`
+	Review                value.Map        `json:"review_evidence,omitempty"`
 	NativeEvidence        value.Map        `json:"native_evidence,omitempty"`
 	Accepted              bool             `json:"-"`
 	Optional              bool             `json:"optional,omitempty"`
@@ -106,6 +115,7 @@ type Outcome struct {
 	Integrations          []integrationUse `json:"integration_evidence,omitempty"`
 	LiveCheck             string           `json:"live_check,omitempty"`
 	currentReview         bool
+	configuredReview      bool
 	currentImplementation bool
 	awaitingPublication   bool
 	reviewFeedback        bool
@@ -267,6 +277,9 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	if integrationErr != nil {
 		return blockedIntegration(request.ID, integrationErr), integrationErr
 	}
+	if err := e.preflightNativeReviewer(request); err != nil {
+		return Outcome{ID: request.ID, State: "blocked"}, err
+	}
 	if e.BeforeWorkspace != nil {
 		if err := e.BeforeWorkspace(ctx, request); err != nil {
 			return Outcome{ID: request.ID, State: "blocked"}, err
@@ -284,9 +297,6 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 	}
 	out, err = e.executeUnchecked(ctx, request, ancestors)
 	out.awaitingPublication = errors.Is(err, ci.ErrImplementationRound)
-	if resolved, roleErr := ResolveRole(request); roleErr == nil && selectedFixReviewer(resolved) && !e.isController(request) && !isComposite(request.Invocation.Skill) {
-		out.currentReview = true
-	}
 	if resolved, roleErr := ResolveRole(request); roleErr == nil && resolved.Role == "implementation" && !e.isController(request) && !isComposite(request.Invocation.Skill) {
 		out.currentImplementation = true
 	}
@@ -295,6 +305,17 @@ func (e *Engine) execute(ctx context.Context, request Request, ancestors []strin
 			out.Complete = false
 			out.State = "blocked"
 			err = errors.Join(err, checkErr)
+		}
+	}
+	if resolved, roleErr := ResolveRole(request); roleErr == nil && err == nil && outcomeSatisfied(out) &&
+		selectedFixReviewer(resolved) && !e.isController(request) && !isComposite(request.Invocation.Skill) {
+		out.currentReview = true
+	}
+	if err == nil && outcomeSatisfied(out) && out.Review != nil {
+		if out.currentReview {
+			out.Review = value.Merge(out.Review, value.Map{"coverage": "current-head"})
+		} else if request.ReviewerPhase != "" {
+			out.Review = value.Merge(out.Review, value.Map{"coverage": "historical"})
 		}
 	}
 	return out, err
@@ -963,23 +984,32 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 			return Outcome{ID: request.ID}, err
 		}
 	}
-	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
+	ordinaryMissing, omittedStages, err := e.pinPlanOrdinaryReviewers(ctx, request, append(prefix, tasks...))
 	if err != nil {
-		return aggregate(request.ID, started), err
+		return Outcome{ID: request.ID}, err
+	}
+	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
+	started.missing = append(started.missing, ordinaryMissing...)
+	if err != nil {
+		return aggregate(request.ID, append(started.outcomes, started.missing...)), errors.Join(err, missingReviewerError(started.missing))
 	}
 	taskRequest := request
-	taskRequest.reviewersInPlan = true
-	if len(started) != 0 {
-		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started))
+	taskRequest.reviewersInPlan, taskRequest.reviewerPlanOwned = true, true
+	taskRequest.omittedReviewStages = omittedStages
+	taskRequest.requiredReviewMissing = len(started.missing) != 0
+	if len(started.outcomes) != 0 {
+		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started.outcomes))
 	}
-	body, err := e.groups(integrateOutcomes(ctx, started), taskRequest, append(prefix, tasks...), ancestors)
-	outcomes := append(started, body...)
+	body, err := e.groups(integrateOutcomes(ctx, started.outcomes), taskRequest, append(prefix, tasks...), ancestors)
+	outcomes := append(started.outcomes, body...)
 	if err != nil {
-		return aggregate(request.ID, outcomes), err
+		return aggregate(request.ID, append(outcomes, started.missing...)), errors.Join(err, missingReviewerError(started.missing))
 	}
-	endingReviews, err := e.runReviewerStages(ctx, request, stages, "end", outcomes, ancestors)
-	outcomes = append(outcomes, endingReviews...)
-	if err != nil {
+	ended, err := e.runReviewerStages(ctx, request, stages, "end", outcomes, ancestors)
+	outcomes = append(outcomes, ended.outcomes...)
+	missing := append(started.missing, ended.missing...)
+	outcomes = append(outcomes, missing...)
+	if err = errors.Join(err, missingReviewerError(missing)); err != nil {
 		return aggregate(request.ID, outcomes), err
 	}
 	if request.development != nil && request.Invocation.Skill == "dk-workflows:dk-pr-fix" {
@@ -989,7 +1019,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 			out.Complete, out.Report["complete"] = false, false
 			return out, errors.New("selected findings or unresolved concerns require verification before finalizers")
 		}
-	} else if len(value.List(aggregate(request.ID, endingReviews).Report["findings"])) != 0 {
+	} else if len(value.List(aggregate(request.ID, ended.outcomes).Report["findings"])) != 0 {
 		out := aggregate(request.ID, outcomes)
 		out.Complete, out.Report["complete"] = false, false
 		return out, errors.New("end reviewers reported findings; verification and fixes are required before finalizers")
@@ -1019,7 +1049,7 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 
 func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string, role string) ([]Outcome, error) {
 	all := []Outcome{}
-	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent)
+	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent) || parent.requiredReviewMissing
 	var groupErrors []error
 	if err := validateTaskDependencies(parent, groups); err != nil {
 		return all, err
@@ -1067,13 +1097,22 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					}
 				}
 				child.ReviewerPhase = parent.ReviewerPhase
+				child.requiredReviewMissing = parent.requiredReviewMissing
+				child.reviewerPlanOwned = parent.reviewerPlanOwned
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior
 				// Parent roles describe the parent task, not each child's purpose.
 				// Reviewer lists supply their role explicitly for every phase.
 				child, err := ResolveRole(child)
+				if parent.omittedReviewStages[id] {
+					err = errors.New("retained required review stage is missing or changed")
+				}
+				if err == nil && child.requiredReviewMissing && child.Invocation.Skill != "dk-workflows:dk-pr-reviewers-run" &&
+					(child.Role != "reviewer" || e.isController(child) || isComposite(child.Invocation.Skill)) {
+					err = errors.New("retained required reviewer must complete before dependent plan work")
+				}
 				if err == nil {
-					selected, err = selectTaskDependencies(child, prior)
+					selected, err = selectTaskDependencies(child, reviewerPredecessors(parent, child, prior))
 				}
 				if err == nil && e.Dependencies != nil {
 					selected, err = e.Dependencies(child, selected)
@@ -1096,6 +1135,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				}
 				o.ID = id
 				o.Optional = !call.Required
+				o.configuredReview = role == "reviewer" || call.Skill == "dk-workflows:dk-pr-reviewers-run"
 				if err != nil {
 					o.Complete = false
 					o.Error = err.Error()

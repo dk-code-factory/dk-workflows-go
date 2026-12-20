@@ -1,6 +1,6 @@
 # Integration requirements
 
-A task can declare `integrations` at the same level as its invocation's `skill` or `instructions`. A direct MCP `start_workflow` request can declare the same field. Each entry names one provider, connection, read operation and exact scope. A required task blocks before native execution when any of its selected reads lacks current access. Independent tasks continue according to the existing task dependency graph.
+A task can declare `integrations` at the same level as its invocation's `skill` or `instructions`. A direct MCP `start_workflow` request can declare the same field. Each entry names one provider, connection, operation and exact scope. A required task blocks before native execution when any of its selected reads lacks current access. Independent tasks continue according to the existing task dependency graph.
 
 ```json
 {
@@ -50,6 +50,8 @@ For Jira Cloud and remote MCP-backed sources, set `DK_WORKFLOWS_INTEGRATIONS_FIL
 For a provider of `plugin`, include the registered `plugin` identity in `PLUGIN:SKILL` form. Plugin reads use the same authenticated HTTPS MCP transport. The packaged runtime discovers the selected server's tool and checks its read-only annotation. Register only a tool whose service enforces the configured read operation. Tool annotations come from the server, so the private registration controls what the runtime may invoke.
 
 An MCP source tool returns a successful structured result containing `scope`, `principal`, `revision` and `text`. The scope echoes the exact registration. The principal and revision identify the authenticated read and source generation across sessions. An access denial can appear as HTTP 401/403 or a structured error disposition of `permission-denied`. Tool discovery without an authenticated result establishes presence only. The model receives a source-specific tool with no arguments and cannot choose a new host, request or tool. The broker caps remote responses and delivers a bounded text projection.
+
+For independently executed reviewer assignments, see [configured independent reviewers](independent-reviewers.md). A reviewer uses a separate privately registered operation and terminal evidence contract.
 
 ## Recovery
 

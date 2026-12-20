@@ -178,7 +178,11 @@ func AssessNative(components, claim value.Map, original, evidence []byte) value.
 	if marker, exists := observed["sdk_result"]; exists && !value.Equal(marker, 1) {
 		return diagnostic("malformed_provenance")
 	}
-	if sdkInvocation(components, observed) {
+	if external := value.Obj(components["go_external_review"]); external != nil {
+		if problem := assessReviewReceipt(components, claim, root, external); problem != nil {
+			return problem
+		}
+	} else if sdkInvocation(components, observed) {
 		receipt := value.Obj(root["receipt"])
 		cost := value.Obj(receipt["cost"])
 		ref := value.Obj(root["native_result"])
@@ -292,8 +296,10 @@ func (s *Store) assessNative(components, claim value.Map, original, evidence []b
 		return problem
 	}
 	observed, _ := value.Object(evidence)
-	if !sdkInvocation(components, observed) {
-		return nil // Explicit historical native-host protocol remains supported.
+	if value.Obj(components["go_external_review"]) != nil || !sdkInvocation(components, observed) {
+		// External observations are authenticated by the Go transport before
+		// receipt admission. They do not have an SDK receipt file.
+		return nil
 	}
 	root := value.Obj(observed["invocation"])
 	ref := value.Obj(root["native_result"])
@@ -338,5 +344,5 @@ func (s *Store) savedNativeDiagnostic(c Capture, saved value.Map) value.Map {
 	if e != nil {
 		return diagnostic("malformed_provenance")
 	}
-	return s.assessNative(c.Components, value.Map{"id": saved["claim"], "fingerprint": saved["fingerprint"], "provenance": saved["provenance"]}, original, evidence)
+	return s.assessNative(c.Components, value.Map{"id": saved["claim"], "fingerprint": saved["fingerprint"], "provenance": saved["provenance"], "go_external_review": saved["go_external_review"]}, original, evidence)
 }
