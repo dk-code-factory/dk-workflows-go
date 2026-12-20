@@ -303,10 +303,21 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			phase := c.Coverage.Candidates[id]
 			h := c.Decisions[id]
 			d := h[len(h)-1]
+			if phase == "verify" && c.Coverage.AssessmentGenerations[id] == "" {
+				c, err = r.recoverLegacyAssessmentGeneration(ctx, c, id)
+				if err != nil {
+					return c, err
+				}
+			}
 			input := value.Map{"decision": d, "proof_handles": d.Sources, "instruction": "Use captured proof tools. Do not guess source authority, intent, or dates. Report sources (captured source IDs), supported (boolean), counterevidence (IDs), explanation, and questions (connected material conflicts/boundary questions). Origins: locate authoritative statements. Verify: independently check current code and every rationale; code alone remains provisional. Reconcile: distinguish duplicate, evolution, exception and contradiction without silently superseding. supported=false rejects an unsupported constraint."}
 			input["authority_instruction"] = "Confirmation additionally requires authority_source (one captured source ID) and authority_quote (an exact explicit statement supporting this rationale). Repository role alone and code-only inference do not establish a decision. Missing historical intent stays provisional."
 			input["replacement_instruction"] = "During independent verify, replaced_sources may list stale supporting source IDs only after newly captured current evidence establishes the same recorded intent. Historical originals remain retained. Source edits cannot rewrite constraint, rationale or scope."
 			input["supersession_instruction"] = "Verify must quote the complete explicit authoritative statement, including any revision of an earlier choice. Reconcile may return supersedes (IDs), supersession_source, and supersession_quote only for an explicit scoped replacement covered by that independently verified statement. Preserve unaffected choices and history. Maintainer statements cannot supersede user instructions without a sourced user answer."
+			if phase == "verify" || phase == "reconcile" {
+				if generation := c.Coverage.AssessmentGenerations[id]; generation != "" {
+					input["assessment_generation"] = generation
+				}
+			}
 			topicEnd, topicTotal := 0, 0
 			if phase == "reconcile" {
 				all := connected(c, d)
@@ -472,11 +483,15 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 						d.Conflicts = append(d.Conflicts, q.ID)
 					}
 				}
-				if phase == "reconcile" && c.Assessments[d.Verification].Subject != AssessmentSubject(d) {
-					// Reconciliation can introduce new proof or a scoped replacement.
-					// A fresh independent assessment must cover that exact projection.
-					d.Status = "provisional"
-					c.Coverage.Candidates[id] = "verify"
+				if phase == "reconcile" {
+					subject := AssessmentSubject(d)
+					if c.Assessments[d.Verification].Subject != subject {
+						// The accepted transition retains the old assessment
+						// and admits a separate exact verification sequence.
+						recordAssessmentGeneration(c, d.Verification, subject, id)
+						d.Status = "provisional"
+						c.Coverage.Candidates[id] = "verify"
+					}
 				}
 				if e := ValidateDecision(d, *c, r.Store.Policy); e != nil {
 					return e

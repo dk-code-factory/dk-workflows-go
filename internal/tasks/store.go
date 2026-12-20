@@ -252,6 +252,27 @@ func (s *Store) Saved(entry value.Map) (value.Map, error) {
 	}
 	return m, nil
 }
+
+// CompletedNativeReport validates a retained native result for historical
+// evidence. It neither admits work nor requires the result to be cacheable.
+func (s *Store) CompletedNativeReport(entry value.Map) (value.Map, error) {
+	if entry["claim"] != nil || entry["invalidated"] != nil {
+		return nil, errors.New("retained native result is not settled")
+	}
+	saved, err := s.Saved(entry)
+	if err != nil {
+		return nil, err
+	}
+	components := value.Obj(entry["components"])
+	required, err := NativeRequired(components)
+	if err != nil || !required || saved["status"] != "complete" || value.MustDigest(components) != saved["fingerprint"] {
+		return nil, errors.New("retained result has no completed native capture")
+	}
+	if problem := s.savedNativeDiagnostic(Capture{Components: components}, saved); problem != nil {
+		return nil, errors.New("invalid retained native evidence")
+	}
+	return saved, nil
+}
 func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 	r := value.Map{"key": c.Key, "reusable": false, "reason": "missing_or_incomplete_result", "unfinished": entry["claim"], "attempts": len(value.List(entry["attempts"]))}
 	if entry["claim"] != nil {
