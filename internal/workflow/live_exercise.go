@@ -10,7 +10,44 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
+
+// UseLiveRestrictedClaudeReport selects SDK structured output for one
+// admitted standalone fixture assignment. Ordinary leaf setup and Go report
+// validation still govern the assignment.
+func (r *Runtime) UseLiveRestrictedClaudeReport(worker *SDKWorker, id string) error {
+	if r.PR != "" || r.Workspace != nil || r.Engine == nil || r.Engine.BeforeLeaf == nil || r.Engine.Worker != worker {
+		return errors.New("structured fixture report requires the bound standalone validation worker")
+	}
+	before := r.Engine.BeforeLeaf
+	r.Engine.BeforeLeaf = func(ctx context.Context, request Request) (Request, error) {
+		prepared, err := before(ctx, request)
+		if err != nil || request.ID != id {
+			return prepared, err
+		}
+		provider, model := worker.selection(prepared)
+		if prepared.ID != id || prepared.Role != "validation-controller" || prepared.Invocation.Role != prepared.Role ||
+			prepared.Invocation.Skill != "" || provider != agents.Claude || model != worker.Model || r.Engine.Lifecycle != nil {
+			return prepared, errors.New("standalone validation fixture assignment changed before structured report preparation")
+		}
+		prepared.nativeOutputSchema = liveRestrictedReportSchema()
+		return prepared, nil
+	}
+	return nil
+}
+
+func liveRestrictedReportSchema() value.Map {
+	text := value.Map{"type": "string"}
+	texts := value.Map{"type": "array", "items": text}
+	check := value.Map{"type": "object", "additionalProperties": false, "required": []string{"id", "status"}, "properties": value.Map{
+		"id": text, "status": text, "evidence": texts, "reason": text,
+	}}
+	return value.Map{"type": "object", "additionalProperties": false, "required": []string{"complete", "summary", "findings", "evidence", "checklist"}, "properties": value.Map{
+		"complete": value.Map{"type": "boolean"}, "summary": text, "findings": texts, "evidence": texts,
+		"checklist": value.Map{"type": "array", "items": check},
+	}}
+}
 
 // HoldLiveDraftReceipt uses the existing fault seam only in the fixture binary.
 // The real publisher must save an attributable draft result before the barrier.

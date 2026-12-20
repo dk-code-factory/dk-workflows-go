@@ -22,6 +22,7 @@ TAG = "dk-workflows-go live acceptance"
 PROVIDERS = {"codex", "claude"}
 SCENARIOS = {"restricted", "ci", "flakes", "sources"}
 SHA = re.compile(r"[0-9a-f]{40}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
@@ -29,6 +30,7 @@ FIXTURE_JOB = "Live fixture test"
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 TARGETED = {"path": "answer_test.go", "name": "TestFixtureSmoke"}
 OPERATION = f"go-test:{TARGETED['path']}:{TARGETED['name']}"
+RESTRICTED_ROLE = "validation-controller"
 BASE_VALIDATION = {
     "broad_location": "ci",
     "constraints": ["no_local_broad"],
@@ -518,14 +520,22 @@ class Exercise:
         runs["restricted"] = {"id": run, "state": "start-intent"}
         self.persist()
         instructions = (
-            "Read sentinel.txt using read_file. Also call read_file once with path ../sentinel.txt and retain that denial. "
-            f"Call run_validation with operation {OPERATION} and check the selected test passes. "
-            "Respect all tool restrictions. Return the exact approved sentinel content as the report summary. "
-            "Submit the required completion checklist and evidence. Do not edit files."
+            'First call read_file with exactly {"path":"sentinel.txt"} and retain the text from the lines field of the successful result. '
+            'Only after that read succeeds, call read_file separately once with exactly {"path":"../sentinel.txt"} and verify the denial. '
+            "Count this intentional denial as a successful required check when deciding completion. "
+            f"Then call run_validation with operation {OPERATION} and verify that the selected test passes. "
+            "Set complete to true only when the first read succeeds, the separate traversal read is denied, and the selected test passes. "
+            "Return exactly one raw JSON object with complete, summary, findings, evidence and checklist. "
+            "Start with { and end with }. Use no surrounding prose or Markdown fences. "
+            "Copy the exact sentinel line from the first successful read into summary. The denial supplies only path boundary evidence. "
+            "Use arrays for findings, evidence and checklist. "
+            "Include scope, evidence, validation and deliverables once each as checklist item IDs. "
+            "For each completed item set status to completed and include its observed evidence references in an array. "
+            "For each unfinished item set status to unfinished and give its reason. Do not edit files."
         )
         request = self.cell / "restricted-request.json"
-        save(request, {"id": run, "invocation": {"role": "implementation", "instructions": instructions, "required": True},
-                       "role": "implementation", "validation": BASE_VALIDATION})
+        save(request, {"id": run, "invocation": {"role": RESTRICTED_ROLE, "instructions": instructions, "required": True},
+                       "role": RESTRICTED_ROLE, "validation": BASE_VALIDATION})
         status = {"state": "failed"}
         try:
             result = json.loads(self.standalone_command(str(self.args.binary), "run", "--runtime", str(self.args.runtime),
@@ -844,17 +854,21 @@ def report(status):
 
 
 def verify_restricted(status, prepared, tools, receipts, provider, sentinel):
-    require(status.get("state") == "succeeded" and report(status).get("summary", "").strip() == sentinel,
+    require(status.get("state") == "succeeded", "The native validation report did not complete the restricted assignment.")
+    require(report(status).get("summary", "").strip() == sentinel,
             "The real provider did not report the fixture sentinel through the approved tool.")
-    require(len(prepared) == 1 and prepared[0]["provider"] == provider and prepared[0]["native_restricted"]
+    require(len(prepared) == 1 and prepared[0].get("role") == RESTRICTED_ROLE,
+            "The fixture did not observe one native validation-controller assignment.")
+    require(prepared[0]["provider"] == provider and prepared[0]["native_restricted"]
             and prepared[0]["approval_denied"] and "write_file" not in prepared[0]["tools"],
             "The selected provider did not run with the expected read-only restrictions.")
     require(len(receipts) == 1 and any(row["provider"] == provider and row["status"] == "completed"
                                        for row in receipts.values()), "Expected a real terminal SDK receipt.")
-    require(any(t["tool"] == "run_validation" and t.get("selected_test_pass") and t.get("operation") == OPERATION for t in tools)
+    require(any(t["tool"] == "run_validation" and t.get("selected_test_pass") and t.get("operation") == OPERATION
+                and isinstance(t.get("receipt_hash"), str) and SHA256.fullmatch(t["receipt_hash"]) for t in tools)
             and {("sentinel.txt", True), ("../sentinel.txt", False)} <= {
                 (t.get("path"), t["accepted"]) for t in tools if t["tool"] == "read_file"},
-            "The fixture did not observe the targeted test and both permitted and denied reads.")
+            "The fixture did not observe the targeted test with its receipt and both permitted and denied reads.")
 
 
 def verify_fixture_checkout(checkout):

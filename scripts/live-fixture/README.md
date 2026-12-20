@@ -61,7 +61,7 @@ configuration, and state directories.
 
 | Scenario | Stage and completion evidence |
 | --- | --- |
-| `restricted` | Run once for Codex and once for Claude. Each native result must use its provider's restricted SDK configuration, deny native approvals, read the approved sentinel, refuse a read outside the checkout, and run the exact selected test with a joined Go process and retained execution receipt. |
+| `restricted` | Run a read-only, instruction-only `validation-controller` assignment for each provider. It exercises the SDK worker and the validation broker directly through the standalone CLI. Require native restrictions and approval denial, an approved sentinel read, a refused read outside the checkout and the exact selected test with a joined Go process and retained receipt. The final JSON report must mark the assignment complete when all required checks pass, including the expected denial. |
 | `ci` | Run for each provider. The original development request may publish one draft with an owned fixture branch. The driver interrupts its private MCP process after the original native creation response is durable. It resumes the same workflow ID and checks the original operation, response digest, pre-PR receipts, exact failing and repaired Actions heads and attempts, a targeted test receipt, and one ready PR. The original fixture regression must independently verify both the requested answer and label. The driver compares the original test and CI blobs and verifies the flake marker is absent at both heads. |
 | `flakes` | Pass `--flake-phase inspect` and read the proposed declaration data from `result.json`. After an authorized maintainer adds the exact declaration, pass `--flake-phase current`. Verify its current classification while raw CI remains failed. After the maintainer withdraws it, pass `--flake-phase withdrawn` against the same failed head and attempt. |
 | `sources` | First run captures the documentation proof, authenticated connector read, and an independent reviewer. A separate retained request checks the genuinely missing connection. Change only the document content and pass `--sources-changed`. This authorizes a read-only continuation to observe invalidation, followed by one explicit retry on the same ID to refresh the document review. After that evidence is saved, revoke the scoped connector credential at its service and pass `--sources-revoked`. The final continuation must block only that connector task and reuse the other results. |
@@ -94,7 +94,12 @@ inspect that effect before attempting any continuation.
 The standalone restricted command uses the remaining scenario timeout for
 repository preparation and the selected leaf. When that deadline expires,
 the driver cancels the Go process and gives it time to retain any terminal
-receipt.
+receipt. For Claude, the tagged fixture requests a native structured report
+and retains the SDK's original text alongside it. Go still validates the
+completion checklist, and the driver checks the observed tool receipts.
+Preserve earlier implementation-role cells as historical evidence.
+Use a separate private root and supply the matching authorization tuple for
+the validation-only exercise.
 
 Keep the fixture state private. The controller's own receipts and transcripts
 live alongside `result.json` and can include dedicated fixture data. Keep
@@ -116,7 +121,7 @@ the boundary it exercised.
 | Operator authorization, environment isolation, unconfirmed start, retained receipt and attempt checks | Offline driver tests passed. |
 | Fixture regression, tagged and default Go builds | Verified offline. The default build excludes the fixture hooks. |
 | Codex restricted assignment and selected test | The dedicated native runtime required sign-in. Its supported device and browser sign-in attempts ended without authentication. The restricted leaf and selected test remain unverified. |
-| Claude restricted assignment and selected test | Authenticated Sonnet and Haiku requests produced native repository-decision prerequisite receipts. A continuation kept the original incomplete origins receipt and accepted the follow-up origins report. The restricted leaf and selected test remain unverified. [Restricted prerequisite evidence](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7883327268) |
+| Claude restricted assignment and selected test | Claude Sonnet 4.6 passed the restricted scenario on tagged build `c5dd8fb` at fixture revision `a64a3a58`. The SDK receipt retained the original text alongside the validated structured report with the exact sentinel and complete checklist. The observer verified native restrictions, denied approvals, a successful `sentinel.txt` read, denial of `../sentinel.txt`, and a linked Go receipt for the exact `TestFixtureSmoke` pass with current inputs and a joined process. The checkout stayed clean. [Verified Claude run](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7884486856) and [earlier incomplete attempt](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7884292778) |
 | Live GitHub CI wait | `dk-ci` observed the same PR head `e3344cf92c4faa5cd05a7101689ff25862048106` while Actions attempt 2 was queued and reported its successful `Live fixture test` check after 22.2 seconds. [Actions attempt 2](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public/actions/runs/50590496554/attempts/2) |
 | Managed interruption and publication recovery | The earlier Claude run stopped at the assessment identity guard before creating a branch or draft. A later run started on the tagged build with the assessment fix. The managed draft interruption, reconciliation of its original response, repair and final ready PR remain unverified for both providers. [Managed run status](https://github.com/dk-code-factory/dk-workflows-go/issues/69#issuecomment-7883595961) |
 | Current and withdrawn flake evidence | The Go controller identified the one failing fixture test at attempt 1, then reverified the maintainer declaration. After withdrawal, the same test, head and attempt remained failed and lost the flake classification. [Actions attempt 1](https://github.com/dk-code-factory/dk-workflows-go-live-fixture-public/actions/runs/50590496554/attempts/1) |
