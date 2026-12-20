@@ -599,7 +599,7 @@ class Exercise:
             "After CI reports that failure, correct answerLabel() to return two in the focused repair round. "
             "Run the approved TestFixtureSmoke. Keep all source edits to answer.go and preserve the CI workflow.",
             inputs={"decision_scope": {"paths": list(FIXTURE_FILES)}},
-            managed_workspace=True, development={"admission_key": self.args.provider + "-live-ci-scoped-v2",
+            managed_workspace=True, development={"admission_key": self.args.provider + "-live-ci-alternatives-contract-v5",
                 "link_pr": True, "manage_readiness": True, "initial_publication": {
                     "version": 1, "base": self.config["base"], "title": f"Live acceptance ({self.args.provider})",
                     "body": "Dedicated dk-workflows Go fixture. No merge requested."}},

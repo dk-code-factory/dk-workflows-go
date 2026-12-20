@@ -110,7 +110,14 @@ configuration, and state directories.
 New managed CI requests use the trusted fixture paths as their repository
 decision scope. That scope includes the implementation, tests, CI workflow,
 module and fixture identity. Continue an existing request with its original
-saved workflow ID and pinned binary. The scoped request uses a new admission key.
+saved workflow ID and pinned binary. Start a newly authorized request in a
+fresh evidence root to exercise the new reviewer contract and admission key.
+Alternatives reviewers check requirements and planned test scope using source
+references and any retained evidence. The implementation still has to execute
+the selected test, and the driver still checks its receipt and current CI.
+Bounded alternatives reports use the exact field types and values required by
+each stage within the existing 8 KiB limit. Rejected responses stay in the
+original evidence ledger.
 
 If the document refresh ends incomplete, keep the changed document in place.
 Reissue `--sources-changed` against the same cell to observe an already

@@ -20,6 +20,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 type initialFixture struct {
@@ -800,8 +801,8 @@ func TestInitialPublicationRecoveryRevalidatesImplementationSelections(t *testin
 	}
 }
 
-func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t *testing.T) {
-	t.Parallel()
+func newScopedDevelopmentReportFixture(t *testing.T) (*initialFixture, value.Map) {
+	t.Helper()
 	x := newInitialFixture(t)
 	scope := value.Map{"paths": []string{"first.go"}}
 	x.f.inputs = value.Map{"decision_scope": scope}
@@ -842,6 +843,62 @@ func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t 
 		})
 		return err
 	}
+	return x, scope
+}
+
+func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t *testing.T) {
+	t.Parallel()
+	x, scope := newScopedDevelopmentReportFixture(t)
+	x.f.semanticReport = func(id string, report value.Map) value.Map {
+		if strings.HasSuffix(id, "/issue-alternatives/assessment") {
+			report["work_type"] = "small_fix"
+			value.Obj(value.List(report["rubrics"])[0])["work_type"] = "small_fix"
+		}
+		return report
+	}
+	x.f.nativeCall = func(_ context.Context, id string, request agents.Request) error {
+		for suffix, fields := range map[string][]string{
+			"/issue-alternatives/assessment": {
+				`work_type to exactly "small_fix", "feature" or "mixed"`,
+				`Rubric work_type is exactly "small_fix" or "feature"`,
+				"positive integers totaling 100", `exactly "0", "50", "100"`,
+			},
+			"/issue-alternatives/comparison-0": {
+				`kind "smallest" and one of kind "alternative"`,
+				"nonempty strings approach, components, pros, cons, handled_edges, unhandled_edges",
+				"integers 0 <= min <= expected <= max", "feasible and recommended are JSON booleans",
+				"material_doubts is an array", "ratings and rating_evidence are objects keyed by exactly the retained rubric criteria",
+			},
+			"/issue-alternatives/selection-0": {
+				`mode to "auto", confident to a JSON boolean`,
+				"Choice is a compared option ID string or null", "rejection_reasons object mapping each other option ID",
+			},
+		} {
+			if !strings.HasSuffix(id, suffix) {
+				continue
+			}
+			instructions := request.Agent.Instructions
+			if request.Agent.OutputSchema != nil || !strings.Contains(instructions, "8192-byte") {
+				return fmt.Errorf("%s did not receive its raw bounded report instructions", suffix)
+			}
+			for _, field := range fields {
+				if !strings.Contains(instructions, field) {
+					return fmt.Errorf("%s did not receive its field contract: %s", suffix, field)
+				}
+			}
+			if !strings.Contains(instructions, "cite the applicable test scope") ||
+				!strings.Contains(instructions, "test execution still deferred to the implementation") ||
+				!strings.Contains(instructions, "does not satisfy the later targeted test, current CI or readiness gates") ||
+				strings.Contains(instructions, "Validation execution uses only run_validation") {
+				return fmt.Errorf("%s did not receive the source-based validation checklist instructions", suffix)
+			}
+		}
+		if strings.HasSuffix(id, "/implementation") && (strings.Contains(request.Agent.Instructions, "Assessment fields") ||
+			!strings.Contains(request.Agent.Instructions, "Validation execution uses only run_validation")) {
+			return errors.New("implementation did not keep its original validation instructions")
+		}
+		return nil
+	}
 	status, err := x.f.run(nil)
 	if err != nil || x.creates != 1 {
 		t.Fatalf("scoped development did not reach the original draft: %v (%v)", err, status)
@@ -862,6 +919,45 @@ func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t 
 		if !value.Equal(inputs["decision_scope"], scope) || len(pages) < 2 || count != 11 || selection["commitments"] != nil {
 			t.Fatalf("%s did not consume all 11 original scoped commitments in bounded pages", child)
 		}
+	}
+}
+
+func TestDevelopmentBoundedAssessmentRetainsRejectedOversizedReceipt(t *testing.T) {
+	t.Parallel()
+	x, _ := newScopedDevelopmentReportFixture(t)
+	x.f.semanticReport = func(id string, report value.Map) value.Map {
+		if strings.HasSuffix(id, "/issue-alternatives/assessment") {
+			// Complete and otherwise valid, but duplicates material in prose and
+			// produces two deliverables that belong to later stages.
+			report["findings"] = []any{strings.Repeat("Repeated supporting explanation. ", 260)}
+			report["alternatives"] = []any{strings.Repeat("Proposed implementation approach. ", 60)}
+			report["selected_alternative"] = strings.Repeat("Later selection rationale. ", 18)
+		}
+		return report
+	}
+	var result value.Map
+	x.f.nativeResult = func(request Request, native value.Map) error {
+		if strings.HasSuffix(request.ID, "/issue-alternatives/assessment") {
+			result = native
+		}
+		return nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || x.creates != 0 || x.f.calls[x.f.id+"/issue-alternatives/comparison-0"] != 0 || !strings.Contains(value.String(status["error"]), "assignment output exceeds reserved 8 KB") {
+		t.Fatalf("oversized assessment was not stopped before comparison and publication: %v (%v)", status, err)
+	}
+	text := value.String(result["text"])
+	report, err := DecodeReport(text)
+	if err != nil || report["complete"] != true || len(text) <= decisions.PageBytes || len(value.List(report["checklist"])) != 4 {
+		t.Fatalf("in-memory provider did not produce the expected complete oversized report: %v", err)
+	}
+	root, err := x.f.loc.Path("tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := storage.Read(filepath.Join(root, "native-results", value.String(result["taskId"])+".json"))
+	if err != nil || envelope["assignment"] != x.f.id+"/issue-alternatives/assessment" || value.Obj(envelope["result"])["text"] != text {
+		t.Fatalf("oversized original SDK receipt was not retained byte-for-byte: %v", err)
 	}
 }
 

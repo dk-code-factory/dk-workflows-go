@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
@@ -178,6 +179,9 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		validation, effects, err := r.validationToolsForOperation(ctx, request, selectedOperation)
 		if err != nil {
 			return nil, err
+		}
+		if developmentAlternativesReviewer(request) {
+			validation = slices.DeleteFunc(validation, func(tool agents.Tool) bool { return tool.Name == "run_validation" })
 		}
 		for i := range validation {
 			if validation[i].Name != "run_validation" && validation[i].Name != "refresh_validation" {
