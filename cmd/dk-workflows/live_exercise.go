@@ -127,6 +127,12 @@ func liveExercise(ctx context.Context, r *workflow.Runtime, worker *workflow.SDK
 		!livePRNumber.MatchString(strings.TrimPrefix(r.PR, prefix))) {
 		return errors.New("workflow is outside the admitted live fixture PR")
 	}
+	if authority["scenario"] == "restricted" && worker.Provider == agents.Claude && request.Role == "validation-controller" &&
+		request.Invocation.Role == request.Role && request.Invocation.Skill == "" && r.PR == "" && checkout == authority["workspace"] {
+		if err := r.UseLiveRestrictedClaudeReport(worker, request.ID); err != nil {
+			return err
+		}
+	}
 	if request.Invocation.Skill == config.DevelopSkill && authority["scenario"] == "ci" && authority["hold_draft"] == true {
 		r.HoldLiveDraftReceipt(ctx, repository, request.ID, value.String(authority["base"]), func(row value.Map) error {
 			return storage.Write(filepath.Join(root, "draft-barrier.json"), row)

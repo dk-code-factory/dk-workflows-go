@@ -94,7 +94,10 @@ inspect that effect before attempting any continuation.
 The standalone restricted command uses the remaining scenario timeout for
 repository preparation and the selected leaf. When that deadline expires,
 the driver cancels the Go process and gives it time to retain any terminal
-receipt. Preserve earlier implementation-role cells as historical evidence.
+receipt. For Claude, the tagged fixture requests a native structured report
+and retains the SDK's original text alongside it. Go still validates the
+completion checklist, and the driver checks the observed tool receipts.
+Preserve earlier implementation-role cells as historical evidence.
 Use a separate private root and supply the matching authorization tuple for
 the validation-only exercise.
 
