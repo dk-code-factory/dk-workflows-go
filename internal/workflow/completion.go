@@ -61,6 +61,7 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 	round := value.String(state["round"])
 	check := request
 	check.ID = tasks.CompletionAssignment(captured.Key, round)
+	check.retainedCompletionCheck = true
 	check.Invocation.Instructions = "Check completion of the retained assignment only. Inspect supplied immutable primary evidence, verify every required completion item, and return the structured checklist with evidence or unfinished reasons. Do not repeat primary analysis or retry external actions. Reconcile external effects through their controller journals."
 	checkInputs := value.Obj(originalRequest["inputs"])
 	if historicalIdentity != "" {

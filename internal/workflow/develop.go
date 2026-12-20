@@ -134,7 +134,12 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	}
 	// Verify the immutable original outcomes before using any prior choice as
 	// continuity authority, even when current rows are mid-refresh.
-	governing := value.MustDigest(value.Merge(controls, value.Map{"invocation": request.Invocation, "validation": request.ValidationProfile, "policies": request.DecisionPolicies, "binding": request.Binding}))
+	governingInputs := value.Map{"invocation": request.Invocation, "validation": request.ValidationProfile, "policies": request.DecisionPolicies, "binding": request.Binding}
+	decisionScope, explicitDecisionScope := request.Inputs["decision_scope"]
+	if explicitDecisionScope {
+		governingInputs["decision_scope"] = decisionScope
+	}
+	governing := value.MustDigest(value.Merge(controls, governingInputs))
 
 	if prior != nil && prior["requirements"] == target && prior["implementation_governing"] == governing && r.Effects != nil {
 		if r.verifyDevelopmentGoverning(ctx, prior, request.Validation) == nil {
@@ -183,6 +188,9 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	proof["implementation_controls"] = value.Map{"version": 1, "agent": value.Clone(request.Invocation.Agent), "fingerprint": value.MustDigest(controls)}
 	proof["selection_policy"] = value.Map{"mode": selectionPolicy["mode"], "enabled": selectionPolicy["enabled"], "min_score_gap": selectionPolicy["min_score_gap"]}
 	inputs := value.Map{"requirements": requirements, "target_revision": target, "original_request": request.Invocation.Instructions, "parameters": request.Inputs, "alternatives_options": settings.Options}
+	if explicitDecisionScope {
+		inputs["decision_scope"] = decisionScope
+	}
 	// Options/instructions/agent controls are part of governing identity. Live
 	// requirement bytes and predecessor evidence are captured consumed inputs.
 	stage := func(name, instruction string, data value.Map, validate func(value.Map) error) (Outcome, error) {
@@ -774,7 +782,11 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 			}
 		}
 	}
-	child := Request{ID: request.ID + "/implementation", Role: "implementation", Invocation: config.Invocation{Instructions: "Implement the complete supplied requirements using the selected whole-issue design. Use only supplied source-effect and validation capabilities. Preserve foreign work and original authority; report incomplete when a binding gate or reconciliation blocks work. Go owns task recovery, validation scheduling and publication. Return original evidence and the required completion checklist.", Agent: request.Invocation.Agent, Required: true}, Inputs: value.Map{"requirements": requirements, "selected_designs": designs, "alternatives_evidence": proof, "original_request": request.Invocation.Instructions}, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/implementation"}}
+	inputs := value.Map{"requirements": requirements, "selected_designs": designs, "alternatives_evidence": proof, "original_request": request.Invocation.Instructions}
+	if scope, supplied := request.Inputs["decision_scope"]; supplied {
+		inputs["decision_scope"] = scope
+	}
+	child := Request{ID: request.ID + "/implementation", Role: "implementation", Invocation: config.Invocation{Instructions: "Implement the complete supplied requirements using the selected whole-issue design. Use only supplied source-effect and validation capabilities. Preserve foreign work and original authority; report incomplete when a binding gate or reconciliation blocks work. Go owns task recovery, validation scheduling and publication. Return original evidence and the required completion checklist.", Agent: request.Invocation.Agent, Required: true}, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/implementation"}}
 	child.commitController = &request
 	if err := r.retireSupersededCommitPreparation(ctx, child); err != nil {
 		return developmentBlocked(request, "commit-preparation", nil), err

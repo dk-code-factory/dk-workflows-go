@@ -342,6 +342,11 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		// capture. Subsequent acceptance compares this prepared assignment.
 		request.Inputs = prepared
 	}
+	if delivery, ok := spec["go_prepared_decision_delivery"].(*decisionAssignmentDelivery); ok {
+		request.decisionDelivery = delivery
+		request.decisionQuery = value.Obj(spec["go_prepared_decision_query"])
+		request = request.withControllerEvidence("repository_decisions", request.Inputs["repository_decisions"])
+	}
 	if raw, exists := spec["go_source_paths"]; exists {
 		paths, err := stringSelection(raw)
 		if err != nil {
@@ -771,6 +776,10 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		delete(spec, "pr")
 	}
 	spec["go_prepared_inputs"] = request.Inputs
+	if request.decisionDelivery != nil {
+		spec["go_prepared_decision_delivery"] = request.decisionDelivery
+		spec["go_prepared_decision_query"] = request.decisionQuery
+	}
 	if !d.ReadOnly {
 		spec["go_source_write"], spec["go_edit_baseline"] = true, editBaseline
 	}
