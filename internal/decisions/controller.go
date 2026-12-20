@@ -320,6 +320,10 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			}
 			topicEnd, topicTotal := 0, 0
 			if phase == "reconcile" {
+				if questions := retainedConflicts(c.Coverage.Questions, d.Conflicts); len(questions) > 0 {
+					input["retained_conflicts"] = questions
+					input["retained_conflict_instruction"] = "Use the retained conflict records and their proof handles when evaluating the assigned candidate. Refer to an existing conflict by ID instead of repeating it as a new question. Report newly discovered material questions normally. Establish authority only with the required captured proof. The controller continues to investigate and resolve retained questions separately."
+				}
 				all := connected(c, d)
 				topicTotal = len(all)
 				start := c.Coverage.TopicPages[id]
@@ -656,6 +660,21 @@ func connected(c Catalog, d Decision) []value.Map {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return value.String(out[i]["id"]) < value.String(out[j]["id"]) })
+	return out
+}
+
+func retainedConflicts(questions []Question, ids []string) []value.Map {
+	if len(ids) == 0 {
+		return nil
+	}
+	var out []value.Map
+	for _, q := range questions {
+		if contains(ids, q.ID) {
+			// Include the exact existing question and its proof references, while
+			// leaving separately governed resolution data in the catalog.
+			out = append(out, value.Map{"id": q.ID, "kind": q.Kind, "text": q.Text, "decisions": q.Decisions, "proofs": q.Proofs, "disposition": q.Disposition})
+		}
+	}
 	return out
 }
 
