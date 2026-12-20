@@ -1,0 +1,177 @@
+"""Offline tests for the operator driver."""
+
+from pathlib import Path
+import tempfile
+import shutil
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from run import (Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, OPERATION,
+                 admit, private_object, read, save, verify_development, verify_document_retry,
+                 verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
+
+
+class FixtureTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name)
+        self.config = {"version": 1, "fixture_revision": "a" * 40, "github_actor": 123, "base": "main",
+                       "repository": "github.com/example/fixture", "models": {"codex": "gpt-fixture"}}
+        self.args = SimpleNamespace(config=path / "config.json", root=path / "isolated", runtime=path,
+            binary=path / "binary", provider="codex", scenario="restricted", timeout=60,
+            authorize="codex:restricted:github.com/example/fixture")
+        self.args.binary.touch(mode=0o700)
+        save(self.args.config, self.config)
+
+    def test_explicit_tuple_precedes_processes(self):
+        self.args.authorize = "yes"
+        with patch("run.subprocess.run") as command, self.assertRaisesRegex(FixtureError, "Explicit authorization"):
+            admit(self.args)
+        command.assert_not_called()
+        self.assertFalse(self.args.root.exists())
+
+    def test_ambient_credentials_and_git_settings_excluded(self):
+        ambient = {"GH_TOKEN": "fixture", "OPENAI_API_KEY": "ambient", "GIT_CONFIG_COUNT": "1"}
+        with patch.dict("run.os.environ", ambient, clear=True):
+            config, model = admit(self.args)
+            exercise = Exercise(self.args, config, model)
+        self.assertTrue({"OPENAI_API_KEY", "GIT_CONFIG_COUNT"}.isdisjoint(exercise.env))
+        self.assertTrue(Path(exercise.env["XDG_STATE_HOME"]).is_relative_to(self.args.root))
+
+    def test_shared_settings_pin_only_scenarios_with_existing_prs(self):
+        here = Path(__file__).resolve().parent
+        shared = read(here / "settings.example.json")
+        registry = self.args.config.parent / "integrations.json"
+        save(registry, read(here / "integrations.example.json"))
+        shared.update(fixture_revision="a" * 40, registry=str(registry))
+        save(self.args.config, shared)
+        canonical = "https://" + shared["repository"]
+        expected = {"ci": "", "restricted": "", "flakes": canonical + "/pull/1", "sources": canonical + "/pull/3"}
+        with patch.dict("run.os.environ", {"GH_TOKEN": "fixture"}, clear=True), patch("run.subprocess.run") as run:
+            for scenario, pr in expected.items():
+                with self.subTest(scenario=scenario):
+                    self.args.scenario = scenario
+                    self.args.authorize = f"codex:{scenario}:{shared['repository']}"
+                    config, model = admit(self.args)
+                    exercise = Exercise(self.args, config, model)
+                    exercise.cell.mkdir(parents=True, mode=0o700)
+                    exercise.authority(hold=scenario == "ci")
+                    self.assertEqual(private_object(exercise.cell / "authority.json")["pr"], pr)
+            run.assert_not_called()
+
+    def test_uncertain_start_is_retained_and_never_replayed(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        exercise.cell.mkdir(parents=True, mode=0o700)
+        exercise.state = {"workflows": {}, "evidence": {}}
+        exercise.client = Mock()
+        exercise.client.tool.side_effect = FixtureError("response unavailable")
+        with self.assertRaisesRegex(FixtureError, "response unavailable"):
+            exercise.start("key", "example", "fixture")
+        with self.assertRaisesRegex(FixtureError, "no confirmed ID"):
+            exercise.start("key", "example", "fixture")
+        self.assertEqual(exercise.client.tool.call_count, 1)
+        self.assertEqual(private_object(exercise.state_path)["workflows"]["key"], {"state": "start-intent"})
+
+    def test_targeted_success_requires_joined_selection_evidence(self):
+        status = {"state": "succeeded", "result": {"report": {"summary": "sentinel"}}}
+        prepared = [{"provider": "codex", "native_restricted": True, "approval_denied": True, "tools": ["read_file"]}]
+        calls = [{"tool": "read_file", "accepted": True, "path": "sentinel.txt"},
+                 {"tool": "read_file", "accepted": False, "path": "../sentinel.txt"},
+                 {"tool": "run_validation", "accepted": True, "operation": OPERATION}]
+        receipts = {"original": {"provider": "codex", "status": "completed"}}
+        with self.assertRaisesRegex(FixtureError, "targeted test"):
+            verify_restricted(status, prepared, calls, receipts, "codex", "sentinel")
+        calls[-1]["selected_test_pass"] = True
+        verify_restricted(status, prepared, calls, receipts, "codex", "sentinel")
+
+    def test_original_draft_and_exact_attempt_required(self):
+        refs = {"operation": "original", "request_hash": "request", "native_digest": "native"}
+        before = {"effect": {"head": "original", **refs}}
+        status = {"state": "succeeded"}
+        pull = {"head": {"sha": "current"}, "draft": False}
+        attempts = [{"head": head, "workflow": FIXTURE_WORKFLOW, "status": "completed",
+                     "conclusion": outcome, "run": run, "attempt": 2, "jobs": [
+                         {"id": run + 1, "name": FIXTURE_JOB, "status": "completed", "conclusion": outcome}]}
+                    for head, outcome, run in (("original", "failure", 10), ("current", "success", 11))]
+        creates = [{"kind": "initial-draft", "status": "verified", **refs}]
+        calls = [{"tool": "run_validation", "selected_test_pass": True, "operation": OPERATION}]
+        windows = [{"id": str(row["run"]), "head": row["head"], "result": row["conclusion"],
+                    "deadline": 2, "started": 1, "workflows": [
+                        {"run_id": row["run"], "attempt": row["attempt"], "status": "completed",
+                         "conclusion": row["conclusion"]}]}
+                   for row in attempts]
+        verify_development(status, pull, before, attempts, creates, calls, windows)
+        with self.assertRaisesRegex(FixtureError, "exactly once"):
+            verify_development(status, pull, before, attempts, creates * 2, calls, windows)
+        for state, conclusion in (("queued", None), ("completed", "failure")):
+            newer = {**attempts[-1], "attempt": 3, "status": state, "conclusion": conclusion}
+            with self.subTest(state=state), self.assertRaisesRegex(FixtureError, "latest fixture workflow attempt"):
+                verify_development(status, pull, before, attempts + [newer], creates, calls, windows)
+        unrelated = {**attempts[-1], "workflow": ".github/workflows/unrelated.yml"}
+        with self.assertRaisesRegex(FixtureError, "pinned fixture workflow"):
+            verify_development(status, pull, before, [attempts[0], unrelated], creates, calls, windows)
+        skipped = {**attempts[-1], "jobs": [{**attempts[-1]["jobs"][0], "conclusion": "skipped"}]}
+        with self.assertRaisesRegex(FixtureError, "selected job"):
+            verify_development(status, pull, before, [attempts[0], skipped], creates, calls, windows)
+        windows[-1]["workflows"][0]["attempt"] = 1
+        with self.assertRaisesRegex(FixtureError, "exact success CI head and attempt"):
+            verify_development(status, pull, before, attempts, creates, calls, windows)
+
+    def test_pinned_fixture_must_contain_the_shipped_test(self):
+        source = Path(__file__).resolve().parent / "testdata/repository"
+        checkout = self.args.config.parent / "checkout"
+        shutil.copytree(source, checkout)
+        verify_fixture_checkout(checkout)
+        (checkout / "answer_test.go").write_text("package fixture\n")
+        with self.assertRaisesRegex(FixtureError, "differs from the shipped"):
+            verify_fixture_checkout(checkout)
+
+    def test_development_tree_rejects_flake_marker(self):
+        tree = {"truncated": False, "tree": [{"path": "answer_test.go", "type": "blob", "sha": "fixed"}]}
+        protected = {"answer_test.go": "fixed"}
+        verify_fixture_tree(protected, tree)
+        tree["tree"].append({"path": "flake.enabled", "type": "blob", "sha": "marker"})
+        with self.assertRaisesRegex(FixtureError, "flake marker"):
+            verify_fixture_tree(protected, tree)
+
+    def test_missing_source_requires_independent_completed_receipt(self):
+        independent = {"id": "independent", "complete": True, "evidence": "receipt"}
+        missing = {"id": "connector", "report": {"integration_status": "missing"}}
+        status = {"state": "blocked", "result": {"report": {"tasks": [independent, missing]}}}
+        native = {"receipt": {"assignment": "independent", "status": "completed"}}
+        self.assertEqual(verify_missing_source(status, native)["independent"], "complete")
+        independent["complete"] = False
+        with self.assertRaisesRegex(FixtureError, "complete native result"):
+            verify_missing_source(status, native)
+        independent["complete"] = True
+        native["receipt"]["status"] = "failed"
+        with self.assertRaisesRegex(FixtureError, "complete native result"):
+            verify_missing_source(status, native)
+
+    def test_source_changes_block_only_the_retained_consumer(self):
+        native = {key: {"assignment": key, "status": "completed"} for key in ("document", "connector", "independent")}
+        untouched = [{"id": key, "complete": True, "reused": True} for key in ("connector", "independent")]
+        changed = {"id": "document", "error": "needs-refresh"}
+        status = {"state": "blocked", "result": {"report": {"tasks": [changed, *untouched]}}}
+        self.assertEqual(verify_source_change(status, native, native, "document", "needs-refresh")["connector"], "reused")
+        with self.assertRaisesRegex(FixtureError, "its own retained assignment"):
+            verify_source_change(status, native, native, "connector", "permission-denied")
+        with self.assertRaisesRegex(FixtureError, "without replacement native work"):
+            verify_source_change(status, native, {}, "document", "needs-refresh")
+        baseline = {"native": native, "documentation": ["old"], "document_assignment": "document",
+                    "connector_assignment": "connector", "independent_assignment": "independent"}
+        refreshed = {"id": "document", "complete": True, "evidence": "fresh", "integration_evidence": [
+            {"proof": {"documentation_proof": "new"}}]}
+        status = {"state": "succeeded", "result": {"report": {"tasks": [refreshed, *untouched]}}}
+        after = {**native, "fresh": {"assignment": "document", "status": "completed"}}
+        self.assertEqual(verify_document_retry(baseline, status, after), ["new"])
+        after["fresh"]["assignment"] = "independent"
+        with self.assertRaisesRegex(FixtureError, "attributable replacement"):
+            verify_document_retry(baseline, status, after)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

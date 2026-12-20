@@ -134,3 +134,11 @@ go test -race -count=1 -parallel=8 \
 
 Offline adapter tests establish the Go-side contract. They do not establish how a
 remote provider will behave or claim measured API-dollar savings.
+
+## Live acceptance
+
+The [opt-in live fixture driver](../scripts/live-fixture/README.md) exercises
+the actual Codex and Claude SDK paths, brokered Go validation, GitHub CI and
+publication recovery, and scoped flake and integration evidence. See its
+inventory for verification status and its runbook for dedicated fixtures and
+explicit per-run authorization.

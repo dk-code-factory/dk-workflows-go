@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "repository": "github.com/example/dk-workflows-live-fixture",
+  "github_actor": 123,
+  "base": "main",
+  "fixture_revision": "0000000000000000000000000000000000000000",
+  "models": {
+    "codex": "gpt-REPLACE",
+    "claude": "claude-REPLACE"
+  },
+  "flake_pr": 1,
+  "flake_issue": 2,
+  "source_pr": 3,
+  "registry": "/path/to/private/fixture-integrations.json",
+  "sources": {
+    "documentation": {
+      "provider": "documentation",
+      "connection": "fixture-docs",
+      "operation": "reference",
+      "scope": "example/dk-workflows-live-fixture#3"
+    },
+    "connector": {
+      "provider": "mcp",
+      "connection": "fixture-connector",
+      "operation": "issue",
+      "scope": "FIXTURE-1"
+    }
+  }
+}

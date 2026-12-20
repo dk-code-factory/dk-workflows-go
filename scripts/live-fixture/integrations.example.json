@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "connections": {
+    "fixture-docs": {
+      "provider": "documentation",
+      "url": "https://fixture.example.net/api/v1/reference.txt",
+      "documentation": {
+        "repository": "github.com/example/dk-workflows-live-fixture",
+        "product": "fixture-api",
+        "version": "v1"
+      },
+      "reads": [
+        {"operation": "reference", "scope": "example/dk-workflows-live-fixture#3", "roles": ["reviewer"]}
+      ]
+    },
+    "fixture-connector": {
+      "provider": "mcp",
+      "url": "https://fixture.example.net/mcp",
+      "token_env": "DK_FIXTURE_MCP_TOKEN",
+      "server": "fixture-sources",
+      "reads": [
+        {"operation": "issue", "scope": "FIXTURE-1", "roles": ["reviewer"],
+         "tool": "read_fixture_issue", "arguments": {"issue": "FIXTURE-1"}}
+      ]
+    }
+  }
+}

@@ -31,7 +31,18 @@ import (
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
+// Only the separately built, opt-in acceptance executable registers this hook.
+var configureLiveExercise func(context.Context, *workflow.Runtime, *workflow.SDKWorker, workflow.Request) error
+var validateLiveExerciseLaunch func([]string) error
+var validateLiveExerciseAdmission func(plugin.Input) error
+
 func main() {
+	if validateLiveExerciseLaunch != nil {
+		if err := validateLiveExerciseLaunch(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	if e := command(ctx, os.Args[1:], os.Stdout, os.Stderr, storage.Default()); e != nil {
@@ -679,6 +690,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		controller.Bind()
 		worker.ToolsContext = func(ctx context.Context, r workflow.Request) ([]agents.Tool, error) {
 			return controller.RepositoryToolsContext(ctx, (*write || request.Invocation.Skill == config.DevelopSkill) && r.Role == "implementation", r)
+		}
+		if configureLiveExercise != nil {
+			if e = configureLiveExercise(ctx, &controller, worker, request); e != nil {
+				return e
+			}
 		}
 		if request.Invocation.Skill != config.DevelopSkill {
 			if e = engine.Preflight(request); e != nil {
