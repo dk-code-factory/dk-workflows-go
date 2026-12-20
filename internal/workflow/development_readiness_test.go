@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -129,7 +130,20 @@ func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
 		t.Fatal("original ready effect failed to reconcile", status, err, draft, x.f.calls)
 	}
 	draft.lostReady, draft.lostDraft = false, true
-	newHead := advanceDraftFixture(t, x)
+	ctx := context.Background()
+	ref := "refs/heads/dk-workflows/" + x.f.id
+	oldHead, err := gitstate.Resolve(ctx, x.remote, ref, "commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const externalCode = "package first\nfunc externallyAdded() int { return answer() }\n"
+	newHead, err := initialExternalCommit(&Runtime{Directory: x.remote}, oldHead, "external.go", externalCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.Git(ctx, x.remote, "update-ref", ref, newHead, oldHead); err != nil {
+		t.Fatal(err)
+	}
 	status, err = x.f.run(&tasks.Continuation{})
 	if err != nil || draft.draft != 1 || x.created["draft"] != true || x.f.lastDevelop.Report["ready"] == true {
 		t.Fatal("external head did not invalidate and redraft before a new cycle", status, err, draft)
@@ -139,12 +153,20 @@ func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
 	if err != nil || draft.ready != 2 || draft.draft != 1 || x.created["draft"] != false || x.f.lastDevelop.Report["ready"] != true || receipt["head"] != newHead {
 		t.Fatal("second iteration failed to establish exact current readiness", status, err, draft, receipt)
 	}
+	reviewID := x.f.id + "/pr-iteration/own_pr/0"
+	source, err := os.ReadFile(filepath.Join(x.f.last.Directory, "external.go"))
+	if err != nil || string(source) != externalCode || value.Obj(x.f.observed[reviewID]["inputs"])["head"] != newHead {
+		t.Fatal("new readiness lost external source or reused historical review", string(source), x.f.observed[reviewID], err)
+	}
 	x.ci = func(head string) ([]any, []any, []any) {
+		previousChecks, _, previousJobs := fixtureRound(head, 1, false)
+		value.Obj(previousChecks[0])["conclusion"] = "success"
+		value.Obj(previousJobs[0])["conclusion"] = "success"
 		checks, runs, jobs := fixtureRound(head, 2, false)
 		value.Obj(checks[0])["status"], value.Obj(checks[0])["conclusion"] = "in_progress", nil
 		value.Obj(runs[0])["status"], value.Obj(runs[0])["conclusion"] = "in_progress", nil
 		value.Obj(jobs[0])["status"], value.Obj(jobs[0])["conclusion"] = "in_progress", nil
-		return checks, runs, jobs
+		return append(previousChecks, checks...), runs, append(previousJobs, jobs...)
 	}
 	m := x.f.manager()
 	status, err = m.StatusContext(context.Background(), x.f.id)
@@ -298,21 +320,23 @@ func TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork(t *testing.T)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	requirement := value.Map{"name": "DK_WORKFLOWS_READINESS_ABSENT_FIXTURE_INPUT", "kind": "environment", "required": true}
-	extensions := value.Merge(value.Obj(settings["extensions"]), value.Map{"repository_setup": value.Map{"version": 1, "environment": []any{requirement}}})
+	const missingConnector = "fixture-required-connector"
+	requirement := value.Map{"name": missingConnector, "kind": "capability", "required": true}
+	extensions := value.Merge(value.Obj(settings["extensions"]), value.Map{"repository_setup": value.Map{"version": 1, "integrations": []any{requirement}}})
 	if err = storage.Write(scope, value.Merge(settings, value.Map{"extensions": extensions})); err != nil {
 		t.Fatal(err)
 	}
 	status, err = x.f.run(&tasks.Continuation{})
 	report := value.Obj(value.Obj(status["result"])["report"])
-	if err != nil || report["prerequisite"] != "setup" || x.created["draft"] != false || draft.draft != 0 || !value.Equal(before, x.f.calls) {
+	if err != nil || report["prerequisite"] != "setup" || !strings.Contains(fmt.Sprint(report["unresolved"]), missingConnector) ||
+		x.created["draft"] != false || draft.draft != 0 || !value.Equal(before, x.f.calls) {
 		t.Fatal("unresolved setup alone triggered a write without establishing stale source", report, err, draft)
 	}
 	advanceDraftFixture(t, x)
 	for range 2 {
 		status, err = x.f.run(&tasks.Continuation{})
 		report := value.Obj(value.Obj(status["result"])["report"])
-		if err != nil || status["error"] != nil || report["prerequisite"] != "setup" || len(value.List(report["unresolved"])) == 0 ||
+		if err != nil || status["error"] != nil || report["prerequisite"] != "setup" || !strings.Contains(fmt.Sprint(report["unresolved"]), missingConnector) ||
 			x.created["draft"] != true || draft.draft != 1 || draft.ready != 1 || !value.Equal(before, x.f.calls) {
 			t.Fatal("setup blocker did not limit stale readiness recovery to one re-draft", report, err, draft, x.f.calls)
 		}

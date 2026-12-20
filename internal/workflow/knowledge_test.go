@@ -32,10 +32,39 @@ func saveWorkflowKnowledge(t *testing.T, s *decisions.Store, k decisions.Knowled
 	}
 }
 
+func capturedDocumentationRevision(t *testing.T, s *decisions.Store, revision int, content string) decisions.Knowledge {
+	t.Helper()
+	const url = "https://docs.example.test/api/v1"
+	source, err := s.Capture(context.Background(), decisions.Source{
+		ID: fmt.Sprintf("fixture-doc-v1-capture-%d", revision), Kind: "comment",
+		Author: "fixture:documentation-publisher", URL: url, CheckedAt: "2026-12-11T12:00:00Z",
+	}, []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decisions.Knowledge{
+		ID: "api-reference", Revision: revision, Kind: "external-documentation", Summary: "Captured API reference",
+		Scope: decisions.Scope{Statement: "API consumer", Clauses: []decisions.Clause{
+			{Paths: []decisions.Selector{{Kind: "file", Path: "src.go"}}},
+		}},
+		Sources:       []string{source.ID},
+		Freshness:     decisions.KnowledgeFreshness{ObservedAt: source.CheckedAt, ValidUntil: "2099-01-01T00:00:00Z", Basis: "Explicit capture freshness window"},
+		Documentation: &decisions.DocumentationKnowledge{URL: url, Version: "v1", ContentDigest: source.SHA256},
+	}
+}
+
 func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T) {
 	t.Parallel()
-	for _, provider := range []agents.Provider{agents.Codex, agents.Claude} {
-		t.Run(string(provider), func(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		provider      agents.Provider
+		documentation bool
+	}{
+		{name: "codex-flake", provider: agents.Codex},
+		{name: "claude-flake", provider: agents.Claude},
+		{name: "codex-changed-documentation", provider: agents.Codex, documentation: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newLifecycleFixture(t)
 			f.finishBlocked = true
@@ -49,7 +78,12 @@ func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			k := workflowKnowledge(t, s, "target", "src.go")
+			var k decisions.Knowledge
+			if tc.documentation {
+				k = capturedDocumentationRevision(t, s, 1, "The API accepts an empty field.")
+			} else {
+				k = workflowKnowledge(t, s, "target", "src.go")
+			}
 			saveWorkflowKnowledge(t, s, k)
 			f.definition.Refresh = runtime.RefreshDecisionContext
 			f.before = func(ctx context.Context, r Request) (Request, error) {
@@ -66,7 +100,7 @@ func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T
 			}
 			seen := map[string]int{}
 			f.configure = func(_ *Engine, m *ManagedWorker) {
-				sdk := &SDKWorker{Provider: provider, Model: "fixture-model", Directory: f.directory, Config: f.definition.Config}
+				sdk := &SDKWorker{Provider: tc.provider, Model: "fixture-model", Directory: f.directory, Config: f.definition.Config}
 				sdk.OnResult = sdk.RecordResult
 				sdk.Backend = leafBackend(func(_ context.Context, n agents.Request) (agents.Response, error) {
 					payload, err := value.Object([]byte(n.Prompt[strings.IndexByte(n.Prompt, '{'):]))
@@ -80,7 +114,7 @@ func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T
 					if strings.HasSuffix(id, "/0") || strings.HasSuffix(id, "/1") {
 						entries := value.List(value.Obj(selected["knowledge"])["entries"])
 						if strings.HasSuffix(id, "/0") {
-							if len(entries) != 1 || value.Obj(value.Obj(entries[0])["record"])["id"] != k.ID {
+							if len(entries) != 1 || !value.Equal(value.Obj(entries[0])["record"], value.Clone(k)) {
 								return agents.Response{}, fmt.Errorf("actual SDK lost typed evidence: %v", payload)
 							}
 							if len(value.List(selected["commitments"])) != 0 {
@@ -127,9 +161,24 @@ func TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation(t *testing.T
 			if out, err := f.resume(t, tasks.Continuation{}); err != nil || !out.Complete || !lifecycleTasks(t, out)[0].Reused || !lifecycleTasks(t, out)[1].Reused {
 				t.Fatal("fresh session repeated work after unrelated evidence", out, err)
 			}
-			k.Revision++
-			k.Flake.Observation = "Two failed captured runs"
+			if tc.documentation {
+				previous := k.Documentation.ContentDigest
+				k = capturedDocumentationRevision(t, s, 2, "The API requires a nonempty field.")
+				if k.Documentation.ContentDigest == previous {
+					t.Fatal("fixture did not change the captured documentation bytes")
+				}
+			} else {
+				k.Revision++
+				k.Flake.Observation = "Two failed captured runs"
+			}
 			saveWorkflowKnowledge(t, s, k)
+			if tc.documentation {
+				current, _, err := s.ConsumeKnowledge(decisions.Query{Paths: []string{"src.go"}})
+				entries := value.List(current["entries"])
+				if err != nil || len(entries) != 1 || !value.Equal(value.Clone(value.Obj(entries[0])["record"]), value.Clone(k)) {
+					t.Fatal("the changed versioned document is not valid current evidence", current, err)
+				}
+			}
 			out, err := f.resume(t, tasks.Continuation{})
 			rows := lifecycleTasks(t, out)
 			if err == nil || !strings.Contains(rows[0].Error, "needs-refresh") || !rows[1].Reused || !strings.Contains(rows[2].Error, "blocked by dependency") {

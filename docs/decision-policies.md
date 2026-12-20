@@ -136,10 +136,11 @@ Enabled Runtime file writes and source-writing callbacks consume the shared
 both rename endpoints. Call immediately before each actual effect using current
 observed changes; preparation never grants a reusable execution capability.
 `Runtime.CheckDecisionAction` supplies current consumed evidence and both original
-and later policy authority. Current suggestion commit/push, finding dismissal and
-fork-CI publication use this boundary; general managed Git/readiness orchestration
-remains unavailable. Raw standalone tools lack retained permission authority and
-conservatively withhold matching effects.
+and later policy authority. Managed edits, Git effects and
+[readiness transitions](development-readiness.md) use this boundary under
+their original scoped authority. Suggestion commit and push, finding dismissal
+and fork-CI publication also use it. Raw standalone tools lack retained
+permission authority and conservatively withhold matching effects.
 
 Semantic conditions and repository-decision exceptions require an independent
 read-only native assessment, not the editing worker's labels or input fields.
@@ -319,6 +320,6 @@ The development CLI provides the same transport with
 `question`, `governing`, `statement`, `interpretation` and, for an action permit,
 `permit:true`, as in the MCP example above. Answering does not start native work.
 Use `develop resume --id ID` separately. CLI status/wait/list/resume return the
-same private reports across processes. Full commit, push, draft and readiness
-orchestration remains subsequent work; the existing shared gates consume exact
-answers without enabling those unavailable operations.
+same private reports across processes. Managed commit, push, draft creation and
+[readiness](development-readiness.md) consume current exact answers at their
+own boundaries and still require the applicable original operation authority.

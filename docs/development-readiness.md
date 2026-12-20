@@ -40,3 +40,45 @@ visible during those reads and invalidate readiness. A change after the final
 read is visible on a subsequent observation. A lost response is reconciled from
 the original journal and the next attributed GitHub timeline event, without
 resending. An unavailable or ambiguous event leaves the transition unresolved.
+
+## Offline acceptance
+
+`TestDevelopmentAcceptanceSmallBugLocalAndCI` runs the same Go regression
+in both validation modes. The real workflow manager admits the issue, runs
+alternatives before implementation, publishes the first code as a draft and
+continues into the selected `dk-pr-iter` route. A failed check leads to a repair,
+current-head review and completion of the selected finalizer. In CI mode, the
+repair worker can run the named regression locally without a decision question.
+The validation broker rejects its request to run the entire suite locally.
+The repaired remote head must pass the current Actions attempt.
+
+Both paths lose the response to the ready mutation. A fresh manager resumes the
+same workflow and reconciles the original journal intent against the observed
+remote state. The test checks the published regression and repair, the ready
+receipt for that head, and preservation of the original task calls and budgets.
+Fixtures use isolated Git worktrees, a local bare remote, private store
+directories and simulated provider and GitHub responses.
+The MCP transport test `TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration`
+exercises the same request and resume entry points through the server.
+
+Focused tests exercise the remaining fault conditions at their owning boundaries.
+
+| Scenario | Evidence |
+| --- | --- |
+| A competing push during editing, CI waiting, publication or readiness | `TestExternalIntegrationActualFourBoundaries` discards the prior head's proof and integrates the compatible commit. `TestDevelopmentReadinessHeadMovesDuringMarkReady` and `TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush` check the remote draft transition and the later ready receipt for the new head. |
+| Closure, merge, ref deletion, permission or API loss | `TestExternalIntegrationLifecycleStopsBeforeMutation` checks stopped edits. `TestInitialPublicationTerminalObservationWindowsRetainStop` and `TestDevelopmentDraftIterationRechecksLifecycleAndPermission` check retained workflow stops around publication and iteration. |
+| Missing, cancelled, skipped, unavailable or pending checks | `TestReadinessEvidenceRequiresSuccessfulSelectedChecks` rejects incomplete snapshots. `TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush` rejects current readiness during unavailable CI reads and re-drafts when it observes a pending newer attempt despite retained successful older jobs. |
+| Foreign files and interrupted edits, commits, pushes and draft creation | `TestExternalIntegrationManagerRestartRoutesForeignDirtThroughController`, `TestManagedImplementationInterruptedEffectsReconcileWithoutReplay`, `TestCommitPreparationInterruptionWindows` and `TestInitialPublicationProcessDeathRecovery` verify ownership and original effect recovery. `TestDevelopmentReadinessChecksPublishedLocalRepair` excludes a rejected local candidate from published history. |
+| Path and semantic decision scopes | `TestActionGatePausesDependentsReusesSiblingsAndWholeStop` and `TestActionGateIndependentSemanticAssessmentCannotGrantPermission` exercise selective pause and explicit authorization. `TestDevelopmentReadinessRequiresNewScopedAnswerAfterHeadChange` checks that each changed ready revision requires its own answer. |
+| Stale flake and documentation evidence and missing capabilities | `TestEveryFailureRequiresFreshExactIssueProof` rejects old flake evidence. `TestTypedKnowledgeActualSDKManagedRestartSelectiveInvalidation` replaces a valid versioned document and checks that the consumer and its dependent become incomplete while an unaffected sibling reuses its original SDK result. `TestTypedKnowledgeCapturedExternalDocumentationReachesSDK` also covers expired and damaged captures. `TestSetupUnavailableCapabilityBlocksOnlyAffectedSDKSkills` checks scoped blocking, and `TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork` verifies that a missing connector remains visible during readiness recovery. |
+
+Run the two-mode fixture with:
+
+```sh
+go test -race ./internal/workflow -run '^TestDevelopmentAcceptanceSmallBugLocalAndCI$' -count=1
+```
+
+CI inventories the complete test parent in its own command. This evidence
+covers the deterministic controller and recovery behavior with simulated
+services. Live authentication, provider restrictions and service responses
+require separate exercises.

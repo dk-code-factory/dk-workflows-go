@@ -67,7 +67,7 @@ def check(report_dir):
             "TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
             "TestFixCyclesPublishesBeforeNextSelectedSourceOwner",
             "TestFixCyclesDismissedFindingRetainsRequiredFailure",
-            "TestFixCyclesSmallBugLocalAndCI",
+            "TestDevelopmentAcceptanceSmallBugLocalAndCI",
             "TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush",
             "TestDevelopmentReadinessChecksPublishedLocalRepair",
             "TestDevelopmentReadinessHeadMovesDuringMarkReady",

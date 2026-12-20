@@ -136,5 +136,7 @@ still cause an uncertain outcome.
 After verified commit preparation, original explicit
 [initial publication](initial-publication.md) authority can release the first
 push and draft creation. Without that authority, development stops at the
-`draft` prerequisite. Complete iteration and readiness remain separate work.
+`draft` prerequisite. Once Go verifies and links the draft, it runs the
+selected iteration. The separate [readiness controller](development-readiness.md)
+requires original opt-in and a complete current-head result.
 Later explicit PR actions use the [standalone publisher](pr-publication.md).
