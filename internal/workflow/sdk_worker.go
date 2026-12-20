@@ -83,6 +83,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if request.decisionDelivery != nil {
 		identity["repository_decision_delivery"] = decisionAssignmentDeliveryVersion
 	}
+	if boundedDevelopmentReportGuide(request) != "" {
+		identity["bounded_development_report"] = boundedDevelopmentReportVersion
+	}
 	return identity
 }
 
@@ -407,6 +410,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		payload["completion_checklist"] = request.Checklist
 		cfg.Instructions += " Include checklist as an array covering every completion_checklist item exactly once. Each completed item needs status completed and a nonempty evidence array of source/result references; unfinished items need status unfinished and a reason. complete must agree with every item. Checklist evidence never substitutes for native receipts, current CI, authorization or publication journals."
 	}
+	cfg.Instructions += boundedDevelopmentReportGuide(request)
 	prompt, e := value.Canonical(payload)
 	if e != nil {
 		return agents.AgentConfig{}, "", e

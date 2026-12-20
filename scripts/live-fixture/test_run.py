@@ -171,9 +171,22 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        self.assertEqual(start["development"]["admission_key"], "codex-live-ci-scoped-v2")
+        self.assertEqual(start["development"]["admission_key"], "codex-live-ci-bounded-reports-v3")
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(exercise.state["workflows"]["development"]["id"], run)
+
+    def test_managed_ci_with_saved_id_does_not_use_the_new_admission_key(self):
+        self.args.scenario = "ci"
+        run = "b" * 32
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        exercise.state = {"workflows": {"development": {"id": run}}, "evidence": {}}
+        exercise.client = Mock()
+        with patch.object(exercise, "open"), patch.object(
+                exercise, "status", return_value={"state": "blocked"}) as status:
+            with self.assertRaisesRegex(FixtureError, "before the attributable draft"):
+                exercise.run_ci()
+        status.assert_called_once_with("development", run)
+        exercise.client.tool.assert_not_called()
 
     def test_explicit_continuation_refuses_an_unconfirmed_start(self):
         exercise = Exercise(self.args, self.config, "gpt-fixture")

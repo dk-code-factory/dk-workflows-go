@@ -111,6 +111,10 @@ New managed CI requests use the trusted fixture paths as their repository
 decision scope. That scope includes the implementation, tests, CI workflow,
 module and fixture identity. Continue an existing request with its original
 saved workflow ID and pinned binary. The scoped request uses a new admission key.
+For bounded alternatives reports, keep the required stage fields and use short
+source references within the existing 8 KiB limit. An oversized response stays
+in the original evidence ledger. Start a newly authorized exercise with a
+fresh evidence ledger when the original request has exhausted its retry.
 
 If the document refresh ends incomplete, keep the changed document in place.
 Reissue `--sources-changed` against the same cell to observe an already
