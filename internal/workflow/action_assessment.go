@@ -178,11 +178,8 @@ func (r *Runtime) AssessDecisionAction(ctx context.Context, request Request, act
 	if err != nil {
 		return nil, err
 	}
-	if !out.Complete || (out.NativeEvidence == nil && (out.Evidence == "" || out.NativeReceipt == nil || len(out.Original) == 0)) {
-		return nil, errors.New("independent assessment requires complete native original and SDK receipt")
-	}
-	if out.Report["policy"] != policy || out.Report["scope"] != scope {
-		return nil, errors.New("independent assessment changed assigned policy/scope")
+	if err = validateDecisionAssessment(out, policy, scope); err != nil {
+		return nil, err
 	}
 	after, err := g.evidence(ctx, request)
 	if err != nil {
@@ -202,6 +199,16 @@ func (r *Runtime) AssessDecisionAction(ctx context.Context, request Request, act
 		return nil, err
 	}
 	return policies.SelectedAssessment(ctx, control, profile, resolver, c, action, policy)
+}
+
+func validateDecisionAssessment(out Outcome, policy, scope string) error {
+	if !out.Complete || (out.NativeEvidence == nil && (out.Evidence == "" || out.NativeReceipt == nil || len(out.Original) == 0)) {
+		return errors.New("independent assessment requires complete native original and SDK receipt")
+	}
+	if out.Report["policy"] != policy || out.Report["scope"] != scope {
+		return errors.New("independent assessment changed assigned policy/scope")
+	}
+	return nil
 }
 
 func validateProposedAction(action policies.Action, proposed map[string]string) error {

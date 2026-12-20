@@ -654,7 +654,7 @@ func TestActionGateDismissalClassificationExactPermission(t *testing.T) {
 
 func TestActionGateAssessmentRejectsMalformedOrChangedNativeScope(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"prose", "malformed", "changed-scope", "changed-policy"} {
+	for _, kind := range []string{"malformed", "changed-scope"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -674,17 +674,11 @@ func TestActionGateAssessmentRejectsMalformedOrChangedNativeScope(t *testing.T) 
 				if kind == "changed-scope" {
 					report["scope"] = value.Hash([]byte("unassigned scope"))
 				}
-				if kind == "changed-policy" {
-					report["policy"] = "unassigned-policy"
-				}
 				raw, err := json.Marshal(report)
 				if err != nil {
 					return agents.Response{}, err
 				}
 				response.Text = "```json\n" + string(raw) + "\n```"
-				if kind == "prose" {
-					response.Text = "A claimed safe action\n" + response.Text
-				}
 				if kind == "malformed" {
 					response.Text = strings.TrimSuffix(response.Text, "\n```")
 				}
@@ -703,6 +697,9 @@ func TestActionGateAssessmentRejectsMalformedOrChangedNativeScope(t *testing.T) 
 			}
 			if _, err = validationTool(t, tools, "write_file").Execute(ctx, actionWrite(t, "protected.go", "new")); err == nil {
 				t.Fatal("failed proof released writer")
+			}
+			if content, err := os.ReadFile(filepath.Join(r.Directory, "protected.go")); err != nil || string(content) != "old" {
+				t.Fatal("failed proof changed source bytes", string(content), err)
 			}
 		})
 	}

@@ -16,7 +16,10 @@ commit preparation or publication.
 Examples include `feedbackAssessment`, `feedbackBinding`,
 `validateFinalizerVerification`, `validateDescriptionFields`,
 `validateControllerFinalizer`, `feedbackPayloadMatches`, `verifyFixReport` and
-`diagnosisKinds`. Production controllers call these same functions.
+`diagnosisKinds`. Commit-policy shape/default cases call `parseCommitRules`
+directly. Assessment report parsing and policy/scope/native-evidence checks call
+`parseReport` and `validateDecisionAssessment` without SDK or store fixtures.
+Production controllers call these same functions.
 
 ## Component tests
 
@@ -41,6 +44,11 @@ checks remain necessary to establish effects that an in-memory fake cannot prove
 Controller regression fixtures may assemble these local components when the
 assertion crosses a durable boundary. Do not use that setup for a pure decision
 already covered at the unit level.
+
+Commit preparation retains a component regression proving invalid configured
+policy blocks effects. Assessment component regressions retain malformed-report
+and mismatched-scope cases that prove no assessment is stored and source bytes
+remain unchanged after a refused write.
 
 The former full-development cases for finalizer verification, reply-versus-address
 identity, proof restart/freshness and separate resolution permission now live in

@@ -37,33 +37,38 @@ func (r *Runtime) commitSettings() (gitstate.CommitRules, string, error) {
 	if e != nil {
 		return rules, "", e
 	}
-	rules = gitstate.CommitRules{MaxMessageLine: value.Int(message.Options["max_line_length"]), RequiredTrailers: []string{}, Grouping: "semantic"}
-	if raw := split.Options["policy"]; raw != nil {
+	rules, e = parseCommitRules(split.Options["policy"], value.Int(message.Options["max_line_length"]))
+	if e != nil {
+		return rules, "", e
+	}
+	return rules, value.MustDigest(value.Map{"split": split, "message": message, "rules": rules}), nil
+}
+
+func parseCommitRules(raw any, maxMessageLine int) (gitstate.CommitRules, error) {
+	rules := gitstate.CommitRules{MaxMessageLine: maxMessageLine, RequiredTrailers: []string{}, Grouping: "semantic"}
+	if raw != nil {
 		policy := value.Obj(raw)
 		text := value.String(policy["prompt"])
 		if len(policy) != 1 || text == "" || len(text) > 64<<10 {
-			return rules, "", errors.New("commit policy requires supported bounded deterministic rules; provider/prose policy unresolved")
+			return rules, errors.New("commit policy requires supported bounded deterministic rules; provider/prose policy unresolved")
 		}
 		// JSON null leaves an initialized struct unchanged. Only an explicit
 		// object may select deterministic rules; raw absent/null policy above
 		// remains the separate default-selection case.
 		trimmed := strings.TrimSpace(text)
 		if len(trimmed) == 0 || trimmed[0] != '{' {
-			return rules, "", errors.New("commit policy rules require a JSON object root")
+			return rules, errors.New("commit policy rules require a JSON object root")
 		}
 		d := json.NewDecoder(strings.NewReader(text))
 		d.DisallowUnknownFields()
-		if e = d.Decode(&rules); e != nil {
-			return rules, "", fmt.Errorf("unsupported commit policy rules: %w", e)
+		if e := d.Decode(&rules); e != nil {
+			return rules, fmt.Errorf("unsupported commit policy rules: %w", e)
 		}
 		if d.Decode(new(any)) != io.EOF {
-			return rules, "", errors.New("commit policy trailing/unknown data")
+			return rules, errors.New("commit policy trailing/unknown data")
 		}
 	}
-	if e = rules.Validate(); e != nil {
-		return rules, "", e
-	}
-	return rules, value.MustDigest(value.Map{"split": split, "message": message, "rules": rules}), nil
+	return rules, rules.Validate()
 }
 func (r *Runtime) commitPreparationGate(request Request, scope gitstate.CommitScope) gitstate.CommitGate {
 	return func(ctx context.Context, p gitstate.CommitPlan, boundary string) error {
