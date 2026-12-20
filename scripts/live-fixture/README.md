@@ -115,8 +115,9 @@ fresh evidence root to exercise the new reviewer contract and admission key.
 Alternatives reviewers check requirements and planned test scope using source
 references and any retained evidence. The implementation still has to execute
 the selected test, and the driver still checks its receipt and current CI.
-Bounded alternatives reports keep the required stage fields within the existing
-8 KiB limit. Rejected responses stay in the original evidence ledger.
+Bounded alternatives reports use the exact field types and values required by
+each stage within the existing 8 KiB limit. Rejected responses stay in the
+original evidence ledger.
 
 If the document refresh ends incomplete, keep the changed document in place.
 Reissue `--sources-changed` against the same cell to observe an already

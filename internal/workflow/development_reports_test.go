@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -41,12 +42,44 @@ func TestBoundedDevelopmentReportIsScopedToManagedAlternatives(t *testing.T) {
 	resolution := assessment
 	resolution.BehaviorRole = "selection"
 	resolution.Inputs = value.Map{"answer": value.Map{"choice": "a", "user_source": "exact-answer"}}
-	if guide := boundedDevelopmentReportGuide(resolution); !strings.Contains(guide, "exact supplied choice and user_source") || strings.Contains(guide, "mode auto") {
+	if guide := boundedDevelopmentReportGuide(resolution); !strings.Contains(guide, `mode to "manual"`) ||
+		!strings.Contains(guide, "exact supplied choice and user_source as nonempty strings") ||
+		!strings.Contains(guide, "rejection_reasons object mapping each other option ID") || strings.Contains(guide, `mode to "auto"`) {
 		t.Fatal("bounded resolution lost its sourced manual selection contract")
 	}
 	worker := &SDKWorker{Provider: agents.Antigravity, Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}}
 	if _, _, err := worker.Prepare(context.Background(), assessment); err == nil || !strings.Contains(err.Error(), "requires verified native restrictions") {
 		t.Fatalf("bounded report enabled an unsupported provider: %v", err)
+	}
+}
+
+func TestDevelopmentAssessmentWorkTypesMatchValidator(t *testing.T) {
+	t.Parallel()
+	report := issueAssessment()
+	report["evidence"] = []any{"issue:7"}
+	rubric := value.Obj(value.List(report["rubrics"])[0])
+	for _, work := range []struct {
+		assessment string
+		rubric     string
+		valid      bool
+	}{
+		{"small_fix", "small_fix", true},
+		{"small-fix-phased", "small-fix", false},
+		{"small_fix", "small-fix", false},
+		{"small_fix", "feature", false},
+		{"feature", "feature", true},
+		{"mixed", "small_fix", false},
+	} {
+		report["work_type"], rubric["work_type"] = work.assessment, work.rubric
+		if err := alternatives.Assessment(report); (err == nil) != work.valid {
+			t.Errorf("assessment %q, rubric %q: %v", work.assessment, work.rubric, err)
+		}
+	}
+	report["work_type"], rubric["work_type"] = "mixed", "small_fix"
+	feature := value.Merge(rubric, value.Map{"id": "feature-scope", "work_type": "feature"})
+	report["rubrics"] = []any{rubric, feature}
+	if err := alternatives.Assessment(report); err != nil {
+		t.Fatalf("mixed assessment with both rubric types: %v", err)
 	}
 }
 

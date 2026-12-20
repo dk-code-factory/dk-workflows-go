@@ -849,18 +849,42 @@ func newScopedDevelopmentReportFixture(t *testing.T) (*initialFixture, value.Map
 func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t *testing.T) {
 	t.Parallel()
 	x, scope := newScopedDevelopmentReportFixture(t)
+	x.f.semanticReport = func(id string, report value.Map) value.Map {
+		if strings.HasSuffix(id, "/issue-alternatives/assessment") {
+			report["work_type"] = "small_fix"
+			value.Obj(value.List(report["rubrics"])[0])["work_type"] = "small_fix"
+		}
+		return report
+	}
 	x.f.nativeCall = func(_ context.Context, id string, request agents.Request) error {
-		for suffix, wanted := range map[string]string{
-			"/issue-alternatives/assessment":   "Assessment fields are purpose, scope, rationale, work_type, mandatory_constraints and rubrics.",
-			"/issue-alternatives/comparison-0": "Use the retained rubric without copying its weights or anchors into the report.",
-			"/issue-alternatives/selection-0":  "Leave choice null when support or policy is insufficient.",
+		for suffix, fields := range map[string][]string{
+			"/issue-alternatives/assessment": {
+				`work_type to exactly "small_fix", "feature" or "mixed"`,
+				`Rubric work_type is exactly "small_fix" or "feature"`,
+				"positive integers totaling 100", `exactly "0", "50", "100"`,
+			},
+			"/issue-alternatives/comparison-0": {
+				`kind "smallest" and one of kind "alternative"`,
+				"nonempty strings approach, components, pros, cons, handled_edges, unhandled_edges",
+				"integers 0 <= min <= expected <= max", "feasible and recommended are JSON booleans",
+				"material_doubts is an array", "ratings and rating_evidence are objects keyed by exactly the retained rubric criteria",
+			},
+			"/issue-alternatives/selection-0": {
+				`mode to "auto", confident to a JSON boolean`,
+				"Choice is a compared option ID string or null", "rejection_reasons object mapping each other option ID",
+			},
 		} {
 			if !strings.HasSuffix(id, suffix) {
 				continue
 			}
 			instructions := request.Agent.Instructions
-			if request.Agent.OutputSchema != nil || !strings.Contains(instructions, wanted) || !strings.Contains(instructions, "8192-byte") {
+			if request.Agent.OutputSchema != nil || !strings.Contains(instructions, "8192-byte") {
 				return fmt.Errorf("%s did not receive its raw bounded report instructions", suffix)
+			}
+			for _, field := range fields {
+				if !strings.Contains(instructions, field) {
+					return fmt.Errorf("%s did not receive its field contract: %s", suffix, field)
+				}
 			}
 			if !strings.Contains(instructions, "cite the applicable test scope") ||
 				!strings.Contains(instructions, "test execution still deferred to the implementation") ||
@@ -869,7 +893,7 @@ func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t 
 				return fmt.Errorf("%s did not receive the source-based validation checklist instructions", suffix)
 			}
 		}
-		if strings.HasSuffix(id, "/implementation") && (strings.Contains(request.Agent.Instructions, "Assessment fields are") ||
+		if strings.HasSuffix(id, "/implementation") && (strings.Contains(request.Agent.Instructions, "Assessment fields") ||
 			!strings.Contains(request.Agent.Instructions, "Validation execution uses only run_validation")) {
 			return errors.New("implementation did not keep its original validation instructions")
 		}
