@@ -179,6 +179,34 @@ func TestBoundedAssignmentRejectsOversizedInstructionsBeforeNativeWork(t *testin
 		t.Fatal(err, calls.Load())
 	}
 }
+func TestDecisionInvestigatorRequestsRawPhaseOutput(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	loc := storage.Locations{Home: t.TempDir()}
+	checkout := t.TempDir()
+	store, err := decisions.New(loc, "github.com/o/r", checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := &SDKWorker{
+		Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+		Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+			for _, instruction := range []string{"one raw JSON object", "no Markdown fences", "JSON arrays findings and evidence", "top-level areas array"} {
+				if !strings.Contains(request.Agent.Instructions, instruction) {
+					return agents.Response{}, fmt.Errorf("missing plan-areas output instruction %q", instruction)
+				}
+			}
+			return agents.Response{Text: `{"complete":true,"summary":"Empty inventory fixture.","findings":[],"evidence":[],"areas":[]}`}, nil
+		}),
+	}
+	investigator := DecisionInvestigator{Base: base, Store: store, Locations: loc, Directory: checkout}
+	report, err := investigator.Investigate(ctx, "plan-areas", value.Map{"intervals": []any{}})
+	if err != nil || value.List(report["areas"]) == nil || !value.Text(report["execution_evidence"]) {
+		t.Fatal("structured plan-areas receipt unavailable", report, err)
+	}
+}
+
 func TestDecisionInvestigatorIsolationReceiptsAndReuse(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

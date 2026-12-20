@@ -78,8 +78,9 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		}
 		return append(EvidenceTools(collector), DecisionTools(w.Locations, w.Directory, decisions.ReadContext{Repository: w.Store.Repository, Upstream: upstream, PR: w.PR, Policy: &w.Store.Policy})...), nil
 	}
-	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Return complete, findings, evidence, summary and the explicitly requested structured fields. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
+	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
 	request.Invocation.Agent = w.Agent
+	request.Invocation.Instructions += " " + investigationResponseInstructions(phase)
 	request.Invocation.Instructions += " Decision scope objects require statement and clauses. Each clause supports paths [{kind:file|directory|glob,path:repository-relative}], areas [{id,revision}], conditions, exclusions (path selectors), excluded_conditions, branches, versions, and an explicitly justified repository_wide boolean. Dimensions combine with AND; clauses combine with OR. Evidence locations never automatically become selectors."
 	request.Validate = func(report value.Map) error { return validateInvestigationReport(w.Store, phase, report) }
 	store, err := tasks.NewRepository(w.Locations, w.Store.Repository, w.Directory)
@@ -157,6 +158,32 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 	out.Report = value.Merge(out.Report, value.Map{"execution_evidence": out.Evidence})
 	return out.Report, nil
 }
+func investigationResponseInstructions(phase string) string {
+	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Include a boolean complete, a string summary, and JSON arrays findings and evidence. Use an empty array when there are no entries."
+	var phaseFields string
+	switch phase {
+	case "plan-areas":
+		phaseFields = `Include the top-level areas array. For example, if the inventory supports no areas, use {"complete":true,"summary":"No behavioral areas found on this page.","findings":[],"evidence":[],"areas":[]}.`
+	case "discover":
+		phaseFields = "Include top-level candidates and boundaries arrays."
+	case "maintenance":
+		phaseFields = "Include top-level candidates and questions arrays."
+	case "verify":
+		phaseFields = "Include a top-level supported boolean and a nonempty explanation string."
+	case "boundary":
+		phaseFields = "Include a top-level settled boolean, an explanation string, and a sources array."
+	case "origins":
+		phaseFields = "Include a top-level sources array."
+	case "reconcile":
+		phaseFields = "Include a top-level questions array."
+	case "semantic-search":
+		phaseFields = "Include a top-level matched_ids array."
+	default:
+		return format
+	}
+	return format + " " + phaseFields
+}
+
 func validateInvestigationReport(store *decisions.Store, phase string, report value.Map) error {
 	requireArray := func(key string) error {
 		if _, ok := report[key].([]any); !ok {
