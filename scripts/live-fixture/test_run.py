@@ -15,6 +15,18 @@ from run import (BASE_VALIDATION, Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, Fixtu
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
 
 
+def source_completion(slot, serial, *, reused=False, document=None):
+    task_id = f"{serial:032x}"
+    digest = f"{serial:064x}"
+    receipt = {"assignment": slot, "provider": "codex", "status": "completed", "sha256": digest}
+    task = {"id": slot, "complete": True, "evidence": task_id, "reused": reused,
+            "native_evidence": {"assignment": slot, "task_id": task_id, "file": f"{task_id}.json", "hash": digest}}
+    if document:
+        task["integration_evidence"] = [{"role": "reviewer", "proof": {
+            "requirement": {"provider": "documentation"}, "documentation_proof": document}}]
+    return task, {task_id: receipt}
+
+
 class FixtureTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -190,7 +202,13 @@ class FixtureTests(unittest.TestCase):
         shared["registry"] = str(registry)
         document, connector = (shared["sources"][key] for key in ("documentation", "connector"))
         baseline, missing = "a" * 32, "b" * 32
-        native = {f"native-{n}": {"assignment": f"{baseline}/{n}"} for n in range(3)}
+        document_task, document_receipt = source_completion(f"{baseline}/0", 1, document="a" * 64)
+        connector_task, connector_receipt = source_completion(f"{baseline}/1", 2)
+        sentinel_task, sentinel_receipt = source_completion(f"{baseline}/2", 3)
+        _, failed_document_receipt = source_completion(f"{baseline}/0", 4)
+        native = {**document_receipt, **connector_receipt, **sentinel_receipt, **failed_document_receipt}
+        baseline_report = {"state": "succeeded", "result": {"report": {
+            "tasks": [document_task, connector_task, sentinel_task]}}}
         calls = [
             {"assignment": f"{baseline}/0", "accepted": True, "tool": "read_documentation_source_1"},
             {"assignment": f"{baseline}/1", "accepted": True, "tool": f"read_{connector['provider']}_source_1"},
@@ -210,20 +228,33 @@ class FixtureTests(unittest.TestCase):
                 exercise.client = Mock()
                 exercise.client.tool.side_effect = [{"id": baseline, "state": "queued"}, {"id": missing, "state": "queued"}]
                 with patch.object(exercise, "open"), patch.object(exercise, "persist"), patch.object(
-                        exercise, "terminal", side_effect=[{"state": "succeeded"}, {"state": "blocked"}]), patch.object(
+                        exercise, "terminal", side_effect=[baseline_report, {"state": "blocked"}]), patch.object(
                         exercise, "receipts", side_effect=[native, {}]), patch.object(exercise, "events", return_value=calls), patch(
-                        "run.source_proofs", return_value=[{"version": "v1"}]), patch("run.verify_missing_source", return_value={}):
+                        "run.verify_missing_source", return_value={}):
                     self.assertFalse(exercise.run_sources())
                 expected = {"skill": "dk-workflows:dk-pr-reviewers-run", "directory": str(exercise.checkout),
                             "pr": f"https://{config['repository']}/pull/{config['source_pr']}", "reuse_contract": "dk-live-fixture-v1"}
+                reviewers = [document_reviewer, connector_reviewer, sentinel_reviewer]
                 if profile == "source-only":
                     expected["inputs"] = {"decision_scope": {"paths": ["source-review.txt", "sentinel.txt"]}}
+                    emitted = exercise.client.tool.call_args_list[0].kwargs["options"]["reviewers"]
+                    for original, current in zip(reviewers, emitted):
+                        self.assertTrue(current["instructions"].startswith(original["instructions"]))
+                        for phrase in ("outside your assigned reads", "evidence returned by your assigned read",
+                                       "no build or test operation", "one final JSON object", "no introductory text"):
+                            self.assertIn(phrase, current["instructions"])
+                    reviewers = [{**original, "instructions": current["instructions"]} for original, current in zip(reviewers, emitted)]
+                document_plan, connector_plan, sentinel_plan = reviewers
+                evidence = exercise.state["evidence"]["sources_before"]
+                self.assertEqual(evidence["native"], native)
+                self.assertEqual(evidence["accepted_native"], {
+                    task["id"]: task["evidence"] for task in (document_task, connector_task, sentinel_task)})
                 plan = {"execution": "parallel", "max_parallel": 3}
                 self.assertEqual(exercise.client.tool.call_args_list, [
                     call("start_workflow", request="Inspect only the fixture's registered sources.", **expected,
-                         options={**plan, "reviewers": [document_reviewer, connector_reviewer, sentinel_reviewer]}),
+                         options={**plan, "reviewers": [document_plan, connector_plan, sentinel_plan]}),
                     call("start_workflow", request="Check independent work when one source is absent.", **expected,
-                         options={**plan, "reviewers": [sentinel_reviewer, {**connector_reviewer, "integrations": [absent]}]}),
+                         options={**plan, "reviewers": [sentinel_plan, {**connector_plan, "integrations": [absent]}]}),
                 ])
 
     def test_source_continuation_retries_canceled_original_baseline(self):
@@ -243,6 +274,37 @@ class FixtureTests(unittest.TestCase):
             with self.assertRaisesRegex(FixtureError, "unaffected fixture reviewer did not complete"):
                 exercise.run_sources()
         exercise.client.tool.assert_called_once_with("resume_workflow", id=run, retry=True)
+
+    def test_successful_source_continuation_uses_the_saved_terminal_result(self):
+        self.args.scenario = "sources"
+        self.args.continue_workflow = True
+        here = Path(__file__).resolve().parent
+        registry = self.args.config.parent / "integrations.json"
+        save(registry, read(here / "integrations.example.json"))
+        config = read(here / "settings.example.json")
+        config.update(registry=str(registry), fixture_profile="source-only")
+        exercise = Exercise(self.args, config, "gpt-fixture")
+        baseline, missing = "a" * 32, "b" * 32
+        exercise.state = {"workflows": {"sources": {"id": baseline, "state": "blocked"},
+                                        "sources-missing": {"id": missing}}, "evidence": {}}
+        exercise.client = Mock()
+        doc, doc_receipt = source_completion(f"{baseline}/0", 1, document="a" * 64)
+        con, con_receipt = source_completion(f"{baseline}/1", 2)
+        sentinel, sentinel_receipt = source_completion(f"{baseline}/2", 3)
+        _, previous = source_completion(f"{baseline}/0", 4)
+        successful = {"state": "succeeded", "result": {"report": {"tasks": [doc, con, sentinel]}}}
+        calls = [{"assignment": doc["id"], "accepted": True, "tool": "read_documentation_source_1"},
+                 {"assignment": con["id"], "accepted": True,
+                  "tool": f"read_{config['sources']['connector']['provider']}_source_1"}]
+        with patch.object(exercise, "open"), patch.object(exercise, "persist"), patch.object(
+                exercise, "status", return_value=successful) as status, patch.object(
+                exercise, "terminal", side_effect=[successful, {"state": "blocked"}]), patch.object(
+                exercise, "receipts", side_effect=[{**doc_receipt, **con_receipt, **sentinel_receipt, **previous}, {}]), patch.object(
+                exercise, "events", return_value=calls), patch("run.verify_missing_source", return_value={}):
+            self.assertFalse(exercise.run_sources())
+        status.assert_called_once_with("sources", baseline, wait=False)
+        exercise.client.tool.assert_not_called()
+        self.assertEqual(exercise.state["evidence"]["sources_before"]["accepted_native"][doc["id"]], doc["evidence"])
 
     def test_source_continuation_retries_original_missing_source_workflow(self):
         self.args.scenario = "sources"
@@ -489,40 +551,86 @@ class FixtureTests(unittest.TestCase):
             verify_fixture_tree(protected, tree)
 
     def test_missing_source_requires_independent_completed_receipt(self):
-        independent = {"id": "independent", "complete": True, "evidence": "receipt"}
+        independent, accepted = source_completion("independent", 1)
+        _, earlier = source_completion("independent", 2)
         missing = {"id": "connector", "report": {"integration_status": "missing"}}
         status = {"state": "blocked", "result": {"report": {"tasks": [independent, missing]}}}
-        native = {"receipt": {"assignment": "independent", "status": "completed"}}
-        self.assertEqual(verify_missing_source(status, native)["independent"], "complete")
+        native = {**accepted, **earlier}
+        self.assertEqual(verify_missing_source(status, native, "codex")["independent"], "complete")
+
         independent["complete"] = False
         with self.assertRaisesRegex(FixtureError, "complete native result"):
-            verify_missing_source(status, native)
+            verify_missing_source(status, native, "codex")
         independent["complete"] = True
-        native["receipt"]["status"] = "failed"
-        with self.assertRaisesRegex(FixtureError, "complete native result"):
-            verify_missing_source(status, native)
+        for field, value in (("status", "failed"), ("provider", "claude"), ("sha256", "0" * 64)):
+            with self.subTest(field=field):
+                key = independent["evidence"]
+                original = native[key]
+                native[key] = {**original, field: value}
+                with self.assertRaisesRegex(FixtureError, "exact complete native result"):
+                    verify_missing_source(status, native, "codex")
+                native[key] = original
+        old_key = independent["evidence"]
+        independent["evidence"] = next(iter(earlier))
+        with self.assertRaisesRegex(FixtureError, "exact complete native result"):
+            verify_missing_source(status, native, "codex")
+        independent["evidence"] = old_key
+        _, unexpected = source_completion("connector", 3)
+        with self.assertRaisesRegex(FixtureError, "must block before native execution"):
+            verify_missing_source(status, {**native, **unexpected}, "codex")
 
-    def test_source_changes_block_only_the_retained_consumer(self):
-        native = {key: {"assignment": key, "status": "completed"} for key in ("document", "connector", "independent")}
-        untouched = [{"id": key, "complete": True, "reused": True} for key in ("connector", "independent")]
+    def test_source_changes_compare_history_and_exact_current_receipts(self):
+        document, doc_receipt = source_completion("document", 1, reused=True)
+        connector, connector_receipt = source_completion("connector", 2, reused=True)
+        independent, independent_receipt = source_completion("independent", 3, reused=True)
+        _, failed_document = source_completion("document", 4)
+        prior_connector, failed_connector = source_completion("connector", 5, reused=True)
+        originals = {**doc_receipt, **connector_receipt, **independent_receipt}
+        native = {**originals, **failed_document, **failed_connector}
+        accepted = {task["id"]: task["evidence"] for task in (document, connector, independent)}
+        baseline = {"native": native, "accepted_native": accepted, "documentation": ["a" * 64],
+                    "document_assignment": "document", "connector_assignment": "connector",
+                    "independent_assignment": "independent"}
         changed = {"id": "document", "error": "needs-refresh"}
-        status = {"state": "blocked", "result": {"report": {"tasks": [changed, *untouched]}}}
-        self.assertEqual(verify_source_change(status, native, native, "document", "needs-refresh")["connector"], "reused")
+        status = {"state": "blocked", "result": {"report": {"tasks": [changed, connector, independent]}}}
+        legacy = {**baseline, "native": originals}
+        del legacy["accepted_native"]
+        for saved, history in ((baseline, native), (legacy, originals)):
+            self.assertEqual(verify_source_change(status, saved, history, "document", "needs-refresh", "codex")["connector"],
+                             "reused")
         with self.assertRaisesRegex(FixtureError, "its own retained assignment"):
-            verify_source_change(status, native, native, "connector", "permission-denied")
+            verify_source_change(status, baseline, native, "connector", "permission-denied", "codex")
         with self.assertRaisesRegex(FixtureError, "without replacement native work"):
-            verify_source_change(status, native, {}, "document", "needs-refresh")
-        baseline = {"native": native, "documentation": ["old"], "document_assignment": "document",
-                    "connector_assignment": "connector", "independent_assignment": "independent"}
-        refreshed = {"id": "document", "complete": True, "evidence": "fresh", "integration_evidence": [
-            {"proof": {"documentation_proof": "new"}}]}
-        status = {"state": "succeeded", "result": {"report": {"tasks": [refreshed, *untouched]}}}
-        after = {**native, "fresh": {"assignment": "document", "status": "completed"}}
-        self.assertEqual(verify_document_retry(baseline, status, after), ["new"])
-        after["fresh"]["assignment"] = "independent"
-        with self.assertRaisesRegex(FixtureError, "attributable replacement"):
-            verify_document_retry(baseline, status, after)
+            verify_source_change(status, baseline, originals, "document", "needs-refresh", "codex")
+        alternate = {"state": "blocked", "result": {"report": {"tasks": [changed, prior_connector, independent]}}}
+        with self.assertRaisesRegex(FixtureError, "Independent fixture work was not reused"):
+            verify_source_change(alternate, baseline, native, "document", "needs-refresh", "codex")
 
+        refreshed, fresh = source_completion("document", 6, document="b" * 64)
+        status = {"state": "succeeded", "result": {"report": {"tasks": [refreshed, connector, independent]}}}
+        after = {**native, **fresh}
+        proof, selected = verify_document_retry(baseline, status, after, "codex")
+        self.assertEqual(proof, ["b" * 64])
+        self.assertEqual(selected, {**accepted, "document": refreshed["evidence"]})
+        with self.assertRaisesRegex(FixtureError, "preserve the original receipts"):
+            verify_document_retry(baseline, status, {**originals, **fresh}, "codex")
+        current = {"native": after, "accepted_native": selected, "documentation": proof}
+        revoked_connector = {"id": "connector", "report": {"integration_status": "permission-denied"}}
+        revoked = {"state": "blocked", "result": {"report": {"tasks": [
+            {**refreshed, "reused": True}, revoked_connector, independent]}}}
+        self.assertEqual(verify_source_change(revoked, current, after, "connector", "permission-denied",
+                                             "codex", baseline=baseline)["document"], "reused")
+        legacy_current = {"native": {**originals, **fresh}}
+        self.assertEqual(verify_source_change(revoked, legacy_current, legacy_current["native"], "connector",
+                                             "permission-denied", "codex", baseline=legacy)["document"], "reused")
+
+        refreshed["report"] = {"documentation_proof": "b" * 64}
+        del refreshed["integration_evidence"]
+        with self.assertRaisesRegex(FixtureError, "No new current version-bound document proof"):
+            verify_document_retry(baseline, status, after, "codex")
+        after[refreshed["evidence"]]["assignment"] = "independent"
+        with self.assertRaisesRegex(FixtureError, "exact complete native result"):
+            verify_document_retry(baseline, status, after, "codex")
 
 
 if __name__ == "__main__":

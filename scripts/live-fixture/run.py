@@ -812,15 +812,25 @@ class Exercise:
             # The documented source-only PR changes just source-review.txt.
             # sentinel.txt is the only checkout file assigned to a reviewer.
             scope["inputs"] = {"decision_scope": {"paths": ["source-review.txt", "sentinel.txt"]}}
+            for reviewer in reviewers:
+                reviewer["instructions"] += (
+                    " source-review.txt selects decisions relevant to the PR. It is absent from the pinned default"
+                    " checkout and is outside your assigned reads. Verify the evidence returned by your assigned read"
+                    " to complete the read-only validation checklist. This assignment has no build or test operation."
+                    " Report incomplete if required evidence is unavailable. Make tool calls without progress prose."
+                    " Return exactly one final JSON object with the checklist and no introductory text or Markdown fences."
+                )
         initial = self.start("sources", "dk-pr-reviewers-run", "Inspect only the fixture's registered sources.",
                              options=plan, pr=pr, **scope)
         if "sources_before" not in self.state["evidence"]:
             first = self.terminal("sources", initial)
             original = self.receipts(initial)
-            require(first.get("state") == "succeeded" and len(original) == 3,
+            tasks = source_tasks(first)
+            require(first.get("state") == "succeeded" and len(tasks) == 3,
                     "The configured sources or unaffected fixture reviewer did not complete.")
-            proofs = source_proofs(first)
-            require(proofs, "The current scoped documentation produced no immutable proof.")
+            accepted = complete_source_receipts(tasks, original, self.args.provider)
+            require(len(accepted) == 3 and {row["assignment"] for row in original.values()} == accepted.keys(),
+                    "Expected complete native results for only the three assigned reviewers.")
             calls = self.events(initial, "tool")
             document_readers = {call["assignment"] for call in calls if call["accepted"] and
                                 call["tool"] == "read_documentation_source_1"}
@@ -830,9 +840,13 @@ class Exercise:
                     "Expected independent brokered documentation and connector reads.")
             document_id = document_readers.pop()
             connector_id = connector_readers.pop()
-            independent = {row["assignment"] for row in original.values()} - {document_id, connector_id}
+            independent = accepted.keys() - {document_id, connector_id}
             require(len(independent) == 1, "An independent fixture reviewer receipt is unavailable.")
-            self.note("sources_before", {"native": original, "documentation": proofs,
+            proofs = source_proofs(tasks[document_id])
+            require(proofs, "The current scoped documentation produced no immutable proof.")
+            reads = sum(call["accepted"] and call["tool"] == "read_documentation_source_1" for call in calls)
+            self.note("sources_before", {"native": original, "accepted_native": accepted,
+                                         "documentation": proofs, "documentation_reads": reads,
                                          "document_assignment": document_id, "connector_assignment": connector_id,
                                          "independent_assignment": independent.pop()})
         if "missing_source" not in self.state["evidence"]:
@@ -841,15 +855,16 @@ class Exercise:
                                options=missing, pr=pr, **scope)
             result = self.terminal("sources-missing", check)
             native = self.receipts(check)
-            outcomes = verify_missing_source(result, native)
+            outcomes = verify_missing_source(result, native, self.args.provider)
             self.note("missing_source", {"state": result.get("state"), "native": native, "outcomes": outcomes})
         baseline = self.state["evidence"]["sources_before"]
         if self.args.sources_revoked:
             require("document_current" in self.state["evidence"], "Establish the changed document before revoking connector access.")
             status = self.continue_sources(initial, retry=False)
-            originals = self.state["evidence"]["document_current"]["native"]
+            current = self.state["evidence"]["document_current"]
             after = self.receipts(initial)
-            outcomes = verify_source_change(status, originals, after, baseline["connector_assignment"], "permission-denied")
+            outcomes = verify_source_change(status, current, after, baseline["connector_assignment"],
+                                            "permission-denied", self.args.provider, baseline=baseline)
             self.note("connector_revoked", {"state": status.get("state"), "native": after, "outcomes": outcomes})
             return True
         if not self.args.sources_changed:
@@ -857,17 +872,19 @@ class Exercise:
         if "document_stale" not in self.state["evidence"]:
             status = self.continue_sources(initial, retry=False)
             after = self.receipts(initial)
-            outcomes = verify_source_change(status, baseline["native"], after, baseline["document_assignment"], "needs-refresh")
+            outcomes = verify_source_change(status, baseline, after, baseline["document_assignment"],
+                                            "needs-refresh", self.args.provider)
             self.note("document_stale", {"state": status.get("state"), "native": after, "outcomes": outcomes})
         if "document_current" not in self.state["evidence"]:
             status = self.continue_sources(initial, retry=True)
             after = self.receipts(initial)
-            proofs = verify_document_retry(baseline, status, after)
+            proofs, accepted = verify_document_retry(baseline, status, after, self.args.provider)
             calls = self.events(initial, "tool")
             require(sum(call["accepted"] and call["tool"] == "read_documentation_source_1"
-                        and call["assignment"] == baseline["document_assignment"] for call in calls) >= 2,
+                        and call["assignment"] == baseline["document_assignment"] for call in calls) >
+                    baseline.get("documentation_reads", 1),
                     "The original and refreshed document assignments did not both read their brokered source.")
-            self.note("document_current", {"native": after, "documentation": proofs})
+            self.note("document_current", {"native": after, "accepted_native": accepted, "documentation": proofs})
         return False
 
     def continue_sources(self, run, retry):
@@ -960,56 +977,106 @@ def verify_development(status, pull, before, attempts, journal, tools, windows):
     return current
 
 
-def verify_missing_source(status, native):
-    tasks = report(status).get("tasks", [])
-    missing = [task for task in tasks if task.get("report", {}).get("integration_status") == "missing"]
+def source_tasks(status):
+    rows = report(status).get("tasks", [])
+    tasks = {task.get("id"): task for task in rows}
+    require(all(tasks) and len(rows) == len(tasks), "Expected distinct current source reviewer assignments.")
+    return tasks
+
+
+def complete_source_receipts(tasks, native, provider):
+    selected = {}
+    for slot, task in tasks.items():
+        if task.get("complete") is not True:
+            continue
+        task_id = task.get("evidence")
+        receipt = native.get(task_id, {}) if isinstance(task_id, str) else {}
+        ref = task.get("native_evidence") or {}
+        digest = receipt.get("sha256", "")
+        require(isinstance(task_id, str) and RUN.fullmatch(task_id) and
+                receipt.get("assignment") == slot and receipt.get("provider") == provider and
+                receipt.get("status") == "completed" and isinstance(digest, str) and SHA256.fullmatch(digest) and
+                ref.get("assignment") == slot and ref.get("task_id") == task_id and
+                ref.get("file") == task_id + ".json" and ref.get("hash") == digest,
+                "The source reviewer lacks its exact complete native result.")
+        selected[slot] = task_id
+    return selected
+
+
+def verify_missing_source(status, native, provider):
+    tasks = source_tasks(status)
+    missing = [slot for slot, task in tasks.items() if task.get("report", {}).get("integration_status") == "missing"]
     require(status.get("state") in {"failed", "blocked"} and len(tasks) == 2 and len(missing) == 1 and
-            not missing[0].get("complete") and len(native) == 1,
-            "A missing connection failed to block only its own task.")
-    task_id, receipt = next(iter(native.items()))
-    independent = next(task for task in tasks if task is not missing[0])
-    require(independent.get("complete") and receipt["status"] == "completed" and
-            independent.get("evidence") == task_id and independent["id"] == receipt["assignment"],
+            not tasks[missing[0]].get("complete"), "A missing connection failed to block only its own task.")
+    missing_slot = missing[0]
+    independent = next(slot for slot in tasks if slot != missing_slot)
+    require(all(row["assignment"] == independent for row in native.values()),
+            "A missing connection must block before native execution.")
+    require(complete_source_receipts(tasks, native, provider).keys() == {independent},
             "The independent reviewer lacks a complete native result.")
-    return {missing[0]["id"]: "missing", independent["id"]: "complete"}
+    return {missing_slot: "missing", independent: "complete"}
 
 
-def source_proofs(status):
-    return sorted({obj["documentation_proof"] for obj in nested(status) if isinstance(obj, dict)
-                   and isinstance(obj.get("documentation_proof"), str)})
+def source_proofs(task):
+    proofs = set()
+    for use in task.get("integration_evidence", []):
+        proof = use.get("proof", {})
+        doc = proof.get("documentation_proof")
+        if use.get("role") == "reviewer" and proof.get("requirement", {}).get("provider") == "documentation" and (
+                isinstance(doc, str) and SHA256.fullmatch(doc)):
+            proofs.add(doc)
+    return sorted(proofs)
 
 
-def verify_source_change(status, originals, after, affected_id, disposition):
-    require(status.get("state") in {"failed", "blocked"} and after == originals,
+def retained_source_receipts(stage, baseline=None):
+    if "accepted_native" in stage:
+        return stage["accepted_native"]
+    # Legacy baseline evidence admitted exactly one receipt per slot.
+    if baseline is None:
+        selected = {row["assignment"]: key for key, row in stage["native"].items()}
+        require(len(stage["native"]) == len(selected) == 3, "The original reviewer receipt selection is ambiguous.")
+        return selected
+    # Legacy refresh evidence admitted exactly one new receipt for the document.
+    new = {key: row for key, row in stage["native"].items() if key not in baseline["native"]}
+    document = baseline["document_assignment"]
+    require(len(new) == 1 and next(iter(new.values()))["assignment"] == document,
+            "The refreshed reviewer receipt selection is ambiguous.")
+    return {**retained_source_receipts(baseline), document: next(iter(new))}
+
+
+def verify_source_change(status, original, after, affected_id, disposition, provider, *, baseline=None):
+    require(status.get("state") in {"failed", "blocked"} and after == original["native"],
             "Source checks must retain original receipts without replacement native work.")
-    tasks = {task.get("id"): task for task in report(status).get("tasks", [])}
+    tasks = source_tasks(status)
+    expected = retained_source_receipts(original, baseline)
     task = tasks.get(affected_id, {})
-    require(not task.get("complete") and (task.get("report", {}).get("integration_status") == disposition or
-            disposition == "needs-refresh" and "needs-refresh" in task.get("error", "")),
+    require(tasks.keys() == expected.keys() and affected_id in expected and not task.get("complete") and
+            (task.get("report", {}).get("integration_status") == disposition or
+             disposition == "needs-refresh" and "needs-refresh" in task.get("error", "")),
             "A changed source did not block its own retained assignment.")
-    others = {row["assignment"] for row in originals.values()} - {affected_id}
-    require(all(tasks.get(slot, {}).get("complete") and tasks[slot].get("reused") for slot in others),
+    others = {slot: key for slot, key in expected.items() if slot != affected_id}
+    require(complete_source_receipts(tasks, after, provider) == others and all(tasks[slot].get("reused") for slot in others),
             "Independent fixture work was not reused.")
     return {affected_id: disposition, **{slot: "reused" for slot in others}}
 
 
-def verify_document_retry(baseline, status, after):
+def verify_document_retry(baseline, status, after, provider):
     original = baseline["native"]
-    tasks = {task.get("id"): task for task in report(status).get("tasks", [])}
+    tasks = source_tasks(status)
     document = baseline["document_assignment"]
     new = {key: row for key, row in after.items() if key not in original}
     require(status.get("state") == "succeeded" and len(new) == 1 and
             all(after.get(key) == row for key, row in original.items()),
             "Document retry must preserve the original receipts and refresh only the document reviewer.")
-    key, receipt = next(iter(new.items()))
-    require(receipt["assignment"] == document and receipt["status"] == "completed" and
-            tasks.get(document, {}).get("evidence") == key and tasks[document].get("complete") and
-            all(tasks.get(slot, {}).get("complete") and tasks[slot].get("reused")
-                for slot in (baseline["connector_assignment"], baseline["independent_assignment"])),
+    key = next(iter(new))
+    expected = {**retained_source_receipts(baseline), document: key}
+    selected = complete_source_receipts(tasks, after, provider)
+    require(tasks.keys() == expected.keys() and selected == expected and
+            all(tasks[slot].get("reused") for slot in (baseline["connector_assignment"], baseline["independent_assignment"])),
             "Document retry did not retain an attributable replacement and reuse unrelated work.")
-    proofs = source_proofs(status)
+    proofs = source_proofs(tasks[document])
     require(set(proofs).difference(baseline["documentation"]), "No new current version-bound document proof was reported.")
-    return proofs
+    return proofs, selected
 
 
 def main():

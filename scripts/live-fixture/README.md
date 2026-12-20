@@ -65,7 +65,9 @@ decisions for the PR's `source-review.txt` change and the independent reviewer's
 `sentinel.txt` read. The document and connector reviewers still use the exact
 registered remote scopes. On resumption, the command-line driver reuses the
 original run ID and its accepted inputs. Use a fresh evidence root to start a
-new scoped request with the command-line driver.
+new scoped request with the command-line driver. The source ledger retains
+every native attempt and records which exact receipts the workflow accepted
+for the completed reviewers.
 
 The earlier combined source fixture had seven discovery intervals and
 produced 22 candidate proposals and nine boundary records. The three-file
