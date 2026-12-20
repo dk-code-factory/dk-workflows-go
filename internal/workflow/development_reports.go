@@ -3,7 +3,7 @@ package workflow
 import "github.com/dk-code-factory/dk-workflows-go/internal/config"
 
 const (
-	boundedDevelopmentReportVersion          = 2
+	boundedDevelopmentReportVersion          = 3
 	developmentAlternativesValidationVersion = 1
 )
 
@@ -36,7 +36,7 @@ func boundedDevelopmentReportGuide(request Request) string {
 			"Each solution needs nonempty strings approach, components, pros, cons, handled_edges, unhandled_edges, complexity_reason, intrusiveness_reason, feasibility_reason and recommendation_reason. " +
 			"production_loc is an object with integers 0 <= min <= expected <= max and a nonempty string reason. " +
 			"complexity and intrusiveness are integers from 0 to 100. feasible and recommended are JSON booleans. " +
-			"material_doubts is an array of nonempty strings, or [] if none. evidence is a nonempty array of source-reference strings. " +
+			"Record confirmed failures to meet requirements in feasibility_reason with evidence. Use material_doubts only for unresolved materially relevant uncertainty, including in infeasible options; supply an array of nonempty strings, or [] if none. evidence is a nonempty array of source-reference strings. " +
 			"ratings and rating_evidence are objects keyed by exactly the retained rubric criteria: use integer ratings from 0 to 100 and a nonempty evidence string for each. " +
 			"Use the retained rubric without copying its weights or anchors into the report. Go calculates totals and handles selection separately."
 	case "selection":

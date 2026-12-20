@@ -867,7 +867,9 @@ func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t 
 				`kind "smallest" and one of kind "alternative"`,
 				"nonempty strings approach, components, pros, cons, handled_edges, unhandled_edges",
 				"integers 0 <= min <= expected <= max", "feasible and recommended are JSON booleans",
-				"material_doubts is an array", "ratings and rating_evidence are objects keyed by exactly the retained rubric criteria",
+				"confirmed failures to meet requirements in feasibility_reason",
+				"material_doubts only for unresolved materially relevant uncertainty, including in infeasible options",
+				"ratings and rating_evidence are objects keyed by exactly the retained rubric criteria",
 			},
 			"/issue-alternatives/selection-0": {
 				`mode to "auto", confident to a JSON boolean`,

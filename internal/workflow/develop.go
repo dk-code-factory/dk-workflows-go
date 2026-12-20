@@ -211,6 +211,13 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			return Outcome{}, err
 		}
 		child := Request{originalComparison: true, ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
+		if behavior == "selection" {
+			for _, name := range []string{"assessment", "comparison"} {
+				if predecessor, ok := data[name]; ok {
+					child = child.withControllerEvidence(name, predecessor)
+				}
+			}
+		}
 		out, err := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
 		if err != nil || !outcomeSatisfied(out) {
 			return out, errors.Join(err, fmt.Errorf("required issue-alternatives %s is unfinished", name))

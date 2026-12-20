@@ -86,6 +86,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if developmentAlternativesReviewer(request) {
 		identity["development_alternatives_validation"] = developmentAlternativesValidationVersion
 	}
+	if boundedDevelopmentSelection(request) {
+		identity["development_selection_delivery"] = developmentSelectionDeliveryVersion
+	}
 	if boundedDevelopmentReportGuide(request) != "" {
 		identity["bounded_development_report"] = boundedDevelopmentReportVersion
 	}
@@ -402,6 +405,11 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	}
 	if request.decisionDelivery != nil {
 		if err := request.decisionDelivery.prepare(request, &cfg, payload); err != nil {
+			return agents.AgentConfig{}, "", err
+		}
+	}
+	if boundedDevelopmentSelection(request) {
+		if err := deliverDevelopmentSelection(request, &cfg, payload); err != nil {
 			return agents.AgentConfig{}, "", err
 		}
 	}
