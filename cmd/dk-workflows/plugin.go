@@ -68,14 +68,15 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 func workflowRunner(loc storage.Locations, runtimeDir, provider, model string, concurrency int) plugin.Runner {
 	return func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
 		configuredAgent := in.Agent
-		if in.SelectedDevelopment != nil {
+		semanticDevelopment := in.SelectedDevelopment != nil && !plugin.DevelopmentSetupBlocksWork(ctx)
+		if semanticDevelopment {
 			call, err := (config.Loader{Locations: loc}).Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: in.Agent, Required: true}, in.SelectedDevelopment.Repository, in.SelectedDevelopment.Upstream)
 			if err != nil {
 				return nil, err
 			}
 			configuredAgent = call.Agent
 		}
-		if in.SelectedDevelopment != nil && model == "" && value.String(configuredAgent["model"]) == "" {
+		if semanticDevelopment && model == "" && value.String(configuredAgent["model"]) == "" {
 			w, err := tasks.OpenWorkflow(loc, id, in.Directory)
 			if err != nil {
 				return nil, err

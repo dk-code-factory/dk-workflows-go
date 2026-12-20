@@ -574,6 +574,7 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 }
 func (m *Manager) developmentStatus(ctx context.Context, r record, result value.Map, immediate bool) error {
 	if r.Development != nil {
+		m.observeDevelopmentReadyStatus(ctx, r, result)
 		w, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
 		if err != nil {
 			return err

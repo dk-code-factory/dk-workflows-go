@@ -28,6 +28,7 @@ type DevelopmentOptions struct {
 	AdmissionKey       string              `json:"admission_key,omitempty"`
 	Issue              string              `json:"issue,omitempty"`
 	LinkPR             bool                `json:"link_pr,omitempty"`
+	ManageReadiness    bool                `json:"manage_readiness,omitempty"`
 	InitialPublication *InitialPublication `json:"initial_publication,omitempty"`
 }
 
@@ -115,6 +116,9 @@ func normalizeDevelopment(in *Input) error {
 		if !in.ManagedWorkspace || !in.Development.LinkPR {
 			return errors.New("initial publication requires owned workspace and original link_pr authority")
 		}
+	}
+	if in.Development.ManageReadiness && (!in.ManagedWorkspace || !in.Development.LinkPR) {
+		return errors.New("readiness requires an owned workspace and original link_pr authority")
 	}
 	if len(in.Development.AdmissionKey) > 128 || strings.ContainsAny(in.Development.AdmissionKey, "\x00\r\n") {
 		return errors.New("development admission_key must be at most 128 bytes without NUL or line breaks")
@@ -481,7 +485,8 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 			return nil, err
 		}
 	}
-	if in.LinkedPR != "" && report["prerequisite"] == "dk-workflows:dk-issue-alternatives" {
+	setupReconciliation := report["prerequisite"] == "setup" && in.LinkedPR != "" && in.Development.ManageReadiness
+	if in.LinkedPR != "" && (report["prerequisite"] == "dk-workflows:dk-issue-alternatives" || setupReconciliation) {
 		if _, err = github.ObserveLifecycle(ctx, m.api(repository, in.Directory), repository, in.LinkedPR); err != nil {
 			if in.Development.InitialPublication != nil {
 				// The native exact-ref read distinguishes a previously observed deletion
@@ -509,10 +514,13 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 		}
 		return result, runErr
 	}
-	if err = control.Transition(ctx, "blocked"); err != nil {
-		return nil, err
+	var reconcileErr error
+	if setupReconciliation && m.DevelopmentRunner != nil {
+		_, reconcileErr = m.DevelopmentRunner(context.WithValue(ctx, developmentSetupBlockedKey{}, true), id, in)
+		report["ready"] = false
 	}
-	return value.Map{"complete": false, "report": report}, nil
+	err = control.Transition(ctx, "blocked")
+	return value.Map{"complete": false, "report": report}, errors.Join(reconcileErr, err)
 }
 
 func (m *Manager) answerDevelopment(ctx context.Context, id string, a policies.Answer) (value.Map, error) {
@@ -649,5 +657,5 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 }
 
 func DevelopmentSchema() value.Map {
-	return value.Map{"type": "object", "properties": value.Map{"admission_key": value.Map{"type": "string", "maxLength": 128}, "issue": value.Map{"type": "string"}, "link_pr": value.Map{"type": "boolean"}, "initial_publication": value.Map{"type": "object", "properties": value.Map{"version": value.Map{"type": "integer", "enum": []any{1}}, "base": value.Map{"type": "string"}, "title": value.Map{"type": "string", "maxLength": 256}, "body": value.Map{"type": "string", "maxLength": 65536}}, "required": []any{"version", "base", "title", "body"}, "additionalProperties": false}}, "additionalProperties": false}
+	return value.Map{"type": "object", "properties": value.Map{"admission_key": value.Map{"type": "string", "maxLength": 128}, "issue": value.Map{"type": "string"}, "link_pr": value.Map{"type": "boolean"}, "manage_readiness": value.Map{"type": "boolean"}, "initial_publication": value.Map{"type": "object", "properties": value.Map{"version": value.Map{"type": "integer", "enum": []any{1}}, "base": value.Map{"type": "string"}, "title": value.Map{"type": "string", "maxLength": 256}, "body": value.Map{"type": "string", "maxLength": 65536}}, "required": []any{"version", "base", "title", "body"}, "additionalProperties": false}}, "additionalProperties": false}
 }

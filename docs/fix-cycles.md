@@ -20,10 +20,13 @@ Disposing of a source finding never disposes of an executed validation failure o
 an independent required task error. Those failures return without an automatic
 unchanged round or another paid verification.
 
-After a finding repair, CI mode observes the published head and actual workflow
+After publication of a finding repair, CI mode observes the published head and actual workflow
 attempt through `dk-ci`, including the existing diagnosis/repair/rerun controller.
-Local mode runs every accepted targeted test; with no selected test, it requires
-the registered local `go-suite` adapter. Unsupported adapters block. Broad local
+Before committing or pushing a local finding repair, the controller runs every
+accepted targeted test. Without a selected test it requires the registered local
+`go-suite` adapter. A confirmed executed failure enters the bounded repair cycle
+without committing or pushing that candidate. At push the controller compares the
+committed tree and current validation inputs with their original process receipts. Unsupported adapters block. Broad local
 execution remains denied under an original CI constraint. The ordinary validation
 broker retains process output, execution receipts, source/tool freshness and its
 separate environment assertion requirement for reuse.
@@ -48,8 +51,9 @@ while ordinary selected reviewers must refresh; changed authority, assignments o
 execution controls cannot reuse that historical identity. In CI mode an owned edit
 is committed and leased-pushed through the same publication controller before a
 second implementation assignment. The newly published head must pass the ordinary
-terminal-round observation. This publication retains the selected task's native
-reference and does not repeat its source action.
+terminal-round observation. Local development with readiness authority publishes
+selected edits only after successful local validation. Publication retains the
+selected task's native reference and does not repeat its source action.
 
 The existing original workflow control stores `go_fix_repairs`: version, tightening
 limit, and a per-repair task identity, original revision/finding digests, immutable
@@ -76,8 +80,9 @@ native Git commits/pushes, current-source reviews, historical findings and resta
 They use isolated state, simulated model/GitHub providers and a local bare remote;
 they do not establish live provider support or measured spending savings.
 
-Selected unavailable finalizers still block preflight. The final mark-ready
-gate remains separate work. The [standalone publisher](pr-publication.md)
-handles separately requested actions.
+Selected unavailable finalizers still block preflight. The
+[managed readiness gate](development-readiness.md) consumes the current accepted
+iteration. The [standalone publisher](pr-publication.md) handles separately
+requested actions.
 Git leases and GitHub pre/post observations are separate finite checks, so they
 cannot provide an atomic transaction across Git, GitHub and outside writers.

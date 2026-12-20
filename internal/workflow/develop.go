@@ -24,6 +24,36 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if r.Engine.Lifecycle == nil || request.Invocation.Skill != config.DevelopSkill {
 		return Outcome{}, errors.New("development requires retained Go admission")
 	}
+	if plugin.DevelopmentSetupBlocksWork(ctx) {
+		original, err := plugin.RetainedDevelopmentAuthority(ctx, r.Locations, request.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if !managesReadiness(original) || r.PR != original.LinkedPR {
+			return Outcome{}, errors.New("setup-blocked reconciliation requires original readiness authority")
+		}
+		// Only reconcile pending effects or return an attributable stale PR
+		// to draft. A semantic action policy that needs a worker still blocks.
+		recovery := *r
+		engine := *r.Engine
+		engine.Worker = nil
+		recovery.Engine = &engine
+		_, err = recovery.reconcileReadiness(ctx, request, original)
+		out := developmentBlocked(request, "setup", value.Map{"pr": r.PR, "ready": false})
+		return out, plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, err)
+	}
+	if r.PR != "" {
+		original, err := plugin.RetainedDevelopmentAuthority(ctx, r.Locations, request.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if outcome, err := r.reconcileReadiness(ctx, request, original); outcome.Complete || err != nil {
+			if err != nil && outcome.Report == nil {
+				outcome = developmentBlocked(request, "readiness", value.Map{"pr": r.PR, "ready": false})
+			}
+			return outcome, plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, err)
+		}
+	}
 	requirements, err := current(ctx)
 	if err != nil {
 		return Outcome{}, err
@@ -620,6 +650,8 @@ func developmentApproach(compared value.Map, choice string) (string, error) {
 // DevelopmentAlternatives is consumed by the actual PR routing controller. It
 // follows the manifest's origin reference without moving task keys or treating
 // historical alternatives as fresh CI, implementation alignment or permission.
+var errDevelopmentRequirementsChanged = errors.New("development requirements changed; resume the original alternatives with explicit reassessment")
+
 func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error) {
 	if r.PR == "" {
 		return nil, nil
@@ -671,7 +703,7 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 		return nil, err
 	}
 	if value.MustDigest(current) != proof["requirements"] {
-		return nil, errors.New("development requirements changed; resume the original alternatives with explicit reassessment")
+		return nil, errDevelopmentRequirementsChanged
 	}
 	if err = historical.RequireDevelopmentAlternatives(ctx, value.String(origin["request"]), value.String(proof["requirements"])); err != nil {
 		return nil, err

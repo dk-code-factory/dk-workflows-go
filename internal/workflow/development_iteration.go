@@ -39,11 +39,10 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	if err = github.RequireWriteAccess(ctx, r.API, pin.Pull); err != nil {
 		return blocked(nil), err
 	}
-	call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-pr-iter", Instructions: request.Invocation.Instructions, Agent: request.Invocation.Agent, Required: true}, r.Repository, r.Engine.Upstream)
+	child, err := r.developmentIterationRequest(request)
 	if err != nil {
 		return blocked(nil), err
 	}
-	child := Request{ID: request.ID + "/pr-iteration", Invocation: call, Inputs: value.Merge(request.Inputs, value.Map{}), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/pr-iteration"}}
 	if err = r.Engine.Preflight(child); err != nil {
 		return blocked(nil), err
 	}
@@ -107,11 +106,22 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	done := runErr == nil && boundaryErr == nil && iterationObligationsSatisfied(out)
 	report := value.Map{"iteration": out, "iteration_complete": done, "ready": false, "pr": r.PR}
 	if done {
-		// This issue schedules the real lifecycle. Mark-ready needs its separate
-		// current-head controller proof and authority, never just this outcome.
-		return developmentBlocked(request, "readiness", report), nil
+		if !managesReadiness(original) {
+			report["reason"] = "the original request must explicitly authorize managing readiness"
+			return developmentBlocked(request, "readiness", report), nil
+		}
+		out, err := r.markDevelopmentReady(ctx, request, child, original, out, report)
+		return out, plugin.DevelopmentIterationStop(ctx, r.Engine.Lifecycle, request.ID, original, err)
 	}
 	return blocked(report), errors.Join(runErr, boundaryErr)
+}
+
+func (r *Runtime) developmentIterationRequest(request Request) (Request, error) {
+	call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-pr-iter", Instructions: request.Invocation.Instructions, Agent: request.Invocation.Agent, Required: true}, r.Repository, r.Engine.Upstream)
+	if err != nil {
+		return Request{}, err
+	}
+	return Request{ID: request.ID + "/pr-iteration", Invocation: call, Inputs: value.Merge(request.Inputs, value.Map{}), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/pr-iteration"}}, nil
 }
 
 // Optional incomplete work also prevents a development completion claim. Engine

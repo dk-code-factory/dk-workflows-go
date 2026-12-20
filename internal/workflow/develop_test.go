@@ -44,6 +44,7 @@ type issueAlternativeFixture struct {
 	observationTimeout                 time.Duration
 	apiOverride                        func() github.API
 	publication                        *plugin.InitialPublication
+	manageReadiness                    bool
 	commitReport                       func(value.Map) value.Map
 	requestText                        string
 	beforeDevelop                      func(*Runtime)
@@ -69,6 +70,7 @@ type issueAlternativeFixture struct {
 	dir, runtime, id, body, fail, mode string
 	calls                              map[string]int
 	last                               *Runtime
+	lastDevelop                        Outcome
 	observed                           map[string]value.Map
 }
 
@@ -452,15 +454,21 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 		out, runErr := r.Develop(ctx, Request{ID: id, Invocation: config.Invocation{Skill: config.DevelopSkill, Instructions: in.Request, Agent: in.Agent}, Inputs: in.Inputs, Validation: in.Validation, ValidationProfile: in.SelectedValidation, DecisionPolicies: in.SelectedPolicies}, func(ctx context.Context) (value.Map, error) {
 			return plugin.CurrentDevelopment(ctx, f.loc, id, f.api())
 		})
+		f.lastDevelop = out
 		if f.afterDevelop != nil {
 			if err := f.afterDevelop(r, out); err != nil {
 				return nil, errors.Join(runErr, err)
 			}
 		}
-		if err = control.Transition(context.WithoutCancel(ctx), "blocked"); err != nil {
+		raw, _ := json.Marshal(out)
+		if runErr == nil && out.Complete {
+			err = control.FinishRun(context.WithoutCancel(ctx), "succeeded", raw)
+		} else {
+			err = control.Transition(context.WithoutCancel(ctx), "blocked")
+		}
+		if err != nil {
 			return nil, errors.Join(runErr, err)
 		}
-		raw, _ := json.Marshal(out)
 		result, _ := value.Object(raw)
 		return result, runErr
 	}
@@ -497,7 +505,7 @@ func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Con
 		if f.minimalInputs {
 			inputs = value.Map{}
 		}
-		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Merge(inputs, f.inputs), Validation: validation, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true, InitialPublication: f.publication}})
+		accepted, err = m.Start(context.Background(), plugin.Input{Skill: config.DevelopSkill, Request: request, Directory: f.dir, ManagedWorkspace: f.implement, Inputs: value.Merge(inputs, f.inputs), Validation: validation, DecisionPolicies: &policies.Admission{Policies: append([]policies.Policy{policy}, f.additionalPolicies...)}, Development: &plugin.DevelopmentOptions{Issue: issue, LinkPR: true, ManageReadiness: f.manageReadiness, InitialPublication: f.publication}})
 	} else {
 		accepted, err = m.Resume(context.Background(), f.id, *c)
 	}

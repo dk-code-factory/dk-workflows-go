@@ -16,7 +16,9 @@ PR association, and continue its actual configured `dk-pr-iter` tasks and
 finalizers under the same workflow identity; without it,
 the controller reports the explicit `draft` blocker. See
 [initial publication](initial-publication.md) and [commit preparation](commit-preparation.md)
-for configuration, separate rewrite permission and interruption recovery. Without an owned workspace it reports the
+for configuration, separate rewrite permission and interruption recovery. The
+original `development.manage_readiness` switch independently authorizes
+[managed PR readiness](development-readiness.md). Without an owned workspace it reports the
 `implementation` blocker with `implementation_prerequisite_verified: true`.
 See [implementation effects](implementation-effects.md) for exact tools and recovery.
 

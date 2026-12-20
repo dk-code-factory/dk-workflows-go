@@ -245,8 +245,8 @@ before a lost manifest update; missing terminal evidence remains uncertain and
 never triggers replay. Damaged/newer history blocks recovery without resetting
 native claims, originals or allowances. At most 64 explicit executions are retained
 per assignment/operation. Historical receipts cannot establish current CI or
-readiness. Managed CI repair rounds are described below; full development
-readiness orchestration remains unavailable.
+readiness. Managed development verifies selected local or CI validation before
+marking an authorized draft ready.
 
 Associated development `dk-pr-fix` plans now run bounded finding verification,
 managed repair, selected-mode validation and current-source review cycles.
@@ -256,8 +256,9 @@ retained. Historical reviewers cannot supply current-head code coverage, and
 unverified findings, unresolved concerns or missing selected obligations prevent
 completion. Interrupted repairs reconcile their original captures and publication
 journal before another revision. See [fix cycles](docs/fix-cycles.md) for the
-controller contract and offline acceptance evidence. Feedback finalizers and
-readiness remain separate boundaries.
+controller contract and offline acceptance evidence. Development checks selected
+feedback finalizers and current validation evidence at the
+[readiness boundary](docs/development-readiness.md).
 
 Semantic completion requires the controller's scope, evidence, validation and
 deliverables checklist. Every item must occur exactly once; completed items need
@@ -330,10 +331,11 @@ publication/readiness. Changes after the last read remain an unavoidable race.
 The runtime's repository write broker checks lifecycle and current repository
 write permission before and after each PR write. A race after a local write keeps
 the edit and returns `applied-needs-reconciliation` with its receipt. Editing and
-mark-ready boundary gates are independently exercisable foundations;
-compatible external-push integration and explicit initial draft creation are
-enabled. First-draft development now schedules the existing iteration plan;
-full local rounds and readiness dispatch remain incomplete.
+readiness gates consume their own current authority. Opt-in managed development
+can publish the initial draft, run the configured iteration and mark a verified
+current head ready. A later resume can return the PR to draft after its
+readiness evidence becomes stale. See
+[managed development readiness](docs/development-readiness.md).
 
 Plugin manifests and thin skills are generated in Go from the embedded catalog:
 
@@ -574,8 +576,7 @@ This opt-in admission also supports managed development implementation after
 verified issue alternatives. Source effects use durable task intents and observed
 receipts before entering the workspace ownership chain. Interrupted application
 is reconciled by reads before workspace admission. Owned commit preparation and
-explicit initial draft publication have their own controller boundaries;
-the mark-ready transition remains separate work. Linked PR workspaces now
+explicit initial draft publication have their own controller boundaries. Linked PR workspaces
 integrate compatible external head/base changes at editing, CI, publication and
 readiness boundaries, with scoped conflict repair and journaled integration-merge
 pushes under original permissions. See [external integration](docs/external-integration.md)
@@ -624,5 +625,5 @@ journal; thread resolution additionally needs its own permission and an observed
 verified reply. Own metadata/reply effects refresh affected decision maintenance
 under its original task and allowances before iteration acceptance. Unchanged
 siblings reuse their originals on restart. See
-[feedback and selected finalizers](docs/feedback-finalizers.md). The final
-mark-ready gate remains separate work.
+[feedback and selected finalizers](docs/feedback-finalizers.md) and
+[managed development readiness](docs/development-readiness.md).

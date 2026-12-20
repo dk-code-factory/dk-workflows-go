@@ -302,3 +302,37 @@ func validateSourceEffectReceipt(intent, receipt value.Map) error {
 	}
 	return nil
 }
+
+// ValidateProjectExecutionReference observes an immutable terminal receipt
+// without selecting the latest attempt or changing execution accounting.
+func (s *Store) ValidateProjectExecutionReference(ctx context.Context, assignment string, ref value.Map) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	execution := value.String(ref["execution_id"])
+	name := value.String(ref["file"])
+	if execution == "" || name != "project-"+execution+".json" || filepath.Base(name) != name || !value.Text(ref["hash"]) {
+		return errors.New("invalid project execution receipt reference")
+	}
+	raw, _, err := storage.ReadRegular(filepath.Join(s.Root, "results", name), projectExecutionBytes)
+	if err != nil {
+		return err
+	}
+	envelope, err := value.Object(raw)
+	if err != nil || value.Hash(raw) != ref["hash"] || envelope["id"] != execution || envelope["assignment"] != assignment ||
+		!value.Equal(envelope["version"], 1) || len(envelope) != 6 || !value.Text(envelope["operation"]) {
+		return errors.Join(err, errors.New("project execution receipt changed"))
+	}
+	manifest, err := s.Read()
+	if err != nil {
+		return err
+	}
+	row := value.Obj(value.Obj(manifest["go_project_executions"])[value.MustDigest([]string{assignment, value.String(envelope["operation"])})])
+	for _, raw := range value.List(row["attempts"]) {
+		attempt := value.Obj(raw)
+		if attempt["id"] == execution && attempt["state"] == "terminal" && value.Equal(attempt["result"], ref) && value.Equal(attempt["intent"], envelope["intent"]) {
+			return validateSourceEffectReceipt(value.Obj(envelope["intent"]), value.Obj(envelope["receipt"]))
+		}
+	}
+	return errors.New("original project execution terminal record is unavailable")
+}
