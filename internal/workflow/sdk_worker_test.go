@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -153,6 +154,49 @@ func TestRepositoryWritesCompareCurrentBytesAndRejectSymlinks(t *testing.T) {
 	actual, _ := os.ReadFile(outside)
 	if string(actual) != "protected" {
 		t.Fatal("external bytes changed")
+	}
+}
+
+func TestSDKCallbackFailureReturnsTerminal(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	rejected := errors.New("injected callback validation failure")
+	calls := 0
+	tool := agents.Tool{
+		Name:        "check_fixture",
+		Description: "Check the fixture before applying its effect.",
+		InputSchema: map[string]any{"type": "object"},
+		Execute: func(context.Context, json.RawMessage) (any, error) {
+			calls++
+			return nil, rejected
+		},
+	}
+	var receipts []agents.Result
+	worker := SDKWorker{
+		Directory: t.TempDir(),
+		Config:    config.Loader{Locations: storage.Locations{Home: t.TempDir()}},
+		Tools:     func(Request) ([]agents.Tool, error) { return []agents.Tool{tool}, nil },
+		Backend: leafBackend(func(ctx context.Context, req agents.Request) (agents.Response, error) {
+			if len(req.Agent.Tools) != 1 || req.Agent.Tools[0].Name != tool.Name {
+				return agents.Response{}, errors.New("fixture callback was not offered")
+			}
+			_, err := req.Agent.Tools[0].Execute(ctx, json.RawMessage(`{}`))
+			return agents.Response{}, err
+		}),
+		OnResult: func(_ Request, result agents.Result) error {
+			receipts = append(receipts, result)
+			return nil
+		},
+	}
+	request := Request{ID: "callback-error", Role: "implementation", Invocation: config.Invocation{Instructions: "Check before applying the effect.", Required: true}}
+	out, err := worker.Execute(ctx, request)
+	if !errors.Is(err, rejected) || ctx.Err() != nil || !out.Accepted || out.Complete || out.Evidence == "" || calls != 1 {
+		t.Fatalf("callback did not return a terminal failure: accepted=%t complete=%t calls=%d evidence=%q err=%v context=%v", out.Accepted, out.Complete, calls, out.Evidence, err, ctx.Err())
+	}
+	if len(receipts) != 1 || receipts[0].TaskID != out.Evidence || receipts[0].Cost.Status != "failed" {
+		t.Fatalf("expected one matching failed SDK receipt, got %+v", receipts)
 	}
 }
 

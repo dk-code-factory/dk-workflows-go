@@ -284,9 +284,13 @@ const descriptionTitleRule = "The title must be exactly 'Return the requested an
 const descriptionBehaviorRule = "Preserve unrelated current body sections and independently substantiate the requested change."
 
 func (f *feedbackFixture) selectDescriptionContract() {
-	f.comments, f.reviews, f.inline = []any{}, []any{}, []any{}
+	f.reviews, f.inline = []any{}, []any{}
 	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
-	options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-pr-description", "instructions": descriptionTitleRule, "options": value.Map{"update_title": true, "update_body": true}, "behavior": value.Map{"default": value.Map{"override": descriptionBehaviorRule}}}, value.Map{"skill": "dk-workflows:dk-pr-publish"}}
+	options["finalizers"] = []any{
+		value.Map{"skill": "dk-workflows:dk-pr-description", "instructions": descriptionTitleRule, "options": value.Map{"update_title": true, "update_body": true}, "behavior": value.Map{"default": value.Map{"override": descriptionBehaviorRule}}},
+		value.Map{"skill": "dk-workflows:dk-pr-feedback-reply"},
+		value.Map{"skill": "dk-workflows:dk-pr-publish"},
+	}
 }
 
 func TestFeedbackItemsKeepCompleteLocationsAndStableIdentities(t *testing.T) {
@@ -459,44 +463,6 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 	}
 }
 
-func TestFeedbackFinalizersMetadataRefreshKeepsUnchangedReply(t *testing.T) {
-	if runParallelComponentProcess(t) {
-		return
-	}
-	f := newMetadataFeedbackFixture(t)
-	const section = "\n\nMaintainer context: preserve this current external detail.\n"
-	previous := f.x.f.semanticReport
-	f.x.f.semanticReport = func(id string, report value.Map) value.Map {
-		report = previous(id, report)
-		inputs := value.Obj(f.x.f.observed[id]["inputs"])
-		if !strings.HasSuffix(id, "/finalizer-verification") && inputs["description_feedback"] != nil && strings.Contains(value.String(value.Obj(inputs["description_current"])["body"]), section) {
-			value.Obj(report["fields"])["body"] = "Explain the completed implementation.\n\nFixes #7\n" + section
-		}
-		return report
-	}
-	status, err := f.x.f.run(nil)
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.edits != 1 || f.resolutions != 0 {
-		t.Fatal("initial unchanged-source metadata/reply publication missing", status["error"], err, f.replies, f.edits, f.resolutions)
-	}
-	calls := value.Obj(value.Clone(f.x.f.calls))
-	f.x.created["body"] = value.String(f.x.created["body"]) + section
-	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.edits != 2 || f.resolutions != 0 || !strings.Contains(value.String(f.x.created["body"]), section) {
-		t.Fatal("metadata refresh stranded unchanged reply or duplicated effects", status["error"], err, f.replies, f.edits, f.resolutions, f.x.created)
-	}
-	root := f.x.f.id + "/pr-iteration/own_pr/finalizers/"
-	for _, verification := range []string{"", "/finalizer-verification"} {
-		reply := root + "1/feedback-item/" + value.MustDigest("comments:101") + verification
-		if f.x.f.calls[reply] != value.Int(calls[reply]) {
-			t.Fatal("metadata refresh reran an unchanged semantic reply sibling", reply, calls[reply], f.x.f.calls[reply])
-		}
-		description := root + "0/work" + verification
-		if f.x.f.calls[description] != value.Int(calls[description])+1 {
-			t.Fatal("changed current metadata did not refresh description author and verifier", description, calls[description], f.x.f.calls[description])
-		}
-	}
-}
-
 func TestFeedbackFinalizersRebindRepliesAfterUnrelatedCommit(t *testing.T) {
 	if runParallelComponentProcess(t) {
 		return
@@ -647,14 +613,14 @@ func TestFeedbackFinalizersPreserveExternalDescriptionSections(t *testing.T) {
 		return report
 	}
 	status, err := f.x.f.run(nil)
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.edits != 1 {
-		t.Fatal("initial current-description publication failed", status["error"], err, f.edits)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.edits != 1 || f.replies != 1 {
+		t.Fatal("initial description and reply publication failed", status["error"], err, f.edits, f.replies)
 	}
 	calls := value.Obj(value.Clone(f.x.f.calls))
 	f.x.created["body"] = value.String(f.x.created["body"]) + section
 	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
-	if err != nil || iterationReport(status)["iteration_complete"] != true || !strings.Contains(value.String(f.x.created["body"]), section) || f.edits != 2 {
-		t.Fatal("metadata-only refresh erased unrelated current body content", status["error"], err, f.x.created, f.edits)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || !strings.Contains(value.String(f.x.created["body"]), section) || f.edits != 2 || f.replies != 1 {
+		t.Fatal("metadata refresh lost external body content or resent the reply", status["error"], err, f.x.created, f.edits, f.replies)
 	}
 	producer := f.x.f.id + "/pr-iteration/own_pr/finalizers/0/work"
 	for _, suffix := range []string{"", "/finalizer-verification"} {
@@ -665,8 +631,8 @@ func TestFeedbackFinalizersPreserveExternalDescriptionSections(t *testing.T) {
 	}
 	calls = value.Obj(value.Clone(f.x.f.calls))
 	status, err = f.x.f.run(&tasks.Continuation{})
-	if err != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, f.x.f.calls) || f.edits != 2 {
-		t.Fatal("own description effect did not converge on unchanged restart", status["error"], err, calls, f.x.f.calls, f.edits)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || !value.Equal(calls, f.x.f.calls) || f.edits != 2 || f.replies != 1 {
+		t.Fatal("description and reply publication did not converge on unchanged restart", status["error"], err, calls, f.x.f.calls, f.edits, f.replies)
 	}
 	checkHistoricalDescriptionOriginals(t, f)
 	if verifiedContracts != 2 {

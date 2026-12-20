@@ -34,7 +34,15 @@ independent verification, actionable findings and private reply omission without
 creating a development request or PR. The proof-service fixture uses the actual
 managed store, captures and receipt validation with an in-memory semantic worker.
 It checks reopen/reuse, immutable originals, retained allowances, scoped freshness
-and mismatched producer/verifier proofs directly.
+and mismatched producer/verifier proofs directly. It uses current PR metadata
+from a fake API to check that a description edit refreshes its proof while an
+unchanged reply keeps its original proof. The publication fixture checks that
+the refreshed description preserves the external edit and that the existing
+reply is not sent again.
+
+Test SDK callback failures through `SDKWorker` with an injected backend and
+tool. Managed broker tests separately check that rejected file effects do not
+enter the effect journal.
 
 Real temporary files, local Git repositories and child processes belong in the
 component that owns those contracts. For example, the publication journal tests
