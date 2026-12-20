@@ -2,7 +2,9 @@ package workflow
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -117,8 +119,8 @@ func TestDecisionWorkflowResumesRetainedPinBeforeLiveTip(t *testing.T) {
 
 func TestContextAdmissionCountsArgumentsResponsesAndCancels(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
 	b := &DeliveryBudget{cancel: cancel}
 	var calls atomic.Int32
 	tool := b.Wrap(agents.Tool{Name: "proof", Execute: func(context.Context, json.RawMessage) (any, error) {
@@ -128,27 +130,155 @@ func TestContextAdmissionCountsArgumentsResponsesAndCancels(t *testing.T) {
 	for ctx.Err() == nil {
 		_, _ = tool.Execute(ctx, json.RawMessage(`{}`))
 	}
-	if calls.Load() > 8 {
-		t.Fatal("tool output bypassed cumulative limit", calls.Load())
+	if calls.Load() > 8 || !errors.Is(context.Cause(ctx), errDeliveryContextExhausted) {
+		t.Fatal("tool output bypassed cumulative limit or lost the cause", calls.Load(), context.Cause(ctx))
 	}
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel2()
+	ctx2, cancel2 := context.WithCancelCause(context.Background())
+	defer cancel2(nil)
 	b2 := &DeliveryBudget{cancel: cancel2}
 	tool = b2.Wrap(agents.Tool{Name: "proof", Execute: func(context.Context, json.RawMessage) (any, error) {
 		t.Fatal("oversized arguments reached collector")
 		return nil, nil
 	}})
-	if _, err := tool.Execute(ctx2, json.RawMessage(strings.Repeat("a", decisions.MaxContext))); err == nil || ctx2.Err() == nil {
-		t.Fatal("oversized input admitted")
+	if _, err := tool.Execute(ctx2, json.RawMessage(strings.Repeat("a", decisions.MaxContext))); !errors.Is(err, errDeliveryContextExhausted) ||
+		!errors.Is(context.Cause(ctx2), errDeliveryContextExhausted) {
+		t.Fatal("oversized input admitted or lost the cause", err, context.Cause(ctx2))
 	}
-	ctx3, cancel3 := context.WithCancel(context.Background())
-	defer cancel3()
+	ctx3, cancel3 := context.WithCancelCause(context.Background())
+	defer cancel3(nil)
 	b3 := &DeliveryBudget{cancel: cancel3}
 	tool = b3.Wrap(agents.Tool{Name: "proof", Execute: func(context.Context, json.RawMessage) (any, error) {
 		return strings.Repeat("a", decisions.PageBytes), nil
 	}})
-	if _, err := tool.Execute(ctx3, json.RawMessage(`{}`)); err == nil || ctx3.Err() == nil {
-		t.Fatal("oversized serialized response admitted")
+	if result, err := tool.Execute(ctx3, json.RawMessage(`{}`)); result != nil || !errors.Is(err, errDeliveryPageTooLarge) ||
+		!errors.Is(context.Cause(ctx3), errDeliveryPageTooLarge) {
+		t.Fatal("oversized serialized response admitted or lost the cause", err, context.Cause(ctx3))
+	}
+}
+
+func TestVerifyUsesExactStatementAndRetainsDeliveryFailure(t *testing.T) {
+	t.Parallel()
+	for _, toolName := range []string{"read_decision_statement", "read_decision_proof"} {
+		t.Run(toolName, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			checkout := t.TempDir()
+			store, err := decisions.New(loc, "github.com/o/r", checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const quote = "Keep the fixture marker unchanged."
+			statement := quote + "\n" + strings.Repeat("Scoped rationale.\n", 200)
+			raw, err := value.Canonical(value.Map{"body": statement, "metadata": strings.Repeat("x", 16*1024)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := store.Capture(ctx, decisions.Source{ID: "captured-pr", Kind: "maintainer",
+				Author: "github:1", CheckedAt: "2026-12-11T12:00:00Z"}, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const partial = "Reading the assigned proof."
+			var native agents.Result
+			worker := &SDKWorker{Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(ctx context.Context, request agents.Request) (agents.Response, error) {
+					if !strings.Contains(request.Agent.Instructions, "first call read_decision_statement with the exact captured source ID and offset 0") ||
+						!strings.Contains(request.Agent.Instructions, "Follow next_offset until you have read the complete statement") ||
+						!strings.Contains(request.Agent.Instructions, "cite that same source ID and quote a relevant exact excerpt") ||
+						!strings.Contains(request.Agent.Instructions, "Use read_decision_proof when the raw captured content or metadata is material") {
+						return agents.Response{}, fmt.Errorf("missing exact verification proof instructions")
+					}
+					var tool agents.Tool
+					for _, offered := range request.Agent.Tools {
+						if offered.Name == toolName {
+							tool = offered
+							break
+						}
+					}
+					if tool.Execute == nil {
+						return agents.Response{}, fmt.Errorf("missing %s", toolName)
+					}
+					var read strings.Builder
+					offset := 0
+					for range 32 {
+						args, _ := value.Canonical(value.Map{"id": source.ID, "offset": offset})
+						result, err := tool.Execute(ctx, args)
+						if err != nil {
+							if toolName == "read_decision_proof" && errors.Is(err, errDeliveryContextExhausted) && result == nil {
+								// The native transport may lose the tool refusal itself.
+								return agents.Response{Text: partial}, ctx.Err()
+							}
+							return agents.Response{}, err
+						}
+						page := value.Obj(result)
+						offset = value.Int(page["next_offset"])
+						if toolName == "read_decision_proof" {
+							continue
+						}
+						if page["original_sha256"] != source.SHA256 || page["statement_sha256"] != value.Hash([]byte(statement)) ||
+							!value.Equal(page["source"], source) {
+							return agents.Response{}, fmt.Errorf("statement detached from captured proof")
+						}
+						text, err := base64.StdEncoding.DecodeString(value.String(page["data"]))
+						if err != nil {
+							return agents.Response{}, err
+						}
+						read.Write(text)
+						if offset != 0 {
+							continue
+						}
+						if read.String() != statement {
+							return agents.Response{}, fmt.Errorf("statement was truncated")
+						}
+						report, err := value.Canonical(value.Map{"complete": true, "summary": "Checked the captured rationale.",
+							"supported": true, "explanation": "The exact statement supports keeping the marker.",
+							"sources": []string{source.ID}, "authority_source": source.ID, "authority_quote": quote})
+						return agents.Response{Structured: report}, err
+					}
+					return agents.Response{}, fmt.Errorf("proof reading did not complete or stop within the limit")
+				}),
+				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
+			}
+			investigator := DecisionInvestigator{Base: worker, Store: store, Locations: loc, Directory: checkout}
+			input := value.Map{"decision": value.Map{"id": "fixture-marker"}, "proof_handles": []string{source.ID}}
+			report, err := investigator.Investigate(ctx, "verify", input)
+			if toolName == "read_decision_statement" {
+				if err != nil || report["complete"] != true || report["authority_source"] != source.ID || report["authority_quote"] != quote {
+					t.Fatal("exact statement verification failed", report, err)
+				}
+				return
+			}
+			if !errors.Is(err, errDeliveryContextExhausted) || ctx.Err() != nil || report != nil ||
+				native.Cost.Status != "cancelled" || native.Text != partial || native.TaskID == "" {
+				t.Fatal("expected the failed child to retain its SDK receipt and controller cause", report, err, ctx.Err(), native)
+			}
+			repoTasks, err := tasks.NewRepository(loc, store.Repository, checkout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := repoTasks.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := tasks.Key(repoTasks.Subject, investigationID("verify", input), config.RepoDecisions, value.Map{})
+			entry := value.Obj(value.Obj(manifest["entries"])[key])
+			saved, err := repoTasks.Saved(entry)
+			normalized := value.Obj(saved["normalized"])
+			diagnostic := value.Obj(normalized["delivery_diagnostic"])
+			nativeDiagnostic := value.Obj(value.Obj(saved["native_execution"])["diagnostic"])
+			if err != nil || entry["claim"] != nil || saved["status"] != "failed" || normalized["complete"] != false ||
+				nativeDiagnostic["code"] != "incomplete_invocation" ||
+				!value.Equal(diagnostic, value.Map{"code": errDeliveryContextExhausted.code, "message": errDeliveryContextExhausted.message}) {
+				t.Fatal("attempt did not retain both diagnostics", err, diagnostic, nativeDiagnostic)
+			}
+			receipt, err := storage.Read(filepath.Join(filepath.Dir(repoTasks.Root), "native-results", native.TaskID+".json"))
+			rawResult, marshalErr := json.Marshal(native)
+			want, parseErr := value.Object(rawResult)
+			if err != nil || marshalErr != nil || parseErr != nil || !value.Equal(receipt["result"], want) {
+				t.Fatal("diagnostic altered the immutable native receipt", err, marshalErr, parseErr)
+			}
+		})
 	}
 }
 
