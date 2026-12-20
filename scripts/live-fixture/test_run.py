@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from run import (Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, OPERATION,
+from run import (Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
                  admit, private_object, read, save, verify_development, verify_document_retry,
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
 
@@ -41,6 +41,18 @@ class FixtureTests(unittest.TestCase):
             exercise = Exercise(self.args, config, model)
         self.assertTrue({"OPENAI_API_KEY", "GIT_CONFIG_COUNT"}.isdisjoint(exercise.env))
         self.assertTrue(Path(exercise.env["XDG_STATE_HOME"]).is_relative_to(self.args.root))
+
+    def test_managed_ci_uses_normal_git_config_lookup_in_private_home(self):
+        self.args.scenario = "ci"
+        with patch.dict("run.os.environ", {"GIT_CONFIG": "/outside", "GIT_CONFIG_GLOBAL": "/outside"}, clear=True):
+            exercise = Exercise(self.args, self.config, "gpt-fixture")
+        self.assertFalse(any(key.startswith("GIT_CONFIG") for key in exercise.env))
+        self.assertEqual(exercise.gitconfig, Path(exercise.env["HOME"]) / ".gitconfig")
+        with patch.object(exercise, "command", return_value="system\0filter.lfs.required\ntrue\0"):
+            exercise.check_system_git_config()
+        with patch.object(exercise, "command", return_value="system\0credential.helper\nexternal\0"):
+            with self.assertRaisesRegex(FixtureError, "isolated Git settings"):
+                exercise.check_system_git_config()
 
     def test_shared_settings_pin_only_scenarios_with_existing_prs(self):
         here = Path(__file__).resolve().parent
@@ -75,6 +87,22 @@ class FixtureTests(unittest.TestCase):
             exercise.start("key", "example", "fixture")
         self.assertEqual(exercise.client.tool.call_count, 1)
         self.assertEqual(private_object(exercise.state_path)["workflows"]["key"], {"state": "start-intent"})
+
+    def test_rejected_start_retains_redacted_diagnostic_without_replay(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        exercise.cell.mkdir(parents=True, mode=0o700)
+        exercise.state = {"workflows": {}, "evidence": {}}
+        exercise.env["GH_TOKEN"] = "private-fixture-token"
+        exercise.client = Mock()
+        exercise.client.tool.side_effect = FixtureRPCError("start_workflow", [
+            {"type": "text", "text": "Denied private-fixture-token"}])
+        with self.assertRaisesRegex(FixtureError, "reported an error"):
+            exercise.start("key", "example", "fixture")
+        with self.assertRaisesRegex(FixtureError, "no confirmed ID"):
+            exercise.start("key", "example", "fixture")
+        exercise.client.tool.assert_called_once()
+        evidence = private_object(exercise.state_path)["evidence"]["start_error"]
+        self.assertEqual(evidence, {"assignment": "key", "response": "Denied [redacted]"})
 
     def test_standalone_uses_scenario_deadline_and_retains_timeout(self):
         exercise = Exercise(self.args, self.config, "gpt-fixture")

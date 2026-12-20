@@ -44,6 +44,12 @@ class FixtureError(Exception):
     pass
 
 
+class FixtureRPCError(FixtureError):
+    def __init__(self, name, content):
+        super().__init__(f"MCP {name} reported an error. Inspect private workflow status.")
+        self.content = content
+
+
 def require(condition, message):
     if not condition:
         raise FixtureError(message)
@@ -171,7 +177,8 @@ class MCP:
 
     def tool(self, name, **args):
         result = self.request("tools/call", {"name": name, "arguments": args})
-        require(not result.get("isError"), f"MCP {name} reported an error. Inspect private workflow status.")
+        if result.get("isError"):
+            raise FixtureRPCError(name, result.get("content"))
         require(isinstance(result.get("structuredContent"), dict), f"MCP {name} returned no structured result.")
         return result["structuredContent"]
 
@@ -213,10 +220,17 @@ class Exercise:
         }.items():
             self.env[name] = str(self.cell / subdir)
         self.env.update({
-            "DK_LIVE_FIXTURE_CELL": str(self.cell), "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": str(self.cell / "gitconfig"), "GIT_TERMINAL_PROMPT": "0",
+            "DK_LIVE_FIXTURE_CELL": str(self.cell), "GIT_TERMINAL_PROMPT": "0",
             "GH_PROMPT_DISABLED": "1", "GOTOOLCHAIN": "local",
         })
+        if args.scenario == "ci":
+            # Production managed workspaces refuse all GIT_CONFIG_* routing
+            # overrides. Use Git's ordinary lookup in the isolated HOME.
+            self.gitconfig = self.cell / "home/.gitconfig"
+            self.env["GIT_ATTR_NOSYSTEM"] = "1"
+        else:
+            self.gitconfig = self.cell / "gitconfig"
+            self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.gitconfig))
         if args.scenario == "sources":
             registry = Path(config.get("registry", ""))
             require(registry.is_absolute(), "Use an absolute private integration registry.")
@@ -284,7 +298,9 @@ class Exercise:
         marker = self.github(f"repos/{self.slug}/contents/live-fixture.json?ref={self.config['fixture_revision']}")
         require(json.loads(base64.b64decode(marker["content"])) == {"version": 1, "purpose": TAG},
                 "The pinned revision does not identify the dedicated fixture.")
-        gitconfig = Path(self.env["GIT_CONFIG_GLOBAL"])
+        gitconfig = self.gitconfig
+        if self.args.scenario == "ci":
+            self.check_system_git_config()
         if not gitconfig.exists():
             gitconfig.touch(mode=0o600, exist_ok=False)
             self.command("git", "config", "--global", "credential.https://github.com.helper", "!gh auth git-credential")
@@ -301,6 +317,17 @@ class Exercise:
         verify_fixture_checkout(self.checkout)
         if self.args.scenario == "ci":
             self.configure_ci()
+
+    def check_system_git_config(self):
+        # Only the stock Git LFS filter declarations are permitted here. They
+        # are inert in the fixture, which has no attributed files.
+        lfs_defaults = {"filter.lfs.smudge\ngit-lfs smudge -- %f", "filter.lfs.process\ngit-lfs filter-process",
+                        "filter.lfs.required\ntrue", "filter.lfs.clean\ngit-lfs clean -- %f"}
+        raw = self.command("git", "-C", self.env["HOME"], "config", "--null", "--show-scope", "--list")
+        fields = raw.removesuffix("\0").split("\0") if raw else []
+        require(len(fields) % 2 == 0 and all(scope == "global" or (scope == "system" and entry in lfs_defaults)
+                for scope, entry in zip(fields[::2], fields[1::2])),
+                "The managed fixture needs isolated Git settings and an unmodified system Git configuration.")
 
     def configure_ci(self):
         cfg = self.cell / "config/dk-workflows/v2/user.json"
@@ -400,13 +427,27 @@ class Exercise:
             return runs[key]["id"]
         runs[key] = {"state": "start-intent"}
         self.persist()
-        result = self.client.tool("start_workflow", skill="dk-workflows:" + skill, request=request,
-                                  directory=str(self.checkout), reuse_contract="dk-live-fixture-v1", **body)
+        try:
+            result = self.client.tool("start_workflow", skill="dk-workflows:" + skill, request=request,
+                                      directory=str(self.checkout), reuse_contract="dk-live-fixture-v1", **body)
+        except FixtureRPCError as err:
+            self.note("start_error", {"assignment": key, "response": self.redact_start_error(err.content)})
+            raise
         run = result.get("id", "")
         require(RUN.fullmatch(run), "The workflow's original ID is unavailable.")
         runs[key] = {"id": run, "state": result.get("state")}
         self.persist()
         return run
+
+    def redact_start_error(self, content):
+        if not isinstance(content, list):
+            return "No text diagnostic returned."
+        details = "\n".join(row["text"] for row in content[:4] if isinstance(row, dict) and
+                            row.get("type") == "text" and isinstance(row.get("text"), str))
+        for key, secret in self.env.items():
+            if secret and (key in {"GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} or key.startswith("DK_FIXTURE_")):
+                details = details.replace(secret, "[redacted]")
+        return details[:2048] or "No text diagnostic returned."
 
     def status(self, key, run, wait=True):
         tool = "wait_workflow" if wait else "workflow_status"
