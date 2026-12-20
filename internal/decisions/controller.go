@@ -474,23 +474,18 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 					if q.Text == "" {
 						return errors.New("empty investigation question")
 					}
-					q.ID = "q-" + value.MustDigest([]any{id, q.Text})[:24]
 					if q.Kind == "" {
 						q.Kind = "contradiction"
 					}
 					if q.Kind != "contradiction" && q.Kind != "intent" && q.Kind != "boundary" {
 						return errors.New("unknown investigation question kind")
 					}
-					q.Decisions = append(q.Decisions, id)
-					q.Rounds = 0
-					q.Disposition = ""
-					q.Answer = ""
-					q.Scope = nil
-					q.Source = ""
-					c.Coverage.Questions = append(c.Coverage.Questions, q)
+					questionID := retainCandidateQuestion(c, id, q)
 					if q.Kind == "contradiction" {
 						d.Status = "conflicting"
-						d.Conflicts = append(d.Conflicts, q.ID)
+						if !contains(d.Conflicts, questionID) {
+							d.Conflicts = append(d.Conflicts, questionID)
+						}
 					}
 				}
 				if phase == "reconcile" {
@@ -616,6 +611,40 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 		return nil
 	})
 }
+
+func retainCandidateQuestion(c *Catalog, owner string, proposed Question) string {
+	links := append(slices.Clone(proposed.Decisions), owner)
+	slices.Sort(links)
+	proofs := slices.Clone(proposed.Proofs)
+	slices.Sort(proofs)
+	q := Question{
+		Kind: proposed.Kind, Text: proposed.Text,
+		Decisions: slices.Compact(links), Proofs: slices.Compact(proofs),
+	}
+	base := "q-" + value.MustDigest([]any{owner, q.Text})[:24]
+	q.ID = base
+	// Older question IDs only bind owner and text. Keep those IDs for exact
+	// repeats and give different evidence or classifications their own ID.
+	distinct := "q-" + value.MustDigest([]any{owner, q.Kind, q.Text, q.Decisions, q.Proofs})
+	for _, retained := range c.Coverage.Questions {
+		if retained.ID != base && retained.ID != distinct {
+			continue
+		}
+		retainedLinks := slices.Clone(retained.Decisions)
+		slices.Sort(retainedLinks)
+		retainedProofs := slices.Clone(retained.Proofs)
+		slices.Sort(retainedProofs)
+		if retained.Kind == q.Kind && retained.Text == q.Text &&
+			slices.Equal(slices.Compact(retainedLinks), q.Decisions) &&
+			slices.Equal(slices.Compact(retainedProofs), q.Proofs) {
+			return retained.ID
+		}
+		q.ID = distinct
+	}
+	c.Coverage.Questions = append(c.Coverage.Questions, q)
+	return q.ID
+}
+
 func areaContext(c Catalog) []value.Map {
 	ids := []string{}
 	for id := range c.Areas {

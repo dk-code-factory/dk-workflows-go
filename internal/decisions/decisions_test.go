@@ -660,7 +660,7 @@ func TestReconciliationReverifiesItsNewSupersession(t *testing.T) {
 	}
 }
 
-func TestReconciliationReceivesRetainedConflictWithoutSettlingIt(t *testing.T) {
+func TestVerifyAndReconcileRetainOneConflictWithoutSettlingIt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s, _ := fixture(t)
@@ -671,32 +671,34 @@ func TestReconciliationReceivesRetainedConflictWithoutSettlingIt(t *testing.T) {
 	git(t, dir, "config", "user.name", "Fixture")
 	git(t, dir, "config", "user.email", "fixture@example.test")
 	git(t, dir, "commit", "--allow-empty", "-m", "fixture")
-	r := Controller{Store: s, Directory: dir, Budget: 4}
+	r := Controller{Store: s, Directory: dir, Budget: 5}
 	if _, err := r.Inventory(ctx, "HEAD"); err != nil {
 		t.Fatal(err)
 	}
 	d := decision("fixture-round", scoped("src"))
-	d.Status, d.Verification = "conflicting", "assessment-retained"
-	conflict := Question{ID: "q-retained", Kind: "contradiction", Text: "Does the fixture round run on every pull request head?", Decisions: []string{d.ID}, Proofs: []string{workflowProof.ID, testProof.ID}}
-	d.Conflicts = []string{conflict.ID}
+	reported := Question{Kind: "contradiction", Text: "Does the fixture round run on every pull request head?", Decisions: []string{d.ID}, Proofs: []string{workflowProof.ID, testProof.ID}}
+	conflict := reported
+	conflict.ID = "q-" + value.MustDigest([]any{d.ID, reported.Text})[:24]
 	related := decision("fixture-runner", scoped("src"))
 	put(t, s, d)
 	put(t, s, related)
 	if _, err := s.Update(ctx, "", func(c *Catalog) error {
-		c.Coverage.Candidates[d.ID] = "reconcile"
+		c.Coverage.Candidates[d.ID] = "verify"
 		c.Coverage.Candidates[related.ID] = "accepted"
-		c.Assessments[d.Verification] = Assessment{Decision: d.ID, Supported: true, Subject: AssessmentSubject(d)}
 		c.Coverage.Questions = []Question{
-			conflict,
 			{ID: "q-unrelated", Kind: "intent", Text: "What originally motivated this choice?", Decisions: []string{d.ID}, Disposition: "investigated", Answer: "unrelated resolution"},
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	reconciles, boundaries := 0, 0
+	verifies, reconciles, boundaries := 0, 0, 0
 	r.Worker = investigatorFunc(func(_ context.Context, phase string, input value.Map) (value.Map, error) {
 		switch phase {
+		case "verify":
+			verifies++
+			return value.Map{"supported": true, "explanation": "Code supports the constraint.",
+				"execution_evidence": "verify-receipt", "questions": []any{reported}}, nil
 		case "reconcile":
 			reconciles++
 			want := []value.Map{{"id": conflict.ID, "kind": conflict.Kind, "text": conflict.Text, "decisions": conflict.Decisions, "proofs": conflict.Proofs, "disposition": ""}}
@@ -706,7 +708,7 @@ func TestReconciliationReceivesRetainedConflictWithoutSettlingIt(t *testing.T) {
 			if !value.Equal(input["connected_candidates"], []value.Map{{"id": related.ID, "scope": related.Scope.Statement, "constraint": related.Constraint, "proofs": related.Sources}}) || input["more_connected"] != false {
 				t.Fatalf("retained conflict changed the connected candidates: %v", input)
 			}
-			return value.Map{"questions": []any{}}, nil
+			return value.Map{"questions": []any{reported}}, nil
 		case "boundary":
 			boundaries++
 			assigned := input["question"].(Question)
@@ -720,11 +722,47 @@ func TestReconciliationReceivesRetainedConflictWithoutSettlingIt(t *testing.T) {
 		}
 	})
 	c, err := r.Bootstrap(ctx, "HEAD")
-	if err == nil || !strings.Contains(err.Error(), "unresolved decision question "+conflict.ID) || reconciles != 1 || boundaries != 3 || c.Coverage.Complete {
-		t.Fatalf("contradiction gate changed: reconciles=%d boundaries=%d coverage=%+v err=%v", reconciles, boundaries, c.Coverage, err)
+	if err == nil || !strings.Contains(err.Error(), "unresolved decision question "+conflict.ID) || verifies != 1 || reconciles != 1 || boundaries != 3 || c.Coverage.Complete {
+		t.Fatalf("contradiction gate changed: verifies=%d reconciles=%d boundaries=%d coverage=%+v err=%v", verifies, reconciles, boundaries, c.Coverage, err)
 	}
 	conflict.Rounds = 3
-	if len(c.Coverage.Questions) != 2 || !value.Equal(c.Coverage.Questions[0], conflict) || !value.Equal(c.Sources[workflowProof.ID], workflowProof) || !value.Equal(c.Sources[testProof.ID], testProof) {
+	if len(c.Coverage.Questions) != 2 || !value.Equal(c.Coverage.Questions[1], conflict) || !value.Equal(c.Sources[workflowProof.ID], workflowProof) || !value.Equal(c.Sources[testProof.ID], testProof) {
 		t.Fatal("reconciliation changed retained questions or captured proof", c.Coverage.Questions)
+	}
+	history := c.Decisions[d.ID]
+	if latest := history[len(history)-1]; latest.Status != "conflicting" || !value.Equal(latest.Conflicts, []string{conflict.ID}) {
+		t.Fatal("reconciliation duplicated or dropped an active conflict", latest)
+	}
+}
+
+func TestCandidateQuestionKeepsSavedStateAndSeparatesDifferentEvidence(t *testing.T) {
+	t.Parallel()
+	const owner = "d-candidate"
+	saved := Question{
+		Kind: "contradiction", Text: "Can this operation use the other path?",
+		Decisions: []string{owner, owner}, Proofs: []string{"proof-z", "proof-a"},
+		Rounds: 3, Disposition: "user_resolved", Source: "user-proof", Answer: "Keep this path.",
+		Scope: &Scope{Statement: "Only the original path"}, Governing: "retained",
+	}
+	saved.ID = "q-" + value.MustDigest([]any{owner, saved.Text})[:24]
+	c := Catalog{Coverage: Coverage{Questions: []Question{saved}}}
+	proposal := Question{Kind: saved.Kind, Text: saved.Text, Proofs: []string{"proof-a", "proof-z", "proof-a"}}
+	if id := retainCandidateQuestion(&c, owner, proposal); id != saved.ID || !value.Equal(c.Coverage.Questions, []Question{saved}) {
+		t.Fatal("an exact repeat changed the recorded resolution or its progress", c.Coverage.Questions)
+	}
+	proposal.Proofs = []string{"proof-new"}
+	distinct := retainCandidateQuestion(&c, owner, proposal)
+	if distinct == saved.ID || retainCandidateQuestion(&c, owner, proposal) != distinct || len(c.Coverage.Questions) != 2 {
+		t.Fatal("different evidence erased a material question or was duplicated", c.Coverage.Questions)
+	}
+	next := c.Coverage.Questions[1]
+	if next.Kind != saved.Kind || next.Rounds != 0 || next.Disposition != "" || !value.Equal(next.Decisions, []string{owner}) ||
+		!value.Equal(next.Proofs, proposal.Proofs) || !value.Equal(c.Coverage.Questions[0], saved) {
+		t.Fatal("a different question inherited unrelated resolution or lost evidence", c.Coverage.Questions)
+	}
+	proposal.Kind = "intent"
+	intent := retainCandidateQuestion(&c, owner, proposal)
+	if intent == distinct || retainCandidateQuestion(&c, owner, proposal) != intent || len(c.Coverage.Questions) != 3 {
+		t.Fatal("an intent question overwrote or duplicated a material contradiction", c.Coverage.Questions)
 	}
 }

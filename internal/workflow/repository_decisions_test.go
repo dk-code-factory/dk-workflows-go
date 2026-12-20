@@ -615,6 +615,9 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 						required = append(required, "completed inspection may find no authoritative source", "unproven intent provisional",
 							"material unresolved questions as typed objects", "Set complete=false if required evidence is inaccessible", "material report is unfinished")
 					}
+					required = append(required, "two supported claims that cannot both hold for the same subject and applicable scope",
+						"Different labels for compatible roles can both be correct", "kind=intent for unresolved historical rationale",
+						"kind=boundary for uncertain applicability")
 					for _, phrase := range required {
 						if !strings.Contains(request.Agent.Instructions, phrase) {
 							return agents.Response{}, fmt.Errorf("missing %s instruction %q", tc.phase, phrase)
