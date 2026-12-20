@@ -359,6 +359,155 @@ func TestVerificationProofKeepsLegacyAndStaleSourceAccess(t *testing.T) {
 	}
 }
 
+func TestInvestigatorRoutesReconciliationAndMaintenanceProof(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	directory := t.TempDir()
+	store, err := decisions.New(loc, "github.com/o/r", directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pr = "https://github.com/o/r/pull/1"
+	const statement = "Keep the declared marker stable across code changes."
+	const comment = "This applies to the synthetic test fixture."
+	pull := value.Map{"number": 1, "html_url": pr, "title": "Fixture contract", "body": statement,
+		"state": "open", "user": value.Map{"id": 42}, "fixture_metadata": strings.Repeat("x", 19*1024),
+		"head": value.Map{"sha": "head", "ref": "topic", "repo": value.Map{"full_name": "o/r"}},
+		"base": value.Map{"sha": "base", "ref": "main", "repo": value.Map{"full_name": "o/r"}}}
+	discussion := value.Map{"id": 101, "body": comment, "html_url": pr + "#issuecomment-101", "user": value.Map{"id": 42}}
+	api := decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+		switch {
+		case path == "repos/o/r/pulls/1":
+			return pull, nil
+		case path == "repos/o/r/git/ref/heads/main":
+			return value.Map{"object": value.Map{"sha": "target"}}, nil
+		case strings.HasPrefix(path, "repos/o/r/issues/1/comments?"):
+			return []any{discussion}, nil
+		case strings.Contains(path, "/reviews?") || strings.HasPrefix(path, "repos/o/r/pulls/1/comments?"):
+			return []any{}, nil
+		case path == "graphql":
+			return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": pr, "headRefOid": "head", "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}}}}}, nil
+		default:
+			return nil, fmt.Errorf("unexpected fixture request %s %s", method, path)
+		}
+	})
+	collector := decisions.Evidence{Store: store, API: api}
+	index, err := collector.Pull(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := store.Read("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pullSource decisions.Source
+	for _, src := range catalog.Sources {
+		if src.Endpoint == "repos/o/r/pulls/1" {
+			pullSource = src
+		}
+	}
+	const connectedCode = `{"body":"literal bytes in a pinned file"}`
+	code, err := store.Capture(ctx, decisions.Source{ID: "connected-code", Kind: "code", Path: "fixture.json", Author: "git-blob", CheckedAt: "2026-12-11T12:00:00Z"}, []byte(connectedCode))
+	if err != nil || pullSource.ID == "" {
+		t.Fatal("missing captured input", err)
+	}
+	for _, phase := range []string{"reconcile", "maintenance"} {
+		t.Run(phase, func(t *testing.T) {
+			input := value.Map{"pr": pr, "source": index["source"]}
+			if phase == "reconcile" {
+				input = value.Map{"decision": value.Map{"id": "fixture-contract"}, "proof_handles": []string{pullSource.ID},
+					"connected_candidates": []value.Map{{"id": "connected", "proofs": []string{code.ID}}}}
+			}
+			worker := &SDKWorker{Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(ctx context.Context, request agents.Request) (agents.Response, error) {
+					payload, err := value.Object([]byte(request.Prompt))
+					if err != nil {
+						return agents.Response{}, err
+					}
+					assigned := value.Obj(payload["inputs"])
+					var proof agents.Tool
+					for _, tool := range request.Agent.Tools {
+						if tool.Name == "read_decision_proof" {
+							proof = tool
+							break
+						}
+					}
+					if proof.Execute == nil {
+						return agents.Response{}, errors.New("missing investigator proof tool")
+					}
+					read := func(id string, raw bool) ([]byte, value.Map, error) {
+						args := value.Map{"id": id, "offset": 0}
+						if raw {
+							args["raw"] = true
+						}
+						data, _ := value.Canonical(args)
+						observation, err := proof.Execute(ctx, data)
+						if err != nil {
+							return nil, nil, err
+						}
+						page := value.Obj(observation)
+						if page["next_offset"] != nil {
+							return nil, page, errors.New("small assigned proof exceeded one page")
+						}
+						data, err = base64.StdEncoding.DecodeString(value.String(page["data"]))
+						return data, page, err
+					}
+					var handles []string
+					if phase == "maintenance" {
+						if !strings.Contains(request.Agent.Instructions, `read_decision_proof({"id":"<inputs.source>","offset":0,"raw":true})`) {
+							return agents.Response{}, errors.New("maintenance did not request the complete raw index")
+						}
+						id := value.String(assigned["source"])
+						raw, rawPage, rawErr := read(id, true)
+						projected, defaultPage, defaultErr := read(id, false)
+						conversation, parseErr := value.Object(raw)
+						indexed := value.List(conversation["source_index"])
+						if rawErr != nil || defaultErr != nil || parseErr != nil || string(raw) != string(projected) ||
+							defaultPage["statement_sha256"] != nil || rawPage["statement_sha256"] != nil || value.Hash(raw) != index["sha256"] ||
+							conversation["complete"] != true || conversation["head"] != index["head"] ||
+							conversation["pr"] != pr || len(indexed) != 2 || indexed[0] != pullSource.ID || conversation["threads"] == nil {
+							return agents.Response{}, errors.New("maintenance lost raw conversation index or provenance")
+						}
+						handles = []string{pullSource.ID, value.String(indexed[1])}
+					} else {
+						primary := value.List(assigned["proof_handles"])
+						connected := value.List(assigned["connected_candidates"])
+						if len(primary) != 1 || len(connected) != 1 {
+							return agents.Response{}, errors.New("reconciliation lost its assigned or connected proof")
+						}
+						related := value.List(value.Obj(connected[0])["proofs"])
+						if len(related) != 1 {
+							return agents.Response{}, errors.New("reconciliation lost its connected proof handle")
+						}
+						handles = []string{value.String(primary[0]), value.String(related[0])}
+					}
+					body, page, err := read(handles[0], false)
+					if err != nil || string(body) != statement || page["original_sha256"] != pullSource.SHA256 || page["statement_sha256"] != value.Hash(body) {
+						return agents.Response{}, fmt.Errorf("GitHub statement projection incomplete: %v", err)
+					}
+					body, page, err = read(handles[1], false)
+					if phase == "maintenance" {
+						if err != nil || string(body) != comment || page["statement_sha256"] != value.Hash(body) {
+							return agents.Response{}, fmt.Errorf("indexed comment unavailable: %v", err)
+						}
+						return agents.Response{Structured: json.RawMessage(`{"complete":true,"summary":"Reviewed the conversation.","findings":[],"evidence":[],"candidates":[],"questions":[]}`)}, nil
+					}
+					if err != nil || string(body) != connectedCode || page["statement_sha256"] != nil || !value.Equal(page["source"], code) {
+						return agents.Response{}, fmt.Errorf("connected exact code proof unavailable: %v", err)
+					}
+					return agents.Response{Structured: json.RawMessage(`{"complete":true,"summary":"Reconciled the connected scope.","questions":[]}`)}, nil
+				}),
+			}
+			investigator := DecisionInvestigator{Base: worker, Store: store, Locations: loc, Directory: directory}
+			report, err := investigator.Investigate(ctx, phase, input)
+			if err != nil || report["complete"] != true || value.List(report["questions"]) == nil {
+				t.Fatal("investigation proof route did not produce a valid phase report", phase, report, err)
+			}
+		})
+	}
+}
+
 func TestDecisionInvocationPolicyAndAdmission(t *testing.T) {
 	t.Parallel()
 	loc := storage.Locations{Home: t.TempDir()}
