@@ -1730,8 +1730,11 @@ or live execution semantics. See [testing](docs/testing.md).
 Every top-level test participates in the parallel scheduler; independent table
 cases own their fixtures and run in parallel too. Environment-changing feedback
 components run in isolated children with parallel parents. Ordered actions within
-one retained-state component remain ordered. An AST check enforces top-level
-parallel participation and rejects direct live SDK/GitHub adapter construction.
+one retained-state component remain ordered. `TestTestsRunInParallel` checks each
+top-level test's own parameter for a direct parallel call or the established
+isolated-process gate, including platform and build-tagged sources. Nested,
+conditional, deferred and goroutine calls do not satisfy the parent. The separate
+component architecture check rejects direct live SDK/GitHub adapter construction.
 The complete CI inventory remains selected, with obsolete parent exceptions
 removed from the shard planner. Test scheduling and controller decomposition
 create no durable state and claim no measured native API-dollar savings.
