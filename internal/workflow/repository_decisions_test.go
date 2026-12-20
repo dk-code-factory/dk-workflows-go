@@ -625,10 +625,11 @@ func TestClaudeCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T)
 func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 	t.Parallel()
 	const raw = `{"complete":true,"summary":"Inspected the applicable call path.","findings":[],"evidence":[],"settled":true,"explanation":"The pinned test covers this branch.","sources":["code-proof"]}`
+	const structured = `{"complete":true,"summary":"Inspected the applicable call path.","settled":true,"explanation":"The pinned test covers this branch.","sources":["code-proof"]}`
 	const prefix = "I finished checking the assigned boundary and its exact proof.\n\n"
 	for _, tc := range []struct {
-		name, text, wantError string
-		settled               bool
+		name, text, output, wantError string
+		claude, settled               bool
 	}{
 		{name: "prefaced settlement", text: prefix + "```json\n" + raw + "\n```", settled: true},
 		{name: "prefaced unresolved", text: prefix + strings.Replace(raw, `"settled":true`, `"settled":false`, 1)},
@@ -639,6 +640,17 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 		{name: "missing sources", text: prefix + strings.Replace(raw, `,"sources":["code-proof"]`, "", 1), wantError: "sources array"},
 		{name: "nonstring source", text: prefix + strings.Replace(raw, `["code-proof"]`, `[false]`, 1), wantError: "nonempty strings"},
 		{name: "multiple objects", text: prefix + raw + "\n" + raw, wantError: "structured report"},
+		{name: "Claude settlement ignores nonreport text", claude: true, text: "Proof commentary\n\n```yaml\nproof: first\n```\n\n" + raw, output: structured, settled: true},
+		{name: "Claude unresolved ignores contradictory text", claude: true, text: raw, output: strings.Replace(structured, `"settled":true`, `"settled":false`, 1)},
+		{name: "Claude incomplete despite valid text", claude: true, text: raw, output: `{"complete":false,"summary":"The required proof is unavailable."}`, wantError: "investigator incomplete"},
+		{name: "Claude missing structured result", claude: true, text: raw, wantError: "structured output"},
+		{name: "Claude structured result is not an object", claude: true, text: raw, output: `[]`, wantError: "structured output"},
+		{name: "Claude malformed structured verdict", claude: true, text: raw, output: strings.Replace(structured, `"settled":true`, `"settled":"true"`, 1), wantError: "structured output"},
+		{name: "Claude missing structured verdict", claude: true, text: raw, output: strings.Replace(structured, `"settled":true,`, "", 1), wantError: "settled boolean"},
+		{name: "Claude missing structured explanation", claude: true, text: raw, output: strings.Replace(structured, `"explanation":"The pinned test covers this branch.",`, "", 1), wantError: "nonempty explanation"},
+		{name: "Claude missing structured sources", claude: true, text: raw, output: strings.Replace(structured, `,"sources":["code-proof"]`, "", 1), wantError: "sources array"},
+		{name: "Claude oversize structured result", claude: true, text: raw, output: strings.Replace(structured, "Inspected the applicable call path.", strings.Repeat("x", decisions.PageBytes), 1), wantError: "output exceeds reserved 8 KB"},
+		{name: "Claude oversize raw text", claude: true, text: strings.Repeat("x", decisions.PageBytes+1), output: structured, wantError: "output exceeds reserved 8 KB"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -651,11 +663,20 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 			}
 			var calls atomic.Int32
 			var native agents.Result
+			provider := agents.Codex
+			var schema value.Map
+			if tc.claude {
+				provider = agents.Claude
+				schema = boundaryInvestigationOutputSchema()
+			}
 			base := &SDKWorker{
-				Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
-				Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
+				Provider: provider, Model: "fixture-model", Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
 					calls.Add(1)
-					return agents.Response{Text: tc.text}, nil
+					if !value.Equal(request.Agent.OutputSchema, schema) {
+						return agents.Response{}, fmt.Errorf("unexpected boundary output schema for %s", provider)
+					}
+					return agents.Response{Text: tc.text, Structured: json.RawMessage(tc.output)}, nil
 				}),
 				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
 			}
@@ -677,6 +698,12 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 			if err != nil || report["settled"] != tc.settled || report["execution_evidence"] != native.TaskID ||
 				report["explanation"] != "The pinned test covers this branch." || !value.Equal(report["sources"], []string{"code-proof"}) {
 				t.Fatal("boundary report did not retain the exact verdict and proof", report, err)
+			}
+			if tc.claude {
+				exact, err := value.Object([]byte(tc.output))
+				if err != nil || !value.Equal(value.Obj(receipt["result"])["structured"], exact) {
+					t.Fatal("SDK receipt differs from the original structured boundary output", err)
+				}
 			}
 			investigator.Start.ReuseOnly = true
 			reused, err := investigator.Investigate(ctx, "boundary", input)
