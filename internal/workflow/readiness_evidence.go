@@ -56,9 +56,9 @@ func (r *Runtime) readinessCheckpoints(ctx context.Context, iteration Outcome, p
 	return refs, err
 }
 
-func (r *Runtime) verifyReadinessCheckpoints(ctx context.Context, refs value.Map, prefix string) error {
+func (r *Runtime) verifyReadinessCheckpoints(ctx context.Context, refs value.Map, prefix string) ([]value.Map, error) {
 	if len(refs) == 0 {
-		return errors.New("selected iteration checkpoint references are unavailable")
+		return nil, errors.New("selected iteration checkpoint references are unavailable")
 	}
 	var selected []value.Map
 	err := r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
@@ -75,26 +75,34 @@ func (r *Runtime) verifyReadinessCheckpoints(ctx context.Context, refs value.Map
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var ciEvidence []value.Map
 	for _, row := range selected {
 		id := value.String(row["id"])
 		raw, err := r.Engine.Lifecycle.Outcome(row)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var accepted Outcome
 		if err = decodeOutcome(raw, &accepted); err != nil || accepted.ID != id || !outcomeSatisfied(accepted) {
-			return errors.Join(err, errors.New("selected iteration checkpoint no longer proves its outcome"))
+			return nil, errors.Join(err, errors.New("selected iteration checkpoint no longer proves its outcome"))
+		}
+		if accepted.LiveCheck == "ci" {
+			evidence := value.Obj(accepted.Report["ci"])
+			if !value.Text(evidence["head"]) || evidence["result"] != "success" {
+				return nil, errors.New("selected CI checkpoint lacks accepted current check evidence")
+			}
+			ciEvidence = append(ciEvidence, evidence)
 		}
 		consumed := value.Obj(row["consumed"])
 		if key := value.String(consumed["managed_key"]); key != "" {
 			if err = r.Effects.ValidateOriginal(key, value.Obj(row["native_result"]), value.String(consumed["completion_contract"])); err != nil {
-				return err
+				return nil, err
 			}
 		} else if consumed["native_receipt_required"] == true {
 			if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, id, accepted.NativeEvidence); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if ref := value.Obj(accepted.Report["finalizer_completion"]); value.Obj(ref["proof"]) != nil {
@@ -102,14 +110,14 @@ func (r *Runtime) verifyReadinessCheckpoints(ctx context.Context, refs value.Map
 			// immutable checkpoints. Current consumers are checked by the
 			// readiness projection, outside any semantic workflow execution.
 			if !value.Equal(ref["version"], 1) {
-				return errors.New("unrecognized original selected finalizer proof")
+				return nil, errors.New("unrecognized original selected finalizer proof")
 			}
 		}
 		if ref := value.Obj(value.Obj(accepted.Report["validation"])["execution_receipt"]); ref != nil {
 			if err = r.Effects.ValidateProjectExecutionReference(ctx, id, ref); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return ciEvidence, nil
 }

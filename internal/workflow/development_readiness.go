@@ -27,7 +27,7 @@ func (r *Runtime) readinessPublisher(guard func(context.Context, value.Map, gith
 	return publication.DraftPublisher{API: r.API, Repository: r.Repository, PR: r.PR, Guard: guard}
 }
 
-func (r *Runtime) readinessProjection(ctx context.Context, request Request, pin github.LifecyclePin, feedback bool) (value.Map, error) {
+func (r *Runtime) readinessProjection(ctx context.Context, request Request, pin github.LifecyclePin, feedback bool, checkpoints value.Map) (value.Map, error) {
 	if err := r.Workspace.Check(ctx, "publication"); err != nil {
 		return nil, err
 	}
@@ -58,8 +58,12 @@ func (r *Runtime) readinessProjection(ctx context.Context, request Request, pin 
 	}
 	var local any
 	if !ciMode {
+		calls, err := r.localFixValidationRequests(request)
+		if err != nil {
+			return nil, err
+		}
 		captures := []string{}
-		for _, selected := range localFixValidationRequests(request) {
+		for _, selected := range calls {
 			capture, err := r.captureValidation(context.WithValue(ctx, integrationRepairKey{}, true), selected)
 			if err != nil {
 				return nil, err
@@ -76,7 +80,11 @@ func (r *Runtime) readinessProjection(ctx context.Context, request Request, pin 
 	if err != nil {
 		return nil, err
 	}
-	checks, err := ci.ReadinessEvidence(snapshot, ciMode)
+	acceptedCI, err := r.verifyReadinessCheckpoints(ctx, checkpoints, request.ID)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := ci.ReadinessEvidence(snapshot, ciMode, acceptedCI...)
 	if err != nil {
 		if errors.Is(err, ci.ErrReadinessChecks) {
 			err = errors.Join(errReadinessStale, err)
@@ -276,11 +284,8 @@ func (r *Runtime) prepareReadinessTransition(ctx context.Context, request Reques
 			return err
 		}
 		if kind == publication.MarkReady {
-			if err := r.verifyReadinessCheckpoints(ctx, value.Obj(approved["checkpoints"]), request.ID); err != nil {
-				return err
-			}
 			proof := value.Obj(approved["proof"])
-			live, err := r.readinessProjection(ctx, request, current, value.Bool(proof["feedback"]))
+			live, err := r.readinessProjection(ctx, request, current, value.Bool(proof["feedback"]), value.Obj(approved["checkpoints"]))
 			if err != nil || !value.Equal(live, proof) {
 				return errors.Join(err, errors.New("current readiness obligations changed"))
 			}
@@ -366,26 +371,20 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 			if setupBlocked {
 				return Outcome{}, nil
 			}
-			live, proofErr := r.readinessProjection(ctx, child, pin, value.Bool(proof["feedback"]))
+			live, proofErr := r.readinessProjection(ctx, child, pin, value.Bool(proof["feedback"]), value.Obj(approved["checkpoints"]))
 			if proofErr != nil && !errors.Is(proofErr, errReadinessStale) {
 				return Outcome{}, proofErr
 			}
 			if proofErr == nil && value.Equal(live, proof) {
-				checkpointErr := r.verifyReadinessCheckpoints(ctx, value.Obj(approved["checkpoints"]), child.ID)
-				if checkpointErr != nil && !errors.Is(checkpointErr, errReadinessStale) {
-					return Outcome{}, checkpointErr
+				if err = github.RequireWriteAccess(ctx, r.API, pin.Pull); err != nil {
+					return Outcome{}, err
 				}
-				if checkpointErr == nil {
-					if err = github.RequireWriteAccess(ctx, r.API, pin.Pull); err != nil {
-						return Outcome{}, err
-					}
-					consume, err := r.readinessPolicy(ctx, child, original, pin, publication.MarkReady, expected, approved)
-					if err == nil {
-						err = consume(ctx)
-					}
-					if err == nil {
-						return r.retainReadyDevelopment(ctx, request, value.Map{"pr": r.PR}, op)
-					}
+				consume, err := r.readinessPolicy(ctx, child, original, pin, publication.MarkReady, expected, approved)
+				if err == nil {
+					err = consume(ctx)
+				}
+				if err == nil {
+					return r.retainReadyDevelopment(ctx, request, value.Map{"pr": r.PR}, op)
 				}
 			}
 		}
@@ -416,15 +415,8 @@ func (r *Runtime) resumePreparedReadiness(ctx context.Context, request Request, 
 		}
 		approved := value.Obj(req["approved"])
 		proof := value.Obj(approved["proof"])
-		live, err := r.readinessProjection(ctx, child, pin, value.Bool(proof["feedback"]))
+		live, err := r.readinessProjection(ctx, child, pin, value.Bool(proof["feedback"]), value.Obj(approved["checkpoints"]))
 		if errors.Is(err, errReadinessStale) || err == nil && !value.Equal(live, proof) {
-			continue
-		}
-		if err != nil {
-			return Outcome{}, err
-		}
-		err = r.verifyReadinessCheckpoints(ctx, value.Obj(approved["checkpoints"]), child.ID)
-		if errors.Is(err, errReadinessStale) {
 			continue
 		}
 		if err != nil {
@@ -471,7 +463,11 @@ func (r *Runtime) markDevelopmentReady(ctx context.Context, request, child Reque
 	if !pin.Pull.Draft {
 		return blocked, errors.New("readiness requires a verified open draft")
 	}
-	proof, err := r.readinessProjection(ctx, child, pin, out.reviewFeedback)
+	checkpoints, err := r.readinessCheckpoints(ctx, out, child.ID)
+	if err != nil {
+		return blocked, err
+	}
+	proof, err := r.readinessProjection(ctx, child, pin, out.reviewFeedback, checkpoints)
 	if err != nil || proof["revision"] != out.reviewRevision {
 		return blocked, errors.Join(err, errors.New("selected obligations changed before readiness"))
 	}
@@ -480,10 +476,6 @@ func (r *Runtime) markDevelopmentReady(ctx context.Context, request, child Reque
 		return blocked, err
 	}
 	journal, err := publication.New(r.Locations, r.Directory)
-	if err != nil {
-		return blocked, err
-	}
-	checkpoints, err := r.readinessCheckpoints(ctx, out, child.ID)
 	if err != nil {
 		return blocked, err
 	}

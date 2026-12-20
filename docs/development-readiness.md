@@ -13,8 +13,10 @@ target. A successful current-head reviewer, every selected task and finalizer,
 selected local validation or exact current CI attempts, and any applicable
 scoped decision must have acceptable evidence. Pending, missing, cancelled
 or skipped checks cannot release the gate. Local validation must succeed on the
-candidate bytes before the managed repair is committed and pushed. When remote
-checks are present, their current evidence also applies.
+candidate bytes before the managed repair is committed and pushed, including
+any local validation recipe selected by the fix plan. The fresh GitHub snapshot
+must still contain each check accepted by selected CI tasks on the same head
+and must observe at least their accepted workflow attempts.
 
 The readiness journal records immutable iteration and execution receipt
 references and a current GitHub observation. An answer authorizes its exact

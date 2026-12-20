@@ -73,6 +73,8 @@ def check(report_dir):
             "TestDevelopmentReadinessHeadMovesDuringMarkReady",
             "TestDevelopmentReadinessRequiresNewScopedAnswerAfterHeadChange",
             "TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork",
+            "TestDevelopmentReadinessRetainsSelectedLocalSuiteBeforePush",
+            "TestDevelopmentReadinessRetainsObservedCheckBeforeFirstMark",
             "TestFixCyclesHistoricalReviewCannotCompleteIteration",
             "TestFixCyclePublicationUsesCurrentReviewedHead",
             "TestFixCyclesHistoricalFindingsRepairAndResume",
