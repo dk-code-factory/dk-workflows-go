@@ -205,34 +205,52 @@ func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot
 }
 
 func (c *flakeCollector) currentProof(ctx context.Context, store *decisions.Store, catalog decisions.Catalog, records []decisions.Knowledge, job github.FlakeJob, current decisions.FlakeRun, test ci.NamedTest) (value.Map, error) {
-	var diagnostics []error
+	var diagnostic error
+	var receipt value.Map
+	issueReads := 0
 	for _, k := range records {
 		f := k.Flake.Evidence
 		if f.Workflow != job.Workflow || f.WorkflowID != job.WorkflowID || f.Job != job.Job || k.Flake.Test != test.Test || f.Signature != test.Signature {
 			continue
 		}
+		issueReads++
+		if issueReads > 16 {
+			return nil, errors.New("matching flake declarations exceed live verification bound")
+		}
 		until, _ := time.Parse(time.RFC3339, k.Freshness.ValidUntil)
 		from, _ := time.Parse(time.RFC3339, k.Freshness.ObservedAt)
 		if !c.now.Before(until) || c.now.Before(from) {
-			diagnostics = append(diagnostics, fmt.Errorf("%s has expired or invalid freshness; refresh flake evidence", k.ID))
+			diagnostic = fmt.Errorf("%s has expired or invalid freshness; refresh flake evidence", k.ID)
 			continue
 		}
 		scope, err := c.applies(ctx, *f, job.HeadRepository, job.Head)
 		if err != nil {
-			diagnostics = append(diagnostics, err)
+			diagnostic = err
 			continue
 		}
 		issue := c.issue(ctx, f.Issue)
 		if issue.err != nil {
-			diagnostics = append(diagnostics, issue.err)
+			diagnostic = issue.err
 			continue
+		}
+		for _, d := range issue.declarations {
+			if d.Flaky != nil && !*d.Flaky && flakeMaintainer(issue.data) &&
+				d.Workflow == f.Workflow && d.Job == f.Job && d.Test == test.Test && d.Signature == test.Signature {
+				contra := *f
+				contra.Revisions, contra.Version = d.Revisions, d.Version
+				if err := contra.Validate(); err == nil {
+					if _, err := c.applies(ctx, contra, job.HeadRepository, job.Head); err == nil {
+						return nil, errors.New("applicable maintainer declaration explicitly withdraws this flake")
+					}
+				}
+			}
 		}
 		digest := value.MustDigest(issue.data)
 		if !slices.ContainsFunc(k.Sources, func(ref string) bool {
 			s := catalog.Sources[ref]
 			return !s.Stale && s.ReplacedBy == "" && s.Endpoint == c.issueEndpoint(f.Issue) && s.SHA256 == digest && store.VerifyOriginalSource(s) == nil
 		}) {
-			diagnostics = append(diagnostics, errors.New("linked issue changed; refresh flake evidence"))
+			diagnostic = errors.New("linked issue changed; refresh flake evidence")
 			continue
 		}
 		for _, d := range issue.declarations {
@@ -241,17 +259,21 @@ func (c *flakeCollector) currentProof(ctx context.Context, store *decisions.Stor
 			}
 			fresh, err := c.prove(ctx, f.Issue, d, issue.data)
 			if err != nil || value.MustDigest(fresh) != value.MustDigest(f) {
-				diagnostics = append(diagnostics, errors.Join(err, errors.New("supporting issue or attempt changed; refresh flake evidence")))
+				diagnostic = errors.Join(err, errors.New("supporting issue or attempt changed; refresh flake evidence"))
 				continue
 			}
-			return value.Map{"knowledge": k.ID, "revision": k.Revision, "issue_url": issue.data["html_url"],
-				"issue_sha256": digest, "scope": scope, "workflow": job.Workflow, "workflow_id": job.WorkflowID, "job": job.Job,
-				"test": test.Test, "signature": test.Signature, "current": current,
-				"support": fresh}, nil
+			if receipt == nil {
+				receipt = value.Map{"knowledge": k.ID, "revision": k.Revision, "issue_url": issue.data["html_url"],
+					"issue_sha256": digest, "scope": scope, "workflow": job.Workflow, "workflow_id": job.WorkflowID, "job": job.Job,
+					"test": test.Test, "signature": test.Signature, "current": current, "support": fresh}
+			}
 		}
 	}
-	if len(diagnostics) == 0 {
-		return nil, errors.New("no exact test, signature, workflow and job proof")
+	if receipt != nil {
+		return receipt, nil
 	}
-	return nil, diagnostics[0]
+	if diagnostic == nil {
+		diagnostic = errors.New("no exact test, signature, workflow and job proof")
+	}
+	return nil, diagnostic
 }

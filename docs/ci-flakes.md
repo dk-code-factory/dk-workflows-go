@@ -36,7 +36,8 @@ Provide full affected Git commit SHAs in `revisions`, a repository version file
 and exact affected values in `version`, or both. If both appear, both must
 match. Go reads the version file at the immutable source SHA. A missing file,
 unknown version, incomplete log or ambiguous match leaves the failure
-unverified.
+unverified. An applicable explicit `"flaky": false` declaration from a
+maintainer withdraws the known-flake classification.
 
 An affirmative declaration requires an issue author GitHub identifies as a
 repository owner, member or collaborator. Alternatively supply a `pass`

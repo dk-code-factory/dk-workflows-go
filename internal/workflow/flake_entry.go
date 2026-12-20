@@ -114,7 +114,7 @@ func (r *Runtime) inspectFlakeEvidence(ctx context.Context, request Request) (Ou
 		}
 	}
 	fresh, err := github.RoundSnapshot(ctx, r.API, pin.Pull)
-	if err != nil || !value.Equal(fresh, snapshot) {
+	if err != nil || !sameFlakeRound(snapshot, fresh) {
 		return Outcome{}, errors.Join(err, errors.New("CI changed while inspecting flake candidates"))
 	}
 	if err := r.CheckBoundary(ctx, "ci", pin, request); err != nil {

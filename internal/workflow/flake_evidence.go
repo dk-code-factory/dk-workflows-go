@@ -32,7 +32,7 @@ type flakeDeclaration struct {
 	Signature string                  `json:"signature"`
 	Revisions []string                `json:"revisions,omitempty"`
 	Version   *decisions.FlakeVersion `json:"version,omitempty"`
-	Flaky     bool                    `json:"flaky,omitempty"`
+	Flaky     *bool                   `json:"flaky,omitempty"`
 	Failure   flakeRunRef             `json:"failure"`
 	Pass      *flakeRunRef            `json:"pass,omitempty"`
 }
@@ -226,7 +226,14 @@ func flakeRunProof(job github.FlakeJob, step github.FlakeStep, digest string) de
 		Head: job.Head, Repository: job.HeadRepository, LogDigest: digest, CompletedAt: job.CompletedAt}
 }
 
+func flakeMaintainer(issue value.Map) bool {
+	return slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, value.String(issue["author_association"]))
+}
+
 func (c *flakeCollector) prove(ctx context.Context, issue int, d flakeDeclaration, raw value.Map) (decisions.FlakeEvidence, error) {
+	if d.Flaky != nil && !*d.Flaky {
+		return decisions.FlakeEvidence{}, errors.New("issue explicitly withdraws the named flake")
+	}
 	failJob, err := c.job(ctx, d.Failure)
 	if err != nil {
 		return decisions.FlakeEvidence{}, err
@@ -247,7 +254,7 @@ func (c *flakeCollector) prove(ctx context.Context, issue int, d flakeDeclaratio
 			return e, errors.Join(err, errors.New("supporting pass workflow identity changed"))
 		}
 		e.Pass = &r
-	} else if !d.Flaky || !slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, value.String(raw["author_association"])) {
+	} else if d.Flaky == nil || !flakeMaintainer(raw) {
 		return e, errors.New("flake needs an affirmative maintainer declaration or named same-commit pass evidence")
 	}
 	if err := e.Validate(); err != nil {

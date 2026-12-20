@@ -84,7 +84,7 @@ func newFlakeProofFixture(t *testing.T) (*Runtime, *decisions.Store, github.Pull
 	r := &Runtime{Engine: &Engine{Config: config.Loader{Locations: loc}}, Locations: loc, Directory: dir, Repository: repository}
 	e := flakeDeclaration{Workflow: knownFlakeWorkflow, Job: "failed", Test: knownFlakeTest,
 		Signature: value.MustDigest([]string{knownFlakeOutput}), Version: &decisions.FlakeVersion{Path: "VERSION", Values: []string{"1.2"}},
-		Flaky: true, Failure: flakeRunRef{10, 1, 101}}
+		Flaky: new(true), Failure: flakeRunRef{10, 1, 101}}
 	issue := flakeFixtureIssue(t, e)
 	responses := map[string]any{"repos/o/r/issues/42": issue,
 		"repos/o/r/contents/VERSION?ref=" + head: flakeFixtureVersion("1.2")}
@@ -134,7 +134,7 @@ func flakeFixtureVersion(v string) value.Map {
 func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	for _, name := range []string{"exact", "expired", "edited-issue", "closed-issue", "unavailable-issue", "old-log-changed", "old-log-unavailable", "test-changed",
+	for _, name := range []string{"exact", "expired", "edited-issue", "contradictory-declaration", "closed-issue", "unavailable-issue", "old-log-changed", "old-log-unavailable", "test-changed",
 		"signature-changed", "version-changed", "workflow-changed", "job-changed", "wrong-attempt", "cancelled", "skipped-required", "missing-required", "another-failure"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -156,6 +156,14 @@ func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 				}
 			case "edited-issue":
 				issue["body"] = value.String(issue["body"]) + "\nIssue changed"
+			case "contradictory-declaration":
+				data["repos/o/r/issues/43"] = value.Merge(issue, value.Map{"number": 43, "html_url": "https://github.com/o/r/issues/43"})
+				req := Request{ID: "another-active-issue", Invocation: config.Invocation{Skill: ciFlakesSkill}}
+				out, err := r.discoverFlakeEvidence(ctx, req, store, value.Map{"issues": []any{43}})
+				if err != nil || len(value.List(out.Report["flakes"])) != 1 {
+					t.Fatal(out, err)
+				}
+				issue["body"] = strings.Replace(value.String(issue["body"]), `"flaky":true`, `"flaky":false`, 1)
 			case "closed-issue":
 				issue["state"] = "closed"
 			case "unavailable-issue":
@@ -199,19 +207,66 @@ func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 			} else if decision["result"] == "known_flakes" || decision["result"] == "success" || decision["flake_rerun_proof"] != nil {
 				t.Fatal("bad evidence established successful/rerunnable CI", decision, err)
 			}
+			if name == "contradictory-declaration" {
+				proof := value.Obj(decision["flake_checks"])
+				unresolved := value.List(proof["unresolved"])
+				if len(unresolved) != 1 || !strings.Contains(value.String(value.Obj(unresolved[0])["reason"]), "explicitly withdraws") {
+					t.Fatal(decision, err)
+				}
+			}
+		})
+	}
+}
+
+func TestFlakeIssueRequiresMaintainerOrExactNamedPass(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, scenario := range []string{"author-only", "independent-pass", "aggregate-only"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			r, store, pull, _, data, logs := newFlakeProofFixture(t)
+			d := flakeDeclaration{Workflow: knownFlakeWorkflow, Job: "failed", Test: knownFlakeTest,
+				Signature: value.MustDigest([]string{knownFlakeOutput}), Revisions: []string{pull.Head}, Flaky: new(true), Failure: flakeRunRef{10, 1, 101}}
+			if scenario != "author-only" {
+				d.Pass = &flakeRunRef{10, 2, 201}
+				a, jobs := flakeAttemptResponses(10, 2, 201, pull.Head, knownFlakeWorkflow, "failed", "success", "2026-12-02T00:00:00Z")
+				data["repos/o/r/actions/runs/10/attempts/2"], data["repos/o/r/actions/runs/10/attempts/2/jobs?per_page=100"] = a, jobs
+				test := "TestIntermittent"
+				if scenario == "aggregate-only" {
+					test = "TestDifferent"
+				}
+				logs["repos/o/r/actions/runs/10/attempts/2/logs"] = makeFlakeArchive(t, "failed", test, "test completed", "pass")
+			}
+			other := flakeFixtureIssue(t, d)
+			data["repos/o/r/issues/43"] = value.Merge(other, value.Map{"number": 43, "html_url": "https://github.com/o/r/issues/43", "author_association": "NONE"})
+			req := Request{ID: "contributor-issue", Invocation: config.Invocation{Skill: ciFlakesSkill}}
+			out, err := r.discoverFlakeEvidence(ctx, req, store, value.Map{"issues": []any{43}})
+			if err != nil || (len(value.List(out.Report["flakes"])) == 1) != (scenario == "independent-pass") {
+				t.Fatal(out, err)
+			}
 		})
 	}
 }
 
 func TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt(t *testing.T) {
 	t.Parallel()
+	for _, mode := range []string{"lost-response", "changed-before-send"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			knownFlakeRerun(t, mode)
+		})
+	}
+}
+
+func knownFlakeRerun(t *testing.T, mode string) {
+	t.Helper()
 	x := newCIRepairFixture(t, "unknown")
-	attempt, sends := 1, 0
+	attempt, sends, issueReads := 1, 0, 0
 	const historical = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	archive := makeFlakeArchive(t, "failed", "TestIntermittent", knownFlakeOutput, "fail")
 	issue := flakeFixtureIssue(t, flakeDeclaration{Workflow: knownFlakeWorkflow, Job: "failed", Test: knownFlakeTest,
 		Signature: value.MustDigest([]string{knownFlakeOutput}), Version: &decisions.FlakeVersion{Path: "VERSION", Values: []string{"1.2"}},
-		Flaky: true, Failure: flakeRunRef{10, 1, 101}})
+		Flaky: new(true), Failure: flakeRunRef{10, 1, 101}})
 	x.ci = func(head string) ([]any, []any, []any) {
 		checks, runs, jobs := fixtureRound(head, attempt, false)
 		for i := range checks {
@@ -243,6 +298,10 @@ func TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt(t *testing.T) {
 			h := strings.TrimSpace(string(head))
 			switch {
 			case endpoint == "repos/o/r/issues/42":
+				issueReads++
+				if mode == "changed-before-send" && issueReads >= 4 {
+					return value.Merge(issue, value.Map{"state": "closed"}), nil
+				}
 				return issue, nil
 			case strings.HasPrefix(endpoint, "repos/o/r/contents/VERSION?ref="):
 				return flakeFixtureVersion("1.2"), nil
@@ -283,6 +342,20 @@ func TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt(t *testing.T) {
 		return nil
 	}
 	first, err := x.f.run(nil)
+	if mode == "changed-before-send" {
+		if err != nil || sends != 0 || attempt != 1 || iterationReport(first)["iteration_complete"] != false {
+			t.Fatal(first, err, attempt, sends, issueReads)
+		}
+		for _, op := range repairOperations(t, x) {
+			if value.Obj(op["request"])["kind"] == "ci-rerun" {
+				if op["status"] != "not_applied" {
+					t.Fatal("unsent stale flake intent must terminate without a remote effect", op)
+				}
+				return
+			}
+		}
+		t.Fatal("no rerun intent was recorded before the issue changed", issueReads)
+	}
 	if err != nil || attempt != 2 || sends != 1 || iterationReport(first)["iteration_complete"] != false {
 		t.Fatal(first, err, attempt, sends)
 	}

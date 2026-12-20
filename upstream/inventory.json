@@ -287,12 +287,13 @@
         "internal/workflow/ci_round.go",
         "internal/workflow/ci_repair.go",
         "internal/workflow/ci_repair_publication.go",
+        "internal/workflow/flake_ci.go",
         "internal/github/rounds.go",
         "internal/github/required_checks.go"
       ],
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/ci_wait.py",
-      "scope": "Single-owner exact-head and latest-attempt polling with retained deadlines, protected checks and no-check grace. Managed development diagnoses terminal failures and dispatches bounded repairs or reruns, then observes the resulting published head and attempt. Live issue-backed proof discovery remains.",
+      "scope": "Single-owner exact-head and latest-attempt polling with retained deadlines, protected checks and no-check grace. Managed development diagnoses terminal failures and dispatches bounded repairs or reruns, then observes the resulting published head and attempt. Revalidates registered issue-backed Go flake evidence before authorized reruns.",
       "source_sha256": "282edf7c9034a8a23943527e66ef37a75474da96e7b8cdb42f2fad0b62ee81bb",
       "status": "partial",
       "symbols": [
@@ -304,10 +305,14 @@
       ]
     },
     {
+      "goImplementation": [
+        "internal/workflow/flake_entry.go"
+      ],
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/flaky_tests.py",
+      "scope": "Bounded issue-linked collection, exact PR failure inspection, and offline saved status through the Go controller. The CLI and legacy registry layout differ.",
       "source_sha256": "ed7b2861b52c912eb5a3228730b4691abd3d0414b25ca5e0811703aafdd94ab9",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main"
       ]
@@ -687,11 +692,12 @@
     },
     {
       "goImplementation": [
-        "internal/ci/policy.go"
+        "internal/ci/policy.go",
+        "internal/workflow/flake_ci.go"
       ],
       "kind": "runtime",
       "path": "runtime/shared/ci_policy.py",
-      "scope": "Pure exact-head/failure-provenance and all-failures-covered classification. Live proof discovery remains.",
+      "scope": "Pure exact-head and all-failures-covered classification with fresh issue-backed named Go failure and revision/version proof. Known flakes can support bounded managed reruns; required checks still need actual success.",
       "source_sha256": "5e29503a30d9e319ad2e63158b5282a6158793e85991856e86cb2ab48028cf53",
       "status": "partial",
       "symbols": [
@@ -753,10 +759,17 @@
       ]
     },
     {
+      "goImplementation": [
+        "internal/github/flake_logs.go",
+        "internal/github/flake_artifact.go",
+        "internal/ci/flake_report.go",
+        "internal/workflow/flake_shards.go"
+      ],
       "kind": "runtime",
       "path": "runtime/shared/flaky_actions.py",
+      "scope": "Bounded exact-attempt Go named-test evidence from direct JSON step output and matching sharded command artifacts. Other test report formats and scanning unlinked run history remain.",
       "source_sha256": "57c3acc08a473f3e717b6ee0776224b23c3d8e9db8791dcc561c694f4696825c",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "GitHub",
         "evidence_file",
@@ -769,10 +782,15 @@
       ]
     },
     {
+      "goImplementation": [
+        "internal/decisions/knowledge.go",
+        "internal/workflow/flake_evidence.go"
+      ],
       "kind": "runtime",
       "path": "runtime/shared/flaky_tests.py",
+      "scope": "Append-only typed records for same-repository open issue declarations, exact workflow/job/named test/signature, Git revision or sourced version, and reverified supporting Actions outcome references. Legacy registry and unstructured issue inference remain.",
       "source_sha256": "4bc6a91180d7b300a1ebfbd1771a61dcc9ae1c0a9699c6f9c856e632d690c4af",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "require_head",
         "digest",
@@ -1720,7 +1738,7 @@
     },
     {
       "defaults": "codex/skills/dk-ci/config.json",
-      "scope": "Go CI polling and proof-based classification, with bounded managed diagnosis, repair and rerun dispatch. Live issue-backed proof discovery remains.",
+      "scope": "Go CI polling and proof-based classification, with bounded managed diagnosis, repair and rerun dispatch. Scoped named Go flake evidence supports authorized reruns without waiving failed checks.",
       "skill": "dk-workflows:dk-ci",
       "source_sha256": "ab1b6bbafa66c8d47c67f575a112de8b6d43c267e59162ba1d1385c35a9d6ad9",
       "status": "partial"
@@ -1733,9 +1751,10 @@
     },
     {
       "defaults": "codex/skills/dk-ci-flakes/config.json",
+      "scope": "Private saved status, exact current PR failure inspection, and explicit bounded discovery or refresh of issue-linked Go flakes. Unlinked Actions history and non-Go reports remain.",
       "skill": "dk-workflows:dk-ci-flakes",
       "source_sha256": "114b012be17715b64ae918412d80e583cacda05c6be8619084991c084bded159",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-code-simplify/config.json",

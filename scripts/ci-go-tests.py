@@ -70,6 +70,7 @@ def make_plan(catalog, split_package, target_size):
     "TestFixCyclesPublicationRecoveryLeaseRejected",
         "TestMalformedLifecycleHistoryRefusesManagerResumeBeforeSDKPreparation",
         "TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
+        "TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt",
         "TestFixCyclesPublishesBeforeNextSelectedSourceOwner",
         "TestFixCyclesDismissedFindingRetainsRequiredFailure",
         "TestDevelopmentAcceptanceSmallBugLocalAndCI",

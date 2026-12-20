@@ -78,14 +78,8 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 				return errors.Join(err, errors.New("flake rerun attempt changed while checking proof"))
 			}
 		}
-		run, err := r.API.Call(ctx, "GET", fmt.Sprintf("repos/%s/actions/runs/%d", pin.Pull.Repository, value.Int(a["run_id"])), nil)
-		m := value.Obj(run)
-		attempt := value.Int(a["attempt"])
-		if after {
-			attempt++
-		}
-		if err != nil || m["head_sha"] != e["head"] || !value.Equal(m["id"], a["run_id"]) || value.Int(m["run_attempt"]) != attempt || (!after && m["status"] != "completed") {
-			return errors.Join(err, errors.New("CI rerun requires exact current run/attempt"))
+		if err := requireCIRerunAttempt(ctx, r.API, pin.Pull, a, after); err != nil {
+			return err
 		}
 		candidate := p.request
 		candidate.ID = value.String(a["task"])
@@ -151,6 +145,20 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 	}
 	return err
 }
+func requireCIRerunAttempt(ctx context.Context, api github.API, pull github.Pull, approved value.Map, after bool) error {
+	run, err := api.Call(ctx, "GET", fmt.Sprintf("repos/%s/actions/runs/%d", pull.Repository, value.Int(approved["run_id"])), nil)
+	m := value.Obj(run)
+	attempt := value.Int(approved["attempt"])
+	if after {
+		attempt++
+	}
+	if err != nil || m["head_sha"] != pull.Head || !value.Equal(m["id"], approved["run_id"]) ||
+		value.Int(m["run_attempt"]) != attempt || !after && m["status"] != "completed" {
+		return errors.Join(err, errors.New("CI rerun requires exact current run/attempt"))
+	}
+	return nil
+}
+
 func (p *ciRepairPublisher) Send(ctx context.Context, operation value.Map) (any, error) {
 	req := value.Obj(operation["request"])
 	if err := p.Check(ctx, operation, false); err != nil {
@@ -165,6 +173,9 @@ func (p *ciRepairPublisher) Send(ctx context.Context, operation value.Map) (any,
 		pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
 		if err != nil || !value.Equal(integrationExpected(pin), e) {
 			return nil, publication.BeforeDispatch(errors.Join(err, errors.New("CI rerun lifecycle changed before send")))
+		}
+		if err := requireCIRerunAttempt(ctx, r.API, pin.Pull, a, false); err != nil {
+			return nil, publication.BeforeDispatch(err)
 		}
 		return r.API.Call(ctx, "POST", fmt.Sprintf("repos/%s/actions/runs/%d/rerun-failed-jobs", pin.Pull.Repository, value.Int(a["run_id"])), nil)
 	}
