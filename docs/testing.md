@@ -64,8 +64,22 @@ environment and never calls `t.Parallel()` before `t.Setenv`. Workflow tests use
 `runParallelComponentProcess` for this pattern. All component stores and checkout
 files remain temporary and local to the owning test.
 
-`TestUnitAndComponentTestArchitecture` checks top-level parallel participation and
-rejects direct live SDK/GitHub adapter construction in test code. CI runs the full
+`TestTestsRunInParallel` requires a direct `t.Parallel()` call on each top-level
+test's own `*testing.T` parameter, including platform and build-tagged test files.
+A call in a subtest, closure, arbitrary condition, goroutine or deferred statement
+does not satisfy the parent. The existing `!testprocess.IsChild()` gate and
+workflow `runParallelComponentProcess` early-return pattern are allowed for
+isolated components. `TestMain`, benchmarks, fuzz targets and fixture directories
+are excluded. Violations report the test name and source location.
+
+Run the checker without executing component fixtures:
+
+```sh
+go test -count=1 -run '^TestTestsRunInParallel$' .
+```
+
+`TestUnitAndComponentTestArchitecture` rejects direct live SDK/GitHub adapter
+construction in test code. Both checks run in the normal suite. CI runs the full
 platform inventory once across parallel shards and reconciles their manifests;
 unit and component tests are not hidden behind an opt-in or a short-test flag.
 
