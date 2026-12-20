@@ -1033,7 +1033,8 @@ Compact consumed references reuse current task capture rather than introducing a
 second state namespace or copying conversations/settings. Its expected avoided
 analysis cost exceeds record/hash maintenance; expiry and consumed record, proof
 or scope changes are the freshness boundary. Offline fixtures establish behavior.
-Versioned remote-document resolution remains E8.3.
+Live documentation requirements use the scoped integration broker described
+below and keep their own content freshness boundary.
 
 
 ### Integration preflight
@@ -1060,6 +1061,29 @@ payload copies. These compact records avoid repeating paid work when only
 disjoint capabilities change. A fresh authenticated read is the freshness
 boundary. Offline fixtures exercise transitions without provider quota or
 authenticated requests. See [integration preflight](docs/integration-preflight.md).
+
+Versioned documentation sources fix the repository or PR scope, endpoint,
+product, version, transport and optional authenticated principal in a private
+registration. A versioned URL or an exact publisher version response establishes
+applicability. Complete bounded UTF-8 bytes are hashed before paged delivery.
+Only the assigned source can be reread by a worker. The tool has a byte offset
+input and never accepts a URL, new version, credential or governing direction.
+
+Documentation observations attach typed source/version/content references to the
+task's existing integration proof. Current read status and timestamps remain
+outside that stable semantic identity. Revalidation rejects vanished access and
+established source drift before work, acceptance, reuse and dependent effects.
+A transport failure cannot prove a different document. The task's existing
+dependencies isolate unaffected work.
+
+The existing content-addressed proof store retains one original body per digest
+and a compact first-observation receipt for each exact source/content pair.
+Receipts follow the bytes, bind the repository and optional PR, and are
+verified on read. Retaining a source once avoids reinterpreting an identical
+document across sessions and preserves citations after a remote move or outage.
+Historical proof remains a private diagnostic, and never supplies current
+readiness or policy authority. No model savings are measured. See
+[versioned documentation evidence](docs/versioned-documentation.md).
 
 
 Repository setup and configuration admission are Go-owned. The existing scoped

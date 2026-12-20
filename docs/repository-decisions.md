@@ -210,8 +210,10 @@ provenance. Standalone resolution validates captured evidence; automatic leaf
 admission also performs live revalidation of consumed Git/GitHub sources. Captured
 external documents retain their original non-user source URL and use their
 explicit version/digest/window here without a GitHub fetch. Code proofs,
-API-bound sources and GitHub discussion URLs retain live revalidation; automatic remote
-document fetching and version resolution remain E8.3.
+API-bound sources and GitHub discussion URLs retain live revalidation. Tasks
+that require a [current versioned reference](versioned-documentation.md) select
+it through the private integration broker. Such reads do not change the
+authority or selection of manually captured evidence.
 
 Normal implementation/coding/reviewer preparation reads selected records through
 those bounded immutable revision pages in fresh sessions. The authenticated
@@ -233,7 +235,7 @@ scope. A damaged routing boundary that cannot prove isolation blocks consumption
 Existing decisions, coverage, catalogs, immutable task originals and consumed
 allowances are neither migrated nor reset.
 
-The only new durable state is the typed record history in the existing catalog.
+The existing catalog retains typed record history.
 Original documents, test-run details and other large observations remain in the
 existing content-addressed proof store. This avoids repeated semantic analysis of
 the same sourced observation across sessions; expected avoided analysis exceeds
@@ -242,5 +244,6 @@ consumed record/proof/scope change. No conversations or effective-settings
 snapshots are copied, and no measured provider-dollar saving is claimed. Offline
 fixtures cover SDK delivery for both providers, selective managed continuation,
 proof freshness, paging, isolation, strict corruption handling and legacy state.
-Full flake diagnosis (E8.2), external-document resolution (E8.3) and connector
-preflight (E8.4) remain separate work.
+See [flake evidence](ci-flakes.md), [versioned documentation](versioned-documentation.md)
+and [integration preflight](integration-preflight.md) for their live refresh
+boundaries.

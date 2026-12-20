@@ -1430,11 +1430,13 @@
     },
     {
       "goImplementation": [
-        "internal/tasks/capture.go"
+        "internal/tasks/capture.go",
+        "internal/integrations/documentation.go",
+        "internal/decisions/documentation.go"
       ],
       "kind": "runtime",
       "path": "runtime/task_capture.py",
-      "scope": "Resources, assigned input bytes, canonical hashes and Git pins. Policy-specific bindings remain.",
+      "scope": "Resources, assigned input bytes, canonical hashes and Git pins. The Go scoped integration broker also binds original versioned documentation content and retains bounded historical proof. Policy-specific bindings remain.",
       "source_sha256": "87e7178f21cf1713250ddc47484f3206c9c893a20b2eea3ca42c7de807403512",
       "status": "partial",
       "symbols": [

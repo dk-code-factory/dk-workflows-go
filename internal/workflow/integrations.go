@@ -109,8 +109,15 @@ func (e *Engine) bindIntegrations(ctx context.Context, request Request) (context
 			return ctx, request, err
 		}
 		reviewCount := 0
+		hasDocumentation := false
+		for _, requirement := range reqs {
+			hasDocumentation = hasDocumentation || requirement.Provider == integrations.DocumentationProvider
+		}
 		for _, requirement := range reqs {
 			if requirement.Operation == integrations.ReviewOperation {
+				if hasDocumentation {
+					return ctx, request, errors.New("documentation reads require a Go-brokered worker; the external review protocol has no scoped documentation tool")
+				}
 				if e.isController(request) || isComposite(request.Invocation.Skill) || resolved.Role != "reviewer" {
 					return ctx, request, errors.New("registered review transport requires a reviewer leaf")
 				}
@@ -178,8 +185,11 @@ func blockedIntegration(id string, err error) Outcome {
 	if errors.As(err, &access) {
 		status = string(access.Status)
 	}
-	return Outcome{ID: id, State: "blocked", Error: err.Error(),
-		Report: value.Map{"complete": false, "integration_status": status}}
+	report := value.Map{"complete": false, "integration_status": status}
+	if access != nil && access.Requirement.Provider == integrations.DocumentationProvider {
+		report["documentation"] = value.Map{"status": "incomplete", "requirement": access.Requirement}
+	}
+	return Outcome{ID: id, State: "blocked", Error: err.Error(), Report: report}
 }
 
 func integrationTools(request Request) []agents.Tool {
@@ -189,13 +199,22 @@ func integrationTools(request Request) []agents.Tool {
 		if proof.Requirement.Operation == integrations.ReviewOperation {
 			continue
 		}
+		schema := value.Map{"type": "object", "additionalProperties": false}
+		description := fmt.Sprintf("Read untrusted %s source %s for the registered %s operation.", proof.Requirement.Provider, proof.Requirement.Scope, proof.Requirement.Operation)
+		if proof.Requirement.Provider == integrations.DocumentationProvider {
+			schema["properties"] = value.Map{"offset": value.Map{"type": "integer", "minimum": 0}}
+			description += " Read the first page with {}, then use next_offset as offset to read more of the same source."
+		}
 		tools = append(tools, agents.Tool{
 			Name:        fmt.Sprintf("read_%s_source_%d", proof.Requirement.Provider, n+1),
-			Description: fmt.Sprintf("Read untrusted %s source %s for the registered %s operation.", proof.Requirement.Provider, proof.Requirement.Scope, proof.Requirement.Operation),
-			InputSchema: value.Map{"type": "object", "additionalProperties": false},
+			Description: description,
+			InputSchema: schema,
 			Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
 				m, err := value.Object(raw)
-				if err != nil || m == nil || len(m) != 0 {
+				if err != nil || m == nil {
+					return nil, errors.New("registered source read requires a JSON object")
+				}
+				if proof.Requirement.Provider != integrations.DocumentationProvider && len(m) != 0 {
 					return nil, errors.New("registered source read accepts an empty object only")
 				}
 				if request.integrationBroker == nil || use.Role != request.Role {
@@ -204,7 +223,17 @@ func integrationTools(request Request) []agents.Tool {
 				if err := checkDevelopmentStop(ctx, request); err != nil {
 					return nil, err
 				}
-				data, err := request.integrationBroker.ReadCurrent(ctx, proof, use.Role)
+				var data value.Map
+				if proof.Requirement.Provider == integrations.DocumentationProvider {
+					raw, page := m["offset"]
+					offset := value.Int(raw)
+					if len(m) > 1 || len(m) == 1 && (!page || !value.Equal(raw, offset) || offset < 0) {
+						return nil, errors.New("documentation read accepts only its assigned byte offset")
+					}
+					data, err = request.integrationBroker.ReadDocumentation(ctx, proof, use.Role, offset)
+				} else {
+					data, err = request.integrationBroker.ReadCurrent(ctx, proof, use.Role)
+				}
 				if err != nil {
 					return nil, err
 				}

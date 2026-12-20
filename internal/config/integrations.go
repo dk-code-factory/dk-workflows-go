@@ -28,6 +28,10 @@ var integrationScope = regexp.MustCompile(integrationScopePattern)
 func (r IntegrationRequirement) Validate() error {
 	switch r.Provider {
 	case "github", "jira", "plugin", "mcp":
+	case "documentation":
+		if r.Operation != "reference" {
+			return errors.New("documentation requires the reference operation")
+		}
 	default:
 		return errors.New("unsupported integration provider")
 	}
@@ -62,7 +66,7 @@ func IntegrationRequirementSchema() value.Map {
 			"type": "object", "additionalProperties": false,
 			"required": []any{"provider", "connection", "operation", "scope"},
 			"properties": value.Map{
-				"provider":   value.Map{"enum": []any{"github", "jira", "plugin", "mcp"}},
+				"provider":   value.Map{"enum": []any{"github", "jira", "plugin", "mcp", "documentation"}},
 				"connection": name,
 				"operation":  name,
 				"scope":      value.Map{"type": "string", "pattern": integrationScopePattern, "maxLength": 200},
