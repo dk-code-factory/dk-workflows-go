@@ -180,21 +180,49 @@ def check(report_dir):
                     shard = json.loads((directory / "manifest.json").read_text())
                     # Go can interleave event order differently across processes.
                     assert ([row["top_level_runs"] for row in shard["results"]]
-                            == [row["top_level_runs"] for row in baseline["results"][index::shard_count]])
+                            == [baseline["results"][group]["top_level_runs"]
+                                for group in shard["assignment"][index]])
+                    assert shard["assignment"] == runner.assign_shards(baseline["plan"], shard_count)
             verify_cli = [str(script), "--verify-shards", str(shards), "--shard-count", str(shard_count), "--", target]
             with patch.object(sys, "argv", verify_cli):
                 assert runner.main() == 0
                 manifest_path = shards / f"go-test-manifest-{target}-1" / "manifest.json"
                 original = manifest_path.read_text()
                 for key, invalid in (("shard", {"index": 0, "count": shard_count}),
-                                     ("results", []), ("inventory", {})):
+                                     ("results", []), ("inventory", {}), ("assignment", [])):
                     changed = json.loads(original)
                     changed[key] = invalid
                     manifest_path.write_text(json.dumps(changed))
                     assert runner.main() == 1
+                # A valid global partition changed on just one sibling is also
+                # inconsistent evidence; missing assignment is not legacy reuse.
+                changed = json.loads(original)
+                changed["assignment"] = changed["assignment"][1:] + changed["assignment"][:1]
+                manifest_path.write_text(json.dumps(changed))
+                assert runner.main() == 1
+                changed = json.loads(original)
+                del changed["assignment"]
+                manifest_path.write_text(json.dumps(changed))
+                assert runner.main() == 1
                 manifest_path.unlink()
                 assert runner.main() == 1
                 manifest_path.write_text(original)
+                # Even a mutually consistent, complete reassignment must match
+                # the checked-in deterministic scheduler, not caller-provided
+                # runner ownership. Keep Cargo on zero to isolate that guard.
+                paths = sorted(shards.glob("*/manifest.json"))
+                originals = {path: path.read_text() for path in paths}
+                changed_assignment = copy.deepcopy(json.loads(original)["assignment"])
+                changed_assignment[1], changed_assignment[2] = changed_assignment[2], changed_assignment[1]
+                for path in paths:
+                    changed = json.loads(originals[path])
+                    changed["assignment"] = changed_assignment
+                    changed["results"] = [baseline["results"][group]
+                                          for group in changed_assignment[changed["shard"]["index"]]]
+                    path.write_text(json.dumps(changed))
+                assert runner.main() == 1
+                for path, text in originals.items():
+                    path.write_text(text)
         finally:
             os.chdir(original_cwd)
 
@@ -215,6 +243,51 @@ def check(report_dir):
         assert all(len(group["example.invalid/workflow"]) <= size for group in plan)
         assert plan[:len(isolated)] == [{"example.invalid/workflow": [name]} for name in isolated]
         runner.validate_assignment(catalog, plan)
+
+    # Durations affect only runner ownership of the same complete groups. A
+    # deliberately uneven example proves the scheduling improvement rather
+    # than merely restating the implementation's chosen assignment.
+    package = "example.invalid/workflow"
+    times = [4, 40, 35, 30, 25, 20, 15, 10, 5]
+    names = [isolated[0], *["TestTimed%d" % index for index in range(1, len(times))]]
+    timed_plan = [{package: [name]} for name in names]
+    hints = {"default_seconds": 5, "packages": {}, "tests": {package: dict(zip(names, times))}}
+    assignment = runner.assign_shards(timed_plan, 3, hints)
+    assert assignment == runner.assign_shards(timed_plan, 3, hints)
+    assert assignment[0][0] == 0
+    assert max(sum(times[index] for index in shard) for shard in assignment) < max(sum(times[index] for index in range(shard, len(times), 3)) for shard in range(3))
+    assert runner.assign_shards(timed_plan, 1, hints) == [list(range(len(timed_plan)))]
+    # Stale names and unknown packages use one stable fallback, including an
+    # empty-test package. Extra runners may own no groups and still reconcile.
+    unknown = [{"new/package": ["TestNew"]}, {"new/empty": []}, {package: ["TestUnmeasured"]}]
+    assert runner.assign_shards(unknown, 2, hints) == [[0, 2], [1]]
+    assert runner.assign_shards(unknown, 5, hints) == [[0], [1], [2], [], []]
+    assert runner.assign_shards([], 2, hints) == [[], []]
+    # Package hints also schedule the existing combined non-workflow command;
+    # a top-level test hint takes precedence for a single-test command.
+    package_hints = {"default_seconds": 1, "packages": {"slow/package": 20},
+                     "tests": {"slow/package": {"TestFast": 2}}}
+    package_plan = [{"fast/package": ["TestA"]}, {"slow/package": [], "other/package": []},
+                    {"slow/package": ["TestFast"]}]
+    assert runner.assign_shards(package_plan, 2, package_hints) == [[1], [0, 2]]
+    rejected_assignments = []
+    for name, invalid in (
+        ("missing-shard", assignment[:-1]),
+        ("duplicate-group", [assignment[0] + [0], *assignment[1:]]),
+        ("missing-group", [assignment[0][1:], *assignment[1:]]),
+        ("negative-index", [[-1], *assignment[1:]]),
+        ("unknown-index", [[len(timed_plan)], *assignment[1:]]),
+        ("boolean-index", [[True], *assignment[1:]]),
+        ("fractional-index", [[1.0], *assignment[1:]]),
+        ("wrong-cargo-shard", assignment[1:] + assignment[:1]),
+        ("cargo-not-first", [list(reversed(assignment[0])), *assignment[1:]]),
+    ):
+        try:
+            runner.validate_shard_assignment(timed_plan, invalid, 3)
+        except runner.CoverageError:
+            rejected_assignments.append(name)
+        else:
+            raise AssertionError(name + " assignment unexpectedly accepted")
     rejected_cases = []
 
     def rejected(name, function):
@@ -285,7 +358,8 @@ def check(report_dir):
 
     result = {"runner_sha256": hashlib.sha256(script.read_bytes()).hexdigest(), "fixture_command_wall_bound_seconds": 30, "isolated_whole_parents": list(isolated),
               "plan_edge_cases": ["absent", "partial", "early-before-other-packages", "only-isolated", "empty", "remainder-12", "remainder-24", "remainder-48"],
-              "sharded_coverage": {"count": shard_count, "rejected": ["identity", "results", "inventory", "missing"]},
+              "sharded_coverage": {"count": shard_count, "rejected": ["identity", "results", "inventory", "assignment", "missing"],
+                                   "rejected_assignments": rejected_assignments},
               "runs": {kind: {"state": manifest["state"], "complete": manifest["complete"]} for kind, manifest in manifests.items()},
               "rejected_coverage_mutations": rejected_cases, "rejected_profiles": rejected_profiles}
     (report_dir / "fixture-proof.json").write_text(json.dumps(result, indent=2) + "\n")

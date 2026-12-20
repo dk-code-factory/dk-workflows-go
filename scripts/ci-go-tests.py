@@ -120,6 +120,72 @@ def make_plan(catalog, split_package, target_size):
     return plan
 
 
+def duration_hints():
+    hints = json.loads(Path(__file__).with_name("ci-test-durations.json").read_text())
+    values = [hints["default_seconds"], *hints["packages"].values(),
+              *(seconds for tests in hints["tests"].values() for seconds in tests.values())]
+    if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+           for value in values):
+        raise CoverageError("invalid CI duration hint")
+    return hints
+
+
+def cargo_group(plan):
+    return next((index for index, group in enumerate(plan)
+                 if any(names == ["TestProjectExecutionNativeCargoSmoke"]
+                        for names in group.values())), None)
+
+
+def validate_shard_assignment(plan, assignment, shard_count):
+    if (type(shard_count) is not int or shard_count < 1 or not isinstance(assignment, list)
+            or len(assignment) != shard_count or any(not isinstance(indices, list) for indices in assignment)):
+        raise CoverageError("invalid shard assignment")
+    indices = [index for shard in assignment for index in shard]
+    if any(type(index) is not int or not 0 <= index < len(plan) for index in indices):
+        raise CoverageError("invalid shard group index")
+    if Counter(indices) != Counter(range(len(plan))):
+        raise CoverageError("missing/duplicate shard group assignment")
+    early = cargo_group(plan)
+    if early is not None and (not assignment[0] or assignment[0][0] != early):
+        raise CoverageError("Cargo probe must run first on shard zero")
+
+
+def assign_shards(plan, shard_count, hints=None):
+    # Hints only choose which runner owns an existing whole group. Discovery,
+    # group boundaries and exact-once execution remain authoritative.
+    if type(shard_count) is not int or shard_count < 1:
+        raise CoverageError("invalid shard count")
+    hints = duration_hints() if hints is None else hints
+
+    def seconds(group):
+        estimates = []
+        for package, names in group.items():
+            estimate = hints["packages"].get(package, hints["default_seconds"])
+            if len(names) == 1:
+                estimate = hints["tests"].get(package, {}).get(names[0], estimate)
+            estimates.append(estimate)
+        return max(estimates, default=hints["default_seconds"])
+
+    costs = [seconds(group) for group in plan]
+    assignment = [[] for _ in range(shard_count)]
+    loads = [0.0] * shard_count
+    early = cargo_group(plan)
+    if early is not None:
+        assignment[0].append(early)
+        loads[0] = costs[early]
+    for index in sorted((index for index in range(len(plan)) if index != early),
+                        key=lambda index: (-costs[index], index)):
+        shard = min(range(shard_count), key=lambda shard: (loads[shard], shard))
+        assignment[shard].append(index)
+        loads[shard] += costs[index]
+    # Retain the established command ordering within each runner, especially
+    # the real Cargo probe's position before other runtime fixtures.
+    for indices in assignment:
+        indices.sort(key=lambda index: (index != early, index))
+    validate_shard_assignment(plan, assignment, shard_count)
+    return assignment
+
+
 def events(log):
     for line in Path(log).read_text().splitlines():
         if not line.strip():
@@ -212,15 +278,19 @@ def verify_shards(report_dir, targets, shard_count):
         reference = manifests[0]
         plan = reference["plan"]
         validate_assignment(reference["inventory"], plan)
+        assignment = reference["assignment"]
+        validate_shard_assignment(plan, assignment, shard_count)
+        if assignment != assign_shards(plan, shard_count):
+            raise CoverageError(f"{target}: unexpected shard assignment")
         for index, shard in enumerate(manifests):
             if shard["state"] != "passed" or not shard["complete"]:
                 raise CoverageError(f"{target}: incomplete shard {index}")
             if shard["shard"] != {"index": index, "count": shard_count}:
                 raise CoverageError(f"{target}: wrong shard identity for shard {index}")
-            for key in ("inventory", "plan", "profile", "args", "target_size"):
+            for key in ("inventory", "plan", "assignment", "profile", "args", "target_size"):
                 if shard[key] != reference[key]:
                     raise CoverageError(f"{target}: mismatched {key} in shard {index}")
-            validate_results(plan[index::shard_count], shard["results"])
+            validate_results([plan[group] for group in assignment[index]], shard["results"])
         print(f"CI Go coverage complete: {target}, {len(plan)} groups across {shard_count} shards",
               flush=True)
 
@@ -309,9 +379,10 @@ def run_ci(report_dir, args, target_size=48, shard_index=0, shard_count=1):
             # Serial packages need separate command deadlines on native macOS.
             plan = [{package: names} for group in plan for package, names in sorted(group.items())]
             validate_assignment(catalog, plan)
-        report.update(inventory=catalog, plan=plan, state="running", results=[])
+        assignment = assign_shards(plan, shard_count)
+        report.update(inventory=catalog, plan=plan, assignment=assignment, state="running", results=[])
         save()
-        assigned = plan[shard_index::shard_count]
+        assigned = [plan[index] for index in assignment[shard_index]]
         for group in assigned:
             # Other packages run without a per-test filter. Every workflow top
             # level appears in one anchored alternative; all its subtests and

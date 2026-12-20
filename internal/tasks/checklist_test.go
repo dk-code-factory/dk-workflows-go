@@ -21,7 +21,7 @@ func checklistReport(complete bool) value.Map {
 	}
 	return value.Map{"complete": complete, "findings": []any{}, "evidence": []any{}, "checklist": items}
 }
-func pendingCompletion(t *testing.T) (*Store, Capture) {
+func pendingCompletion(t testing.TB) (*Store, Capture) {
 	t.Helper()
 	s, _, c := testStore(t)
 	c.Checklist = CompletionChecklist()
@@ -168,7 +168,7 @@ func TestCompletionContractRefreshDoesNotRepeatPrimary(t *testing.T) {
 	}
 }
 
-func completionNativeFixture(t *testing.T, s *Store, c Capture, round string, original []byte) value.Map {
+func completionNativeFixture(t testing.TB, s *Store, c Capture, round string, original []byte) value.Map {
 	t.Helper()
 	id := ID()
 	receipt := value.Map{"taskId": id, "provider": "codex", "agent": "reviewer", "text": string(original), "cost": value.Map{"taskId": id, "provider": "codex", "agent": "reviewer", "status": "completed"}}
@@ -253,7 +253,7 @@ func TestCompletionGeneratedAdmissionPreservesExistingRecoveryGates(t *testing.T
 		})
 	}
 }
-func acceptedCompletion(t *testing.T) (*Store, Capture) {
+func acceptedCompletion(t testing.TB) (*Store, Capture) {
 	t.Helper()
 	s, c := pendingCompletion(t)
 	state, err := s.BeginCompletion(context.Background(), c)

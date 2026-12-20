@@ -118,6 +118,14 @@ construction in test code. Both checks run in the normal suite. CI runs the full
 platform inventory once across parallel shards and reconciles their manifests;
 unit and component tests are not hidden behind an opt-in or a short-test flag.
 
+CI assigns whole command groups to runners by estimated duration, using the
+advisory timings in `scripts/ci-test-durations.json`. The table records its source
+run and profile; groups without a matching timing use a fixed fallback. Timings never
+select tests or change command bounds. The native Cargo probe still runs first
+on shard zero. Every manifest records the deterministic group assignment, and
+reconciliation checks that every group ran exactly once on its assigned shard.
+Refresh the hints from completed successful runs when test costs change.
+
 ```sh
 go test -race -count=1 -parallel=8 ./...
 go vet ./...

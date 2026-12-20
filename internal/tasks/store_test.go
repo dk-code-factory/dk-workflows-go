@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func testStore(t *testing.T) (*Store, value.Map, Capture) {
+func testStore(t testing.TB) (*Store, value.Map, Capture) {
 	t.Helper()
 	root := t.TempDir()
 	loc := storage.Locations{Home: root, Env: func(s string) string { return filepath.Join(root, s) }}
