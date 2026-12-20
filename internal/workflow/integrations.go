@@ -209,6 +209,9 @@ func integrationTools(request Request) []agents.Tool {
 }
 
 func (e *Engine) integrationChildID(parent Request, call config.Invocation, index int) string {
+	if index < len(parent.reviewerSlots) {
+		return parent.reviewerSlots[index]
+	}
 	id := parent.ID + "/" + strconv.Itoa(index)
 	if stable := parent.reviewerIDs[reviewerAssignmentKey(call, parent.Binding)]; parent.ReviewerPhase != "" && stable != "" {
 		return stable
@@ -225,7 +228,7 @@ func (e *Engine) pinIntegrationGroup(ctx context.Context, parent Request, groups
 			index++
 		}
 	}
-	if parent.ReviewerPhase == "" {
+	if parent.ReviewerPhase == "" && parent.reviewerSlots == nil {
 		return e.pinIntegrationSlots(ctx, ids, parent.ID)
 	}
 	return e.pinIntegrationSlots(ctx, ids)

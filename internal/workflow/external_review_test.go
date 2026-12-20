@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -427,6 +428,81 @@ func TestConfiguredReviewerCapabilityBlocksBeforeWorkspacePreparation(t *testing
 			started, _ := service.count()
 			if err == nil || out.Complete || currentFixReview(out) || preparation != 0 || started != 0 {
 				t.Fatal(out, err, preparation, started)
+			}
+		})
+	}
+}
+
+func TestRetainedRequiredReviewerCannotBeRemovedOrDemoted(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"each_cycle", "start", "end", "both", "plan"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			f, service, _ := newExternalReviewFixture(t, "missing capability", false, true)
+			template := f.requestOverride(f.request())
+			selection := value.List(template.Invocation.Options["reviewers"])
+			for _, raw := range selection {
+				if phase != "plan" {
+					value.Obj(raw)["schedule"] = phase
+				}
+			}
+			const reviewer = "dk-workflows:dk-pr-reviewers-run"
+			const fix = "dk-workflows:dk-pr-fix"
+			planStage := value.Map{"skill": reviewer, "required": true}
+			f.requestOverride = func(r Request) Request {
+				r.Inputs = value.Map{}
+				r.Invocation = config.Invocation{Skill: reviewer, Options: value.Map{"execution": "parallel", "max_parallel": 1}}
+				if phase == "plan" {
+					r.Invocation = config.Invocation{Skill: fix, Options: value.Map{"alternatives": value.Map{"enabled": false},
+						"simplification": value.Map{"enabled": false}, "finalizers": []any{}}}
+				}
+				return r
+			}
+			path, err := (config.Loader{Locations: f.loc}).ScopePath("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			configure := func(reviewers, stages []any) {
+				t.Helper()
+				defaults := value.Map{reviewer: value.Map{"options": value.Map{"reviewers": reviewers}}}
+				if phase == "plan" {
+					defaults[fix] = value.Map{"options": value.Map{"tasks": stages}}
+				}
+				if err := storage.Write(path, value.Map{"schema_version": 1, "skill_defaults": defaults}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			configure(selection, []any{planStage})
+			out, err := f.run(tasks.Continuation{})
+			if err == nil || out.Complete {
+				t.Fatal("initial required reviewer did not block", out, err)
+			}
+			if len(f.counts) != 1 {
+				t.Fatal("independent native reviewer did not finish", f.counts)
+			}
+			demoted := value.Merge(value.Obj(selection[1]), value.Map{"required": false})
+			for _, next := range [][]any{{selection[0], demoted}, {selection[0]}} {
+				configure(next, []any{planStage})
+				out, err = f.resume(t, tasks.Continuation{})
+				if err == nil || !strings.Contains(err.Error(), "retained required reviewer") || out.Complete ||
+					cleanIncomingReview([]Outcome{out}) == nil || iterationObligationsSatisfied(out) {
+					t.Fatal("original required reviewer was omitted", out, err)
+				}
+				for id, calls := range f.counts {
+					if calls != 1 {
+						t.Fatal("completed native work repeated", id, calls)
+					}
+				}
+			}
+			if phase == "plan" {
+				configure(selection, []any{value.Map{"instructions": "Cannot replace a required review stage", "role": "reviewer"}})
+				out, err = f.resume(t, tasks.Continuation{})
+				if err == nil || out.Complete || len(f.counts) != 1 {
+					t.Fatal("removing the original review stage released or displaced its obligation", out, err, f.counts)
+				}
+			}
+			if starts, _ := service.count(); starts != 0 {
+				t.Fatal("unavailable or replaced external capability was started", starts)
 			}
 		})
 	}

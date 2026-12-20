@@ -78,7 +78,11 @@ type Request struct {
 	failedReviewers           map[string]Outcome
 	reviewerIDs               map[string]string
 	omittedReviewers          map[string]bool
-	missingStartReview        bool
+	requiredReviewMissing     bool
+	reviewerPlanOwned         bool
+	reviewerOwner             string
+	reviewerSlots             []string
+	omittedReviewStages       map[string]bool
 	sourceFiles               map[string]bool
 	lifecycle                 *github.LifecyclePin
 	policyClarifications      []policies.Clarification
@@ -978,13 +982,19 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 			return Outcome{ID: request.ID}, err
 		}
 	}
+	ordinaryMissing, omittedStages, err := e.pinPlanOrdinaryReviewers(ctx, request, append(prefix, tasks...))
+	if err != nil {
+		return Outcome{ID: request.ID}, err
+	}
 	started, err := e.runReviewerStages(ctx, request, stages, "start", nil, ancestors)
+	started.missing = append(started.missing, ordinaryMissing...)
 	if err != nil {
 		return aggregate(request.ID, append(started.outcomes, started.missing...)), errors.Join(err, missingReviewerError(started.missing))
 	}
 	taskRequest := request
-	taskRequest.reviewersInPlan = true
-	taskRequest.missingStartReview = len(started.missing) != 0
+	taskRequest.reviewersInPlan, taskRequest.reviewerPlanOwned = true, true
+	taskRequest.omittedReviewStages = omittedStages
+	taskRequest.requiredReviewMissing = len(started.missing) != 0
 	if len(started.outcomes) != 0 {
 		taskRequest = taskRequest.withControllerEvidence("run_start", dependencyOutcomes(started.outcomes))
 	}
@@ -1037,7 +1047,7 @@ func (e *Engine) groups(ctx context.Context, parent Request, groups [][]config.I
 
 func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]config.Invocation, ancestors []string, role string) ([]Outcome, error) {
 	all := []Outcome{}
-	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent) || parent.missingStartReview
+	scoped := e.Dependencies != nil || hasTaskDependencySelection(parent) || parent.requiredReviewMissing
 	var groupErrors []error
 	if err := validateTaskDependencies(parent, groups); err != nil {
 		return all, err
@@ -1085,15 +1095,19 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					}
 				}
 				child.ReviewerPhase = parent.ReviewerPhase
-				child.missingStartReview = parent.missingStartReview
+				child.requiredReviewMissing = parent.requiredReviewMissing
+				child.reviewerPlanOwned = parent.reviewerPlanOwned
 				child.reviewersInPlan = parent.reviewersInPlan
 				selected := prior
 				// Parent roles describe the parent task, not each child's purpose.
 				// Reviewer lists supply their role explicitly for every phase.
 				child, err := ResolveRole(child)
-				if err == nil && child.missingStartReview && child.Invocation.Skill != "dk-workflows:dk-pr-reviewers-run" &&
+				if parent.omittedReviewStages[id] {
+					err = errors.New("retained required review stage is missing or changed")
+				}
+				if err == nil && child.requiredReviewMissing && child.Invocation.Skill != "dk-workflows:dk-pr-reviewers-run" &&
 					(child.Role != "reviewer" || e.isController(child) || isComposite(child.Invocation.Skill)) {
-					err = errors.New("retained required start reviewer must complete before dependent plan work")
+					err = errors.New("retained required reviewer must complete before dependent plan work")
 				}
 				if err == nil {
 					selected, err = selectTaskDependencies(child, prior)

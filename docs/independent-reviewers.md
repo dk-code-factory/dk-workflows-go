@@ -6,10 +6,13 @@ parallel scheduling and `max_parallel` setting. Choose `each_cycle` (the default
 `start`, `end`, or `both` for each reviewer. A missing required reviewer blocks
 its stage. An optional omission provides no coverage. Start and end results
 remain historical even when their original head is still current. An accepted
-ordinary reviewer can establish current-head coverage. A retained plan keeps its
-required start and end assignments even if a settings edit removes one before
-its first claim. Restore the original assignment to complete that plan.
-Unchanged independent reviewers keep their original slots. Findings from either
+ordinary reviewer can establish current-head coverage. Managed readiness can
+omit an unavailable optional reviewer when another reviewer establishes that
+coverage and there are no unresolved findings, blockers or concerns. A retained
+plan keeps its required assignments for all phases, even if a settings edit
+removes or makes one optional before its first claim. Restore the original
+selection to complete that plan. Unchanged independent reviewers keep their
+original slots. Findings from either
 provider follow the same independent verification gate.
 
 Native reviewers use the selected SDK provider, model and bundled skill.

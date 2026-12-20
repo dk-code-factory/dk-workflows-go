@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -108,7 +107,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 			}
 		}
 	}
-	missing, blocked, err := e.pinBoundaryReviewers(ctx, request.ID, phase, scheduled, required)
+	missing, blocked, err := e.pinRequiredReviewers(ctx, request.ID, phase, scheduled, required)
 	if err != nil {
 		return results, err
 	}
@@ -122,9 +121,7 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 	if _, err := e.pinIntegrationSlots(ctx, integrationSlots); err != nil {
 		return results, err
 	}
-	for _, id := range missing {
-		results.missing = append(results.missing, Outcome{ID: id, State: "blocked", Error: "retained required reviewer is missing or changed", Report: value.Map{"complete": false}})
-	}
+	results.missing = missingReviewerOutcomes(missing)
 	for n, stage := range stages {
 		call := stage.Invocation
 		groups := plans[n]
@@ -179,25 +176,35 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 		}
 	}
 	if request.ReviewerPhase == "" && !request.reviewersInPlan {
-		if !hasReviewerPhase(groups, "start") && !hasReviewerPhase(groups, "end") {
+		boundaryMissing, err := e.pinStandaloneReviewers(ctx, request, groups)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if !boundaryMissing && !hasReviewerPhase(groups, "start") && !hasReviewerPhase(groups, "end") {
 			request.reviewersInPlan = true
 			return e.reviewers(ctx, request, ancestors)
 		}
-		var all []Outcome
+		var all, prior []Outcome
+		var selectionErr error
 		for _, phase := range []string{"start", "each_cycle", "end"} {
 			child := request
 			if phase != "each_cycle" {
 				child.ID += "/" + phase
 			}
-			child.ReviewerPhase = phase
-			child = child.withControllerEvidence("previous", dependencyOutcomes(all))
-			out, err := e.reviewers(integrateOutcomes(ctx, all), child, ancestors)
+			child.ReviewerPhase, child.reviewerOwner = phase, request.ID
+			child = child.withControllerEvidence("previous", dependencyOutcomes(prior))
+			out, err := e.reviewers(integrateOutcomes(ctx, prior), child, ancestors)
 			all = append(all, out)
+			if err != nil && !errors.Is(err, errRetainedReviewerSelection) {
+				return aggregate(request.ID, all), errors.Join(selectionErr, err)
+			}
 			if err != nil {
-				return aggregate(request.ID, all), err
+				selectionErr = errors.Join(selectionErr, err)
+			} else {
+				prior = append(prior, out)
 			}
 		}
-		return aggregate(request.ID, all), nil
+		return aggregate(request.ID, all), selectionErr
 	}
 	phase := request.ReviewerPhase
 	if phase == "" {
@@ -216,11 +223,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 	for _, group := range groups {
 		var matching []config.Invocation
 		for _, call := range group {
-			schedule := call.Schedule
-			if schedule == "" {
-				schedule = "each_cycle"
-			}
-			if schedule == phase || schedule == "both" && (phase == "start" || phase == "end") {
+			if matchesReviewerPhase(call, phase) {
 				if phase != "each_cycle" {
 					key := reviewerAssignmentKey(call, request.Binding)
 					if request.omittedReviewers[key] {
@@ -263,6 +266,14 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 		}
 		selected = serial
 	}
+	var missing []Outcome
+	if e.Lifecycle != nil && request.reviewerIDs == nil {
+		var err error
+		request, selected, missing, err = e.selectRetainedReviewers(ctx, request, phase, selected)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	if phase == "each_cycle" {
 		request.ReviewerPhase = ""
 	} else {
@@ -301,6 +312,8 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			}
 		}
 	}
+	outcomes = append(outcomes, missing...)
+	err = errors.Join(err, missingReviewerError(missing))
 	out := aggregate(request.ID, outcomes)
 	if phase == "each_cycle" && err == nil {
 		for _, candidate := range outcomes {
@@ -322,85 +335,27 @@ func hasReviewerPhase(groups [][]config.Invocation, phase string) bool {
 }
 
 func omittedConfiguredReview(out Outcome) bool {
-	return out.configuredReview && out.Optional && !outcomeSatisfied(out) &&
-		len(value.List(out.Report["findings"])) == 0 && len(value.List(out.Report["blockers"])) == 0
+	if !out.configuredReview || !out.Optional || outcomeSatisfied(out) || !clearReviewReport(out.Report) {
+		return false
+	}
+	if children, ok := out.Report["tasks"].([]Outcome); ok {
+		for _, child := range children {
+			if !iterationOutcomeSatisfied(child, true) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
-// Hoisted phases can disappear from effective configuration before any leaf is
-// admitted. Pin their originally required assignments for both boundaries at
-// the first phase, outside the ordinary child checkpoint.
-func (e *Engine) pinBoundaryReviewers(ctx context.Context, owner, phase string, scheduled map[string]map[string]string,
-	required map[string]map[string]bool) ([]string, map[string]bool, error) {
-	if e.Lifecycle == nil {
-		return nil, nil, nil
+func clearReviewReport(report value.Map) bool {
+	for _, field := range []string{"findings", "blockers", "concerns"} {
+		if raw, exists := report[field]; exists {
+			items, ok := raw.([]any)
+			if !ok || len(items) != 0 {
+				return false
+			}
+		}
 	}
-	var missing []string
-	blocked := map[string]bool{}
-	err := e.Lifecycle.PolicyControl(ctx, func(control value.Map) error {
-		record := value.Obj(control["go_required_boundary_reviewers"])
-		if record == nil {
-			if control["go_required_boundary_reviewers"] != nil {
-				return errors.New("retained required reviewer routing is damaged")
-			}
-			record = value.Map{}
-		}
-		for boundary, selected := range required {
-			key := owner + "/" + boundary
-			original := value.Obj(record[key])
-			if original == nil {
-				if record[key] != nil {
-					return errors.New("retained required reviewer slots are damaged")
-				}
-				original = value.Map{}
-			}
-			priorSlots := map[string]string{}
-			for id, assignment := range original {
-				identity := value.String(assignment)
-				if !value.Text(identity) || priorSlots[identity] != "" {
-					return errors.New("retained required reviewer assignment is damaged")
-				}
-				priorSlots[identity] = id
-				if boundary == phase && !selected[identity] {
-					missing = append(missing, id)
-				}
-			}
-			slots := scheduled[boundary]
-			for identity, id := range slots {
-				if prior := priorSlots[identity]; prior != "" && selected[identity] {
-					slots[identity] = prior
-				} else if original[id] != nil {
-					// An edited or optional replacement cannot take ownership of
-					// an original required slot, even before its first claim.
-					if boundary == phase {
-						blocked[identity] = true
-						if selected[identity] && selected[value.String(original[id])] {
-							missing = append(missing, id+"/selection/"+identity)
-						}
-					}
-					slots[identity] = ""
-				}
-			}
-			for identity, id := range slots {
-				if id != "" && selected[identity] && original[id] == nil {
-					original[id] = identity
-				}
-			}
-			if len(original) > 0 {
-				record[key] = original
-			}
-		}
-		if len(record) > 0 {
-			control["go_required_boundary_reviewers"] = record
-		}
-		return nil
-	})
-	sort.Strings(missing)
-	return missing, blocked, err
-}
-
-func missingReviewerError(missing []Outcome) error {
-	if len(missing) != 0 {
-		return errors.New("retained required reviewer selection changed")
-	}
-	return nil
+	return true
 }

@@ -127,16 +127,22 @@ func (r *Runtime) developmentIterationRequest(request Request) (Request, error) 
 	return Request{ID: request.ID + "/pr-iteration", Invocation: call, Inputs: value.Merge(request.Inputs, value.Map{}), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/pr-iteration"}}, nil
 }
 
-// Optional incomplete work also prevents a development completion claim. Engine
-// aggregates may satisfy their parent's required-only sequencing contract, but
-// draft/readiness evidence must account for every selected obligation.
+// An explicitly optional configured reviewer may be omitted when another
+// accepted ordinary reviewer establishes current coverage.
 func iterationObligationsSatisfied(out Outcome) bool {
-	if !outcomeSatisfied(out) || value.Obj(out.Report)["complete"] == false || len(value.List(out.Report["findings"])) != 0 || len(value.List(out.Report["concerns"])) != 0 {
+	return iterationOutcomeSatisfied(out, currentFixReview(out))
+}
+
+func iterationOutcomeSatisfied(out Outcome, currentReview bool) bool {
+	if currentReview && omittedConfiguredReview(out) {
+		return true
+	}
+	if !outcomeSatisfied(out) || out.Report["complete"] == false || !clearReviewReport(out.Report) {
 		return false
 	}
 	if children, ok := out.Report["tasks"].([]Outcome); ok {
 		for _, child := range children {
-			if !iterationObligationsSatisfied(child) {
+			if !iterationOutcomeSatisfied(child, currentReview) {
 				return false
 			}
 		}

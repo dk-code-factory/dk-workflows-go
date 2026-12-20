@@ -535,3 +535,23 @@ func TestDevelopmentDraftIterationUsesOriginalConsumedBudget(t *testing.T) {
 		t.Fatal("exhaustion replaced originals or released draft", status, x.f.calls)
 	}
 }
+
+func TestDevelopmentIterationOptionalReviewerRequiresCleanCurrentCoverage(t *testing.T) {
+	t.Parallel()
+	optional := Outcome{Optional: true, configuredReview: true, Error: "reviewer unavailable"}
+	current := Outcome{Complete: true, currentReview: true, Report: value.Map{"complete": true}}
+	if iterationObligationsSatisfied(aggregate("iteration", []Outcome{optional})) ||
+		!iterationObligationsSatisfied(aggregate("iteration", []Outcome{optional, current})) {
+		t.Fatal("optional omission did not require independent current review")
+	}
+	for _, field := range []string{"findings", "blockers", "concerns"} {
+		optional.Report = value.Map{field: []any{"requires follow-up"}}
+		if iterationObligationsSatisfied(aggregate("iteration", []Outcome{optional, current})) {
+			t.Fatal("optional reviewer hid reported", field)
+		}
+	}
+	optional.Report = value.Map{"tasks": []Outcome{{configuredReview: true, Error: "required reviewer missing"}}}
+	if iterationObligationsSatisfied(aggregate("iteration", []Outcome{optional, current})) {
+		t.Fatal("optional aggregate hid a required reviewer")
+	}
+}
