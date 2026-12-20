@@ -1,10 +1,14 @@
 module github.com/dk-code-factory/dk-workflows-go
 
-go 1.22
+go 1.27.5
 
 require (
-	github.com/dkropachev/universal-ai-sdk v0.0.0-20261211152549-f2ecd64d4729
+	github.com/dkropachev/universal-ai-sdk v0.2.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 )
 
-require golang.org/x/text v0.14.0 // indirect
+require (
+	github.com/gorilla/websocket v1.5.3 // indirect
+	golang.org/x/sys v0.13.0 // indirect
+	golang.org/x/text v0.14.0 // indirect
+)
