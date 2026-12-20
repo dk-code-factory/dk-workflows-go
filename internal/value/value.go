@@ -212,6 +212,31 @@ func normalizeNumbers(v any) (any, error) {
 		}
 		return n, nil
 	}
+	switch v := v.(type) {
+	case Map:
+		r := make(Map, len(v))
+		for k, field := range v {
+			n, e := normalizeNumbers(field)
+			if e != nil {
+				return nil, e
+			}
+			r[k] = n
+		}
+		return r, nil
+	case []any:
+		if v == nil {
+			return nil, nil
+		}
+		r := make([]any, len(v))
+		for i, item := range v {
+			n, e := normalizeNumbers(item)
+			if e != nil {
+				return nil, e
+			}
+			r[i] = n
+		}
+		return r, nil
+	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Float32, reflect.Float64:
