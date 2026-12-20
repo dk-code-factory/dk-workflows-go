@@ -130,39 +130,6 @@ func containsIdentity(list []any, identity any) bool {
 	}
 	return false
 }
-func (p GitHubPublisher) requested(ctx context.Context, request value.Map) (value.Map, error) {
-	root, n, e := endpoint(value.String(request["pr"]))
-	if e != nil {
-		return nil, e
-	}
-	raw, e := p.API.Call(ctx, "GET", root+"/pulls/"+n+"/requested_reviewers", nil)
-	if e != nil {
-		return nil, e
-	}
-	m := value.Obj(raw)
-	result := value.Map{}
-	for key, field := range map[string]string{"reviewers": "users", "team_reviewers": "teams"} {
-		list := value.List(m[field])
-		if list == nil {
-			return nil, errors.New("incomplete requested reviewer response")
-		}
-		names := []string{}
-		for _, r := range list {
-			prop := "login"
-			if key == "team_reviewers" {
-				prop = "slug"
-			}
-			name := value.String(value.Obj(r)[prop])
-			if name == "" {
-				return nil, errors.New("review recipient identity missing")
-			}
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		result[key] = names
-	}
-	return result, nil
-}
 func projection(m value.Map, keys ...string) value.Map {
 	result := value.Map{}
 	for _, k := range keys {
@@ -292,8 +259,7 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		if count == 0 {
 			return nil, nil, errors.New("review recipient required")
 		}
-		expected["requested"], e = p.requested(ctx, request)
-		if e != nil {
+		if e = p.prepareReviewRequest(ctx, request, expected); e != nil {
 			return nil, nil, e
 		}
 	case "post-review":
@@ -479,13 +445,7 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 		return nil
 	}
 	if kind == "request-review" {
-		current, e := p.requested(ctx, request)
-		if e != nil {
-			return e
-		}
-		if !value.Equal(current, expected["requested"]) {
-			return errors.New("review requests changed before dispatch")
-		}
+		return p.checkReviewRequest(ctx, request, expected)
 	}
 	if kind == "post-review" {
 		captured, approved, e := p.Prepare(ctx, request)
@@ -556,19 +516,11 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 		}
 		return p.API.Call(ctx, "POST", "graphql", value.Map{"query": `mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}`, "variables": value.Map{"id": request["thread"]}})
 	case "request-review":
-		requested := value.Obj(expected["requested"])
-		missing := value.Map{}
-		count := 0
-		for _, k := range []string{"reviewers", "team_reviewers"} {
-			names := []any{}
-			for _, v := range value.List(request[k]) {
-				if !containsIdentity(value.List(value.Clone(requested[k])), v) {
-					names = append(names, v)
-				}
-			}
-			missing[k], count = names, count+len(names)
+		missing := value.Obj(value.Obj(expected["review_request_timeline"])["dispatch"])
+		if missing == nil {
+			missing = reviewRequestSubset(request, value.Obj(expected["requested"]))
 		}
-		if count == 0 {
+		if !hasReviewRecipients(missing) {
 			return value.Map{"already_satisfied": true}, nil
 		}
 		return p.API.Call(ctx, "POST", root+"/pulls/"+n+"/requested_reviewers", missing)
@@ -651,18 +603,7 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 		}
 		return thread, nil
 	case "request-review":
-		current, e := p.requested(ctx, request)
-		if e != nil {
-			return nil, e
-		}
-		for _, k := range []string{"reviewers", "team_reviewers"} {
-			for _, v := range value.List(request[k]) {
-				if !containsIdentity(value.List(value.Clone(current[k])), v) {
-					return nil, errors.New("requested reviewer not observable; do not resend")
-				}
-			}
-		}
-		return value.Merge(current, value.Map{"head": request["head"]}), nil
+		return p.observeReviewRequest(ctx, operation, request, expected)
 	case "post-review":
 		reviews, e := github.Pages(ctx, p.API, root+"/pulls/"+n+"/reviews", "")
 		if e != nil {

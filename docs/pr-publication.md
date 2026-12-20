@@ -59,6 +59,13 @@ dispatched action, this reobserves the effect from GitHub and preserves the
 original intent. It issues no second publication. A different operation for
 the same PR waits while a previously dispatched effect remains uncertain.
 
+For a new review-request operation, Go retains the already pending recipients
+and a bounded snapshot of earlier request events. It sends only the new
+recipients. Recovery verifies a new timeline event from the original actor for
+each exact user or team, even if someone has submitted a review or team
+auto-assignment has replaced the team with individual reviewers. Entries
+prepared before timeline capture continue to use their current-list receipt.
+
 The low-level `publication list` and `publication show` commands inspect the
 existing journal. Standalone workflow operations retain their original
 permission and scoped policy checks on reconciliation. Reconcile these
