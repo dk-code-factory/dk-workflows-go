@@ -280,7 +280,48 @@ func supportedFlakeScope(k decisions.Knowledge) bool {
 		value.Equal(k.Scope.Clauses[0], flakeScopeClause(*k.Flake.Evidence))
 }
 
-func (c *flakeCollector) persist(ctx context.Context, store *decisions.Store, d flakeDeclaration, proof decisions.FlakeEvidence, issue value.Map, freshFor time.Duration) (decisions.Knowledge, error) {
+var errFlakeScopeCollision = errors.New("flake evidence identity is unavailable in the discovery scope")
+
+type flakeDiscoveryStore interface {
+	Read(string) (decisions.Catalog, error)
+	Capture(context.Context, decisions.Source, []byte) (decisions.Source, error)
+	PutKnowledge(context.Context, string, decisions.Knowledge) (decisions.Catalog, error)
+}
+
+func flakeHistoryOverlay(history []json.RawMessage) (string, error) {
+	if len(history) == 0 {
+		return "", nil
+	}
+	// Inspect routing metadata before decoding any retained evidence.
+	var route struct {
+		OverlayPR string `json:"overlay_pr"`
+	}
+	err := json.Unmarshal(history[len(history)-1], &route)
+	return route.OverlayPR, err
+}
+
+func flakeDiscoveryRoute(catalog decisions.Catalog, key, selectedPR string) (id, overlay string, err error) {
+	id = "flake-" + key
+	overlay, err = flakeHistoryOverlay(catalog.Knowledge[id])
+	if err != nil || overlay == "" || overlay == selectedPR {
+		return id, overlay, err
+	}
+	id = "flake-repository-" + key
+	overlay, err = flakeHistoryOverlay(catalog.Knowledge[id])
+	if err != nil {
+		return "", "", err
+	}
+	if overlay != "" {
+		return "", "", errFlakeScopeCollision
+	}
+	return id, "", nil
+}
+
+func flakeEvidenceKey(test string, proof decisions.FlakeEvidence) string {
+	return value.MustDigest([]any{proof.Issue, proof.Workflow, proof.Job, test, proof.Signature})[:32]
+}
+
+func (c *flakeCollector) persist(ctx context.Context, store flakeDiscoveryStore, selectedPR string, d flakeDeclaration, proof decisions.FlakeEvidence, issue value.Map, freshFor time.Duration) (decisions.Knowledge, error) {
 	raw, err := value.Canonical(issue)
 	if err != nil || len(raw) > 128<<10 {
 		return decisions.Knowledge{}, errors.Join(err, errors.New("original flake issue exceeds evidence limit"))
@@ -288,7 +329,7 @@ func (c *flakeCollector) persist(ctx context.Context, store *decisions.Store, d 
 	endpoint := c.issueEndpoint(proof.Issue)
 	digest := value.Hash(raw)
 	sid := "flake-issue-" + value.MustDigest([]any{endpoint, digest})[:32]
-	id := "flake-" + value.MustDigest([]any{proof.Issue, proof.Workflow, proof.Job, d.Test, proof.Signature})[:32]
+	key := flakeEvidenceKey(d.Test, proof)
 	source := decisions.Source{ID: sid, Kind: "comment", Endpoint: endpoint, URL: value.String(issue["html_url"]), Author: fmt.Sprintf("github:%d", value.Int(value.Obj(issue["user"])["id"])),
 		CreatedAt: value.String(issue["created_at"]), UpdatedAt: value.String(issue["updated_at"]), CheckedAt: c.now.Format(time.RFC3339)}
 	catalog, err := store.Read("")
@@ -296,6 +337,9 @@ func (c *flakeCollector) persist(ctx context.Context, store *decisions.Store, d 
 		return decisions.Knowledge{}, err
 	}
 	if old := catalog.Sources[sid]; old.SHA256 != digest {
+		if _, _, err = flakeDiscoveryRoute(catalog, key, selectedPR); err != nil {
+			return decisions.Knowledge{}, err
+		}
 		if _, err = store.Capture(ctx, source, raw); err != nil {
 			return decisions.Knowledge{}, err
 		}
@@ -305,18 +349,20 @@ func (c *flakeCollector) persist(ctx context.Context, store *decisions.Store, d 
 		if err != nil {
 			return decisions.Knowledge{}, err
 		}
+		id, overlay, err := flakeDiscoveryRoute(catalog, key, selectedPR)
+		if err != nil {
+			return decisions.Knowledge{}, err
+		}
 		old := catalog.Knowledge[id]
-		overlay := ""
 		if len(old) != 0 {
 			last, err := decisions.DecodeKnowledge(old[len(old)-1])
 			if err != nil {
 				return decisions.Knowledge{}, err
 			}
 			expiry, err := time.Parse(time.RFC3339, last.Freshness.ValidUntil)
-			if last.Flake == nil || last.Flake.Evidence == nil {
-				return decisions.Knowledge{}, errors.New("flake evidence identity conflicts with retained knowledge")
+			if last.Flake == nil || last.Flake.Evidence == nil || flakeEvidenceKey(last.Flake.Test, *last.Flake.Evidence) != key {
+				return decisions.Knowledge{}, errFlakeScopeCollision
 			}
-			overlay = last.OverlayPR
 			encoded, _ := value.Canonical(last.Flake.Evidence)
 			current, _ := value.Canonical(proof)
 			if err == nil && supportedFlakeScope(last) && c.now.Add(freshFor/2).Before(expiry) && slices.Equal(last.Sources, []string{sid}) && bytes.Equal(encoded, current) {
