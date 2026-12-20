@@ -1,6 +1,7 @@
 #!/bin/sh
 # Check the actual release archives, including metadata for cross-built binaries.
 set -eu
+scripts=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 output=${1:-dist}
 output=$(CDPATH='' cd -- "$output" && pwd)
 (
@@ -26,7 +27,11 @@ for target_os in linux darwin; do
       .codex-plugin/plugin.json .claude-plugin/plugin.json \
       .claude-plugin/marketplace.json .agents/plugins/marketplace.json \
       .mcp.codex.json .mcp.claude.json skills/dk-pr-iter/SKILL.md \
-      skills/dk-repo-decisions/SKILL.md docs/repository-decisions.md; do
+      skills/dk-repo-decisions/SKILL.md skills/dk-develop/SKILL.md \
+      docs/repository-decisions.md docs/setup.md docs/development-workflow.md \
+      docs/development-requests.md docs/development-readiness.md \
+      examples/development/request.json examples/development/settings-ci.json \
+      examples/development/settings-local.json; do
       test -s "$work/$package/$resource"
     done
     metadata=$(go version -m "$binary")
@@ -37,12 +42,7 @@ for target_os in linux darwin; do
       "$binary" features > "$work/features.json"
       test -s "$work/catalog.json"
       test -s "$work/features.json"
-      printf '%s\n' \
-        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
-        '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-        '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | \
-        "$binary" plugin serve --runtime "$work/native" > "$work/plugin.jsonl"
-      awk '/"name":"start_workflow"/ { found=1 } END { exit !found }' "$work/plugin.jsonl"
+      python3 "$scripts/verify-release-development.py" "$work/$package" "$work/development"
     fi
   done
 done

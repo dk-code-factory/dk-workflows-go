@@ -53,9 +53,10 @@ Original explicit authority can publish the first branch and verify its open
 draft PR, with interruption recovery and compatible head/base integration. The
 manager retains that association before automatically running the configured
 `dk-pr-iter` ownership route, tasks and finalizers under the original workflow ID.
-Incomplete or unavailable selected work keeps the PR draft. See
-[initial publication](docs/initial-publication.md) and
-[development requests](docs/development-requests.md) for inputs, recovery and linking.
+Incomplete or unavailable selected work keeps the PR draft. The [managed
+development guide](docs/development-workflow.md) shows local and CI requests,
+setup, scoped decisions and recovery. See [development request
+fields](docs/development-requests.md) for the retained admission and PR association.
 
 Scoped human-decision gates can be supplied as `decision_policies`, including
 structured path/change-kind rules and sourced semantic interpretations. Accepted
@@ -90,6 +91,8 @@ permission. Direct calls with caller-supplied readiness booleans are rejected.
 The complete default review plan still has unavailable controllers; this supports
 configured plans whose selected controllers are implemented. See
 [fork CI approval](docs/fork-ci-approval.md) for scope and recovery.
+
+### Validation profiles
 
 Validation profiles resolve broad checks through defaults, user, upstream repository,
 repository and explicit request `validation`, in that order. Omission selects CI.
@@ -507,7 +510,7 @@ The real offline Cargo smoke parent executes first on its runner. Its test alloc
 
 Compilation caches follow Go source and embedded contract inputs, so prose and workflow edits can reuse the same cache. Tests still execute on every run; compilation cache hits do not skip validation.
 
-Download binaries from [GitHub Releases](https://github.com/dk-code-factory/dk-workflows-go/releases). Each release contains the CLI, both plugin manifests, marketplace catalogs, thin skills, examples, feature status and license:
+Download binaries from [GitHub Releases](https://github.com/dk-code-factory/dk-workflows-go/releases). Each release contains the CLI, both plugin manifests, marketplace catalogs, thin skills, documentation, examples, feature status and license:
 
 | Platform | Archive |
 | --- | --- |
@@ -525,7 +528,7 @@ git tag v0.4.0
 git push origin v0.4.0
 ```
 
-Regular CI tests on Ubuntu x86-64. The release workflow adds native Ubuntu ARM64 and macOS Intel and Apple silicon checks, with the v0.4.0 macOS exception described above. It builds and checks the four archives in a separate CI job and publishes the verified archives and checksums only after the full release matrix passes. Tags containing a hyphen, such as `v0.4.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`.
+Regular CI tests on Ubuntu x86-64. The release workflow adds native Ubuntu ARM64 and macOS Intel and Apple silicon checks, with the v0.4.0 macOS exception described above. It builds and checks the four archives in a separate CI job and publishes the verified archives and checksums only after the full release matrix passes. Tags containing a hyphen, such as `v0.4.0-rc.1`, publish as prereleases. Release creation verifies that the tag exists; failed checks prevent publication. To check packaging locally with Go, Git and Python 3, run `./scripts/package-release.sh dist` followed by `./scripts/verify-release.sh dist`. The verifier opens the installed MCP entry points and runs offline development admission and continuation from the host archive.
 
 Weekly compatibility reports read upstream source as data; they do not execute its scripts or automatically upgrade the supported contract.
 

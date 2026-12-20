@@ -93,11 +93,13 @@
     {
       "goImplementation": [
         "internal/alternatives/assessment.go",
-        "internal/alternatives/gate.go"
+        "internal/alternatives/gate.go",
+        "internal/workflow/develop.go",
+        "internal/plugin/develop.go"
       ],
       "kind": "runtime",
       "path": "runtime/assessment_alternatives.py",
-      "scope": "Pure validation and deterministic next-stage gate. Managed history discovery and native execution wiring remain.",
+      "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. The full PR alternatives and legacy history contracts remain partial.",
       "source_sha256": "fb2ad5b3bc18f1e6b52bb0a704258c9ec18b5ef275339c2071f8bb9eea064c0d",
       "status": "partial",
       "symbols": [
@@ -952,11 +954,13 @@
     },
     {
       "goImplementation": [
-        "internal/publication/journal.go"
+        "internal/publication/journal.go",
+        "internal/workflow/initial_publication.go",
+        "internal/workflow/development_readiness.go"
       ],
       "kind": "runtime",
       "path": "runtime/shared/publication.py",
-      "scope": "Durable intent, one dispatch and uncertain read reconciliation. Kind-specific recovery remains.",
+      "scope": "Retained intent and one dispatch, read-only reconciliation after uncertainty, and original receipts for managed pushes and draft creation. Scoped readiness retains iteration proof and observes draft and ready transitions. Confirmed changed integration evidence can invalidate readiness on the same head. Separate push, readiness and merge authority apply.",
       "source_sha256": "67f8073ead5e790df17c1f747b4e8a6219e7ac860da6f99dbf75c8604f060aad",
       "status": "partial",
       "symbols": [
@@ -1778,7 +1782,10 @@
     },
     {
       "defaults": "codex/skills/dk-config/config.json",
-      "scope": "Configuration inspection and native prompt resolution. Request-bound edits and history migration remain blocked.",
+      "goImplementation": [
+        "internal/config"
+      ],
+      "scope": "Configuration inspection, native prompt resolution, and structured source-bound settings admission with history and recovery. Natural-language extraction and automatic legacy migration remain unavailable.",
       "skill": "dk-workflows:dk-config",
       "source_sha256": "991654042ce3091fc019e5925874e5090a39c88631ccc6da094720bda44aabb8",
       "status": "partial"
@@ -1791,9 +1798,15 @@
     },
     {
       "defaults": "codex/skills/dk-issue-alternatives/config.json",
+      "goImplementation": [
+        "internal/alternatives",
+        "internal/plugin/develop.go",
+        "internal/workflow/develop.go"
+      ],
+      "scope": "Pre-PR managed purpose assessment, alternatives comparison, scoring and sourced selection; original native results and scoped answers survive restart. The wider PR architecture and legacy history contracts remain partial.",
       "skill": "dk-workflows:dk-issue-alternatives",
       "source_sha256": "133bb0f539444ae4254f23dc87b509d35fadf7ab4f4207860ecfd867a0d083ee",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-plain-english/config.json",
@@ -1846,23 +1859,38 @@
     },
     {
       "defaults": "codex/skills/dk-pr-fix/config.json",
-      "scope": "Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers.",
+      "goImplementation": [
+        "internal/workflow/fix_cycles.go",
+        "internal/workflow/feedback_finalizers.go",
+        "internal/workflow/ci_repair.go"
+      ],
+      "scope": "Configured managed fix cycles, scoped feedback, selected finalizers, local validation before repair publication and exact-head CI push–wait–repair. Complete selected iterations require current review and validation. Unported default-plan stages remain.",
       "skill": "dk-workflows:dk-pr-fix",
       "source_sha256": "15104046c0261479fdb3f967d77b88c800081a8fec87d81306736625c95fb15d",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-pr-iter/config.json",
-      "scope": "Go ownership/configured routing; downstream workflows retain their own incomplete controller coverage.",
+      "goImplementation": [
+        "internal/workflow/development_iteration.go",
+        "internal/workflow/development_readiness.go"
+      ],
+      "scope": "Ownership and configured fix/review routing. Managed development associates the first-code draft with the original request, runs the complete selected iteration, and can verify exact-head readiness. Unported default-plan controllers remain visible at preflight.",
       "skill": "dk-workflows:dk-pr-iter",
       "source_sha256": "1dab4ee85b77969c519bad4eaa4d948e8ecb71ed496a4d683fce9d8ece194530",
       "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-pr-publish/config.json",
+      "goImplementation": [
+        "internal/workflow/general_publication.go",
+        "internal/workflow/feedback_publication.go",
+        "internal/publication"
+      ],
+      "scope": "Explicit metadata, reply, review, review-request, verified thread resolution and separately authorized merge dispatch; managed feedback retains its own proofs. Current prerequisite checks and read-only recovery use the common journal.",
       "skill": "dk-workflows:dk-pr-publish",
       "source_sha256": "517f4060a89d613655c25df6f01ac0c1aaae406bb0f4f1b284b9b9df972c2c7c",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-pr-review/config.json",
@@ -1905,9 +1933,14 @@
     },
     {
       "defaults": "codex/skills/dk-repo-onboard/config.json",
+      "goImplementation": [
+        "internal/config/setup.go",
+        "internal/workflow/setup_context.go"
+      ],
+      "scope": "Read-only setup inventory with scoped settings, guidance, validation recipes and observed requirement states. Configured dependent work consumes selected requirements; generalized setup migration remains unavailable.",
       "skill": "dk-workflows:dk-repo-onboard",
       "source_sha256": "6b77ba4105db7f437b5b8d688370b817d11d02ca9bc59b84541a0e2e5145dcab",
-      "status": "pending"
+      "status": "partial"
     }
   ],
   "statusDefinitions": {

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "skill_defaults": {
+    "dk-workflows:dk-pr-iter": {
+      "options": {
+        "routes": {
+          "own_pr": {
+            "skill": "dk-workflows:dk-pr-fix",
+            "required": true,
+            "options": {
+              "tasks": [
+                {"instructions": "Review the current parser change and its regression test.", "role": "reviewer"}
+              ],
+              "finalizers": [
+                {"skill": "dk-workflows:dk-ci", "options": {"timeout_seconds": 600, "poll_interval_seconds": 5}}
+              ],
+              "alternatives": {"enabled": true},
+              "simplification": {"enabled": false}
+            }
+          }
+        }
+      }
+    }
+  }
+}
