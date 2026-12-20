@@ -194,6 +194,29 @@ func TestConfiguredExternalReviewRecoversOriginalClaimAndReusesNativeSibling(t *
 		t.Fatal("external claim was lost", manifest)
 	}
 	service.set("complete")
+	ctx := context.Background()
+	originalHead := pull.Head
+	if _, err := tasks.Git(ctx, f.directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "intervening published head"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := tasks.Git(ctx, f.directory, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull.Head = strings.TrimSpace(string(head))
+	out, err = f.resume(t, tasks.Continuation{Recover: original})
+	if err == nil || out.Complete || lifecycleTasks(t, out)[1].currentReview {
+		t.Fatal("original dispatch provided coverage for moved inputs", out, err)
+	}
+	if starts, terminal := service.count(); starts != 1 || terminal != 0 {
+		t.Fatal("moved source admitted remote work or reread the original job", starts, terminal)
+	}
+	// Restore only this fixture's exact original inputs so targeted recovery
+	// can prove the original dispatch still owns the same job.
+	if _, err := tasks.Git(ctx, f.directory, "reset", "--hard", originalHead); err != nil {
+		t.Fatal(err)
+	}
+	pull.Head = originalHead
 	out, err = f.resume(t, tasks.Continuation{Recover: original})
 	if err != nil || !out.Complete || !currentFixReview(out) || cleanIncomingReview([]Outcome{out}) != nil {
 		t.Fatal(out, err)
@@ -325,6 +348,40 @@ func TestConfiguredExternalReviewBoundaryResultsRemainHistorical(t *testing.T) {
 	}
 	if starts, terminal := service.count(); starts != 2 || terminal != 2 {
 		t.Fatal("completed boundary reviewed again", starts, terminal)
+	}
+}
+
+func TestConfiguredExternalReviewRefreshesThePublishedHead(t *testing.T) {
+	t.Parallel()
+	f, service, pull := newExternalReviewFixture(t, "complete", false, false)
+	out, err := f.run(tasks.Continuation{})
+	if err != nil || !out.Complete || !currentFixReview(out) {
+		t.Fatal(out, err)
+	}
+	first := lifecycleTasks(t, out)[0]
+	ctx := context.Background()
+	if _, err := tasks.Git(ctx, f.directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "new published head"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := tasks.Git(ctx, f.directory, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull.Head = strings.TrimSpace(string(head))
+	out, err = f.resume(t, tasks.Continuation{})
+	if err == nil || out.Complete || currentFixReview(out) {
+		t.Fatal("old result established coverage after head movement", out, err)
+	}
+	out, err = f.resume(t, tasks.Continuation{Retry: true})
+	if err != nil || !out.Complete || !currentFixReview(out) {
+		t.Fatal(out, err)
+	}
+	second := lifecycleTasks(t, out)[0]
+	if second.Reused || second.Evidence == first.Evidence || second.Review["head"] != pull.Head || second.Review["coverage"] != "current-head" {
+		t.Fatal(first, second)
+	}
+	if starts, terminal := service.count(); starts != 2 || terminal != 2 {
+		t.Fatal("authorized refresh did not create one new review", starts, terminal)
 	}
 }
 

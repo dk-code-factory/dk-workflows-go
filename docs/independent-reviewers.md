@@ -10,8 +10,8 @@ ordinary reviewer can establish current-head coverage. Findings from either
 provider follow the same independent verification gate.
 
 Native reviewers use the selected SDK provider, model and bundled skill.
-Selection checks the native provider restrictions and skill before previewing
-source or opening the assignment. Completion requires the original SDK result.
+Selection checks the native provider restrictions and skill before preparing
+source context or opening the assignment. Completion requires the original SDK result.
 Managed PR results expose the originating identity, handle and consumed head
 in `review_evidence`.
 
@@ -113,8 +113,14 @@ reviewer slot while observing the result for up to 45 seconds. If the service is
 unavailable or the result remains uncertain, resume with the original claim
 ID. Recovery reads the same job and keeps the original attempt and allowance.
 Only validated terminal output can establish coverage. Current review requires
-unchanged source and access, so a missing receipt, a mismatched job or a moved
-head can leave the original claim unresolved. A successful unchanged sibling
-can be reused from its stored result. The registered HTTPS protocol and runtime
-gates are exercised by offline TLS fixtures. Service deployment and live
-provider quota remain outside those tests.
+unchanged source and access. Use an authorized retry to refresh a completed
+review after the head changes. If the inputs move before an uncertain dispatch
+has a verified result, targeted recovery requires the original captured inputs
+and current access to its registration. When the original inputs are no longer
+current, the retained run stays blocked at that assignment. Use the retained
+dispatch and service records to account for the old job. Reviewing changed
+inputs then requires a separately authorized run. The original run keeps its
+allowances and can reuse successful unchanged siblings.
+
+Offline TLS fixtures cover the protocol and runtime gates. Live service
+deployment and quota behavior remain unverified.
