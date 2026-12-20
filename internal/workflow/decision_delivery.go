@@ -187,12 +187,17 @@ func assignedDecisionRecordPage(id string, record value.Map, offset int) (value.
 	if offset > len(data) {
 		return nil, errors.New("assigned decision offset is outside the record")
 	}
+	return assignedRecordPage(id, data, offset, nil)
+}
+
+func assignedRecordPage(id string, data []byte, offset int, metadata value.Map) (value.Map, error) {
 	hash := value.Hash(data)
 	page := func(end int) value.Map {
 		result := value.Map{"id": id, "encoding": "utf-8", "data": string(data[offset:end]), "sha256": hash, "offset": offset, "total_bytes": len(data)}
 		if end < len(data) {
 			result["next_offset"] = end
 		}
+		maps.Copy(result, metadata)
 		return result
 	}
 	result := page(min(offset+3072, len(data)))

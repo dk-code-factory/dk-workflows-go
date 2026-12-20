@@ -171,7 +171,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        self.assertEqual(start["development"]["admission_key"], "codex-live-ci-alternatives-contract-v5")
+        self.assertEqual(start["development"]["admission_key"], "codex-live-ci-selection-delivery-v6")
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(exercise.state["workflows"]["development"]["id"], run)
 

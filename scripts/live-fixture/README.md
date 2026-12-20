@@ -116,8 +116,9 @@ Alternatives reviewers check requirements and planned test scope using source
 references and any retained evidence. The implementation still has to execute
 the selected test, and the driver still checks its receipt and current CI.
 Bounded alternatives reports use the exact field types and values required by
-each stage within the existing 8 KiB limit. Rejected responses stay in the
-original evidence ledger.
+each stage within the existing 8 KiB limit. Bounded selection receives the
+recorded scores, feasibility and evidence for all options and can page through
+the exact preceding reports. Rejected responses stay in the original ledger.
 
 If the document refresh ends incomplete, keep the changed document in place.
 Reissue `--sources-changed` against the same cell to observe an already
