@@ -217,22 +217,13 @@ func (c *flakeCollector) currentProof(ctx context.Context, store *decisions.Stor
 		if issueReads > 16 {
 			return nil, errors.New("matching flake declarations exceed live verification bound")
 		}
-		until, _ := time.Parse(time.RFC3339, k.Freshness.ValidUntil)
-		from, _ := time.Parse(time.RFC3339, k.Freshness.ObservedAt)
-		if !c.now.Before(until) || c.now.Before(from) {
-			diagnostic = fmt.Errorf("%s has expired or invalid freshness; refresh flake evidence", k.ID)
-			continue
-		}
-		scope, err := c.applies(ctx, *f, job.HeadRepository, job.Head)
-		if err != nil {
-			diagnostic = err
-			continue
-		}
 		issue := c.issue(ctx, f.Issue)
 		if issue.err != nil {
 			diagnostic = issue.err
 			continue
 		}
+		// Withdrawals use the scope in the live declaration. A previous
+		// positive receipt's age or scope cannot suppress a withdrawal.
 		for _, d := range issue.declarations {
 			if d.Flaky != nil && !*d.Flaky && flakeMaintainer(issue.data) &&
 				d.Workflow == f.Workflow && d.Job == f.Job && d.Test == test.Test && d.Signature == test.Signature {
@@ -244,6 +235,17 @@ func (c *flakeCollector) currentProof(ctx context.Context, store *decisions.Stor
 					}
 				}
 			}
+		}
+		until, _ := time.Parse(time.RFC3339, k.Freshness.ValidUntil)
+		from, _ := time.Parse(time.RFC3339, k.Freshness.ObservedAt)
+		if !c.now.Before(until) || c.now.Before(from) {
+			diagnostic = fmt.Errorf("%s has expired or invalid freshness; refresh flake evidence", k.ID)
+			continue
+		}
+		scope, err := c.applies(ctx, *f, job.HeadRepository, job.Head)
+		if err != nil {
+			diagnostic = err
+			continue
 		}
 		digest := value.MustDigest(issue.data)
 		if !slices.ContainsFunc(k.Sources, func(ref string) bool {

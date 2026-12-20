@@ -134,15 +134,14 @@ func flakeFixtureVersion(v string) value.Map {
 func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	for _, name := range []string{"exact", "expired", "edited-issue", "contradictory-declaration", "closed-issue", "unavailable-issue", "old-log-changed", "old-log-unavailable", "test-changed",
+	for _, name := range []string{"exact", "expired", "edited-issue", "contradictory-declaration", "withdrawal-after-expiry", "closed-issue", "unavailable-issue", "old-log-changed", "old-log-unavailable", "test-changed",
 		"signature-changed", "version-changed", "workflow-changed", "job-changed", "wrong-attempt", "cancelled", "skipped-required", "missing-required", "another-failure"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r, store, pull, snapshot, data, logs := newFlakeProofFixture(t)
 			check := value.Obj(value.List(snapshot["checks"])[0])
 			issue := value.Obj(data["repos/o/r/issues/42"])
-			switch name {
-			case "expired":
+			if name == "expired" || name == "withdrawal-after-expiry" {
 				records, err := store.CurrentFlakes("")
 				if err != nil || len(records) != 1 {
 					t.Fatal(records, err)
@@ -154,9 +153,11 @@ func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 				if _, err = store.PutKnowledge(ctx, "", record); err != nil {
 					t.Fatal(err)
 				}
+			}
+			switch name {
 			case "edited-issue":
 				issue["body"] = value.String(issue["body"]) + "\nIssue changed"
-			case "contradictory-declaration":
+			case "contradictory-declaration", "withdrawal-after-expiry":
 				data["repos/o/r/issues/43"] = value.Merge(issue, value.Map{"number": 43, "html_url": "https://github.com/o/r/issues/43"})
 				req := Request{ID: "another-active-issue", Invocation: config.Invocation{Skill: ciFlakesSkill}}
 				out, err := r.discoverFlakeEvidence(ctx, req, store, value.Map{"issues": []any{43}})
@@ -207,7 +208,7 @@ func TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt(t *testing.T) {
 			} else if decision["result"] == "known_flakes" || decision["result"] == "success" || decision["flake_rerun_proof"] != nil {
 				t.Fatal("bad evidence established successful/rerunnable CI", decision, err)
 			}
-			if name == "contradictory-declaration" {
+			if name == "contradictory-declaration" || name == "withdrawal-after-expiry" {
 				proof := value.Obj(decision["flake_checks"])
 				unresolved := value.List(proof["unresolved"])
 				if len(unresolved) != 1 || !strings.Contains(value.String(value.Obj(unresolved[0])["reason"]), "explicitly withdraws") {
