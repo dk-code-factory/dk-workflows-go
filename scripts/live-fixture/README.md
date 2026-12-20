@@ -82,8 +82,13 @@ environment, retained workflow IDs, and compact observed evidence. A phase
 waiting for an authorized input change reports `partial`. An authorization,
 transport, evidence, or model failure stops the run. A recorded start without
 a response is not sent again. Inspect the private Go store to identify its
-original run. Continue a failed or blocked development run only after
-reviewing that run's retained state and supplying `--continue-workflow`.
+original run. To continue interrupted or blocked managed CI or source
+baseline work, reuse the same cell and pass `--continue-workflow` after
+inspecting its retained state. If the private store still has an active
+native claim for that run, supply its exact ID with `--recover`. An
+unconfirmed start cannot be continued by the driver. If the managed CI
+driver recorded the draft response but did not verify the deliberate
+interruption, inspect that effect before attempting any continuation.
 The standalone restricted command uses the remaining scenario timeout for
 repository preparation and the selected leaf. When that deadline expires,
 the driver cancels the Go process and gives it time to retain any terminal
