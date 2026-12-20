@@ -107,6 +107,11 @@ configuration, and state directories.
 | `flakes` | Pass `--flake-phase inspect` and read the proposed declaration data from `result.json`. After an authorized maintainer adds the exact declaration, pass `--flake-phase current`. Verify its current classification while raw CI remains failed. After the maintainer withdraws it, pass `--flake-phase withdrawn` against the same failed head and attempt. |
 | `sources` | First run captures the documentation proof, authenticated connector read, and an independent reviewer. A separate retained request checks the genuinely missing connection. Change only the document content and pass `--sources-changed`. This authorizes a read-only continuation to observe invalidation, followed by one explicit retry on the same ID to refresh the document review. After that evidence is saved, revoke the scoped connector credential at its service and pass `--sources-revoked`. The final continuation must block only that connector task and reuse the other results. |
 
+New managed CI requests use the trusted fixture paths as their repository
+decision scope. That scope includes the implementation, tests, CI workflow,
+module and fixture identity. Continue an existing request with its original
+saved workflow ID and pinned binary. The scoped request uses a new admission key.
+
 If the document refresh ends incomplete, keep the changed document in place.
 Reissue `--sources-changed` against the same cell to observe an already
 successful refresh or explicitly retry within the controller's retained

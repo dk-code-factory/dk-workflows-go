@@ -800,6 +800,71 @@ func TestInitialPublicationRecoveryRevalidatesImplementationSelections(t *testin
 	}
 }
 
+func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	scope := value.Map{"paths": []string{"first.go"}}
+	x.f.inputs = value.Map{"decision_scope": scope}
+	setup := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := setup(r); err != nil {
+			return err
+		}
+		ctx := context.Background()
+		store, err := r.decisionStore()
+		if err != nil {
+			return err
+		}
+		source, err := store.Capture(ctx, decisions.Source{ID: "fixture-proof", Kind: "user", Author: "user:fixture", CheckedAt: "2026-12-15T00:00:00Z"}, []byte("fixture behavior"))
+		if err != nil {
+			return err
+		}
+		ids := make([]string, 0, 12)
+		for i := range 12 {
+			path := "first.go"
+			if i == 11 {
+				path = "unrelated.go"
+			}
+			d := decisions.Decision{ID: fmt.Sprintf("decision-%02d", i), Revision: 1, Status: "provisional", Constraint: strings.Repeat("Retain exact behavior of "+path+". ", 22),
+				Rationale: "Preserves accepted output", UnsafeSimplification: "Drop normalization", Consequence: "Changes output",
+				Scope:   decisions.Scope{Statement: path, Clauses: []decisions.Clause{{Paths: []decisions.Selector{{Kind: "file", Path: path}}}}},
+				Sources: []string{source.ID}, DiscoveredAt: "2026-12-15T00:00:00Z"}
+			if _, err = store.PutDecision(ctx, "", d); err != nil {
+				return err
+			}
+			ids = append(ids, d.ID)
+		}
+		_, err = store.Update(ctx, "", func(c *decisions.Catalog) error {
+			for _, id := range ids {
+				c.Coverage.Candidates[id] = "accepted"
+			}
+			return nil
+		})
+		return err
+	}
+	status, err := x.f.run(nil)
+	if err != nil || x.creates != 1 {
+		t.Fatalf("scoped development did not reach the original draft: %v (%v)", err, status)
+	}
+	for _, child := range []string{"/issue-alternatives/assessment", "/issue-alternatives/comparison-0", "/implementation"} {
+		inputs := value.Obj(x.f.observed[x.f.id+child]["inputs"])
+		selection := value.Obj(inputs["repository_decisions"])
+		pages := value.List(value.Obj(selection["delivery"])["pages"])
+		count := 0
+		for _, page := range pages {
+			for _, commitment := range value.List(value.Obj(page)["commitments"]) {
+				if value.Obj(commitment)["id"] == "decision-11" {
+					t.Fatalf("%s selected a non-overlapping path", child)
+				}
+				count++
+			}
+		}
+		if !value.Equal(inputs["decision_scope"], scope) || len(pages) < 2 || count != 11 || selection["commitments"] != nil {
+			t.Fatalf("%s did not consume all 11 original scoped commitments in bounded pages", child)
+		}
+	}
+}
+
 func TestInitialPublicationRechecksConsumedSourceAtNativeBoundaries(t *testing.T) {
 	t.Parallel()
 	for _, phase := range []string{"before-prepare", "before-draft-check", "after-native-result"} {

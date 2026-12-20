@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from run import (BASE_VALIDATION, Exercise, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
+from run import (BASE_VALIDATION, Exercise, FIXTURE_FILES, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
                  SOURCE_FIXTURE_FILES, admit, private_object, read, save, verify_development, verify_document_retry,
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
 
@@ -155,6 +155,25 @@ class FixtureTests(unittest.TestCase):
                 exercise.run_ci()
         open_client.assert_called_once_with(hold=True)
         exercise.client.tool.assert_called_once_with("resume_workflow", id=run, retry=False, recover=self.args.recover)
+
+    def test_managed_ci_starts_with_complete_fixture_decision_scope(self):
+        self.args.scenario = "ci"
+        run = "a" * 32
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        exercise.cell.mkdir(parents=True, mode=0o700)
+        exercise.state = {"workflows": {}, "evidence": {}}
+        exercise.client = Mock()
+        exercise.client.tool.return_value = {"id": run, "state": "queued"}
+        with patch.object(exercise, "open"), patch.object(exercise, "status", return_value={"state": "blocked"}):
+            with self.assertRaisesRegex(FixtureError, "before the attributable draft"):
+                exercise.run_ci()
+        method, = exercise.client.tool.call_args.args
+        start = exercise.client.tool.call_args.kwargs
+        self.assertEqual(method, "start_workflow")
+        self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
+        self.assertEqual(start["development"]["admission_key"], "codex-live-ci-scoped-v2")
+        self.assertEqual(start["validation"], BASE_VALIDATION)
+        self.assertEqual(exercise.state["workflows"]["development"]["id"], run)
 
     def test_explicit_continuation_refuses_an_unconfirmed_start(self):
         exercise = Exercise(self.args, self.config, "gpt-fixture")
