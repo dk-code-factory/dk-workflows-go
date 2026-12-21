@@ -379,12 +379,20 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 			}
 			report = completionFixtureReport(report)
+			structuredSearch := payload["role"] == "repository-decision-semantic-search" && native.Agent.OutputSchema != nil
+			if structuredSearch {
+				report = value.Map{"complete": report["complete"], "matched_ids": report["matched_ids"]}
+			}
 			raw, _ := value.Canonical(report)
 			returned = true
 			if f.nativeResponse != nil {
 				return f.nativeResponse(assignment, native, raw)
 			}
-			return agents.Response{Text: string(raw)}, nil
+			response = agents.Response{Text: string(raw)}
+			if structuredSearch {
+				response.Structured = raw
+			}
+			return response, nil
 		})
 		e := &Engine{Config: w.Config, Repository: w.Repository, Worker: w, Lifecycle: control, ExecutionIdentity: "offline development v1"}
 		e.Freshness = func(ctx context.Context, r Request) (tasks.Capture, error) {
