@@ -99,7 +99,7 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 		identity["initial_development_output"] = tasks.StructuredInitialDevelopmentVersion
 	}
 	if commitAssessmentReviewer(request) {
-		identity["commit_assessment_review"] = 1
+		identity["commit_assessment_review"] = 2
 		if provider == agents.Claude && boundedCommitAssessment(request) {
 			identity["commit_assessment_output"] = tasks.StructuredCommitAssessmentVersion
 		}

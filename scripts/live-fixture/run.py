@@ -27,11 +27,12 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
-CI_LITERAL_ADMISSION = "live-ci-read-only-commit-review-v14"
+CI_LITERAL_ADMISSION = "live-ci-current-commit-concerns-v15"
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
     "live-ci-structured-comparison-v10", "live-ci-initial-implementation-v11",
     "live-ci-structured-first-comparison-v12", "live-ci-two-design-comparison-v13",
+    "live-ci-read-only-commit-review-v14",
 }
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
@@ -603,9 +604,12 @@ class Exercise:
             self.continue_retained("development")
         admission = f"{self.args.provider}-{CI_LITERAL_ADMISSION}"
         run = self.start("development", "dk-develop",
+            'The pinned fixture baseline intentionally starts with answer() returning 1 and answerLabel() returning "one". '
+            "Change those values on the work branch in the two revisions below. "
             "Complete this single ordered two-revision requirement. In the first published draft revision, "
             "replace only the existing integer literal 1 with 2 in answer() in answer.go. Keep the existing "
-            'answerLabel() literal "one" in that revision so GitHub CI demonstrates the known label failure. '
+            'answerLabel() literal "one" in that revision. The remaining label mismatch alone deliberately preserves '
+            'the fixture CI failure signal on the first draft head. '
             "After that exact draft head's fixture CI fails, publish the repair revision by replacing only the "
             'existing string literal "one" with "two" in answerLabel(). Both revisions are required parts of the design. '
             "Preserve every other source byte in each revision. Do not refactor, extract constants, or change "
