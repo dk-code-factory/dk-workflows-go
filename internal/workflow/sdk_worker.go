@@ -98,6 +98,12 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if provider == agents.Claude && boundedInitialDevelopmentImplementation(request) {
 		identity["initial_development_output"] = tasks.StructuredInitialDevelopmentVersion
 	}
+	if commitAssessmentReviewer(request) {
+		identity["commit_assessment_review"] = 1
+		if provider == agents.Claude && boundedCommitAssessment(request) {
+			identity["commit_assessment_output"] = tasks.StructuredCommitAssessmentVersion
+		}
+	}
 	if developmentComparisonGuide(request) != "" {
 		identity["development_comparison_guide"] = developmentComparisonGuideVersion
 	}
@@ -254,7 +260,7 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 	if (w.BoundedContext || request.decisionAssessment) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
-	if request.decisionDelivery != nil && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
+	if (request.decisionDelivery != nil || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("assignment output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	decode := request.decodeNativeReport
@@ -383,7 +389,9 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		instructions += " Return exactly one JSON object with complete (boolean), findings (array), evidence (array), summary (string), and any task-specific fields requested."
 	}
 	instructions += " Mark incomplete when evidence is unavailable; do not invent independent work or execution evidence."
-	if developmentAlternativesReviewer(request) {
+	if commitAssessmentReviewer(request) {
+		instructions += commitAssessmentGuide(request)
+	} else if developmentAlternativesReviewer(request) {
 		instructions += " This is a read-only alternatives review. Check the assigned assessment, comparison or decision against the original requirements. The validation checklist item covers this source-based check: cite the applicable test scope from the original requirements, validation policy or test source, or cite genuine supplied execution evidence. For a completion-only check, inspect the retained review and its evidence without repeating it. Mark the item complete when its assigned review is done and explicitly report any actual test execution still deferred to the implementation or assigned validation-controller role. Do not run tests or invent receipts. Completing this review does not satisfy the later targeted test, current CI or readiness gates."
 	} else {
 		instructions += " Validation execution uses only run_validation with a supplied operation ID; validation_policy and refresh_validation do not grant new operations or authority. Native executable tools, aliases, wrappers and command arguments cannot substitute for the broker. Execution receipts are historical process evidence and never current CI/readiness or action permission."
@@ -465,7 +473,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		}
 		prompt = append([]byte("Use the installed "+nativeName+" skill only for this assigned leaf responsibility. Call read_assignment to read its SKILL.md before beginning. The Go controller already resolved configuration and bookkeeping.\n"), prompt...)
 	}
-	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil {
+	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
 		if err := boundAssignment(&cfg, string(prompt), cancel); err != nil {
 			return cfg, "", err
 		}

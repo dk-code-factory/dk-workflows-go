@@ -45,6 +45,8 @@ type Request struct {
 	commitController          *Request  // Go-only originating development action, not a native input
 	initialDevelopmentDraft   bool      // Go-verified admission for this first implementation assignment
 	commitImplementation      value.Map // Go-only completed native implementation generation
+	commitFirstDraft          value.Map // Go-verified requirements and design for the first revision
+	commitAssessment          bool      // Go-owned read-only commit-preparation child
 	sourceReassessment        bool      // preparation only; locked task admission still required
 	sourceReassessmentChanged bool
 	sourceEditState           string              // private shared lock namespace; never native assignment input

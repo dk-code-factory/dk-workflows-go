@@ -25,6 +25,10 @@ const StructuredDevelopmentComparisonVersion = "development-comparison-claude-st
 // implementation to the structured field of its retained native receipt.
 const StructuredInitialDevelopmentVersion = "initial-development-claude-structured-v1"
 
+// StructuredCommitAssessmentVersion binds a bounded managed commit review to
+// its original SDK structured report without replacing the retained text.
+const StructuredCommitAssessmentVersion = "commit-assessment-claude-structured-v1"
+
 func structuredNativeOutput(version any) bool {
 	return version == StructuredInvestigationVersion || structuredReceiptVersion(version) != ""
 }
@@ -35,6 +39,8 @@ func structuredReceiptVersion(version any) string {
 		return StructuredDevelopmentComparisonVersion
 	case StructuredInitialDevelopmentVersion:
 		return StructuredInitialDevelopmentVersion
+	case StructuredCommitAssessmentVersion:
+		return StructuredCommitAssessmentVersion
 	default:
 		return ""
 	}
@@ -44,6 +50,11 @@ var structuredComparisonAssignment = regexp.MustCompile("/issue-alternatives/com
 
 func structuredImplementationAssignment(assignment string) bool {
 	id, ok := strings.CutSuffix(assignment, "/implementation")
+	return ok && workflowID.MatchString(id)
+}
+
+func structuredCommitAssessmentAssignment(assignment string) bool {
+	id, ok := strings.CutSuffix(assignment, "/commit-preparation")
 	return ok && workflowID.MatchString(id)
 }
 
@@ -123,6 +134,12 @@ func NativeRequired(components value.Map) (bool, error) {
 				components["subject_kind"] != "repository" ||
 				value.Obj(components["go_external_review"]) != nil) {
 			return false, errors.New("structured implementation evidence requires a native managed initial draft assignment")
+		}
+		if m["skill_version"] == StructuredCommitAssessmentVersion &&
+			(value.Obj(components["skill"])["identity"] != "dk-workflows:dk-commit-message" ||
+				!structuredCommitAssessmentAssignment(value.String(value.Obj(components["task"])["id"])) ||
+				value.Obj(components["go_external_review"]) != nil) {
+			return false, errors.New("structured commit assessment requires a native managed commit-preparation assignment")
 		}
 		return value.Int(m["schema"]) == 1 || m["required"] == true, nil
 	}

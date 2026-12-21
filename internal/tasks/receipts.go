@@ -183,6 +183,10 @@ func validateTerminalReceiptPath(ctx context.Context, path, assignment string, r
 			if structuredComparisonAssignment.MatchString(assignment) {
 				version = StructuredDevelopmentComparisonVersion
 			}
+		case StructuredCommitAssessmentVersion:
+			if structuredCommitAssessmentAssignment(assignment) {
+				version = StructuredCommitAssessmentVersion
+			}
 		case StructuredInitialDevelopmentVersion:
 			if structuredImplementationAssignment(assignment) {
 				version = StructuredInitialDevelopmentVersion
