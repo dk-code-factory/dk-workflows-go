@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,7 @@ func TestStructuredFirstDevelopmentPublishesBeforeDeferredRepair(t *testing.T) {
 	const first = "package first\n\nconst answer = 2\nconst label = \"one\"\n"
 	const repaired = "package first\n\nconst answer = 2\nconst label = \"two\"\n"
 	const staged = "Publish the initial answer change with the old label. After the exact published CI round fails, repair the label in a second revision."
+	const commitCommentary = "Reviewed the first revision. The retained SDK text may contain commentary."
 	const commentary = "Implementation and local validation finished.\n```json\n{\"complete\":false}\n```"
 	f.body += "\n\n" + staged
 	f.designA = staged
@@ -69,6 +71,28 @@ func TestStructuredFirstDevelopmentPublishesBeforeDeferredRepair(t *testing.T) {
 			report["summary"] = "Completed the first revision. The label repair is deferred to the published CI round."
 			raw, err = value.Canonical(report)
 			return agents.Response{Text: commentary, Structured: raw}, err
+		case f.id + "/commit-preparation":
+			inputs := value.Obj(f.observed[id]["inputs"])
+			draft := value.Obj(inputs["first_draft"])
+			implementation := value.Obj(f.observed[f.id+"/implementation"]["inputs"])
+			checks := []struct {
+				name string
+				ok   bool
+			}{
+				{"schema", native.Agent.OutputSchema != nil},
+				{"receipt guidance", strings.Contains(native.Agent.Instructions, "review the applicable scope and any supplied implementation_validation receipts")},
+				{"staging guidance", strings.Contains(native.Agent.Instructions, "check explicitly deferred changes are absent")},
+				{"selected design", value.Obj(draft["selected_design"])["approach"] == staged},
+				{"original request", value.Text(draft["original_request"]) && draft["original_request"] == implementation["original_request"]},
+				{"original requirements", value.Equal(draft["requirements"], implementation["requirements"])},
+				{"requirements digest", value.Text(draft["requirements_sha256"]) && draft["requirements_sha256"] == value.Obj(implementation["alternatives_evidence"])["requirements"]},
+			}
+			for _, check := range checks {
+				if !check.ok {
+					return agents.Response{}, fmt.Errorf("commit reviewer lost %s", check.name)
+				}
+			}
+			return agents.Response{Text: commitCommentary, Structured: raw}, nil
 		case f.id + "/pr-iteration/own_pr/0":
 			if native.Agent.OutputSchema != nil || strings.Contains(native.Agent.Instructions, "first draft publication boundary") {
 				return agents.Response{}, errors.New("first implementation report or stage escaped into ordinary PR iteration")
@@ -127,6 +151,15 @@ func TestStructuredFirstDevelopmentPublishesBeforeDeferredRepair(t *testing.T) {
 		t.Fatal("missing contract fell back to the native commentary")
 	}
 
+	plan, _, err := f.last.Workspace.ReconcileCommits(ctx)
+	if err != nil || plan.Assessment["output_contract"] != tasks.StructuredCommitAssessmentVersion {
+		t.Fatalf("draft lost its original structured commit review: %v", err)
+	}
+	commitReceipt, err := tasks.ValidateNativeReceipt(ctx, f.loc, f.id+"/commit-preparation", plan.Assessment)
+	if err != nil || commitReceipt["text"] != commitCommentary {
+		t.Fatalf("commit preparation did not preserve original SDK commentary: %v", err)
+	}
+
 	f.beforeDevelop = nil
 	status, err = f.run(&tasks.Continuation{})
 	if err != nil || f.calls[iteration] != 0 || !strings.Contains(value.String(status["error"]), "published CI head/attempt is incomplete") {
@@ -134,7 +167,7 @@ func TestStructuredFirstDevelopmentPublishesBeforeDeferredRepair(t *testing.T) {
 	}
 	pending = false
 	status, err = f.run(&tasks.Continuation{})
-	if err != nil || iterationReport(status)["iteration_complete"] != true || f.calls[implementation] != 1 || f.calls[iteration] != 1 || x.creates != 1 {
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.calls[implementation] != 1 || f.calls[f.id+"/commit-preparation"] != 1 || f.calls[iteration] != 1 || x.creates != 1 {
 		t.Fatalf("exact terminal round did not continue with the deferred repair only: state=%v error=%v calls=%v err=%v", status["state"], status["error"], f.calls, err)
 	}
 	if tree, err := os.ReadFile(filepath.Join(f.last.Directory, "first.go")); err != nil || string(tree) != repaired {

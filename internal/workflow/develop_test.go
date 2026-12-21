@@ -322,7 +322,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 			case strings.HasSuffix(assignment, "/commit-preparation"):
 				paths := value.List(inputs["owned_changes"])
-				report = value.Merge(report, value.Map{"groups": []any{value.Map{"paths": paths, "message": "Prepare accepted implementation\n"}}, "concerns": []any{}})
+				report = value.Merge(report, value.Map{"summary": "Reviewed the accepted commit groups.", "groups": []any{value.Map{"paths": paths, "message": "Prepare accepted implementation\n"}}, "concerns": []any{}})
 				if f.commitReport != nil {
 					report = value.Merge(report, f.commitReport(inputs))
 				}

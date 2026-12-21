@@ -180,6 +180,9 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 		if err != nil {
 			return nil, err
 		}
+		if commitAssessmentReviewer(request) {
+			validation = slices.DeleteFunc(validation, func(tool agents.Tool) bool { return tool.Name != "validation_policy" })
+		}
 		if developmentAlternativesReviewer(request) {
 			validation = slices.DeleteFunc(validation, func(tool agents.Tool) bool { return tool.Name == "run_validation" })
 		}

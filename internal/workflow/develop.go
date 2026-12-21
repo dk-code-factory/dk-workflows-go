@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -772,7 +774,7 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 	return value.Map{"origin": origin, "proof": proof, "historical": true}, nil
 }
 
-const initialDevelopmentInstructions = "Implement the selected whole-issue design up to its first draft publication boundary. Read the full requirements, original request and selected designs. When the original request or authorized requirements explicitly assign a later change or repair after draft publication or after CI on the published revision, leave that later work out of this checkout, even if it edits the same file. Stop after the first revision and its assigned local validation. If the first revision intentionally produces a failing check after publication, preserve that required intermediate behavior. Report deferred work for Go-managed PR iteration, and assess checklist completion against this first assignment. If no later work is explicitly staged, implement the complete requirements."
+const initialDevelopmentInstructions = "Implement the selected whole-issue design up to its first draft publication boundary. Read the full requirements, original request and selected designs. When the original request or authorized requirements explicitly assign a later change or repair after draft publication or after CI on the published revision, leave that later work out of this checkout, even if it edits the same file. Stop after the first revision and its assigned local validation. If the first revision intentionally produces a failing check after publication, preserve that required intermediate behavior. Cite the exact receipt digest of each brokered test used as validation evidence. Report deferred work for Go-managed PR iteration, and assess checklist completion against this first assignment. If no later work is explicitly staged, implement the complete requirements."
 
 // implementDevelopment is the first real editable child after verified whole-issue
 // selection. Publication/iteration remain separate controller obligations.
@@ -845,6 +847,22 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	}
 	ctx = integrationContext(ctx, out.Integrations)
 	request.commitImplementation = out.NativeEvidence
+	if firstDraft {
+		// Every chosen scoped design already passed the exact material design
+		// equality gate. Keep one copy and the original admitted requirements.
+		choices := value.Obj(proof["choices"])
+		scopes := slices.Sorted(maps.Keys(choices))
+		if len(scopes) == 0 {
+			return developmentBlocked(request, "commit-preparation", nil), errors.New("commit preparation lost the original selected design")
+		}
+		scope := scopes[0]
+		design, err := developmentMaterialDesign(value.Map{"solutions": []any{designs[scope]}}, value.String(choices[scope]))
+		if err != nil {
+			return developmentBlocked(request, "commit-preparation", nil), err
+		}
+		request.commitFirstDraft = value.Map{"requirements": requirements, "original_request": request.Invocation.Instructions,
+			"selected_design": design, "requirements_sha256": target}
+	}
 	prepared, err := r.PrepareDevelopmentCommits(ctx, request)
 	if err != nil {
 		return developmentBlocked(request, "commit-preparation", value.Map{"implementation": out}), err

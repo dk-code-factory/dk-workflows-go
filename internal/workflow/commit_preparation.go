@@ -203,7 +203,20 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 		}
 	}
 	inputs := value.Map{"owned_changes": paths, "workspace": before, "whole_series": series, "commit_rules": rules, "configuration": governing, "implementation": scope.Implementation}
-	child := Request{ID: scope.Task, Role: "reviewer", Invocation: config.Invocation{Skill: "dk-workflows:dk-commit-message", Instructions: "Assess the complete supplied existing commit series and exact accepted owned paths. Return complete groups [{paths:[exact owned paths],message:string}] covering each owned path exactly once. Apply every configured grouping/size/message/trailer rule, preserve authorship/trailers and inherited commits. If the existing whole series needs splitting/grouping/message repair, return rewrite_groups [{sources:[original commit IDs],changes:[{path,content,mode,delete}],message}] covering every original author/date/trailer and identical intended final tree. Use source accepted-owned for current accepted uncommitted changes; preserve all original source mappings as well. This requires separate sourced history-rewrite permission. Do not execute Git or modify files. Return evidence, concerns and required completion checklist. Unsupported or contradictory rules must remain incomplete.", Agent: request.Invocation.Agent, Required: true}, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, Checklist: tasks.CompletionChecklist(), policyRoot: request.ID, policyOrigins: []string{request.ID, scope.Task}}
+	if request.commitFirstDraft != nil {
+		inputs["first_draft"] = request.commitFirstDraft
+		if selection, supplied := request.Inputs["decision_scope"]; supplied {
+			inputs["decision_scope"] = selection
+		}
+	}
+	validation, err := r.commitImplementationValidation(ctx, request)
+	if err != nil {
+		return plan, err
+	}
+	if len(validation) > 0 {
+		inputs["implementation_validation"] = validation
+	}
+	child := Request{ID: scope.Task, Role: "reviewer", commitAssessment: true, commitFirstDraft: request.commitFirstDraft, Invocation: config.Invocation{Skill: commitAssessmentSkill, Instructions: "Assess the complete supplied existing commit series and exact accepted owned paths. Return complete groups [{paths:[exact owned paths],message:string}] covering each owned path exactly once. Apply every configured grouping/size/message/trailer rule, preserve authorship/trailers and inherited commits. If the existing whole series needs splitting/grouping/message repair, return rewrite_groups [{sources:[original commit IDs],changes:[{path,content,mode,delete}],message}] covering every original author/date/trailer and identical intended final tree. Use source accepted-owned for current accepted uncommitted changes; preserve all original source mappings as well. This requires separate sourced history-rewrite permission. Do not execute Git or modify files. Return evidence, concerns and required completion checklist. Unsupported or contradictory rules must remain incomplete.", Agent: request.Invocation.Agent, Required: true}, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, Checklist: tasks.CompletionChecklist(), policyRoot: request.ID, policyOrigins: []string{request.ID, scope.Task}}
 	var groups []gitstate.CommitGroup
 	var rewrite []gitstate.RewriteGroup
 	child.Validate = func(report value.Map) error {

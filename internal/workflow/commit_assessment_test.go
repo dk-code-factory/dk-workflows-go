@@ -1,0 +1,154 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+func TestCommitAssessmentReviewsOnlyCitedImplementationValidation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
+	r, implementation := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": "package fixture\nimport \"testing\"\nfunc TestSelected(t *testing.T){}\n"}, selected)
+	root := tasks.ID()
+	implementation.ID = root + "/implementation"
+	operation := GoTestOperationID(selected)
+	run := func(request Request) string {
+		t.Helper()
+		tools, err := r.RepositoryToolsContext(ctx, false, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := runValidation(validationTool(t, tools, "run_validation"), operation)
+		if err != nil || value.Obj(result)["selected_test_ran"] != true {
+			t.Fatalf("fixture did not execute selected test: %v", err)
+		}
+		return value.String(value.Obj(value.Obj(result)["execution_receipt"])["hash"])
+	}
+	cited := run(implementation)
+	unrelated := implementation
+	unrelated.ID = tasks.ID() + "/implementation"
+	foreign := run(unrelated)
+	uncited := run(implementation)
+
+	body, err := value.Canonical(value.Map{"complete": true, "summary": "selected test done", "findings": []any{},
+		"evidence": []any{foreign, "Selected test receipt: " + cited}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tasks.ID()
+	native := value.Map{"taskId": id, "text": string(body), "cost": value.Map{"status": "completed"}}
+	if err := tasks.SaveNativeReceipt(ctx, r.Locations, implementation.ID, native); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := tasks.NativeReceiptReference(ctx, r.Locations, implementation.ID, id, body, native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := implementation
+	review.ID, review.Role, review.commitAssessment, review.commitImplementation = root+"/commit-preparation", "reviewer", true, ref
+	review.Invocation.Skill = commitAssessmentSkill
+	review.commitFirstDraft = value.Map{"requirements": "Retain the accepted first draft."}
+	store, err := r.Validation.executionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipts, err := r.commitImplementationValidation(ctx, review)
+	if err != nil || len(receipts) != 1 || receipts[0]["receipt_hash"] != cited || receipts[0]["process_joined"] != true ||
+		receipts[0]["inputs_current_at_execution"] != true || receipts[0]["selected_test_result"] != "pass" {
+		t.Fatalf("receipt review did not select the exact cited implementation result: %v, %v", receipts, err)
+	}
+	review.Inputs = value.Map{"implementation_validation": receipts}
+	worker := SDKWorker{Provider: agents.Claude, Model: "claude-test", Directory: r.Directory, Config: r.Validation.Config,
+		ToolsContext: func(ctx context.Context, request Request) ([]agents.Tool, error) {
+			return r.RepositoryToolsContext(ctx, false, request)
+		}}
+	agent, prompt, err := worker.Prepare(ctx, review)
+	if err != nil || !strings.Contains(prompt, cited) || strings.Contains(prompt, foreign) || strings.Contains(prompt, uncited) {
+		t.Fatalf("native review did not receive only the original test evidence: %v", err)
+	}
+	validationTool(t, agent.Tools, "validation_policy")
+	for _, tool := range agent.Tools {
+		if tool.Name == "run_validation" || tool.Name == "refresh_validation" || tool.Name == "validation_receipt" {
+			t.Fatalf("unexpected commit review capability: %s", tool.Name)
+		}
+	}
+	after, err := store.Read()
+	if err != nil || !value.Equal(before, after) {
+		t.Fatalf("historical read changed project execution accounting: %v", err)
+	}
+}
+
+func TestCommitAssessmentStructuredRewriteKeepsOriginalProjection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	root := tasks.ID()
+	request := Request{ID: root + "/commit-preparation", Role: "reviewer", commitAssessment: true,
+		commitFirstDraft: value.Map{"requirements": "Review the existing series."},
+		Invocation:       config.Invocation{Skill: commitAssessmentSkill},
+		Checklist:        tasks.CompletionChecklist(), nativeOutputSchema: commitAssessmentOutputSchema()}
+	groups := []gitstate.RewriteGroup{{Sources: []string{"accepted-owned"}, Changes: []gitstate.RewriteChange{{Path: "readme", Content: "fixture", Mode: 0644}}, Message: "Scope accepted change"}}
+	report := value.Map{"complete": true, "summary": "Reviewed original authors and history", "findings": []any{}, "evidence": []any{"supplied review evidence"},
+		"rewrite_groups": groups, "checklist": []any{}}
+	for _, name := range []string{"scope", "evidence", "validation", "deliverables"} {
+		report["checklist"] = append(value.List(report["checklist"]), value.Map{"id": name, "status": "completed", "evidence": []any{"supplied review evidence"}})
+	}
+	body, err := value.Canonical(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "Private reporter commentary preceding a conflicting report.\n{\"complete\":false}"
+	worker := SDKWorker{Provider: agents.Claude, Model: "claude-test", Directory: dir, Config: config.Loader{Locations: loc},
+		Backend: leafBackend(func(_ context.Context, _ agents.Request) (agents.Response, error) {
+			return agents.Response{Text: text, Structured: json.RawMessage(body)}, nil
+		})}
+	worker.OnResult = worker.RecordResult
+	out, err := worker.Execute(ctx, request)
+	if err != nil || !out.Complete || !value.Equal(out.Report, value.Clone(report)) {
+		t.Fatalf("SDK rejected an exact rewrite report without regular groups: %v", err)
+	}
+	store, err := tasks.NewRepository(loc, "github.com/o/r", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := store.PrimaryReceiptReference(ctx, tasks.Capture{Components: value.Map{
+		"task": value.Map{"id": request.ID}, "native_review": value.Map{"skill_version": tasks.StructuredCommitAssessmentVersion},
+	}}, out.Original, out.NativeReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := gitstate.CommitPlan{Task: request.ID, Assessment: binding, RewriteGroups: groups}
+	if err := gitstate.VerifyCommitAssessment(ctx, loc, plan); err != nil {
+		t.Fatal(err)
+	}
+	retained, err := tasks.ValidateNativeReceipt(ctx, loc, request.ID, binding)
+	if err != nil || retained["text"] != text {
+		t.Fatalf("native text was lost: %v", err)
+	}
+	plan.RewriteGroups = append([]gitstate.RewriteGroup(nil), groups...)
+	plan.RewriteGroups[0].Message = "Different message"
+	if err := gitstate.VerifyCommitAssessment(ctx, loc, plan); err == nil {
+		t.Fatal("a rewrite differing from the recorded structured report was accepted")
+	}
+	withoutContract := value.Obj(value.Clone(binding))
+	delete(withoutContract, "output_contract")
+	plan.Assessment, plan.RewriteGroups = withoutContract, groups
+	if err := gitstate.VerifyCommitAssessment(ctx, loc, plan); err == nil {
+		t.Fatal("receipt joined using raw output after losing the captured contract")
+	}
+}

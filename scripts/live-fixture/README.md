@@ -111,7 +111,8 @@ New managed CI requests use the trusted fixture paths as their repository
 decision scope. That scope includes the implementation, tests, CI workflow,
 module and fixture identity. Continue an existing request with its original
 saved workflow ID and pinned binary. Start a newly authorized request in a
-fresh evidence root to exercise the new workflow contract and admission key.
+fresh evidence root to exercise the read-only commit review contract (v14).
+The commit reviewer checks the accepted implementation’s historical receipts.
 Alternatives reviewers check requirements and planned test scope using source
 references and any retained evidence. The implementation still has to execute
 the selected test, and the driver still checks its receipt and current CI.

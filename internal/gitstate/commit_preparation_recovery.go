@@ -12,17 +12,17 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-// VerifyCommitAssessment reads the original native bytes; map/struct transport
+// VerifyCommitAssessment reads the captured SDK output; map/struct transport
 // shapes are compared structurally without changing the original reference.
 func VerifyCommitAssessment(ctx context.Context, loc storage.Locations, p CommitPlan) error {
 	if len(p.Assessment) == 0 {
 		return errors.New("commit preparation lost original semantic evidence")
 	}
-	original, e := tasks.ValidateNativeReceipt(ctx, loc, p.Task, p.Assessment)
+	original, e := tasks.ValidateNativeReceiptOutput(ctx, loc, p.Task, p.Assessment)
 	if e != nil {
 		return e
 	}
-	report, e := value.StructuredReport(value.String(original["text"]))
+	report, e := value.StructuredReport(string(original))
 	if e != nil {
 		return e
 	}

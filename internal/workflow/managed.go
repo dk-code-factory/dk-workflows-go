@@ -655,6 +655,15 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		outputSchema = initialDevelopmentOutputSchema()
 		execution = value.Merge(execution, value.Map{"initial_development_schema_sha256": value.MustDigest(outputSchema)})
 	}
+	if execution["commit_assessment_output"] == tasks.StructuredCommitAssessmentVersion {
+		if outputSchema != nil || external != nil || !d.ReadOnly ||
+			execution["provider"] != string(agents.Claude) || !boundedCommitAssessment(request) {
+			return nil, errors.New("structured commit assessment requires a bounded Claude commit reviewer")
+		}
+		outputVersion = tasks.StructuredCommitAssessmentVersion
+		outputSchema = commitAssessmentOutputSchema()
+		execution = value.Merge(execution, value.Map{"commit_assessment_schema_sha256": value.MustDigest(outputSchema)})
+	}
 	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
 	settings := value.Map{}
 	behavior := value.Map{}
