@@ -39,6 +39,10 @@ const StructuredPublishedDevelopmentReviewVersion = "published-development-revie
 // StructuredCIRepairDiagnosisVersion binds the original structured failed-job classification.
 const StructuredCIRepairDiagnosisVersion = "managed-ci-diagnosis-claude-structured-v1"
 
+// StructuredCIRepairImplementationVersion binds a managed repair to the
+// original structured field of its Claude implementation receipt.
+const StructuredCIRepairImplementationVersion = "managed-ci-implementation-claude-structured-v1"
+
 func structuredNativeOutput(version any) bool {
 	return version == StructuredInvestigationVersion || structuredReceiptVersion(version) != ""
 }
@@ -57,6 +61,8 @@ func structuredReceiptVersion(version any) string {
 		return StructuredPublishedDevelopmentReviewVersion
 	case StructuredCIRepairDiagnosisVersion:
 		return StructuredCIRepairDiagnosisVersion
+	case StructuredCIRepairImplementationVersion:
+		return StructuredCIRepairImplementationVersion
 	default:
 		return ""
 	}
@@ -66,6 +72,7 @@ var structuredComparisonAssignment = regexp.MustCompile("/issue-alternatives/com
 var structuredComparisonPartAssignment = regexp.MustCompile(`/issue-alternatives/comparison-(evidence-)?(0|[1-9][0-9]*)$`)
 var structuredPublishedReviewAssignment = regexp.MustCompile("^[0-9a-f]{32}/pr-iteration/own_pr/(0|[1-9][0-9]*)$")
 var structuredCIDiagnosisAssignment = regexp.MustCompile("^[0-9a-f]{32}/ci-repair/[0-9a-f]{64}/diagnosis$")
+var structuredCIRepairImplementationAssignment = regexp.MustCompile("^[0-9a-f]{32}/ci-repair/[0-9a-f]{64}/implementation$")
 
 func structuredImplementationAssignment(assignment string) bool {
 	id, ok := strings.CutSuffix(assignment, "/implementation")
@@ -180,6 +187,12 @@ func NativeRequired(components value.Map) (bool, error) {
 				!structuredCIDiagnosisAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) ||
 				value.Obj(components["go_external_review"]) != nil) {
 			return false, errors.New("structured CI diagnosis requires a native managed failed-PR reviewer")
+		}
+		if m["skill_version"] == StructuredCIRepairImplementationVersion &&
+			(value.Obj(components["skill"])["identity"] != "dk-workflows-go:leaf" || !value.Text(components["pr"]) ||
+				!structuredCIRepairImplementationAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) ||
+				value.Obj(components["go_external_review"]) != nil) {
+			return false, errors.New("structured CI repair requires a native managed PR implementation")
 		}
 		return value.Int(m["schema"]) == 1 || m["required"] == true, nil
 	}

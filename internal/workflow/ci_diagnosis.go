@@ -14,18 +14,23 @@ import (
 const ciDiagnosisEvidence = "ci_failure_evidence"
 
 func (r *Runtime) newCIDiagnosisContract(request Request) string {
-	managed, ok := r.Engine.Worker.(*ManagedWorker)
-	if !ok {
-		return ""
-	}
-	worker, ok := managed.Worker.(*SDKWorker)
-	if !ok {
-		return ""
-	}
-	if provider, _ := worker.selection(request); provider == agents.Claude {
+	if r.usesClaudeCIRepair(request) {
 		return tasks.StructuredCIRepairDiagnosisVersion
 	}
 	return ""
+}
+
+func (r *Runtime) usesClaudeCIRepair(request Request) bool {
+	managed, ok := r.Engine.Worker.(*ManagedWorker)
+	if !ok {
+		return false
+	}
+	worker, ok := managed.Worker.(*SDKWorker)
+	if !ok {
+		return false
+	}
+	provider, _ := worker.selection(request)
+	return provider == agents.Claude
 }
 
 func ciRepairDiagnosis(request Request) bool {

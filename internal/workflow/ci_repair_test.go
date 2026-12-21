@@ -125,8 +125,20 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 	enableDraftFixture(x)
 	x.f.nativeModel = "claude-sonnet-fixture"
 	const original = "Reviewed the exact failed CI job.\n"
-	var assignment string
+	var assignment, repair, repairText string
 	x.f.nativeCall = func(_ context.Context, id string, native agents.Request) error {
+		if strings.Contains(id, "/ci-repair/") && strings.HasSuffix(id, "/implementation") {
+			repair = id
+			fields := value.Obj(native.Agent.OutputSchema["properties"])
+			inputs := value.Obj(x.f.observed[id]["inputs"])
+			if native.Agent.Provider != agents.Claude || value.Obj(fields["concerns"])["type"] != "array" ||
+				value.Obj(inputs[ciDiagnosisEvidence]) == nil || value.Obj(inputs["diagnosis"])["complete"] != true ||
+				!strings.Contains(native.Agent.Instructions, "resolved failure, applied change, and current validation receipts in evidence") ||
+				!strings.Contains(native.Agent.Instructions, "use refresh_validation if an existing recipe needs refresh") {
+				return errors.New("CI repair lost its typed report, consumed diagnosis or existing validation path")
+			}
+			return nil
+		}
 		if !strings.HasSuffix(id, "/diagnosis") {
 			return nil
 		}
@@ -164,45 +176,129 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 			delete(report, "boundaries")
 			delete(report, "checklist")
 		}
-		if id == assignment {
+		if id == assignment || id == repair {
 			report["concerns"] = []any{}
 		}
 		raw, err = value.Canonical(report)
 		text := string(raw)
 		if id == assignment {
 			text = original
+		} else if id == repair {
+			text = "The assigned repair and its validation are complete.\n\n" +
+				strings.Repeat("`", 3) + "json\n" + string(raw) + "\n" + strings.Repeat("`", 3) + "\n"
+			repairText = text
 		}
 		return agents.Response{Text: text, Structured: raw}, err
 	}
 	status, err := x.f.run(nil)
-	if err != nil || assignment == "" || iterationReport(status)["iteration_complete"] != true {
-		t.Fatalf("structured diagnosis did not permit the managed repair: %s, %v, %v", assignment, status["error"], err)
+	if err != nil || assignment == "" || repair == "" || iterationReport(status)["iteration_complete"] != true {
+		t.Fatalf("structured reports did not permit the managed repair: %s, %s, %v, %v", assignment, repair, status["error"], err)
 	}
 	control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var retained value.Map
+	retained := map[string]value.Map{}
 	if err = control.InspectPolicies(context.Background(), func(state value.Map) error {
-		row := value.Obj(value.Obj(state["tasks"])[assignment])
-		if row["state"] != "succeeded" {
-			return fmt.Errorf("diagnosis did not retain its success: %v", row)
+		for _, id := range []string{assignment, repair} {
+			row := value.Obj(value.Obj(state["tasks"])[id])
+			if row["state"] != "succeeded" {
+				return fmt.Errorf("CI repair task %s did not retain its success", id)
+			}
+			raw, err := control.Outcome(row)
+			if err != nil {
+				return err
+			}
+			retained[id], err = value.Object(raw)
+			if err != nil {
+				return err
+			}
 		}
-		raw, err := control.Outcome(row)
-		if err != nil {
-			return err
+		for _, raw := range value.Obj(value.Obj(state["go_ci_repairs"])["rounds"]) {
+			round := value.Obj(raw)
+			if round["task"] == strings.TrimSuffix(repair, "/implementation") &&
+				round["implementation_output"] == tasks.StructuredCIRepairImplementationVersion &&
+				value.Equal(round["implementation"], retained[repair]["native_evidence"]) && value.Text(round["operation"]) {
+				return nil
+			}
 		}
-		retained, err = value.Object(raw)
-		return err
+		return errors.New("published repair did not use its exact retained native implementation")
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ref := value.Obj(retained["native_evidence"])
-	envelope, err := tasks.ValidateNativeReceipt(context.Background(), x.f.loc, assignment, ref)
-	output, projectionErr := tasks.ValidateNativeReceiptOutput(context.Background(), x.f.loc, assignment, ref)
-	if err != nil || projectionErr != nil || envelope["text"] != original || ref["output_contract"] != tasks.StructuredCIRepairDiagnosisVersion ||
-		value.Hash(output) != value.MustDigest(retained["report"]) {
-		t.Fatalf("diagnosis did not preserve and verify the exact original channels: %v, %v", err, projectionErr)
+	for _, check := range []struct{ assignment, text, contract string }{
+		{assignment, original, tasks.StructuredCIRepairDiagnosisVersion},
+		{repair, repairText, tasks.StructuredCIRepairImplementationVersion},
+	} {
+		ref := value.Obj(retained[check.assignment]["native_evidence"])
+		envelope, err := tasks.ValidateNativeReceipt(context.Background(), x.f.loc, check.assignment, ref)
+		output, projectionErr := tasks.ValidateNativeReceiptOutput(context.Background(), x.f.loc, check.assignment, ref)
+		if err != nil || projectionErr != nil || envelope["text"] != check.text || ref["output_contract"] != check.contract ||
+			value.Hash(output) != value.MustDigest(retained[check.assignment]["report"]) {
+			t.Fatalf("%s did not preserve the exact original channels: %v, %v", check.assignment, err, projectionErr)
+		}
+		legacy := value.Clone(ref).(value.Map)
+		delete(legacy, "output_contract")
+		if _, err := tasks.ValidateNativeReceipt(context.Background(), x.f.loc, check.assignment, legacy); err == nil {
+			t.Fatal("Structured receipt was accepted as a raw primary")
+		}
+	}
+	if _, err := DecodeReport(repairText); err == nil {
+		t.Fatal("The regression did not exercise an invalid legacy raw report")
+	}
+}
+
+func TestCIRepairStructuredImplementationKeepsBothCapsAndBlockers(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		want string
+	}{
+		{"oversized-raw", "output exceeds reserved 8 KB"},
+		{"oversized-structured", "output exceeds reserved 8 KB"},
+		{"missing-structured", "structured output"},
+		{"finding", "no unresolved findings or concerns"},
+		{"concern", "no unresolved findings or concerns"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			f := newNativeContinuationFixture(t)
+			request := Request{
+				ID: f.id + "/ci-repair/" + strings.Repeat("a", 64) + "/implementation", Role: "implementation",
+				commitController:                 &Request{development: &developmentAuthority{ID: f.id}},
+				structuredCIRepairImplementation: true, nativeOutputSchema: ciRepairImplementationOutputSchema(),
+				Checklist: tasks.CompletionChecklist(), Validate: validateCompletedCIRepairReport,
+			}
+			request = request.withControllerEvidence(ciDiagnosisEvidence, value.Map{"head": "pinned-head"}).
+				withControllerEvidence("diagnosis", value.Map{"complete": true})
+			report := completionFixtureReport(value.Map{"complete": true, "summary": "Repaired the assigned failure.",
+				"findings": []any{}, "concerns": []any{}, "evidence": []any{"Exact repair and validation evidence."}})
+			switch test.name {
+			case "oversized-structured":
+				report["summary"] = strings.Repeat("x", 8193)
+			case "finding":
+				report["findings"] = []any{"Unrelated code still fails."}
+			case "concern":
+				report["concerns"] = []any{"The required smoke validation did not pass."}
+			}
+			body, err := value.Canonical(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			native := agents.Response{Text: "Original SDK commentary.", Structured: body}
+			if test.name == "oversized-raw" {
+				native.Text = strings.Repeat("x", 8193)
+			}
+			if test.name == "missing-structured" {
+				native.Text, native.Structured = string(body), nil
+			}
+			sdk := SDKWorker{Provider: agents.Claude, Model: "claude-fixture", Directory: f.directory, Config: f.loader,
+				Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) { return native, nil })}
+			out, err := sdk.Execute(context.Background(), request)
+			if out.Complete || err == nil || !strings.Contains(err.Error(), test.want) || out.NativeReceipt["text"] != native.Text {
+				t.Fatalf("accepted or changed rejected native evidence: want %q, got %v", test.want, err)
+			}
+		})
 	}
 }
 

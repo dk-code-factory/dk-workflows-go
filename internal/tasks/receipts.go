@@ -114,6 +114,9 @@ func nativeReceiptOutput(result value.Map, structured bool, contract any) ([]byt
 	if err == nil && contract == StructuredCIRepairDiagnosisVersion && (len(text) > 8*1024 || len(output) > 8*1024) {
 		return nil, errors.New("native CI diagnosis exceeds reserved 8 KB")
 	}
+	if err == nil && contract == StructuredCIRepairImplementationVersion && (len(text) > 8*1024 || len(output) > 8*1024) {
+		return nil, errors.New("native CI repair implementation exceeds reserved 8 KB")
+	}
 	return output, err
 }
 
@@ -215,6 +218,10 @@ func validateTerminalReceiptPath(ctx context.Context, path, assignment string, r
 		case StructuredCIRepairDiagnosisVersion:
 			if structuredCIDiagnosisAssignment.MatchString(assignment) {
 				version = StructuredCIRepairDiagnosisVersion
+			}
+		case StructuredCIRepairImplementationVersion:
+			if structuredCIRepairImplementationAssignment.MatchString(assignment) {
+				version = StructuredCIRepairImplementationVersion
 			}
 		}
 	}
