@@ -171,7 +171,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-read-only-commit-review-v14"
+        admission = "codex-live-ci-current-commit-concerns-v15"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
@@ -183,6 +183,9 @@ class FixtureTests(unittest.TestCase):
         self.assertLess(first, failed)
         self.assertLess(failed, repair)
         self.assertIn('Keep the existing answerLabel() literal "one" in that revision', request)
+        self.assertIn('The pinned fixture baseline intentionally starts with answer() returning 1 and answerLabel() returning "one"', request)
+        self.assertIn("Change those values on the work branch in the two revisions below", request)
+        self.assertIn("The remaining label mismatch alone deliberately preserves the fixture CI failure signal", request)
         self.assertIn("Both revisions are required parts of the design", request)
         self.assertIn("Preserve every other source byte in each revision", request)
         self.assertIn("fully score exactly two designs", request)
@@ -197,7 +200,7 @@ class FixtureTests(unittest.TestCase):
         for previous in ("codex-live-ci-design-handoff-v7", "codex-live-ci-exact-literal-rounds-v8",
                          "codex-live-ci-comparison-delivery-v9", "codex-live-ci-structured-comparison-v10",
                          "codex-live-ci-initial-implementation-v11", "codex-live-ci-structured-first-comparison-v12",
-                         "codex-live-ci-two-design-comparison-v13"):
+                         "codex-live-ci-two-design-comparison-v13", "codex-live-ci-read-only-commit-review-v14"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}

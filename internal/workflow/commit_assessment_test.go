@@ -126,9 +126,10 @@ func TestCommitAssessmentStructuredRewriteKeepsOriginalProjection(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, err := store.PrimaryReceiptReference(ctx, tasks.Capture{Components: value.Map{
+	capture := tasks.Capture{Components: value.Map{
 		"task": value.Map{"id": request.ID}, "native_review": value.Map{"skill_version": tasks.StructuredCommitAssessmentVersion},
-	}}, out.Original, out.NativeReceipt)
+	}}
+	binding, err := store.PrimaryReceiptReference(ctx, capture, out.Original, out.NativeReceipt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,5 +151,23 @@ func TestCommitAssessmentStructuredRewriteKeepsOriginalProjection(t *testing.T) 
 	plan.Assessment, plan.RewriteGroups = withoutContract, groups
 	if err := gitstate.VerifyCommitAssessment(ctx, loc, plan); err == nil {
 		t.Fatal("receipt joined using raw output after losing the captured contract")
+	}
+
+	// Recovery must still reject a report that says complete despite a real blocker.
+	report["concerns"] = []any{"Existing authorship cannot be verified for this rewrite."}
+	body, err = value.Canonical(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = worker.Execute(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Assessment, err = store.PrimaryReceiptReference(ctx, capture, out.Original, out.NativeReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gitstate.VerifyCommitAssessment(ctx, loc, plan); err == nil || err.Error() != "commit assessment incomplete" {
+		t.Fatalf("complete report with a genuine blocker passed recovery: %v", err)
 	}
 }
