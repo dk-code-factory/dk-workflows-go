@@ -2,13 +2,17 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -66,9 +70,14 @@ func TestPublishedDevelopmentReviewerUsesApprovedStageAndReadOnlyValidation(t *t
 					for _, tool := range native.Agent.Tools {
 						found[tool.Name] = true
 					}
-					if found["run_validation"] || found["refresh_validation"] || found["write_file"] || !found["read_file"] ||
+					if found["run_validation"] || found["refresh_validation"] || found["write_file"] || !found["read_file"] || !found["list_files"] ||
 						!found["validation_policy"] || !found["validation_receipt"] {
 						return agents.Response{}, errors.New("published reviewer broker surface differs from its read-only assignment")
+					}
+					list := validationTool(t, native.Agent.Tools, "list_files")
+					files, err := list.Execute(ctx, json.RawMessage(`{}`))
+					if err != nil || value.Obj(files)["head"] != wantHead {
+						return agents.Response{}, fmt.Errorf("native reviewer did not receive its pinned Git tree: %v", err)
 					}
 					report, err := value.Object(raw)
 					if err != nil {
@@ -138,6 +147,192 @@ func TestPublishedDevelopmentReviewerUsesApprovedStageAndReadOnlyValidation(t *t
 				t.Fatal("raw reviewer was bound to the Claude result contract")
 			}
 		})
+	}
+}
+
+func TestPublishedReviewCaptureAndToolsKeepCommittedSourceAfterLocalRepair(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newNativeContinuationFixture(t)
+	git := func(args ...string) []byte {
+		t.Helper()
+		raw, err := tasks.Git(ctx, f.directory, args...)
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		return raw
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := storage.Atomic(filepath.Join(f.directory, name), []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	const published = "func answer() int { return 2 }\nfunc answerLabel() string { return \"one\" }\n"
+	const repaired = "func answer() int { return 2 }\nfunc answerLabel() string { return \"two\" }\n"
+	write("src/answer.go", published)
+	write("src/deleted.go", "published and locally deleted\n")
+	write("other.txt", "outside scope")
+	if err := os.Symlink("answer.go", filepath.Join(f.directory, "src/link")); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "published fixture")
+	base := strings.TrimSpace(string(git("rev-parse", "HEAD")))
+	git("update-index", "--add", "--cacheinfo", "160000,"+base+",src/submodule")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "published gitlink")
+	head := strings.TrimSpace(string(git("rev-parse", "HEAD")))
+	const pr = "https://github.com/o/r/pull/1"
+	store, err := tasks.New(f.loc, "github.com/o/r", pr, f.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdk := f.worker()
+	definition := LeafDefinition{Store: store, Directory: f.directory, Config: f.loader, ReadOnly: true, Execution: func(r Request) (value.Map, error) {
+		return sdk.ExecutionIdentity(r, "published-fixture-runtime"), nil
+	}}
+	paths := []string{"src"}
+	req := Request{ID: f.id + "/pr-iteration/own_pr/0", Role: "reviewer", Binding: &StageBinding{Paths: &paths}}
+	req = req.withControllerEvidence(publishedDevelopmentReviewInput, value.Map{"head": head, "source_version": publishedReviewSourceVersion})
+	runtime := filepath.Join(f.runtime, ".universal-runtime")
+	managed := ManagedWorker{Store: store, Spec: func(ctx context.Context, req Request) (value.Map, error) {
+		return definition.spec(ctx, req, runtime)
+	}}
+	capture := func() (Request, tasks.Capture) {
+		t.Helper()
+		prepared, captured, _, err := managed.prepare(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prepared, captured
+	}
+	_, first := capture()
+	firstContinuation, err := sdk.continuationCapture(ctx, req, "published-fixture-runtime", runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("src/answer.go", repaired)
+	write("src/staged.go", "a later local addition")
+	write("src/untracked.go", "an untracked local file")
+	git("add", "src/answer.go", "src/staged.go")
+	if err := os.Remove(filepath.Join(f.directory, "src/deleted.go")); err != nil {
+		t.Fatal(err)
+	}
+	prepared, second := capture()
+	if first.Fingerprint != second.Fingerprint || !value.Equal(first.Components, second.Components) {
+		t.Fatal("A local repair changed the published review source capture")
+	}
+	secondContinuation, err := sdk.continuationCapture(ctx, req, "published-fixture-runtime", runtime)
+	if err != nil || firstContinuation.Fingerprint != secondContinuation.Fingerprint {
+		t.Fatalf("A local repair changed the pinned review continuation: %v", err)
+	}
+	saved, err := store.CapturedAssignment(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources := value.Obj(saved["source_files"])
+	if len(resources) != 2 || value.Obj(resources["src/answer.go"])["kind"] != "git_blob" || resources["src/deleted.go"] == nil {
+		t.Fatalf("Wrong retained Git source set: %v", resources)
+	}
+	if len(prepared.sourceFiles) != 2 || !prepared.sourceFiles["src/answer.go"] || !prepared.sourceFiles["src/deleted.go"] {
+		t.Fatalf("Wrong admitted Git source set: %v", prepared.sourceFiles)
+	}
+	tools, err := ScopedRepositoryTools(filepath.Join(f.directory, "src"), false, prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := validationTool(t, tools, "read_file")
+	result, err := read.Execute(ctx, json.RawMessage(`{"path":"src/answer.go","offset":1,"limit":1}`))
+	want := value.Map{"head": head, "path": "src/answer.go", "offset": 1, "mode": 0644, "sha256": value.Hash([]byte(published)),
+		"total_lines": 3, "lines": []string{`func answerLabel() string { return "one" }`}}
+	if err != nil || !value.Equal(result, want) {
+		t.Fatalf("Review returned bytes outside its exact published blob: %v, %v", result, err)
+	}
+	result, err = validationTool(t, tools, "list_files").Execute(ctx, json.RawMessage(`{"path":"src"}`))
+	if err != nil || !value.Equal(result, value.Map{"head": head, "files": []string{"src/answer.go", "src/deleted.go"}, "truncated": false}) {
+		t.Fatalf("Review exposed files outside the published scope: %v, %v", result, err)
+	}
+	result, err = read.Execute(ctx, json.RawMessage(`{"path":"src/deleted.go"}`))
+	if err != nil || value.Obj(result)["sha256"] != value.Hash([]byte("published and locally deleted\n")) {
+		t.Fatalf("A deleted worktree file changed access to its published blob: %v, %v", result, err)
+	}
+	for _, name := range []string{"src/link", "src/submodule", "src/staged.go", "src/untracked.go", "other.txt", "../src/answer.go", ".git/config"} {
+		if _, err := read.Execute(ctx, json.RawMessage(fmt.Sprintf(`{"path":%q}`, name))); err == nil {
+			t.Errorf("review unexpectedly read %s", name)
+		}
+	}
+	ordinary, err := ScopedRepositoryTools(f.directory, false, Request{Role: "reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = validationTool(t, ordinary, "read_file").Execute(ctx, json.RawMessage(`{"path":"src/answer.go"}`))
+	if err != nil || value.Obj(result)["sha256"] != value.Hash([]byte(repaired)) || value.Obj(result)["head"] != nil {
+		t.Fatalf("Ordinary reviewers lost their worktree source scope: %v, %v", result, err)
+	}
+	if before := git("diff", "--cached", "--name-only"); !strings.Contains(string(before), "src/staged.go") {
+		t.Fatal("Published review consumed or changed the staged repair")
+	}
+	if current, err := os.ReadFile(filepath.Join(f.directory, "src/answer.go")); err != nil || string(current) != repaired {
+		t.Fatalf("Published review changed the local repair: %v", err)
+	}
+	missing := req.withControllerEvidence(publishedDevelopmentReviewInput, value.Map{"head": strings.Repeat("a", 40)})
+	if _, err := capturePublishedReviewSources(ctx, f.directory, missing); err == nil {
+		t.Fatal("Unavailable published head fell back to working source")
+	}
+	missing.Binding = &StageBinding{Paths: &[]string{}}
+	if sources, err := capturePublishedReviewSources(ctx, f.directory, missing); err != nil || len(sources) != 0 {
+		t.Fatalf("Explicit empty scope attempted to load a tree: %v, %v", sources, err)
+	}
+
+	// Recreate the previous runtime's persisted worktree capture without
+	// rewriting a current snapshot or using the new source view as old proof.
+	legacy := value.Clone(saved).(value.Map)
+	delete(value.Obj(value.Obj(value.Obj(legacy["request"])["inputs"])[publishedDevelopmentReviewInput]), "source_version")
+	tree, routes, _, ignored, err := definition.captureLeafWorktreeSources(ctx, req, nil, true)
+	if err != nil || ignored || value.Obj(tree["src/answer.go"])["sha256"] != value.Hash([]byte(repaired)) {
+		t.Fatalf("Legacy capture did not contain the worktree repair: %v, %v", tree, err)
+	}
+	legacy["source_files"], legacy["source_routes"] = tree, routes
+	raw, err := value.Canonical(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySnapshot := filepath.Join(store.Root, "inputs", value.Hash(raw)+".json")
+	if err := storage.Atomic(legacySnapshot, raw); err != nil {
+		t.Fatal(err)
+	}
+	legacySpec, err := managed.Spec(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value.Obj(legacySpec["inputs"])["assignment"] = legacySnapshot
+	originalSpec := managed.Spec
+	managed.Spec = func(context.Context, Request) (value.Map, error) { return legacySpec, nil }
+	calls := 0
+	managed.Start = tasks.StartOptions{Run: f.id, Cycle: f.id}
+	managed.Worker = managedFixtureWorker(t, store, workerFunc(func(_ context.Context, request Request) (Outcome, error) {
+		calls++
+		report := completionFixtureReport(value.Map{"complete": true, "summary": "Reviewed assigned evidence.",
+			"findings": []any{}, "evidence": []any{"src/answer.go"}})
+		body, err := value.Canonical(report)
+		return Outcome{ID: request.ID, Complete: true, Evidence: request.ID, Original: body, Report: report,
+			NativeReceipt: value.Map{"taskId": request.ID, "cost": value.Map{"status": "completed"}}}, err
+	}))
+	old, err := managed.Execute(ctx, req)
+	if err != nil || !old.Complete || calls != 1 {
+		t.Fatalf("Could not retain original accepted evidence: %v, %v", old.Report, err)
+	}
+	managed.Spec = originalSpec
+	if out, err := managed.Execute(ctx, req); err == nil || out.Reused || calls != 1 {
+		t.Fatalf("Legacy worktree review reused without refresh: %v, %v", out.Report, err)
+	}
+	refreshed, err := managed.Execute(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true}), req)
+	if err != nil || !refreshed.Complete || refreshed.Reused || refreshed.Evidence == old.Evidence || calls != 2 {
+		t.Fatalf("Ordinary explicit refresh did not accept pinned-source review: %v, %v", refreshed.Report, err)
+	}
+	if retained, err := os.ReadFile(legacySnapshot); err != nil || string(retained) != string(raw) {
+		t.Fatalf("Refresh overwrote the legacy captured assignment: %v", err)
 	}
 }
 

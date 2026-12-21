@@ -590,6 +590,16 @@ func ScopedRepositoryTools(directory string, write bool, request Request) ([]age
 	return repositoryTools(directory, write, sourcePaths(request), request.sourceFiles, request)
 }
 
+func repositoryFileLines(path string, mode uint32, data []byte, offset, limit int) value.Map {
+	lines := strings.Split(string(data), "\n")
+	if limit == 0 {
+		limit = 200
+	}
+	offset = min(offset, len(lines))
+	end := min(offset+limit, len(lines))
+	return value.Map{"path": path, "mode": mode, "sha256": value.Hash(data), "offset": offset, "total_lines": len(lines), "lines": lines[offset:end]}
+}
+
 func repositoryTools(directory string, write bool, paths *[]string, admitted map[string]bool, request Request) ([]agents.Tool, error) {
 	root, e := filepath.EvalSymlinks(directory)
 	if e != nil {
@@ -603,6 +613,7 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 	if e != nil {
 		return nil, e
 	}
+	published := publishedDevelopmentReviewer(request)
 	resolve := func(name string, existing bool) (string, error) {
 		if name == "" || filepath.IsAbs(name) || strings.ContainsRune(name, 0) {
 			return "", errors.New("repository-relative path required")
@@ -643,6 +654,9 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		if e := json.Unmarshal(b, &args); e != nil {
 			return nil, e
 		}
+		if published {
+			return readPublishedReviewFile(ctx, root, request, args.Path, args.Offset, args.Limit)
+		}
 		path, e := resolve(args.Path, true)
 		if e != nil {
 			return nil, e
@@ -661,22 +675,11 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		if e != nil {
 			return nil, e
 		}
-		lines := strings.Split(string(data), "\n")
-		if args.Limit == 0 {
-			args.Limit = 200
-		}
-		if args.Offset > len(lines) {
-			args.Offset = len(lines)
-		}
-		end := args.Offset + args.Limit
-		if end > len(lines) {
-			end = len(lines)
-		}
 		info, err := os.Stat(path)
 		if err != nil {
 			return nil, err
 		}
-		return value.Map{"path": args.Path, "mode": uint32(info.Mode().Perm()), "sha256": value.Hash(data), "offset": args.Offset, "total_lines": len(lines), "lines": lines[args.Offset:end]}, ctx.Err()
+		return repositoryFileLines(args.Path, uint32(info.Mode().Perm()), data, args.Offset, args.Limit), ctx.Err()
 	}}}
 	tools = append(tools, agents.Tool{Name: "list_files", Description: "List bounded logical repository source paths within the assigned selection", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 		var args struct {
@@ -691,6 +694,9 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		}
 		if args.Limit == 0 {
 			args.Limit = 1000
+		}
+		if published {
+			return listPublishedReviewFiles(ctx, root, request, args.Path, args.Limit)
 		}
 		path, e := resolve(args.Path, true)
 		if e != nil {

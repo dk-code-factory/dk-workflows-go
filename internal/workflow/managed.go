@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -721,71 +723,20 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 			behavior = value.Map{"role": selectedBehavior.Role, "fingerprint": selectedBehavior.Fingerprint}
 		}
 	}
-	args := []string{"ls-files", "-z", "--cached"}
-	if external == nil {
-		args = append(args, "--others", "--exclude-standard")
-	}
-	files, e := tasks.Git(ctx, d.Directory, args...)
-	if e != nil {
-		return nil, e
-	}
-	// Repository read tools can inspect ignored files too. Their content is not
-	// part of the source capture below; conservatively refuse cache reuse rather
-	// than read potentially secret/generated ignored inputs into retained state.
-	hasIgnored := false
-	if external == nil {
-		ignored, e := tasks.Git(ctx, d.Directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
-		if e != nil {
-			return nil, e
-		}
-		hasIgnored = len(ignored) != 0
+	var resources, routes value.Map
+	var scopedFiles []string
+	var hasIgnored bool
+	var e error
+	if publishedDevelopmentReviewer(request) {
+		resources, e = capturePublishedReviewSources(ctx, d.Directory, request)
+		routes = value.Map{}
+		scopedFiles = slices.Sorted(maps.Keys(resources))
+	} else {
+		resources, routes, scopedFiles, hasIgnored, e = d.captureLeafWorktreeSources(ctx, request, external, cacheable)
 		cacheable = cacheable && !hasIgnored
 	}
-	if cacheable && external == nil {
-		// Git may skip an unreadable untracked directory with only a warning.
-		// Establish traversal ourselves before declaring the capture complete.
-		if e = filepath.WalkDir(d.Directory, func(path string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.Name() == ".git" && entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}); e != nil {
-			return nil, e
-		}
-	}
-	resources := value.Map{}
-	routes := value.Map{}
-	var scopedFiles []string
-	capturer := tasks.NewResourceCapturer(ctx)
-	names := strings.Split(string(files), "\x00")
-	if paths := sourcePaths(request); paths != nil {
-		selected, err := tasks.CaptureSelectedSources(ctx, d.Directory, *paths, names)
-		if err != nil {
-			return nil, err
-		}
-		resources, routes, scopedFiles = selected.Resources, selected.Routes, selected.Files
-		names = nil
-	}
-	for _, name := range names {
-		if name == "" {
-			continue
-		}
-		if !utf8.ValidString(name) {
-			return nil, errors.New("source filename must be valid UTF-8")
-		}
-		full := filepath.Join(d.Directory, name)
-		resource, e := capturer.Capture(full)
-		if tasks.IsMissingResourceRoot(full, e) {
-			resource = value.Map{"kind": "missing"}
-			e = nil
-		}
-		if e != nil {
-			return nil, e
-		}
-		resources[name] = resource
+	if e != nil {
+		return nil, e
 	}
 	var editBaseline value.Map
 	if !d.ReadOnly {
@@ -873,7 +824,7 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		spec["go_source_write"], spec["go_edit_baseline"] = true, editBaseline
 	}
 	spec["go_checklist"] = tasks.CompletionChecklist()
-	if sourcePaths(request) != nil {
+	if sourcePaths(request) != nil || publishedDevelopmentReviewer(request) {
 		paths := make([]any, 0, len(scopedFiles))
 		for _, path := range scopedFiles {
 			paths = append(paths, path)
@@ -914,6 +865,75 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		}
 	}
 	return spec, nil
+}
+
+func (d LeafDefinition) captureLeafWorktreeSources(ctx context.Context, request Request, external value.Map, cacheable bool) (value.Map, value.Map, []string, bool, error) {
+	args := []string{"ls-files", "-z", "--cached"}
+	if external == nil {
+		args = append(args, "--others", "--exclude-standard")
+	}
+	files, e := tasks.Git(ctx, d.Directory, args...)
+	if e != nil {
+		return nil, nil, nil, false, e
+	}
+	// Repository read tools can inspect ignored files too. Their content is not
+	// part of the source capture below; conservatively refuse cache reuse rather
+	// than read potentially secret/generated ignored inputs into retained state.
+	hasIgnored := false
+	if external == nil {
+		ignored, e := tasks.Git(ctx, d.Directory, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+		if e != nil {
+			return nil, nil, nil, false, e
+		}
+		hasIgnored = len(ignored) != 0
+	}
+	if cacheable && !hasIgnored && external == nil {
+		// Git may skip an unreadable untracked directory with only a warning.
+		// Establish traversal ourselves before declaring the capture complete.
+		if e = filepath.WalkDir(d.Directory, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.Name() == ".git" && entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}); e != nil {
+			return nil, nil, nil, false, e
+		}
+	}
+	resources := value.Map{}
+	routes := value.Map{}
+	var scopedFiles []string
+	capturer := tasks.NewResourceCapturer(ctx)
+	names := strings.Split(string(files), "\x00")
+	if paths := sourcePaths(request); paths != nil {
+		selected, err := tasks.CaptureSelectedSources(ctx, d.Directory, *paths, names)
+		if err != nil {
+			return nil, nil, nil, false, err
+		}
+		resources, routes, scopedFiles = selected.Resources, selected.Routes, selected.Files
+		names = nil
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if !utf8.ValidString(name) {
+			return nil, nil, nil, false, errors.New("source filename must be valid UTF-8")
+		}
+		full := filepath.Join(d.Directory, name)
+		resource, e := capturer.Capture(full)
+		if tasks.IsMissingResourceRoot(full, e) {
+			resource = value.Map{"kind": "missing"}
+			e = nil
+		}
+		if e != nil {
+			return nil, nil, nil, false, e
+		}
+		resources[name] = resource
+	}
+	return resources, routes, scopedFiles, hasIgnored, nil
 }
 
 // This is evidence preparation, not refresh authority. In particular it cannot
