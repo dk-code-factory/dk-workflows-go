@@ -20,6 +20,7 @@ func (e *deliveryLimitError) Error() string { return e.message }
 var (
 	errDeliveryContextExhausted = &deliveryLimitError{"context_exhausted", "controller context delivery budget exhausted"}
 	errDeliveryPageTooLarge     = &deliveryLimitError{"tool_page_too_large", "controller tool response exceeds the 8 KB page limit"}
+	errFreshWorkerContext       = errors.New("assignment exceeds fresh-worker target context; split the investigation")
 )
 
 // DeliveryBudget bounds controller-delivered context, including schemas, tool
@@ -91,7 +92,7 @@ func boundAssignment(cfg *agents.AgentConfig, prompt string, cancel context.Canc
 		initial += len(t.Name) + len(t.Description) + len(data) + 128
 	}
 	if initial > decisions.TargetContext-decisions.PageBytes {
-		return errors.New("assignment exceeds fresh-worker target context; split the investigation")
+		return errFreshWorkerContext
 	}
 	if err := b.admit(initial); err != nil {
 		return err
