@@ -99,13 +99,13 @@ func developmentComparisonOutputSchema(request Request) (value.Map, error) {
 	}
 	option["feasibility_reason"] = value.Map{"type": "string", "description": "Explain supported feasibility. Name confirmed conflicts with mandatory requirements here, even when the option has no material doubts."}
 	checkEvidence := value.Merge(texts, value.Map{
-		"description": "Use one short evidence reference for a completed item when sufficient. Keep all distinct material support.",
+		"description": "Use short exact source or option-field references when sufficient. Keep supporting explanations in their primary fields and preserve all distinct material support.",
 	})
 	check := object(value.Map{"id": text, "status": text, "evidence": checkEvidence, "reason": text}, []string{"id", "status"})
 	fields := value.Map{
 		"complete":  boolean,
-		"summary":   value.Merge(text, value.Map{"description": "One brief sentence summarizing the comparison."}),
-		"findings":  value.Merge(texts, value.Map{"description": "Distinct material findings; refer to facts already recorded elsewhere in the report."}),
+		"summary":   value.Merge(text, value.Map{"description": "One brief sentence. Leave scores and supporting explanations in the option fields."}),
+		"findings":  value.Merge(texts, value.Map{"description": "Only material findings not already recorded in an option or other report field. Include any distinct material counterevidence."}),
 		"evidence":  value.Merge(texts, value.Map{"description": "Short source references; refer to excerpts where already recorded."}),
 		"checklist": array(check),
 		"rubric":    text, "target_revision": text, "alternative_coverage": text,
@@ -123,7 +123,7 @@ func boundedDevelopmentReportGuide(request Request) string {
 	}
 	if request.nativeOutputSchema != nil && boundedDevelopmentComparison(request) {
 		return " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 7 KiB including JSON keys, punctuation and escapes. Omit progress commentary and fences. " +
-			"Give each completed checklist item one short evidence reference when sufficient. State each supporting fact in its primary field and refer to it elsewhere by precise report field, source ID or path and line. Keep summary, findings and coverage brief. " +
+			"Use short source references or an exact option ID and field for completed checklist evidence. State each supporting fact in its primary field. Keep each distinct material finding once and use an empty findings array when all findings are already recorded. Keep summary and coverage brief. " +
 			"Keep all required option facts, scores, distinct material evidence and counterevidence, and any required verbatim design fields. Give a short supporting fact and reference for each score and feasibility finding. " +
 			"Copy rubric and target_revision exactly. Compare at least two distinct approaches, including smallest and alternative. Use ordered nonnegative LOC bounds and scores from 0 to 100. " +
 			"Put known failures to meet mandatory requirements in feasibility_reason. Use material_doubts only for unresolved material uncertainty, even about infeasible options. Return [] if there is no such uncertainty. Go computes totals and selection. Report incomplete if material work or evidence is missing."
@@ -154,7 +154,7 @@ func boundedDevelopmentReportGuide(request Request) string {
 		} else {
 			fields = "For automatic evaluation, set mode to \"auto\", confident to a JSON boolean and sensitivity to a nonempty string explaining the choice's robustness. " +
 				"Choice is a compared option ID string or null. Leave choice null when support or policy is insufficient. " +
-				"If only one option is feasible, a settled automatic choice needs a nonempty string rejected_alternatives explaining why the others are infeasible. "
+				"For a settled sole-feasible choice, both rejected_alternatives and rejection_reasons are required. Use a short nonempty rejected_alternatives string summarizing why the other options are infeasible. "
 		}
 		fields += "For a settled choice, give a nonempty string reason and a rejection_reasons object mapping each other option ID to its nonempty string reason. Refer to the accepted comparison by option ID without repeating it."
 	default:
