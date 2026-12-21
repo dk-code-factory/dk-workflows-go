@@ -27,8 +27,10 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
-CI_LITERAL_ADMISSION = "live-ci-focused-comparison-review-v28"
-CI_COMPARISON_ADMISSIONS = {"live-ci-comparison-evidence-v27", CI_LITERAL_ADMISSION}
+CI_LITERAL_ADMISSION = "live-ci-focused-comparison-selection-v29"
+CI_COMPARISON_ADMISSIONS = {
+    "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28", CI_LITERAL_ADMISSION,
+}
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
     "live-ci-structured-comparison-v10", "live-ci-initial-implementation-v11",
@@ -39,7 +41,7 @@ CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-comparison-evidence-context-v20", "live-ci-compact-semantic-search-v21",
     "live-ci-published-review-scope-v22", "live-ci-boundary-area-locators-v23",
     "live-ci-decision-counterfactual-v24", "live-ci-post-native-freshness-v25",
-    "live-ci-compact-comparison-v26", "live-ci-comparison-evidence-v27",
+    "live-ci-compact-comparison-v26", "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
 }
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")

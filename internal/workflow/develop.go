@@ -231,6 +231,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			}
 		}
 		if behavior == "selection" {
+			child.splitComparisonSelection = version == comparisonPartsVersion && strings.HasPrefix(name, "selection-")
 			for _, name := range []string{"assessment", "comparison"} {
 				if predecessor, ok := data[name]; ok {
 					child = child.withControllerEvidence(name, predecessor)

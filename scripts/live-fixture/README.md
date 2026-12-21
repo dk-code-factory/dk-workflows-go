@@ -113,10 +113,12 @@ module and fixture identity. Continue an existing request with its original
 saved workflow ID and pinned binary. Start a newly authorized request in a
 fresh evidence root to exercise option analysis and independent evidence
 verification with separate original SDK receipts for each rubric. The evidence
-review receives the exact support for both options in a focused read and can
-request original fields or the full report (v28). The driver also verifies both
-receipts for saved v27 requests. Canceled native receipts remain in the observed
-history even when the SDK reports no model usage.
+review receives the exact support for both options in a focused read. The
+automatic selector receives Go scores and per-option rating evidence inline,
+with exact findings and source references available in focused reads (v29).
+Either reviewer can request original fields or the full report. The driver
+verifies both receipts for saved v27 and v28 requests. Canceled native receipts
+remain in the observed history even when the SDK reports no model usage.
 The first-draft implementation reports explicitly deferred work in its evidence.
 Its checklist covers the current revision and any required local validation.
 The read-only commit reviewer checks the implementation’s historical receipts.

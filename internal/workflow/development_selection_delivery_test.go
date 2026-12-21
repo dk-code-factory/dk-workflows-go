@@ -30,7 +30,7 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 	compared, err := alternatives.AssessedComparison(value.Map{
 		"rubric": "whole", "target_revision": "pinned-target", "alternative_coverage": "Both available approaches.",
 		"solutions": []any{smallest, alternative}, "evidence": []any{"issue:7"},
-		"summary": strings.Repeat("Comparison detail. ", 335), "complete": true,
+		"summary": strings.Repeat("Comparison detail. ", 335), "complete": true, "findings": []any{"A relevant counterexample."},
 	}, assessment, "whole", "pinned-target", false)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +39,8 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 		ID: "workflow/issue-alternatives/selection-0", Role: "reviewer", BehaviorRole: "selection", originalComparison: true,
 		Invocation: config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
 		Inputs: value.Map{
-			"target_revision": "pinned-target", "requirements": value.Map{"source": "issue:7"},
+			"target_revision": "pinned-target", "requirements": value.Map{"source": "issue:7", "text": "Original parser requirements."},
+			"original_request":     "Original parser requirements.",
 			"alternatives_options": value.Map{"selection": value.Map{"mode": "semi-manual", "min_score_gap": 5}},
 		},
 		decisionDelivery: &decisionAssignmentDelivery{sources: map[string]decisions.Source{}},
@@ -115,7 +116,32 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 			t.Fatal("reader admitted an unassigned report")
 		}
 		ref := value.Obj(value.Obj(value.Obj(inputs["alternatives_report_delivery"])["reports"])["assessment"])
-		if !strings.Contains(wire, `"paged_fields":["complete","findings"`) {
+		if req.splitComparisonSelection {
+			if value.Obj(inputs["original_request"])["delivery_reference"] != "inputs.requirements.text" ||
+				strings.Count(wire, "Original parser requirements.") != 1 {
+				t.Fatal("split selector did not preserve the exact original request through one reference")
+			}
+			for name, report := range map[string]value.Map{"assessment": assessment, "comparison": compared} {
+				if value.Obj(inputs[name])["evidence"] != nil {
+					t.Fatalf("split selector repeated %s supplemental evidence", name)
+				}
+				args, _ := value.Canonical(value.Map{"report": name, "offset": 0})
+				raw, err := reader.Execute(ctx, args)
+				row := value.Obj(raw)
+				want, _ := value.Canonical(selectionReportFields(report, []string{"findings", "evidence"}))
+				if err != nil || row["representation"] != "selection_evidence" || row["data"] != string(want) ||
+					row["report_sha256"] != value.MustDigest(report) {
+					t.Fatalf("split selector lost exact %s supplemental evidence: %v", name, err)
+				}
+			}
+			raw, err := reader.Execute(ctx, []byte(`{"report":"comparison","raw":true,"offset":0}`))
+			row := value.Obj(raw)
+			original, _ := value.Canonical(compared)
+			if err != nil || row["sha256"] != value.Hash(original) ||
+				!strings.HasPrefix(string(original), value.String(row["data"])) {
+				t.Fatalf("split selector lost the full pinned report: %v", err)
+			}
+		} else if !strings.Contains(wire, `"paged_fields":["complete","findings"`) {
 			t.Fatal("predecessor did not advertise omitted findings")
 		}
 		page, err := reader.Execute(ctx, []byte(`{"report":"assessment","field":"findings","offset":0}`))
@@ -152,6 +178,19 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 		"primary_report":     value.Map{"complete": false, "summary": "Review incomplete."},
 	})
 	checkDelivery(check)
+	focused := request
+	focused.splitComparisonSelection = true
+	if worker.ExecutionIdentity(focused, "test")["development_selection_delivery"] != splitComparisonSelectionDeliveryVersion {
+		t.Fatal("focused input delivery was absent from execution identity")
+	}
+	checkDelivery(focused)
+	check.splitComparisonSelection = true
+	checkDelivery(check)
+	resolution := focused
+	resolution.Inputs = value.Merge(focused.Inputs, value.Map{"answer": value.Map{"choice": "other", "user_source": "issue:7"}})
+	if worker.ExecutionIdentity(resolution, "test")["development_selection_delivery"] != developmentSelectionDeliveryVersion {
+		t.Fatal("sourced resolution inherited automatic selection delivery")
+	}
 
 	// Reassemble both complete reports directly through the pager. In a native
 	// session the controller still charges every page against cumulative context.
