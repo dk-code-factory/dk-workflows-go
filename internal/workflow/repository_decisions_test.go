@@ -1189,6 +1189,7 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 }
 
 func TestInvestigationDistinguishesConstraintFromChangingIt(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"discover", "maintenance", "origins", "verify", "reconcile", "boundary"} {
 		for _, structured := range []bool{false, true} {
 			instructions := investigationResponseInstructions(phase, structured)
