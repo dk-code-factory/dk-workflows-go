@@ -68,7 +68,10 @@ func bindPublishedDevelopmentReview(ctx context.Context, request Request) (Reque
 		value.MustDigest(value.Obj(request.Inputs["development_alternatives"])["proof"]) != review.proof {
 		return request, errors.New("published review head or original alternatives proof changed; needs-refresh")
 	}
-	return request.withControllerEvidence(publishedDevelopmentReviewInput, value.Merge(review.evidence, value.Map{"head": head})), nil
+	// The source view is consumed evidence, like its head, so an explicitly
+	// authorized refresh can replace it without changing governing controls.
+	return request.withControllerEvidence(publishedDevelopmentReviewInput, value.Merge(review.evidence,
+		value.Map{"head": head, "source_version": publishedReviewSourceVersion})), nil
 }
 
 func publishedDevelopmentReviewer(request Request) bool {
@@ -76,7 +79,7 @@ func publishedDevelopmentReviewer(request Request) bool {
 }
 
 func publishedDevelopmentReviewGuide(request Request) string {
-	guide := " This is a read-only review of the exact head in inputs.published_development_review. Use its approved requirements, criteria and selected design to evaluate which staged changes belong at that head. Historical baseline behavior or provisional interpretation alone does not override the admitted scope. Verify any applicable governing decision and leave genuine unresolved conflicts or unavailable required proof unfinished. Record expected intermediate states and deferred checkpoints in evidence. Use findings only for supported unexpected defects that require action; give the source location, discrepancy and supporting references. Use blockers or concerns for unresolved material barriers."
+	guide := " This is a read-only review of the exact head in inputs.published_development_review. Source tools read that published Git tree. Use the approved requirements, criteria and selected design to evaluate which staged changes belong at that head. Historical baseline behavior or provisional interpretation alone does not override the admitted scope. Verify any applicable governing decision and leave genuine unresolved conflicts or unavailable required proof unfinished. Record expected intermediate states and deferred checkpoints in evidence. Use findings only for supported unexpected defects that require action; give the source location, discrepancy and supporting references. Use blockers or concerns for unresolved material barriers."
 	guide += " For the validation checklist item, review the relevant test source, registered policy and any available execution receipt. Mark the review item complete when its assigned evidence has been assessed. Report actual execution as observed or deferred to the assigned implementation, validation controller or CI step. This review has no validation execution or refresh capability, and never substitutes for required selected tests, current-head CI or readiness. Never invent a receipt."
 	if request.retainedCompletionCheck {
 		guide += " Verify these boundaries in the existing captured work without repeating the primary review."

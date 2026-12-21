@@ -32,7 +32,13 @@ func (w *SDKWorker) continuationCapture(ctx context.Context, request Request, co
 	}
 	execution := w.ExecutionIdentity(request, contract)
 	captured := tasks.Capture{Cacheable: value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])}
-	if paths := sourcePaths(request); paths == nil {
+	if paths := sourcePaths(request); publishedDevelopmentReviewer(request) {
+		selected, err := capturePublishedReviewSources(ctx, w.Directory, request)
+		if err != nil {
+			return captured, err
+		}
+		captured.Fingerprint = value.MustDigest(value.Map{"source": selected, "source_contract": publishedReviewSourceVersion, "execution": execution})
+	} else if paths == nil {
 		captured, err = tasks.ContinuationCapture(ctx, w.Directory, execution)
 		if err != nil {
 			return captured, err

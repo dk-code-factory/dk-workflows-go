@@ -116,11 +116,13 @@ verification with separate original SDK receipts for each rubric. The evidence
 review receives the exact support for both options in a focused read. The
 automatic selector receives Go scores and per-option rating evidence inline,
 with exact findings and source references available in focused reads (v29).
-Either reviewer can request original fields or the full report. In v31, later
+Either reviewer can request original fields or the full report. From v31, later
 rubric analysis reads the earlier selected design from its assigned report,
 with the assigned rubric and earlier option ID inline. The driver verifies both
-comparison receipts for v27 through v31. The Claude v30 and v31 exercises also
+comparison receipts for v27 through v32. The Claude v30 through v32 exercises also
 verify the original structured diagnosis against the failed job and attempt.
+From v32, the published PR reviewer lists and reads scoped source at the
+exact published Git head, independent of local repair changes.
 The read-only reviewer uses the bounded terminal log. The implementation
 still owns the targeted test. Canceled native receipts remain in the observed
 history even when the SDK reports no model usage.
