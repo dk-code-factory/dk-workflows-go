@@ -117,12 +117,12 @@ references and any retained evidence. The implementation still has to execute
 the selected test, and the driver still checks its receipt and current CI.
 Bounded alternatives reports use the exact field types and values required by
 each stage within the existing 8 KiB limit. Bounded selection receives the
-recorded scores, feasibility and evidence for all options and can page through
-the exact preceding reports. Later rubrics independently assess the earlier
-selected design alongside alternatives. A bounded later comparison receives
-its complete assigned rubric and can read the rest of the accepted assessment
-in bounded pages. For Claude, this comparison uses the SDK's structured result.
-The original receipt still retains the native text. Conflicting designs block
+recorded scores, feasibility and rating evidence for all options. The worker
+can read an exact option field or page through the complete preceding reports.
+Later rubrics independently assess the earlier selected design alongside
+alternatives. Bounded Claude comparisons use the SDK's structured result for
+each complete assigned rubric and can read the rest of the accepted assessment
+in bounded pages. The original receipt retains the native text. Conflicting designs block
 implementation. The first managed implementation receives the full design and
 stops at the explicit draft boundary. Iteration owns the label repair after
 the draft's failed CI round. A bounded first Claude implementation also uses

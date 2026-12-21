@@ -79,13 +79,15 @@ func developmentComparisonOutputSchema(request Request) (value.Map, error) {
 		"production_loc": object(value.Map{"min": integer, "expected": integer, "max": integer, "reason": text},
 			[]string{"min", "expected", "max", "reason"}),
 		"complexity": integer, "intrusiveness": integer, "feasible": boolean, "recommended": boolean,
-		"material_doubts": texts, "evidence": texts,
-		"ratings": object(ratings, criteria), "rating_evidence": object(ratingEvidence, criteria),
+		"material_doubts": value.Merge(texts, value.Map{"description": "Only unresolved materially relevant uncertainty, including for infeasible options. Use [] when none. A known missed requirement is a feasibility failure."}),
+		"evidence":        texts,
+		"ratings":         object(ratings, criteria), "rating_evidence": object(ratingEvidence, criteria),
 	}
 	for _, field := range []string{"approach", "components", "pros", "cons", "handled_edges", "unhandled_edges",
-		"complexity_reason", "intrusiveness_reason", "feasibility_reason", "recommendation_reason"} {
+		"complexity_reason", "intrusiveness_reason", "recommendation_reason"} {
 		option[field] = text
 	}
+	option["feasibility_reason"] = value.Map{"type": "string", "description": "Explain supported feasibility. Name confirmed conflicts with mandatory requirements here, even when the option has no material doubts."}
 	check := object(value.Map{"id": text, "status": text, "evidence": texts, "reason": text}, []string{"id", "status"})
 	fields := value.Map{
 		"complete": boolean, "summary": text, "findings": texts, "evidence": texts, "checklist": array(check),
@@ -103,7 +105,7 @@ func boundedDevelopmentReportGuide(request Request) string {
 		return ""
 	}
 	if request.nativeOutputSchema != nil && boundedDevelopmentComparison(request) {
-		return " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 4500 bytes. Omit progress commentary and fences. Use brief source references and avoid repeated prose. Copy rubric and target_revision exactly. Compare at least two distinct approaches, including smallest and alternative. Use ordered nonnegative LOC bounds and scores from 0 to 100. Cite evidence for each score and feasibility finding. Put confirmed failures in feasibility_reason and only unresolved material uncertainty in material_doubts. Go computes totals and selection. Report incomplete if material work or evidence is missing."
+		return " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 4500 bytes. Omit progress commentary and fences. Use brief source references and avoid repeated prose. Copy rubric and target_revision exactly. Compare at least two distinct approaches, including smallest and alternative. Use ordered nonnegative LOC bounds and scores from 0 to 100. Cite evidence for each score and feasibility finding. Put known failures to meet mandatory requirements in feasibility_reason. Use material_doubts only for unresolved material uncertainty, even about infeasible options. Return [] if there is no such uncertainty. Go computes totals and selection. Report incomplete if material work or evidence is missing."
 	}
 	var fields string
 	switch request.BehaviorRole {

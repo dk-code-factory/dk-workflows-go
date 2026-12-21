@@ -46,6 +46,14 @@ func TestStructuredFirstDevelopmentPublishesBeforeDeferredRepair(t *testing.T) {
 	}
 	f.nativeResponse = func(id string, native agents.Request, raw []byte) (agents.Response, error) {
 		switch id {
+		case f.id + "/issue-alternatives/comparison-0":
+			report, err := value.Object(raw)
+			if err != nil {
+				return agents.Response{}, err
+			}
+			report["summary"] = "Compared the staged design and its alternative."
+			raw, err = value.Canonical(report)
+			return agents.Response{Text: string(raw), Structured: raw}, err
 		case f.id + "/implementation":
 			inputs := value.Obj(f.observed[id]["inputs"])
 			if native.Agent.Provider != agents.Claude || native.Agent.OutputSchema == nil ||

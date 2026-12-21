@@ -42,10 +42,9 @@ func TestStructuredDevelopmentComparisonKeepsNativeAndGoAcceptance(t *testing.T)
 			assessment := issueAssessment()
 			assessment["evidence"] = []any{"issue:7"}
 			request := Request{
-				ID: f.id + "/issue-alternatives/comparison-1", Role: "reviewer", BehaviorRole: "comparison",
+				ID: f.id + "/issue-alternatives/comparison-0", Role: "reviewer", BehaviorRole: "comparison",
 				originalComparison: true, Invocation: config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
-				Inputs: value.Map{"rubric": "whole", "target_revision": target,
-					"earlier_selected_design": value.Map{"option_id": "first", "rubric": "original"}},
+				Inputs:           value.Map{"rubric": "whole", "target_revision": target},
 				decisionDelivery: &decisionAssignmentDelivery{sources: map[string]decisions.Source{}},
 				Validate: func(report value.Map) error {
 					_, err := alternatives.AssessedComparison(report, assessment, "whole", target, false)

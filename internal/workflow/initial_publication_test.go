@@ -1456,9 +1456,9 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 			if tc.claude {
 				x.f.nativeModel = "claude-sonnet-fixture"
 				x.f.nativeResponse = func(id string, native agents.Request, raw []byte) (agents.Response, error) {
-					if strings.HasSuffix(id, "/comparison-1") {
+					if strings.Contains(id, "/issue-alternatives/comparison-") {
 						if native.Agent.OutputSchema == nil || native.Agent.Provider != agents.Claude {
-							return agents.Response{}, errors.New("later Claude comparison lacks the structured output schema")
+							return agents.Response{}, errors.New("Claude comparison lacks the structured output schema")
 						}
 						return agents.Response{Text: commentary + "{\"complete\":false}", Structured: raw}, nil
 					}
@@ -1510,6 +1510,9 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 				if tc.claude && id == x.f.id+"/implementation" {
 					report["summary"] = "Completed the selected first implementation."
 				}
+				if tc.claude && strings.HasSuffix(id, "/comparison-0") {
+					report["summary"] = "Compared both designs against the first rubric."
+				}
 				if strings.HasSuffix(id, "/comparison-1") {
 					if tc.claude {
 						report["summary"] = "Compared both designs against the second rubric."
@@ -1560,28 +1563,36 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 			}
 			if tc.claude {
 				ctx := context.Background()
-				stage := value.Obj(value.Obj(proof["stages"])["comparison-1"])
-				raw, err := x.f.last.Engine.Lifecycle.Outcome(value.Map{"result": stage["result"]})
-				if err != nil {
-					t.Fatal(err)
+				comparisons := []string{"comparison-0", "comparison-1"}
+				for _, name := range comparisons {
+					stage := value.Obj(value.Obj(proof["stages"])[name])
+					raw, err := x.f.last.Engine.Lifecycle.Outcome(value.Map{"result": stage["result"]})
+					if err != nil {
+						t.Fatal(err)
+					}
+					var original Outcome
+					if err = decodeOutcome(raw, &original); err != nil {
+						t.Fatal(err)
+					}
+					receipt, err := tasks.ValidateNativeReceipt(ctx, x.f.loc, original.ID, original.NativeEvidence)
+					if err != nil || receipt["text"] != commentary+"{\"complete\":false}" ||
+						original.NativeEvidence["output_contract"] != tasks.StructuredDevelopmentComparisonVersion ||
+						!value.Equal(receipt["structured"], original.Report) {
+						t.Fatalf("development proof lost verified structured bytes or immutable native text: %v", err)
+					}
+					withoutContract := value.Clone(original.NativeEvidence).(value.Map)
+					delete(withoutContract, "output_contract")
+					if _, err := tasks.ValidateNativeReceipt(ctx, x.f.loc, original.ID, withoutContract); err == nil {
+						t.Fatal("retained structured evidence silently fell back to raw text")
+					}
 				}
-				var original Outcome
-				if err = decodeOutcome(raw, &original); err != nil {
-					t.Fatal(err)
+				if _, err := x.f.run(&tasks.Continuation{}); err != nil || x.creates != 1 {
+					t.Fatalf("resuming the published proof did not reuse its exact structured comparisons: %v", err)
 				}
-				receipt, err := tasks.ValidateNativeReceipt(ctx, x.f.loc, original.ID, original.NativeEvidence)
-				if err != nil || receipt["text"] != commentary+"{\"complete\":false}" ||
-					original.NativeEvidence["output_contract"] != tasks.StructuredDevelopmentComparisonVersion ||
-					!value.Equal(receipt["structured"], original.Report) {
-					t.Fatalf("development proof lost verified structured bytes or immutable native text: %v", err)
-				}
-				withoutContract := value.Clone(original.NativeEvidence).(value.Map)
-				delete(withoutContract, "output_contract")
-				if _, err := tasks.ValidateNativeReceipt(ctx, x.f.loc, original.ID, withoutContract); err == nil {
-					t.Fatal("retained structured evidence silently fell back to raw text")
-				}
-				if _, err := x.f.run(&tasks.Continuation{}); err != nil || x.creates != 1 || x.f.calls[original.ID] != 1 {
-					t.Fatalf("resuming the published proof did not reuse its exact structured comparison: %v", err)
+				for _, name := range comparisons {
+					if x.f.calls[x.f.id+"/issue-alternatives/"+name] != 1 {
+						t.Fatalf("resuming the published proof repeated %s", name)
+					}
 				}
 			}
 		})
