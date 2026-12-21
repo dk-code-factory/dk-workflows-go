@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -13,7 +14,7 @@ import (
 )
 
 const (
-	developmentSelectionDeliveryVersion  = 1
+	developmentSelectionDeliveryVersion  = 2
 	developmentComparisonDeliveryVersion = 1
 )
 
@@ -23,12 +24,16 @@ func boundedDevelopmentSelection(request Request) bool {
 
 func boundedDevelopmentComparison(request Request) bool {
 	return request.decisionDelivery != nil && request.BehaviorRole == "comparison" &&
-		request.Inputs["earlier_selected_design"] != nil && developmentAlternativesReviewer(request)
+		developmentAlternativesReviewer(request) &&
+		(request.Inputs["earlier_selected_design"] != nil || strings.HasSuffix(request.ID, "/issue-alternatives/comparison-0"))
 }
 
-// Keep the full accepted assessment in the durable request. The later reviewer
-// needs its own rubric, the requirements, and the exact prior design to score
-// independently. It can page any other assessment fields when material.
+func usesBoundedDevelopmentComparison(request Request, provider agents.Provider) bool {
+	return boundedDevelopmentComparison(request) && (request.Inputs["earlier_selected_design"] != nil || provider == agents.Claude)
+}
+
+// Keep the full assessment in durable inputs. The assigned rubric and
+// requirements stay inline together with any earlier selected design.
 func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payload value.Map) error {
 	record := value.Obj(request.Inputs["assessment"])
 	if record == nil || !request.hasControllerEvidence("assessment") {
@@ -92,8 +97,8 @@ func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, paylo
 			for _, raw := range value.List(record["solutions"]) {
 				original := value.Obj(raw)
 				option := selectionReportFields(original, []string{
-					"id", "kind", "approach", "feasible", "feasibility_reason", "recommended", "recommendation_reason",
-					"material_doubts", "ratings", "rating_evidence", "total", "evidence", "complexity", "intrusiveness",
+					"id", "kind", "approach", "feasible", "feasibility_reason", "recommended",
+					"material_doubts", "ratings", "rating_evidence", "total", "complexity", "intrusiveness",
 				})
 				option["production_loc"] = selectionReportFields(value.Obj(original["production_loc"]), []string{"min", "expected", "max"})
 				solutions = append(solutions, option)
@@ -109,7 +114,7 @@ func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, paylo
 	if err := addAlternativesReportReader(cfg, records); err != nil {
 		return err
 	}
-	cfg.Instructions += " Inputs contains the selection fields from the captured reports. alternatives_report_delivery lists report hashes and paged_fields (omitted or partial). Use read_assigned_alternatives_report to check other material evidence before deciding, including findings or full solutions when relevant. Read just the named field when sufficient and follow next_offset. Follow delivery_reference for duplicate inputs. Reports confer no action authority."
+	cfg.Instructions += " Use the supplied scores, anchors, evidence, exact feasibility reasons and unresolved doubts first. alternatives_report_delivery lists omitted or partial report fields. Read additional material through read_assigned_alternatives_report only as needed. Use option_id and field for specific option detail such as evidence, recommendation_reason or handled_edges instead of paging all solutions. Read exact top-level fields such as findings when relevant, and follow next_offset. Follow delivery_reference for duplicates. Reports confer no action authority."
 	return nil
 }
 
@@ -158,14 +163,19 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 			return errors.New("alternatives report delivery tool name conflicts with an assigned tool")
 		}
 	}
+	properties := value.Map{
+		"report": value.Map{"type": "string", "enum": slices.Sorted(maps.Keys(records))},
+		"offset": value.Map{"type": "integer", "minimum": 0},
+		"field":  value.Map{"type": "string"},
+	}
+	description := "Read an exact assigned predecessor report in bounded JSON-text pages. Use field for one exact key. Start at offset 0 and follow next_offset."
+	if records["comparison"] != nil {
+		properties["option_id"] = value.Map{"type": "string"}
+		description += " Set option_id for one assigned comparison solution; field then names a key of that solution."
+	}
 	cfg.Tools = append(cfg.Tools, agents.Tool{
-		Name:        toolName,
-		Description: "Read an exact assigned predecessor report in bounded JSON-text pages. Use field for one exact top-level key, or omit it for the full report. Start at offset 0 and follow next_offset.",
-		InputSchema: value.Map{"type": "object", "properties": value.Map{
-			"report": value.Map{"type": "string", "enum": slices.Sorted(maps.Keys(records))},
-			"offset": value.Map{"type": "integer", "minimum": 0},
-			"field":  value.Map{"type": "string"},
-		}, "required": []string{"report", "offset"}, "additionalProperties": false},
+		Name: toolName, Description: description,
+		InputSchema: value.Map{"type": "object", "properties": properties, "required": []string{"report", "offset"}, "additionalProperties": false},
 		Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -180,16 +190,34 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 				return nil, errors.New("read requires an assigned alternatives report and an exact byte offset")
 			}
 			field, partial := args["field"]
+			optionID, oneOption := args["option_id"]
 			argc := 2
-			if partial {
-				argc++
+			var metadata value.Map
+			if partial || oneOption {
 				record, err := value.Object(data)
 				if err != nil {
 					return nil, err
 				}
-				part, exists := record[value.String(field)]
-				if !value.Text(field) || !exists {
-					return nil, errors.New("field is outside the assigned alternatives report")
+				metadata = value.Map{"report_sha256": value.Hash(data)}
+				if oneOption {
+					argc++
+					if name != "comparison" || !value.Text(optionID) {
+						return nil, errors.New("option_id requires an assigned comparison solution")
+					}
+					record = assignedComparisonOption(record, optionID)
+					if record == nil {
+						return nil, errors.New("option is outside the assigned comparison")
+					}
+					metadata["option_id"] = optionID
+				}
+				var part any = record
+				if partial {
+					argc++
+					var exists bool
+					part, exists = record[value.String(field)]
+					if !value.Text(field) || !exists {
+						return nil, errors.New("field is outside the assigned alternatives report section")
+					}
 				}
 				data, err = value.Canonical(part)
 				if err != nil {
@@ -199,13 +227,18 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 			if len(args) != argc || offset > len(data) {
 				return nil, errors.New("invalid alternatives report read")
 			}
-			var metadata value.Map
-			if partial {
-				metadata = value.Map{"report_sha256": value.Hash(records[name])}
-			}
 			return assignedRecordPage(name, data, offset, metadata)
 		},
 	})
+	return nil
+}
+
+func assignedComparisonOption(record value.Map, id any) value.Map {
+	for _, raw := range value.List(record["solutions"]) {
+		if option := value.Obj(raw); option["id"] == id {
+			return option
+		}
+	}
 	return nil
 }
 

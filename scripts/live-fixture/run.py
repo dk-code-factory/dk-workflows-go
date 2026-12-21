@@ -27,9 +27,10 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
-CI_LITERAL_ADMISSION = "live-ci-initial-implementation-v11"
+CI_LITERAL_ADMISSION = "live-ci-structured-first-comparison-v12"
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
-    "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9", "live-ci-structured-comparison-v10",
+    "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
+    "live-ci-structured-comparison-v10", "live-ci-initial-implementation-v11",
 }
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")

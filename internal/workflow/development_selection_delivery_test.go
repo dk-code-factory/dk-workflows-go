@@ -122,8 +122,23 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 			got["sha256"] != value.Hash(want) || got["next_offset"] != nil {
 			t.Fatalf("targeted field read lost exact evidence under the assignment budget: %v", err)
 		}
-		if _, err := reader.Execute(ctx, []byte(`{"report":"assessment","field":"other-report","offset":0}`)); err == nil {
-			t.Fatal("reader admitted an unassigned section")
+		page, err = reader.Execute(ctx, []byte(`{"report":"comparison","option_id":"small","field":"evidence","offset":0}`))
+		optionEvidence, _ := value.Canonical(smallest["evidence"])
+		optionPage := value.Obj(page)
+		if err != nil || optionPage["data"] != string(optionEvidence) || optionPage["option_id"] != "small" ||
+			optionPage["report_sha256"] != value.MustDigest(compared) || optionPage["sha256"] != value.Hash(optionEvidence) {
+			t.Fatalf("scoped option read changed exact evidence: %v", err)
+		}
+		for _, args := range []string{
+			`{"report":"assessment","field":"other-report","offset":0}`,
+			`{"report":"comparison","option_id":"unassigned","field":"evidence","offset":0}`,
+			`{"report":"assessment","option_id":"small","field":"evidence","offset":0}`,
+			`{"report":"comparison","option_id":"small","field":"other-field","offset":0}`,
+			`{"report":"comparison","option_id":"small","field":"evidence","offset":512}`,
+		} {
+			if _, err := reader.Execute(ctx, []byte(args)); err == nil {
+				t.Fatalf("reader admitted an unassigned section or offset: %s", args)
+			}
 		}
 	}
 	checkDelivery(request)
@@ -234,14 +249,22 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 	worker := &SDKWorker{Provider: agents.Claude, Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}}
 
 	firstComparison := request
+	firstComparison.ID = "workflow/issue-alternatives/comparison-0"
 	firstComparison.Inputs = value.Clone(request.Inputs).(value.Map)
 	delete(firstComparison.Inputs, "earlier_selected_design")
-	if _, _, err := worker.Prepare(ctx, firstComparison); err == nil || !strings.Contains(err.Error(), "fresh-worker target context") {
-		t.Fatalf("unprojected assessment did not reproduce the size failure: %v", err)
+	codex := &SDKWorker{Provider: agents.Codex, Config: worker.Config}
+	if _, _, err := codex.Prepare(ctx, firstComparison); err == nil || !strings.Contains(err.Error(), "fresh-worker target context") {
+		t.Fatalf("raw Codex first-comparison wire unexpectedly changed: %v", err)
 	}
 	if worker.ExecutionIdentity(request, "test")["development_comparison_delivery"] != developmentComparisonDeliveryVersion ||
-		worker.ExecutionIdentity(firstComparison, "test")["development_comparison_delivery"] != nil {
-		t.Fatal("bounded delivery identity must apply only to a later comparison")
+		worker.ExecutionIdentity(firstComparison, "test")["development_comparison_delivery"] != developmentComparisonDeliveryVersion ||
+		codex.ExecutionIdentity(firstComparison, "test")["development_comparison_delivery"] != nil ||
+		codex.ExecutionIdentity(firstComparison, "test")["development_comparison_output"] != nil {
+		t.Fatal("first comparison delivery escaped its provider scope")
+	}
+	firstComparison.nativeOutputSchema, err = developmentComparisonOutputSchema(firstComparison)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	check := request
@@ -250,7 +273,7 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 		"primary_assignment": value.Map{"request": value.Map{"inputs": request.Inputs}},
 		"primary_report":     value.Map{"complete": false, "summary": "Review incomplete."},
 	})
-	for _, child := range []Request{request, check} {
+	for _, child := range []Request{firstComparison, request, check} {
 		agent, wire, err := worker.Prepare(ctx, child)
 		if err != nil {
 			t.Fatalf("comparison preparation (completion=%t): %v", child.retainedCompletionCheck, err)
@@ -265,9 +288,17 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 			!value.Equal(inlined["mandatory_constraints"], assessment["mandatory_constraints"]) ||
 			!value.Equal(inputs["requirements"], request.Inputs["requirements"]) ||
 			value.Obj(inputs["original_request"])["delivery_reference"] != "inputs.requirements.text" ||
-			!value.Equal(inputs["earlier_selected_design"], request.Inputs["earlier_selected_design"]) ||
+			!value.Equal(inputs["earlier_selected_design"], child.Inputs["earlier_selected_design"]) ||
 			inlined["summary"] != nil || inlined["checklist"] != nil {
-			t.Fatal("later comparison lost governing inputs or repeated paged assessment prose")
+			t.Fatal("comparison lost governing inputs or repeated paged assessment prose")
+		}
+		if child.ID == firstComparison.ID {
+			fields := value.Obj(agent.OutputSchema["properties"])
+			solution := value.Obj(value.Obj(value.Obj(fields["solutions"])["items"])["properties"])
+			if !strings.Contains(value.String(value.Obj(solution["material_doubts"])["description"]), "Only unresolved materially relevant uncertainty") ||
+				!strings.Contains(value.String(value.Obj(solution["feasibility_reason"])["description"]), "confirmed conflicts") {
+				t.Fatal("first structured comparison did not distinguish infeasibility from material doubt")
+			}
 		}
 		ref := value.Obj(value.Obj(value.Obj(inputs["alternatives_report_delivery"])["reports"])["assessment"])
 		want, _ := value.Canonical(assessment["findings"])

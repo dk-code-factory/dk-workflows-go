@@ -40,7 +40,7 @@ func structuredReceiptVersion(version any) string {
 	}
 }
 
-var structuredComparisonAssignment = regexp.MustCompile("/issue-alternatives/comparison-[1-9][0-9]*$")
+var structuredComparisonAssignment = regexp.MustCompile("/issue-alternatives/comparison-(0|[1-9][0-9]*)$")
 
 func structuredImplementationAssignment(assignment string) bool {
 	id, ok := strings.CutSuffix(assignment, "/implementation")

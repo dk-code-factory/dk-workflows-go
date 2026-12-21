@@ -171,7 +171,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-initial-implementation-v11"
+        admission = "codex-live-ci-structured-first-comparison-v12"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
@@ -190,7 +190,8 @@ class FixtureTests(unittest.TestCase):
         self.args.scenario = "ci"
         run = "b" * 32
         for previous in ("codex-live-ci-design-handoff-v7", "codex-live-ci-exact-literal-rounds-v8",
-                         "codex-live-ci-comparison-delivery-v9", "codex-live-ci-structured-comparison-v10"):
+                         "codex-live-ci-comparison-delivery-v9", "codex-live-ci-structured-comparison-v10",
+                         "codex-live-ci-initial-implementation-v11"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}

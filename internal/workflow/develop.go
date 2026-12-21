@@ -211,7 +211,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			return Outcome{}, err
 		}
 		child := Request{originalComparison: true, ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
-		if behavior == "comparison" && data["earlier_selected_design"] != nil {
+		if behavior == "comparison" {
 			child = child.withControllerEvidence("assessment", data["assessment"])
 		}
 		if behavior == "selection" {
