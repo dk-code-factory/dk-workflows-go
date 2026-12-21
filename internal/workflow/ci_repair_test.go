@@ -18,6 +18,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 type repairEvidenceAPI struct {
@@ -115,6 +116,93 @@ func TestDiagnosisKinds(t *testing.T) {
 				t.Fatalf("diagnosisKinds = (%t, %v), want (%t, nil)", rerun, err, test.wantRerun)
 			}
 		})
+	}
+}
+
+func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	enableDraftFixture(x)
+	x.f.nativeModel = "claude-sonnet-fixture"
+	const original = "Reviewed the exact failed CI job.\n"
+	var assignment string
+	x.f.nativeCall = func(_ context.Context, id string, native agents.Request) error {
+		if !strings.HasSuffix(id, "/diagnosis") {
+			return nil
+		}
+		assignment = id
+		fields := value.Obj(native.Agent.OutputSchema["properties"])
+		rows := value.Obj(value.Obj(fields["diagnoses"])["items"])
+		name := value.Obj(value.Obj(rows["properties"])["name"])
+		inputs := value.Obj(x.f.observed[id]["inputs"])
+		scope := value.Obj(inputs["ci_diagnosis_scope"])
+		if native.Agent.Provider != agents.Claude || !value.Equal(name["enum"], []string{"failed"}) ||
+			value.Obj(scope["requirements"]) == nil || value.Obj(scope["selected_design"]) == nil ||
+			!strings.Contains(native.Agent.Instructions, "Local tests are assigned to implementation") {
+			return errors.New("diagnosis omitted the scoped evidence, role or exact named job")
+		}
+		for _, tool := range native.Agent.Tools {
+			switch tool.Name {
+			case "run_validation", "refresh_validation", "validation_receipt", "apply_file_effect":
+				return fmt.Errorf("diagnosis exposed out-of-role tool %s", tool.Name)
+			}
+		}
+		return nil
+	}
+	x.f.nativeResponse = func(id string, native agents.Request, raw []byte) (agents.Response, error) {
+		if native.Agent.OutputSchema == nil {
+			return agents.Response{Text: string(raw)}, nil
+		}
+		report, err := value.Object(raw)
+		if err != nil {
+			return agents.Response{}, err
+		}
+		if !value.Text(report["summary"]) {
+			report["summary"] = "Completed the assigned fixture checks."
+		}
+		if strings.HasPrefix(id, "repo-decisions/maintenance/") {
+			delete(report, "boundaries")
+			delete(report, "checklist")
+		}
+		if id == assignment {
+			report["concerns"] = []any{}
+		}
+		raw, err = value.Canonical(report)
+		text := string(raw)
+		if id == assignment {
+			text = original
+		}
+		return agents.Response{Text: text, Structured: raw}, err
+	}
+	status, err := x.f.run(nil)
+	if err != nil || assignment == "" || iterationReport(status)["iteration_complete"] != true {
+		t.Fatalf("structured diagnosis did not permit the managed repair: %s, %v, %v", assignment, status["error"], err)
+	}
+	control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained value.Map
+	if err = control.InspectPolicies(context.Background(), func(state value.Map) error {
+		row := value.Obj(value.Obj(state["tasks"])[assignment])
+		if row["state"] != "succeeded" {
+			return fmt.Errorf("diagnosis did not retain its success: %v", row)
+		}
+		raw, err := control.Outcome(row)
+		if err != nil {
+			return err
+		}
+		retained, err = value.Object(raw)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ref := value.Obj(retained["native_evidence"])
+	envelope, err := tasks.ValidateNativeReceipt(context.Background(), x.f.loc, assignment, ref)
+	output, projectionErr := tasks.ValidateNativeReceiptOutput(context.Background(), x.f.loc, assignment, ref)
+	if err != nil || projectionErr != nil || envelope["text"] != original || ref["output_contract"] != tasks.StructuredCIRepairDiagnosisVersion ||
+		value.Hash(output) != value.MustDigest(retained["report"]) {
+		t.Fatalf("diagnosis did not preserve and verify the exact original channels: %v, %v", err, projectionErr)
 	}
 }
 

@@ -64,10 +64,16 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 				return errors.New("CI repair/rerun budget exhausted; private original request retains consumed rounds")
 			}
 			record = value.Map{"task": a.ID + "/ci-repair/" + key, "head": snapshot["head"], "workflows": snapshot["workflows"], "phase": "reserved"}
+			if contract := r.newCIDiagnosisContract(ciChild(request, value.String(record["task"])+"/diagnosis", "reviewer", "", nil)); contract != "" {
+				record["diagnosis_output"] = contract
+			}
 			rows[key] = record
 		}
 		if !value.Text(record["task"]) || record["head"] != snapshot["head"] || !value.Equal(record["workflows"], snapshot["workflows"]) {
 			return errors.New("damaged CI repair identity")
+		}
+		if contract, present := record["diagnosis_output"]; present && contract != tasks.StructuredCIRepairDiagnosisVersion {
+			return errors.New("unsupported retained CI diagnosis output contract")
 		}
 		record = value.Clone(record).(value.Map)
 		record["key"] = key
@@ -250,8 +256,13 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		}
 		request.commitImplementation = native
 	} else {
+		captureEvidence := github.FailureEvidence
+		structuredDiagnosis := record["diagnosis_output"] == tasks.StructuredCIRepairDiagnosisVersion
+		if structuredDiagnosis {
+			captureEvidence = github.FailureEvidenceWithLogTails
+		}
 		call, cancel := context.WithTimeout(ctx, 60*time.Second)
-		evidence, e := github.FailureEvidence(call, r.API, pin.Pull, snapshot)
+		evidence, e := captureEvidence(call, r.API, pin.Pull, snapshot)
 		cancel()
 		if e != nil {
 			return e
@@ -264,6 +275,12 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			return err
 		}
 		diagnose := ciChild(request, task+"/diagnosis", "reviewer", "Classify EVERY supplied failed check as code, format, rerun (concrete transient infrastructure evidence only), or unknown. Return diagnoses [{name,kind,reason,named_failures:[exact test/step/failure names],references:[supplied log_ref/artifact ref]}], concerns, evidence and checklist. Missing/truncated decisive evidence and unknown failures remain incomplete. A flake claim never waives a check. Do not edit or coordinate.", value.Map{"ci_failure_evidence": evidence})
+		if structuredDiagnosis {
+			diagnose, e = r.bindCIDiagnosis(ctx, diagnose, request, evidence)
+			if e != nil {
+				return e
+			}
+		}
 		diagnose.Validate = func(report value.Map) error { _, e := diagnosisKinds(report, evidence); return e }
 		diagnosis, e := r.Engine.execute(ctx, diagnose, nil)
 		if e != nil || !outcomeSatisfied(diagnosis) {
@@ -275,6 +292,11 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		}
 		if err = r.CheckBoundary(ctx, "ci", pin, request); err != nil {
 			return err
+		}
+		if structuredDiagnosis {
+			if err = r.inspectCIRound(ctx, request); err != nil {
+				return err
+			}
 		}
 		if rerun {
 			if value.Obj(snapshot["flake_checks"]) != nil || snapshot["flake_evidence_blocker"] != nil {

@@ -117,7 +117,10 @@ review receives the exact support for both options in a focused read. The
 automatic selector receives Go scores and per-option rating evidence inline,
 with exact findings and source references available in focused reads (v29).
 Either reviewer can request original fields or the full report. The driver
-verifies both receipts for saved v27 and v28 requests. Canceled native receipts
+verifies both receipts for saved v27 through v29 and new v30 requests. The
+Claude v30 exercise also verifies the original structured diagnosis against the
+failed job and attempt. The read-only reviewer uses the bounded terminal log.
+The implementation still owns the targeted test. Canceled native receipts
 remain in the observed history even when the SDK reports no model usage.
 The first-draft implementation reports explicitly deferred work in its evidence.
 Its checklist covers the current revision and any required local validation.

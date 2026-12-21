@@ -110,7 +110,11 @@ func nativeReceiptOutput(result value.Map, structured bool, contract any) ([]byt
 	if report == nil || (result["provider"] != "claude" && !(contract == StructuredComparisonPartVersion && result["provider"] == "codex")) {
 		return nil, errors.New("SDK receipt has no structured output for its admitted provider")
 	}
-	return value.Canonical(report)
+	output, err := value.Canonical(report)
+	if err == nil && contract == StructuredCIRepairDiagnosisVersion && (len(text) > 8*1024 || len(output) > 8*1024) {
+		return nil, errors.New("native CI diagnosis exceeds reserved 8 KB")
+	}
+	return output, err
 }
 
 func NativeReceiptReference(ctx context.Context, loc storage.Locations, assignment, id string, original []byte, native value.Map) (value.Map, error) {
@@ -207,6 +211,10 @@ func validateTerminalReceiptPath(ctx context.Context, path, assignment string, r
 		case StructuredInitialDevelopmentVersion:
 			if structuredImplementationAssignment(assignment) {
 				version = StructuredInitialDevelopmentVersion
+			}
+		case StructuredCIRepairDiagnosisVersion:
+			if structuredCIDiagnosisAssignment.MatchString(assignment) {
+				version = StructuredCIRepairDiagnosisVersion
 			}
 		}
 	}
