@@ -56,7 +56,7 @@ func TestBootstrapBoundarySuppliesLinkedProofAndExactAreaAnchors(t *testing.T) {
 	d.Sources = []string{current.ID}
 	d.Counterevidence, d.HistoricalSources = []string{old.ID}, []string{old.ID}
 	put(t, s, d)
-	legacy := Question{Kind: "intent", ID: "q-legacy", Text: "What did TestFixtureRound originally assert?",
+	legacy := Question{Kind: "intent", ID: "q-legacy", Text: "What did TestFixtureRound originally assert in ci-round?",
 		Decisions: []string{d.ID, d.ID}, Proofs: []string{"area:ci-round", "area:ci-round"}}
 	if _, err := s.Update(ctx, "", func(c *Catalog) error {
 		c.Coverage.PlanPages = 1
@@ -95,6 +95,40 @@ func TestBootstrapBoundarySuppliesLinkedProofAndExactAreaAnchors(t *testing.T) {
 	if got.Disposition != "provisional" || got.Source != "" || !value.Equal(got.Proofs, legacy.Proofs) ||
 		!value.Equal(c.Decisions[d.ID], []Decision{d}) || !value.Equal(c.Sources[current.ID], current) || !value.Equal(c.Sources[old.ID], old) {
 		t.Fatal("locator context changed the stored question, decision, or proof", got)
+	}
+}
+
+func TestBoundaryContextFindsExactAreaLocatorsInLegacyQuestions(t *testing.T) {
+	t.Parallel()
+	c := Catalog{Sources: map[string]Source{"sentinel-proof": {ID: "sentinel-proof", Path: "sentinel.txt"}},
+		Areas: map[string][]Area{
+			"pr-ci-workflow":          {{Revision: 1, Anchors: []string{".github/workflows/fixture.yml"}}},
+			"remote-round-validation": {{Revision: 1, Anchors: []string{"old_test.go"}}, {Revision: 2, Anchors: []string{"answer_test.go"}}},
+			"round-validation":        {{Revision: 1, Anchors: []string{"suffix.go"}}},
+			"pr-ci":                   {{Revision: 1, Anchors: []string{"prefix.go"}}},
+			"unrelated":               {{Revision: 1, Anchors: []string{"foreign.go"}}},
+		}}
+	q := Question{ID: "q-sentinel", Kind: "boundary", Proofs: []string{"sentinel-proof"},
+		Text: "Which component reads sentinel.txt? Investigate the pr-ci-workflow and remote-round-validation areas. " +
+			"Compare `remote-round-validation` and ignore unregistered unrelated.extra, pre_unrelated, unrelated-new, αunrelated and src/unrelated."}
+	input := boundaryInput(c, q)
+	want := []boundaryAreaAnchor{{Area: AreaRef{ID: "pr-ci-workflow", Revision: 1}, Path: ".github/workflows/fixture.yml"},
+		{Area: AreaRef{ID: "remote-round-validation", Revision: 2}, Path: "answer_test.go"}}
+	if !value.Equal(input["question"], q) || !value.Equal(input["proof_handles"], q.Proofs) ||
+		!value.Equal(input["linked_proofs"], []boundaryLinkedProof{}) || input["more_context"] != false ||
+		!value.Equal(input["area_anchors"], want) || !value.Equal(input, boundaryInput(c, q)) {
+		t.Fatal("legacy area text should give exact deterministic locators while preserving the original question and proofs", input)
+	}
+	for n := range 100 {
+		area := c.Areas["pr-ci-workflow"][0]
+		area.Anchors = append(area.Anchors, fmt.Sprintf("additional-long-fixture-anchors/record-%03d.txt", n))
+		c.Areas["pr-ci-workflow"][0] = area
+	}
+	q.Proofs = []string{"sentinel-proof", "area:remote-round-validation"}
+	input = boundaryInput(c, q)
+	anchors := input["area_anchors"].([]boundaryAreaAnchor)
+	if input["more_context"] != true || len(anchors) == 0 || anchors[0] != want[1] {
+		t.Fatal("additional inferred locators must not displace an explicit locator when the anchors section fills", input)
 	}
 }
 

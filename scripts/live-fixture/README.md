@@ -111,7 +111,8 @@ New managed CI requests use the trusted fixture paths as their repository
 decision scope. That scope includes the implementation, tests, CI workflow,
 module and fixture identity. Continue an existing request with its original
 saved workflow ID and pinned binary. Start a newly authorized request in a
-fresh evidence root to exercise the published draft reviewer’s staged scope (v22).
+fresh evidence root to exercise boundary investigation with exact repository area
+locators (v23).
 The first-draft implementation reports explicitly deferred work in its evidence.
 Its checklist covers the current revision and any required local validation.
 The read-only commit reviewer checks the implementation’s historical receipts.

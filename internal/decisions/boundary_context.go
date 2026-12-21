@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -32,6 +33,17 @@ func boundaryInput(c Catalog, q Question) value.Map {
 			areas[id] = make(map[int]bool)
 		} else if id, found := strings.CutPrefix(handle, "decision:"); found {
 			decisions = append(decisions, id)
+		}
+	}
+	// Older questions sometimes name an area only in the text. Keep exact
+	// catalog IDs as locators, with priority for any original typed reference.
+	textAreas := make(map[string]bool)
+	for _, id := range strings.FieldsFunc(q.Text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) && !strings.ContainsRune("_.-/\\", r)
+	}) {
+		if len(c.Areas[id]) > 0 && areas[id] == nil {
+			areas[id] = make(map[int]bool)
+			textAreas[id] = true
 		}
 	}
 	primary := make([]string, 0, len(direct))
@@ -108,6 +120,12 @@ func boundaryInput(c Catalog, q Question) value.Map {
 		anchors = append(anchors, anchor)
 	}
 	slices.SortFunc(anchors, func(a, b boundaryAreaAnchor) int {
+		if textAreas[a.Area.ID] != textAreas[b.Area.ID] {
+			if textAreas[a.Area.ID] {
+				return 1
+			}
+			return -1
+		}
 		return cmp.Or(cmp.Compare(a.Area.ID, b.Area.ID), cmp.Compare(a.Area.Revision, b.Area.Revision), cmp.Compare(a.Path, b.Path))
 	})
 	primary, morePrimary := boundedBoundaryItems(primary)
