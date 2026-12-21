@@ -39,6 +39,14 @@ func boundedInitialDevelopmentImplementation(request Request) bool {
 }
 
 func initialDevelopmentOutputSchema() value.Map {
+	schema := developmentCompletionOutputSchema()
+	checklist := value.Obj(value.Obj(schema["properties"])["checklist"])
+	status := value.Obj(value.Obj(value.Obj(checklist["items"])["properties"])["status"])
+	status["description"] = "Evaluate only work required for this assigned first stage. Use completed when the item is supported by evidence, including required current validation. Use unfinished for missing current work or proof. Record explicitly deferred later work in evidence or findings."
+	return schema
+}
+
+func developmentCompletionOutputSchema() value.Map {
 	text := value.Map{"type": "string"}
 	texts := value.Map{"type": "array", "items": text}
 	check := value.Map{"type": "object", "additionalProperties": false, "required": []string{"id", "status"}, "properties": value.Map{
