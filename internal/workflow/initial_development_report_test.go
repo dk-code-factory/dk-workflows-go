@@ -58,9 +58,17 @@ func TestStructuredFirstDevelopmentPublishesBeforeDeferredRepair(t *testing.T) {
 			return agents.Response{Text: string(raw), Structured: raw}, err
 		case f.id + "/implementation":
 			inputs := value.Obj(f.observed[id]["inputs"])
+			checklist := value.Obj(value.Obj(native.Agent.OutputSchema["properties"])["checklist"])
+			status := value.Obj(value.Obj(value.Obj(checklist["items"])["properties"])["status"])
 			if native.Agent.Provider != agents.Claude || native.Agent.OutputSchema == nil ||
 				!strings.Contains(native.Agent.Instructions, "leave that later work out of this checkout, even if it edits the same file") ||
-				!strings.Contains(native.Agent.Instructions, "assess checklist completion against this first assignment") ||
+				!strings.Contains(native.Agent.Instructions, "Assess checklist completion against this first assignment only.") ||
+				!strings.Contains(native.Agent.Instructions, "Put explicitly deferred work and its future checkpoints in evidence or findings") ||
+				!strings.Contains(native.Agent.Instructions, "Leave every missing first-stage requirement or unverified required validation item unfinished") ||
+				!strings.Contains(native.Agent.Instructions, "For assigned local tests, check validation_policy after edits and use refresh_validation when an existing recipe is unavailable or needs refresh") ||
+				!strings.Contains(native.Agent.Instructions, "Run only the originally registered operations and cite their exact receipt digests.") ||
+				!strings.Contains(value.String(status["description"]), "Evaluate only work required for this assigned first stage.") ||
+				!strings.Contains(value.String(status["description"]), "Use unfinished for missing current work or proof.") ||
 				!strings.Contains(native.Prompt, staged) || value.Obj(value.Obj(inputs["selected_designs"])["whole"])["approach"] != staged {
 				return agents.Response{}, errors.New("first draft lost the explicit stage, whole requirements or selected design")
 			}
@@ -68,7 +76,8 @@ func TestStructuredFirstDevelopmentPublishesBeforeDeferredRepair(t *testing.T) {
 			if err != nil {
 				return agents.Response{}, err
 			}
-			report["summary"] = "Completed the first revision. The label repair is deferred to the published CI round."
+			report["summary"] = "Completed the first revision."
+			report["evidence"] = append(value.List(report["evidence"]), "The issued design explicitly defers label repair until the first draft CI failure.")
 			raw, err = value.Canonical(report)
 			return agents.Response{Text: commentary, Structured: raw}, err
 		case f.id + "/commit-preparation":
@@ -211,7 +220,12 @@ func TestStructuredInitialDevelopmentCompletionOnlyIsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	delete(value.Obj(value.List(report["checklist"])[0]), "evidence")
+	for _, raw := range value.List(report["checklist"]) {
+		row := value.Obj(raw)
+		if row["id"] == "validation" {
+			delete(row, "evidence")
+		}
+	}
 	incomplete, err := value.Canonical(report)
 	if err != nil {
 		t.Fatal(err)

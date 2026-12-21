@@ -36,7 +36,7 @@ func commitAssessmentGuide(request Request) string {
 }
 
 func commitAssessmentOutputSchema() value.Map {
-	schema := initialDevelopmentOutputSchema()
+	schema := developmentCompletionOutputSchema()
 	fields := value.Obj(schema["properties"])
 	text := value.Map{"type": "string"}
 	array := func(items value.Map) value.Map { return value.Map{"type": "array", "items": items} }
