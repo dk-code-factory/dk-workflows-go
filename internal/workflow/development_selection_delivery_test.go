@@ -72,6 +72,9 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !req.retainedCompletionCheck && !strings.Contains(agent.Instructions, "both rejected_alternatives and rejection_reasons are required") {
+			t.Fatal("settled sole-feasible selection omitted either required rejection field")
+		}
 		payload, err := value.Object([]byte(wire[strings.IndexByte(wire, '{'):]))
 		if err != nil {
 			t.Fatal(err)
@@ -227,9 +230,23 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 		t.Fatal(err)
 	}
 	requirement := strings.Repeat("Keep both ordered fixture stages and their published checkpoint. ", 50)
+	profile := &config.ValidationProfile{
+		Version: 1, BroadLocation: "ci",
+		Constraints:   []config.ValidationConstraint{{Kind: "no_local_broad", Source: "invocation"}},
+		TargetedTests: []config.GoTestSelection{{Path: "answer_test.go", Name: "TestFixtureSmoke"}},
+	}
+	profileJSON, err := value.Canonical(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProfile, err := value.Object(profileJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
 	request := Request{
 		ID: "workflow/issue-alternatives/comparison-1", Role: "reviewer", BehaviorRole: "comparison", originalComparison: true,
-		Invocation: config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
+		Invocation:        config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
+		ValidationProfile: profile,
 		Inputs: value.Map{
 			"target_revision": "pinned-target", "rubric": "tests",
 			"requirements":            value.Map{"text": requirement},
@@ -285,6 +302,15 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 		payload, err := value.Object([]byte(wire[strings.IndexByte(wire, '{'):]))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !value.Equal(payload["validation_profile"], wantProfile) {
+			t.Fatal("native comparison changed the inline validation profile")
+		}
+		for _, phrase := range []string{"validation_profile.targeted_tests", "validation_profile.broad_location", "validation_profile.constraints",
+			"validation_policy only for unanswered material recipe availability", "validation_receipt only for material execution evidence", "The profile does not establish execution"} {
+			if !strings.Contains(agent.Instructions, phrase) {
+				t.Errorf("native comparison lacks %q", phrase)
+			}
 		}
 		inputs := value.Obj(payload["inputs"])
 		inlined := value.Obj(inputs["assessment"])

@@ -103,8 +103,9 @@ func TestStructuredDevelopmentComparisonKeepsNativeAndGoAcceptance(t *testing.T)
 					primaries++
 					if tc.name == "compact-complete" {
 						instructions := invocation.Agent.Instructions
-						for _, phrase := range []string{"hard 8 KiB", "one short evidence reference when sufficient",
-							"State each supporting fact in its primary field", "distinct material evidence and counterevidence", "required verbatim design fields"} {
+						for _, phrase := range []string{"hard 8 KiB", "exact option ID and field for completed checklist evidence",
+							"State each supporting fact in its primary field", "distinct material evidence and counterevidence", "required verbatim design fields",
+							"empty findings array when all findings are already recorded"} {
 							if !strings.Contains(instructions, phrase) {
 								t.Errorf("native instructions omit %q", phrase)
 							}
@@ -112,9 +113,10 @@ func TestStructuredDevelopmentComparisonKeepsNativeAndGoAcceptance(t *testing.T)
 						properties := value.Obj(value.Obj(invocation.Agent.OutputSchema)["properties"])
 						check := value.Obj(value.Obj(value.Obj(properties["checklist"])["items"])["properties"])
 						option := value.Obj(value.Obj(value.Obj(properties["solutions"])["items"])["properties"])
-						if !strings.Contains(value.String(value.Obj(check["evidence"])["description"]), "when sufficient") ||
-							!strings.Contains(value.String(value.Obj(option["rating_evidence"])["description"]), "For each criterion") {
-							t.Error("native schema omits the checklist or rating evidence guidance")
+						if !strings.Contains(value.String(value.Obj(check["evidence"])["description"]), "short exact source or option-field references when sufficient") ||
+							!strings.Contains(value.String(value.Obj(option["rating_evidence"])["description"]), "For each criterion") ||
+							!strings.Contains(value.String(value.Obj(properties["findings"])["description"]), "distinct material counterevidence") {
+							t.Error("native schema omits concise checklist, ratings, or distinct-finding guidance")
 						}
 					}
 					return native, nil
