@@ -1,6 +1,14 @@
 package workflow
 
-import "github.com/dk-code-factory/dk-workflows-go/internal/config"
+import (
+	"errors"
+	"maps"
+	"slices"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
 
 const (
 	boundedDevelopmentReportVersion          = 3
@@ -24,12 +32,60 @@ func developmentComparisonGuide(request Request) string {
 	return guide
 }
 
+// The exact accepted rubric supplies the closed set of keys in both rating
+// maps. The schema only governs transport shape; Go still verifies the rubric
+// binding, sources, checklist and every scored option.
+func developmentComparisonOutputSchema(request Request) (value.Map, error) {
+	if !request.hasControllerEvidence("assessment") {
+		return nil, errors.New("structured comparison requires the captured assessment")
+	}
+	rubric, err := alternatives.AssessedRubric(value.Obj(request.Inputs["assessment"]), value.String(request.Inputs["rubric"]))
+	if err != nil {
+		return nil, err
+	}
+	object := func(fields value.Map, required []string) value.Map {
+		return value.Map{"type": "object", "properties": fields, "required": required, "additionalProperties": false}
+	}
+	array := func(items value.Map) value.Map { return value.Map{"type": "array", "items": items} }
+	text := value.Map{"type": "string"}
+	texts := array(text)
+	integer := value.Map{"type": "integer"}
+	boolean := value.Map{"type": "boolean"}
+	criteria := slices.Sorted(maps.Keys(value.Obj(rubric["weights"])))
+	ratings, ratingEvidence := value.Map{}, value.Map{}
+	for _, criterion := range criteria {
+		ratings[criterion], ratingEvidence[criterion] = integer, text
+	}
+	option := value.Map{
+		"id": text, "kind": value.Map{"type": "string", "enum": []string{"smallest", "alternative"}},
+		"production_loc": object(value.Map{"min": integer, "expected": integer, "max": integer, "reason": text},
+			[]string{"min", "expected", "max", "reason"}),
+		"complexity": integer, "intrusiveness": integer, "feasible": boolean, "recommended": boolean,
+		"material_doubts": texts, "evidence": texts,
+		"ratings": object(ratings, criteria), "rating_evidence": object(ratingEvidence, criteria),
+	}
+	for _, field := range []string{"approach", "components", "pros", "cons", "handled_edges", "unhandled_edges",
+		"complexity_reason", "intrusiveness_reason", "feasibility_reason", "recommendation_reason"} {
+		option[field] = text
+	}
+	check := object(value.Map{"id": text, "status": text, "evidence": texts, "reason": text}, []string{"id", "status"})
+	fields := value.Map{
+		"complete": boolean, "summary": text, "findings": texts, "evidence": texts, "checklist": array(check),
+		"rubric": text, "target_revision": text, "alternative_coverage": text,
+		"solutions": array(object(option, slices.Sorted(maps.Keys(option)))),
+	}
+	return object(fields, slices.Sorted(maps.Keys(fields))), nil
+}
+
 // The ordinary alternatives report remains a raw SDK result. In particular,
 // assessments use arbitrary criterion names in their weights and anchors maps.
 // Keep the report shape and authoritative Go validators intact.
 func boundedDevelopmentReportGuide(request Request) string {
 	if request.decisionDelivery == nil || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) {
 		return ""
+	}
+	if request.nativeOutputSchema != nil && boundedDevelopmentComparison(request) {
+		return " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 4500 bytes. Omit progress commentary and fences. Use brief source references and avoid repeated prose. Copy rubric and target_revision exactly. Compare at least two distinct approaches, including smallest and alternative. Use ordered nonnegative LOC bounds and scores from 0 to 100. Cite evidence for each score and feasibility finding. Put confirmed failures in feasibility_reason and only unresolved material uncertainty in material_doubts. Go computes totals and selection. Report incomplete if material work or evidence is missing."
 	}
 	var fields string
 	switch request.BehaviorRole {

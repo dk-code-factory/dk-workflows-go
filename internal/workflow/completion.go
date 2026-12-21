@@ -62,6 +62,10 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 	check := request
 	check.ID = tasks.CompletionAssignment(captured.Key, round)
 	check.retainedCompletionCheck = true
+	if value.Obj(captured.Components["native_review"])["skill_version"] == tasks.StructuredDevelopmentComparisonVersion {
+		// The completion checker emits its own checklist, not another comparison.
+		check.nativeOutputSchema = nil
+	}
 	check.Invocation.Instructions = "Check completion of the retained assignment only. Inspect supplied immutable primary evidence, verify every required completion item, and return the structured checklist with evidence or unfinished reasons. Do not repeat primary analysis or retry external actions. Reconcile external effects through their controller journals."
 	checkInputs := value.Obj(originalRequest["inputs"])
 	if historicalIdentity != "" {
