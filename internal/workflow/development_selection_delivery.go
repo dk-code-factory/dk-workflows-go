@@ -17,7 +17,74 @@ const (
 	developmentSelectionDeliveryVersion  = 2
 	developmentComparisonDeliveryVersion = 1
 	initialDevelopmentDeliveryVersion    = 1
+	boundedDevelopmentAssessmentVersion  = 1
 )
+
+func boundedDevelopmentAssessment(request Request) bool {
+	return request.decisionDelivery != nil && request.BehaviorRole == "assessment" && developmentAlternativesReviewer(request)
+}
+
+func assessmentChecklistPrompt(checklist value.Map) value.Map {
+	wire := value.Clone(checklist).(value.Map)
+	for _, raw := range value.List(wire["items"]) {
+		item := value.Obj(raw)
+		if item["id"] == "validation" {
+			item["text"] = "Review the relevant planned test scope against requirements, validation policy or test sources. Cite that review or supplied execution evidence. Mark this item completed when the assigned review is supported. If execution belongs to implementation, record the deferral without claiming tests ran. Mark unfinished if required review evidence is missing. Later implementation tests and CI remain required."
+		}
+	}
+	return wire
+}
+
+// Keep the retained primary report and checklist inline. Replace only exact
+// duplicate input bytes in the completion prompt, never the durable capture.
+func deliverAssessmentCompletion(cfg *agents.AgentConfig, payload value.Map) error {
+	inputs := maps.Clone(value.Obj(payload["inputs"]))
+	primary := maps.Clone(value.Obj(inputs["primary_assignment"]))
+	original := maps.Clone(value.Obj(primary["request"]))
+	originalInputs := maps.Clone(value.Obj(original["inputs"]))
+	if originalInputs == nil {
+		return errors.New("bounded assessment completion requires its original captured inputs")
+	}
+	assignedOptions := inputs["alternatives_options"]
+	optionsRef := "inputs.alternatives_options"
+	if assignedOptions != nil && value.Equal(assignedOptions, payload["options"]) {
+		optionsRef = "options"
+		inputs["alternatives_options"] = value.Map{"delivery_reference": optionsRef}
+	}
+	for _, name := range []string{"requirements", "target_revision", "original_request", "parameters", "decision_scope", "alternatives_options"} {
+		current := inputs[name]
+		if name == "alternatives_options" {
+			current = assignedOptions
+		}
+		if v := originalInputs[name]; v != nil && value.Equal(v, current) {
+			ref := "inputs." + name
+			if name == "alternatives_options" {
+				ref = optionsRef
+			}
+			if name == "original_request" && value.Equal(v, value.Obj(inputs["requirements"])["text"]) {
+				ref = "inputs.requirements.text"
+			}
+			originalInputs[name] = value.Map{"delivery_reference": ref}
+		}
+	}
+	if configured := primary["configured_options"]; configured != nil {
+		switch {
+		case value.Equal(configured, payload["options"]):
+			primary["configured_options"] = value.Map{"delivery_reference": "options"}
+		case value.Equal(configured, assignedOptions):
+			primary["configured_options"] = value.Map{"delivery_reference": optionsRef}
+		}
+	}
+	if text := inputs["original_request"]; text != nil && value.Equal(text, value.Obj(inputs["requirements"])["text"]) {
+		inputs["original_request"] = value.Map{"delivery_reference": "inputs.requirements.text"}
+	}
+	original["inputs"] = originalInputs
+	primary["request"] = original
+	inputs["primary_assignment"] = primary
+	payload["inputs"] = inputs
+	cfg.Instructions += " Follow delivery_reference to the named input or options. The retained primary report and checklist are inline."
+	return nil
+}
 
 func boundedDevelopmentSelection(request Request) bool {
 	return request.decisionDelivery != nil && request.BehaviorRole == "selection" && developmentAlternativesReviewer(request)
