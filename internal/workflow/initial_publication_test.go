@@ -1481,7 +1481,8 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 				}
 			}
 			x.f.inputs["earlier_selected_design"] = value.Map{"option_id": "user-supplied-lookalike"}
-			x.f.nativeCall = func(_ context.Context, id string, request agents.Request) error {
+			var earlierDesign value.Map
+			x.f.nativeCall = func(ctx context.Context, id string, request agents.Request) error {
 				if !strings.Contains(id, "/issue-alternatives/comparison-") || strings.Contains(id, "/comparison-evidence-") {
 					return nil
 				}
@@ -1505,10 +1506,26 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 					return err
 				}
 				handoff := value.Obj(inputs["earlier_selected_design"])
-				if handoff["option_id"] != "a" || handoff["rubric"] != "whole" || !value.Equal(handoff["design"], expected) ||
+				if handoff["option_id"] != "a" || handoff["rubric"] != "whole" || handoff["design"] != nil ||
 					!strings.Contains(request.Agent.Instructions, "copy all ten design fields verbatim") ||
 					!strings.Contains(request.Agent.Instructions, "Independently assess") {
-					return errors.New("later comparison did not receive the earlier exact design and independent scoring instruction")
+					return errors.New("later comparison did not receive the inline identifiers and independent scoring instruction")
+				}
+				reader := validationTool(t, request.Agent.Tools, "read_assigned_alternatives_report")
+				page, err := reader.Execute(ctx, []byte(`{"report":"earlier_selected_design","offset":0}`))
+				if err != nil {
+					return err
+				}
+				result := value.Obj(page)
+				earlierDesign, err = value.Object([]byte(value.String(result["data"])))
+				refs := value.Obj(value.Obj(inputs["alternatives_report_delivery"])["reports"])
+				if err != nil || result["next_offset"] != nil || result["sha256"] != value.Obj(refs["earlier_selected_design"])["sha256"] ||
+					result["sha256"] != value.MustDigest(earlierDesign) || earlierDesign["option_id"] != handoff["option_id"] ||
+					earlierDesign["rubric"] != handoff["rubric"] || !value.Equal(earlierDesign["design"], expected) {
+					return errors.New("later comparison did not receive the full exact earlier design in its assigned read")
+				}
+				if _, err := reader.Execute(ctx, []byte(`{"report":"another_design","offset":0}`)); err == nil {
+					return errors.New("later comparison could read an unassigned design")
 				}
 				return nil
 			}
@@ -1525,8 +1542,7 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 					}
 					options := value.List(report["solutions"])
 					option := value.Obj(options[0])
-					handoff := value.Obj(value.Obj(x.f.observed[id]["inputs"])["earlier_selected_design"])
-					for key, field := range value.Obj(handoff["design"]) {
+					for key, field := range value.Obj(earlierDesign["design"]) {
 						option[key] = field
 					}
 					option["ratings"] = value.Map{"quality": 84}

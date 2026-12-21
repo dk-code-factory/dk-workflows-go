@@ -156,7 +156,8 @@ func deliverInitialDevelopmentEvidence(request Request, cfg *agents.AgentConfig,
 }
 
 // Keep the full assessment in durable inputs. The assigned rubric and
-// requirements stay inline together with any earlier selected design.
+// requirements stay inline. Later split option analysis can read the exact
+// earlier selected design from the same assigned report reader.
 func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payload value.Map) error {
 	record := value.Obj(request.Inputs["assessment"])
 	if record == nil || !request.hasControllerEvidence("assessment") {
@@ -199,6 +200,21 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 	references := value.Map{"assessment": alternativesReportReference(record, compact, data)}
 	records := map[string][]byte{"assessment": data}
 	defaultViews := map[string]alternativesReportView{"assessment": {data: details, representation: "omitted"}}
+	if request.pageEarlierDesign && developmentComparisonPart(request) == comparisonOptionsPart {
+		const name = "earlier_selected_design"
+		handoff := value.Obj(request.Inputs[name])
+		if !request.hasControllerEvidence(name) || !value.Text(handoff["option_id"]) || !value.Text(handoff["rubric"]) || value.Obj(handoff["design"]) == nil {
+			return errors.New("comparison requires its exact controller-captured earlier design")
+		}
+		original, err := value.Canonical(handoff)
+		if err != nil {
+			return err
+		}
+		inline := selectionReportFields(handoff, []string{"option_id", "rubric"})
+		inputs[name] = inline
+		records[name], references[name] = original, alternativesReportReference(handoff, inline, original)
+		cfg.Instructions += " Read earlier_selected_design with read_assigned_alternatives_report at offset 0 before comparing. Follow next_offset for its full exact design."
+	}
 	evidenceReview := developmentComparisonPart(request) == comparisonEvidencePart
 	version := developmentComparisonDeliveryVersion
 	if evidenceReview {

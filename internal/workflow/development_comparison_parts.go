@@ -17,9 +17,11 @@ import (
 var comparisonReceiptDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 const (
-	comparisonOptionsPart  = "comparison-options"
-	comparisonEvidencePart = "comparison-evidence"
-	comparisonPartsVersion = 2
+	comparisonOptionsPart        = "comparison-options"
+	comparisonEvidencePart       = "comparison-evidence"
+	comparisonPartsVersion       = 2
+	earlierDesignDeliveryControl = "go_development_earlier_design_delivery"
+	earlierDesignDeliveryVersion = 1
 )
 
 func developmentComparisonPart(request Request) string {
@@ -66,10 +68,28 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 		if supported {
 			version = comparisonPartsVersion
 			control["go_development_comparison_protocol"] = version
+			control[earlierDesignDeliveryControl] = earlierDesignDeliveryVersion
 		}
 		return nil
 	})
 	return version, err
+}
+
+func (r *Runtime) earlierDesignDelivery(ctx context.Context, protocol int) (bool, error) {
+	if protocol != comparisonPartsVersion {
+		return false, nil
+	}
+	var enabled bool
+	err := r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
+		if version, exists := control[earlierDesignDeliveryControl]; exists {
+			if !value.Equal(version, earlierDesignDeliveryVersion) {
+				return errors.New("unsupported retained earlier design delivery")
+			}
+			enabled = true
+		}
+		return nil
+	})
+	return enabled, err
 }
 
 func comparisonPartName(phase string, rubric int) string { return fmt.Sprintf("%s-%d", phase, rubric) }

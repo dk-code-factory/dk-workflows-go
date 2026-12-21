@@ -188,6 +188,10 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if err != nil {
 		return Outcome{}, err
 	}
+	pageEarlierDesign, err := r.earlierDesignDelivery(ctx, version)
+	if err != nil {
+		return Outcome{}, err
+	}
 	proof := value.Map{"version": version, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
 	if version == comparisonPartsVersion {
 		proof["comparison_settings_sha256"] = value.MustDigest(settings.Options)
@@ -228,6 +232,10 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 					withControllerEvidence("options_binding", data["options_binding"])
 			} else if version == comparisonPartsVersion {
 				child.comparisonPart = comparisonOptionsPart
+				if previous := data["earlier_selected_design"]; pageEarlierDesign && previous != nil {
+					child.pageEarlierDesign = true
+					child = child.withControllerEvidence("earlier_selected_design", previous)
+				}
 			}
 		}
 		if behavior == "selection" {

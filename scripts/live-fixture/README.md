@@ -116,12 +116,14 @@ verification with separate original SDK receipts for each rubric. The evidence
 review receives the exact support for both options in a focused read. The
 automatic selector receives Go scores and per-option rating evidence inline,
 with exact findings and source references available in focused reads (v29).
-Either reviewer can request original fields or the full report. The driver
-verifies both receipts for saved v27 through v29 and new v30 requests. The
-Claude v30 exercise also verifies the original structured diagnosis against the
-failed job and attempt. The read-only reviewer uses the bounded terminal log.
-The implementation still owns the targeted test. Canceled native receipts
-remain in the observed history even when the SDK reports no model usage.
+Either reviewer can request original fields or the full report. In v31, later
+rubric analysis reads the earlier selected design from its assigned report,
+with the assigned rubric and earlier option ID inline. The driver verifies both
+comparison receipts for v27 through v31. The Claude v30 and v31 exercises also
+verify the original structured diagnosis against the failed job and attempt.
+The read-only reviewer uses the bounded terminal log. The implementation
+still owns the targeted test. Canceled native receipts remain in the observed
+history even when the SDK reports no model usage.
 The first-draft implementation reports explicitly deferred work in its evidence.
 Its checklist covers the current revision and any required local validation.
 The read-only commit reviewer checks the implementation’s historical receipts.

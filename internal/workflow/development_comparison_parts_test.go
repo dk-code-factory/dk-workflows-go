@@ -386,8 +386,11 @@ func TestDevelopmentComparisonPartsRejectChangedEvidence(t *testing.T) {
 
 func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 	t.Parallel()
-	for _, legacy := range []bool{false, true} {
-		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+	for _, fixture := range []struct {
+		name               string
+		new, retainedSplit bool
+	}{{name: "fresh", new: true}, {name: "legacy-single"}, {name: "retained-split", retainedSplit: true}} {
+		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			f := newNativeContinuationFixture(t)
@@ -397,20 +400,31 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 			if err := f.control.Admit(ctx, value.Hash([]byte("fixture workflow"))); err != nil {
 				t.Fatal(err)
 			}
-			if !legacy {
+			if fixture.new {
 				if v, err := r.developmentProofVersion(ctx, request, nil); err != nil || v != comparisonPartsVersion {
 					t.Fatalf("fresh protocol pin: %d, %v", v, err)
+				}
+			}
+			if fixture.retainedSplit {
+				if err := f.control.PolicyControl(ctx, func(values value.Map) error {
+					values["go_development_comparison_protocol"] = comparisonPartsVersion
+					return nil
+				}); err != nil {
+					t.Fatal(err)
 				}
 			}
 			if _, err := f.control.Begin(ctx, f.id+"/issue-alternatives/assessment", value.Hash([]byte("fixture assessment")), true, 1); err != nil {
 				t.Fatal(err)
 			}
-			want := comparisonPartsVersion
-			if legacy {
-				want = 1
+			want := 1
+			if fixture.new || fixture.retainedSplit {
+				want = comparisonPartsVersion
 			}
 			if v, err := r.developmentProofVersion(ctx, request, nil); err != nil || v != want {
 				t.Fatalf("assessment checkpoint was assigned a different comparison protocol: %d, %v", v, err)
+			}
+			if enabled, err := r.earlierDesignDelivery(ctx, want); err != nil || enabled != fixture.new {
+				t.Fatalf("reopened assessment changed its earlier design delivery: %v, %v", enabled, err)
 			}
 		})
 	}
