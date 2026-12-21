@@ -192,6 +192,12 @@ func TestStructuredFirstDevelopmentPublishesBeforeDeferredRepair(t *testing.T) {
 
 func TestStructuredInitialDevelopmentCompletionOnlyIsReadOnly(t *testing.T) {
 	t.Parallel()
+	t.Run("inline", func(t *testing.T) { testStructuredInitialDevelopmentCompletion(t, false) })
+	t.Run("paged-alternatives-proof", func(t *testing.T) { testStructuredInitialDevelopmentCompletion(t, true) })
+}
+
+func testStructuredInitialDevelopmentCompletion(t *testing.T, overflow bool) {
+	t.Helper()
 	ctx := context.Background()
 	f := newNativeContinuationFixture(t)
 	if _, err := tasks.Git(ctx, f.directory, "init"); err != nil {
@@ -210,9 +216,23 @@ func TestStructuredInitialDevelopmentCompletionOnlyIsReadOnly(t *testing.T) {
 		commitController: &Request{ID: f.id}, initialDevelopmentDraft: true,
 		decisionDelivery: &decisionAssignmentDelivery{sources: map[string]decisions.Source{}},
 	}
+	requirements := value.Map{"source": "issue:7", "text": "Publish the first revision before repairing its label."}
+	designs := value.Map{"whole": issueSolution("first", "smallest", 90)}
+	proof := value.Map{"requirements": value.MustDigest(requirements), "choices": value.Map{"whole": "first"},
+		"stages": value.Map{"assessment": "retained issue assessment", "comparison": "retained approach comparison"}}
+	var rows []any
+	if overflow {
+		for i := range 17 {
+			rows = append(rows, value.Map{"decision": value.Map{"id": fmt.Sprintf("commitment-%d", i), "status": "provisional",
+				"constraint": strings.Repeat("Preserve every applicable requirement. ", 40)}, "applicability": "applicable"})
+		}
+		value.Obj(proof["stages"])["comparison"] = strings.Repeat("Retained original comparison stage proof. ", 185)
+	}
+	request.Inputs = value.Map{"requirements": requirements, "original_request": requirements["text"], "selected_designs": designs}
 	request = request.withControllerEvidence("repository_decisions", value.Map{
-		"commitments": []any{}, "proof_source_fingerprint": value.MustDigest(request.decisionDelivery.sources),
-	})
+		"commitments": rows, "proof_source_fingerprint": value.MustDigest(request.decisionDelivery.sources),
+	}).withControllerEvidence("alternatives_evidence", proof)
+	inputDigest := value.MustDigest(request.Inputs)
 	report := completionFixtureReport(value.Map{
 		"complete": true, "summary": "First stage completed.", "findings": []any{}, "evidence": []any{"issue:7"},
 	})
@@ -236,7 +256,46 @@ func TestStructuredInitialDevelopmentCompletionOnlyIsReadOnly(t *testing.T) {
 		return runtime.RepositoryToolsContext(ctx, request.Role == "implementation", request)
 	}
 	primary, checks := 0, 0
-	sdk.Backend = leafBackend(func(_ context.Context, invocation agents.Request) (agents.Response, error) {
+	sdk.Backend = leafBackend(func(ctx context.Context, invocation agents.Request) (agents.Response, error) {
+		wire, err := value.Object([]byte(invocation.Prompt))
+		if err != nil {
+			return agents.Response{}, err
+		}
+		inputs := value.Obj(wire["inputs"])
+		if !value.Equal(inputDigest, value.MustDigest(request.Inputs)) ||
+			!value.Equal(inputs["requirements"], requirements) || !value.Equal(inputs["selected_designs"], designs) {
+			t.Fatal("implementation delivery changed requirements, selected design or durable inputs")
+		}
+		if overflow {
+			delivery := value.Obj(inputs["alternatives_report_delivery"])
+			ref := value.Obj(value.Obj(delivery["reports"])["alternatives_evidence"])
+			if ref["sha256"] != value.MustDigest(proof) ||
+				value.Obj(inputs["original_request"])["delivery_reference"] != "inputs.requirements.text" ||
+				strings.Contains(invocation.Prompt, "Retained original comparison stage proof.") {
+				t.Fatal("over-cap assignment lost the exact proof reference or repeated its contents")
+			}
+			reader := validationTool(t, invocation.Agent.Tools, "read_assigned_alternatives_report")
+			page, err := reader.Execute(ctx, []byte(`{"report":"alternatives_evidence","field":"stages","offset":0}`))
+			stages, _ := value.Canonical(proof["stages"])
+			result := value.Obj(page)
+			if err != nil || result["report_sha256"] != ref["sha256"] || result["sha256"] != value.Hash(stages) ||
+				!strings.HasPrefix(string(stages), value.String(result["data"])) || !value.Text(result["data"]) {
+				t.Fatalf("bounded proof read did not return the original stage evidence: %v", err)
+			}
+			if _, err := reader.Execute(ctx, []byte(`{"report":"assessment","offset":0}`)); err == nil {
+				t.Fatal("implementation pager exposed an unassigned report")
+			}
+			if inputs["completion_only"] == true {
+				primary := value.Obj(value.Obj(value.Obj(inputs["primary_assignment"])["request"])["inputs"])
+				if value.Obj(primary["alternatives_evidence"])["delivery_reference"] != "inputs.alternatives_evidence" ||
+					value.Obj(primary["selected_designs"])["delivery_reference"] != "inputs.selected_designs" {
+					t.Fatal("completion wire repeated the primary proof or design")
+				}
+			}
+		} else if inputs["alternatives_report_delivery"] != nil || !value.Equal(inputs["alternatives_evidence"], proof) ||
+			inputs["original_request"] != requirements["text"] {
+			t.Fatal("under-cap assignment did not retain its inline input shape")
+		}
 		if invocation.Agent.OutputSchema != nil {
 			primary++
 			return agents.Response{Text: "Original native progress text.", Structured: incomplete}, nil

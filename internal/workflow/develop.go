@@ -831,6 +831,9 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	child := Request{ID: request.ID + "/implementation", Role: "implementation", Invocation: config.Invocation{Instructions: instructions, Agent: request.Invocation.Agent, Required: true}, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/implementation"}}
 	child.commitController = &request
 	child.initialDevelopmentDraft = firstDraft
+	if firstDraft {
+		child = child.withControllerEvidence("alternatives_evidence", proof)
+	}
 	if err := r.retireSupersededCommitPreparation(ctx, child); err != nil {
 		return developmentBlocked(request, "commit-preparation", nil), err
 	}

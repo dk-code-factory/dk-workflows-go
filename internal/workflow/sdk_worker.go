@@ -98,6 +98,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if provider == agents.Claude && boundedInitialDevelopmentImplementation(request) {
 		identity["initial_development_output"] = tasks.StructuredInitialDevelopmentVersion
 	}
+	if canPageInitialDevelopmentEvidence(request) {
+		identity["initial_development_delivery"] = initialDevelopmentDeliveryVersion
+	}
 	if commitAssessmentReviewer(request) {
 		identity["commit_assessment_review"] = 2
 		if provider == agents.Claude && boundedCommitAssessment(request) {
@@ -474,7 +477,18 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		prompt = append([]byte("Use the installed "+nativeName+" skill only for this assigned leaf responsibility. Call read_assignment to read its SKILL.md before beginning. The Go controller already resolved configuration and bookkeeping.\n"), prompt...)
 	}
 	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
-		if err := boundAssignment(&cfg, string(prompt), cancel); err != nil {
+		err := boundAssignment(&cfg, string(prompt), cancel)
+		if errors.Is(err, errFreshWorkerContext) && canPageInitialDevelopmentEvidence(request) {
+			if err := deliverInitialDevelopmentEvidence(request, &cfg, payload); err != nil {
+				return cfg, "", err
+			}
+			// This controller assignment has no skill preamble.
+			prompt, err = value.Canonical(payload)
+			if err == nil {
+				err = boundAssignment(&cfg, string(prompt), cancel)
+			}
+		}
+		if err != nil {
 			return cfg, "", err
 		}
 	}
