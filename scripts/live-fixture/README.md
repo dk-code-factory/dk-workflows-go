@@ -111,9 +111,12 @@ New managed CI requests use the trusted fixture paths as their repository
 decision scope. That scope includes the implementation, tests, CI workflow,
 module and fixture identity. Continue an existing request with its original
 saved workflow ID and pinned binary. Start a newly authorized request in a
-fresh evidence root to exercise independently verified option analysis and
-comparison evidence with separate original SDK receipts for each rubric (v27). Canceled native receipts
-remain in the observed history even when the SDK reports no model usage.
+fresh evidence root to exercise option analysis and independent evidence
+verification with separate original SDK receipts for each rubric. The evidence
+review receives the exact support for both options in a focused read and can
+request original fields or the full report (v28). The driver also verifies both
+receipts for saved v27 requests. Canceled native receipts remain in the observed
+history even when the SDK reports no model usage.
 The first-draft implementation reports explicitly deferred work in its evidence.
 Its checklist covers the current revision and any required local validation.
 The read-only commit reviewer checks the implementation’s historical receipts.

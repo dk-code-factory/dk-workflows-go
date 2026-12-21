@@ -189,7 +189,10 @@ func (r *Runtime) repositoryToolsContext(ctx context.Context, write bool, reques
 			})
 		}
 		if developmentAlternativesReviewer(request) {
-			validation = slices.DeleteFunc(validation, func(tool agents.Tool) bool { return tool.Name == "run_validation" })
+			evidenceReview := developmentComparisonPart(request) == comparisonEvidencePart
+			validation = slices.DeleteFunc(validation, func(tool agents.Tool) bool {
+				return tool.Name == "run_validation" || evidenceReview && (tool.Name == "refresh_validation" || tool.Name == "validation_receipt")
+			})
 		}
 		for i := range validation {
 			if validation[i].Name != "run_validation" && validation[i].Name != "refresh_validation" {

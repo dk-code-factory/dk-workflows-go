@@ -94,6 +94,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	}
 	if usesBoundedDevelopmentComparison(request, provider) {
 		identity["development_comparison_delivery"] = developmentComparisonDeliveryVersion
+		if developmentComparisonPart(request) == comparisonEvidencePart {
+			identity["development_comparison_evidence_delivery"] = developmentComparisonEvidenceDeliveryVersion
+		}
 		if !request.retainedCompletionCheck && developmentComparisonPart(request) != "" && (provider == agents.Claude || provider == agents.Codex) {
 			identity["development_comparison_output"] = tasks.StructuredComparisonPartVersion
 		} else if provider == agents.Claude && !request.retainedCompletionCheck {
@@ -413,6 +416,8 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		instructions += commitAssessmentGuide(request)
 	} else if publishedDevelopmentReviewer(request) {
 		instructions += publishedDevelopmentReviewGuide(request)
+	} else if developmentComparisonPart(request) == comparisonEvidencePart {
+		instructions += " This is read-only comparison verification. Inspect the assigned evidence and coverage. The validation checklist checks planned test scope against requirements and material source or policy evidence. Actual execution belongs to implementation and CI; this review provides no execution proof. For a completion check, assess the retained report without repeating the investigation."
 	} else if developmentAlternativesReviewer(request) {
 		instructions += " This is a read-only alternatives review. Check the assigned assessment, comparison or decision against the original requirements. The validation checklist item covers this source-based check: cite the applicable test scope from the original requirements, validation policy or test source, or cite genuine supplied execution evidence. For a completion-only check, inspect the retained review and its evidence without repeating it. Mark the item complete when its assigned review is done and explicitly report any actual test execution still deferred to the implementation or assigned validation-controller role. Do not run tests or invent receipts. Completing this review does not satisfy the later targeted test, current CI or readiness gates."
 	} else {
