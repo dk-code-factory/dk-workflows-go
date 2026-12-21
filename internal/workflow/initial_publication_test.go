@@ -884,6 +884,12 @@ func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t 
 				continue
 			}
 			instructions := request.Agent.Instructions
+			if suffix == "/issue-alternatives/comparison-0" {
+				if request.Agent.OutputSchema == nil || !strings.Contains(instructions, "all option fields and coverage") || !strings.Contains(instructions, "8192-byte") {
+					return errors.New("the managed comparison did not receive its bounded options contract")
+				}
+				continue
+			}
 			if request.Agent.OutputSchema != nil || !strings.Contains(instructions, "8192-byte") {
 				return fmt.Errorf("%s did not receive its raw bounded report instructions", suffix)
 			}
@@ -1476,7 +1482,7 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 			}
 			x.f.inputs["earlier_selected_design"] = value.Map{"option_id": "user-supplied-lookalike"}
 			x.f.nativeCall = func(_ context.Context, id string, request agents.Request) error {
-				if !strings.Contains(id, "/issue-alternatives/comparison-") {
+				if !strings.Contains(id, "/issue-alternatives/comparison-") || strings.Contains(id, "/comparison-evidence-") {
 					return nil
 				}
 				if !strings.Contains(request.Agent.Instructions, "every requested phase, including any deferred repair") {
@@ -1563,7 +1569,7 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 			}
 			if tc.claude {
 				ctx := context.Background()
-				comparisons := []string{"comparison-0", "comparison-1"}
+				comparisons := []string{"comparison-0", "comparison-1", "comparison-evidence-0", "comparison-evidence-1"}
 				for _, name := range comparisons {
 					stage := value.Obj(value.Obj(proof["stages"])[name])
 					raw, err := x.f.last.Engine.Lifecycle.Outcome(value.Map{"result": stage["result"]})
@@ -1576,7 +1582,7 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 					}
 					receipt, err := tasks.ValidateNativeReceipt(ctx, x.f.loc, original.ID, original.NativeEvidence)
 					if err != nil || receipt["text"] != commentary+"{\"complete\":false}" ||
-						original.NativeEvidence["output_contract"] != tasks.StructuredDevelopmentComparisonVersion ||
+						original.NativeEvidence["output_contract"] != tasks.StructuredComparisonPartVersion ||
 						!value.Equal(receipt["structured"], original.Report) {
 						t.Fatalf("development proof lost verified structured bytes or immutable native text: %v", err)
 					}

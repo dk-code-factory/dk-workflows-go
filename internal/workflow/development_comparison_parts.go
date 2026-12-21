@@ -1,0 +1,151 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+var comparisonReceiptDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+const (
+	comparisonOptionsPart  = "comparison-options"
+	comparisonEvidencePart = "comparison-evidence"
+	comparisonPartsVersion = 2
+)
+
+func developmentComparisonPart(request Request) string {
+	if request.BehaviorRole == "comparison" && developmentAlternativesReviewer(request) {
+		return request.comparisonPart
+	}
+	return ""
+}
+
+// A saved comparison keeps its original protocol. New managed SDK workflows
+// use the two-part protocol, including after either new child is interrupted.
+func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, prior value.Map) (int, error) {
+	if prior != nil {
+		return value.Int(prior["version"]), nil
+	}
+	worker, ok := r.Engine.Worker.(*ManagedWorker)
+	if !ok {
+		return 1, nil
+	}
+	sdk, ok := worker.Worker.(*SDKWorker)
+	if !ok {
+		return 1, nil
+	}
+	call, err := r.Engine.Config.Configured(config.Invocation{Skill: "dk-workflows:dk-issue-alternatives", Agent: request.Invocation.Agent, Required: true}, r.developmentRepository(), r.Engine.Upstream)
+	if err != nil {
+		return 0, err
+	}
+	provider, _ := sdk.selection(Request{Invocation: call})
+	supported := provider == agents.Claude || provider == agents.Codex
+	version := 1
+	err = r.Engine.Lifecycle.PolicyControl(ctx, func(control value.Map) error {
+		if saved, exists := control["go_development_comparison_protocol"]; exists {
+			if !value.Equal(saved, comparisonPartsVersion) || !supported {
+				return errors.New("retained managed comparison protocol is invalid or unsupported")
+			}
+			version = comparisonPartsVersion
+			return nil
+		}
+		for id := range value.Obj(control["tasks"]) {
+			if strings.HasPrefix(id, request.ID+"/issue-alternatives/") {
+				return nil
+			}
+		}
+		if supported {
+			version = comparisonPartsVersion
+			control["go_development_comparison_protocol"] = version
+		}
+		return nil
+	})
+	return version, err
+}
+
+func comparisonPartName(phase string, rubric int) string { return fmt.Sprintf("%s-%d", phase, rubric) }
+
+// comparisonEvidenceBinding names only immutable evidence supplied by Go. The
+// native verifier acknowledges this digest and cannot supply replacement data.
+func comparisonEvidenceBinding(analysis Outcome, assessment value.Map, settingsDigest string) (value.Map, error) {
+	reference := analysis.NativeEvidence
+	if reference["assignment"] != analysis.ID || reference["output_contract"] != tasks.StructuredComparisonPartVersion ||
+		!comparisonReceiptDigest.MatchString(value.String(reference["hash"])) || reference["original_sha256"] != value.MustDigest(analysis.Report) ||
+		!comparisonReceiptDigest.MatchString(settingsDigest) {
+		return nil, errors.New("comparison evidence requires the exact original native option receipt")
+	}
+	return value.Map{
+		"assignment": analysis.ID, "receipt": analysis.NativeEvidence,
+		"options_sha256": value.MustDigest(analysis.Report), "assessment_sha256": value.MustDigest(assessment),
+		"settings_sha256": settingsDigest,
+	}, nil
+}
+
+func verifyComparisonEvidence(report, binding value.Map, rubric, target string) error {
+	if report["complete"] != true || report["rubric"] != rubric || report["target_revision"] != target ||
+		report["options_binding_sha256"] != value.MustDigest(binding) {
+		return errors.New("comparison evidence does not verify the exact assigned options, rubric and target")
+	}
+	for key := range report {
+		switch key {
+		case "complete", "summary", "findings", "evidence", "checklist", "rubric", "target_revision", "options_binding_sha256":
+		default:
+			return fmt.Errorf("comparison evidence cannot supply %s", key)
+		}
+	}
+	return alternatives.Evidence(report)
+}
+
+// The original receipts remain the two proof stages. Only the scoring input
+// is composed, and the evidence phase can add evidence, never change an option.
+func combineComparisonParts(analysis, verification value.Map) value.Map {
+	combined := value.Clone(analysis).(value.Map)
+	for _, field := range []string{"evidence", "findings"} {
+		combined[field] = append(append([]any{}, value.List(analysis[field])...), value.List(verification[field])...)
+	}
+	return combined
+}
+
+func validDevelopmentProofVersion(proof value.Map) bool {
+	return value.Equal(proof["version"], 1) || value.Equal(proof["version"], comparisonPartsVersion) &&
+		comparisonReceiptDigest.MatchString(value.String(proof["comparison_settings_sha256"]))
+}
+
+func comparisonProofNames(proof value.Map, rubric int) (options, evidence string) {
+	if value.Equal(proof["version"], comparisonPartsVersion) {
+		return comparisonPartName("comparison", rubric), comparisonPartName(comparisonEvidencePart, rubric)
+	}
+	return comparisonPartName("comparison", rubric), ""
+}
+
+func scopedDevelopmentComparison(proof, assessment value.Map, rubric string, analysis, verification Outcome) (value.Map, error) {
+	target := value.String(proof["requirements"])
+	switch value.Int(proof["version"]) {
+	case 1:
+		return alternatives.AssessedComparison(analysis.Report, assessment, rubric, target, false)
+	case comparisonPartsVersion:
+		if verification.NativeEvidence["output_contract"] != tasks.StructuredComparisonPartVersion ||
+			verification.NativeEvidence["original_sha256"] != value.MustDigest(verification.Report) {
+			return nil, errors.New("comparison evidence has no exact native verification receipt")
+		}
+		binding, err := comparisonEvidenceBinding(analysis, assessment, value.String(proof["comparison_settings_sha256"]))
+		if err != nil {
+			return nil, err
+		}
+		if err = verifyComparisonEvidence(verification.Report, binding, rubric, target); err != nil {
+			return nil, err
+		}
+		return alternatives.AssessedComparison(combineComparisonParts(analysis.Report, verification.Report), assessment, rubric, target, false)
+	default:
+		return nil, errors.New("unknown retained comparison proof version")
+	}
+}

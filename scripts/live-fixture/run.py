@@ -27,7 +27,7 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
-CI_LITERAL_ADMISSION = "live-ci-compact-comparison-v26"
+CI_LITERAL_ADMISSION = "live-ci-comparison-evidence-v27"
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
     "live-ci-structured-comparison-v10", "live-ci-initial-implementation-v11",
@@ -38,6 +38,7 @@ CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-comparison-evidence-context-v20", "live-ci-compact-semantic-search-v21",
     "live-ci-published-review-scope-v22", "live-ci-boundary-area-locators-v23",
     "live-ci-decision-counterfactual-v24", "live-ci-post-native-freshness-v25",
+    "live-ci-compact-comparison-v26",
 }
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
@@ -97,6 +98,10 @@ def save(path, data):
         os.fsync(directory)
     finally:
         os.close(directory)
+
+
+def proof_hash(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
 
 
 def digest(path):
@@ -678,6 +683,8 @@ class Exercise:
         self.note("development", {"attempts": observed, "journal": journal, "tool_calls": events, "observations": windows,
                                   "head": rows[0]["head"]["sha"], "draft": rows[0]["draft"], "fixture_inputs": protected})
         latest = verify_development(status, rows[0], before, observed, journal, events, windows)
+        if recorded_admission == admission:
+            self.note("comparison_evidence", self.comparison_evidence(run, original))
         current_run = self.github(f"repos/{self.slug}/actions/runs/{latest['run']}")
         current_pull = self.github(f"repos/{self.slug}/pulls/{rows[0]['number']}")
         require(current_run["id"] == latest["run"] and current_run["head_sha"] == latest["head"] and
@@ -685,6 +692,63 @@ class Exercise:
                 current_run["conclusion"] == "success" and current_pull["head"]["sha"] == latest["head"] and
                 current_pull["html_url"] == effect["pr"] and current_pull["state"] == "open" and current_pull["draft"] is False,
                 "The selected fixture PR head or current successful Action attempt changed during verification.")
+
+    def comparison_evidence(self, run, before):
+        root = self.cell / "state/dk-workflows/v2"
+        control = root / "plugin-runs" / run
+        state = read(control / "control.json")
+        inventory = state.get("go_issue_alternatives", {})
+        proof = inventory.get("history", {}).get(inventory.get("current"), {})
+        require(state.get("go_development_comparison_protocol") == proof.get("version") == 2 and
+                proof.get("request") == run and proof_hash(proof) == inventory.get("current"),
+                "The original workflow has no verified two-part comparison proof.")
+
+        def accepted(stage):
+            ref = proof.get("stages", {}).get(stage, {})
+            assignment = f"{run}/issue-alternatives/{stage}"
+            row = state.get("tasks", {}).get(assignment, {})
+            result = ref.get("result", {})
+            outcome_hash = result.get("hash", "")
+            require(ref.get("task") == assignment and row.get("state") == "succeeded" and
+                    row.get("result") == result and re.fullmatch(SHA256, outcome_hash) and
+                    result.get("file") == f"{outcome_hash}.json", "The accepted comparison result changed.")
+            path = control / "outcomes" / result["file"]
+            outcome = read(path)
+            native = outcome.get("native_evidence", {})
+            native_id = native.get("task_id", "")
+            original = before.get(native_id, {})
+            require(digest(path) == outcome_hash and outcome.get("id") == assignment and outcome.get("complete") is True
+                    and proof_hash(outcome.get("report")) == ref.get("report") and re.fullmatch(RUN, native_id)
+                    and native.get("file") == f"{native_id}.json" and native.get("assignment") == assignment
+                    and original.get("assignment") == assignment and original.get("provider") == self.args.provider
+                    and original.get("status") == "completed" and native.get("hash") == original.get("sha256"),
+                    "The accepted comparison lacks its exact pre-publication SDK receipt.")
+            return outcome["report"], native
+
+        assessment, _ = accepted("assessment")
+        rubrics = assessment.get("rubrics", [])
+        require(rubrics and set(proof.get("choices", {})) == {rubric["id"] for rubric in rubrics},
+                "The verified comparison omitted an assigned rubric.")
+        verified = []
+        for index, rubric in enumerate(rubrics):
+            options, option_ref = accepted(f"comparison-{index}")
+            evidence, evidence_ref = accepted(f"comparison-evidence-{index}")
+            binding = {"assignment": option_ref["assignment"], "receipt": option_ref,
+                       "options_sha256": proof_hash(options), "assessment_sha256": proof_hash(assessment),
+                       "settings_sha256": proof.get("comparison_settings_sha256")}
+            for part, native in ((options, option_ref), (evidence, evidence_ref)):
+                path = root / "native-results" / native["file"]
+                retained = read(path)
+                output = retained.get("result", {})
+                require(part.get("rubric") == rubric["id"] and part.get("target_revision") == proof.get("requirements")
+                        and native.get("output_contract") == "development-comparison-parts-structured-v1"
+                        and proof_hash(part) == native.get("original_sha256") and output.get("structured") == part
+                        and retained.get("assignment") == native["assignment"] and output.get("taskId") == native["task_id"]
+                        and digest(path) == native["hash"], "The comparison part lost its original binding.")
+            require(evidence.get("options_binding_sha256") == proof_hash(binding) and "solutions" not in evidence,
+                    "The verification receipt is not bound to its exact option analysis.")
+            verified.append({"rubric": rubric["id"], "options": option_ref["task_id"], "evidence": evidence_ref["task_id"]})
+        return verified
 
     def verify_fixture_ci_inputs(self, first, repaired, literal_rounds):
         git = ("git", "-C", str(self.checkout))

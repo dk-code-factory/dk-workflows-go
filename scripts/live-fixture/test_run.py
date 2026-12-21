@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import Mock, call, patch
 
 from run import (BASE_VALIDATION, Exercise, FIXTURE_FILES, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
-                 SOURCE_FIXTURE_FILES, admit, private_object, read, save, verify_development, verify_document_retry,
+                 SOURCE_FIXTURE_FILES, admit, digest, private_object, proof_hash, read, save, verify_development, verify_document_retry,
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
 
 
@@ -188,7 +188,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-compact-comparison-v26"
+        admission = "codex-live-ci-comparison-evidence-v27"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
@@ -223,7 +223,7 @@ class FixtureTests(unittest.TestCase):
                          "codex-live-ci-assessment-completion-v19", "codex-live-ci-comparison-evidence-context-v20",
                          "codex-live-ci-compact-semantic-search-v21", "codex-live-ci-published-review-scope-v22",
                          "codex-live-ci-boundary-area-locators-v23", "codex-live-ci-decision-counterfactual-v24",
-                         "codex-live-ci-post-native-freshness-v25"):
+                         "codex-live-ci-post-native-freshness-v25", "codex-live-ci-compact-comparison-v26"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}
@@ -236,6 +236,59 @@ class FixtureTests(unittest.TestCase):
                 status.assert_called_once_with("development", run)
                 exercise.client.tool.assert_not_called()
                 self.assertEqual(exercise.state["workflows"]["development"], saved)
+
+    def test_managed_comparison_proof_joins_each_exact_original_receipt(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        run, target, settings = "a" * 32, "b" * 64, "c" * 64
+        root = exercise.cell / "state/dk-workflows/v2"
+        control = root / "plugin-runs" / run
+        (control / "outcomes").mkdir(parents=True)
+        (root / "native-results").mkdir()
+        before, stages, tasks = {}, {}, {}
+
+        def retain(name, report):
+            native_id = f"{len(tasks) + 1:032x}"
+            assignment = f"{run}/issue-alternatives/{name}"
+            native_path = root / "native-results" / f"{native_id}.json"
+            save(native_path, {"assignment": assignment, "result": {"taskId": native_id, "structured": report}})
+            envelope_hash = digest(native_path)
+            ref = {"assignment": assignment, "task_id": native_id, "file": native_path.name, "hash": envelope_hash,
+                   "output_contract": "development-comparison-parts-structured-v1", "original_sha256": proof_hash(report)}
+            before[native_id] = {"assignment": assignment, "provider": "codex", "status": "completed", "sha256": envelope_hash}
+            path = control / "outcomes" / "staging.json"
+            save(path, {"id": assignment, "complete": True, "report": report, "native_evidence": ref})
+            sha = digest(path)
+            path.rename(path.with_name(f"{sha}.json"))
+            result = {"file": f"{sha}.json", "hash": sha}
+            tasks[assignment] = {"state": "succeeded", "result": result}
+            stages[name] = {"task": assignment, "result": result, "report": proof_hash(report)}
+            return ref
+
+        assessment = {"rubrics": [{"id": "whole"}]}
+        retain("assessment", assessment)
+        options = {"rubric": "whole", "target_revision": target, "solutions": [{"id": "a"}, {"id": "b"}]}
+        ref = retain("comparison-0", options)
+        binding = {"assignment": ref["assignment"], "receipt": ref, "options_sha256": proof_hash(options),
+                   "assessment_sha256": proof_hash(assessment), "settings_sha256": settings}
+        verification = {"rubric": "whole", "target_revision": target, "options_binding_sha256": proof_hash(binding)}
+        verified = retain("comparison-evidence-0", verification)
+
+        def publish_control():
+            proof = {"version": 2, "request": run, "stages": stages, "choices": {"whole": "a"}, "requirements": target,
+                     "comparison_settings_sha256": settings}
+            sha = proof_hash(proof)
+            save(control / "control.json", {"tasks": tasks, "go_development_comparison_protocol": 2,
+                 "go_issue_alternatives": {"current": sha, "history": {sha: proof}}})
+
+        publish_control()
+        self.assertEqual(exercise.comparison_evidence(run, before), [
+            {"rubric": "whole", "options": ref["task_id"], "evidence": verified["task_id"]}])
+        with self.assertRaises(FixtureError):
+            exercise.comparison_evidence(run, {key: item for key, item in before.items() if key != verified["task_id"]})
+        retain("comparison-evidence-0", {**verification, "options_binding_sha256": "d" * 64})
+        publish_control()
+        with self.assertRaises(FixtureError):
+            exercise.comparison_evidence(run, before)
 
     def test_explicit_continuation_refuses_an_unconfirmed_start(self):
         exercise = Exercise(self.args, self.config, "gpt-fixture")

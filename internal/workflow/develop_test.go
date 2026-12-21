@@ -326,6 +326,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				if f.commitReport != nil {
 					report = value.Merge(report, f.commitReport(inputs))
 				}
+			case strings.Contains(assignment, "/comparison-evidence-"):
+				report = value.Merge(report, value.Map{"summary": "Verified the original comparison evidence.", "rubric": inputs["rubric"],
+					"target_revision": inputs["target_revision"], "options_binding_sha256": inputs["options_binding_sha256"]})
 			case strings.Contains(assignment, "/comparison-"):
 				a, b := issueSolution("a", "alternative", 90), issueSolution("b", "smallest", 60)
 				if inputs["rubric"] == "secondary" {
@@ -379,6 +382,21 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 			}
 			report = completionFixtureReport(report)
+			structuredComparison := strings.Contains(assignment, "/comparison-") && native.Agent.OutputSchema != nil
+			if structuredComparison {
+				if !value.Text(report["summary"]) {
+					report["summary"] = "Compared the exact fixture designs."
+				}
+				for _, raw := range value.List(report["checklist"]) {
+					item := value.Obj(raw)
+					if item["reason"] == nil {
+						item["reason"] = ""
+					}
+					if item["evidence"] == nil {
+						item["evidence"] = []any{}
+					}
+				}
+			}
 			structuredReview := value.Obj(inputs[publishedDevelopmentReviewInput]) != nil && native.Agent.OutputSchema != nil
 			if structuredReview && !value.Text(report["summary"]) {
 				report["summary"] = "Reviewed the exact draft head."
@@ -393,7 +411,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return f.nativeResponse(assignment, native, raw)
 			}
 			response = agents.Response{Text: string(raw)}
-			if structuredSearch || structuredReview {
+			if structuredSearch || structuredReview || structuredComparison {
 				response.Structured = raw
 			}
 			return response, nil

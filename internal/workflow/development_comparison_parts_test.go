@@ -1,0 +1,209 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
+)
+
+func strictComparisonSchema(schema value.Map) bool {
+	if schema["type"] == "object" {
+		properties := value.Obj(schema["properties"])
+		required := map[string]bool{}
+		for _, raw := range value.List(value.Clone(schema["required"])) {
+			required[value.String(raw)] = true
+		}
+		if schema["additionalProperties"] != false || len(required) != len(properties) {
+			return false
+		}
+		for key, raw := range properties {
+			if !required[key] || !strictComparisonSchema(value.Obj(raw)) {
+				return false
+			}
+		}
+	}
+	return schema["type"] != "array" || strictComparisonSchema(value.Obj(schema["items"]))
+}
+
+func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		provider agents.Provider
+		model    string
+		failure  string
+	}{
+		{agents.Codex, "gpt-fixture", "binding"},
+		{agents.Claude, "claude-fixture", "raw-cap"},
+		{agents.Claude, "claude-fixture", "structured-cap"},
+	} {
+		t.Run(tc.failure, func(t *testing.T) {
+			t.Parallel()
+			x, _ := newScopedDevelopmentReportFixture(t)
+			f := x.f
+			f.nativeModel = tc.model
+			fail := true
+			f.nativeCall = func(ctx context.Context, id string, request agents.Request) error {
+				if !strings.Contains(id, "/issue-alternatives/comparison-") {
+					return nil
+				}
+				if request.Agent.Provider != tc.provider || !strictComparisonSchema(request.Agent.OutputSchema) {
+					return errors.New("comparison did not receive its closed native schema")
+				}
+				if strings.HasSuffix(id, "/comparison-evidence-0") {
+					for _, tool := range request.Agent.Tools {
+						if tool.Name == "write_file" || tool.Name == "run_validation" {
+							return errors.New("evidence reviewer received an execution tool")
+						}
+					}
+					reader := validationTool(t, request.Agent.Tools, "read_assigned_alternatives_report")
+					page, err := reader.Execute(ctx, []byte(`{"report":"comparison_options","option_id":"a","field":"recommendation_reason","offset":0}`))
+					want := issueSolution("a", "alternative", 90)["recommendation_reason"]
+					data, _ := value.Canonical(want)
+					if err != nil || value.Obj(page)["data"] != string(data) {
+						return fmt.Errorf("evidence reviewer lost the exact option page: %v", err)
+					}
+				}
+				return nil
+			}
+			f.nativeResponse = func(id string, request agents.Request, raw []byte) (agents.Response, error) {
+				response := agents.Response{Text: string(raw)}
+				if request.Agent.OutputSchema == nil {
+					return response, nil
+				}
+				report, err := value.Object(raw)
+				if err != nil {
+					return response, err
+				}
+				if report["summary"] == nil && strings.HasSuffix(id, "/implementation") {
+					report["summary"] = "Completed the assigned initial implementation."
+				}
+				if fail && strings.HasSuffix(id, "/comparison-evidence-0") {
+					switch tc.failure {
+					case "binding":
+						report["options_binding_sha256"] = strings.Repeat("a", 64)
+					case "raw-cap":
+						response.Text = strings.Repeat("x", 8193)
+					case "structured-cap":
+						report["summary"] = strings.Repeat("x", 8193)
+					}
+				}
+				response.Structured, err = value.Canonical(report)
+				return response, err
+			}
+			first, err := f.run(nil)
+			analysis := f.id + "/issue-alternatives/comparison-0"
+			verification := f.id + "/issue-alternatives/comparison-evidence-0"
+			if err != nil || f.calls[analysis] != 1 || f.calls[verification] != 1 || x.creates != 0 {
+				t.Fatalf("first evidence failure did not stop before publication: %s, %v, %v", first["error"], f.calls, err)
+			}
+			wantFailure := "output exceeds reserved 8 KB"
+			if tc.failure == "binding" {
+				wantFailure = "invalid structured output"
+			}
+			if !strings.Contains(value.String(first["error"]), wantFailure) {
+				t.Fatalf("expected %q, got %v", wantFailure, first["error"])
+			}
+			fail = false
+			final, err := f.run(&tasks.Continuation{Retry: true})
+			if err != nil || f.calls[analysis] != 1 || f.calls[verification] != 2 || x.creates != 1 {
+				t.Fatalf("retry did not reuse the complete analysis: %s, %v, %v", final["error"], f.calls, err)
+			}
+			proof, err := f.last.developmentProof(context.Background())
+			if err != nil || !value.Equal(proof["version"], comparisonPartsVersion) {
+				t.Fatalf("missing versioned comparison proof: %v", err)
+			}
+			combined, err := f.last.developmentComparison(proof, "whole")
+			if err != nil || len(value.List(combined["solutions"])) != 2 || len(value.List(combined["evidence"])) != 2 {
+				t.Fatalf("the recovered exact proof lost material evidence: %v", err)
+			}
+		})
+	}
+}
+
+func TestDevelopmentComparisonPartsRejectChangedEvidence(t *testing.T) {
+	t.Parallel()
+	const target, rubric = "fixture-requirement", "whole"
+	assessment := issueAssessment()
+	assessment["evidence"] = []any{"original requirements"}
+	settings := value.MustDigest(value.Map{"selection": "automatic"})
+	proof := value.Map{"version": comparisonPartsVersion, "requirements": target, "comparison_settings_sha256": settings}
+	analysis := Outcome{ID: "fixture/issue-alternatives/comparison-0", Report: value.Map{
+		"complete": true, "rubric": rubric, "target_revision": target, "alternative_coverage": "Examined both distinct designs.",
+		"evidence": []any{"option evidence"}, "findings": []any{"option finding"},
+		"solutions": []any{issueSolution("a", "smallest", 90), issueSolution("b", "alternative", 60)},
+	}}
+	analysis.NativeEvidence = value.Map{"assignment": analysis.ID, "output_contract": tasks.StructuredComparisonPartVersion,
+		"original_sha256": value.MustDigest(analysis.Report), "hash": value.Hash([]byte("fixture option receipt"))}
+	binding, err := comparisonEvidenceBinding(analysis, assessment, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verification := Outcome{Report: value.Map{"complete": true, "rubric": rubric, "target_revision": target,
+		"options_binding_sha256": value.MustDigest(binding), "evidence": []any{"different verification evidence"}, "findings": []any{"verification finding"}}}
+	verification.NativeEvidence = value.Map{"output_contract": tasks.StructuredComparisonPartVersion, "original_sha256": value.MustDigest(verification.Report)}
+	combined, err := scopedDevelopmentComparison(proof, assessment, rubric, analysis, verification)
+	if err != nil || !value.Equal(combined["findings"], []any{"option finding", "verification finding"}) {
+		t.Fatalf("proof composition did not preserve material findings: %v", err)
+	}
+	for _, change := range []struct {
+		key   string
+		value any
+	}{
+		{"solutions", analysis.Report["solutions"]}, {"alternative_coverage", "overwritten"},
+		{"complete", false}, {"target_revision", "other"}, {"rubric", "different"}, {"options_binding_sha256", strings.Repeat("1", 64)},
+	} {
+		changed := verification
+		changed.Report = value.Merge(verification.Report, value.Map{change.key: change.value})
+		changed.NativeEvidence = value.Merge(changed.NativeEvidence, value.Map{"original_sha256": value.MustDigest(changed.Report)})
+		if _, err := scopedDevelopmentComparison(proof, assessment, rubric, analysis, changed); err == nil {
+			t.Errorf("accepted changed verification field %s", change.key)
+		}
+	}
+	if _, err := scopedDevelopmentComparison(value.Merge(proof, value.Map{"comparison_settings_sha256": strings.Repeat("b", 64)}), assessment, rubric, analysis, verification); err == nil {
+		t.Fatal("accepted changed settings under the original verification digest")
+	}
+	if _, err := scopedDevelopmentComparison(proof, assessment, rubric, analysis, Outcome{}); err == nil {
+		t.Fatal("accepted missing evidence phase")
+	}
+	if _, err := scopedDevelopmentComparison(value.Merge(proof, value.Map{"version": 1}), assessment, rubric, analysis, Outcome{}); err != nil {
+		t.Fatalf("legacy proof no longer accepts its exact single report: %v", err)
+	}
+}
+
+func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
+	t.Parallel()
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newNativeContinuationFixture(t)
+			w := f.worker()
+			r := Runtime{Engine: &Engine{Worker: &ManagedWorker{Worker: w}, Config: f.loader, Lifecycle: f.control}, Repository: w.Repository}
+			request := Request{ID: f.id}
+			if err := f.control.Admit(ctx, value.Hash([]byte("fixture workflow"))); err != nil {
+				t.Fatal(err)
+			}
+			if !legacy {
+				if v, err := r.developmentProofVersion(ctx, request, nil); err != nil || v != comparisonPartsVersion {
+					t.Fatalf("fresh protocol pin: %d, %v", v, err)
+				}
+			}
+			if _, err := f.control.Begin(ctx, f.id+"/issue-alternatives/assessment", value.Hash([]byte("fixture assessment")), true, 1); err != nil {
+				t.Fatal(err)
+			}
+			want := comparisonPartsVersion
+			if legacy {
+				want = 1
+			}
+			if v, err := r.developmentProofVersion(ctx, request, nil); err != nil || v != want {
+				t.Fatalf("assessment checkpoint was assigned a different comparison protocol: %d, %v", v, err)
+			}
+		})
+	}
+}

@@ -184,7 +184,14 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			return Outcome{}, err
 		}
 	}
-	proof := value.Map{"version": 1, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
+	version, err := r.developmentProofVersion(ctx, request, prior)
+	if err != nil {
+		return Outcome{}, err
+	}
+	proof := value.Map{"version": version, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
+	if version == comparisonPartsVersion {
+		proof["comparison_settings_sha256"] = value.MustDigest(settings.Options)
+	}
 	selectionPolicy := value.Obj(settings.Options["selection"])
 	proof["implementation_governing"] = governing
 	proof["implementation_controls"] = value.Map{"version": 1, "agent": value.Clone(request.Invocation.Agent), "fingerprint": value.MustDigest(controls)}
@@ -215,6 +222,13 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		child := Request{originalComparison: true, ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
 		if behavior == "comparison" {
 			child = child.withControllerEvidence("assessment", data["assessment"])
+			if strings.HasPrefix(name, comparisonEvidencePart+"-") {
+				child.comparisonPart = comparisonEvidencePart
+				child = child.withControllerEvidence("comparison_options", data["comparison_options"]).
+					withControllerEvidence("options_binding", data["options_binding"])
+			} else if version == comparisonPartsVersion {
+				child.comparisonPart = comparisonOptionsPart
+			}
 		}
 		if behavior == "selection" {
 			for _, name := range []string{"assessment", "comparison"} {
@@ -269,16 +283,35 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		if earlierDesign != nil {
 			comparisonInputs["earlier_selected_design"] = earlierDesign
 		}
-		comparison, err := stage(name, "Compare materially distinct whole-problem approaches against the supplied accepted assessment and this scoped rubric. Include the smallest viable approach and alternatives; cover the complete requirements and mandatory constraints, supported feasibility, edges, production LOC bounds, complexity, intrusiveness, all anchored ratings/evidence and reasonable alternative coverage. Bind rubric and target_revision exactly. Return evidence and the completion checklist; do not implement or select without supplied authority.", comparisonInputs, func(report value.Map) error {
-			var e error
-			compared, e = alternatives.AssessedComparison(report, assessment.Report, rubricID, target, false)
-			return e
+		instruction := "Compare materially distinct whole-problem approaches against the supplied accepted assessment and this scoped rubric. Include the smallest viable approach and alternatives; cover the complete requirements and mandatory constraints, supported feasibility, edges, production LOC bounds, complexity, intrusiveness, all anchored ratings/evidence and reasonable alternative coverage. Bind rubric and target_revision exactly. Return evidence and the completion checklist; do not implement or select without supplied authority."
+		if version == comparisonPartsVersion {
+			instruction = "Compare all whole-problem options together using the assigned rubric. Record each required phase, material option facts and proof, and coverage. Complete the checklist for option analysis. Do not implement or select."
+		}
+		comparison, err := stage(name, instruction, comparisonInputs, func(report value.Map) error {
+			_, err := alternatives.AssessedComparison(report, assessment.Report, rubricID, target, false)
+			return err
 		})
 		if err != nil {
 			return developmentBlocked(request, name, nil), err
 		}
+		var verification Outcome
+		if version == comparisonPartsVersion {
+			binding, bindErr := comparisonEvidenceBinding(comparison, assessment.Report, value.String(proof["comparison_settings_sha256"]))
+			if bindErr != nil {
+				return developmentBlocked(request, name, nil), bindErr
+			}
+			name = comparisonPartName(comparisonEvidencePart, n)
+			data := value.Map{"assessment": assessment.Report, "rubric": rubricID, "comparison_options": comparison.Report,
+				"options_binding": binding, "options_binding_sha256": value.MustDigest(binding)}
+			verification, err = stage(name, "Independently verify the evidence and whole-problem coverage of the exact retained option comparison before selection. Report supporting evidence, material findings and the completion checklist. Do not edit source, score again or restate options. Do not mark complete if an option has a material unsupported assessment or the comparison is incomplete.", data, func(report value.Map) error {
+				return verifyComparisonEvidence(report, binding, rubricID, target)
+			})
+			if err != nil {
+				return developmentBlocked(request, name, nil), err
+			}
+		}
 		// Recompute after execution/reuse; worker-supplied totals never govern.
-		compared, err = alternatives.AssessedComparison(comparison.Report, assessment.Report, rubricID, target, false)
+		compared, err = scopedDevelopmentComparison(proof, assessment.Report, rubricID, comparison, verification)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -453,7 +486,7 @@ func developmentState(m value.Map) (value.Map, value.Map, error) {
 	}
 	for hash, raw := range history {
 		proof := value.Obj(raw)
-		if proof == nil || !value.Equal(proof["version"], 1) || value.MustDigest(proof) != hash ||
+		if proof == nil || !validDevelopmentProofVersion(proof) || value.MustDigest(proof) != hash ||
 			!value.Text(proof["request"]) || !value.Text(proof["requirements"]) || len(value.Obj(proof["stages"])) == 0 || len(value.Obj(proof["choices"])) == 0 ||
 			value.Obj(proof["sources"]) == nil || value.Obj(proof["question_previous"]) == nil || value.Obj(proof["selection_policy"]) == nil {
 			return nil, nil, errors.New("damaged or newer alternatives history; preserve original evidence")
@@ -506,7 +539,7 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 	if proof["request"] != id || proof["requirements"] != requirements || len(value.Obj(proof["choices"])) == 0 {
 		return errors.New("implementation requires current verified issue alternatives")
 	}
-	reports := map[string]value.Map{}
+	reports := map[string]Outcome{}
 	var uses []integrationUse
 	questions := value.Map{}
 	history := value.Map{}
@@ -547,7 +580,11 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 			if err != nil || !value.Equal(parsed, out.Report) {
 				return errors.New("alternatives original differs from native semantic evidence")
 			}
-			reports[name] = out.Report
+			if value.Equal(proof["version"], comparisonPartsVersion) && strings.HasPrefix(name, "comparison-") &&
+				(out.ID != id+"/issue-alternatives/"+name || out.ID != ref["task"]) {
+				return errors.New("comparison proof has a foreign native assignment")
+			}
+			reports[name] = out
 			uses = mergeIntegrationUses(uses, out.Integrations)
 		}
 		return nil
@@ -560,7 +597,7 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 			return err
 		}
 	}
-	assessment := reports["assessment"]
+	assessment := reports["assessment"].Report
 	if err = alternatives.Assessment(assessment); err != nil {
 		return err
 	}
@@ -569,11 +606,12 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 	}
 	for i, raw := range value.List(assessment["rubrics"]) {
 		rubric := value.String(value.Obj(raw)["id"])
-		compared, err := alternatives.AssessedComparison(reports[fmt.Sprintf("comparison-%d", i)], assessment, rubric, requirements, false)
+		primary, verification := comparisonProofNames(proof, i)
+		compared, err := scopedDevelopmentComparison(proof, assessment, rubric, reports[primary], reports[verification])
 		if err != nil {
 			return err
 		}
-		selected := reports[fmt.Sprintf("selection-%d", i)]
+		selected := reports[fmt.Sprintf("selection-%d", i)].Report
 		policy := value.Obj(proof["selection_policy"])
 		if source := value.Obj(value.Obj(proof["sources"])[rubric]); source != nil {
 			var q alternatives.SelectionQuestion
@@ -602,7 +640,7 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 					return err
 				}
 			}
-			selected = reports[fmt.Sprintf("resolution-%d", i)]
+			selected = reports[fmt.Sprintf("resolution-%d", i)].Report
 			if selected["mode"] != "manual" || selected["choice"] != q.Answer.Interpretation || selected["user_source"] != q.Answer.Source {
 				return errors.New("manual alternatives evidence differs from original answer")
 			}
@@ -650,29 +688,37 @@ func (r *Runtime) verifyDevelopmentDesigns(proof value.Map) error {
 
 // developmentComparison reads only an already verified immutable proof outcome.
 func (r *Runtime) developmentComparison(proof value.Map, scope string) (value.Map, error) {
-	read := func(name string) (value.Map, error) {
+	read := func(name string) (Outcome, error) {
 		ref := value.Obj(value.Obj(proof["stages"])[name])
 		raw, err := r.Engine.Lifecycle.Outcome(value.Map{"result": ref["result"]})
 		if err != nil {
-			return nil, err
+			return Outcome{}, err
 		}
 		var out Outcome
 		if err = decodeOutcome(raw, &out); err != nil {
-			return nil, err
+			return Outcome{}, err
 		}
-		return out.Report, nil
+		return out, nil
 	}
 	assessment, err := read("assessment")
 	if err != nil {
 		return nil, err
 	}
-	for i, raw := range value.List(assessment["rubrics"]) {
+	for i, raw := range value.List(assessment.Report["rubrics"]) {
 		if value.Obj(raw)["id"] == scope {
-			report, err := read(fmt.Sprintf("comparison-%d", i))
+			primary, verification := comparisonProofNames(proof, i)
+			options, err := read(primary)
 			if err != nil {
 				return nil, err
 			}
-			return alternatives.AssessedComparison(report, assessment, scope, value.String(proof["requirements"]), false)
+			var evidence Outcome
+			if verification != "" {
+				evidence, err = read(verification)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return scopedDevelopmentComparison(proof, assessment.Report, scope, options, evidence)
 		}
 	}
 	return nil, errors.New("previous selected scope has no original comparison")
