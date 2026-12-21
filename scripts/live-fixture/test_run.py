@@ -188,7 +188,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-focused-comparison-review-v28"
+        admission = "codex-live-ci-focused-comparison-selection-v29"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
@@ -224,7 +224,7 @@ class FixtureTests(unittest.TestCase):
                          "codex-live-ci-compact-semantic-search-v21", "codex-live-ci-published-review-scope-v22",
                          "codex-live-ci-boundary-area-locators-v23", "codex-live-ci-decision-counterfactual-v24",
                          "codex-live-ci-post-native-freshness-v25", "codex-live-ci-compact-comparison-v26",
-                         "codex-live-ci-comparison-evidence-v27"):
+                         "codex-live-ci-comparison-evidence-v27", "codex-live-ci-focused-comparison-review-v28"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}

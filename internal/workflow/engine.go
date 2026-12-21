@@ -65,6 +65,7 @@ type Request struct {
 	sourceEffectObservation   func(context.Context) (value.Map, error)
 	originalComparison        bool
 	comparisonPart            string // Go-owned comparison option or evidence phase
+	splitComparisonSelection  bool   // Go-owned selection from a receipt-bound split comparison
 	development               *developmentAuthority
 	developmentClarifications []policies.Clarification
 	DecisionPolicies          *policies.Profile         `json:"decision_policy_profile,omitempty"`

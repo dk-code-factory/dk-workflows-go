@@ -145,6 +145,90 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 	}
 }
 
+func TestManagedSplitSelectionRetryKeepsBothAcceptedComparisonReceipts(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	x, _ := newScopedDevelopmentReportFixture(t)
+	f := x.f
+	const selectionSuffix = "/issue-alternatives/selection-0"
+	reject := true
+	var comparisonHash string
+	f.nativeCall = func(ctx context.Context, id string, request agents.Request) error {
+		if !strings.HasSuffix(id, selectionSuffix) {
+			return nil
+		}
+		payload, err := value.Object([]byte(request.Prompt[strings.IndexByte(request.Prompt, '{'):]))
+		if err != nil {
+			return err
+		}
+		inputs := value.Obj(payload["inputs"])
+		delivery := value.Obj(inputs["alternatives_report_delivery"])
+		if !value.Equal(delivery["version"], splitComparisonSelectionDeliveryVersion) {
+			return errors.New("managed split comparison did not deliver focused automatic selection")
+		}
+		references := value.Obj(delivery["reports"])
+		hash := value.String(value.Obj(references["comparison"])["sha256"])
+		if comparisonHash != "" && comparisonHash != hash {
+			return errors.New("retry used a different comparison")
+		}
+		comparisonHash = hash
+		reader := validationTool(t, request.Agent.Tools, "read_assigned_alternatives_report")
+		raw, err := reader.Execute(ctx, []byte(`{"report":"comparison","offset":0}`))
+		if err != nil || value.Obj(raw)["report_sha256"] != comparisonHash {
+			return fmt.Errorf("selector could not read its exact comparison evidence: %v", err)
+		}
+		return nil
+	}
+	f.semanticReport = func(id string, report value.Map) value.Map {
+		if reject && strings.HasSuffix(id, selectionSuffix) {
+			report["choice"] = "b"
+		}
+		return report
+	}
+	first, err := f.run(nil)
+	selection := f.id + selectionSuffix
+	options := f.id + "/issue-alternatives/comparison-0"
+	evidence := f.id + "/issue-alternatives/comparison-evidence-0"
+	if err != nil || !strings.Contains(value.String(first["error"]), "selection disagrees with Go scoring") ||
+		f.calls[options] != 1 || f.calls[evidence] != 1 || f.calls[selection] != 1 || x.creates != 0 {
+		t.Fatalf("inconsistent selector should block after both accepted proofs: %s, %v, %v", first["error"], f.calls, err)
+	}
+	retained := func() value.Map {
+		t.Helper()
+		refs := value.Map{}
+		err := f.last.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
+			rows := value.Obj(control["tasks"])
+			for _, id := range []string{options, evidence} {
+				task := value.Obj(rows[id])
+				if task["state"] != "succeeded" || task["native_result"] == nil {
+					return fmt.Errorf("missing accepted native result for %s", id)
+				}
+				refs[id] = value.Clone(task["native_result"])
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return refs
+	}
+	before := retained()
+	reject = false
+	final, err := f.run(&tasks.Continuation{Retry: true})
+	if err != nil || f.calls[options] != 1 || f.calls[evidence] != 1 || f.calls[selection] != 2 || x.creates != 1 ||
+		!value.Equal(retained(), before) {
+		t.Fatalf("selector retry replayed or changed a prior proof: %s, %v, %v", final["error"], f.calls, err)
+	}
+	proof, err := f.last.developmentProof(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	combined, err := f.last.developmentComparison(proof, "whole")
+	if err != nil || value.MustDigest(combined) != comparisonHash || value.Obj(proof["choices"])["whole"] != "a" {
+		t.Fatalf("accepted selection left different historical comparison data: %v", err)
+	}
+}
+
 func TestComparisonEvidencePagerPreservesExactFullOptions(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
