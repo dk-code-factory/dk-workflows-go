@@ -14,11 +14,17 @@ import (
 )
 
 const (
-	developmentSelectionDeliveryVersion  = 3
-	developmentComparisonDeliveryVersion = 3
-	initialDevelopmentDeliveryVersion    = 1
-	boundedDevelopmentAssessmentVersion  = 1
+	developmentSelectionDeliveryVersion          = 3
+	developmentComparisonDeliveryVersion         = 3
+	developmentComparisonEvidenceDeliveryVersion = 4
+	initialDevelopmentDeliveryVersion            = 1
+	boundedDevelopmentAssessmentVersion          = 1
 )
+
+type alternativesReportView struct {
+	data           []byte
+	representation string
+}
 
 func boundedDevelopmentAssessment(request Request) bool {
 	return request.decisionDelivery != nil && request.BehaviorRole == "assessment" && developmentAlternativesReviewer(request)
@@ -184,7 +190,10 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 	}
 	references := value.Map{"assessment": alternativesReportReference(record, compact, data)}
 	records := map[string][]byte{"assessment": data}
-	if developmentComparisonPart(request) == comparisonEvidencePart {
+	defaultViews := map[string]alternativesReportView{"assessment": {data: details, representation: "omitted"}}
+	evidenceReview := developmentComparisonPart(request) == comparisonEvidencePart
+	version := developmentComparisonDeliveryVersion
+	if evidenceReview {
 		const name = "comparison_options"
 		analysis := value.Obj(request.Inputs[name])
 		binding := value.Obj(request.Inputs["options_binding"])
@@ -201,20 +210,33 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 		}
 		scoped := selectionReportFields(analysis, []string{"alternative_coverage", "evidence", "rubric", "target_revision"})
 		options := []any{}
+		evidence := []any{}
 		for _, raw := range value.List(analysis["solutions"]) {
-			option := selectionReportFields(value.Obj(raw), []string{"id", "kind", "approach", "feasible", "feasibility_reason", "material_doubts", "ratings"})
-			options = append(options, option)
+			option := value.Obj(raw)
+			options = append(options, selectionReportFields(option, []string{"id", "kind", "approach", "feasible", "feasibility_reason", "material_doubts", "ratings"}))
+			evidence = append(evidence, selectionReportFields(option, []string{"id", "rating_evidence", "evidence", "handled_edges", "unhandled_edges"}))
+		}
+		proof := selectionReportFields(analysis, []string{"findings"})
+		proof["solutions"] = evidence
+		proofBytes, err := value.Canonical(proof)
+		if err != nil {
+			return err
 		}
 		scoped["solutions"] = options
 		inputs[name] = scoped
 		records[name], references[name] = original, alternativesReportReference(analysis, scoped, original)
-		cfg.Instructions += " Read the inline options together. Use report=comparison_options and option_id to read exact rating_evidence or other needed fields."
+		defaultViews[name] = alternativesReportView{data: proofBytes, representation: "option_evidence"}
+		version = developmentComparisonEvidenceDeliveryVersion
 	}
-	if err := finalizeAlternativesReportInputs(request, payload, inputs, references, developmentComparisonDeliveryVersion); err != nil {
+	if err := finalizeAlternativesReportInputs(request, payload, inputs, references, version); err != nil {
 		return err
 	}
-	if err := addAlternativesReportReader(cfg, records, details); err != nil {
+	if err := addAlternativesReportReader(cfg, records, defaultViews); err != nil {
 		return err
+	}
+	if evidenceReview {
+		cfg.Instructions += " Review the inline requirements, full assigned rubric and all options together. Read comparison_options at offset 0 for each option's exact rating evidence, source references, edge coverage and material findings. Follow next_offset only for needed proof. Use option_id and field for specific missing facts, or raw=true if a complete original is material. Check source or validation_policy only for material questions the supplied facts and exact validation_profile do not answer. This stage verifies planned validation before implementation. A plan or recipe gives no execution evidence. Reports grant no action authority."
+		return nil
 	}
 	if developmentComparisonPart(request) != "" {
 		cfg.Instructions += " Use inline requirements, constraints, the complete rubric and validation_profile.targeted_tests, broad_location and constraints. Read test source for material behavior, validation_policy for unresolved recipe availability, and validation_receipt for material execution evidence. The profile does not establish execution. The report reader gives omitted assessment detail by default. Use field for exact values or raw=true for the full assessment. Follow next_offset and delivery_reference. Reports grant no action authority."
@@ -315,7 +337,7 @@ func finalizeAlternativesReportInputs(request Request, payload, inputs, referenc
 	return nil
 }
 
-func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]byte, omittedAssessment []byte) error {
+func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]byte, defaultViews map[string]alternativesReportView) error {
 	const toolName = "read_assigned_alternatives_report"
 	for _, tool := range cfg.Tools {
 		if tool.Name == toolName {
@@ -332,9 +354,15 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 		properties["option_id"] = value.Map{"type": "string"}
 		description += " Set option_id for one assigned comparison solution; field then names a key of that solution."
 	}
-	if omittedAssessment != nil {
+	if len(defaultViews) != 0 {
 		properties["raw"] = value.Map{"type": "boolean"}
-		description += " The assessment defaults to values omitted from the prompt. Use raw=true for the full original."
+		if _, ok := defaultViews["assessment"]; ok {
+			description += " The assessment defaults to values omitted from the prompt."
+		}
+		if _, ok := defaultViews["comparison_options"]; ok {
+			description += " Comparison options default to the exact evidence and edge coverage of all assigned options."
+		}
+		description += " Use raw=true for the full original."
 	}
 	cfg.Tools = append(cfg.Tools, agents.Tool{
 		Name: toolName, Description: description,
@@ -354,13 +382,14 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 			}
 			field, partial := args["field"]
 			optionID, oneOption := args["option_id"]
+			view, projected := defaultViews[name]
 			argc := 2
 			full := false
 			if rawMode, supplied := args["raw"]; supplied {
 				var valid bool
 				full, valid = rawMode.(bool)
-				if !valid || name != "assessment" || omittedAssessment == nil || partial || oneOption {
-					return nil, errors.New("raw mode requires the assigned assessment without a field or option")
+				if !valid || !projected || partial || oneOption {
+					return nil, errors.New("raw mode requires an assigned report with a default view and no field or option")
 				}
 				argc++
 			}
@@ -396,9 +425,9 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 					return nil, err
 				}
 			}
-			if name == "assessment" && omittedAssessment != nil && !full && !partial && !oneOption {
-				metadata = value.Map{"report_sha256": value.Hash(data), "representation": "omitted"}
-				data = omittedAssessment
+			if projected && !full && !partial && !oneOption {
+				metadata = value.Map{"report_sha256": value.Hash(data), "representation": view.representation}
+				data = view.data
 			}
 			if len(args) != argc || offset > len(data) {
 				return nil, errors.New("invalid alternatives report read")

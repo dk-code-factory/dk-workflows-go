@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -57,11 +58,29 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 				}
 				if strings.HasSuffix(id, "/comparison-evidence-0") {
 					for _, tool := range request.Agent.Tools {
-						if tool.Name == "write_file" || tool.Name == "run_validation" {
+						switch tool.Name {
+						case "write_file", "run_validation", "refresh_validation", "validation_receipt":
 							return errors.New("evidence reviewer received an execution tool")
 						}
 					}
 					reader := validationTool(t, request.Agent.Tools, "read_assigned_alternatives_report")
+					view, err := reader.Execute(ctx, []byte(`{"report":"comparison_options","offset":0}`))
+					focused := value.Obj(view)
+					if err != nil || focused["representation"] != "option_evidence" || focused["next_offset"] != nil {
+						return fmt.Errorf("missing bounded evidence for both options: %v", err)
+					}
+					fields, err := value.Object([]byte(value.String(focused["data"])))
+					options := value.List(fields["solutions"])
+					if err != nil || len(options) != 2 {
+						return fmt.Errorf("evidence reviewer lost exact option ratings evidence: %v", err)
+					}
+					for i, source := range []value.Map{issueSolution("a", "alternative", 90), issueSolution("b", "smallest", 60)} {
+						for _, name := range []string{"id", "rating_evidence", "evidence", "handled_edges", "unhandled_edges"} {
+							if !value.Equal(value.Obj(options[i])[name], source[name]) {
+								return fmt.Errorf("focused evidence changed option %d %s", i, name)
+							}
+						}
+					}
 					page, err := reader.Execute(ctx, []byte(`{"report":"comparison_options","option_id":"a","field":"recommendation_reason","offset":0}`))
 					want := issueSolution("a", "alternative", 90)["recommendation_reason"]
 					data, _ := value.Canonical(want)
@@ -124,6 +143,111 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 			}
 		})
 	}
+}
+
+func TestComparisonEvidencePagerPreservesExactFullOptions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	analysis := value.Map{
+		"complete": true, "rubric": "whole", "target_revision": "fixture-requirement",
+		"summary": strings.Repeat("Prior comparison detail. ", 160), "findings": []any{"Material counterevidence."},
+		"solutions": []any{issueSolution("a", "smallest", 90), issueSolution("b", "alternative", 60)},
+	}
+	assessment := issueAssessment()
+	assessment["evidence"] = []any{"original issue requirements"}
+	request := Request{
+		ID: "fixture/issue-alternatives/comparison-evidence-0", Role: "reviewer", BehaviorRole: "comparison",
+		Invocation:         config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
+		originalComparison: true, comparisonPart: comparisonEvidencePart,
+		Inputs: value.Map{"rubric": "whole", "target_revision": analysis["target_revision"], "alternatives_options": value.Map{"test": "fixture"}},
+	}
+	original := Outcome{ID: "fixture/issue-alternatives/comparison-0", Report: analysis}
+	original.NativeEvidence = value.Map{"assignment": original.ID, "output_contract": tasks.StructuredComparisonPartVersion,
+		"original_sha256": value.MustDigest(analysis), "hash": value.Hash([]byte("original options receipt"))}
+	binding, err := comparisonEvidenceBinding(original, assessment, value.MustDigest(request.Inputs["alternatives_options"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request = request.withControllerEvidence("assessment", assessment).
+		withControllerEvidence("comparison_options", analysis).
+		withControllerEvidence("options_binding", binding)
+	request.Inputs["options_binding_sha256"] = value.MustDigest(binding)
+	captured := value.MustDigest(request.Inputs)
+	var cfg agents.AgentConfig
+	payload := value.Map{"inputs": request.Inputs}
+	if err := deliverDevelopmentComparison(request, &cfg, payload); err != nil {
+		t.Fatal(err)
+	}
+	if captured != value.MustDigest(request.Inputs) {
+		t.Fatal("delivery changed retained assignment")
+	}
+	worker := &SDKWorker{Provider: agents.Claude}
+	if worker.ExecutionIdentity(request, "fixture")["development_comparison_evidence_delivery"] != developmentComparisonEvidenceDeliveryVersion {
+		t.Fatal("evidence projection was absent from execution identity")
+	}
+	reader := validationTool(t, cfg.Tools, "read_assigned_alternatives_report")
+	var joined strings.Builder
+	for offset := 0; ; {
+		args, _ := value.Canonical(value.Map{"report": "comparison_options", "raw": true, "offset": offset})
+		raw, err := reader.Execute(ctx, args)
+		page := value.Obj(raw)
+		if err != nil || page["sha256"] != value.MustDigest(analysis) || !value.Equal(page["offset"], offset) {
+			t.Fatalf("changed exact report page at %d: %v", offset, err)
+		}
+		joined.WriteString(value.String(page["data"]))
+		if page["next_offset"] == nil {
+			break
+		}
+		offset = value.Int(page["next_offset"])
+	}
+	want, _ := value.Canonical(analysis)
+	if joined.String() != string(want) {
+		t.Fatal("raw paging lost exact original report bytes")
+	}
+	for _, args := range []string{
+		`{"report":"comparison_options","option_id":"other","field":"rating_evidence","offset":0}`,
+		`{"report":"comparison_options","option_id":"a","raw":true,"offset":0}`,
+		`{"report":"comparison_options","field":"foreign","offset":0}`,
+		`{"report":"comparison_options","offset":8192}`,
+	} {
+		if _, err := reader.Execute(ctx, []byte(args)); err == nil {
+			t.Errorf("accepted foreign proof read %s", args)
+		}
+	}
+}
+
+func TestComparisonEvidenceReadsOnlyPlannedValidation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestFixtureSmoke"}
+	r, request := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": `package fixture
+import "testing"
+func TestFixtureSmoke(t *testing.T) {}
+`}, selected)
+	request.Role, request.BehaviorRole = "reviewer", "comparison"
+	request.Invocation.Skill = "dk-workflows:dk-issue-alternatives"
+	request.originalComparison, request.comparisonPart = true, comparisonEvidencePart
+	tools, err := r.RepositoryToolsContext(ctx, false, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		switch tool.Name {
+		case "validation_receipt", "refresh_validation", "run_validation":
+			t.Fatalf("pre-implementation evidence review received %s", tool.Name)
+		}
+	}
+	policy, err := validationTool(t, tools, "validation_policy").Execute(ctx, []byte(`{}`))
+	if err != nil || !value.Equal(value.Obj(policy)["profile"], request.ValidationProfile) {
+		t.Fatalf("evidence review lost the pinned planned validation: %v", err)
+	}
+	request.comparisonPart = comparisonOptionsPart
+	tools, err = r.RepositoryToolsContext(ctx, false, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validationTool(t, tools, "validation_receipt")
+	validationTool(t, tools, "refresh_validation")
 }
 
 func TestDevelopmentComparisonPartsRejectChangedEvidence(t *testing.T) {
