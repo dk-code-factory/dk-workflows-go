@@ -667,7 +667,7 @@ class Exercise:
             f"{self.args.provider}-{key}" for key in CI_PREVIOUS_LITERAL_ADMISSIONS | {CI_LITERAL_ADMISSION}}
         protected = self.verify_fixture_ci_inputs(first, repaired, literal_rounds)
         observed = self.ci_attempts(rows[0]["number"], {first, repaired})
-        journal = self.journal(run)
+        journal = self.journal(run, effect["pr"])
         events = self.events(run, "tool")
         windows = self.ci_observations(rows[0]["number"])
         self.note("development", {"attempts": observed, "journal": journal, "tool_calls": events, "observations": windows,
@@ -760,20 +760,34 @@ class Exercise:
                 require(attempt <= 12, "Fixture attempt collection exceeds its limit.")
         return observed
 
-    def journal(self, run):
+    def journal(self, run, pr):
         root = self.cell / "state/dk-pr-skills/v2/operations"
+        initial = f"initial:{self.repo}:{run}"
         result = []
-        for path in root.glob("*/*.json"):
-            operation = read(path)
-            request = operation.get("request", {})
-            approved = request.get("approved", {})
-            target = request.get("target", "")
-            if run not in target and not any(isinstance(v, str) and (v == run or v.startswith(run + "/"))
-                                             for v in nested(approved)):
-                continue
-            ref = operation.get("response") or {}
-            result.append({"kind": request["kind"], "operation": operation["operation_id"], "status": operation["status"],
-                "request_hash": operation["request_hash"], "native_digest": ref.get("digest") if isinstance(ref, dict) else None})
+        for target in (initial, pr):
+            # Go hashes the canonical JSON target and stores each operation in
+            # its own workflow directory. Retain support for older flat rows.
+            scope = root / hashlib.sha256(json.dumps(target).encode("ascii")).hexdigest()
+            for path in sorted([*scope.glob("*.json"), *scope.glob("workflow-*/*.json")]):
+                if path.resolve() != path or not path.is_file():
+                    continue
+                operation = read(path)
+                request = operation.get("request", {})
+                kind = request.get("kind")
+                if request.get("target") != target or (kind in {"initial-push", "initial-draft"}) != (target == initial):
+                    continue
+                approved = request.get("approved", {})
+                if target == initial:
+                    owned = approved.get("request") == run
+                else:
+                    authority = approved.get("publication_authority") or {}
+                    owned = any(isinstance(owner, str) and (owner == run or owner.startswith(run + "/"))
+                                for owner in (approved.get("request"), approved.get("task"), authority.get("run")))
+                if not owned:
+                    continue
+                ref = operation.get("response") or {}
+                result.append({"kind": kind, "operation": operation["operation_id"], "status": operation["status"],
+                    "request_hash": operation["request_hash"], "native_digest": ref.get("digest") if isinstance(ref, dict) else None})
         return result
 
     def configured_pr(self, key):

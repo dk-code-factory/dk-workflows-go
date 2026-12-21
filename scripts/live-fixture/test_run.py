@@ -1,6 +1,7 @@
 """Offline tests for the operator driver."""
 
 import base64
+import hashlib
 from pathlib import Path
 import signal
 import subprocess
@@ -462,6 +463,42 @@ class FixtureTests(unittest.TestCase):
             verify_restricted(status, [{**prepared[0], "role": "implementation"}], calls, receipts, "codex", "sentinel")
         with self.assertRaisesRegex(FixtureError, "did not complete the restricted assignment"):
             verify_restricted({**status, "state": "failed"}, prepared, calls, receipts, "codex", "sentinel")
+
+    def test_journal_reads_only_exact_owned_flat_and_nested_operations(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        run, foreign = "1" * 32, "2" * 32
+        initial = f"initial:{exercise.repo}:{run}"
+        pr = f"https://{exercise.repo}/pull/1"
+        root = exercise.cell / "state/dk-pr-skills/v2/operations"
+
+        def retain(kind, name, target, approved, *, scope=None, flat=False):
+            directory = root / hashlib.sha256(f'"{scope or target}"'.encode("ascii")).hexdigest()
+            if not flat:
+                directory /= f"workflow-{name}"
+            directory.mkdir(parents=True, exist_ok=True)
+            save(directory / f"{kind}-{name}.json", {"operation_id": name, "status": "verified", "request_hash": "a" * 64,
+                "request": {"kind": kind, "target": target, "approved": approved}, "response": {"digest": "b" * 64}})
+
+        retain("initial-push", "push", initial, {"request": run})
+        retain("initial-draft", "draft", initial, {"request": run})
+        retain("mark-ready", "ready", pr, {"request": run}, flat=True)
+        retain("ci-repair-push", "repair", pr, {"task": run + "/pr-iteration/repair"})
+        retain("edit-pr", "edit", pr, {"publication_authority": {"run": run}})
+        retain("initial-draft", "foreign-run", initial + foreign, {"request": run}, scope=initial)
+        retain("initial-draft", "foreign-owner", initial, {"request": foreign, "message": run})
+        retain("initial-draft", "wrong-scope", initial, {"request": run}, scope=pr)
+        retain("initial-draft", "pr-draft", pr, {"request": run})
+        retain("ci-rerun", "foreign-pr", f"https://{exercise.repo}/pull/2", {"task": run + "/ci"})
+        retain("ci-rerun", "foreign-task", pr, {"task": run + foreign + "/ci"})
+        retain("ci-rerun", "unowned-note", pr, {"notes": [run]})
+
+        operations = exercise.journal(run, pr)
+        self.assertCountEqual([(row["kind"], row["operation"]) for row in operations], [
+            ("initial-push", "push"), ("initial-draft", "draft"), ("mark-ready", "ready"),
+            ("ci-repair-push", "repair"), ("edit-pr", "edit")])
+        self.assertEqual(next(row for row in operations if row["kind"] == "initial-draft"),
+                         {"kind": "initial-draft", "operation": "draft", "status": "verified",
+                          "request_hash": "a" * 64, "native_digest": "b" * 64})
 
     def test_original_draft_and_exact_attempt_required(self):
         refs = {"operation": "original", "request_hash": "request", "native_digest": "native"}
