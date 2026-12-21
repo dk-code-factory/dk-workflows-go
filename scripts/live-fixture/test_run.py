@@ -188,7 +188,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-focused-comparison-selection-v29"
+        admission = "codex-live-ci-structured-repair-v30"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
@@ -290,6 +290,73 @@ class FixtureTests(unittest.TestCase):
         publish_control()
         with self.assertRaises(FixtureError):
             exercise.comparison_evidence(run, before)
+
+    def test_managed_diagnosis_joins_exact_first_failed_job_and_native_report(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        run, key, head, native_id = "a" * 32, "b" * 64, "c" * 40, "d" * 32
+        task = f"{run}/ci-repair/{key}"
+        assignment = task + "/diagnosis"
+        contract = "managed-ci-diagnosis-claude-structured-v1"
+        root = exercise.cell / "state/dk-workflows/v2"
+        control = root / "plugin-runs" / run
+        (control / "outcomes").mkdir(parents=True)
+        (root / "native-results").mkdir()
+        report = {"complete": True, "diagnoses": [{"name": FIXTURE_JOB, "kind": "code",
+                  "references": [f"repos/{exercise.slug}/actions/jobs/17/logs"], "named_failures": ["TestFixtureRound"]}]}
+        path = root / "native-results" / f"{native_id}.json"
+        save(path, {"assignment": assignment, "result": {"taskId": native_id, "provider": "claude",
+             "cost": {"status": "completed"}, "text": "CI diagnosis finished.", "structured": report}})
+        original = digest(path)
+        native = exercise.receipts(run)
+        outcome = control / "outcomes" / "staging.json"
+        save(outcome, {"id": assignment, "complete": True, "report": report, "evidence": native_id,
+             "native_evidence": {"assignment": assignment, "task_id": native_id, "file": path.name, "hash": original,
+                                 "output_contract": contract, "original_sha256": proof_hash(report)}})
+        sha = digest(outcome)
+        outcome.rename(outcome.with_name(f"{sha}.json"))
+        save(control / "control.json", {"go_ci_repairs": {"rounds": {key: {"task": task, "head": head,
+             "diagnosis_output": contract, "workflows": [{"run_id": 13, "attempt": 2, "status": "completed",
+                                                          "conclusion": "failure"}]}}},
+             "tasks": {assignment: {"state": "succeeded", "result": {"file": f"{sha}.json", "hash": sha}}}})
+        attempt = {"head": head, "run": 13, "attempt": 2, "workflow": FIXTURE_WORKFLOW, "status": "completed",
+                   "conclusion": "failure", "jobs": [{"id": 17, "name": FIXTURE_JOB, "status": "completed",
+                                                      "conclusion": "failure"}]}
+        self.assertEqual(exercise.ci_repair_diagnosis(run, head, [attempt], native),
+                         {"head": head, "task": assignment, "native": native_id, "sha256": original})
+        with self.assertRaisesRegex(FixtureError, "exact failed fixture job"):
+            exercise.ci_repair_diagnosis(run, head, [{**attempt, "attempt": 1}], native)
+        changed = read(path)
+        changed["result"]["text"] = "Different original."
+        save(path, changed)
+        with self.assertRaisesRegex(FixtureError, "original structured native output"):
+            exercise.ci_repair_diagnosis(run, head, [attempt], native)
+
+    def test_managed_diagnosis_completion_checks_original_native_response(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        root = exercise.cell / "state/dk-workflows/v2"
+        subject, key, primary, round_id, native_id = "a" * 64, "b" * 64, "c" * 64, "d" * 32, "e" * 32
+        results = root / subject / "results"
+        results.mkdir(parents=True)
+        (root / "native-results").mkdir()
+        assignment = f"{key}/completion/{round_id}"
+        text = '{"complete":true}'
+        text_sha = hashlib.sha256(text.encode()).hexdigest()
+        path = root / "native-results" / f"{native_id}.json"
+        envelope = {"assignment": assignment, "result": {"taskId": native_id, "provider": "claude",
+                    "cost": {"status": "completed"}, "text": text}}
+        save(path, envelope)
+        check = {"schema": 1, "primary": primary, "round": round_id, "original_sha256": text_sha,
+                 "report": {"complete": True}, "native_result": {"task_id": native_id, "file": path.name,
+                 "assignment": assignment, "hash": digest(path), "original_sha256": text_sha}}
+        sha = proof_hash(check)
+        ref = {"hash": sha, "file": f"{sha}.json"}
+        save(results / ref["file"], check)
+        saved = {"consumed": {"managed_key": key}, "native_result": {"hash": primary}}
+        exercise.verify_diagnosis_completion(root, saved, ref)
+        envelope["result"]["text"] = '{"complete":false}'
+        save(path, envelope)
+        with self.assertRaisesRegex(FixtureError, "exact original native receipt"):
+            exercise.verify_diagnosis_completion(root, saved, ref)
 
     def test_explicit_continuation_refuses_an_unconfirmed_start(self):
         exercise = Exercise(self.args, self.config, "gpt-fixture")

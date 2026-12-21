@@ -36,6 +36,9 @@ const StructuredCommitAssessmentVersion = "commit-assessment-claude-structured-v
 // output of the read-only reviewer in its associated managed draft iteration.
 const StructuredPublishedDevelopmentReviewVersion = "published-development-review-claude-structured-v1"
 
+// StructuredCIRepairDiagnosisVersion binds the original structured failed-job classification.
+const StructuredCIRepairDiagnosisVersion = "managed-ci-diagnosis-claude-structured-v1"
+
 func structuredNativeOutput(version any) bool {
 	return version == StructuredInvestigationVersion || structuredReceiptVersion(version) != ""
 }
@@ -52,6 +55,8 @@ func structuredReceiptVersion(version any) string {
 		return StructuredCommitAssessmentVersion
 	case StructuredPublishedDevelopmentReviewVersion:
 		return StructuredPublishedDevelopmentReviewVersion
+	case StructuredCIRepairDiagnosisVersion:
+		return StructuredCIRepairDiagnosisVersion
 	default:
 		return ""
 	}
@@ -60,6 +65,7 @@ func structuredReceiptVersion(version any) string {
 var structuredComparisonAssignment = regexp.MustCompile("/issue-alternatives/comparison-(0|[1-9][0-9]*)$")
 var structuredComparisonPartAssignment = regexp.MustCompile(`/issue-alternatives/comparison-(evidence-)?(0|[1-9][0-9]*)$`)
 var structuredPublishedReviewAssignment = regexp.MustCompile("^[0-9a-f]{32}/pr-iteration/own_pr/(0|[1-9][0-9]*)$")
+var structuredCIDiagnosisAssignment = regexp.MustCompile("^[0-9a-f]{32}/ci-repair/[0-9a-f]{64}/diagnosis$")
 
 func structuredImplementationAssignment(assignment string) bool {
 	id, ok := strings.CutSuffix(assignment, "/implementation")
@@ -168,6 +174,12 @@ func NativeRequired(components value.Map) (bool, error) {
 				!structuredPublishedReviewAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) ||
 				value.Obj(components["go_external_review"]) != nil) {
 			return false, errors.New("structured published development review requires an associated native own-PR reviewer")
+		}
+		if m["skill_version"] == StructuredCIRepairDiagnosisVersion &&
+			(value.Obj(components["skill"])["identity"] != "dk-workflows-go:leaf" || !value.Text(components["pr"]) ||
+				!structuredCIDiagnosisAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) ||
+				value.Obj(components["go_external_review"]) != nil) {
+			return false, errors.New("structured CI diagnosis requires a native managed failed-PR reviewer")
 		}
 		return value.Int(m["schema"]) == 1 || m["required"] == true, nil
 	}

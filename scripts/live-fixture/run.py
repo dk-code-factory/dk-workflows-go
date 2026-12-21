@@ -27,9 +27,10 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
-CI_LITERAL_ADMISSION = "live-ci-focused-comparison-selection-v29"
+CI_LITERAL_ADMISSION = "live-ci-structured-repair-v30"
 CI_COMPARISON_ADMISSIONS = {
-    "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28", CI_LITERAL_ADMISSION,
+    "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
+    "live-ci-focused-comparison-selection-v29", CI_LITERAL_ADMISSION,
 }
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
@@ -42,6 +43,7 @@ CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-published-review-scope-v22", "live-ci-boundary-area-locators-v23",
     "live-ci-decision-counterfactual-v24", "live-ci-post-native-freshness-v25",
     "live-ci-compact-comparison-v26", "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
+    "live-ci-focused-comparison-selection-v29",
 }
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
@@ -688,6 +690,8 @@ class Exercise:
         latest = verify_development(status, rows[0], before, observed, journal, events, windows)
         if recorded_admission in {f"{self.args.provider}-{key}" for key in CI_COMPARISON_ADMISSIONS}:
             self.note("comparison_evidence", self.comparison_evidence(run, original))
+        if self.args.provider == "claude" and recorded_admission == f"claude-{CI_LITERAL_ADMISSION}":
+            self.note("ci_repair_diagnosis", self.ci_repair_diagnosis(run, first, observed, native))
         current_run = self.github(f"repos/{self.slug}/actions/runs/{latest['run']}")
         current_pull = self.github(f"repos/{self.slug}/pulls/{rows[0]['number']}")
         require(current_run["id"] == latest["run"] and current_run["head_sha"] == latest["head"] and
@@ -752,6 +756,87 @@ class Exercise:
                     "The verification receipt is not bound to its exact option analysis.")
             verified.append({"rubric": rubric["id"], "options": option_ref["task_id"], "evidence": evidence_ref["task_id"]})
         return verified
+
+    def ci_repair_diagnosis(self, run, first, attempts, native):
+        root = self.cell / "state/dk-workflows/v2"
+        control = root / "plugin-runs" / run
+        state = read(control / "control.json")
+        contract = "managed-ci-diagnosis-claude-structured-v1"
+        rounds = [(key, row) for key, row in state.get("go_ci_repairs", {}).get("rounds", {}).items()
+                  if row.get("head") == first and row.get("diagnosis_output") == contract]
+        require(len(rounds) == 1 and re.fullmatch(SHA256, rounds[0][0]),
+                "The original failed head lacks one retained structured repair diagnosis.")
+        key, round_ = rounds[0]
+        task = f"{run}/ci-repair/{key}"
+        require(round_.get("task") == task, "The diagnosis round does not belong to the original workflow.")
+        assignment = task + "/diagnosis"
+        saved = state.get("tasks", {}).get(assignment, {})
+        ref = saved.get("result", {})
+        sha = ref.get("hash", "")
+        require(saved.get("state") == "succeeded" and re.fullmatch(SHA256, sha) and ref.get("file") == f"{sha}.json",
+                "No exact successfully consumed diagnosis result was retained.")
+        path = control / "outcomes" / ref["file"]
+        outcome = read(path)
+        proof = outcome.get("native_evidence", {})
+        native_id = proof.get("task_id", "")
+        observed = native.get(native_id, {})
+        require(digest(path) == sha and outcome.get("id") == assignment and outcome.get("complete") is True and
+                outcome.get("evidence") == native_id and re.fullmatch(RUN, native_id) and
+                proof.get("assignment") == observed.get("assignment") == assignment and
+                proof.get("file") == f"{native_id}.json" and proof.get("output_contract") == contract and
+                proof.get("hash") == observed.get("sha256") and observed.get("provider") == "claude" and
+                observed.get("status") == "completed", "The accepted diagnosis lacks its exact SDK receipt.")
+        native_path = root / "native-results" / proof["file"]
+        envelope = read(native_path)
+        report = outcome.get("report", {})
+        native_result = envelope.get("result", {})
+        primary = native_result.get("structured")
+        require(digest(native_path) == proof["hash"] and envelope.get("assignment") == assignment and
+                native_result.get("taskId") == native_id and isinstance(native_result.get("text"), str) and
+                isinstance(primary, dict) and proof_hash(primary) == proof.get("original_sha256"),
+                "The accepted diagnosis differs from the original structured native output.")
+        if report != primary:
+            checks = report.get("completion_evidence", [])
+            require(checks and all(report.get(key) == value for key, value in primary.items()
+                                   if key not in {"complete", "findings"}),
+                    "Completion changed a substantive part of the original diagnosis.")
+            self.verify_diagnosis_completion(root, saved, checks[-1])
+        failures = {(row["run_id"], row["attempt"]) for row in round_.get("workflows", [])
+                    if row["status"] == "completed" and row["conclusion"] == "failure"}
+        require(any((row["run"], row["attempt"]) in failures and row["head"] == first and
+                    row["workflow"] == FIXTURE_WORKFLOW and row["status"] == "completed" and row["conclusion"] == "failure" and
+                    any(job["name"] == FIXTURE_JOB and job["conclusion"] == "failure" and job["status"] == "completed" and
+                        diagnosis.get("name") == FIXTURE_JOB and diagnosis.get("kind") == "code" and
+                        "TestFixtureRound" in diagnosis.get("named_failures", []) and
+                        f"repos/{self.slug}/actions/jobs/{job['id']}/logs" in diagnosis.get("references", [])
+                        for job in row["jobs"] for diagnosis in report.get("diagnoses", [])) for row in attempts),
+                "The accepted diagnosis did not cite the exact failed fixture job and regression test.")
+        return {"head": first, "task": assignment, "native": native_id, "sha256": proof["hash"]}
+
+    def verify_diagnosis_completion(self, root, saved, ref):
+        sha = ref.get("hash", "")
+        managed_key = saved.get("consumed", {}).get("managed_key", "")
+        require(re.fullmatch(SHA256, sha) and ref.get("file") == f"{sha}.json" and re.fullmatch(SHA256, managed_key),
+                "Invalid accepted diagnosis completion reference.")
+        paths = [p for p in root.glob(f"*/results/{sha}.json") if re.fullmatch(SHA256, p.parent.parent.name)]
+        require(len(paths) == 1, "The retained diagnosis completion artifact is unavailable.")
+        check = read(paths[0])
+        native = check.get("native_result", {})
+        native_id, round_id = native.get("task_id", ""), check.get("round", "")
+        original_assignment = f"{managed_key}/completion/{round_id}"
+        require(proof_hash(check) == sha and check.get("schema") == 1 and
+                check.get("primary") == saved.get("native_result", {}).get("hash") and
+                re.fullmatch(RUN, round_id) and re.fullmatch(RUN, native_id) and native.get("file") == f"{native_id}.json" and
+                native.get("assignment") == original_assignment and check.get("report", {}).get("complete") is True,
+                "Completion did not verify the accepted primary diagnosis.")
+        native_path = root / "native-results" / native["file"]
+        envelope = read(native_path)
+        observed = envelope.get("result", {})
+        require(envelope.get("assignment") == original_assignment and observed.get("taskId") == native_id and
+                observed.get("cost", {}).get("status") == "completed" and observed.get("provider") == "claude" and
+                digest(native_path) == native.get("hash") and isinstance(observed.get("text"), str) and
+                hashlib.sha256(observed["text"].encode()).hexdigest() == native.get("original_sha256") == check.get("original_sha256"),
+                "The accepted completion check lacks its exact original native receipt.")
 
     def verify_fixture_ci_inputs(self, first, repaired, literal_rounds):
         git = ("git", "-C", str(self.checkout))

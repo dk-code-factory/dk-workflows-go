@@ -121,6 +121,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 			identity["published_development_review_output"] = tasks.StructuredPublishedDevelopmentReviewVersion
 		}
 	}
+	if provider == agents.Claude && ciRepairDiagnosis(request) && !request.retainedCompletionCheck {
+		identity["ci_diagnosis_output"] = tasks.StructuredCIRepairDiagnosisVersion
+	}
 	if developmentComparisonGuide(request) != "" {
 		identity["development_comparison_guide"] = developmentComparisonGuideVersion
 	}
@@ -283,7 +286,7 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 	if (w.BoundedContext || request.decisionAssessment) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
-	if (request.decisionDelivery != nil || developmentComparisonPart(request) != "" || publishedDevelopmentReviewer(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
+	if (request.decisionDelivery != nil || developmentComparisonPart(request) != "" || publishedDevelopmentReviewer(request) || ciRepairDiagnosis(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("assignment output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	decode := request.decodeNativeReport
@@ -416,6 +419,11 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		instructions += commitAssessmentGuide(request)
 	} else if publishedDevelopmentReviewer(request) {
 		instructions += publishedDevelopmentReviewGuide(request)
+	} else if ciRepairDiagnosis(request) {
+		instructions += ciDiagnosisGuide
+		if request.retainedCompletionCheck {
+			instructions += " Check the retained report and its evidence without repeating the diagnosis."
+		}
 	} else if developmentComparisonPart(request) == comparisonEvidencePart {
 		instructions += " This is read-only comparison verification. Inspect the assigned evidence and coverage. The validation checklist checks planned test scope against requirements and material source or policy evidence. Actual execution belongs to implementation and CI; this review provides no execution proof. For a completion check, assess the retained report without repeating the investigation."
 	} else if developmentAlternativesReviewer(request) {

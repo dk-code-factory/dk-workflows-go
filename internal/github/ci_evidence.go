@@ -3,11 +3,14 @@ package github
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // CIResourceAPI streams decoded job logs and artifact archives with a retained
@@ -16,26 +19,86 @@ type CIResourceAPI interface {
 	CIResource(context.Context, string, int) ([]byte, bool, error)
 }
 
+// CIJobLogTailAPI reads a bounded suffix of a named job log and describes the
+// exact raw stream it was taken from. Other resources still use CIResource.
+type CIJobLogTailAPI interface {
+	CIJobLogTail(context.Context, string, int) (CIJobLogTail, error)
+}
+
+type CIJobLogTail struct {
+	Bytes  []byte
+	Total  int64
+	SHA256 string
+}
+
 func (c CLI) CIResource(ctx context.Context, path string, limit int) ([]byte, bool, error) {
+	out := &nativeAPIOutput{digest: sha256.New(), limit: limit}
+	if err := c.readCIResource(ctx, path, limit, out); err != nil {
+		return nil, false, err
+	}
+	return out.prefix, out.count > int64(limit), nil
+}
+
+func (c CLI) CIJobLogTail(ctx context.Context, path string, limit int) (CIJobLogTail, error) {
+	if !strings.HasPrefix(path, "repos/") || !strings.Contains(path, "/actions/jobs/") || !strings.HasSuffix(path, "/logs") {
+		return CIJobLogTail{}, errors.New("CI log tail requires a named job log")
+	}
+	out := &ciLogTailOutput{nativeAPIOutput: nativeAPIOutput{digest: sha256.New()}, limit: limit}
+	if err := c.readCIResource(ctx, path, limit, out); err != nil {
+		return CIJobLogTail{}, err
+	}
+	return CIJobLogTail{Bytes: out.tail, Total: out.count, SHA256: hex.EncodeToString(out.digest.Sum(nil))}, nil
+}
+
+type ciLogTailOutput struct {
+	nativeAPIOutput
+	tail  []byte
+	limit int
+}
+
+func (out *ciLogTailOutput) Write(data []byte) (int, error) {
+	_, _ = out.nativeAPIOutput.Write(data)
+	if len(data) >= out.limit {
+		out.tail = append(out.tail[:0], data[len(data)-out.limit:]...)
+		return len(data), nil
+	}
+	if drop := len(out.tail) + len(data) - out.limit; drop > 0 {
+		copy(out.tail, out.tail[drop:])
+		out.tail = out.tail[:len(out.tail)-drop]
+	}
+	out.tail = append(out.tail, data...)
+	return len(data), nil
+}
+
+func (c CLI) readCIResource(ctx context.Context, path string, limit int, out io.Writer) error {
 	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.ContainsAny(path, "\x00\r\n") || limit < 1 || limit > 1<<20 {
-		return nil, false, errors.New("invalid bounded CI resource")
+		return errors.New("invalid bounded CI resource")
 	}
 	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", c.Host, path)
 	cmd.Dir = c.Directory
-	out := &nativeAPIOutput{digest: sha256.New(), limit: limit}
 	errout := &nativeAPIOutput{digest: sha256.New(), limit: 4096}
 	cmd.Stdout, cmd.Stderr = out, errout
 	err := cmd.Run()
 	if err != nil {
-		return nil, false, fmt.Errorf("CI resource unavailable: %w", err)
+		return fmt.Errorf("CI resource unavailable: %w", err)
 	}
-	return out.prefix, out.count > int64(limit), nil
+	return nil
 }
 
 // FailureEvidence limits delivery to eight failed jobs, 16KB per log and 64KB
 // overall. Truncated logs retain an explicit flag and exact remote reference.
 // Unsupported external checks cannot be diagnosed from a name alone.
 func FailureEvidence(ctx context.Context, api API, p Pull, snapshot value.Map) (value.Map, error) {
+	return failureEvidence(ctx, api, p, snapshot, false)
+}
+
+// FailureEvidenceWithLogTails prefers the bounded terminal text for diagnosis.
+// Existing clients without the tail capability retain the prefix behavior.
+func FailureEvidenceWithLogTails(ctx context.Context, api API, p Pull, snapshot value.Map) (value.Map, error) {
+	return failureEvidence(ctx, api, p, snapshot, true)
+}
+
+func failureEvidence(ctx context.Context, api API, p Pull, snapshot value.Map, preferTail bool) (value.Map, error) {
 	resource, ok := api.(CIResourceAPI)
 	if !ok {
 		return nil, errors.New("bounded CI log/artifact capability unavailable")
@@ -69,7 +132,25 @@ func FailureEvidence(ctx context.Context, api API, p Pull, snapshot value.Map) (
 		if remaining < limit {
 			limit = remaining
 		}
-		logs, truncated, err := resource.CIResource(ctx, path+"/logs", limit)
+		var logs []byte
+		var truncated bool
+		var window value.Map
+		if tails, ok := api.(CIJobLogTailAPI); preferTail && ok {
+			tail, e := tails.CIJobLogTail(ctx, path+"/logs", limit)
+			err = e
+			if err == nil {
+				start := tail.Total - int64(len(tail.Bytes))
+				digest, digestErr := hex.DecodeString(tail.SHA256)
+				if start < 0 || len(tail.Bytes) > limit || start > 0 && len(tail.Bytes) != limit ||
+					digestErr != nil || len(digest) != sha256.Size || hex.EncodeToString(digest) != tail.SHA256 {
+					return nil, errors.New("invalid bounded CI log tail provenance")
+				}
+				logs, truncated = tail.Bytes, start > 0
+				window = value.Map{"start_byte": start, "total_bytes": tail.Total, "raw_sha256": tail.SHA256}
+			}
+		} else {
+			logs, truncated, err = resource.CIResource(ctx, path+"/logs", limit)
+		}
 		if err != nil || len(logs) == 0 {
 			return nil, errors.Join(err, errors.New("failed job logs unavailable; restore access before repair"))
 		}
@@ -81,7 +162,11 @@ func FailureEvidence(ctx context.Context, api API, p Pull, snapshot value.Map) (
 				steps = append(steps, value.Map{"name": s["name"], "number": s["number"]})
 			}
 		}
-		failures = append(failures, value.Map{"name": check["name"], "check": value.Clone(check), "failed_steps": steps, "log_ref": path + "/logs", "logs": strings.ToValidUTF8(string(logs), "\ufffd"), "truncated": truncated})
+		failure := value.Map{"name": check["name"], "check": value.Clone(check), "failed_steps": steps, "log_ref": path + "/logs", "logs": strings.ToValidUTF8(string(logs), "\ufffd"), "truncated": truncated}
+		if window != nil {
+			failure["log_window"] = window
+		}
+		failures = append(failures, failure)
 		if !seen[run] {
 			seen[run] = true
 			listing, err := api.Call(ctx, "GET", fmt.Sprintf("repos/%s/actions/runs/%d/artifacts?per_page=16", p.Repository, run), nil)

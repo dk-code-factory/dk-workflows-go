@@ -37,7 +37,8 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
-	ciFailureRound value.Map // Go-only consumed failure head/attempt fence
+	ciFailureRound        value.Map // Go-only consumed failure head/attempt fence
+	structuredCIDiagnosis bool
 
 	selectedFinalizer bool // Go-owned selection; never supplied by a native result
 	feedbackSemantic  bool // Go-owned leaf dispatch; retains the selected feedback skill boundary
