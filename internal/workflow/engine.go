@@ -43,6 +43,7 @@ type Request struct {
 	feedbackSemantic  bool // Go-owned leaf dispatch; retains the selected feedback skill boundary
 
 	commitController          *Request  // Go-only originating development action, not a native input
+	initialDevelopmentDraft   bool      // Go-verified admission for this first implementation assignment
 	commitImplementation      value.Map // Go-only completed native implementation generation
 	sourceReassessment        bool      // preparation only; locked task admission still required
 	sourceReassessmentChanged bool
@@ -53,7 +54,7 @@ type Request struct {
 	editAllowed               bool
 	decisionAssessment        bool
 	decodeNativeReport        func(string) (value.Map, error) // private schema boundary for a selected investigator phase
-	nativeOutputSchema        value.Map                       // controller-owned structured investigation format
+	nativeOutputSchema        value.Map                       // controller-owned structured report format
 	decisionQuery             value.Map                       // exact controller-selected query, excluding mutable catalog generations
 	decisionDelivery          *decisionAssignmentDelivery     // private overflow delivery using the complete selected context
 	retainedCompletionCheck   bool                            // Go-owned follow-up to a captured primary assignment

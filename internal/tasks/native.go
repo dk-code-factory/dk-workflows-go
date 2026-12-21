@@ -21,11 +21,31 @@ const StructuredInvestigationVersion = "repository-decisions-claude-structured-v
 // original Claude structured result alongside its retained native text.
 const StructuredDevelopmentComparisonVersion = "development-comparison-claude-structured-v1"
 
+// StructuredInitialDevelopmentVersion binds the first bounded Claude draft
+// implementation to the structured field of its retained native receipt.
+const StructuredInitialDevelopmentVersion = "initial-development-claude-structured-v1"
+
 func structuredNativeOutput(version any) bool {
-	return version == StructuredInvestigationVersion || version == StructuredDevelopmentComparisonVersion
+	return version == StructuredInvestigationVersion || structuredReceiptVersion(version) != ""
+}
+
+func structuredReceiptVersion(version any) string {
+	switch version {
+	case StructuredDevelopmentComparisonVersion:
+		return StructuredDevelopmentComparisonVersion
+	case StructuredInitialDevelopmentVersion:
+		return StructuredInitialDevelopmentVersion
+	default:
+		return ""
+	}
 }
 
 var structuredComparisonAssignment = regexp.MustCompile("/issue-alternatives/comparison-[1-9][0-9]*$")
+
+func structuredImplementationAssignment(assignment string) bool {
+	id, ok := strings.CutSuffix(assignment, "/implementation")
+	return ok && workflowID.MatchString(id)
+}
 
 var legacyReview = regexp.MustCompile(`(^|[-_:])review($|[-_:])`)
 
@@ -96,6 +116,13 @@ func NativeRequired(components value.Map) (bool, error) {
 				!structuredComparisonAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) ||
 				value.Obj(components["go_external_review"]) != nil) {
 			return false, errors.New("structured comparison evidence requires a native managed issue-alternatives assignment")
+		}
+		if m["skill_version"] == StructuredInitialDevelopmentVersion &&
+			(value.Obj(components["skill"])["identity"] != "dk-workflows-go:leaf" ||
+				!structuredImplementationAssignment(value.String(value.Obj(components["task"])["id"])) ||
+				components["subject_kind"] != "repository" ||
+				value.Obj(components["go_external_review"]) != nil) {
+			return false, errors.New("structured implementation evidence requires a native managed initial draft assignment")
 		}
 		return value.Int(m["schema"]) == 1 || m["required"] == true, nil
 	}
@@ -221,7 +248,7 @@ func AssessNative(components, claim value.Map, original, evidence []byte) value.
 		_, marked := observed["sdk_result"]
 		_, referenced := root["native_result"]
 		if !value.Text(assignment) || (structured || marked || referenced) &&
-			(!nativeReferenceFields(ref, expected["skill_version"] == StructuredDevelopmentComparisonVersion) ||
+			(!nativeReferenceFields(ref, structuredReceiptVersion(expected["skill_version"])) ||
 				ref["assignment"] != assignment || ref["task_id"] != rootHandle || ref["file"] != rootHandle+".json" ||
 				!workflowHash.MatchString(value.String(ref["hash"])) || ref["original_sha256"] != value.Hash(original)) {
 			return diagnostic("sdk_authority_mismatch")

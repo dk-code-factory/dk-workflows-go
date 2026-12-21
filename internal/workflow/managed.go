@@ -369,7 +369,7 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		}
 	}
 	request.Checklist = value.Obj(spec["go_checklist"])
-	if schema := value.Obj(spec["go_development_comparison_schema"]); schema != nil {
+	if schema := value.Obj(spec["go_development_output_schema"]); schema != nil {
 		request.nativeOutputSchema = schema
 	}
 	request.editAllowed = spec["go_source_write"] == true
@@ -633,16 +633,27 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 			return nil, e
 		}
 	}
-	var comparisonSchema value.Map
+	var outputSchema value.Map
+	var outputVersion string
 	if execution["development_comparison_output"] == tasks.StructuredDevelopmentComparisonVersion {
 		if external != nil || execution["provider"] != string(agents.Claude) || !boundedDevelopmentComparison(request) || request.retainedCompletionCheck {
 			return nil, errors.New("structured comparison requires the bounded Claude comparison assignment")
 		}
-		comparisonSchema, err = developmentComparisonOutputSchema(request)
+		outputVersion = tasks.StructuredDevelopmentComparisonVersion
+		outputSchema, err = developmentComparisonOutputSchema(request)
 		if err != nil {
 			return nil, err
 		}
-		execution = value.Merge(execution, value.Map{"development_comparison_schema_sha256": value.MustDigest(comparisonSchema)})
+		execution = value.Merge(execution, value.Map{"development_comparison_schema_sha256": value.MustDigest(outputSchema)})
+	}
+	if execution["initial_development_output"] == tasks.StructuredInitialDevelopmentVersion {
+		if outputSchema != nil || external != nil || d.ReadOnly || d.Store.Subject["pr"] != nil ||
+			execution["provider"] != string(agents.Claude) || !boundedInitialDevelopmentImplementation(request) {
+			return nil, errors.New("structured implementation requires the bounded Claude initial draft assignment")
+		}
+		outputVersion = tasks.StructuredInitialDevelopmentVersion
+		outputSchema = initialDevelopmentOutputSchema()
+		execution = value.Merge(execution, value.Map{"initial_development_schema_sha256": value.MustDigest(outputSchema)})
 	}
 	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
 	settings := value.Map{}
@@ -796,9 +807,9 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		spec["go_external_review"] = external
 		spec["native_review"] = value.Map{"schema": 2, "required": true, "skill_version": external["version"], "passes": external["passes"]}
 	}
-	if comparisonSchema != nil {
-		spec["go_development_comparison_schema"] = comparisonSchema
-		value.Obj(spec["native_review"])["skill_version"] = tasks.StructuredDevelopmentComparisonVersion
+	if outputSchema != nil {
+		spec["go_development_output_schema"] = outputSchema
+		value.Obj(spec["native_review"])["skill_version"] = outputVersion
 	}
 	if d.Store.Subject["subject_kind"] == "repository" {
 		spec["subject_kind"] = "repository"

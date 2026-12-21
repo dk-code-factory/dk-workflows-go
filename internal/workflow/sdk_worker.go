@@ -95,6 +95,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 			identity["development_comparison_output"] = tasks.StructuredDevelopmentComparisonVersion
 		}
 	}
+	if provider == agents.Claude && boundedInitialDevelopmentImplementation(request) {
+		identity["initial_development_output"] = tasks.StructuredInitialDevelopmentVersion
+	}
 	if developmentComparisonGuide(request) != "" {
 		identity["development_comparison_guide"] = developmentComparisonGuideVersion
 	}
@@ -441,6 +444,9 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	}
 	cfg.Instructions += developmentComparisonGuide(request)
 	cfg.Instructions += boundedDevelopmentReportGuide(request)
+	if request.nativeOutputSchema != nil && boundedInitialDevelopmentImplementation(request) {
+		cfg.Instructions += " Keep native text and the structured report within the 8 KiB (8192-byte) output limit each. Use concise source, edit and validation receipt references. Summarize any explicitly deferred work without claiming its execution. Report incomplete when required current-stage work or evidence is missing."
+	}
 	prompt, e := value.Canonical(payload)
 	if e != nil {
 		return agents.AgentConfig{}, "", e

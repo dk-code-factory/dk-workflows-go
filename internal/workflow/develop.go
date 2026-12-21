@@ -772,6 +772,8 @@ func (r *Runtime) DevelopmentAlternatives(ctx context.Context) (value.Map, error
 	return value.Map{"origin": origin, "proof": proof, "historical": true}, nil
 }
 
+const initialDevelopmentInstructions = "Implement the selected whole-issue design up to its first draft publication boundary. Read the full requirements, original request and selected designs. When the original request or authorized requirements explicitly assign a later change or repair after draft publication or after CI on the published revision, leave that later work out of this checkout, even if it edits the same file. Stop after the first revision and its assigned local validation. If the first revision intentionally produces a failing check after publication, preserve that required intermediate behavior. Report deferred work for Go-managed PR iteration, and assess checklist completion against this first assignment. If no later work is explicitly staged, implement the complete requirements."
+
 // implementDevelopment is the first real editable child after verified whole-issue
 // selection. Publication/iteration remain separate controller obligations.
 func (r *Runtime) implementDevelopment(ctx context.Context, request Request, requirements, proof value.Map, current func(context.Context) (value.Map, error)) (Outcome, error) {
@@ -818,8 +820,15 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	if scope, supplied := request.Inputs["decision_scope"]; supplied {
 		inputs["decision_scope"] = scope
 	}
-	child := Request{ID: request.ID + "/implementation", Role: "implementation", Invocation: config.Invocation{Instructions: "Implement the complete supplied requirements using the selected whole-issue design. Use only supplied source-effect and validation capabilities. Preserve foreign work and original authority; report incomplete when a binding gate or reconciliation blocks work. Go owns task recovery, validation scheduling and publication. Return original evidence and the required completion checklist.", Agent: request.Invocation.Agent, Required: true}, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/implementation"}}
+	firstDraft := original.Development != nil && original.Development.InitialPublication != nil
+	instructions := "Implement the complete supplied requirements using the selected whole-issue design."
+	if firstDraft {
+		instructions = initialDevelopmentInstructions
+	}
+	instructions += " Use only supplied source-effect and validation capabilities. Preserve foreign work and original authority; report incomplete when a binding gate or reconciliation blocks work. Go owns task recovery, validation scheduling and publication. Return original evidence and the required completion checklist."
+	child := Request{ID: request.ID + "/implementation", Role: "implementation", Invocation: config.Invocation{Instructions: instructions, Agent: request.Invocation.Agent, Required: true}, Inputs: inputs, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Binding: request.Binding, policyRoot: request.ID, policyOrigins: []string{request.ID, request.ID + "/implementation"}}
 	child.commitController = &request
+	child.initialDevelopmentDraft = firstDraft
 	if err := r.retireSupersededCommitPreparation(ctx, child); err != nil {
 		return developmentBlocked(request, "commit-preparation", nil), err
 	}

@@ -816,6 +816,10 @@ func newScopedDevelopmentReportFixture(t *testing.T) (*initialFixture, value.Map
 		if err != nil {
 			return err
 		}
+		catalog, err := store.Read("")
+		if err != nil || catalog.Coverage.Candidates["decision-00"] == "accepted" {
+			return err
+		}
 		source, err := store.Capture(ctx, decisions.Source{ID: "fixture-proof", Kind: "user", Author: "user:fixture", CheckedAt: "2026-12-15T00:00:00Z"}, []byte("fixture behavior"))
 		if err != nil {
 			return err
