@@ -119,8 +119,10 @@ Bounded alternatives reports use the exact field types and values required by
 each stage within the existing 8 KiB limit. Bounded selection receives the
 recorded scores, feasibility and evidence for all options and can page through
 the exact preceding reports. Later rubrics independently assess the earlier
-selected design alongside alternatives. Conflicting designs block
-implementation. Rejected responses stay in the original ledger.
+selected design alongside alternatives. A bounded later comparison receives
+its complete assigned rubric and can read the rest of the accepted assessment
+in bounded pages. Conflicting designs block implementation. Rejected responses
+stay in the original ledger.
 
 If the document refresh ends incomplete, keep the changed document in place.
 Reissue `--sources-changed` against the same cell to observe an already

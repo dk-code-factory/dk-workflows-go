@@ -27,7 +27,8 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
-CI_LITERAL_ADMISSION = "live-ci-exact-literal-rounds-v8"
+CI_LITERAL_ADMISSION = "live-ci-comparison-delivery-v9"
+CI_PREVIOUS_LITERAL_ADMISSION = "live-ci-exact-literal-rounds-v8"
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
 TARGETED = {"path": "answer_test.go", "name": "TestFixtureSmoke"}
@@ -645,7 +646,8 @@ class Exercise:
                 [item["filename"] for item in changed] == ["answer.go"] and changed[0]["status"] == "modified",
                 "The published PR changed fixture tests, CI, or unrelated files.")
         first, repaired = effect["head"], rows[0]["head"]["sha"]
-        literal_rounds = self.state["workflows"]["development"].get("admission_key") == admission
+        recorded_admission = self.state["workflows"]["development"].get("admission_key")
+        literal_rounds = recorded_admission in {admission, f"{self.args.provider}-{CI_PREVIOUS_LITERAL_ADMISSION}"}
         protected = self.verify_fixture_ci_inputs(first, repaired, literal_rounds)
         observed = self.ci_attempts(rows[0]["number"], {first, repaired})
         journal = self.journal(run)

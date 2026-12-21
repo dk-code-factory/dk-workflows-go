@@ -188,3 +188,113 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 		t.Fatalf("changed comparison reached native delivery: %v", err)
 	}
 }
+
+func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	assessment := issueAssessment()
+	first := value.Obj(value.List(assessment["rubrics"])[0])
+	scoped := value.Merge(first, value.Map{"id": "tests", "rationale": "Review the full design against the acceptance tests."})
+	assessment["rubrics"] = []any{first, scoped}
+	assessment["complete"] = true
+	assessment["summary"] = strings.Repeat("Accepted assessment detail. ", 115)
+	assessment["findings"] = []any{"The repair requires the recorded failed head."}
+	assessment["checklist"] = []any{value.Map{"evidence": strings.Repeat("Already checked. ", 145)}}
+	assessment["evidence"] = []any{"issue:7", "fixture-tests"}
+	assessment["mandatory_constraints"] = []any{"Publish distinct integer and label changes in order."}
+
+	previous, err := developmentMaterialDesign(value.Map{"solutions": []any{issueSolution("agreed", "smallest", 90)}}, "agreed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requirement := strings.Repeat("Keep both ordered fixture stages and their published checkpoint. ", 50)
+	request := Request{
+		ID: "workflow/issue-alternatives/comparison-1", Role: "reviewer", BehaviorRole: "comparison", originalComparison: true,
+		Invocation: config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
+		Inputs: value.Map{
+			"target_revision": "pinned-target", "rubric": "tests",
+			"requirements":            value.Map{"text": requirement},
+			"original_request":        requirement,
+			"earlier_selected_design": value.Map{"rubric": "whole", "option_id": "agreed", "design": previous},
+		},
+		decisionDelivery: &decisionAssignmentDelivery{sources: map[string]decisions.Source{}},
+	}
+	rows := []any{}
+	for i := range 17 {
+		rows = append(rows, value.Map{"decision": value.Map{
+			"id": fmt.Sprintf("commitment-%d", i), "revision": 1, "status": "provisional",
+			"constraint": strings.Repeat("Preserve every selected requirement. ", 35),
+			"scope":      value.Map{"statement": "Selected fixture paths."}, "sources": []string{"fixture-proof"},
+		}, "applicability": "applicable"})
+	}
+	request = request.withControllerEvidence("repository_decisions", value.Map{
+		"commitments": rows, "proof_source_fingerprint": value.MustDigest(request.decisionDelivery.sources),
+	}).withControllerEvidence("assessment", assessment)
+	original := value.MustDigest(request.Inputs)
+	worker := &SDKWorker{Provider: agents.Claude, Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}}
+
+	firstComparison := request
+	firstComparison.Inputs = value.Clone(request.Inputs).(value.Map)
+	delete(firstComparison.Inputs, "earlier_selected_design")
+	if _, _, err := worker.Prepare(ctx, firstComparison); err == nil || !strings.Contains(err.Error(), "fresh-worker target context") {
+		t.Fatalf("unprojected assessment did not reproduce the size failure: %v", err)
+	}
+	if worker.ExecutionIdentity(request, "test")["development_comparison_delivery"] != developmentComparisonDeliveryVersion ||
+		worker.ExecutionIdentity(firstComparison, "test")["development_comparison_delivery"] != nil {
+		t.Fatal("bounded delivery identity must apply only to a later comparison")
+	}
+
+	check := request
+	check.retainedCompletionCheck = true
+	check.Inputs = value.Merge(request.Inputs, value.Map{
+		"primary_assignment": value.Map{"request": value.Map{"inputs": request.Inputs}},
+		"primary_report":     value.Map{"complete": false, "summary": "Review incomplete."},
+	})
+	for _, child := range []Request{request, check} {
+		agent, wire, err := worker.Prepare(ctx, child)
+		if err != nil {
+			t.Fatalf("comparison preparation (completion=%t): %v", child.retainedCompletionCheck, err)
+		}
+		payload, err := value.Object([]byte(wire[strings.IndexByte(wire, '{'):]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputs := value.Obj(payload["inputs"])
+		inlined := value.Obj(inputs["assessment"])
+		if !value.Equal(inlined["rubrics"], []any{scoped}) ||
+			!value.Equal(inlined["mandatory_constraints"], assessment["mandatory_constraints"]) ||
+			!value.Equal(inputs["requirements"], request.Inputs["requirements"]) ||
+			value.Obj(inputs["original_request"])["delivery_reference"] != "inputs.requirements.text" ||
+			!value.Equal(inputs["earlier_selected_design"], request.Inputs["earlier_selected_design"]) ||
+			inlined["summary"] != nil || inlined["checklist"] != nil {
+			t.Fatal("later comparison lost governing inputs or repeated paged assessment prose")
+		}
+		ref := value.Obj(value.Obj(value.Obj(inputs["alternatives_report_delivery"])["reports"])["assessment"])
+		want, _ := value.Canonical(assessment["findings"])
+		reader := validationTool(t, agent.Tools, "read_assigned_alternatives_report")
+		page, err := reader.Execute(ctx, []byte(`{"report":"assessment","field":"findings","offset":0}`))
+		if err != nil || value.Obj(page)["data"] != string(want) ||
+			value.Obj(page)["report_sha256"] != value.MustDigest(assessment) || ref["sha256"] != value.MustDigest(assessment) {
+			t.Fatalf("bounded page did not reconstruct exact assessment evidence: %v", err)
+		}
+		if _, err := reader.Execute(ctx, []byte(`{"report":"comparison","offset":0}`)); err == nil {
+			t.Fatal("later comparison could read a report outside its assignment")
+		}
+		if child.retainedCompletionCheck {
+			originalInputs := value.Obj(value.Obj(value.Obj(inputs["primary_assignment"])["request"])["inputs"])
+			for _, field := range []string{"assessment", "earlier_selected_design", "requirements"} {
+				if value.Obj(originalInputs[field])["delivery_reference"] != "inputs."+field {
+					t.Fatalf("retained completion duplicated or lost %s", field)
+				}
+			}
+		}
+	}
+	if value.MustDigest(request.Inputs) != original {
+		t.Fatal("comparison delivery changed the durable request")
+	}
+	altered := request
+	altered.Inputs = value.Merge(request.Inputs, value.Map{"assessment": value.Map{"scope": "Modified after capture"}})
+	if _, _, err := worker.Prepare(ctx, altered); err == nil || !strings.Contains(err.Error(), "exact controller-captured assessment") {
+		t.Fatalf("altered assessment reached native delivery: %v", err)
+	}
+}
