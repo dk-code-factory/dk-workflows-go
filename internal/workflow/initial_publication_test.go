@@ -1456,6 +1456,11 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 					}
 					return nil
 				}
+				rubrics := value.List(value.Obj(inputs["assessment"])["rubrics"])
+				if len(rubrics) != 1 || value.Obj(rubrics[0])["id"] != "secondary" ||
+					value.Obj(value.Obj(inputs["alternatives_report_delivery"])["reports"])["assessment"] == nil {
+					return errors.New("later comparison did not receive its assigned rubric and exact assessment reference")
+				}
 				expected, err := developmentMaterialDesign(value.Map{"solutions": []any{issueSolution("a", "alternative", 90)}}, "a")
 				if err != nil {
 					return err
