@@ -392,6 +392,20 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 			}
 		}
 	}
+	paged := request
+	paged.comparisonPart, paged.pageEarlierDesign = comparisonOptionsPart, true
+	paged = paged.withControllerEvidence("earlier_selected_design", request.Inputs["earlier_selected_design"])
+	if worker.ExecutionIdentity(paged, "test")["earlier_design_delivery"] != earlierDesignDeliveryVersion ||
+		worker.ExecutionIdentity(firstComparison, "test")["earlier_design_delivery"] != nil {
+		t.Fatal("earlier design delivery escaped the captured later comparison")
+	}
+	changed := paged
+	changed.Inputs = value.Merge(paged.Inputs, value.Map{"earlier_selected_design": value.Map{
+		"rubric": "whole", "option_id": "agreed", "design": value.Map{"approach": "replace the trusted design"},
+	}})
+	if _, _, err := worker.Prepare(ctx, changed); err == nil || !strings.Contains(err.Error(), "exact controller-captured earlier design") {
+		t.Fatalf("altered earlier design reached delivery: %v", err)
+	}
 	readAssessment := func(full bool, expected value.Map) {
 		t.Helper()
 		// Each case starts with the same fresh-worker and total budget.

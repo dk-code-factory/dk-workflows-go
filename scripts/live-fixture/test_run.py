@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from run import (BASE_VALIDATION, Exercise, FIXTURE_FILES, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
+from run import (BASE_VALIDATION, CI_COMPARISON_ADMISSIONS, CI_PREVIOUS_LITERAL_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS,
+                 Exercise, FIXTURE_FILES, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
                  SOURCE_FIXTURE_FILES, admit, digest, private_object, proof_hash, read, save, verify_development, verify_document_retry,
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
 
@@ -188,9 +189,11 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-structured-repair-v30"
+        admission = "codex-live-ci-paged-comparison-design-v31"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
+        for contracts in (CI_COMPARISON_ADMISSIONS, CI_PREVIOUS_LITERAL_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS):
+            self.assertIn("live-ci-structured-repair-v30", contracts)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
                          {"id": run, "state": "queued", "admission_key": admission})
         request = start["request"]
@@ -224,7 +227,8 @@ class FixtureTests(unittest.TestCase):
                          "codex-live-ci-compact-semantic-search-v21", "codex-live-ci-published-review-scope-v22",
                          "codex-live-ci-boundary-area-locators-v23", "codex-live-ci-decision-counterfactual-v24",
                          "codex-live-ci-post-native-freshness-v25", "codex-live-ci-compact-comparison-v26",
-                         "codex-live-ci-comparison-evidence-v27", "codex-live-ci-focused-comparison-review-v28"):
+                         "codex-live-ci-comparison-evidence-v27", "codex-live-ci-focused-comparison-review-v28",
+                         "codex-live-ci-focused-comparison-selection-v29", "codex-live-ci-structured-repair-v30"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}

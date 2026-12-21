@@ -94,6 +94,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	}
 	if usesBoundedDevelopmentComparison(request, provider) {
 		identity["development_comparison_delivery"] = developmentComparisonDeliveryVersion
+		if request.pageEarlierDesign && developmentComparisonPart(request) == comparisonOptionsPart {
+			identity["earlier_design_delivery"] = earlierDesignDeliveryVersion
+		}
 		if developmentComparisonPart(request) == comparisonEvidencePart {
 			identity["development_comparison_evidence_delivery"] = developmentComparisonEvidenceDeliveryVersion
 		}
