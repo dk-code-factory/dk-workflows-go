@@ -1976,7 +1976,7 @@ func TestSemanticMatcherContinuationScopesRetryToOwningRun(t *testing.T) {
 			}
 			switch calls.Add(1) {
 			case 2:
-				return agents.Response{Text: `{"complete":false,"findings":[],"evidence":[],"matched_ids":[]}`}, nil
+				return agents.Response{Structured: json.RawMessage(`{"complete":false,"matched_ids":[]}`)}, nil
 			case 4:
 				// Retain a genuine active claim when the admitted resource changes
 				// in flight, using only the synthetic local runtime file.
@@ -1984,7 +1984,7 @@ func TestSemanticMatcherContinuationScopesRetryToOwningRun(t *testing.T) {
 					return agents.Response{}, err
 				}
 			}
-			return agents.Response{Text: `{"complete":true,"findings":[],"evidence":[],"matched_ids":["scope"]}`}, nil
+			return agents.Response{Structured: json.RawMessage(`{"complete":true,"matched_ids":["scope"]}`)}, nil
 		}),
 	}
 	first := DecisionInvestigator{Base: base, Store: catalog, Locations: loc, runtimeResource: firstRuntime,

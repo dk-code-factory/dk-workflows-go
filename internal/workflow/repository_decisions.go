@@ -38,6 +38,8 @@ type DecisionInvestigator struct {
 	Recovery *RecoveryState
 }
 
+const semanticSearchDeliveryVersion = 1
+
 func (w *DecisionInvestigator) copy() DecisionInvestigator {
 	if w.Start.Recover != "" {
 		recoveryState(&w.Recovery)
@@ -85,7 +87,11 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		}
 		return append(evidenceTools(collector, true), DecisionTools(w.Locations, w.Directory, decisions.ReadContext{Repository: w.Store.Repository, Upstream: upstream, PR: w.PR, Policy: &w.Store.Policy})...), nil
 	}
-	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."}, Inputs: input}
+	instructions := "Perform only the assigned " + phase + " investigation. Read proof pages as necessary. Context is bounded by the Go broker; provider-internal context is opaque. Do not manufacture sources, dates, authority or independent verification. Stay within 8 KB output."
+	if phase == "semantic-search" {
+		instructions = "Match the query against every supplied scope fragment. Include every plausible or uncertain match for Go to check independently. Copy each matched ID once. This tool-free retrieval establishes neither authority nor applicability. Keep the output within 8 KiB."
+	}
+	request := Request{ID: investigationID(phase, input), Role: "repository-decision-" + phase, Invocation: config.Invocation{Options: value.Map{}, Agent: value.Map{}, Required: true, Instructions: instructions}, Inputs: input}
 	request.Invocation.Agent = w.Agent
 	provider, _ := worker.selection(request)
 	if provider == agents.Claude {
@@ -114,6 +120,8 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 		request.Invocation.Instructions += ` Read the complete captured conversation index at inputs.source using read_decision_proof({"id":"<inputs.source>","offset":0,"raw":true}); follow next_offset until no pages remain. Then inspect the indexed sources by their exact handles, using the default proof view for statements unless the original object is needed. Use the captured source.id and source.sha256 from the proof, and actual evidence for any candidate or question. A PR description of test setup, ordinary feature description, routine edit, or a possible ambiguity alone does not establish a non-obvious repository decision or an unresolved material question. If this conversation provides no candidates or questions, return explicit empty candidates and questions arrays.`
 	}
 	switch {
+	case phase == "semantic-search" && request.nativeOutputSchema != nil:
+		request.decodeNativeReport = decodeClaudeSemanticSearchReport
 	case phase == "discover" && request.nativeOutputSchema != nil:
 		request.decodeNativeReport = decodeClaudeDiscoveryReport
 	case request.nativeOutputSchema != nil && (phase == "origins" || phase == "verify" || phase == "reconcile"):
@@ -125,7 +133,9 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 			return decodeInvestigationReport(text, phase)
 		}
 	}
-	request.Invocation.Instructions += " Decision scope objects require statement and clauses. Each clause supports paths [{kind:file|directory|glob,path:repository-relative}], areas [{id,revision}], conditions, exclusions (path selectors), excluded_conditions, branches, versions, and an explicitly justified repository_wide boolean. Dimensions combine with AND; clauses combine with OR. Evidence locations never automatically become selectors."
+	if phase != "semantic-search" {
+		request.Invocation.Instructions += " Decision scope objects require statement and clauses. Each clause supports paths [{kind:file|directory|glob,path:repository-relative}], areas [{id,revision}], conditions, exclusions (path selectors), excluded_conditions, branches, versions, and an explicitly justified repository_wide boolean. Dimensions combine with AND; clauses combine with OR. Evidence locations never automatically become selectors."
+	}
 	if phase == "discover" || phase == "maintenance" {
 		request.Invocation.Instructions += " In candidate sources, counterevidence and historical_sources, use only exact captured source IDs. Omit optional source lists when no such proof exists. Never put an explanation or a missing-evidence claim in a source list. Report relevant gaps in the summary or a material question."
 	}
@@ -148,6 +158,9 @@ func (w *DecisionInvestigator) Investigate(ctx context.Context, phase string, in
 			return nil, err
 		}
 		consumed := value.Map{"phase": phase, "input": input, "policy": w.Store.Policy, "agent": worker.ExecutionIdentity(r, executionContract)}
+		if phase == "semantic-search" {
+			consumed["semantic_search_delivery"] = semanticSearchDeliveryVersion
+		}
 		if r.nativeOutputSchema != nil {
 			consumed["output_schema"] = value.MustDigest(r.nativeOutputSchema)
 		}
@@ -234,6 +247,12 @@ func areaPlanningSourceInstructions(raw any) string {
 }
 
 func investigationResponseInstructions(phase string, structured bool) string {
+	if phase == "semantic-search" {
+		if structured {
+			return "Use the native structured result with boolean complete and the matched_ids array. Use a short summary only if the search is incomplete. Leave out per-match explanations, copied excerpts and progress commentary."
+		}
+		return "Return one raw JSON object with boolean complete, a matched_ids array of strings, and empty findings and evidence arrays. Use an empty summary string for completed searches or one short blocker sentence when incomplete. Leave out per-match explanations, excerpts and progress commentary."
+	}
 	format := "Return exactly one raw JSON object, with no Markdown fences or surrounding prose. Start the final response with { and finish with }. Include a boolean complete, a one-sentence summary string, and JSON arrays findings and evidence. Use an empty array when there are no entries. Do not repeat phase-specific results in the summary or findings."
 	if structured {
 		format = "Submit the final result using the native structured output schema. Keep the summary to one sentence. Put concise standalone statements in findings and only exact broker proof handles in evidence. Use empty arrays when they would only repeat phase fields."
@@ -279,8 +298,6 @@ func investigationResponseInstructions(phase string, structured bool) string {
 			phaseFields = "For an explicit scoped replacement, provide supersedes, supersession_source and the exact supersession_quote. Preserve unresolved material questions and unaffected choices."
 		}
 		phaseFields += " Completion covers the assigned connected candidate page and reporting its material findings. The controller assigns later pages separately."
-	case "semantic-search":
-		phaseFields = "Include a top-level matched_ids array."
 	default:
 		return format
 	}

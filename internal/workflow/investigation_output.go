@@ -32,6 +32,13 @@ func investigationOutputSchema(phase string, staleSupportingSources []string) va
 		required = append(required, "findings", "evidence")
 	}
 	switch phase {
+	case "semantic-search":
+		return object(value.Map{
+			"complete": boolean,
+			"matched_ids": value.Map{"type": "array", "items": text,
+				"description": "Copy exact IDs from the supplied fragments, including plausible or uncertain matches."},
+			"summary": value.Map{"type": "string", "description": "One short sentence only when the assigned search cannot be completed."},
+		}, "complete", "matched_ids")
 	case "plan-areas":
 		fields["areas"] = array(object(value.Map{
 			"id": text, "revision": integer, "name": text, "description": text,
@@ -106,6 +113,27 @@ func validateAssignedSourceReplacements(report value.Map, staleSupportingSources
 		seen[id] = true
 	}
 	return nil
+}
+
+func decodeClaudeSemanticSearchReport(original string) (value.Map, error) {
+	report, err := value.Object([]byte(original))
+	if err != nil {
+		return nil, err
+	}
+	_, complete := report["complete"].(bool)
+	_, matches := report["matched_ids"].([]any)
+	fields := 2
+	if summary, present := report["summary"]; present {
+		if _, ok := summary.(string); !ok {
+			return nil, errors.New("structured semantic search requires a string blocker summary when supplied")
+		}
+		fields++
+	}
+	if !complete || !matches || len(report) != fields {
+		return nil, errors.New("structured semantic search requires explicit completion and a matched_ids array")
+	}
+	report["findings"], report["evidence"] = []any{}, []any{}
+	return report, nil
 }
 
 // Claude discovery carries every material statement and proof in its candidate
