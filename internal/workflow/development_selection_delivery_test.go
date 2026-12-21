@@ -162,6 +162,9 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 		t.Fatal("identical prepared controls were not preserved through their top-level reference")
 	}
 	reader := validationTool(t, cfg.Tools, "read_assigned_alternatives_report")
+	if value.Obj(reader.InputSchema["properties"])["raw"] != nil {
+		t.Fatal("selection reader advertised a comparison-only representation")
+	}
 	for _, name := range []string{"assessment", "comparison"} {
 		var collected strings.Builder
 		want, err := value.Canonical(request.Inputs[name])
@@ -215,6 +218,7 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 	assessment["summary"] = strings.Repeat("Accepted assessment detail. ", 115)
 	assessment["findings"] = []any{"The repair requires the recorded failed head."}
 	assessment["checklist"] = []any{value.Map{"evidence": strings.Repeat("Already checked. ", 145)}}
+	assessment["counterevidence"] = []any{"Combining both source changes would skip the required CI failure."}
 	assessment["evidence"] = []any{"issue:7", "fixture-tests"}
 	assessment["mandatory_constraints"] = []any{"Publish distinct integer and label changes in order."}
 
@@ -311,6 +315,9 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 		if _, err := reader.Execute(ctx, []byte(`{"report":"comparison","offset":0}`)); err == nil {
 			t.Fatal("later comparison could read a report outside its assignment")
 		}
+		if _, err := reader.Execute(ctx, []byte(`{"report":"assessment","field":"findings","raw":true,"offset":0}`)); err == nil {
+			t.Fatal("comparison accepted ambiguous full and field selectors")
+		}
 		if child.retainedCompletionCheck {
 			originalInputs := value.Obj(value.Obj(value.Obj(inputs["primary_assignment"])["request"])["inputs"])
 			for _, field := range []string{"assessment", "earlier_selected_design", "requirements"} {
@@ -320,6 +327,54 @@ func TestBoundedLaterDevelopmentComparisonDeliversExactScopedRubric(t *testing.T
 			}
 		}
 	}
+	readAssessment := func(full bool, expected value.Map) {
+		t.Helper()
+		// Each case starts with the same fresh-worker and total budget.
+		agent, _, err := worker.Prepare(ctx, firstComparison)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader := validationTool(t, agent.Tools, "read_assigned_alternatives_report")
+		want, err := value.Canonical(expected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var collected strings.Builder
+		for offset := 0; ; {
+			args := value.Map{"report": "assessment", "offset": offset}
+			if full {
+				args["raw"] = true
+			}
+			raw, _ := value.Canonical(args)
+			page, err := reader.Execute(ctx, raw)
+			wire, _ := json.Marshal(page)
+			row := value.Obj(page)
+			if err != nil || len(wire) > decisions.PageBytes || row["sha256"] != value.Hash(want) ||
+				value.Int(row["offset"]) != offset || value.Int(row["total_bytes"]) != len(want) {
+				t.Fatalf("assessment page has the wrong bytes, hash or limits: %v", err)
+			}
+			if !full && (row["representation"] != "omitted" || row["report_sha256"] != value.MustDigest(assessment)) {
+				t.Fatal("omitted values were not joined to the full original assessment")
+			}
+			collected.WriteString(value.String(row["data"]))
+			if row["next_offset"] == nil {
+				break
+			}
+			next := value.Int(row["next_offset"])
+			if next <= offset || next != collected.Len() {
+				t.Fatal("assessment page did not advance")
+			}
+			offset = next
+		}
+		if collected.String() != string(want) {
+			t.Fatal("assignment reader changed assessment values")
+		}
+	}
+	readAssessment(false, value.Map{
+		"rubrics": []any{first}, "complete": assessment["complete"], "summary": assessment["summary"],
+		"findings": assessment["findings"], "checklist": assessment["checklist"], "counterevidence": assessment["counterevidence"],
+	})
+	readAssessment(true, assessment)
 	if value.MustDigest(request.Inputs) != original {
 		t.Fatal("comparison delivery changed the durable request")
 	}

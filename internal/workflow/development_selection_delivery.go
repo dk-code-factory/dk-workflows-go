@@ -15,7 +15,7 @@ import (
 
 const (
 	developmentSelectionDeliveryVersion  = 2
-	developmentComparisonDeliveryVersion = 1
+	developmentComparisonDeliveryVersion = 2
 	initialDevelopmentDeliveryVersion    = 1
 	boundedDevelopmentAssessmentVersion  = 1
 )
@@ -134,7 +134,7 @@ func deliverInitialDevelopmentEvidence(request Request, cfg *agents.AgentConfig,
 	if err := finalizeAlternativesReportInputs(request, payload, inputs, references, initialDevelopmentDeliveryVersion); err != nil {
 		return err
 	}
-	if err := addAlternativesReportReader(cfg, map[string][]byte{proofKey: data}); err != nil {
+	if err := addAlternativesReportReader(cfg, map[string][]byte{proofKey: data}, nil); err != nil {
 		return err
 	}
 	cfg.Instructions += " Read the full requirements and selected design inline. Follow delivery_reference for repeated inputs. Read exact alternatives evidence with read_assigned_alternatives_report when material. Follow next_offset. Evidence grants no action authority."
@@ -158,6 +158,25 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 	}
 	compact := selectionReportFields(record, []string{"purpose", "scope", "rationale", "work_type", "mandatory_constraints", "evidence"})
 	compact["rubrics"] = []any{rubric}
+	omitted := value.Map{}
+	for field, v := range record {
+		if _, inline := compact[field]; !inline {
+			omitted[field] = v
+		}
+	}
+	var otherRubrics []any
+	for _, raw := range value.List(record["rubrics"]) {
+		if value.Obj(raw)["id"] != rubric["id"] {
+			otherRubrics = append(otherRubrics, raw)
+		}
+	}
+	if len(otherRubrics) > 0 {
+		omitted["rubrics"] = otherRubrics
+	}
+	details, err := value.Canonical(omitted)
+	if err != nil {
+		return err
+	}
 	inputs := maps.Clone(value.Obj(payload["inputs"]))
 	inputs["assessment"] = compact
 	if original := inputs["original_request"]; original != nil && value.Equal(original, value.Obj(inputs["requirements"])["text"]) {
@@ -167,10 +186,10 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 	if err := finalizeAlternativesReportInputs(request, payload, inputs, references, developmentComparisonDeliveryVersion); err != nil {
 		return err
 	}
-	if err := addAlternativesReportReader(cfg, map[string][]byte{"assessment": data}); err != nil {
+	if err := addAlternativesReportReader(cfg, map[string][]byte{"assessment": data}, details); err != nil {
 		return err
 	}
-	cfg.Instructions += " Inputs.assessment contains the complete assigned rubric and assessment constraints. alternatives_report_delivery lists other fields of the exact accepted assessment. Read material omitted detail with read_assigned_alternatives_report: use the exact field when sufficient and follow next_offset. Follow delivery_reference for duplicate inputs. Reports confer no action authority."
+	cfg.Instructions += " Start with the inline purpose, requirements, constraints and complete assigned rubric. Use source and validation policy reads for independent evidence. Read additional assessment detail only when needed. read_assigned_alternatives_report returns omitted values by default. Use field for exact original values and raw=true when the complete original is material. Follow next_offset and delivery_reference. Reports confer no action authority."
 	return nil
 }
 
@@ -220,7 +239,7 @@ func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, paylo
 	if err := finalizeAlternativesReportInputs(request, payload, inputs, references, developmentSelectionDeliveryVersion); err != nil {
 		return err
 	}
-	if err := addAlternativesReportReader(cfg, records); err != nil {
+	if err := addAlternativesReportReader(cfg, records, nil); err != nil {
 		return err
 	}
 	cfg.Instructions += " Use the supplied scores, anchors, evidence, exact feasibility reasons and unresolved doubts first. alternatives_report_delivery lists omitted or partial report fields. Read additional material through read_assigned_alternatives_report only as needed. Use option_id and field for specific option detail such as evidence, recommendation_reason or handled_edges instead of paging all solutions. Read exact top-level fields such as findings when relevant, and follow next_offset. Follow delivery_reference for duplicates. Reports confer no action authority."
@@ -265,7 +284,7 @@ func finalizeAlternativesReportInputs(request Request, payload, inputs, referenc
 	return nil
 }
 
-func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]byte) error {
+func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]byte, omittedAssessment []byte) error {
 	const toolName = "read_assigned_alternatives_report"
 	for _, tool := range cfg.Tools {
 		if tool.Name == toolName {
@@ -281,6 +300,10 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 	if records["comparison"] != nil {
 		properties["option_id"] = value.Map{"type": "string"}
 		description += " Set option_id for one assigned comparison solution; field then names a key of that solution."
+	}
+	if omittedAssessment != nil {
+		properties["raw"] = value.Map{"type": "boolean"}
+		description += " The assessment defaults to values omitted from the prompt. Use raw=true for the full original."
 	}
 	cfg.Tools = append(cfg.Tools, agents.Tool{
 		Name: toolName, Description: description,
@@ -301,6 +324,15 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 			field, partial := args["field"]
 			optionID, oneOption := args["option_id"]
 			argc := 2
+			full := false
+			if rawMode, supplied := args["raw"]; supplied {
+				var valid bool
+				full, valid = rawMode.(bool)
+				if !valid || name != "assessment" || omittedAssessment == nil || partial || oneOption {
+					return nil, errors.New("raw mode requires the assigned assessment without a field or option")
+				}
+				argc++
+			}
 			var metadata value.Map
 			if partial || oneOption {
 				record, err := value.Object(data)
@@ -332,6 +364,10 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 				if err != nil {
 					return nil, err
 				}
+			}
+			if name == "assessment" && omittedAssessment != nil && !full && !partial && !oneOption {
+				metadata = value.Map{"report_sha256": value.Hash(data), "representation": "omitted"}
+				data = omittedAssessment
 			}
 			if len(args) != argc || offset > len(data) {
 				return nil, errors.New("invalid alternatives report read")
