@@ -2,9 +2,11 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -39,5 +41,103 @@ func TestManagedLeafReusesActualTerminalReceipt(t *testing.T) {
 	second, e := reopened.Execute(context.Background(), request)
 	if e != nil || !second.Complete || !second.Reused || calls.Load() != 1 {
 		t.Fatal(second, e, calls.Load())
+	}
+}
+
+func TestManagedPRPostNativeFreshness(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"slow unchanged", "changed", "parent canceled"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			store, err := tasks.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "https://github.com/o/r/pull/1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			guidance := filepath.Join(t.TempDir(), "guidance")
+			if err := storage.Atomic(guidance, []byte("Review the assigned PR head.")); err != nil {
+				t.Fatal(err)
+			}
+			spec := value.Map{
+				"repository": store.Subject["repository"], "pr": store.Subject["pr"], "task": value.Map{"id": "review", "instructions": "Review the assigned PR head."},
+				"skill":        value.Map{"identity": "dk-workflows-go:review", "resources": value.Map{"guidance": guidance}},
+				"instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true,
+				"native_review": value.Map{"schema": 2, "required": true, "skill_version": "go-leaf-0.1.0", "passes": []any{}},
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			original := []byte(`{"complete":true,"findings":[],"evidence":["head"]}`)
+			nativeErr := errors.New("originating native failure")
+			calls := 0
+			worker := managedFixtureWorker(t, store, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
+				calls++
+				out := Outcome{ID: r.ID, Complete: true, Evidence: "sdk-task", Original: original,
+					NativeReceipt: value.Map{"taskId": "sdk-task", "cost": value.Map{"status": "completed"}},
+					Report:        value.Map{"complete": true, "findings": []any{}, "evidence": []any{"head"}}}
+				if scenario == "parent canceled" {
+					return out, nativeErr
+				}
+				return out, nil
+			}))
+			managed := ManagedWorker{Store: store, Worker: worker, Spec: func(call context.Context, _ Request) (value.Map, error) {
+				if calls == 0 {
+					return spec, nil
+				}
+				deadline, ok := call.Deadline()
+				if !ok || time.Until(deadline) <= recordGrace || time.Until(deadline) > livePRFreshnessTimeout || call.Value(nativeReuseOnlyKey{}) != true {
+					t.Fatal("post-native PR observation needs its own deadline and reuse-only prerequisites")
+				}
+				switch scenario {
+				case "parent canceled":
+					cancel()
+					if call.Err() != context.Canceled {
+						t.Fatal("post-native PR observation is detached from the active parent", call.Err())
+					}
+					return nil, call.Err()
+				case "changed":
+					return value.Merge(spec, value.Map{"inputs": value.Map{"head": "different"}}), nil
+				default:
+					timer := time.NewTimer(recordGrace + 100*time.Millisecond)
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+						return spec, nil
+					case <-call.Done():
+						return nil, call.Err()
+					}
+				}
+			}}
+			out, err := managed.Execute(ctx, Request{ID: "review", Role: "reviewer"})
+			if calls != 1 || string(out.Original) != string(original) {
+				t.Fatal("native work was repeated or its original bytes changed", calls, out, err)
+			}
+			if scenario == "slow unchanged" {
+				if err != nil || !out.Complete || out.NativeEvidence["original_sha256"] != value.Hash(original) {
+					t.Fatal("slow unchanged PR did not accept its original result", out, err)
+				}
+				return
+			}
+			if out.Complete || err == nil || out.Report["freshness"] != "needs-refresh" {
+				t.Fatal("changed or canceled PR was accepted", out, err)
+			}
+			if scenario == "parent canceled" && (!errors.Is(err, nativeErr) || !errors.Is(err, context.Canceled)) {
+				t.Fatal("post-native cancellation lost the original failure", err)
+			}
+			manifest, err := store.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries := value.Obj(manifest["entries"])
+			if len(entries) != 1 {
+				t.Fatal("expected only the original native entry", entries)
+			}
+			for _, raw := range entries {
+				entry := value.Obj(raw)
+				ref := value.Obj(value.Obj(entry["claim"])["stale_result"])
+				saved, err := storage.Read(filepath.Join(store.Root, "results", value.String(ref["file"])))
+				if err != nil || entry["result"] != nil || saved["original_sha256"] != value.Hash(original) || !value.Equal(saved["native_receipt"], out.NativeReceipt) {
+					t.Fatal("the original receipt was lost or became reusable", err, entry)
+				}
+			}
+		})
 	}
 }

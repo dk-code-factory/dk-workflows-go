@@ -49,6 +49,22 @@ class FixtureTests(unittest.TestCase):
         command.assert_not_called()
         self.assertFalse(self.args.root.exists())
 
+    def test_receipts_preserve_cancelled_native_result_without_model_usage(self):
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        run = "a" * 32
+        assignment = run + "/pr-iteration/own_pr/0"
+        path = exercise.cell / "state/dk-workflows/v2/native-results"
+        path.mkdir(parents=True)
+        expected = {}
+        for task, cost, models in (
+                ("b" * 32, {"status": "cancelled", "models": None}, []),
+                ("c" * 32, {"status": "completed", "models": [{"model": "gpt-fixture"}]}, ["gpt-fixture"])):
+            envelope = path / f"{task}.json"
+            save(envelope, {"assignment": assignment, "result": {"taskId": task, "provider": "codex", "cost": cost}})
+            expected[task] = {"assignment": assignment, "provider": "codex", "status": cost["status"], "models": models,
+                              "sha256": hashlib.sha256(envelope.read_bytes()).hexdigest()}
+        self.assertEqual(exercise.receipts(run), expected)
+
     def test_source_only_profile_requires_explicit_source_admission(self):
         with patch.dict("run.os.environ", {"GH_TOKEN": "fixture"}, clear=True), patch("run.subprocess.run") as run:
             for profile, scenario, error in (
@@ -172,7 +188,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-decision-counterfactual-v24"
+        admission = "codex-live-ci-post-native-freshness-v25"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
@@ -206,7 +222,7 @@ class FixtureTests(unittest.TestCase):
                          "codex-live-ci-compact-proof-comparison-v17", "codex-live-ci-implementation-delivery-v18",
                          "codex-live-ci-assessment-completion-v19", "codex-live-ci-comparison-evidence-context-v20",
                          "codex-live-ci-compact-semantic-search-v21", "codex-live-ci-published-review-scope-v22",
-                         "codex-live-ci-boundary-area-locators-v23"):
+                         "codex-live-ci-boundary-area-locators-v23", "codex-live-ci-decision-counterfactual-v24"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}

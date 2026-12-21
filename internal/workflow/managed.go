@@ -21,6 +21,7 @@ import (
 )
 
 const recordGrace = 5 * time.Second
+const livePRFreshnessTimeout = 30 * time.Second
 const semanticLeafSkill = "dk-workflows-go:leaf"
 
 type ManagedWorker struct {
@@ -239,21 +240,30 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	}
 	// Capture again after native work. A concurrent change keeps the original
 	// claim and output available for explicit recovery, rather than accepting it.
-	captureCtx, captureCancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)
+	// An active PR needs multiple live observations under its own deadline.
+	// Keep local receipt storage on the separate cancellation grace.
+	captureParent, captureTimeout := context.WithoutCancel(ctx), recordGrace
+	livePR := value.Text(w.Store.Subject["pr"]) && ctx.Err() == nil
+	if livePR {
+		captureParent, captureTimeout = ctx, livePRFreshnessTimeout
+	}
+	captureCtx, captureCancel := context.WithTimeout(captureParent, captureTimeout)
 	defer captureCancel()
-	if ctx.Err() != nil {
+	if (livePR && request.Role == "reviewer") || ctx.Err() != nil {
 		captureCtx = context.WithValue(captureCtx, nativeReuseOnlyKey{}, true)
 	}
 	current, e := w.Spec(captureCtx, request)
 	if e != nil {
-		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, e))
+		return w.stale(ctx, captured, claim, result, errors.Join(workErr, e, captureCtx.Err()))
 	}
 	fresh, e := tasks.CaptureSpec(captureCtx, current)
+	e = errors.Join(e, captureCtx.Err())
+	captureCancel()
 	if e != nil {
-		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, e))
+		return w.stale(ctx, captured, claim, result, errors.Join(workErr, e))
 	}
 	if fresh.Fingerprint != captured.Fingerprint || fresh.Cacheable != captured.Cacheable {
-		return w.stale(captureCtx, captured, claim, result, errors.Join(workErr, errors.New("task inputs changed during native execution; original claim retained")))
+		return w.stale(ctx, captured, claim, result, errors.Join(workErr, errors.New("task inputs changed during native execution; original claim retained")))
 	}
 	report := result.Report
 	if report == nil {
@@ -266,6 +276,10 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	} else if result.Complete {
 		status = "complete"
 	}
+	// Cancellation must still record a terminal outcome. The storage grace is
+	// bounded and never resumes or replays native work.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)
+	defer cancel()
 	if len(observations) == 0 && result.NativeReceipt != nil && value.Text(result.NativeReceipt["taskId"]) && result.Evidence == result.NativeReceipt["taskId"] {
 		binding, e := tasks.NativeBinding(fresh.Components, claim)
 		if e == nil {
@@ -275,7 +289,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			if value.Obj(result.NativeReceipt["cost"])["status"] == "completed" {
 				state = "completed"
 			}
-			reference, receiptErr := w.Store.PrimaryReceiptReference(captureCtx, fresh, result.Original, result.NativeReceipt)
+			reference, receiptErr := w.Store.PrimaryReceiptReference(recordCtx, fresh, result.Original, result.NativeReceipt)
 			if receiptErr == nil {
 				result.NativeEvidence = reference
 			}
@@ -292,10 +306,6 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 			}
 		}
 	}
-	// Cancellation must still record a terminal outcome. The storage grace is
-	// bounded and never resumes or replays native work.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)
-	defer cancel()
 	finished, e := w.Store.FinishNative(recordCtx, fresh, value.String(claim["id"]), result.Original, report, status, observations)
 	if e != nil {
 		return result, errors.Join(workErr, e)
@@ -310,7 +320,9 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 }
 
 func (w *ManagedWorker) stale(ctx context.Context, captured tasks.Capture, claim value.Map, result Outcome, cause error) (Outcome, error) {
-	err := w.Store.RetainStale(ctx, captured, value.String(claim["id"]), result.Original, result.Report, result.NativeReceipt)
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)
+	defer cancel()
+	err := w.Store.RetainStale(recordCtx, captured, value.String(claim["id"]), result.Original, result.Report, result.NativeReceipt)
 	result.Complete, result.State = false, "blocked"
 	result.Report = value.Merge(result.Report, value.Map{"complete": false, "freshness": "needs-refresh"})
 	return result, errors.Join(cause, err)
