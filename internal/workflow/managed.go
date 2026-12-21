@@ -647,11 +647,18 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 	}
 	var outputSchema value.Map
 	var outputVersion string
-	if execution["development_comparison_output"] == tasks.StructuredDevelopmentComparisonVersion {
-		if external != nil || execution["provider"] != string(agents.Claude) || !boundedDevelopmentComparison(request) || request.retainedCompletionCheck {
-			return nil, errors.New("structured comparison requires the bounded Claude comparison assignment")
+	if developmentComparisonPart(request) != "" && !request.retainedCompletionCheck && execution["development_comparison_output"] != tasks.StructuredComparisonPartVersion {
+		return nil, errors.New("managed comparison part requires its pinned structured SDK contract")
+	}
+	if version := value.String(execution["development_comparison_output"]); version == tasks.StructuredDevelopmentComparisonVersion || version == tasks.StructuredComparisonPartVersion {
+		provider := agents.Provider(value.String(execution["provider"]))
+		part := version == tasks.StructuredComparisonPartVersion
+		if external != nil || request.retainedCompletionCheck ||
+			part && (developmentComparisonPart(request) == "" || provider != agents.Claude && provider != agents.Codex) ||
+			!part && (provider != agents.Claude || !boundedDevelopmentComparison(request)) {
+			return nil, errors.New("structured comparison requires its bounded managed comparison assignment")
 		}
-		outputVersion = tasks.StructuredDevelopmentComparisonVersion
+		outputVersion = version
 		outputSchema, err = developmentComparisonOutputSchema(request)
 		if err != nil {
 			return nil, err

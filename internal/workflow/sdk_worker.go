@@ -94,7 +94,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	}
 	if usesBoundedDevelopmentComparison(request, provider) {
 		identity["development_comparison_delivery"] = developmentComparisonDeliveryVersion
-		if provider == agents.Claude && !request.retainedCompletionCheck {
+		if !request.retainedCompletionCheck && developmentComparisonPart(request) != "" && (provider == agents.Claude || provider == agents.Codex) {
+			identity["development_comparison_output"] = tasks.StructuredComparisonPartVersion
+		} else if provider == agents.Claude && !request.retainedCompletionCheck {
 			identity["development_comparison_output"] = tasks.StructuredDevelopmentComparisonVersion
 		}
 	}
@@ -263,7 +265,13 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 		return outcome, e
 	}
 	if request.nativeOutputSchema != nil {
-		output, err := tasks.NativeReceiptOutput(outcome.NativeReceipt, true)
+		var output []byte
+		var err error
+		if developmentComparisonPart(request) != "" {
+			output, err = tasks.NativeComparisonPartOutput(outcome.NativeReceipt)
+		} else {
+			output, err = tasks.NativeReceiptOutput(outcome.NativeReceipt, true)
+		}
 		if err != nil {
 			return outcome, err
 		}
@@ -272,7 +280,7 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 	if (w.BoundedContext || request.decisionAssessment) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
-	if (request.decisionDelivery != nil || publishedDevelopmentReviewer(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
+	if (request.decisionDelivery != nil || developmentComparisonPart(request) != "" || publishedDevelopmentReviewer(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("assignment output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	decode := request.decodeNativeReport
@@ -491,7 +499,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	if e != nil {
 		return agents.AgentConfig{}, "", e
 	}
-	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || publishedDevelopmentReviewer(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
+	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || developmentComparisonPart(request) != "" || publishedDevelopmentReviewer(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
 		err := boundAssignment(&cfg, preamble+string(prompt), cancel)
 		if errors.Is(err, errFreshWorkerContext) {
 			switch {

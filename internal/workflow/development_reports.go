@@ -22,7 +22,8 @@ func developmentAlternativesReviewer(request Request) bool {
 }
 
 func developmentComparisonGuide(request Request) string {
-	if request.BehaviorRole != "comparison" || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) {
+	if request.BehaviorRole != "comparison" || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) ||
+		developmentComparisonPart(request) == comparisonEvidencePart {
 		return ""
 	}
 	guide := " Each option must address the whole problem. Describe every requested phase, including any deferred repair, and preserve its required order and checkpoints. Apply this rubric to each complete design."
@@ -69,6 +70,16 @@ func developmentComparisonOutputSchema(request Request) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	if developmentComparisonPart(request) == comparisonEvidencePart {
+		schema := developmentCompletionOutputSchema()
+		fields := value.Obj(schema["properties"])
+		for _, key := range []string{"rubric", "target_revision", "options_binding_sha256"} {
+			fields[key] = exactComparisonString(request, key)
+		}
+		schema["required"] = slices.Sorted(maps.Keys(fields))
+		comparisonPartChecklist(fields)
+		return schema, nil
+	}
 	object := func(fields value.Map, required []string) value.Map {
 		return value.Map{"type": "object", "properties": fields, "required": required, "additionalProperties": false}
 	}
@@ -111,18 +122,43 @@ func developmentComparisonOutputSchema(request Request) (value.Map, error) {
 		"rubric":    text, "target_revision": text, "alternative_coverage": text,
 		"solutions": array(object(option, slices.Sorted(maps.Keys(option)))),
 	}
+	if developmentComparisonPart(request) == comparisonOptionsPart {
+		fields["rubric"] = exactComparisonString(request, "rubric")
+		fields["target_revision"] = exactComparisonString(request, "target_revision")
+		comparisonPartChecklist(fields)
+	}
 	return object(fields, slices.Sorted(maps.Keys(fields))), nil
+}
+
+func exactComparisonString(request Request, key string) value.Map {
+	return value.Map{"type": "string", "enum": []string{value.String(request.Inputs[key])}}
+}
+
+// Codex strict objects require all listed properties. Empty placeholders are
+// only for the fields irrelevant to the chosen checklist item status.
+func comparisonPartChecklist(fields value.Map) {
+	item := value.Obj(value.Obj(fields["checklist"])["items"])
+	item["required"] = []string{"id", "status", "evidence", "reason"}
+	properties := value.Obj(item["properties"])
+	properties["reason"] = value.Map{"type": "string", "description": "Use an empty string for completed items and a reason otherwise."}
 }
 
 // The ordinary alternatives report remains a raw SDK result. In particular,
 // assessments use arbitrary criterion names in their weights and anchors maps.
 // Keep the report shape and authoritative Go validators intact.
 func boundedDevelopmentReportGuide(request Request) string {
-	if request.decisionDelivery == nil || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) {
+	if (request.decisionDelivery == nil && developmentComparisonPart(request) == "") || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) {
 		return ""
 	}
+	if developmentComparisonPart(request) == comparisonEvidencePart {
+		return " Verify coverage, feasibility, ratings and material evidence. Report incomplete for unresolved material concerns. Copy rubric, target_revision and inputs.options_binding_sha256 exactly. Return the evidence checklist without replacing option fields. Keep both native outputs within 8 KiB."
+	}
 	if request.nativeOutputSchema != nil && boundedDevelopmentComparison(request) {
-		return " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 7 KiB including JSON keys, punctuation and escapes. Omit progress commentary and fences. " +
+		stage := ""
+		if developmentComparisonPart(request) == comparisonOptionsPart {
+			stage = " This stage owns all option fields and coverage. The evidence phase verifies that analysis. "
+		}
+		return stage + " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 7 KiB including JSON keys, punctuation and escapes. Omit progress commentary and fences. " +
 			"Use short source references or an exact option ID and field for completed checklist evidence. State each supporting fact in its primary field. Keep each distinct material finding once and use an empty findings array when all findings are already recorded. Keep summary and coverage brief. " +
 			"Keep all required option facts, scores, distinct material evidence and counterevidence, and any required verbatim design fields. Give a short supporting fact and reference for each score and feasibility finding. " +
 			"Copy rubric and target_revision exactly. Compare at least two distinct approaches, including smallest and alternative. Use ordered nonnegative LOC bounds and scores from 0 to 100. " +

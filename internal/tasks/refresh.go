@@ -60,13 +60,7 @@ func (s *Store) validateRefresh(m, entry value.Map, c Capture, cycle string) err
 	if err != nil {
 		return err
 	}
-	for _, snapshot := range []value.Map{a, b} {
-		delete(snapshot, "source_files")
-		delete(snapshot, "source_routes")
-		request := value.Obj(snapshot["request"])
-		delete(request, "inputs")
-	}
-	if !value.Equal(a, b) {
+	if !sameRefreshAssignment(old.Components, c.Components, a, b) {
 		return errors.New("refresh cannot change governing assignment, options, behavior or runtime controls")
 	}
 	oldComponents, newComponents := value.Clone(old.Components).(value.Map), value.Clone(c.Components).(value.Map)
@@ -97,6 +91,39 @@ func (s *Store) validateRefresh(m, entry value.Map, c Capture, cycle string) err
 	}
 	return nil
 }
+
+// sameRefreshAssignment compares the governing fields of freshly read snapshots.
+// The full schema is pinned in each immutable assignment. In the split
+// comparison it derives from the captured rubric and target, and for evidence
+// verification also the exact preceding receipt. Those inputs may move on an
+// authorized reassessment while the phase, output contract and provider govern.
+func sameRefreshAssignment(oldComponents, currentComponents, old, current value.Map) bool {
+	derivedSchema := hasDerivedComparisonSchema(oldComponents, old) && hasDerivedComparisonSchema(currentComponents, current)
+	for _, snapshot := range []value.Map{old, current} {
+		delete(snapshot, "source_files")
+		delete(snapshot, "source_routes")
+		delete(value.Obj(snapshot["request"]), "inputs")
+		if derivedSchema {
+			delete(value.Obj(snapshot["execution"]), "development_comparison_schema_sha256")
+		}
+	}
+	return value.Equal(old, current)
+}
+
+func hasDerivedComparisonSchema(components, snapshot value.Map) bool {
+	native := value.Obj(components["native_review"])
+	execution := value.Obj(snapshot["execution"])
+	request := value.Obj(snapshot["request"])
+	id := value.String(value.Obj(components["task"])["id"])
+	provider := execution["provider"]
+	return native["skill_version"] == StructuredComparisonPartVersion && value.Equal(native["schema"], 2) &&
+		native["required"] == true && request["role"] == "reviewer" && request["id"] == id &&
+		execution["development_comparison_output"] == StructuredComparisonPartVersion &&
+		(provider == "claude" || provider == "codex") &&
+		workflowHash.MatchString(value.String(execution["development_comparison_schema_sha256"])) &&
+		components["go_external_review"] == nil && validComparisonPartCapture(components)
+}
+
 func (s *Store) retainCapture(c Capture) (value.Map, error) {
 	raw, err := value.Canonical(c.Components)
 	if err != nil {

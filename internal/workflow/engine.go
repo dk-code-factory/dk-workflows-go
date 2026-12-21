@@ -64,6 +64,7 @@ type Request struct {
 	actionSources             func(context.Context, any) (any, error) // transient controller-only original source projection
 	sourceEffectObservation   func(context.Context) (value.Map, error)
 	originalComparison        bool
+	comparisonPart            string // Go-owned comparison option or evidence phase
 	development               *developmentAuthority
 	developmentClarifications []policies.Clarification
 	DecisionPolicies          *policies.Profile         `json:"decision_policy_profile,omitempty"`
