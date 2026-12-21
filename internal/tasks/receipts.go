@@ -123,8 +123,8 @@ func (s *Store) PrimaryReceiptReference(ctx context.Context, c Capture, original
 	}
 	version := value.Obj(c.Components["native_review"])["skill_version"]
 	ref, err := terminalReceiptReferencePath(ctx, path, value.String(value.Obj(c.Components["task"])["id"]), id, original, native, false, structuredNativeOutput(version))
-	if err == nil && version == StructuredDevelopmentComparisonVersion {
-		ref["output_contract"] = version
+	if receiptVersion := structuredReceiptVersion(version); err == nil && receiptVersion != "" {
+		ref["output_contract"] = receiptVersion
 	}
 	return ref, err
 }
@@ -158,27 +158,38 @@ func ValidateNativeReceiptOutput(ctx context.Context, loc storage.Locations, ass
 	if err != nil {
 		return nil, err
 	}
-	return NativeReceiptOutput(native, reference["output_contract"] == StructuredDevelopmentComparisonVersion)
+	return NativeReceiptOutput(native, structuredReceiptVersion(reference["output_contract"]) != "")
 }
 
 func validateNativeReceiptPath(ctx context.Context, path, assignment string, reference value.Map) (value.Map, error) {
-	structured := reference["output_contract"] == StructuredDevelopmentComparisonVersion
+	structured := structuredReceiptVersion(reference["output_contract"]) != ""
 	return validateTerminalReceiptPath(ctx, path, assignment, reference, false, structured)
 }
 
-func nativeReferenceFields(reference value.Map, comparison bool) bool {
+func nativeReferenceFields(reference value.Map, structuredVersion string) bool {
 	version, present := reference["output_contract"]
-	if comparison {
-		return len(reference) == 6 && version == StructuredDevelopmentComparisonVersion
+	if structuredVersion != "" {
+		return len(reference) == 6 && version == structuredVersion
 	}
 	return len(reference) == 5 && !present
 }
 
 func validateTerminalReceiptPath(ctx context.Context, path, assignment string, reference value.Map, failed, structured bool) (value.Map, error) {
 	id := value.String(reference["task_id"])
-	comparison := structured && reference["output_contract"] == StructuredDevelopmentComparisonVersion &&
-		structuredComparisonAssignment.MatchString(assignment)
-	if !nativeReferenceFields(reference, comparison) || reference["file"] != id+".json" || reference["assignment"] != assignment {
+	var version string
+	if structured {
+		switch reference["output_contract"] {
+		case StructuredDevelopmentComparisonVersion:
+			if structuredComparisonAssignment.MatchString(assignment) {
+				version = StructuredDevelopmentComparisonVersion
+			}
+		case StructuredInitialDevelopmentVersion:
+			if structuredImplementationAssignment(assignment) {
+				version = StructuredInitialDevelopmentVersion
+			}
+		}
+	}
+	if !nativeReferenceFields(reference, version) || reference["file"] != id+".json" || reference["assignment"] != assignment {
 		return nil, errors.New("missing or damaged original native receipt reference")
 	}
 	raw, result, err := readTerminalReceiptPath(ctx, path, assignment, id, failed)

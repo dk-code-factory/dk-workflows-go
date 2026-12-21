@@ -111,7 +111,7 @@ New managed CI requests use the trusted fixture paths as their repository
 decision scope. That scope includes the implementation, tests, CI workflow,
 module and fixture identity. Continue an existing request with its original
 saved workflow ID and pinned binary. Start a newly authorized request in a
-fresh evidence root to exercise the new reviewer contract and admission key.
+fresh evidence root to exercise the new workflow contract and admission key.
 Alternatives reviewers check requirements and planned test scope using source
 references and any retained evidence. The implementation still has to execute
 the selected test, and the driver still checks its receipt and current CI.
@@ -123,7 +123,11 @@ selected design alongside alternatives. A bounded later comparison receives
 its complete assigned rubric and can read the rest of the accepted assessment
 in bounded pages. For Claude, this comparison uses the SDK's structured result.
 The original receipt still retains the native text. Conflicting designs block
-implementation. Rejected responses stay in the original ledger.
+implementation. The first managed implementation receives the full design and
+stops at the explicit draft boundary. Iteration owns the label repair after
+the draft's failed CI round. A bounded first Claude implementation also uses
+the SDK's structured result and retains its original native text.
+Rejected responses stay in the original ledger.
 
 If the document refresh ends incomplete, keep the changed document in place.
 Reissue `--sources-changed` against the same cell to observe an already

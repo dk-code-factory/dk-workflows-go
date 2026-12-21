@@ -106,11 +106,11 @@ func (w *SDKWorker) retainedEvidence(ctx context.Context, request Request, out O
 	return reference, w.validateEvidence(ctx, request.ID, reference)
 }
 func (w *SDKWorker) validateEvidence(ctx context.Context, assignment string, reference value.Map) error {
-	result, err := tasks.ValidateNativeReceipt(ctx, w.Config.Locations, assignment, reference)
+	output, err := tasks.ValidateNativeReceiptOutput(ctx, w.Config.Locations, assignment, reference)
 	if err != nil {
 		return err
 	}
-	report, err := DecodeReport(value.String(result["text"]))
+	report, err := DecodeReport(string(output))
 	if err != nil {
 		return err
 	}

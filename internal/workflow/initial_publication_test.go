@@ -816,6 +816,10 @@ func newScopedDevelopmentReportFixture(t *testing.T) (*initialFixture, value.Map
 		if err != nil {
 			return err
 		}
+		catalog, err := store.Read("")
+		if err != nil || catalog.Coverage.Candidates["decision-00"] == "accepted" {
+			return err
+		}
 		source, err := store.Capture(ctx, decisions.Source{ID: "fixture-proof", Kind: "user", Author: "user:fixture", CheckedAt: "2026-12-15T00:00:00Z"}, []byte("fixture behavior"))
 		if err != nil {
 			return err
@@ -1458,6 +1462,9 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 						}
 						return agents.Response{Text: commentary + "{\"complete\":false}", Structured: raw}, nil
 					}
+					if id == x.f.id+"/implementation" && !value.Equal(native.Agent.OutputSchema, initialDevelopmentOutputSchema()) {
+						return agents.Response{}, errors.New("first Claude implementation lacks its structured output schema")
+					}
 					if native.Agent.OutputSchema != nil {
 						if strings.Contains(id, "/issue-alternatives/") {
 							return agents.Response{}, errors.New("structured comparison format escaped its assigned role")
@@ -1500,6 +1507,9 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 				return nil
 			}
 			x.f.semanticReport = func(id string, report value.Map) value.Map {
+				if tc.claude && id == x.f.id+"/implementation" {
+					report["summary"] = "Completed the selected first implementation."
+				}
 				if strings.HasSuffix(id, "/comparison-1") {
 					if tc.claude {
 						report["summary"] = "Compared both designs against the second rubric."

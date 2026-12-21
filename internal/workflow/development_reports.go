@@ -32,6 +32,24 @@ func developmentComparisonGuide(request Request) string {
 	return guide
 }
 
+func boundedInitialDevelopmentImplementation(request Request) bool {
+	return request.initialDevelopmentDraft && request.commitController != nil &&
+		request.ID == request.commitController.ID+"/implementation" && request.Role == "implementation" &&
+		request.Invocation.Skill == "" && request.decisionDelivery != nil && !request.retainedCompletionCheck
+}
+
+func initialDevelopmentOutputSchema() value.Map {
+	text := value.Map{"type": "string"}
+	texts := value.Map{"type": "array", "items": text}
+	check := value.Map{"type": "object", "additionalProperties": false, "required": []string{"id", "status"}, "properties": value.Map{
+		"id": text, "status": text, "evidence": texts, "reason": text,
+	}}
+	return value.Map{"type": "object", "additionalProperties": false, "required": []string{"complete", "summary", "findings", "evidence", "checklist"}, "properties": value.Map{
+		"complete": value.Map{"type": "boolean"}, "summary": text, "findings": texts, "evidence": texts,
+		"checklist": value.Map{"type": "array", "items": check},
+	}}
+}
+
 // The exact accepted rubric supplies the closed set of keys in both rating
 // maps. The schema only governs transport shape; Go still verifies the rubric
 // binding, sources, checklist and every scored option.
