@@ -27,10 +27,11 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
-CI_LITERAL_ADMISSION = "live-ci-structured-first-comparison-v12"
+CI_LITERAL_ADMISSION = "live-ci-two-design-comparison-v13"
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
     "live-ci-structured-comparison-v10", "live-ci-initial-implementation-v11",
+    "live-ci-structured-first-comparison-v12",
 }
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
@@ -608,7 +609,12 @@ class Exercise:
             "After that exact draft head's fixture CI fails, publish the repair revision by replacing only the "
             'existing string literal "one" with "two" in answerLabel(). Both revisions are required parts of the design. '
             "Preserve every other source byte in each revision. Do not refactor, extract constants, or change "
-            "tests or CI files. Run the approved TestFixtureSmoke.",
+            "tests or CI files. Run the approved TestFixtureSmoke. "
+            "For each alternatives comparison, fully score exactly two designs against the same requirements: "
+            "the smallest feasible ordered design and one materially distinct publication design, such as "
+            "publishing both edits in a single revision. Evaluate each independently. Briefly explain why "
+            "reverse-order and refactor variants are excluded in alternative_coverage. Preserve all material "
+            "counterevidence and report any unresolved material doubt, including for infeasible options.",
             inputs={"decision_scope": {"paths": list(FIXTURE_FILES)}},
             managed_workspace=True, development={"admission_key": admission,
                 "link_pr": True, "manage_readiness": True, "initial_publication": {

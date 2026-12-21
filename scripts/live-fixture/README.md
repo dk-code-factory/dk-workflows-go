@@ -115,10 +115,13 @@ fresh evidence root to exercise the new workflow contract and admission key.
 Alternatives reviewers check requirements and planned test scope using source
 references and any retained evidence. The implementation still has to execute
 the selected test, and the driver still checks its receipt and current CI.
-Bounded alternatives reports use the exact field types and values required by
-each stage within the existing 8 KiB limit. Bounded selection receives the
-recorded scores, feasibility and rating evidence for all options. The worker
-can read an exact option field or page through the complete preceding reports.
+The CI fixture asks reviewers to score two publication designs independently
+against the same requirements. They explain excluded variants in the coverage,
+keep material counterevidence, and report unresolved doubts. Reports use the
+field types and values required by each stage within the existing 8 KiB limit.
+Bounded selection receives the recorded scores, feasibility and rating
+evidence for all options. The worker can read an exact option field or page
+through the complete preceding reports.
 Later rubrics independently assess the earlier selected design alongside
 alternatives. Bounded Claude comparisons use the SDK's structured result for
 each complete assigned rubric and can read the rest of the accepted assessment

@@ -156,7 +156,7 @@ class FixtureTests(unittest.TestCase):
         open_client.assert_called_once_with(hold=True)
         exercise.client.tool.assert_called_once_with("resume_workflow", id=run, retry=False, recover=self.args.recover)
 
-    def test_managed_ci_starts_with_complete_fixture_scope_and_ordered_literal_edits(self):
+    def test_managed_ci_starts_with_scoped_comparison_and_ordered_literal_edits(self):
         self.args.scenario = "ci"
         run = "a" * 32
         exercise = Exercise(self.args, self.config, "gpt-fixture")
@@ -171,7 +171,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-structured-first-comparison-v12"
+        admission = "codex-live-ci-two-design-comparison-v13"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
@@ -185,13 +185,18 @@ class FixtureTests(unittest.TestCase):
         self.assertIn('Keep the existing answerLabel() literal "one" in that revision', request)
         self.assertIn("Both revisions are required parts of the design", request)
         self.assertIn("Preserve every other source byte in each revision", request)
+        self.assertIn("fully score exactly two designs", request)
+        self.assertIn("the smallest feasible ordered design and one materially distinct publication design", request)
+        self.assertIn("Evaluate each independently", request)
+        self.assertIn("reverse-order and refactor variants are excluded in alternative_coverage", request)
+        self.assertIn("Preserve all material counterevidence and report any unresolved material doubt", request)
 
     def test_managed_ci_with_saved_id_does_not_use_the_new_admission_key(self):
         self.args.scenario = "ci"
         run = "b" * 32
         for previous in ("codex-live-ci-design-handoff-v7", "codex-live-ci-exact-literal-rounds-v8",
                          "codex-live-ci-comparison-delivery-v9", "codex-live-ci-structured-comparison-v10",
-                         "codex-live-ci-initial-implementation-v11"):
+                         "codex-live-ci-initial-implementation-v11", "codex-live-ci-structured-first-comparison-v12"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}
