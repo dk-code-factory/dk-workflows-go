@@ -67,6 +67,9 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 			if contract := r.newCIDiagnosisContract(ciChild(request, value.String(record["task"])+"/diagnosis", "reviewer", "", nil)); contract != "" {
 				record["diagnosis_output"] = contract
 			}
+			if r.usesClaudeCIRepair(ciChild(request, value.String(record["task"])+"/implementation", "implementation", "", nil)) {
+				record["implementation_output"] = tasks.StructuredCIRepairImplementationVersion
+			}
 			rows[key] = record
 		}
 		if !value.Text(record["task"]) || record["head"] != snapshot["head"] || !value.Equal(record["workflows"], snapshot["workflows"]) {
@@ -74,6 +77,9 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 		}
 		if contract, present := record["diagnosis_output"]; present && contract != tasks.StructuredCIRepairDiagnosisVersion {
 			return errors.New("unsupported retained CI diagnosis output contract")
+		}
+		if contract, present := record["implementation_output"]; present && contract != tasks.StructuredCIRepairImplementationVersion {
+			return errors.New("unsupported retained CI implementation output contract")
 		}
 		record = value.Clone(record).(value.Map)
 		record["key"] = key
@@ -251,6 +257,9 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 	request.ciFailureRound = snapshot
 	child.commitController = &request
 	if native := value.Obj(record["implementation"]); native != nil {
+		if native["output_contract"] != record["implementation_output"] {
+			return errors.New("retained CI repair receipt does not match the reserved implementation output contract")
+		}
 		if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, child.ID, native); err != nil {
 			return err
 		}
@@ -320,6 +329,12 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			}
 		}
 		child.Inputs = value.Map{"ci_failure_evidence": evidence, "diagnosis": diagnosis.Report, "remote_format_patch": patch}
+		if record["implementation_output"] == tasks.StructuredCIRepairImplementationVersion {
+			child.structuredCIRepairImplementation = true
+			child = child.withControllerEvidence(ciDiagnosisEvidence, evidence).withControllerEvidence("diagnosis", diagnosis.Report)
+			child.Invocation.Instructions += ciRepairImplementationGuide
+			child.Validate = validateCompletedCIRepairReport
+		}
 		if patch != nil {
 			paths := []string{}
 			for _, effect := range patch.Effects {
@@ -333,7 +348,13 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			if pure {
 				child.Binding = &StageBinding{Paths: &paths}
 			}
+			validateReport := child.Validate
 			child.Validate = func(report value.Map) error {
+				if validateReport != nil {
+					if err := validateReport(report); err != nil {
+						return err
+					}
+				}
 				for _, effect := range patch.Effects {
 					data, mode, e := storageReadRepair(r.Directory, effect.Path)
 					if e != nil || mode != effect.Mode || value.Hash(data) != value.Hash([]byte(effect.Content)) {
@@ -348,7 +369,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			return errors.Join(e, errors.New("focused managed CI repair unfinished"))
 		}
 		request.commitImplementation = out.NativeEvidence
-		if len(request.commitImplementation) == 0 {
+		if len(request.commitImplementation) == 0 || request.commitImplementation["output_contract"] != record["implementation_output"] {
 			return errors.New("CI repair lacks immutable native implementation evidence")
 		}
 		if err = updateCIRepair(ctx, request, record, value.Map{"phase": "implemented", "implementation": out.NativeEvidence}); err != nil {
