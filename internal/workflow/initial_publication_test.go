@@ -1436,11 +1436,37 @@ func TestInitialPublicationDistinctScopedPushAndCreateAnswers(t *testing.T) {
 
 func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 	t.Parallel()
-	for _, conflict := range []bool{false, true} {
-		t.Run(fmt.Sprintf("conflict=%t", conflict), func(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		conflict, claude bool
+	}{
+		{name: "same-design"},
+		{name: "different-design", conflict: true},
+		{name: "structured-Claude", claude: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			x, _ := newScopedDevelopmentReportFixture(t)
 			x.f.multiscope = true
+			const commentary = "Finished the independent review.\n"
+			if tc.claude {
+				x.f.nativeModel = "claude-sonnet-fixture"
+				x.f.nativeResponse = func(id string, native agents.Request, raw []byte) (agents.Response, error) {
+					if strings.HasSuffix(id, "/comparison-1") {
+						if native.Agent.OutputSchema == nil || native.Agent.Provider != agents.Claude {
+							return agents.Response{}, errors.New("later Claude comparison lacks the structured output schema")
+						}
+						return agents.Response{Text: commentary + "{\"complete\":false}", Structured: raw}, nil
+					}
+					if native.Agent.OutputSchema != nil {
+						if strings.Contains(id, "/issue-alternatives/") {
+							return agents.Response{}, errors.New("structured comparison format escaped its assigned role")
+						}
+						return agents.Response{Text: string(raw), Structured: raw}, nil
+					}
+					return agents.Response{Text: string(raw)}, nil
+				}
+			}
 			x.f.inputs["earlier_selected_design"] = value.Map{"option_id": "user-supplied-lookalike"}
 			x.f.nativeCall = func(_ context.Context, id string, request agents.Request) error {
 				if !strings.Contains(id, "/issue-alternatives/comparison-") {
@@ -1475,6 +1501,9 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 			}
 			x.f.semanticReport = func(id string, report value.Map) value.Map {
 				if strings.HasSuffix(id, "/comparison-1") {
+					if tc.claude {
+						report["summary"] = "Compared both designs against the second rubric."
+					}
 					options := value.List(report["solutions"])
 					option := value.Obj(options[0])
 					handoff := value.Obj(value.Obj(x.f.observed[id]["inputs"])["earlier_selected_design"])
@@ -1483,7 +1512,7 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 					}
 					option["ratings"] = value.Map{"quality": 84}
 					option["rating_evidence"] = value.Map{"quality": "The secondary scope independently verifies the trade-off."}
-					if conflict {
+					if tc.conflict {
 						option["id"] = "different-design"
 						option["approach"] = "Replace the two-phase design with a one-phase migration."
 					}
@@ -1494,7 +1523,7 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if conflict {
+			if tc.conflict {
 				report := issueAlternativesReport(status)
 				if x.creates != 0 || x.f.calls[x.f.id+"/implementation"] != 0 ||
 					report["prerequisite"] != "selection" || !strings.Contains(value.String(report["reason"]), "designs conflict") {
@@ -1517,6 +1546,32 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 				option := value.Obj(value.List(compared["solutions"])[0])
 				if option["total"] != expected {
 					t.Errorf("rubric %s retained score %v, want %v", rubric, option["total"], expected)
+				}
+			}
+			if tc.claude {
+				ctx := context.Background()
+				stage := value.Obj(value.Obj(proof["stages"])["comparison-1"])
+				raw, err := x.f.last.Engine.Lifecycle.Outcome(value.Map{"result": stage["result"]})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var original Outcome
+				if err = decodeOutcome(raw, &original); err != nil {
+					t.Fatal(err)
+				}
+				receipt, err := tasks.ValidateNativeReceipt(ctx, x.f.loc, original.ID, original.NativeEvidence)
+				if err != nil || receipt["text"] != commentary+"{\"complete\":false}" ||
+					original.NativeEvidence["output_contract"] != tasks.StructuredDevelopmentComparisonVersion ||
+					!value.Equal(receipt["structured"], original.Report) {
+					t.Fatalf("development proof lost verified structured bytes or immutable native text: %v", err)
+				}
+				withoutContract := value.Clone(original.NativeEvidence).(value.Map)
+				delete(withoutContract, "output_contract")
+				if _, err := tasks.ValidateNativeReceipt(ctx, x.f.loc, original.ID, withoutContract); err == nil {
+					t.Fatal("retained structured evidence silently fell back to raw text")
+				}
+				if _, err := x.f.run(&tasks.Continuation{}); err != nil || x.creates != 1 || x.f.calls[original.ID] != 1 {
+					t.Fatalf("resuming the published proof did not reuse its exact structured comparison: %v", err)
 				}
 			}
 		})

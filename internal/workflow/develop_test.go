@@ -29,6 +29,7 @@ import (
 type issueAlternativeFixture struct {
 	nativeMu                           sync.Mutex
 	nativeCall                         func(context.Context, string, agents.Request) error
+	nativeResponse                     func(string, agents.Request, []byte) (agents.Response, error)
 	iterationOptions                   value.Map
 	validation                         *config.ValidationOptions
 	inputs                             value.Map
@@ -58,6 +59,7 @@ type issueAlternativeFixture struct {
 	closed                             chan error
 	multiscope                         bool
 	designA, winner, savedModel        string
+	nativeModel                        string
 	preparedModels                     map[string]string
 	move                               string
 	originless                         bool
@@ -215,6 +217,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			return nil, err
 		}
 		w := &SDKWorker{Provider: agents.Codex, Model: "gpt-fixture", Directory: in.Directory, Config: config.Loader{Locations: f.loc}, Repository: in.SelectedDevelopment.Repository}
+		if f.nativeModel != "" {
+			w.Model = f.nativeModel
+		}
 		w.OnResult = func(request Request, result agents.Result) error {
 			err := w.RecordResult(request, result)
 			if f.nativeResult != nil {
@@ -376,6 +381,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			report = completionFixtureReport(report)
 			raw, _ := value.Canonical(report)
 			returned = true
+			if f.nativeResponse != nil {
+				return f.nativeResponse(assignment, native, raw)
+			}
 			return agents.Response{Text: string(raw)}, nil
 		})
 		e := &Engine{Config: w.Config, Repository: w.Repository, Worker: w, Lifecycle: control, ExecutionIdentity: "offline development v1"}

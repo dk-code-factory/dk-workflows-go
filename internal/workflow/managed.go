@@ -17,6 +17,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 const recordGrace = 5 * time.Second
@@ -368,6 +369,9 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 		}
 	}
 	request.Checklist = value.Obj(spec["go_checklist"])
+	if schema := value.Obj(spec["go_development_comparison_schema"]); schema != nil {
+		request.nativeOutputSchema = schema
+	}
 	request.editAllowed = spec["go_source_write"] == true
 	request.editBaseline = value.Obj(spec["go_edit_baseline"])
 	captured, err := tasks.CaptureSpec(ctx, spec)
@@ -629,6 +633,17 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 			return nil, e
 		}
 	}
+	var comparisonSchema value.Map
+	if execution["development_comparison_output"] == tasks.StructuredDevelopmentComparisonVersion {
+		if external != nil || execution["provider"] != string(agents.Claude) || !boundedDevelopmentComparison(request) || request.retainedCompletionCheck {
+			return nil, errors.New("structured comparison requires the bounded Claude comparison assignment")
+		}
+		comparisonSchema, err = developmentComparisonOutputSchema(request)
+		if err != nil {
+			return nil, err
+		}
+		execution = value.Merge(execution, value.Map{"development_comparison_schema_sha256": value.MustDigest(comparisonSchema)})
+	}
 	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
 	settings := value.Map{}
 	behavior := value.Map{}
@@ -780,6 +795,10 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 	if external != nil {
 		spec["go_external_review"] = external
 		spec["native_review"] = value.Map{"schema": 2, "required": true, "skill_version": external["version"], "passes": external["passes"]}
+	}
+	if comparisonSchema != nil {
+		spec["go_development_comparison_schema"] = comparisonSchema
+		value.Obj(spec["native_review"])["skill_version"] = tasks.StructuredDevelopmentComparisonVersion
 	}
 	if d.Store.Subject["subject_kind"] == "repository" {
 		spec["subject_kind"] = "repository"

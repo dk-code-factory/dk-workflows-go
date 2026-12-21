@@ -537,11 +537,11 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 			if out.NativeEvidence == nil {
 				return errors.New("alternatives require original native terminal receipts")
 			}
-			native, err := tasks.ValidateNativeReceipt(ctx, r.Locations, out.ID, out.NativeEvidence)
+			output, err := tasks.ValidateNativeReceiptOutput(ctx, r.Locations, out.ID, out.NativeEvidence)
 			if err != nil {
 				return err
 			}
-			parsed, err := DecodeReport(value.String(native["text"]))
+			parsed, err := DecodeReport(string(output))
 			if err != nil || !value.Equal(parsed, out.Report) {
 				return errors.New("alternatives original differs from native semantic evidence")
 			}

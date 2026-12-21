@@ -91,6 +91,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	}
 	if boundedDevelopmentComparison(request) {
 		identity["development_comparison_delivery"] = developmentComparisonDeliveryVersion
+		if provider == agents.Claude && !request.retainedCompletionCheck {
+			identity["development_comparison_output"] = tasks.StructuredDevelopmentComparisonVersion
+		}
 	}
 	if developmentComparisonGuide(request) != "" {
 		identity["development_comparison_guide"] = developmentComparisonGuideVersion
