@@ -71,6 +71,12 @@ func structuredCommitAssessmentAssignment(assignment string) bool {
 	return ok && workflowID.MatchString(id)
 }
 
+func validComparisonPartCapture(components value.Map) bool {
+	return value.Obj(components["skill"])["identity"] == "dk-workflows:dk-issue-alternatives" &&
+		structuredComparisonPartAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) &&
+		value.Obj(components["go_external_review"]) == nil
+}
+
 var legacyReview = regexp.MustCompile(`(^|[-_:])review($|[-_:])`)
 
 func NativeContract(m value.Map) error {
@@ -141,9 +147,7 @@ func NativeRequired(components value.Map) (bool, error) {
 				value.Obj(components["go_external_review"]) != nil) {
 			return false, errors.New("structured comparison evidence requires a native managed issue-alternatives assignment")
 		}
-		if m["skill_version"] == StructuredComparisonPartVersion &&
-			(value.Obj(components["skill"])["identity"] != "dk-workflows:dk-issue-alternatives" ||
-				!structuredComparisonPartAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) || value.Obj(components["go_external_review"]) != nil) {
+		if m["skill_version"] == StructuredComparisonPartVersion && !validComparisonPartCapture(components) {
 			return false, errors.New("structured comparison part requires a native managed issue-alternatives assignment")
 		}
 		if m["skill_version"] == StructuredInitialDevelopmentVersion &&
