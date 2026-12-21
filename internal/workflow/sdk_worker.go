@@ -86,6 +86,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if developmentAlternativesReviewer(request) {
 		identity["development_alternatives_validation"] = developmentAlternativesValidationVersion
 	}
+	if boundedDevelopmentAssessment(request) {
+		identity["bounded_development_assessment"] = boundedDevelopmentAssessmentVersion
+	}
 	if boundedDevelopmentSelection(request) {
 		identity["development_selection_delivery"] = developmentSelectionDeliveryVersion
 	}
@@ -451,6 +454,9 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	}
 	if request.Checklist != nil {
 		payload["completion_checklist"] = request.Checklist
+		if boundedDevelopmentAssessment(request) {
+			payload["completion_checklist"] = assessmentChecklistPrompt(request.Checklist)
+		}
 		cfg.Instructions += " Include checklist as an array covering every completion_checklist item exactly once. Each completed item needs status completed and a nonempty evidence array of source/result references; unfinished items need status unfinished and a reason. complete must agree with every item. Checklist evidence never substitutes for native receipts, current CI, authorization or publication journals."
 	}
 	cfg.Instructions += developmentComparisonGuide(request)
@@ -458,10 +464,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	if request.nativeOutputSchema != nil && boundedInitialDevelopmentImplementation(request) {
 		cfg.Instructions += " Keep native text and the structured report within the 8 KiB (8192-byte) output limit each. Use concise source, edit and validation receipt references. Summarize any explicitly deferred work without claiming its execution. Report incomplete when required current-stage work or evidence is missing."
 	}
-	prompt, e := value.Canonical(payload)
-	if e != nil {
-		return agents.AgentConfig{}, "", e
-	}
+	preamble := ""
 	if request.Invocation.Skill != "" {
 		name := strings.SplitN(request.Invocation.Skill, ":", 2)
 		if len(name) != 2 {
@@ -474,25 +477,37 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		if nativeSkill != "" {
 			nativeName = nativeSkill
 		}
-		prompt = append([]byte("Use the installed "+nativeName+" skill only for this assigned leaf responsibility. Call read_assignment to read its SKILL.md before beginning. The Go controller already resolved configuration and bookkeeping.\n"), prompt...)
+		preamble = "Use the installed " + nativeName + " skill only for this assigned leaf responsibility. Call read_assignment to read its SKILL.md before beginning. The Go controller already resolved configuration and bookkeeping.\n"
+	}
+	prompt, e := value.Canonical(payload)
+	if e != nil {
+		return agents.AgentConfig{}, "", e
 	}
 	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
-		err := boundAssignment(&cfg, string(prompt), cancel)
-		if errors.Is(err, errFreshWorkerContext) && canPageInitialDevelopmentEvidence(request) {
-			if err := deliverInitialDevelopmentEvidence(request, &cfg, payload); err != nil {
+		err := boundAssignment(&cfg, preamble+string(prompt), cancel)
+		if errors.Is(err, errFreshWorkerContext) {
+			switch {
+			case canPageInitialDevelopmentEvidence(request):
+				if err := deliverInitialDevelopmentEvidence(request, &cfg, payload); err != nil {
+					return cfg, "", err
+				}
+			case boundedDevelopmentAssessment(request) && request.retainedCompletionCheck:
+				if err := deliverAssessmentCompletion(&cfg, payload); err != nil {
+					return cfg, "", err
+				}
+			default:
 				return cfg, "", err
 			}
-			// This controller assignment has no skill preamble.
 			prompt, err = value.Canonical(payload)
 			if err == nil {
-				err = boundAssignment(&cfg, string(prompt), cancel)
+				err = boundAssignment(&cfg, preamble+string(prompt), cancel)
 			}
 		}
 		if err != nil {
 			return cfg, "", err
 		}
 	}
-	return cfg, string(prompt), nil
+	return cfg, preamble + string(prompt), nil
 }
 
 // DecodeReport applies the same strict report contract as live leaf execution.
