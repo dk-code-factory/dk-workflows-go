@@ -307,6 +307,10 @@ func investigationResponseInstructions(phase string, structured bool) string {
 	if phase == "origins" || phase == "verify" || phase == "reconcile" {
 		phaseFields += " Use kind=contradiction only for two supported claims that cannot both hold for the same subject and applicable scope. State both incompatible claims and cite their exact proof handles. Different labels for compatible roles can both be correct. Use kind=intent for unresolved historical rationale and kind=boundary for uncertain applicability. Omit questions when the evidence is compatible and no material uncertainty remains."
 	}
+	switch phase {
+	case "discover", "maintenance", "origins", "verify", "reconcile", "boundary":
+		phaseFields += " The constraint is the behavior the decision actually requires within its scope. The unsafe_simplification is a contemplated change. The consequence describes what would happen if that change were made. A contradiction requires affirmative evidence for two incompatible claims about the same subject under the same conditions. A constraint and the predicted effect of changing it describe different conditions."
+	}
 	return format + " " + phaseFields
 }
 

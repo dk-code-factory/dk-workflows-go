@@ -1188,6 +1188,25 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 	}
 }
 
+func TestInvestigationDistinguishesConstraintFromChangingIt(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"discover", "maintenance", "origins", "verify", "reconcile", "boundary"} {
+		for _, structured := range []bool{false, true} {
+			instructions := investigationResponseInstructions(phase, structured)
+			for _, phrase := range []string{
+				"constraint is the behavior the decision actually requires within its scope",
+				"unsafe_simplification is a contemplated change",
+				"consequence describes what would happen if that change were made",
+				"affirmative evidence for two incompatible claims about the same subject under the same conditions",
+			} {
+				if !strings.Contains(instructions, phrase) {
+					t.Errorf("%s (structured=%t) lacks %q", phase, structured, phrase)
+				}
+			}
+		}
+	}
+}
+
 func TestBoundaryInvestigationPreservesLegacyReportFields(t *testing.T) {
 	t.Parallel()
 	const raw = `{"complete":true,"settled":false,"findings":[],"evidence":[]}`
