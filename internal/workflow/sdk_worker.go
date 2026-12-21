@@ -110,6 +110,12 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 			identity["commit_assessment_output"] = tasks.StructuredCommitAssessmentVersion
 		}
 	}
+	if publishedDevelopmentReviewer(request) {
+		identity["published_development_review"] = publishedDevelopmentReviewVersion
+		if provider == agents.Claude && !request.retainedCompletionCheck {
+			identity["published_development_review_output"] = tasks.StructuredPublishedDevelopmentReviewVersion
+		}
+	}
 	if developmentComparisonGuide(request) != "" {
 		identity["development_comparison_guide"] = developmentComparisonGuideVersion
 	}
@@ -266,7 +272,7 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 	if (w.BoundedContext || request.decisionAssessment) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
-	if (request.decisionDelivery != nil || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
+	if (request.decisionDelivery != nil || publishedDevelopmentReviewer(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("assignment output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	decode := request.decodeNativeReport
@@ -397,6 +403,8 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	instructions += " Mark incomplete when evidence is unavailable; do not invent independent work or execution evidence."
 	if commitAssessmentReviewer(request) {
 		instructions += commitAssessmentGuide(request)
+	} else if publishedDevelopmentReviewer(request) {
+		instructions += publishedDevelopmentReviewGuide(request)
 	} else if developmentAlternativesReviewer(request) {
 		instructions += " This is a read-only alternatives review. Check the assigned assessment, comparison or decision against the original requirements. The validation checklist item covers this source-based check: cite the applicable test scope from the original requirements, validation policy or test source, or cite genuine supplied execution evidence. For a completion-only check, inspect the retained review and its evidence without repeating it. Mark the item complete when its assigned review is done and explicitly report any actual test execution still deferred to the implementation or assigned validation-controller role. Do not run tests or invent receipts. Completing this review does not satisfy the later targeted test, current CI or readiness gates."
 	} else {
@@ -483,7 +491,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	if e != nil {
 		return agents.AgentConfig{}, "", e
 	}
-	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
+	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || publishedDevelopmentReviewer(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
 		err := boundAssignment(&cfg, preamble+string(prompt), cancel)
 		if errors.Is(err, errFreshWorkerContext) {
 			switch {

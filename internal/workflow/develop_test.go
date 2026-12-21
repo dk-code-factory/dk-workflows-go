@@ -379,6 +379,10 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 			}
 			report = completionFixtureReport(report)
+			structuredReview := value.Obj(inputs[publishedDevelopmentReviewInput]) != nil && native.Agent.OutputSchema != nil
+			if structuredReview && !value.Text(report["summary"]) {
+				report["summary"] = "Reviewed the exact draft head."
+			}
 			structuredSearch := payload["role"] == "repository-decision-semantic-search" && native.Agent.OutputSchema != nil
 			if structuredSearch {
 				report = value.Map{"complete": report["complete"], "matched_ids": report["matched_ids"]}
@@ -389,7 +393,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return f.nativeResponse(assignment, native, raw)
 			}
 			response = agents.Response{Text: string(raw)}
-			if structuredSearch {
+			if structuredSearch || structuredReview {
 				response.Structured = raw
 			}
 			return response, nil

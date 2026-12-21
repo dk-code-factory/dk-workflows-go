@@ -15,7 +15,7 @@ import (
 // the original control and budget owner; PR-native results keep their PR subject.
 // Its selected route, tasks, validation and finalizers run through the ordinary
 // engine, including unsupported-controller and native recovery boundaries.
-func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Request, original plugin.Input) (Outcome, error) {
+func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Request, original plugin.Input, requirements, proof value.Map) (Outcome, error) {
 	blocked := func(detail value.Map) Outcome {
 		return developmentBlocked(request, "iteration", value.Merge(value.Map{"pr": original.LinkedPR, "iteration_complete": false, "ready": false}, detail))
 	}
@@ -49,6 +49,13 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 	ctx, err = r.readinessValidationContext(ctx, request, original, pin)
 	if err != nil {
 		return blocked(nil), err
+	}
+	if original.Development != nil && original.Development.InitialPublication != nil && managesReadiness(original) {
+		review, err := r.publishedDevelopmentReview(request.ID, original.Request, requirements, proof)
+		if err != nil {
+			return blocked(nil), err
+		}
+		ctx = context.WithValue(ctx, publishedReviewKey{}, review)
 	}
 	workCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)

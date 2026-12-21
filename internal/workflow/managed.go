@@ -664,6 +664,15 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		outputSchema = commitAssessmentOutputSchema()
 		execution = value.Merge(execution, value.Map{"commit_assessment_schema_sha256": value.MustDigest(outputSchema)})
 	}
+	if execution["published_development_review_output"] == tasks.StructuredPublishedDevelopmentReviewVersion {
+		if outputSchema != nil || external != nil || !d.ReadOnly || !value.Text(d.Store.Subject["pr"]) ||
+			execution["provider"] != string(agents.Claude) || !publishedDevelopmentReviewer(request) || request.retainedCompletionCheck {
+			return nil, errors.New("structured development review requires the captured read-only published PR assignment")
+		}
+		outputVersion = tasks.StructuredPublishedDevelopmentReviewVersion
+		outputSchema = publishedDevelopmentReviewOutputSchema()
+		execution = value.Merge(execution, value.Map{"published_development_review_schema_sha256": value.MustDigest(outputSchema)})
+	}
 	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
 	settings := value.Map{}
 	behavior := value.Map{}

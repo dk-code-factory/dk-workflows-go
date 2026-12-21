@@ -798,7 +798,7 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 		if err != nil {
 			return Outcome{}, err
 		}
-		return r.continueDevelopmentIteration(ctx, request, original)
+		return r.continueDevelopmentIteration(ctx, request, original, requirements, proof)
 	}
 	if recovered, available, err := r.resumeInitialDevelopment(ctx, request, requirements, proof); available || err != nil {
 		return recovered, err
