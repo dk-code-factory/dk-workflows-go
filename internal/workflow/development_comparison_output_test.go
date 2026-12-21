@@ -20,6 +20,7 @@ func TestStructuredDevelopmentComparisonKeepsNativeAndGoAcceptance(t *testing.T)
 	for _, tc := range []struct {
 		name, failure string
 	}{
+		{"compact-complete", ""},
 		{"missing-structured-result", "invalid structured output"},
 		{"unexpected-rating-criterion", "invalid structured output"},
 		{"invalid-score", "evidence-backed integer ratings 0..100 required"},
@@ -55,10 +56,17 @@ func TestStructuredDevelopmentComparisonKeepsNativeAndGoAcceptance(t *testing.T)
 				withControllerEvidence("repository_decisions", value.Map{
 					"commitments": []any{}, "proof_source_fingerprint": value.MustDigest(request.decisionDelivery.sources),
 				})
+			first := issueSolution("first", "smallest", 90)
+			second := issueSolution("second", "alternative", 70)
+			first["rating_evidence"] = value.Map{"quality": "Preserves delimiter bytes (parser_test.go:18)."}
+			second["rating_evidence"] = value.Map{"quality": "Trims trailing delimiters (parser.go:41)."}
+			second["feasible"] = false
+			second["feasibility_reason"] = "Trims bytes that issue:7 requires preserving."
+			second["material_doubts"] = []any{"Legacy parser delimiter behavior is unverified (parser_test.go:18)."}
 			report := completionFixtureReport(value.Map{
-				"complete": true, "summary": "Reviewed both approaches.", "findings": []any{"Checked the constraint."},
+				"complete": true, "summary": "Compared delimiter handling.", "findings": []any{"Current tests omit legacy inputs."},
 				"rubric": "whole", "target_revision": target, "alternative_coverage": "Two plausible designs.",
-				"solutions": []any{issueSolution("first", "smallest", 90), issueSolution("second", "alternative", 70)},
+				"solutions": []any{first, second},
 				"evidence":  []any{"issue:7"},
 			})
 			valid, err := value.Canonical(report)
@@ -93,6 +101,22 @@ func TestStructuredDevelopmentComparisonKeepsNativeAndGoAcceptance(t *testing.T)
 			sdk.Backend = leafBackend(func(_ context.Context, invocation agents.Request) (agents.Response, error) {
 				if invocation.Agent.OutputSchema != nil {
 					primaries++
+					if tc.name == "compact-complete" {
+						instructions := invocation.Agent.Instructions
+						for _, phrase := range []string{"hard 8 KiB", "one short evidence reference when sufficient",
+							"State each supporting fact in its primary field", "distinct material evidence and counterevidence", "required verbatim design fields"} {
+							if !strings.Contains(instructions, phrase) {
+								t.Errorf("native instructions omit %q", phrase)
+							}
+						}
+						properties := value.Obj(value.Obj(invocation.Agent.OutputSchema)["properties"])
+						check := value.Obj(value.Obj(value.Obj(properties["checklist"])["items"])["properties"])
+						option := value.Obj(value.Obj(value.Obj(properties["solutions"])["items"])["properties"])
+						if !strings.Contains(value.String(value.Obj(check["evidence"])["description"]), "when sufficient") ||
+							!strings.Contains(value.String(value.Obj(option["rating_evidence"])["description"]), "For each criterion") {
+							t.Error("native schema omits the checklist or rating evidence guidance")
+						}
+					}
 					return native, nil
 				}
 				checks++
@@ -108,12 +132,17 @@ func TestStructuredDevelopmentComparisonKeepsNativeAndGoAcceptance(t *testing.T)
 					return definition.spec(ctx, r, filepath.Join(f.runtime, ".universal-runtime"))
 				}}
 			out, err := worker.Execute(ctx, request)
-			if out.Complete || primaries != 1 || checks != 0 ||
+			wantComplete := tc.name == "compact-complete"
+			if out.Complete != wantComplete || primaries != 1 || checks != 0 ||
+				wantComplete && err != nil ||
 				tc.failure != "" && (err == nil || !strings.Contains(err.Error(), tc.failure)) {
 				t.Fatalf("comparison acceptance or guard changed: complete=%t primary=%d completion=%d err=%v", out.Complete, primaries, checks, err)
 			}
 			if out.NativeReceipt["text"] != native.Text {
-				t.Fatal("failed or incomplete comparison lost its actual native text")
+				t.Fatal("comparison lost its actual native text")
+			}
+			if wantComplete && value.MustDigest(out.Report) != value.MustDigest(report) {
+				t.Fatal("accepted comparison lost material evidence or altered its native structured report")
 			}
 			if tc.name == "completion-only" {
 				out, err = worker.Execute(tasks.WithContinuation(ctx, tasks.Continuation{}), request)

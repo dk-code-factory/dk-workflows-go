@@ -89,17 +89,26 @@ func developmentComparisonOutputSchema(request Request) (value.Map, error) {
 		"complexity": integer, "intrusiveness": integer, "feasible": boolean, "recommended": boolean,
 		"material_doubts": value.Merge(texts, value.Map{"description": "Only unresolved materially relevant uncertainty, including for infeasible options. Use [] when none. A known missed requirement is a feasibility failure."}),
 		"evidence":        texts,
-		"ratings":         object(ratings, criteria), "rating_evidence": object(ratingEvidence, criteria),
+		"ratings":         object(ratings, criteria), "rating_evidence": value.Merge(object(ratingEvidence, criteria), value.Map{
+			"description": "For each criterion, give a short supporting fact and cite its source or the report field containing it.",
+		}),
 	}
 	for _, field := range []string{"approach", "components", "pros", "cons", "handled_edges", "unhandled_edges",
 		"complexity_reason", "intrusiveness_reason", "recommendation_reason"} {
 		option[field] = text
 	}
 	option["feasibility_reason"] = value.Map{"type": "string", "description": "Explain supported feasibility. Name confirmed conflicts with mandatory requirements here, even when the option has no material doubts."}
-	check := object(value.Map{"id": text, "status": text, "evidence": texts, "reason": text}, []string{"id", "status"})
+	checkEvidence := value.Merge(texts, value.Map{
+		"description": "Use one short evidence reference for a completed item when sufficient. Keep all distinct material support.",
+	})
+	check := object(value.Map{"id": text, "status": text, "evidence": checkEvidence, "reason": text}, []string{"id", "status"})
 	fields := value.Map{
-		"complete": boolean, "summary": text, "findings": texts, "evidence": texts, "checklist": array(check),
-		"rubric": text, "target_revision": text, "alternative_coverage": text,
+		"complete":  boolean,
+		"summary":   value.Merge(text, value.Map{"description": "One brief sentence summarizing the comparison."}),
+		"findings":  value.Merge(texts, value.Map{"description": "Distinct material findings; refer to facts already recorded elsewhere in the report."}),
+		"evidence":  value.Merge(texts, value.Map{"description": "Short source references; refer to excerpts where already recorded."}),
+		"checklist": array(check),
+		"rubric":    text, "target_revision": text, "alternative_coverage": text,
 		"solutions": array(object(option, slices.Sorted(maps.Keys(option)))),
 	}
 	return object(fields, slices.Sorted(maps.Keys(fields))), nil
@@ -113,7 +122,11 @@ func boundedDevelopmentReportGuide(request Request) string {
 		return ""
 	}
 	if request.nativeOutputSchema != nil && boundedDevelopmentComparison(request) {
-		return " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 4500 bytes. Omit progress commentary and fences. Use brief source references and avoid repeated prose. Copy rubric and target_revision exactly. Compare at least two distinct approaches, including smallest and alternative. Use ordered nonnegative LOC bounds and scores from 0 to 100. Cite evidence for each score and feasibility finding. Put known failures to meet mandatory requirements in feasibility_reason. Use material_doubts only for unresolved material uncertainty, even about infeasible options. Return [] if there is no such uncertainty. Go computes totals and selection. Report incomplete if material work or evidence is missing."
+		return " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 7 KiB including JSON keys, punctuation and escapes. Omit progress commentary and fences. " +
+			"Give each completed checklist item one short evidence reference when sufficient. State each supporting fact in its primary field and refer to it elsewhere by precise report field, source ID or path and line. Keep summary, findings and coverage brief. " +
+			"Keep all required option facts, scores, distinct material evidence and counterevidence, and any required verbatim design fields. Give a short supporting fact and reference for each score and feasibility finding. " +
+			"Copy rubric and target_revision exactly. Compare at least two distinct approaches, including smallest and alternative. Use ordered nonnegative LOC bounds and scores from 0 to 100. " +
+			"Put known failures to meet mandatory requirements in feasibility_reason. Use material_doubts only for unresolved material uncertainty, even about infeasible options. Return [] if there is no such uncertainty. Go computes totals and selection. Report incomplete if material work or evidence is missing."
 	}
 	var fields string
 	switch request.BehaviorRole {
