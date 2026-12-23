@@ -68,7 +68,7 @@ type Request struct {
 	sourceEffectObservation   func(context.Context) (value.Map, error)
 	originalComparison        bool
 	comparisonPart            string // Go-owned comparison option or evidence phase
-	compactOptionChecklist    bool   // Go-owned option-analysis checklist format
+	optionChecklist           string // Go-owned option-analysis checklist format
 	pageEarlierDesign         bool   // Go-owned delivery pin for the previous selected design
 	splitComparisonSelection  bool   // Go-owned selection from a receipt-bound split comparison
 	development               *developmentAuthority

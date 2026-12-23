@@ -24,7 +24,8 @@ const (
 	earlierDesignDeliveryControl = "go_development_earlier_design_delivery"
 	earlierDesignDeliveryVersion = 1
 	comparisonChecklistControl   = "go_development_comparison_checklist"
-	comparisonChecklistVersion   = "report-references-v1"
+	comparisonChecklistSingle    = "report-references-v1"
+	comparisonChecklistSubset    = "report-references-v2"
 )
 
 func developmentComparisonPart(request Request) string {
@@ -60,7 +61,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			if !value.Equal(saved, comparisonPartsVersion) || !supported {
 				return errors.New("retained managed comparison protocol is invalid or unsupported")
 			}
-			if mode, present := control[comparisonChecklistControl]; present && (mode != comparisonChecklistVersion || provider != agents.Claude) {
+			if mode, present := control[comparisonChecklistControl]; present && (!validComparisonChecklistMode(mode) || provider != agents.Claude) {
 				return errors.New("retained managed comparison checklist is invalid or unsupported")
 			}
 			version = comparisonPartsVersion
@@ -81,7 +82,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			control["go_development_comparison_protocol"] = version
 			control[earlierDesignDeliveryControl] = earlierDesignDeliveryVersion
 			if provider == agents.Claude {
-				control[comparisonChecklistControl] = comparisonChecklistVersion
+				control[comparisonChecklistControl] = comparisonChecklistSubset
 			}
 		}
 		return nil
@@ -115,29 +116,47 @@ var comparisonChecklistReferences = map[string][]string{
 	"deliverables": {"alternative_coverage", "solutions"},
 }
 
+func validComparisonChecklistMode(mode any) bool {
+	return mode == comparisonChecklistSingle || mode == comparisonChecklistSubset
+}
+
 // The option phase cites its own retained report fields. The independent
 // evidence phase still performs every checklist review with its own evidence.
-func validateComparisonChecklistReferences(report value.Map) error {
+func validateComparisonChecklistReferences(report value.Map, mode string) error {
+	if !validComparisonChecklistMode(mode) {
+		return errors.New("unsupported comparison checklist reference format")
+	}
 	if err := tasks.ValidateChecklistReport(tasks.CompletionChecklist(), report); err != nil {
 		return err
 	}
 	for _, raw := range value.List(report["checklist"]) {
 		item := value.Obj(raw)
 		id, refs := value.String(item["id"]), value.List(item["evidence"])
-		if len(refs) != 1 || item["reason"] != "" || !slices.Contains(comparisonChecklistReferences[id], value.String(refs[0])) {
+		allowed := comparisonChecklistReferences[id]
+		if mode == comparisonChecklistSingle && (len(refs) != 1 || item["reason"] != "" || !slices.Contains(allowed, value.String(refs[0]))) {
 			return fmt.Errorf("comparison checklist %s requires one allowed report field reference", id)
 		}
-		field := value.String(refs[0])
-		if field == "alternative_coverage" && value.Text(report[field]) {
-			continue
+		if _, hasReason := item["reason"]; mode == comparisonChecklistSubset && (len(refs) > len(allowed) || hasReason) {
+			return fmt.Errorf("comparison checklist %s requires only allowed distinct report field references", id)
 		}
-		if len(value.List(report[field])) == 0 {
-			return fmt.Errorf("comparison checklist %s references missing or empty %s", id, field)
-		}
-		if field == "evidence" || field == "findings" {
-			for _, proof := range value.List(report[field]) {
-				if !value.Text(proof) {
-					return fmt.Errorf("comparison checklist %s references invalid %s", id, field)
+		seen := map[string]bool{}
+		for _, ref := range refs {
+			field := value.String(ref)
+			if seen[field] || !slices.Contains(allowed, field) {
+				return fmt.Errorf("comparison checklist %s contains an unknown or duplicate report field reference", id)
+			}
+			seen[field] = true
+			if field == "alternative_coverage" && value.Text(report[field]) {
+				continue
+			}
+			if len(value.List(report[field])) == 0 {
+				return fmt.Errorf("comparison checklist %s references missing or empty %s", id, field)
+			}
+			if field == "evidence" || field == "findings" {
+				for _, proof := range value.List(report[field]) {
+					if !value.Text(proof) {
+						return fmt.Errorf("comparison checklist %s references invalid %s", id, field)
+					}
 				}
 			}
 		}
@@ -189,7 +208,7 @@ func combineComparisonParts(analysis, verification value.Map) value.Map {
 func validDevelopmentProofVersion(proof value.Map) bool {
 	mode, present := proof["comparison_checklist"]
 	return value.Equal(proof["version"], 1) && !present || value.Equal(proof["version"], comparisonPartsVersion) &&
-		(!present || mode == comparisonChecklistVersion) &&
+		(!present || validComparisonChecklistMode(mode)) &&
 		comparisonReceiptDigest.MatchString(value.String(proof["comparison_settings_sha256"]))
 }
 
@@ -206,8 +225,8 @@ func scopedDevelopmentComparison(proof, assessment value.Map, rubric string, ana
 	case 1:
 		return alternatives.AssessedComparison(analysis.Report, assessment, rubric, target, false)
 	case comparisonPartsVersion:
-		if proof["comparison_checklist"] == comparisonChecklistVersion {
-			if err := validateComparisonChecklistReferences(analysis.Report); err != nil {
+		if mode, present := proof["comparison_checklist"]; present {
+			if err := validateComparisonChecklistReferences(analysis.Report, value.String(mode)); err != nil {
 				return nil, err
 			}
 		}

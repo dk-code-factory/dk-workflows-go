@@ -193,16 +193,16 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		return Outcome{}, err
 	}
 	proof := value.Map{"version": version, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
-	var compactOptionChecklist bool
+	var optionChecklist string
 	if version == comparisonPartsVersion {
 		proof["comparison_settings_sha256"] = value.MustDigest(settings.Options)
 		if err := r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
 			mode, present := control[comparisonChecklistControl]
-			if (present && mode != comparisonChecklistVersion) || (prior != nil && prior["comparison_checklist"] != mode) {
+			if (present && !validComparisonChecklistMode(mode)) || (prior != nil && prior["comparison_checklist"] != mode) {
 				return errors.New("retained managed comparison checklist changed")
 			}
-			compactOptionChecklist = present
 			if present {
+				optionChecklist = value.String(mode)
 				proof["comparison_checklist"] = mode
 			}
 			return nil
@@ -246,7 +246,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 					withControllerEvidence("options_binding", data["options_binding"])
 			} else if version == comparisonPartsVersion {
 				child.comparisonPart = comparisonOptionsPart
-				child.compactOptionChecklist = compactOptionChecklist
+				child.optionChecklist = optionChecklist
 				if previous := data["earlier_selected_design"]; pageEarlierDesign && previous != nil {
 					child.pageEarlierDesign = true
 					child = child.withControllerEvidence("earlier_selected_design", previous)
@@ -312,8 +312,8 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			instruction = "Compare all whole-problem options together using the assigned rubric. Record each required phase, material option facts and proof, and coverage. Complete the checklist for option analysis. Do not implement or select."
 		}
 		comparison, err := stage(name, instruction, comparisonInputs, func(report value.Map) error {
-			if compactOptionChecklist {
-				if err := validateComparisonChecklistReferences(report); err != nil {
+			if optionChecklist != "" {
+				if err := validateComparisonChecklistReferences(report, optionChecklist); err != nil {
 					return err
 				}
 			}

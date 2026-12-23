@@ -660,7 +660,7 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 			!part && (provider != agents.Claude || !boundedDevelopmentComparison(request)) {
 			return nil, errors.New("structured comparison requires its bounded managed comparison assignment")
 		}
-		if request.compactOptionChecklist && (provider != agents.Claude || developmentComparisonPart(request) != comparisonOptionsPart) {
+		if request.optionChecklist != "" && (provider != agents.Claude || developmentComparisonPart(request) != comparisonOptionsPart || !validComparisonChecklistMode(request.optionChecklist)) {
 			return nil, errors.New("compact comparison checklist requires a managed Claude option assignment")
 		}
 		outputVersion = version
