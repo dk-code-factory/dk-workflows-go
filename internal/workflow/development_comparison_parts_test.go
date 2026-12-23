@@ -426,6 +426,10 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 			if enabled, err := r.earlierDesignDelivery(ctx, want); err != nil || enabled != fixture.new {
 				t.Fatalf("reopened assessment changed its earlier design delivery: %v, %v", enabled, err)
 			}
+			if guidance, err := r.publishedReviewGuidance(ctx); err != nil ||
+				(guidance == publishedReviewCurrentBlockersVersion) != fixture.new {
+				t.Fatalf("reopened assessment changed its published review guidance: %q, %v", guidance, err)
+			}
 		})
 	}
 }

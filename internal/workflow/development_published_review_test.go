@@ -20,9 +20,18 @@ import (
 
 func TestPublishedDevelopmentReviewerUsesApprovedStageAndReadOnlyValidation(t *testing.T) {
 	t.Parallel()
-	for _, provider := range []agents.Provider{agents.Claude, agents.Codex} {
-		t.Run(string(provider), func(t *testing.T) {
+	for _, fixture := range []struct {
+		name     string
+		provider agents.Provider
+		concern  bool
+	}{
+		{name: "claude", provider: agents.Claude},
+		{name: "codex", provider: agents.Codex},
+		{name: "claude-current-concern", provider: agents.Claude, concern: true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
+			provider := fixture.provider
 			ctx := context.Background()
 			x := smallFixFixture(t, "ci")
 			x.ci = func(head string) ([]any, []any, []any) {
@@ -62,9 +71,20 @@ func TestPublishedDevelopmentReviewerUsesApprovedStageAndReadOnlyValidation(t *t
 						return agents.Response{}, errors.New("native reviewer lost the approved stage, criterion or exact design")
 					}
 					if (native.Agent.OutputSchema != nil) != (provider == agents.Claude) ||
+						approved["guidance"] != publishedReviewCurrentBlockersVersion ||
 						!strings.Contains(native.Agent.Instructions, "no validation execution or refresh capability") ||
-						!strings.Contains(native.Agent.Instructions, "never substitutes for required selected tests, current-head CI or readiness") {
+						!strings.Contains(native.Agent.Instructions, "never substitutes for required selected tests, current-head CI or readiness") ||
+						!strings.Contains(native.Agent.Instructions, "Return empty concerns and blockers arrays when no current barrier remains") ||
+						!strings.Contains(native.Agent.Instructions, "later test, CI and readiness checkpoints in evidence") {
 						return agents.Response{}, errors.New("native reviewer received the wrong format or validation duty")
+					}
+					if provider == agents.Claude {
+						properties := value.Obj(value.Obj(native.Agent.OutputSchema)["properties"])
+						for _, field := range []string{"blockers", "concerns"} {
+							if !strings.Contains(value.String(value.Obj(properties[field])["description"]), "assigned published head") {
+								return agents.Response{}, fmt.Errorf("native structured %s lacks current review scope", field)
+							}
+						}
 					}
 					found := map[string]bool{}
 					for _, tool := range native.Agent.Tools {
@@ -84,6 +104,12 @@ func TestPublishedDevelopmentReviewerUsesApprovedStageAndReadOnlyValidation(t *t
 						return agents.Response{}, err
 					}
 					report["summary"] = "Reviewed original staged scope."
+					report["evidence"] = []any{"The current staged change follows the approved plan; the next CI checkpoint is pending."}
+					report["concerns"], report["blockers"] = []any{}, []any{}
+					if fixture.concern {
+						// Even a report marked complete cannot clear a concern.
+						report["concerns"] = []any{"Cannot verify the changed source against a current governing requirement."}
+					}
 					if provider == agents.Claude {
 						raw, err = value.Canonical(report)
 						return agents.Response{Text: commentary, Structured: raw}, err
@@ -112,7 +138,12 @@ func TestPublishedDevelopmentReviewerUsesApprovedStageAndReadOnlyValidation(t *t
 				return agents.Response{Text: string(raw)}, nil
 			}
 			state, err := f.run(nil)
-			if err != nil || draft.ready != 1 || x.creates != 1 || reviewID == "" || f.calls[reviewID] != 1 {
+			if fixture.concern {
+				if err != nil || state["state"] != "blocked" || draft.ready != 0 || x.creates != 1 ||
+					reviewID == "" || f.calls[reviewID] != 1 || !strings.Contains(value.String(state["error"]), "unresolved concerns prevent fix cycle completion") {
+					t.Fatalf("a genuine published review concern did not block readiness: %s, %v, %v", reviewID, state["error"], err)
+				}
+			} else if err != nil || draft.ready != 1 || x.creates != 1 || reviewID == "" || f.calls[reviewID] != 1 {
 				t.Fatalf("expected one reviewed draft and normal readiness: %s, %v, %v", reviewID, state["error"], err)
 			}
 			store := f.last.Effects
@@ -354,6 +385,13 @@ func TestPublishedReviewRequiresVerifiedHeadAndOriginalProof(t *testing.T) {
 	if err != nil || !publishedDevelopmentReviewer(prepared) || value.Obj(prepared.Inputs[publishedDevelopmentReviewInput])["head"] != "current-head" {
 		t.Fatal("exact current head and retained proof did not establish reviewer scope", err)
 	}
+	if publishedReviewCurrentBlockers(prepared) || strings.Contains(publishedDevelopmentReviewGuide(prepared), "Return empty concerns") {
+		t.Fatal("legacy captured review unexpectedly received new guidance")
+	}
+	oldProperties := value.Obj(publishedDevelopmentReviewOutputSchema(prepared)["properties"])
+	if value.Obj(oldProperties["concerns"])["description"] != nil || value.Obj(oldProperties["blockers"])["description"] != nil {
+		t.Fatal("legacy captured review's output schema changed")
+	}
 	request = request.withControllerEvidence("head", "different-head")
 	if _, err = bindPublishedDevelopmentReview(ctx, request); err == nil {
 		t.Fatal("a changed head was accepted as the retained reviewed head")
@@ -365,9 +403,9 @@ func TestPublishedDevelopmentReviewNativeCapAndActionableFinding(t *testing.T) {
 	for _, outcome := range []string{"actionable-finding", "both-caps-raw", "both-caps-structured", "missing-structured"} {
 		t.Run(outcome, func(t *testing.T) {
 			f := newNativeContinuationFixture(t)
-			request := Request{ID: f.id + "/pr-iteration/own_pr/0", Role: "reviewer",
-				Checklist: tasks.CompletionChecklist(), nativeOutputSchema: publishedDevelopmentReviewOutputSchema()}
+			request := Request{ID: f.id + "/pr-iteration/own_pr/0", Role: "reviewer", Checklist: tasks.CompletionChecklist()}
 			request = request.withControllerEvidence(publishedDevelopmentReviewInput, value.Map{"head": "owned-test-head"})
+			request.nativeOutputSchema = publishedDevelopmentReviewOutputSchema(request)
 			finding := value.Map{"description": "Unrelated parser bytes changed.", "path": "parser.go", "line": 4,
 				"details": []string{"Unexpected newline."}, "evidence": []string{"parser.go:4"}}
 			report := completionFixtureReport(value.Map{"complete": true, "summary": "Found unexpected source change.",

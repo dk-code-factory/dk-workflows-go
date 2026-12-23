@@ -51,7 +51,7 @@ func (r *Runtime) continueDevelopmentIteration(ctx context.Context, request Requ
 		return blocked(nil), err
 	}
 	if original.Development != nil && original.Development.InitialPublication != nil && managesReadiness(original) {
-		review, err := r.publishedDevelopmentReview(request.ID, original.Request, requirements, proof)
+		review, err := r.publishedDevelopmentReview(ctx, request.ID, original.Request, requirements, proof)
 		if err != nil {
 			return blocked(nil), err
 		}
