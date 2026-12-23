@@ -66,6 +66,7 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 			record = value.Map{"task": a.ID + "/ci-repair/" + key, "head": snapshot["head"], "workflows": snapshot["workflows"], "phase": "reserved"}
 			if contract := r.newCIDiagnosisContract(ciChild(request, value.String(record["task"])+"/diagnosis", "reviewer", "", nil)); contract != "" {
 				record["diagnosis_output"] = contract
+				record["diagnosis_guidance"] = ciDiagnosisCurrentBlockersVersion
 			}
 			if r.usesClaudeCIRepair(ciChild(request, value.String(record["task"])+"/implementation", "implementation", "", nil)) {
 				record["implementation_output"] = tasks.StructuredCIRepairImplementationVersion
@@ -77,6 +78,10 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 		}
 		if contract, present := record["diagnosis_output"]; present && contract != tasks.StructuredCIRepairDiagnosisVersion {
 			return errors.New("unsupported retained CI diagnosis output contract")
+		}
+		if guidance, present := record["diagnosis_guidance"]; present &&
+			(guidance != ciDiagnosisCurrentBlockersVersion || record["diagnosis_output"] != tasks.StructuredCIRepairDiagnosisVersion) {
+			return errors.New("unsupported retained CI diagnosis guidance")
 		}
 		if contract, present := record["implementation_output"]; present && contract != tasks.StructuredCIRepairImplementationVersion {
 			return errors.New("unsupported retained CI implementation output contract")
@@ -285,7 +290,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		}
 		diagnose := ciChild(request, task+"/diagnosis", "reviewer", "Classify EVERY supplied failed check as code, format, rerun (concrete transient infrastructure evidence only), or unknown. Return diagnoses [{name,kind,reason,named_failures:[exact test/step/failure names],references:[supplied log_ref/artifact ref]}], concerns, evidence and checklist. Missing/truncated decisive evidence and unknown failures remain incomplete. A flake claim never waives a check. Do not edit or coordinate.", value.Map{"ci_failure_evidence": evidence})
 		if structuredDiagnosis {
-			diagnose, e = r.bindCIDiagnosis(ctx, diagnose, request, evidence)
+			diagnose, e = r.bindCIDiagnosis(ctx, diagnose, request, evidence, record["diagnosis_guidance"] == ciDiagnosisCurrentBlockersVersion)
 			if e != nil {
 				return e
 			}
