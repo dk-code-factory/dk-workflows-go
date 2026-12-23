@@ -8,11 +8,51 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
+
+func TestCIRepairCommitPurposeRequiresExactControllerEvidence(t *testing.T) {
+	t.Parallel()
+	original := tasks.ID()
+	evidence := value.Map{"origin": value.Map{"request": original}, "proof": value.Map{"request": original}}
+	authority := &developmentAuthority{
+		ID: original, Evidence: value.MustDigest(evidence), Control: &tasks.Workflow{},
+		Original: plugin.Input{SelectedDevelopment: &plugin.DevelopmentAdmission{}},
+		Current:  func(context.Context) error { return nil },
+	}
+	r := &Runtime{}
+	for _, test := range []struct {
+		name string
+		bind bool
+		edit bool
+	}{
+		{name: "lookalike without controller proof"},
+		{name: "tampered after controller proof", bind: true, edit: true},
+		{name: "different proof even when controller bound", bind: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			forged := value.Merge(evidence, value.Map{"proof": value.Map{"request": "other"}})
+			if test.edit {
+				forged = value.Merge(evidence, nil)
+			}
+			request := Request{development: authority, Inputs: value.Map{"development_alternatives": forged}}
+			if test.bind {
+				request = request.withControllerEvidence("development_alternatives", forged)
+			}
+			if test.edit {
+				value.Obj(request.Inputs["development_alternatives"])["origin"] = value.Map{"request": "other"}
+			}
+			if got, err := r.ciRepairCommitPurpose(context.Background(), request); err == nil || got != nil {
+				t.Fatalf("manufactured purpose was accepted: %v, %v", got, err)
+			}
+		})
+	}
+}
 
 func TestCommitAssessmentReviewsOnlyCitedImplementationValidation(t *testing.T) {
 	t.Parallel()
@@ -190,10 +230,14 @@ func TestCIRepairCommitAssessmentRequiresBoundedOriginalStructuredOutput(t *test
 			request := Request{ID: tasks.ID() + "/ci-repair/" + strings.Repeat("c", 64) + "/commit-preparation", Role: "reviewer", commitAssessment: true,
 				Inputs: value.Map{"whole_series": series, "workspace": before}, Invocation: config.Invocation{Skill: commitAssessmentSkill},
 				Checklist: tasks.CompletionChecklist(), nativeOutputSchema: commitAssessmentOutputSchema()}
-			request, err := bindCIRepairCommitReview(request, Request{ciFailureRound: value.Map{"head": head, "workflows": []any{value.Map{"run_id": 11, "attempt": 1}}}},
+			request, err := (&Runtime{}).bindCIRepairCommitReview(ctx, request, Request{ciFailureRound: value.Map{"head": head, "workflows": []any{value.Map{"run_id": 11, "attempt": 1}}}},
 				head, before, series)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if strings.Contains(commitAssessmentGuide(request), "post_failure_purpose") ||
+				value.Obj(request.Inputs[ciRepairCommitReviewInput])["guidance"] != nil {
+				t.Fatal("retained typed repair received new review guidance")
 			}
 			groups := []gitstate.CommitGroup{{Paths: []string{"answer.go"}, Message: "Repair the exact fixture label"}}
 			report := completionFixtureReport(value.Map{"complete": true, "summary": "Reviewed the owned repair.", "findings": []any{},

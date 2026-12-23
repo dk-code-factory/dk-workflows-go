@@ -26,9 +26,23 @@ type publishedReview struct {
 }
 
 func (r *Runtime) publishedDevelopmentReview(ctx context.Context, id, original string, requirements, proof value.Map) (publishedReview, error) {
+	evidence, err := r.publishedReviewPurpose(id, original, requirements, proof)
+	if err != nil {
+		return publishedReview{}, err
+	}
+	guidance, err := r.publishedReviewGuidance(ctx)
+	if err != nil {
+		return publishedReview{}, err
+	}
+	return publishedReview{id: id, proof: value.MustDigest(proof), guidance: guidance, evidence: evidence}, nil
+}
+
+// publishedReviewPurpose reads the admitted requirements and one exact verified
+// design for a read-only review. The caller authenticates the alternatives.
+func (r *Runtime) publishedReviewPurpose(id, original string, requirements, proof value.Map) (value.Map, error) {
 	scopes := slices.Sorted(maps.Keys(value.Obj(proof["choices"])))
 	if len(scopes) == 0 || proof["request"] != id || proof["requirements"] != value.MustDigest(requirements) {
-		return publishedReview{}, errors.New("published review requires the original approved requirements and design")
+		return nil, errors.New("published review requires the original approved requirements and design")
 	}
 	// The retained alternatives verifier already requires exact design equality
 	// across rubrics. Read one verified choice rather than delivering it twice.
@@ -36,21 +50,17 @@ func (r *Runtime) publishedDevelopmentReview(ctx context.Context, id, original s
 	choice := value.String(value.Obj(proof["choices"])[scope])
 	comparison, err := r.developmentComparison(proof, scope)
 	if err != nil {
-		return publishedReview{}, err
+		return nil, err
 	}
 	design, err := developmentMaterialDesign(comparison, choice)
 	if err != nil {
-		return publishedReview{}, err
+		return nil, err
 	}
 	evidence := value.Map{"requirements": requirements, "selected_design": design}
 	if requirements["text"] != original {
 		evidence["original_request"] = original
 	}
-	guidance, err := r.publishedReviewGuidance(ctx)
-	if err != nil {
-		return publishedReview{}, err
-	}
-	return publishedReview{id: id, proof: value.MustDigest(proof), guidance: guidance, evidence: evidence}, nil
+	return evidence, nil
 }
 
 func (r *Runtime) publishedReviewGuidance(ctx context.Context) (string, error) {
