@@ -273,7 +273,7 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 // Keep the original predecessors in the durable request and scoring gate.
 // The native worker gets their exact selection inputs and may read the complete
 // captured reports without accessing other work, the catalog or live sources.
-func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, payload value.Map) error {
+func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, payload value.Map, completionOverflow bool) error {
 	inputs := maps.Clone(value.Obj(payload["inputs"]))
 	records, references := map[string][]byte{}, value.Map{}
 	version := selectionDeliveryVersion(request)
@@ -336,8 +336,37 @@ func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, paylo
 	if err := finalizeAlternativesReportInputs(request, payload, inputs, references, version); err != nil {
 		return err
 	}
+	if completionOverflow {
+		if !focused || !request.retainedCompletionCheck {
+			return errors.New("selection completion delivery requires a retained automatic selection")
+		}
+		const name = "primary_report"
+		original := value.Obj(request.Inputs[name])
+		if original == nil || !comparisonReceiptDigest.MatchString(value.String(request.Inputs["primary_result"])) {
+			return errors.New("selection completion requires an exact retained primary report")
+		}
+		data, err := value.Canonical(original)
+		if err != nil {
+			return err
+		}
+		inline := selectionReportFields(original, []string{"checklist", "choice", "complete", "confident", "mode", "rejection_reasons", "rejected_alternatives"})
+		evidence, err := value.Canonical(selectionReportFields(original, []string{"evidence", "findings"}))
+		if err != nil {
+			return err
+		}
+		inputs[name], records[name], references[name] = inline, data, alternativesReportReference(original, inline, data)
+		views[name] = alternativesReportView{data: evidence, representation: "primary_selection_evidence"}
+		primary := value.Obj(inputs["primary_assignment"])
+		if configured := primary["configured_options"]; configured != nil && value.Equal(configured, payload["options"]) {
+			primary["configured_options"] = value.Map{"delivery_reference": "options"}
+		}
+		cfg.Instructions += " The retained primary selection and original checklist are inline. Use primary_report with the assigned report reader for exact additional evidence or fields."
+	}
 	if err := addAlternativesReportReader(cfg, records, views); err != nil {
 		return err
+	}
+	if completionOverflow {
+		return nil // The usual selection instructions are already present.
 	}
 	if focused {
 		cfg.Instructions += " Use the inline Go scores, rubric, anchors, rating evidence, feasibility and doubts. Follow delivery_reference for duplicate text. Check any material gaps with an exact report read. The default report read gives recorded findings and source references; use option_id and field for other detail, or raw=true when the full captured report matters. Follow next_offset. Evidence grants no action authority."

@@ -11,6 +11,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -186,6 +187,94 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 	checkDelivery(focused)
 	check.splitComparisonSelection = true
 	checkDelivery(check)
+	agent, wire, err := worker.Prepare(ctx, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small, err := value.Object([]byte(wire[strings.IndexByte(wire, '{'):]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !value.Equal(value.Obj(small["inputs"])["primary_report"], check.Inputs["primary_report"]) {
+		t.Fatal("under-budget completion did not retain its original inline report")
+	}
+	if _, err := validationTool(t, agent.Tools, "read_assigned_alternatives_report").Execute(ctx, []byte(`{"report":"primary_report","offset":0}`)); err == nil {
+		t.Fatal("under-budget completion received an additional report resource")
+	}
+
+	large := check
+	large.ID = tasks.CompletionAssignment(strings.Repeat("a", 64), strings.Repeat("b", 32))
+	primaryReport := completionFixtureReport(value.Map{
+		"complete": true, "choice": "other", "confident": true, "mode": "auto",
+		"summary":               "Selection submitted with its validation check incomplete.",
+		"rejected_alternatives": "small", "rejection_reasons": value.Map{"small": "No current evidence closes its missing edge."},
+		"evidence": []any{strings.Repeat("Detailed retained source evidence. ", 171)},
+	})
+	primaryReport["complete"] = false
+	checklist := value.List(primaryReport["checklist"])
+	for i, item := range checklist {
+		if value.Obj(item)["id"] == "validation" {
+			checklist[i] = value.Map{"id": "validation", "status": "unfinished", "reason": "Check the assigned profile for deferred validation."}
+		}
+	}
+	large.Inputs = value.Merge(check.Inputs, value.Map{
+		"primary_report":     primaryReport,
+		"primary_result":     strings.Repeat("c", 64),
+		"primary_assignment": value.Merge(value.Obj(check.Inputs["primary_assignment"]), value.Map{"configured_options": small["options"]}),
+	})
+	before := value.MustDigest(large.Inputs)
+	agent, wire, err = worker.Prepare(ctx, large)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected, err := value.Object([]byte(wire[strings.IndexByte(wire, '{'):]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	largeInputs := value.Obj(projected["inputs"])
+	inline := value.Obj(largeInputs["primary_report"])
+	for _, field := range []string{"complete", "choice", "confident", "mode", "checklist", "rejected_alternatives", "rejection_reasons"} {
+		if !value.Equal(inline[field], primaryReport[field]) {
+			t.Fatalf("selection completion projection lost current field %s", field)
+		}
+	}
+	if inline["evidence"] != nil || value.Obj(value.Obj(largeInputs["primary_assignment"])["configured_options"])["delivery_reference"] != "options" ||
+		!value.Equal(largeInputs["requirements"], large.Inputs["requirements"]) ||
+		!value.Equal(largeInputs["comparison"], value.Obj(small["inputs"])["comparison"]) ||
+		before != value.MustDigest(large.Inputs) {
+		t.Fatal("overflow completion lost scoring facts or mutated retained inputs")
+	}
+	primaryReader := validationTool(t, agent.Tools, "read_assigned_alternatives_report")
+	for _, args := range []string{
+		`{"report":"unrelated","offset":0}`,
+		`{"report":"primary_report","option_id":"other","offset":0}`,
+		`{"report":"primary_report","field":"unrelated","offset":0}`,
+	} {
+		if _, err := primaryReader.Execute(ctx, []byte(args)); err == nil {
+			t.Fatalf("completion reader admitted unassigned evidence: %s", args)
+		}
+	}
+	wantPrimary, err := value.Canonical(primaryReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var copied strings.Builder
+	for offset := 0; ; {
+		args, _ := value.Canonical(value.Map{"report": "primary_report", "raw": true, "offset": offset})
+		raw, err := primaryReader.Execute(ctx, args)
+		page := value.Obj(raw)
+		if err != nil || page["sha256"] != value.Hash(wantPrimary) || value.Int(page["offset"]) != offset {
+			t.Fatalf("recovery page at offset %d with digest %s returned offset %v and digest %v: %v", offset, value.Hash(wantPrimary), page["offset"], page["sha256"], err)
+		}
+		copied.WriteString(value.String(page["data"]))
+		if page["next_offset"] == nil {
+			break
+		}
+		offset = value.Int(page["next_offset"])
+	}
+	if copied.String() != string(wantPrimary) {
+		t.Fatal("overflow recovery changed the full accepted primary report")
+	}
 	resolution := focused
 	resolution.Inputs = value.Merge(focused.Inputs, value.Map{"answer": value.Map{"choice": "other", "user_source": "issue:7"}})
 	if worker.ExecutionIdentity(resolution, "test")["development_selection_delivery"] != developmentSelectionDeliveryVersion {
@@ -196,7 +285,7 @@ func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 	// session the controller still charges every page against cumulative context.
 	cfg := agents.AgentConfig{}
 	sharedOptions := value.Map{"inputs": request.Inputs, "options": request.Inputs["alternatives_options"]}
-	if err := deliverDevelopmentSelection(request, &cfg, sharedOptions); err != nil {
+	if err := deliverDevelopmentSelection(request, &cfg, sharedOptions, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := value.Obj(value.Obj(sharedOptions["inputs"])["alternatives_options"])["delivery_reference"]; got != "options" ||
