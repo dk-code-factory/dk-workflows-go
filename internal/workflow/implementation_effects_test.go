@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
@@ -39,6 +40,11 @@ type implementationFixture struct {
 
 func newImplementationFixture(t *testing.T) *implementationFixture {
 	t.Helper()
+	return newImplementationFixtureForPR(t, "")
+}
+
+func newImplementationFixtureForPR(t *testing.T, pr string) *implementationFixture {
+	t.Helper()
 	ctx := context.Background()
 	source := t.TempDir()
 	loc := storage.Locations{Home: t.TempDir()}
@@ -65,7 +71,12 @@ func newImplementationFixture(t *testing.T) *implementationFixture {
 			t.Fatal(err)
 		}
 	}
-	store, err := tasks.NewRepository(loc, "github.com/o/r", info.Directory)
+	var store *tasks.Store
+	if pr == "" {
+		store, err = tasks.NewRepository(loc, "github.com/o/r", info.Directory)
+	} else {
+		store, err = tasks.New(loc, "github.com/o/r", pr, info.Directory)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,6 +194,77 @@ func TestManagedImplementationSDKAllKindsAndImmutableReuse(t *testing.T) {
 		}
 	}
 }
+func TestManagedImplementationPostEffectAuthorityContext(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []string{"live freshness", "authority lost", "parent canceled"} {
+		t.Run(tc, func(t *testing.T) {
+			t.Parallel()
+			f := newImplementationFixtureForPR(t, "https://github.com/o/r/pull/1")
+			f.effects = []fileEffect{allImplementationEffects()[0]}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			denied := errors.New("current pull request no longer authorizes the edit")
+			short := errors.New("live freshness inherited storage deadline")
+			tools := f.sdk.ToolsContext
+			checks := 0
+			var postEffectErr error
+			f.sdk.ToolsContext = func(ctx context.Context, request Request) ([]agents.Tool, error) {
+				offered, err := tools(ctx, request)
+				if err == nil && request.implementation != nil {
+					request.implementation.authority = func(call context.Context, _ policies.Action) error {
+						checks++
+						if checks != 3 {
+							return nil
+						}
+						rows, err := f.store.SourceEdits("")
+						if err != nil || len(rows) != 1 || value.Obj(rows[0]["observation"])["disposition"] != "applied" {
+							return errors.Join(err, errors.New("missing durable observation before post-effect check"))
+						}
+						switch tc {
+						case "authority lost":
+							return denied
+						case "parent canceled":
+							cancel()
+							postEffectErr = call.Err()
+							return postEffectErr
+						default:
+							deadline, ok := call.Deadline()
+							if !ok || time.Until(deadline) <= recordGrace || time.Until(deadline) > livePRFreshnessTimeout {
+								return short
+							}
+							return nil
+						}
+					}
+				}
+				return offered, err
+			}
+			out, err := f.executeContext(ctx)
+			if checks != 3 {
+				t.Fatalf("pre-effect and post-effect recheck count=%d: %v", checks, err)
+			}
+			switch tc {
+			case "live freshness":
+				if err != nil || !out.Complete {
+					t.Fatalf("live post-effect freshness failed: %v", err)
+				}
+			case "authority lost":
+				if !errors.Is(err, denied) || out.Complete {
+					t.Fatalf("lost authority passed: %v", err)
+				}
+			case "parent canceled":
+				if !errors.Is(postEffectErr, context.Canceled) || out.Complete {
+					t.Fatalf("cancellation detached from live authority: %v / %v", postEffectErr, err)
+				}
+			}
+			rows, readErr := f.store.SourceEdits("")
+			data, fileErr := os.ReadFile(filepath.Join(f.directory, f.effects[0].Path))
+			if readErr != nil || fileErr != nil || len(rows) != 1 || value.Obj(rows[0]["observation"])["disposition"] != "applied" || string(data) != f.effects[0].Content {
+				t.Fatalf("exact applied source observation lost: %v / %v", readErr, fileErr)
+			}
+		})
+	}
+}
+
 func TestManagedImplementationInterruptedEffectsReconcileWithoutReplay(t *testing.T) {
 	t.Parallel()
 	for _, stage := range []string{"before-intent", "after-intent", "after-parents", "during-rename", "after-application", "after-receipt"} {

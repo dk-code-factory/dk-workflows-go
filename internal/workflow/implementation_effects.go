@@ -353,11 +353,22 @@ func applyLockedImplementationEffect(ctx context.Context, directory string, requ
 				s.ownedReads[c.PreviousPath] = true
 			}
 		}
-		// Observed application is historical fact. Changed governing authority is
-		// independently a task failure and never becomes proof of no filesystem effect.
-		observeErr = errors.Join(observeErr, checkActionAuthorities(observeCtx, request, action))
+		// The applied observation survives cancellation. Live PR authority is
+		// a separate check with its own deadline and the working context's cancellation.
+		authorityCtx := observeCtx
+		livePR := value.Text(s.store.Subject["pr"])
+		if livePR {
+			cancel()
+			var cancelAuthority context.CancelFunc
+			authorityCtx, cancelAuthority = context.WithTimeout(ctx, livePRFreshnessTimeout)
+			defer cancelAuthority()
+		}
+		observeErr = errors.Join(observeErr, checkActionAuthorities(authorityCtx, request, action))
 		if s.authority != nil {
-			observeErr = errors.Join(observeErr, s.authority(observeCtx, action))
+			observeErr = errors.Join(observeErr, s.authority(authorityCtx, action))
+		}
+		if livePR {
+			observeErr = errors.Join(observeErr, authorityCtx.Err())
 		}
 	}
 	if s.fault != nil {
