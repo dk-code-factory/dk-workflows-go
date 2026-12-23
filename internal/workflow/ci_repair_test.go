@@ -189,6 +189,7 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 	const original = "Reviewed the exact failed CI job.\n"
 	const commitText = "I checked the existing commit and the pending worktree.\n```json\n{\"complete\":false}\n```"
 	var assignment, repair, repairText, commit string
+	var commitScope value.Map
 	x.f.nativeCall = func(ctx context.Context, id string, native agents.Request) error {
 		if strings.Contains(id, "/ci-repair/") && strings.HasSuffix(id, "/commit-preparation") {
 			commit = id
@@ -205,6 +206,30 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 			if scope["candidate_workspace_sha256"] != value.MustDigest(inputs["workspace"]) {
 				return fmt.Errorf("commit reviewer lost pending workspace hash %v vs %s", scope["candidate_workspace_sha256"], value.MustDigest(inputs["workspace"]))
 			}
+			purpose := value.Obj(scope["post_failure_purpose"])
+			firstDraft := value.Obj(value.Obj(x.f.observed[x.f.id+"/commit-preparation"]["inputs"])["first_draft"])
+			workflows := value.List(scope["failed_workflows"])
+			for _, assertion := range []struct {
+				name string
+				ok   bool
+			}{
+				{"guidance", scope["guidance"] == ciRepairCommitPostFailureVersion},
+				{"attempt", len(workflows) == 1 && value.Equal(value.Obj(workflows[0])["run_id"], 11) && value.Equal(value.Obj(workflows[0])["attempt"], 1)},
+				{"alternatives evidence", purpose["alternatives_evidence_sha256"] == value.MustDigest(inputs["development_alternatives"])},
+				{"requirements digest", value.Text(purpose["requirements_sha256"]) && purpose["requirements_sha256"] == firstDraft["requirements_sha256"]},
+				{"requirements", value.Equal(purpose["requirements"], firstDraft["requirements"])},
+				{"selected design", value.Equal(purpose["selected_design"], firstDraft["selected_design"])},
+				{"phase", strings.Contains(native.Agent.Instructions, "Review the pending change at the post-failure repair boundary")},
+				{"decision gates", strings.Contains(native.Agent.Instructions, "Respect confirmed applicable constraints")},
+			} {
+				if !assertion.ok {
+					return fmt.Errorf("commit reviewer lost its post-failure %s", assertion.name)
+				}
+			}
+			if commitScope != nil && !value.Equal(commitScope, scope) {
+				return errors.New("repair continuation changed its failed attempt or governing purpose")
+			}
+			commitScope = scope
 			if !strings.Contains(native.Agent.Instructions, "whole_series is existing published history") ||
 				!strings.Contains(value.String(value.Obj(value.List(series["commits"])[0])["message"]), "Keep the label at one.") {
 				return errors.New("commit reviewer lost phase instructions or the earlier commit message")
@@ -307,6 +332,10 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 		if id == assignment || id == repair {
 			report["concerns"] = []any{}
 		}
+		if id == commit && x.f.calls[id] == 1 {
+			report["complete"] = false
+			report["concerns"] = []any{"The current review could not establish a required published commit trailer."}
+		}
 		raw, err = value.Canonical(report)
 		text := string(raw)
 		if id == assignment {
@@ -321,8 +350,16 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 		return agents.Response{Text: text, Structured: raw}, err
 	}
 	status, err := x.f.run(nil)
+	if err != nil || assignment == "" || repair == "" || commit == "" || commitScope == nil ||
+		iterationReport(status)["iteration_complete"] != false || len(repairOperations(t, x)) != 0 {
+		t.Fatalf("unresolved concern did not stop commit preparation: %v, %v", status["error"], err)
+	}
+	status, err = x.f.run(&tasks.Continuation{Retry: true})
 	if err != nil || assignment == "" || repair == "" || commit == "" || iterationReport(status)["iteration_complete"] != true {
 		t.Fatalf("structured reports did not permit the managed repair: %s, %s, %s, %v, %v", assignment, repair, commit, status["error"], err)
+	}
+	if x.f.calls[x.f.id+"/implementation"] != 1 || x.f.calls[assignment] != 1 || x.f.calls[repair] != 1 || x.f.calls[commit] != 2 {
+		t.Fatalf("repair commit continuation unnecessarily repeated earlier work: %v", x.f.calls)
 	}
 	control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
 	if err != nil {
@@ -350,6 +387,7 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 				round["diagnosis_guidance"] == ciDiagnosisCurrentBlockersVersion &&
 				round["implementation_output"] == tasks.StructuredCIRepairImplementationVersion &&
 				round["commit_assessment_output"] == tasks.StructuredCIRepairCommitAssessmentVersion &&
+				round["commit_assessment_guidance"] == ciRepairCommitPostFailureVersion &&
 				value.Equal(round["implementation"], retained[repair]["native_evidence"]) && value.Text(round["operation"]) {
 				return nil
 			}
@@ -547,12 +585,27 @@ func TestCIRepairRetainsAndExhaustsOriginalRoundBudget(t *testing.T) {
 	ctx := context.WithValue(context.Background(), suggestionPolicyKey{}, suggestionPolicy{Owner: "dk-workflows:dk-pr-fix", Options: value.Map{"limits": value.Map{"review_cycles": 1}}})
 	snapshot := value.Map{"head": "one", "workflows": []any{value.Map{"run_id": 11, "attempt": 1}}}
 	first, err := r.ciRepairRecord(ctx, request, snapshot)
-	if err != nil || first["diagnosis_guidance"] != ciDiagnosisCurrentBlockersVersion || first["commit_assessment_output"] != tasks.StructuredCIRepairCommitAssessmentVersion {
+	if err != nil || first["diagnosis_guidance"] != ciDiagnosisCurrentBlockersVersion || first["commit_assessment_output"] != tasks.StructuredCIRepairCommitAssessmentVersion ||
+		first["commit_assessment_guidance"] != ciRepairCommitPostFailureVersion {
 		t.Fatal("New typed diagnosis did not pin its guidance", err)
 	}
 	again, err := r.ciRepairRecord(ctx, request, snapshot)
 	if err != nil || !value.Equal(first, again) {
 		t.Fatal("resume reset reservation", first, again, err)
+	}
+	// A V43-style round already reserved structured commit assessment with the
+	// old context. Reopening it must not introduce a new guidance version.
+	if err = request.development.Control.PolicyControl(ctx, func(state value.Map) error {
+		row := value.Obj(value.Obj(value.Obj(state["go_ci_repairs"])["rounds"])[value.String(first["key"])])
+		delete(row, "commit_assessment_guidance")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	delete(first, "commit_assessment_guidance")
+	legacyReview, err := r.ciRepairRecord(ctx, request, snapshot)
+	if err != nil || !value.Equal(first, legacyReview) {
+		t.Fatal("resume rebound the prior typed commit review", legacyReview, err)
 	}
 	// Simulate a retained typed round written before guidance and commit review were versioned.
 	if err = request.development.Control.PolicyControl(ctx, func(state value.Map) error {

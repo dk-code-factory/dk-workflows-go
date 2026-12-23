@@ -114,6 +114,7 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 			if r.usesClaudeCIRepair(ciChild(request, value.String(record["task"])+"/implementation", "implementation", "", nil)) {
 				record["implementation_output"] = tasks.StructuredCIRepairImplementationVersion
 				record["commit_assessment_output"] = tasks.StructuredCIRepairCommitAssessmentVersion
+				record["commit_assessment_guidance"] = ciRepairCommitPostFailureVersion
 			}
 			rows[key] = record
 		}
@@ -133,6 +134,10 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 		if contract, present := record["commit_assessment_output"]; present &&
 			(contract != tasks.StructuredCIRepairCommitAssessmentVersion || record["implementation_output"] != tasks.StructuredCIRepairImplementationVersion) {
 			return errors.New("unsupported retained CI repair commit assessment output contract")
+		}
+		if guidance, present := record["commit_assessment_guidance"]; present &&
+			(guidance != ciRepairCommitPostFailureVersion || record["commit_assessment_output"] != tasks.StructuredCIRepairCommitAssessmentVersion) {
+			return errors.New("unsupported retained CI repair commit assessment guidance")
 		}
 		record = value.Clone(record).(value.Map)
 		record["key"] = key
@@ -438,6 +443,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 	}
 	request.ID = task
 	request.ciCommitReview = record["commit_assessment_output"] == tasks.StructuredCIRepairCommitAssessmentVersion
+	request.ciCommitReviewGuidance = value.String(record["commit_assessment_guidance"])
 	plan, err := r.PrepareDevelopmentCommits(ctx, request)
 	if err != nil {
 		return err
