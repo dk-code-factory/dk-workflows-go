@@ -65,6 +65,11 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 				return nil
 			}
 		}
+		// Reserve the later review contract before any development assignments.
+		// Retained alternatives runs without this pin keep the original guide.
+		if _, pinned := control[publishedReviewGuidanceControl]; !pinned {
+			control[publishedReviewGuidanceControl] = publishedReviewCurrentBlockersVersion
+		}
 		if supported {
 			version = comparisonPartsVersion
 			control["go_development_comparison_protocol"] = version

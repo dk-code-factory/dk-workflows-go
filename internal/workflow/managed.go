@@ -691,7 +691,7 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 			return nil, errors.New("structured development review requires the captured read-only published PR assignment")
 		}
 		outputVersion = tasks.StructuredPublishedDevelopmentReviewVersion
-		outputSchema = publishedDevelopmentReviewOutputSchema()
+		outputSchema = publishedDevelopmentReviewOutputSchema(request)
 		execution = value.Merge(execution, value.Map{"published_development_review_schema_sha256": value.MustDigest(outputSchema)})
 	}
 	if (request.structuredCIDiagnosis && !request.retainedCompletionCheck) || execution["ci_diagnosis_output"] != nil {
