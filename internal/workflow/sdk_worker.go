@@ -88,6 +88,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	}
 	if provider == agents.Claude && structuredDevelopmentAssessment(request) {
 		identity["development_assessment_output"] = tasks.StructuredDevelopmentAssessmentVersion
+		if request.compactAssessment {
+			identity["development_assessment_prompt"] = developmentAssessmentCompactPrompt
+		}
 	}
 	if boundedDevelopmentAssessment(request) {
 		identity["bounded_development_assessment"] = boundedDevelopmentAssessmentVersion

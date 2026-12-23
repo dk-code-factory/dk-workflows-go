@@ -10,7 +10,11 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-const developmentAssessmentControl = "go_development_assessment_output"
+const (
+	developmentAssessmentControl       = "go_development_assessment_output"
+	developmentAssessmentPromptControl = "go_development_assessment_prompt"
+	developmentAssessmentCompactPrompt = 1
+)
 const structuredAssessmentInstruction = "Assess the complete issue purpose and requirements using the supplied assessment_prompt and scoring guidance. Return scoped rubrics with a criteria array of distinct id, weight and 0/50/100 anchors rows. Match rubric work_type to the assessment or include both types for mixed work. Include evidence and the completion checklist. Do no implementation or external mutations."
 
 func structuredDevelopmentAssessment(request Request) bool {

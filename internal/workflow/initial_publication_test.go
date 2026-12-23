@@ -1467,8 +1467,9 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 				x.f.nativeModel = "claude-sonnet-fixture"
 				x.f.nativeResponse = func(id string, native agents.Request, raw []byte) (agents.Response, error) {
 					if id == x.f.id+"/issue-alternatives/assessment" {
-						if !value.Equal(native.Agent.OutputSchema, developmentAssessmentOutputSchema()) {
-							return agents.Response{}, errors.New("Claude assessment lacks the structured output schema")
+						if !value.Equal(native.Agent.OutputSchema, developmentAssessmentOutputSchema()) ||
+							!strings.Contains(native.Agent.Instructions, "one short measurable condition for each 0/50/100 anchor") {
+							return agents.Response{}, errors.New("Claude assessment lacks its structured schema or pinned compact guide")
 						}
 						return agents.Response{Text: commentary + `{"complete":false}`, Structured: raw}, nil
 					}
