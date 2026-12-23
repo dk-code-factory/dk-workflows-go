@@ -14,6 +14,11 @@ import (
 )
 
 func strictComparisonSchema(schema value.Map) bool {
+	for _, variant := range value.List(value.Clone(schema["anyOf"])) {
+		if !strictComparisonSchema(value.Obj(variant)) {
+			return false
+		}
+	}
 	if schema["type"] == "object" {
 		properties := value.Obj(schema["properties"])
 		required := map[string]bool{}
@@ -55,6 +60,11 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 				}
 				if request.Agent.Provider != tc.provider || !strictComparisonSchema(request.Agent.OutputSchema) {
 					return errors.New("comparison did not receive its closed native schema")
+				}
+				check := value.Obj(value.Obj(request.Agent.OutputSchema["properties"])["checklist"])
+				compact := value.Obj(check["items"])["anyOf"] != nil
+				if compact != (tc.provider == agents.Claude && strings.HasSuffix(id, "/comparison-0")) {
+					return errors.New("compact checklist leaked outside the native Claude option phase")
 				}
 				if strings.HasSuffix(id, "/comparison-evidence-0") {
 					for _, tool := range request.Agent.Tools {
@@ -136,6 +146,9 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 			proof, err := f.last.developmentProof(context.Background())
 			if err != nil || !value.Equal(proof["version"], comparisonPartsVersion) {
 				t.Fatalf("missing versioned comparison proof: %v", err)
+			}
+			if (proof["comparison_checklist"] == comparisonChecklistVersion) != (tc.provider == agents.Claude) {
+				t.Fatal("retained proof lost its option checklist format")
 			}
 			combined, err := f.last.developmentComparison(proof, "whole")
 			if err != nil || len(value.List(combined["solutions"])) != 2 || len(value.List(combined["evidence"])) != 2 {
@@ -395,6 +408,7 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 			ctx := context.Background()
 			f := newNativeContinuationFixture(t)
 			w := f.worker()
+			w.Provider, w.Model = agents.Claude, "claude-fixture"
 			r := Runtime{Engine: &Engine{Worker: &ManagedWorker{Worker: w}, Config: f.loader, Lifecycle: f.control}, Repository: w.Repository}
 			request := Request{ID: f.id}
 			if err := f.control.Admit(ctx, value.Hash([]byte("fixture workflow"))); err != nil {
@@ -426,9 +440,70 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 			if enabled, err := r.earlierDesignDelivery(ctx, want); err != nil || enabled != fixture.new {
 				t.Fatalf("reopened assessment changed its earlier design delivery: %v, %v", enabled, err)
 			}
+			if err := f.control.InspectPolicies(ctx, func(values value.Map) error {
+				if (values[comparisonChecklistControl] == comparisonChecklistVersion) != fixture.new {
+					return errors.New("reopened assignment changed its option checklist format")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 			if guidance, err := r.publishedReviewGuidance(ctx); err != nil ||
 				(guidance == publishedReviewCurrentBlockersVersion) != fixture.new {
 				t.Fatalf("reopened assessment changed its published review guidance: %q, %v", guidance, err)
+			}
+		})
+	}
+}
+
+func TestCompactComparisonChecklistRejectsUnboundEvidence(t *testing.T) {
+	t.Parallel()
+	report := value.Map{
+		"complete": true, "summary": "Compared the recorded options.",
+		"alternative_coverage": "Two whole-problem approaches.",
+		"solutions":            []any{issueSolution("a", "alternative", 90), issueSolution("b", "smallest", 60)},
+		"evidence":             []any{"Test scope from the assigned validation profile."},
+		"findings":             []any{"Novel counterevidence belongs in the report."},
+		"checklist": []any{
+			value.Map{"id": "scope", "status": "completed", "evidence": []any{"alternative_coverage"}, "reason": ""},
+			value.Map{"id": "evidence", "status": "completed", "evidence": []any{"findings"}, "reason": ""},
+			value.Map{"id": "validation", "status": "completed", "evidence": []any{"evidence"}, "reason": ""},
+			value.Map{"id": "deliverables", "status": "completed", "evidence": []any{"solutions"}, "reason": ""},
+		},
+	}
+	digest := value.MustDigest(report)
+	if err := validateComparisonChecklistReferences(report); err != nil || value.MustDigest(report) != digest {
+		t.Fatalf("complete comparison proof was changed or rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		name  string
+		alter func(value.Map, value.Map)
+	}{
+		{"missing reference", func(_ value.Map, row value.Map) { delete(row, "evidence") }},
+		{"dangling reference", func(report, _ value.Map) { report["evidence"] = []any{} }},
+		{"prose instead of reference", func(_ value.Map, row value.Map) { row["evidence"] = []any{"The tests ran."} }},
+		{"unchecked reference", func(_ value.Map, row value.Map) { row["evidence"] = []any{"alternative_coverage"} }},
+		{"multiple references", func(_ value.Map, row value.Map) { row["evidence"] = []any{"evidence", "solutions"} }},
+		{"completed reason", func(_ value.Map, row value.Map) { row["reason"] = "Repeated proof." }},
+		{"false completion", func(_ value.Map, row value.Map) {
+			row["status"], row["reason"] = "unfinished", "Source evidence is missing."
+		}},
+		{"missing checklist item", func(report, _ value.Map) { report["checklist"] = value.List(report["checklist"])[:3] }},
+		{"unknown version", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			changed := value.Clone(report).(value.Map)
+			if tc.alter == nil {
+				proof := value.Map{"version": comparisonPartsVersion, "comparison_settings_sha256": strings.Repeat("b", 64), "comparison_checklist": "unknown"}
+				if validDevelopmentProofVersion(proof) {
+					t.Fatal("unknown comparison proof checklist format was accepted")
+				}
+				return
+			}
+			tc.alter(changed, value.Obj(value.List(changed["checklist"])[2]))
+			if err := validateComparisonChecklistReferences(changed); err == nil {
+				t.Fatal("invalid comparison checklist evidence was accepted")
 			}
 		})
 	}

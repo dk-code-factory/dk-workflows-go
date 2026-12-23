@@ -126,6 +126,22 @@ func developmentComparisonOutputSchema(request Request) (value.Map, error) {
 		fields["rubric"] = exactComparisonString(request, "rubric")
 		fields["target_revision"] = exactComparisonString(request, "target_revision")
 		comparisonPartChecklist(fields)
+		if request.compactOptionChecklist {
+			id := value.Map{"type": "string", "enum": slices.Sorted(maps.Keys(comparisonChecklistReferences))}
+			completed := object(value.Map{
+				"id": id, "status": value.Map{"type": "string", "enum": []string{"completed"}},
+				"reason": value.Map{"type": "string", "enum": []string{""}},
+				"evidence": value.Map{"type": "array", "minItems": 1,
+					"items": value.Map{"type": "string", "enum": []string{"alternative_coverage", "evidence", "findings", "solutions"}}},
+			}, []string{"id", "status", "evidence", "reason"})
+			unfinished := object(value.Map{
+				"id": id, "status": value.Map{"type": "string", "enum": []string{"unfinished"}},
+				"reason":   text,
+				"evidence": texts,
+			}, []string{"id", "status", "evidence", "reason"})
+			fields["checklist"] = value.Map{"type": "array",
+				"items": value.Map{"anyOf": []value.Map{completed, unfinished}}}
+		}
 	}
 	return object(fields, slices.Sorted(maps.Keys(fields))), nil
 }
@@ -158,8 +174,12 @@ func boundedDevelopmentReportGuide(request Request) string {
 		if developmentComparisonPart(request) == comparisonOptionsPart {
 			stage = " This stage owns all option fields and coverage. The evidence phase verifies that analysis. "
 		}
+		evidence := "Use short source references or an exact option ID and field for completed checklist evidence. State each supporting fact in its primary field. Keep each distinct material finding once and use an empty findings array when all findings are already recorded. Keep summary and coverage brief. "
+		if request.compactOptionChecklist {
+			evidence = "Checklist references: scope and deliverables cite alternative_coverage or solutions; evidence and validation cite evidence, findings or solutions. Keep source and planned validation facts, novel counterevidence and gaps in those report fields. Keep findings and summary distinct and brief. "
+		}
 		return stage + " Keep both the native text and structured report within the hard 8 KiB (8192-byte) output limit. Aim for at most 7 KiB including JSON keys, punctuation and escapes. Omit progress commentary and fences. " +
-			"Use short source references or an exact option ID and field for completed checklist evidence. State each supporting fact in its primary field. Keep each distinct material finding once and use an empty findings array when all findings are already recorded. Keep summary and coverage brief. " +
+			evidence +
 			"Keep all required option facts, scores, distinct material evidence and counterevidence, and any required verbatim design fields. Give a short supporting fact and reference for each score and feasibility finding. " +
 			"Copy rubric and target_revision exactly. Compare at least two distinct approaches, including smallest and alternative. Use ordered nonnegative LOC bounds and scores from 0 to 100. " +
 			"Put known failures to meet mandatory requirements in feasibility_reason. Use material_doubts only for unresolved material uncertainty, even about infeasible options. Return [] if there is no such uncertainty. Go computes totals and selection. Report incomplete if material work or evidence is missing."
