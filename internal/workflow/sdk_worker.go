@@ -132,6 +132,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 				version = tasks.StructuredCIRepairCommitAssessmentVersion
 			}
 			identity["commit_assessment_output"] = version
+			if request.firstDraftCompletion {
+				identity["first_draft_commit_completion"] = tasks.FirstDraftCommitCompletionVersion
+			}
 		}
 	}
 	if publishedDevelopmentReviewer(request) {
@@ -309,7 +312,8 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	if (request.decisionDelivery != nil || developmentComparisonPart(request) != "" || publishedDevelopmentReviewer(request) || ciRepairDiagnosis(request) ||
-		ciRepairImplementation(request) || structuredDevelopmentAssessment(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
+		ciRepairImplementation(request) || structuredDevelopmentAssessment(request) || canCompactFirstDraftCompletion(request, cfg.Provider) ||
+		request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("assignment output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	decode := request.decodeNativeReport
@@ -549,7 +553,8 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	if e != nil {
 		return agents.AgentConfig{}, "", e
 	}
-	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || developmentComparisonPart(request) != "" ||
+	firstDraftCompletion := canCompactFirstDraftCompletion(request, provider)
+	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || developmentComparisonPart(request) != "" || firstDraftCompletion ||
 		publishedDevelopmentReviewer(request) || structuredDevelopmentAssessment(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
 		err := boundAssignment(&cfg, preamble+string(prompt), cancel)
 		if errors.Is(err, errFreshWorkerContext) {
@@ -567,6 +572,11 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 				if err := deliverDevelopmentSelection(request, &cfg, payload, true); err != nil {
 					return cfg, "", err
 				}
+			case firstDraftCompletion:
+				if !deliverFirstDraftCompletionReferences(payload) {
+					return cfg, "", err
+				}
+				cfg.Instructions += " Follow delivery_reference to the named inline input. The complete original primary report and required checklist are inline."
 			case canCompactComparisonCriteria(request, provider):
 				if !deliverComparisonCriteriaReferences(payload) {
 					return cfg, "", err

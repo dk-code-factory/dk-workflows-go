@@ -26,8 +26,23 @@ func VerifyCommitAssessment(ctx context.Context, loc storage.Locations, p Commit
 	if e != nil {
 		return e
 	}
-	if e = tasks.ValidateChecklistReport(tasks.CompletionChecklist(), report); e != nil {
-		return e
+	if p.AssessmentCompletion == nil {
+		if e = tasks.ValidateChecklistReport(tasks.CompletionChecklist(), report); e != nil {
+			return e
+		}
+	} else {
+		inputs, err := tasks.VerifyCommitAssessmentCompletion(ctx, loc, *p.AssessmentCompletion, p.Task, p.Assessment)
+		if err != nil {
+			return err
+		}
+		if p.PullRequest != "" || p.PublishedHead != "" ||
+			!value.Equal(inputs["workspace"], value.Clone(p.Before)) ||
+			!value.Equal(inputs["owned_changes"], p.ReceiptPaths) ||
+			!value.Equal(inputs["implementation"], p.Implementation) ||
+			inputs["configuration"] != p.Governing || !value.Equal(inputs["commit_rules"], value.Clone(p.Rules)) ||
+			value.Obj(inputs["whole_series"])["base"] != p.Base {
+			return errors.New("commit assessment completion does not match the original proposed effect")
+		}
 	}
 	if report["complete"] != true || len(value.List(report["concerns"])) > 0 {
 		return errors.New("commit assessment incomplete")
@@ -130,7 +145,7 @@ func (w *Workspace) recoverRewritePreparation(ctx context.Context, r workspaceRe
 			return errors.New("rewrite preparation lost retained index proof")
 		}
 	}
-	if len(p.Assessment) > 0 {
+	if len(p.Assessment) > 0 || p.AssessmentCompletion != nil {
 		if e = VerifyCommitAssessment(ctx, w.locations, p); e != nil {
 			return e
 		}

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -31,6 +32,8 @@ type CommitScope struct {
 	// PlanningFault is a Go-only interruption hook; it is never a model input or persisted authority.
 	PlanningFault              func(string, CommitPlan) error
 	PublishedHead, PullRequest string
+
+	AssessmentCompletion *tasks.CommitAssessmentCompletion
 }
 type CommitPlan struct {
 	Implementation      value.Map         `json:"implementation,omitempty"`
@@ -62,6 +65,8 @@ type CommitPlan struct {
 	ReceiptPaths        []string          `json:"receipt_paths"`
 	SeriesFingerprint   string            `json:"series_fingerprint"`
 	OriginalFingerprint string            `json:"original_fingerprint,omitempty"`
+
+	AssessmentCompletion *tasks.CommitAssessmentCompletion `json:"assessment_completion,omitempty"`
 }
 type commitRecord struct {
 	Version int        `json:"version"`
@@ -291,7 +296,7 @@ func (w *Workspace) PlanCommits(ctx context.Context, scope CommitScope, groups [
 	if e != nil {
 		return p, e
 	}
-	p = CommitPlan{Implementation: scope.Implementation, Assessment: scope.Assessment, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, Commits: []string{}, ReceiptBefore: r.Receipt, IndexBefore: ih, IndexMode: uint32(mode)}
+	p = CommitPlan{Implementation: scope.Implementation, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, Commits: []string{}, ReceiptBefore: r.Receipt, IndexBefore: ih, IndexMode: uint32(mode)}
 	p.Parents, e = integrationParents(r.Directory, func() []IntegrationChange {
 		out := []IntegrationChange{}
 		for _, path := range paths {
