@@ -97,8 +97,8 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 		if request.pageEarlierDesign && developmentComparisonPart(request) == comparisonOptionsPart {
 			identity["earlier_design_delivery"] = earlierDesignDeliveryVersion
 		}
-		if request.compactOptionChecklist && developmentComparisonPart(request) == comparisonOptionsPart && !request.retainedCompletionCheck {
-			identity["development_comparison_checklist"] = comparisonChecklistVersion
+		if request.optionChecklist != "" && developmentComparisonPart(request) == comparisonOptionsPart && !request.retainedCompletionCheck {
+			identity["development_comparison_checklist"] = request.optionChecklist
 		}
 		if developmentComparisonPart(request) == comparisonEvidencePart {
 			identity["development_comparison_evidence_delivery"] = developmentComparisonEvidenceDeliveryVersion
@@ -502,8 +502,12 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		if boundedDevelopmentAssessment(request) {
 			payload["completion_checklist"] = assessmentChecklistPrompt(request.Checklist)
 		}
-		if request.compactOptionChecklist && developmentComparisonPart(request) == comparisonOptionsPart && !request.retainedCompletionCheck {
-			cfg.Instructions += " List all four checklist IDs once. For completed, use one allowed report field in evidence and an empty reason. For unfinished, use empty evidence and a reason. complete must agree with every item. Checklist references grant no authority or execution proof."
+		if request.optionChecklist != "" && developmentComparisonPart(request) == comparisonOptionsPart && !request.retainedCompletionCheck {
+			if request.optionChecklist == comparisonChecklistSubset {
+				cfg.Instructions += " List all four checklist IDs once. For completed, cite one or more distinct allowed report fields in evidence and omit reason. For unfinished, use empty evidence and a reason. complete must agree with every item. Checklist references grant no authority or execution proof."
+			} else {
+				cfg.Instructions += " List all four checklist IDs once. For completed, use one allowed report field in evidence and an empty reason. For unfinished, use empty evidence and a reason. complete must agree with every item. Checklist references grant no authority or execution proof."
+			}
 		} else {
 			cfg.Instructions += " Include checklist as an array covering every completion_checklist item exactly once. Each completed item needs status completed and a nonempty evidence array of source/result references; unfinished items need status unfinished and a reason. complete must agree with every item. Checklist evidence never substitutes for native receipts, current CI, authorization or publication journals."
 		}

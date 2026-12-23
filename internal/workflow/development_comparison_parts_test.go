@@ -66,6 +66,13 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 				if compact != (tc.provider == agents.Claude && strings.HasSuffix(id, "/comparison-0")) {
 					return errors.New("compact checklist leaked outside the native Claude option phase")
 				}
+				if compact {
+					variants := value.List(value.Clone(value.Obj(check["items"])["anyOf"]))
+					if value.Obj(value.Obj(variants[0])["properties"])["reason"] != nil ||
+						value.Obj(value.Obj(variants[1])["properties"])["reason"] == nil {
+						return errors.New("reference subset schema did not retain a reason only for unfinished work")
+					}
+				}
 				if strings.HasSuffix(id, "/comparison-evidence-0") {
 					for _, tool := range request.Agent.Tools {
 						switch tool.Name {
@@ -147,7 +154,7 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 			if err != nil || !value.Equal(proof["version"], comparisonPartsVersion) {
 				t.Fatalf("missing versioned comparison proof: %v", err)
 			}
-			if (proof["comparison_checklist"] == comparisonChecklistVersion) != (tc.provider == agents.Claude) {
+			if (proof["comparison_checklist"] == comparisonChecklistSubset) != (tc.provider == agents.Claude) {
 				t.Fatal("retained proof lost its option checklist format")
 			}
 			combined, err := f.last.developmentComparison(proof, "whole")
@@ -402,7 +409,11 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 	for _, fixture := range []struct {
 		name               string
 		new, retainedSplit bool
-	}{{name: "fresh", new: true}, {name: "legacy-single"}, {name: "retained-split", retainedSplit: true}} {
+		retainedChecklist  string
+	}{
+		{name: "fresh", new: true}, {name: "legacy-single"}, {name: "retained-split", retainedSplit: true},
+		{name: "retained-compact-v1", retainedSplit: true, retainedChecklist: comparisonChecklistSingle},
+	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -422,6 +433,9 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 			if fixture.retainedSplit {
 				if err := f.control.PolicyControl(ctx, func(values value.Map) error {
 					values["go_development_comparison_protocol"] = comparisonPartsVersion
+					if fixture.retainedChecklist != "" {
+						values[comparisonChecklistControl] = fixture.retainedChecklist
+					}
 					return nil
 				}); err != nil {
 					t.Fatal(err)
@@ -441,7 +455,11 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 				t.Fatalf("reopened assessment changed its earlier design delivery: %v, %v", enabled, err)
 			}
 			if err := f.control.InspectPolicies(ctx, func(values value.Map) error {
-				if (values[comparisonChecklistControl] == comparisonChecklistVersion) != fixture.new {
+				want := fixture.retainedChecklist
+				if fixture.new {
+					want = comparisonChecklistSubset
+				}
+				if value.String(values[comparisonChecklistControl]) != want {
 					return errors.New("reopened assignment changed its option checklist format")
 				}
 				return nil
@@ -472,8 +490,22 @@ func TestCompactComparisonChecklistRejectsUnboundEvidence(t *testing.T) {
 		},
 	}
 	digest := value.MustDigest(report)
-	if err := validateComparisonChecklistReferences(report); err != nil || value.MustDigest(report) != digest {
+	if err := validateComparisonChecklistReferences(report, comparisonChecklistSingle); err != nil || value.MustDigest(report) != digest {
 		t.Fatalf("complete comparison proof was changed or rejected: %v", err)
+	}
+	subset := value.Clone(report).(value.Map)
+	for _, raw := range value.List(subset["checklist"]) {
+		item := value.Obj(raw)
+		delete(item, "reason")
+		item["evidence"] = comparisonChecklistReferences[value.String(item["id"])]
+	}
+	subset = value.Clone(subset).(value.Map)
+	subsetDigest := value.MustDigest(subset)
+	if err := validateComparisonChecklistReferences(subset, comparisonChecklistSubset); err != nil || value.MustDigest(subset) != subsetDigest {
+		t.Fatalf("distinct reference set was changed or rejected: %v", err)
+	}
+	if err := validateComparisonChecklistReferences(subset, comparisonChecklistSingle); err == nil {
+		t.Fatal("reference sets retroactively changed v1 acceptance")
 	}
 	for _, tc := range []struct {
 		name  string
@@ -502,8 +534,30 @@ func TestCompactComparisonChecklistRejectsUnboundEvidence(t *testing.T) {
 				return
 			}
 			tc.alter(changed, value.Obj(value.List(changed["checklist"])[2]))
-			if err := validateComparisonChecklistReferences(changed); err == nil {
+			if err := validateComparisonChecklistReferences(changed, comparisonChecklistSingle); err == nil {
 				t.Fatal("invalid comparison checklist evidence was accepted")
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		alter func(value.Map, value.Map)
+	}{
+		{"duplicate", func(_ value.Map, row value.Map) { row["evidence"] = []any{"findings", "findings"} }},
+		{"out-of-row", func(_ value.Map, row value.Map) { row["evidence"] = []any{"evidence", "alternative_coverage"} }},
+		{"dangling second reference", func(report, row value.Map) {
+			row["evidence"] = []any{"solutions", "evidence"}
+			delete(report, "evidence")
+		}},
+		{"nonempty set required", func(_ value.Map, row value.Map) { row["evidence"] = []any{} }},
+		{"completed reason is absent", func(_ value.Map, row value.Map) { row["reason"] = "" }},
+	} {
+		t.Run("v2-"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			changed := value.Clone(subset).(value.Map)
+			tc.alter(changed, value.Obj(value.List(changed["checklist"])[2]))
+			if err := validateComparisonChecklistReferences(changed, comparisonChecklistSubset); err == nil {
+				t.Fatal("invalid reference set was accepted")
 			}
 		})
 	}
