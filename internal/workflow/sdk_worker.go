@@ -475,8 +475,14 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 			return agents.AgentConfig{}, "", err
 		}
 	}
+	var selectionCompletionInputs value.Map
+	var selectionCompletionTools []agents.Tool
 	if boundedDevelopmentSelection(request) {
-		if err := deliverDevelopmentSelection(request, &cfg, payload); err != nil {
+		if request.retainedCompletionCheck && selectionDeliveryVersion(request) == splitComparisonSelectionDeliveryVersion {
+			selectionCompletionInputs = value.Obj(payload["inputs"])
+			selectionCompletionTools = cfg.Tools
+		}
+		if err := deliverDevelopmentSelection(request, &cfg, payload, false); err != nil {
 			return agents.AgentConfig{}, "", err
 		}
 	}
@@ -530,6 +536,11 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 				}
 			case boundedDevelopmentAssessment(request) && request.retainedCompletionCheck:
 				if err := deliverAssessmentCompletion(&cfg, payload); err != nil {
+					return cfg, "", err
+				}
+			case selectionCompletionInputs != nil:
+				payload["inputs"], cfg.Tools = selectionCompletionInputs, selectionCompletionTools
+				if err := deliverDevelopmentSelection(request, &cfg, payload, true); err != nil {
 					return cfg, "", err
 				}
 			default:
