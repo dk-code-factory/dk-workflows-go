@@ -194,6 +194,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	}
 	proof := value.Map{"version": version, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
 	var optionChecklist string
+	var compactAssessment bool
 	if version == comparisonPartsVersion {
 		proof["comparison_settings_sha256"] = value.MustDigest(settings.Options)
 		if err := r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
@@ -204,6 +205,12 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			}
 			if assessment != nil {
 				proof["assessment_output_contract"] = assessment
+			}
+			if prompt, present := control[developmentAssessmentPromptControl]; present {
+				if assessment == nil || !value.Equal(prompt, developmentAssessmentCompactPrompt) {
+					return errors.New("retained managed development assessment prompt changed")
+				}
+				compactAssessment = true
 			}
 			mode, present := control[comparisonChecklistControl]
 			if (present && !validComparisonChecklistMode(mode)) || (prior != nil && prior["comparison_checklist"] != mode) {
@@ -248,6 +255,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 		child := Request{originalComparison: true, ID: id, Invocation: call, Role: "reviewer", BehaviorRole: behavior, Inputs: value.Merge(inputs, data), Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, Checklist: tasks.CompletionChecklist(), Validate: validate, policyRoot: request.ID, policyOrigins: []string{request.ID, id}}
 		if behavior == "assessment" {
 			child.structuredAssessment = proof["assessment_output_contract"] == tasks.StructuredDevelopmentAssessmentVersion
+			child.compactAssessment = compactAssessment
 		}
 		if behavior == "comparison" {
 			child = child.withControllerEvidence("assessment", data["assessment"])

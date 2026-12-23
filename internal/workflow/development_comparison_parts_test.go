@@ -450,12 +450,13 @@ func TestDevelopmentComparisonPartsRejectChangedEvidence(t *testing.T) {
 func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 	t.Parallel()
 	for _, fixture := range []struct {
-		name               string
-		new, retainedSplit bool
-		retainedChecklist  string
+		name                              string
+		new, retainedSplit, retainedTyped bool
+		retainedChecklist                 string
 	}{
 		{name: "fresh", new: true}, {name: "legacy-single"}, {name: "retained-split", retainedSplit: true},
 		{name: "retained-compact-v1", retainedSplit: true, retainedChecklist: comparisonChecklistSingle},
+		{name: "retained-structured-assessment", retainedSplit: true, retainedTyped: true, retainedChecklist: comparisonChecklistSubset},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
@@ -478,6 +479,9 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 					values["go_development_comparison_protocol"] = comparisonPartsVersion
 					if fixture.retainedChecklist != "" {
 						values[comparisonChecklistControl] = fixture.retainedChecklist
+					}
+					if fixture.retainedTyped {
+						values[developmentAssessmentControl] = tasks.StructuredDevelopmentAssessmentVersion
 					}
 					return nil
 				}); err != nil {
@@ -505,8 +509,11 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 				if value.String(values[comparisonChecklistControl]) != want {
 					return errors.New("reopened assignment changed its option checklist format")
 				}
-				if (values[developmentAssessmentControl] == tasks.StructuredDevelopmentAssessmentVersion) != fixture.new {
+				if (values[developmentAssessmentControl] == tasks.StructuredDevelopmentAssessmentVersion) != (fixture.new || fixture.retainedTyped) {
 					return errors.New("reopened assignment changed its assessment output contract")
+				}
+				if value.Equal(values[developmentAssessmentPromptControl], developmentAssessmentCompactPrompt) != fixture.new {
+					return errors.New("reopened assignment changed its assessment prompt")
 				}
 				return nil
 			}); err != nil {

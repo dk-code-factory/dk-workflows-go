@@ -27,6 +27,7 @@ RUN = re.compile(r"[0-9a-f]{32}")
 REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
+STRUCTURED_ASSESSMENT = "development-assessment-claude-structured-v1"
 CI_LITERAL_ADMISSION = "live-ci-published-head-review-v32"
 CI_COMPARISON_ADMISSIONS = {
     "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
@@ -109,8 +110,37 @@ def save(path, data):
         os.close(directory)
 
 
+def proof_bytes(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+
+
 def proof_hash(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+    return hashlib.sha256(proof_bytes(value)).hexdigest()
+
+
+def assessment_rubric_maps(rubrics):
+    require(isinstance(rubrics, list) and rubrics, "The original Claude assessment lacks assigned rubrics.")
+    projected, seen = [], set()
+    for rubric in rubrics:
+        require(isinstance(rubric, dict) and isinstance(rubric.get("id"), str) and rubric["id"].strip()
+                and rubric["id"] not in seen and "weights" not in rubric and "anchors" not in rubric,
+                "The original Claude assessment has invalid rubric rows.")
+        criteria = rubric.get("criteria")
+        require(isinstance(criteria, list) and criteria, "The original Claude assessment lacks criterion rows.")
+        seen.add(rubric["id"])
+        weights, anchors = {}, {}
+        for row in criteria:
+            require(isinstance(row, dict) and set(row) == {"id", "weight", "anchors"}
+                    and isinstance(row["id"], str) and row["id"].strip() and row["id"] not in weights
+                    and type(row["weight"]) is int and row["weight"] > 0
+                    and isinstance(row["anchors"], dict) and set(row["anchors"]) == {"0", "50", "100"}
+                    and all(isinstance(anchor, str) and anchor.strip() for anchor in row["anchors"].values()),
+                    "The original Claude assessment contains an invalid or duplicate criterion.")
+            weights[row["id"]], anchors[row["id"]] = row["weight"], row["anchors"]
+        require(sum(weights.values()) == 100, "The original Claude assessment weights must total 100.")
+        projected.append({**{key: item for key, item in rubric.items() if key != "criteria"},
+                          "weights": weights, "anchors": anchors})
+    return projected
 
 
 def digest(path):
@@ -736,8 +766,33 @@ class Exercise:
                     "The accepted comparison lacks its exact pre-publication SDK receipt.")
             return outcome["report"], native
 
-        assessment, _ = accepted("assessment")
+        assessment, assessment_ref = accepted("assessment")
         rubrics = assessment.get("rubrics", [])
+        projection_sha256 = None
+        if ("assessment_output_contract" in proof or "go_development_assessment_output" in state
+                or assessment_ref.get("output_contract") == STRUCTURED_ASSESSMENT):
+            require(self.args.provider == "claude"
+                    and state.get("go_development_assessment_output") == proof.get("assessment_output_contract")
+                    == assessment_ref.get("output_contract") == STRUCTURED_ASSESSMENT,
+                    "The original Claude assessment lost its pinned output contract.")
+            path = root / "native-results" / assessment_ref["file"]
+            raw = path.read_bytes()
+            retained = json.loads(raw)
+            output = retained.get("result", {})
+            cost = output.get("cost", {})
+            text = output.get("text")
+            structured = proof_bytes(output.get("structured"))
+            require(retained.get("assignment") == assessment_ref["assignment"]
+                    and output.get("taskId") == cost.get("taskId") == assessment_ref["task_id"]
+                    and output.get("provider") == cost.get("provider") == "claude"
+                    and cost.get("status") == "completed"
+                    and structured == proof_bytes(assessment) and assessment.get("complete") is True
+                    and assessment_ref.get("original_sha256") == hashlib.sha256(structured).hexdigest()
+                    and hashlib.sha256(raw).hexdigest() == assessment_ref["hash"]
+                    and isinstance(text, str) and len(text.encode()) <= 8192 and len(structured) <= 8192,
+                    "The original Claude assessment differs from its bounded native SDK receipt.")
+            rubrics = assessment_rubric_maps(rubrics)
+            projection_sha256 = proof_hash({**assessment, "rubrics": rubrics})
         require(rubrics and set(proof.get("choices", {})) == {rubric["id"] for rubric in rubrics},
                 "The verified comparison omitted an assigned rubric.")
         verified = []
@@ -747,6 +802,17 @@ class Exercise:
             binding = {"assignment": option_ref["assignment"], "receipt": option_ref,
                        "options_sha256": proof_hash(options), "assessment_sha256": proof_hash(assessment),
                        "settings_sha256": proof.get("comparison_settings_sha256")}
+            if projection_sha256 is not None:
+                binding["assessment_projection_sha256"] = projection_sha256
+                criteria = set(rubric["weights"])
+                solutions = options.get("solutions")
+                require(isinstance(solutions, list) and solutions and all(
+                    isinstance(option, dict) and isinstance(option.get("ratings"), dict)
+                    and isinstance(option.get("rating_evidence"), dict)
+                    and set(option["ratings"]) == set(option["rating_evidence"]) == criteria
+                    and all(type(score) is int and 0 <= score <= 100 for score in option["ratings"].values())
+                    and all(isinstance(cite, str) and cite.strip() for cite in option["rating_evidence"].values())
+                    for option in solutions), "The comparison scores differ from the exact assessed criteria.")
             for part, native in ((options, option_ref), (evidence, evidence_ref)):
                 path = root / "native-results" / native["file"]
                 retained = read(path)

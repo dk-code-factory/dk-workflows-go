@@ -165,6 +165,11 @@ func comparisonPartChecklist(fields value.Map) {
 
 func boundedDevelopmentReportGuide(request Request) string {
 	if structuredDevelopmentAssessment(request) {
+		if request.compactAssessment {
+			return " Return the native structured assessment. Use distinct criterion IDs, positive integer weights totaling 100, and one short measurable condition for each 0/50/100 anchor. " +
+				"Feature rubrics exclude low_loc, low_intrusiveness and change_volume. Record each material fact once in its primary field. In the checklist cite a short exact source, result or report-field reference that points to supporting evidence; one per completed item is enough when it substantiates the item. Include any additional distinct evidence needed. " +
+				"Keep all material constraints, counterevidence and gaps. Keep summary and findings brief and avoid repeating evidence. Leave options and selection for later. Aim for at most 7 KiB including JSON overhead. Native text and structured output each have a hard 8 KiB limit. Omit progress commentary and fences."
+		}
 		return " Return the native structured assessment. Use distinct criterion IDs within each rubric, positive integer weights totaling 100 and explicit 0/50/100 anchor text. Feature rubrics exclude low_loc, low_intrusiveness and change_volume. Keep scope, rationale, constraints and evidence concise without omitting material facts. Leave options and selection for later stages. Keep native text and structured output within 8 KiB each; omit progress commentary and fences."
 	}
 	if (request.decisionDelivery == nil && developmentComparisonPart(request) == "") || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) {

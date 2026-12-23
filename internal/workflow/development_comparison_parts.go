@@ -67,6 +67,11 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			if mode, present := control[developmentAssessmentControl]; present && (mode != tasks.StructuredDevelopmentAssessmentVersion || provider != agents.Claude) {
 				return errors.New("retained managed development assessment is invalid or unsupported")
 			}
+			if prompt, present := control[developmentAssessmentPromptControl]; present &&
+				(!value.Equal(prompt, developmentAssessmentCompactPrompt) ||
+					control[developmentAssessmentControl] != tasks.StructuredDevelopmentAssessmentVersion) {
+				return errors.New("retained managed development assessment prompt is invalid")
+			}
 			version = comparisonPartsVersion
 			return nil
 		}
@@ -87,6 +92,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			if provider == agents.Claude {
 				control[comparisonChecklistControl] = comparisonChecklistSubset
 				control[developmentAssessmentControl] = tasks.StructuredDevelopmentAssessmentVersion
+				control[developmentAssessmentPromptControl] = developmentAssessmentCompactPrompt
 			}
 		}
 		return nil

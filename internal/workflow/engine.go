@@ -70,6 +70,7 @@ type Request struct {
 	sourceEffectObservation   func(context.Context) (value.Map, error)
 	originalComparison        bool
 	structuredAssessment      bool   // Go-pinned native development assessment format
+	compactAssessment         bool   // Go-pinned compact instructions for new Claude assessments
 	comparisonPart            string // Go-owned comparison option or evidence phase
 	optionChecklist           string // Go-owned option-analysis checklist format
 	pageEarlierDesign         bool   // Go-owned delivery pin for the previous selected design
