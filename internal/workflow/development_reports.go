@@ -163,10 +163,10 @@ func comparisonPartChecklist(fields value.Map) {
 	properties["reason"] = value.Map{"type": "string", "description": "Use an empty string for completed items and a reason otherwise."}
 }
 
-// The ordinary alternatives report remains a raw SDK result. In particular,
-// assessments use arbitrary criterion names in their weights and anchors maps.
-// Keep the report shape and authoritative Go validators intact.
 func boundedDevelopmentReportGuide(request Request) string {
+	if structuredDevelopmentAssessment(request) {
+		return " Return the native structured assessment. Use distinct criterion IDs within each rubric, positive integer weights totaling 100 and explicit 0/50/100 anchor text. Feature rubrics exclude low_loc, low_intrusiveness and change_volume. Keep scope, rationale, constraints and evidence concise without omitting material facts. Leave options and selection for later stages. Keep native text and structured output within 8 KiB each; omit progress commentary and fences."
+	}
 	if (request.decisionDelivery == nil && developmentComparisonPart(request) == "") || request.retainedCompletionCheck || !developmentAlternativesReviewer(request) {
 		return ""
 	}

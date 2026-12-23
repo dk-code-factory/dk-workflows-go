@@ -649,6 +649,16 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 	}
 	var outputSchema value.Map
 	var outputVersion string
+	if structuredDevelopmentAssessment(request) || execution["development_assessment_output"] != nil {
+		if external != nil || !d.ReadOnly || d.Store.Subject["subject_kind"] != "repository" || d.Store.Subject["pr"] != nil ||
+			!structuredDevelopmentAssessment(request) || execution["provider"] != string(agents.Claude) ||
+			execution["development_assessment_output"] != tasks.StructuredDevelopmentAssessmentVersion {
+			return nil, errors.New("structured development assessment requires its native managed repository reviewer")
+		}
+		outputVersion = tasks.StructuredDevelopmentAssessmentVersion
+		outputSchema = developmentAssessmentOutputSchema()
+		execution = value.Merge(execution, value.Map{"development_assessment_schema_sha256": value.MustDigest(outputSchema)})
+	}
 	if developmentComparisonPart(request) != "" && !request.retainedCompletionCheck && execution["development_comparison_output"] != tasks.StructuredComparisonPartVersion {
 		return nil, errors.New("managed comparison part requires its pinned structured SDK contract")
 	}

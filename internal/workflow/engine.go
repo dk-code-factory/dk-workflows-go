@@ -69,6 +69,7 @@ type Request struct {
 	actionSources             func(context.Context, any) (any, error) // transient controller-only original source projection
 	sourceEffectObservation   func(context.Context) (value.Map, error)
 	originalComparison        bool
+	structuredAssessment      bool   // Go-pinned native development assessment format
 	comparisonPart            string // Go-owned comparison option or evidence phase
 	optionChecklist           string // Go-owned option-analysis checklist format
 	pageEarlierDesign         bool   // Go-owned delivery pin for the previous selected design

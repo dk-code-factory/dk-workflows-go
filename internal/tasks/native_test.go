@@ -2,8 +2,10 @@ package tasks
 
 import (
 	"context"
-	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"strings"
 	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 func TestNativeProofBindingAndIndependence(t *testing.T) {
@@ -54,5 +56,25 @@ func TestUnobservedNativeResultCannotBecomeComplete(t *testing.T) {
 	finished, e := s.Finish(context.Background(), c, value.String(value.Obj(started["claim"])["id"]), []byte("claims complete"), value.Map{"complete": true, "findings": []any{}}, "complete")
 	if e != nil || finished["status"] != "incomplete" || finished["reusable"] != false {
 		t.Fatal(finished, e)
+	}
+}
+
+func TestStructuredDevelopmentAssessmentReceiptRequiresNativeBoundedChannels(t *testing.T) {
+	t.Parallel()
+	report := value.Map{"complete": true, "summary": "The original structured result."}
+	receipt := value.Map{"provider": "claude", "text": "Ancillary narrative.", "structured": report}
+	output, err := nativeReceiptOutput(receipt, true, StructuredDevelopmentAssessmentVersion)
+	if err != nil || value.Hash(output) != value.MustDigest(report) {
+		t.Fatalf("the original structured channel was not selected: %v", err)
+	}
+	for _, changed := range []value.Map{
+		{"provider": "codex"},
+		{"text": string(output), "structured": nil},
+		{"text": strings.Repeat("x", 8193)},
+		{"structured": value.Map{"complete": true, "summary": strings.Repeat("x", 8193)}},
+	} {
+		if _, err := nativeReceiptOutput(value.Merge(receipt, changed), true, StructuredDevelopmentAssessmentVersion); err == nil {
+			t.Fatal("an inadmissible native assessment receipt was accepted")
+		}
 	}
 }

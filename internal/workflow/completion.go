@@ -63,7 +63,7 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 	check.ID = tasks.CompletionAssignment(captured.Key, round)
 	check.retainedCompletionCheck = true
 	switch value.Obj(captured.Components["native_review"])["skill_version"] {
-	case tasks.StructuredDevelopmentComparisonVersion, tasks.StructuredComparisonPartVersion, tasks.StructuredCommitAssessmentVersion, tasks.StructuredCIRepairCommitAssessmentVersion, tasks.StructuredPublishedDevelopmentReviewVersion, tasks.StructuredCIRepairDiagnosisVersion:
+	case tasks.StructuredDevelopmentAssessmentVersion, tasks.StructuredDevelopmentComparisonVersion, tasks.StructuredComparisonPartVersion, tasks.StructuredCommitAssessmentVersion, tasks.StructuredCIRepairCommitAssessmentVersion, tasks.StructuredPublishedDevelopmentReviewVersion, tasks.StructuredCIRepairDiagnosisVersion:
 		check.nativeOutputSchema = nil
 	case tasks.StructuredInitialDevelopmentVersion, tasks.StructuredCIRepairImplementationVersion:
 		// The checklist checks retained effects without an implementation claim.

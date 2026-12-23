@@ -86,6 +86,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if developmentAlternativesReviewer(request) {
 		identity["development_alternatives_validation"] = developmentAlternativesValidationVersion
 	}
+	if provider == agents.Claude && structuredDevelopmentAssessment(request) {
+		identity["development_assessment_output"] = tasks.StructuredDevelopmentAssessmentVersion
+	}
 	if boundedDevelopmentAssessment(request) {
 		identity["bounded_development_assessment"] = boundedDevelopmentAssessmentVersion
 	}
@@ -300,7 +303,7 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 		return outcome, errors.New("investigator output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	if (request.decisionDelivery != nil || developmentComparisonPart(request) != "" || publishedDevelopmentReviewer(request) || ciRepairDiagnosis(request) ||
-		ciRepairImplementation(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
+		ciRepairImplementation(request) || structuredDevelopmentAssessment(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request)) && (len(result.Text) > 8*1024 || len(outcome.Original) > 8*1024) {
 		return outcome, errors.New("assignment output exceeds reserved 8 KB; retained receipt requires smaller resumed work")
 	}
 	decode := request.decodeNativeReport
@@ -503,7 +506,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 	}
 	if request.Checklist != nil {
 		payload["completion_checklist"] = request.Checklist
-		if boundedDevelopmentAssessment(request) {
+		if boundedDevelopmentAssessment(request) || structuredDevelopmentAssessment(request) {
 			payload["completion_checklist"] = assessmentChecklistPrompt(request.Checklist)
 		}
 		if request.optionChecklist != "" && developmentComparisonPart(request) == comparisonOptionsPart && !request.retainedCompletionCheck {
@@ -541,7 +544,7 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		return agents.AgentConfig{}, "", e
 	}
 	if w.BoundedContext || request.decisionAssessment || request.decisionDelivery != nil || developmentComparisonPart(request) != "" ||
-		publishedDevelopmentReviewer(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
+		publishedDevelopmentReviewer(request) || structuredDevelopmentAssessment(request) || request.nativeOutputSchema != nil && boundedCommitAssessment(request) {
 		err := boundAssignment(&cfg, preamble+string(prompt), cancel)
 		if errors.Is(err, errFreshWorkerContext) {
 			switch {

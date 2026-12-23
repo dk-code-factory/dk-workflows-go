@@ -64,6 +64,9 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			if mode, present := control[comparisonChecklistControl]; present && (!validComparisonChecklistMode(mode) || provider != agents.Claude) {
 				return errors.New("retained managed comparison checklist is invalid or unsupported")
 			}
+			if mode, present := control[developmentAssessmentControl]; present && (mode != tasks.StructuredDevelopmentAssessmentVersion || provider != agents.Claude) {
+				return errors.New("retained managed development assessment is invalid or unsupported")
+			}
 			version = comparisonPartsVersion
 			return nil
 		}
@@ -83,6 +86,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			control[earlierDesignDeliveryControl] = earlierDesignDeliveryVersion
 			if provider == agents.Claude {
 				control[comparisonChecklistControl] = comparisonChecklistSubset
+				control[developmentAssessmentControl] = tasks.StructuredDevelopmentAssessmentVersion
 			}
 		}
 		return nil
@@ -166,18 +170,24 @@ func validateComparisonChecklistReferences(report value.Map, mode string) error 
 
 // comparisonEvidenceBinding names only immutable evidence supplied by Go. The
 // native verifier acknowledges this digest and cannot supply replacement data.
-func comparisonEvidenceBinding(analysis Outcome, assessment value.Map, settingsDigest string) (value.Map, error) {
+func comparisonEvidenceBinding(analysis Outcome, assessment, projected value.Map, settingsDigest string) (value.Map, error) {
 	reference := analysis.NativeEvidence
 	if reference["assignment"] != analysis.ID || reference["output_contract"] != tasks.StructuredComparisonPartVersion ||
 		!comparisonReceiptDigest.MatchString(value.String(reference["hash"])) || reference["original_sha256"] != value.MustDigest(analysis.Report) ||
 		!comparisonReceiptDigest.MatchString(settingsDigest) {
 		return nil, errors.New("comparison evidence requires the exact original native option receipt")
 	}
-	return value.Map{
+	binding := value.Map{
 		"assignment": analysis.ID, "receipt": analysis.NativeEvidence,
 		"options_sha256": value.MustDigest(analysis.Report), "assessment_sha256": value.MustDigest(assessment),
 		"settings_sha256": settingsDigest,
-	}, nil
+	}
+	// Bound delivery and retained proof independently check the rubric view
+	// and the original SDK report when they use different representations.
+	if digest := value.MustDigest(projected); digest != binding["assessment_sha256"] {
+		binding["assessment_projection_sha256"] = digest
+	}
+	return binding, nil
 }
 
 func verifyComparisonEvidence(report, binding value.Map, rubric, target string) error {
@@ -207,8 +217,10 @@ func combineComparisonParts(analysis, verification value.Map) value.Map {
 
 func validDevelopmentProofVersion(proof value.Map) bool {
 	mode, present := proof["comparison_checklist"]
-	return value.Equal(proof["version"], 1) && !present || value.Equal(proof["version"], comparisonPartsVersion) &&
+	assessment, structured := proof["assessment_output_contract"]
+	return value.Equal(proof["version"], 1) && !present && !structured || value.Equal(proof["version"], comparisonPartsVersion) &&
 		(!present || validComparisonChecklistMode(mode)) &&
+		(!structured || assessment == tasks.StructuredDevelopmentAssessmentVersion) &&
 		comparisonReceiptDigest.MatchString(value.String(proof["comparison_settings_sha256"]))
 }
 
@@ -219,7 +231,11 @@ func comparisonProofNames(proof value.Map, rubric int) (options, evidence string
 	return comparisonPartName("comparison", rubric), ""
 }
 
-func scopedDevelopmentComparison(proof, assessment value.Map, rubric string, analysis, verification Outcome) (value.Map, error) {
+func scopedDevelopmentComparison(proof value.Map, originalAssessment Outcome, rubric string, analysis, verification Outcome) (value.Map, error) {
+	assessment, err := claimedDevelopmentAssessment(originalAssessment, proof["assessment_output_contract"])
+	if err != nil {
+		return nil, err
+	}
 	target := value.String(proof["requirements"])
 	switch value.Int(proof["version"]) {
 	case 1:
@@ -234,7 +250,7 @@ func scopedDevelopmentComparison(proof, assessment value.Map, rubric string, ana
 			verification.NativeEvidence["original_sha256"] != value.MustDigest(verification.Report) {
 			return nil, errors.New("comparison evidence has no exact native verification receipt")
 		}
-		binding, err := comparisonEvidenceBinding(analysis, assessment, value.String(proof["comparison_settings_sha256"]))
+		binding, err := comparisonEvidenceBinding(analysis, originalAssessment.Report, assessment, value.String(proof["comparison_settings_sha256"]))
 		if err != nil {
 			return nil, err
 		}

@@ -221,9 +221,13 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 		const name = "comparison_options"
 		analysis := value.Obj(request.Inputs[name])
 		binding := value.Obj(request.Inputs["options_binding"])
+		assessmentDigest := binding["assessment_sha256"]
+		if projection, exists := binding["assessment_projection_sha256"]; exists {
+			assessmentDigest = projection
+		}
 		if analysis == nil || !request.hasControllerEvidence(name) || !request.hasControllerEvidence("options_binding") ||
 			analysis["rubric"] != request.Inputs["rubric"] || analysis["target_revision"] != request.Inputs["target_revision"] ||
-			binding["options_sha256"] != value.MustDigest(analysis) || binding["assessment_sha256"] != value.MustDigest(record) ||
+			binding["options_sha256"] != value.MustDigest(analysis) || assessmentDigest != value.MustDigest(record) ||
 			binding["settings_sha256"] != value.MustDigest(request.Inputs["alternatives_options"]) ||
 			request.Inputs["options_binding_sha256"] != value.MustDigest(binding) {
 			return errors.New("comparison verification requires its exact controller-captured options receipt")

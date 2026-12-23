@@ -17,6 +17,9 @@ import (
 // controller-owned Claude repository investigation schemas.
 const StructuredInvestigationVersion = "repository-decisions-claude-structured-v1"
 
+// StructuredDevelopmentAssessmentVersion binds the original structured Claude assessment.
+const StructuredDevelopmentAssessmentVersion = "development-assessment-claude-structured-v1"
+
 // StructuredDevelopmentComparisonVersion binds a managed comparison to the
 // original Claude structured result alongside its retained native text.
 const StructuredDevelopmentComparisonVersion = "development-comparison-claude-structured-v1"
@@ -53,6 +56,8 @@ func structuredNativeOutput(version any) bool {
 
 func structuredReceiptVersion(version any) string {
 	switch version {
+	case StructuredDevelopmentAssessmentVersion:
+		return StructuredDevelopmentAssessmentVersion
 	case StructuredDevelopmentComparisonVersion:
 		return StructuredDevelopmentComparisonVersion
 	case StructuredComparisonPartVersion:
@@ -74,6 +79,7 @@ func structuredReceiptVersion(version any) string {
 	}
 }
 
+var structuredDevelopmentAssessmentAssignment = regexp.MustCompile(`^[0-9a-f]{32}/issue-alternatives/assessment$`)
 var structuredComparisonAssignment = regexp.MustCompile("/issue-alternatives/comparison-(0|[1-9][0-9]*)$")
 var structuredComparisonPartAssignment = regexp.MustCompile(`/issue-alternatives/comparison-(evidence-)?(0|[1-9][0-9]*)$`)
 var structuredPublishedReviewAssignment = regexp.MustCompile("^[0-9a-f]{32}/pr-iteration/own_pr/(0|[1-9][0-9]*)$")
@@ -160,6 +166,12 @@ func NativeRequired(components value.Map) (bool, error) {
 		if m["skill_version"] == StructuredInvestigationVersion &&
 			(value.Obj(components["skill"])["identity"] != config.RepoDecisions || value.Obj(components["go_external_review"]) != nil) {
 			return false, errors.New("structured investigation evidence requires a native repository-decisions assignment")
+		}
+		if m["skill_version"] == StructuredDevelopmentAssessmentVersion &&
+			(value.Obj(components["skill"])["identity"] != "dk-workflows:dk-issue-alternatives" ||
+				!structuredDevelopmentAssessmentAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) ||
+				components["subject_kind"] != "repository" || components["pr"] != nil || components["go_external_review"] != nil) {
+			return false, errors.New("structured development assessment requires its native managed repository reviewer")
 		}
 		if m["skill_version"] == StructuredDevelopmentComparisonVersion &&
 			(value.Obj(components["skill"])["identity"] != "dk-workflows:dk-issue-alternatives" ||

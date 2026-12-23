@@ -119,6 +119,9 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 				if report["summary"] == nil && strings.HasSuffix(id, "/implementation") {
 					report["summary"] = "Completed the assigned initial implementation."
 				}
+				if id == f.id+"/issue-alternatives/assessment" {
+					response.Text = "Completed the review. The native report follows.\n"
+				}
 				if fail && strings.HasSuffix(id, "/comparison-evidence-0") {
 					switch tc.failure {
 					case "binding":
@@ -133,6 +136,7 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 				return response, err
 			}
 			first, err := f.run(nil)
+			assessment := f.id + "/issue-alternatives/assessment"
 			analysis := f.id + "/issue-alternatives/comparison-0"
 			verification := f.id + "/issue-alternatives/comparison-evidence-0"
 			if err != nil || f.calls[analysis] != 1 || f.calls[verification] != 1 || x.creates != 0 {
@@ -147,7 +151,7 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 			}
 			fail = false
 			final, err := f.run(&tasks.Continuation{Retry: true})
-			if err != nil || f.calls[analysis] != 1 || f.calls[verification] != 2 || x.creates != 1 {
+			if err != nil || f.calls[assessment] != 1 || f.calls[analysis] != 1 || f.calls[verification] != 2 || x.creates != 1 {
 				t.Fatalf("retry did not reuse the complete analysis: %s, %v, %v", final["error"], f.calls, err)
 			}
 			proof, err := f.last.developmentProof(context.Background())
@@ -156,6 +160,45 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 			}
 			if (proof["comparison_checklist"] == comparisonChecklistSubset) != (tc.provider == agents.Claude) {
 				t.Fatal("retained proof lost its option checklist format")
+			}
+			ctx := context.Background()
+			assessmentRef := value.Obj(value.Obj(proof["stages"])["assessment"])
+			raw, err := f.last.Engine.Lifecycle.Outcome(value.Map{"result": assessmentRef["result"]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var accepted Outcome
+			if err := decodeOutcome(raw, &accepted); err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := tasks.ValidateNativeReceipt(ctx, f.loc, assessment, accepted.NativeEvidence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actual := value.Obj(value.List(accepted.Report["rubrics"])[0])
+			if tc.provider == agents.Claude {
+				if proof["assessment_output_contract"] != tasks.StructuredDevelopmentAssessmentVersion ||
+					accepted.NativeEvidence["output_contract"] != tasks.StructuredDevelopmentAssessmentVersion ||
+					!value.Equal(receipt["structured"], accepted.Report) || actual["criteria"] == nil || actual["weights"] != nil ||
+					!strings.HasPrefix(value.String(receipt["text"]), "Completed the review.") {
+					t.Fatal("resumed Claude assessment lost its exact wire report or original native text")
+				}
+			} else if proof["assessment_output_contract"] != nil || receipt["structured"] != nil || actual["criteria"] != nil || actual["weights"] == nil {
+				t.Fatal("Codex assessment changed from the original raw rubric maps")
+			}
+			inputs := value.Obj(f.observed[verification]["inputs"])
+			binding := value.Obj(inputs["options_binding"])
+			if binding["assessment_sha256"] != value.MustDigest(accepted.Report) || binding["assessment_sha256"] != assessmentRef["report"] {
+				t.Fatal("comparison evidence must bind the exact immutable assessment")
+			}
+			if tc.provider == agents.Claude {
+				projected, err := claimedDevelopmentAssessment(accepted, proof["assessment_output_contract"])
+				if err != nil || binding["assessment_projection_sha256"] != value.MustDigest(projected) ||
+					binding["assessment_projection_sha256"] == binding["assessment_sha256"] {
+					t.Fatalf("comparison evidence did not bind the distinct Go rubric projection: %v", err)
+				}
+			} else if binding["assessment_projection_sha256"] != nil {
+				t.Fatal("legacy comparison evidence added a projection binding")
 			}
 			combined, err := f.last.developmentComparison(proof, "whole")
 			if err != nil || len(value.List(combined["solutions"])) != 2 || len(value.List(combined["evidence"])) != 2 {
@@ -268,7 +311,7 @@ func TestComparisonEvidencePagerPreservesExactFullOptions(t *testing.T) {
 	original := Outcome{ID: "fixture/issue-alternatives/comparison-0", Report: analysis}
 	original.NativeEvidence = value.Map{"assignment": original.ID, "output_contract": tasks.StructuredComparisonPartVersion,
 		"original_sha256": value.MustDigest(analysis), "hash": value.Hash([]byte("original options receipt"))}
-	binding, err := comparisonEvidenceBinding(original, assessment, value.MustDigest(request.Inputs["alternatives_options"]))
+	binding, err := comparisonEvidenceBinding(original, assessment, assessment, value.MustDigest(request.Inputs["alternatives_options"]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,14 +411,14 @@ func TestDevelopmentComparisonPartsRejectChangedEvidence(t *testing.T) {
 	}}
 	analysis.NativeEvidence = value.Map{"assignment": analysis.ID, "output_contract": tasks.StructuredComparisonPartVersion,
 		"original_sha256": value.MustDigest(analysis.Report), "hash": value.Hash([]byte("fixture option receipt"))}
-	binding, err := comparisonEvidenceBinding(analysis, assessment, settings)
+	binding, err := comparisonEvidenceBinding(analysis, assessment, assessment, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
 	verification := Outcome{Report: value.Map{"complete": true, "rubric": rubric, "target_revision": target,
 		"options_binding_sha256": value.MustDigest(binding), "evidence": []any{"different verification evidence"}, "findings": []any{"verification finding"}}}
 	verification.NativeEvidence = value.Map{"output_contract": tasks.StructuredComparisonPartVersion, "original_sha256": value.MustDigest(verification.Report)}
-	combined, err := scopedDevelopmentComparison(proof, assessment, rubric, analysis, verification)
+	combined, err := scopedDevelopmentComparison(proof, Outcome{Report: assessment}, rubric, analysis, verification)
 	if err != nil || !value.Equal(combined["findings"], []any{"option finding", "verification finding"}) {
 		t.Fatalf("proof composition did not preserve material findings: %v", err)
 	}
@@ -389,17 +432,17 @@ func TestDevelopmentComparisonPartsRejectChangedEvidence(t *testing.T) {
 		changed := verification
 		changed.Report = value.Merge(verification.Report, value.Map{change.key: change.value})
 		changed.NativeEvidence = value.Merge(changed.NativeEvidence, value.Map{"original_sha256": value.MustDigest(changed.Report)})
-		if _, err := scopedDevelopmentComparison(proof, assessment, rubric, analysis, changed); err == nil {
+		if _, err := scopedDevelopmentComparison(proof, Outcome{Report: assessment}, rubric, analysis, changed); err == nil {
 			t.Errorf("accepted changed verification field %s", change.key)
 		}
 	}
-	if _, err := scopedDevelopmentComparison(value.Merge(proof, value.Map{"comparison_settings_sha256": strings.Repeat("b", 64)}), assessment, rubric, analysis, verification); err == nil {
+	if _, err := scopedDevelopmentComparison(value.Merge(proof, value.Map{"comparison_settings_sha256": strings.Repeat("b", 64)}), Outcome{Report: assessment}, rubric, analysis, verification); err == nil {
 		t.Fatal("accepted changed settings under the original verification digest")
 	}
-	if _, err := scopedDevelopmentComparison(proof, assessment, rubric, analysis, Outcome{}); err == nil {
+	if _, err := scopedDevelopmentComparison(proof, Outcome{Report: assessment}, rubric, analysis, Outcome{}); err == nil {
 		t.Fatal("accepted missing evidence phase")
 	}
-	if _, err := scopedDevelopmentComparison(value.Merge(proof, value.Map{"version": 1}), assessment, rubric, analysis, Outcome{}); err != nil {
+	if _, err := scopedDevelopmentComparison(value.Merge(proof, value.Map{"version": 1}), Outcome{Report: assessment}, rubric, analysis, Outcome{}); err != nil {
 		t.Fatalf("legacy proof no longer accepts its exact single report: %v", err)
 	}
 }
@@ -461,6 +504,9 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 				}
 				if value.String(values[comparisonChecklistControl]) != want {
 					return errors.New("reopened assignment changed its option checklist format")
+				}
+				if (values[developmentAssessmentControl] == tasks.StructuredDevelopmentAssessmentVersion) != fixture.new {
+					return errors.New("reopened assignment changed its assessment output contract")
 				}
 				return nil
 			}); err != nil {
