@@ -2,15 +2,18 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 const commitAssessmentSkill = "dk-workflows:dk-commit-message"
+const ciRepairCommitReviewInput = "ci_repair_commit_review"
 
 func commitAssessmentReviewer(request Request) bool {
 	return request.commitAssessment && request.Role == "reviewer" && config.CanonicalSkill(request.Invocation.Skill) == commitAssessmentSkill &&
@@ -18,11 +21,64 @@ func commitAssessmentReviewer(request Request) bool {
 }
 
 func boundedCommitAssessment(request Request) bool {
-	return commitAssessmentReviewer(request) && request.commitFirstDraft != nil && !request.retainedCompletionCheck
+	return commitAssessmentReviewer(request) && (request.commitFirstDraft != nil || ciRepairCommitReviewer(request)) && !request.retainedCompletionCheck
+}
+
+func ciRepairCommitReviewer(request Request) bool {
+	scope := value.Obj(request.Inputs[ciRepairCommitReviewInput])
+	return request.ciCommitReview && request.commitFirstDraft == nil && commitAssessmentReviewer(request) && request.hasControllerEvidence(ciRepairCommitReviewInput) &&
+		scope["published_series_sha256"] == value.MustDigest(request.Inputs["whole_series"]) &&
+		scope["candidate_workspace_sha256"] == value.MustDigest(request.Inputs["workspace"])
+}
+
+func bindCIRepairCommitReview(child, parent Request, publishedHead string, before gitstate.WorkspaceSnapshot, series value.Map) (Request, error) {
+	failure := parent.ciFailureRound
+	if !publishedReviewObjectID.MatchString(publishedHead) || publishedHead != failure["head"] || publishedHead != series["head"] ||
+		publishedHead != before.Head || !publishedReviewObjectID.MatchString(value.String(series["tree"])) || len(value.List(failure["workflows"])) == 0 {
+		return child, errors.New("CI repair commit review requires the exact failed published series and pending owned worktree")
+	}
+	child.ciCommitReview = true
+	return child.withControllerEvidence(ciRepairCommitReviewInput, value.Map{
+		"failed_workflows": failure["workflows"], "published_head": publishedHead, "published_tree": series["tree"],
+		"published_series_sha256": value.MustDigest(series), "candidate_workspace_sha256": value.MustDigest(value.Clone(before)),
+	}), nil
+}
+
+func reviewSeriesCommitTree(request Request, commit string) string {
+	if !publishedReviewObjectID.MatchString(commit) {
+		return ""
+	}
+	for _, row := range value.List(value.Obj(request.Inputs["whole_series"])["commits"]) {
+		entry := value.Obj(row)
+		if tree := value.String(entry["tree"]); entry["commit"] == commit && publishedReviewObjectID.MatchString(tree) {
+			return tree
+		}
+	}
+	return ""
+}
+
+func readRepairReviewCommitFile(ctx context.Context, directory, commit, tree, name string, offset, limit int) (value.Map, error) {
+	logical, err := publishedReviewPath(name)
+	if err != nil || offset < 0 || limit < 0 || limit > 1000 {
+		return nil, errors.Join(err, errors.New("invalid published source read"))
+	}
+	files, err := committedReviewSources(ctx, directory, commit, &[]string{logical}, nil)
+	if err != nil {
+		return nil, err
+	}
+	result, err := committedReviewFileLines(ctx, directory, files, logical, name, offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	result["source"], result["commit"], result["tree"] = "published_commit", commit, tree
+	return result, nil
 }
 
 func commitAssessmentGuide(request Request) string {
 	guide := " This is a read-only commit review. Do not run or refresh validation. For the validation checklist item, review the applicable scope and any supplied implementation_validation receipts; those are historical observations for the accepted implementation only. Cite the operation and receipt hash when available. Separate execution not observed from a failed result or missing required proof. Never invent execution evidence or claim this review validates the current CI head. Completing the source and receipt review does not satisfy later test, CI or readiness gates. Evaluate deliverables for the assigned review boundary. Go supplies new commit identities; preserve existing authors, dates and required trailers when assessing a rewrite. Use concerns only for unresolved material blockers of the assigned commit review. Record expected later checkpoints and verified nonblocking scope observations in evidence or findings. Return concerns as an empty array when no current blocker remains. Mark the report incomplete for any unresolved material blocker."
+	if ciRepairCommitReviewer(request) {
+		guide += " Review the pending repair for the exact failed published head and attempt in ci_repair_commit_review. whole_series is existing published history. owned_changes and workspace are the proposed repair before the next commit. read_file without commit reads only the pending worktree. To verify an existing commit's source or message against code, give read_file that exact commit ID from whole_series, within the assigned source scope. A changed pending file cannot contradict the earlier commit's message. Propose new groups for the owned repair unless exact published history independently requires a rewrite, which still needs separate permission."
+	}
 	if request.retainedCompletionCheck {
 		return guide + " Assess the original captured review without proposing new groups or repeating the primary work."
 	}

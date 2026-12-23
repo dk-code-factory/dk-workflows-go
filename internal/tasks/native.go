@@ -43,6 +43,10 @@ const StructuredCIRepairDiagnosisVersion = "managed-ci-diagnosis-claude-structur
 // original structured field of its Claude implementation receipt.
 const StructuredCIRepairImplementationVersion = "managed-ci-implementation-claude-structured-v1"
 
+// StructuredCIRepairCommitAssessmentVersion binds a repair commit reviewer to
+// the original structured result of its exact managed CI assignment.
+const StructuredCIRepairCommitAssessmentVersion = "managed-ci-commit-assessment-claude-structured-v1"
+
 func structuredNativeOutput(version any) bool {
 	return version == StructuredInvestigationVersion || structuredReceiptVersion(version) != ""
 }
@@ -63,6 +67,8 @@ func structuredReceiptVersion(version any) string {
 		return StructuredCIRepairDiagnosisVersion
 	case StructuredCIRepairImplementationVersion:
 		return StructuredCIRepairImplementationVersion
+	case StructuredCIRepairCommitAssessmentVersion:
+		return StructuredCIRepairCommitAssessmentVersion
 	default:
 		return ""
 	}
@@ -73,6 +79,7 @@ var structuredComparisonPartAssignment = regexp.MustCompile(`/issue-alternatives
 var structuredPublishedReviewAssignment = regexp.MustCompile("^[0-9a-f]{32}/pr-iteration/own_pr/(0|[1-9][0-9]*)$")
 var structuredCIDiagnosisAssignment = regexp.MustCompile("^[0-9a-f]{32}/ci-repair/[0-9a-f]{64}/diagnosis$")
 var structuredCIRepairImplementationAssignment = regexp.MustCompile("^[0-9a-f]{32}/ci-repair/[0-9a-f]{64}/implementation$")
+var structuredCIRepairCommitAssessmentAssignment = regexp.MustCompile("^[0-9a-f]{32}/ci-repair/[0-9a-f]{64}/commit-preparation$")
 
 func structuredImplementationAssignment(assignment string) bool {
 	id, ok := strings.CutSuffix(assignment, "/implementation")
@@ -193,6 +200,12 @@ func NativeRequired(components value.Map) (bool, error) {
 				!structuredCIRepairImplementationAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) ||
 				value.Obj(components["go_external_review"]) != nil) {
 			return false, errors.New("structured CI repair requires a native managed PR implementation")
+		}
+		if m["skill_version"] == StructuredCIRepairCommitAssessmentVersion &&
+			(value.Obj(components["skill"])["identity"] != "dk-workflows:dk-commit-message" || !value.Text(components["pr"]) ||
+				!structuredCIRepairCommitAssessmentAssignment.MatchString(value.String(value.Obj(components["task"])["id"])) ||
+				value.Obj(components["go_external_review"]) != nil) {
+			return false, errors.New("structured CI repair commit assessment requires its native managed PR reviewer")
 		}
 		return value.Int(m["schema"]) == 1 || m["required"] == true, nil
 	}

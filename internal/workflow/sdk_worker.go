@@ -118,7 +118,11 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if commitAssessmentReviewer(request) {
 		identity["commit_assessment_review"] = 2
 		if provider == agents.Claude && boundedCommitAssessment(request) {
-			identity["commit_assessment_output"] = tasks.StructuredCommitAssessmentVersion
+			version := tasks.StructuredCommitAssessmentVersion
+			if ciRepairCommitReviewer(request) {
+				version = tasks.StructuredCIRepairCommitAssessmentVersion
+			}
+			identity["commit_assessment_output"] = version
 		}
 	}
 	if publishedDevelopmentReviewer(request) {
@@ -673,13 +677,31 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		return path, nil
 	}
 	readSchema := map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000}}, "required": []string{"path"}, "additionalProperties": false}
-	tools := []agents.Tool{{Name: "read_file", Description: "Read bounded repository file lines and current SHA-256", InputSchema: readSchema, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+	readDescription := "Read bounded repository file lines and current SHA-256"
+	repairCommitReview := ciRepairCommitReviewer(request)
+	if repairCommitReview {
+		readSchema["properties"].(map[string]any)["commit"] = map[string]any{"type": "string", "description": "Exact published commit ID from whole_series. Omit for the pending worktree."}
+		readDescription = "Read bounded lines and SHA-256 from the pending worktree or an exact assigned published commit"
+	}
+	tools := []agents.Tool{{Name: "read_file", Description: readDescription, InputSchema: readSchema, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 		var args struct {
 			Path          string
+			Commit        json.RawMessage
 			Offset, Limit int
 		}
 		if e := json.Unmarshal(b, &args); e != nil {
 			return nil, e
+		}
+		if args.Commit != nil {
+			var commit string
+			if e := json.Unmarshal(args.Commit, &commit); e != nil {
+				return nil, e
+			}
+			tree := reviewSeriesCommitTree(request, commit)
+			if !repairCommitReview || !allowed(args.Path) || tree == "" {
+				return nil, errors.New("file or commit is outside the assigned published source scope")
+			}
+			return readRepairReviewCommitFile(ctx, root, commit, tree, args.Path, args.Offset, args.Limit)
 		}
 		if published {
 			return readPublishedReviewFile(ctx, root, request, args.Path, args.Offset, args.Limit)
@@ -706,7 +728,11 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		if err != nil {
 			return nil, err
 		}
-		return repositoryFileLines(args.Path, uint32(info.Mode().Perm()), data, args.Offset, args.Limit), ctx.Err()
+		result := repositoryFileLines(args.Path, uint32(info.Mode().Perm()), data, args.Offset, args.Limit)
+		if repairCommitReview {
+			result["source"] = "pending_worktree"
+		}
+		return result, ctx.Err()
 	}}}
 	tools = append(tools, agents.Tool{Name: "list_files", Description: "List bounded logical repository source paths within the assigned selection", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}}, "additionalProperties": false}, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
 		var args struct {

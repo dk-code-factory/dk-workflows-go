@@ -171,3 +171,76 @@ func TestCommitAssessmentStructuredRewriteKeepsOriginalProjection(t *testing.T) 
 		t.Fatalf("complete report with a genuine blocker passed recovery: %v", err)
 	}
 }
+
+func TestCIRepairCommitAssessmentRequiresBoundedOriginalStructuredOutput(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ name, want string }{
+		{"oversized-native-text", "output exceeds reserved 8 KB"},
+		{"oversized-structured", "output exceeds reserved 8 KB"},
+		{"raw-only", "invalid structured output"},
+		{"material-blocker", "commit assessment incomplete"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			loc := storage.Locations{Home: t.TempDir()}
+			head, tree := strings.Repeat("a", 40), strings.Repeat("b", 40)
+			series := value.Map{"head": head, "tree": tree, "commits": []any{value.Map{"commit": head, "tree": tree}}}
+			before := gitstate.WorkspaceSnapshot{Head: head}
+			request := Request{ID: tasks.ID() + "/ci-repair/" + strings.Repeat("c", 64) + "/commit-preparation", Role: "reviewer", commitAssessment: true,
+				Inputs: value.Map{"whole_series": series, "workspace": before}, Invocation: config.Invocation{Skill: commitAssessmentSkill},
+				Checklist: tasks.CompletionChecklist(), nativeOutputSchema: commitAssessmentOutputSchema()}
+			request, err := bindCIRepairCommitReview(request, Request{ciFailureRound: value.Map{"head": head, "workflows": []any{value.Map{"run_id": 11, "attempt": 1}}}},
+				head, before, series)
+			if err != nil {
+				t.Fatal(err)
+			}
+			groups := []gitstate.CommitGroup{{Paths: []string{"answer.go"}, Message: "Repair the exact fixture label"}}
+			report := completionFixtureReport(value.Map{"complete": true, "summary": "Reviewed the owned repair.", "findings": []any{},
+				"evidence": []any{"Exact published tree and pending path"}, "concerns": []any{}, "groups": groups})
+			if test.name == "oversized-structured" {
+				report["summary"] = strings.Repeat("x", 8193)
+			}
+			if test.name == "material-blocker" {
+				report["concerns"] = []any{"The exact published commit has an unverified required trailer."}
+			}
+			body, err := value.Canonical(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			native := agents.Response{Text: "Original SDK commentary.", Structured: body}
+			if test.name == "oversized-native-text" {
+				native.Text = strings.Repeat("x", 8193)
+			}
+			if test.name == "raw-only" {
+				native.Text, native.Structured = string(body), nil
+			}
+			worker := SDKWorker{Provider: agents.Claude, Model: "claude-fixture", Directory: t.TempDir(), Config: config.Loader{Locations: loc},
+				Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) { return native, nil })}
+			worker.OnResult = worker.RecordResult
+			out, err := worker.Execute(ctx, request)
+			if out.NativeReceipt["text"] != native.Text {
+				t.Fatal("SDK changed the original native result")
+			}
+			if test.name == "material-blocker" {
+				if err != nil || !out.Complete {
+					t.Fatal("fake native result did not reach the exact Go commit acceptance gate", err)
+				}
+				store, storeErr := tasks.NewRepository(loc, "github.com/o/r", worker.Directory)
+				if storeErr != nil {
+					t.Fatal(storeErr)
+				}
+				capture := tasks.Capture{Components: value.Map{"task": value.Map{"id": request.ID},
+					"native_review": value.Map{"skill_version": tasks.StructuredCIRepairCommitAssessmentVersion}}}
+				ref, refErr := store.PrimaryReceiptReference(ctx, capture, out.Original, out.NativeReceipt)
+				if refErr != nil {
+					t.Fatal(refErr)
+				}
+				err = gitstate.VerifyCommitAssessment(ctx, loc, gitstate.CommitPlan{Task: request.ID, Assessment: ref, Groups: groups})
+			}
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("expected refusal containing %q, got %v", test.want, err)
+			}
+		})
+	}
+}

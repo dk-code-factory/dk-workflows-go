@@ -53,21 +53,25 @@ func publishedReviewSources(ctx context.Context, directory string, request Reque
 	if !publishedDevelopmentReviewer(request) || !publishedReviewObjectID.MatchString(head) {
 		return "", nil, errors.New("published review requires an exact admitted Git head")
 	}
+	files, err := committedReviewSources(ctx, directory, head, sourcePaths(request), request.sourceFiles)
+	return head, files, err
+}
+
+func committedReviewSources(ctx context.Context, directory, head string, paths *[]string, admitted map[string]bool) (map[string]publishedReviewFile, error) {
 	files := map[string]publishedReviewFile{}
 	args := []string{"ls-tree", "--full-tree", "-r", "-z", head + "^{commit}", "--"}
-	paths := sourcePaths(request)
 	if paths != nil {
 		if len(*paths) == 0 {
-			return head, files, ctx.Err()
+			return files, ctx.Err()
 		}
 		args = append(args, (*paths)...)
 	}
 	raw, err := publishedReviewGit(ctx, directory, args...)
 	if err != nil {
-		return "", nil, errors.Join(errors.New("published review source tree unavailable"), err, ctx.Err())
+		return nil, errors.Join(errors.New("published review source tree unavailable"), err, ctx.Err())
 	}
 	if bytes.Count(raw, []byte{0}) > 100000 {
-		return "", nil, errors.New("published review source tree exceeds bound")
+		return nil, errors.New("published review source tree exceeds bound")
 	}
 	for _, record := range bytes.Split(raw, []byte{0}) {
 		if len(record) == 0 {
@@ -77,11 +81,11 @@ func publishedReviewSources(ctx context.Context, directory string, request Reque
 		fields := strings.Fields(string(header))
 		name, pathErr := publishedReviewPath(string(rawName))
 		if !ok || len(fields) != 3 || !publishedReviewObjectID.MatchString(fields[2]) || pathErr != nil || name != string(rawName) {
-			return "", nil, errors.New("invalid published review source tree entry")
+			return nil, errors.New("invalid published review source tree entry")
 		}
 		// Neither a committed symlink nor a gitlink grants access to its target.
 		if fields[1] != "blob" || fields[0] != "100644" && fields[0] != "100755" || !sourceSelected(name, paths) ||
-			request.sourceFiles != nil && !request.sourceFiles[name] {
+			admitted != nil && !admitted[name] {
 			continue
 		}
 		mode := uint32(0644)
@@ -90,7 +94,7 @@ func publishedReviewSources(ctx context.Context, directory string, request Reque
 		}
 		files[name] = publishedReviewFile{blob: fields[2], mode: mode}
 	}
-	return head, files, ctx.Err()
+	return files, ctx.Err()
 }
 
 func publishedReviewBlob(ctx context.Context, directory string, file publishedReviewFile) ([]byte, error) {
@@ -130,6 +134,15 @@ func readPublishedReviewFile(ctx context.Context, directory string, request Requ
 	if err != nil {
 		return nil, err
 	}
+	result, err := committedReviewFileLines(ctx, directory, files, logical, name, offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	result["head"] = head
+	return result, nil
+}
+
+func committedReviewFileLines(ctx context.Context, directory string, files map[string]publishedReviewFile, logical, name string, offset, limit int) (value.Map, error) {
 	file, ok := files[logical]
 	if !ok {
 		return nil, errors.New("file is not a regular blob in the assigned published source scope")
@@ -138,9 +151,7 @@ func readPublishedReviewFile(ctx context.Context, directory string, request Requ
 	if err != nil {
 		return nil, err
 	}
-	result := repositoryFileLines(name, file.mode, data, offset, limit)
-	result["head"] = head
-	return result, ctx.Err()
+	return repositoryFileLines(name, file.mode, data, offset, limit), ctx.Err()
 }
 
 func listPublishedReviewFiles(ctx context.Context, directory string, request Request, name string, limit int) (value.Map, error) {

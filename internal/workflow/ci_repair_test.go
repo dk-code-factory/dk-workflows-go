@@ -165,11 +165,93 @@ func TestCIDiagnosisGuidancePreservesLegacyCaptureAndBlockers(t *testing.T) {
 func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 	t.Parallel()
 	x := newCIRepairFixture(t, "code")
-	enableDraftFixture(x)
+	draft := enableDraftFixture(x)
 	x.f.nativeModel = "claude-sonnet-fixture"
+	const published = "package first\nfunc label() string { return \"one\" }\n"
+	const repaired = "package first\nfunc label() string { return \"two\" }\n"
+	x.f.implementationEffects = []fileEffect{{Kind: "add", Path: "first.go", Content: published, Mode: 0644}}
+	x.f.iterationEffects = []fileEffect{{Kind: "modify", Path: "first.go", Expected: value.Hash([]byte(published)), ExpectedMode: 0644, Content: repaired, Mode: 0644}}
+	x.f.commitReport = func(inputs value.Map) value.Map {
+		if len(value.List(value.Obj(inputs["whole_series"])["commits"])) == 0 {
+			return value.Map{"groups": []any{value.Map{"paths": inputs["owned_changes"], "message": "Prepare first step\n\nKeep the label at one.\n"}}}
+		}
+		return value.Map{"groups": []any{value.Map{"paths": inputs["owned_changes"], "message": "Correct the label in the repair\n"}}}
+	}
+	x.ci = func(head string) ([]any, []any, []any) {
+		checks, runs, jobs := fixtureRound(head, 1, false)
+		if raw, err := tasks.Git(context.Background(), x.remote, "show", head+":first.go"); err == nil && string(raw) == repaired {
+			for _, rows := range [][]any{checks, runs, jobs} {
+				value.Obj(rows[0])["conclusion"] = "success"
+			}
+		}
+		return checks, runs, jobs
+	}
 	const original = "Reviewed the exact failed CI job.\n"
-	var assignment, repair, repairText string
-	x.f.nativeCall = func(_ context.Context, id string, native agents.Request) error {
+	const commitText = "I checked the existing commit and the pending worktree.\n```json\n{\"complete\":false}\n```"
+	var assignment, repair, repairText, commit string
+	x.f.nativeCall = func(ctx context.Context, id string, native agents.Request) error {
+		if strings.Contains(id, "/ci-repair/") && strings.HasSuffix(id, "/commit-preparation") {
+			commit = id
+			inputs := value.Obj(x.f.observed[id]["inputs"])
+			scope, series := value.Obj(inputs[ciRepairCommitReviewInput]), value.Obj(inputs["whole_series"])
+			head, tree := value.String(series["head"]), value.String(series["tree"])
+			if native.Agent.Provider != agents.Claude || !value.Equal(native.Agent.OutputSchema, commitAssessmentOutputSchema()) {
+				return errors.New("commit reviewer lost its existing Claude schema")
+			}
+			if scope["published_head"] != head || scope["published_tree"] != tree || scope["published_series_sha256"] != value.MustDigest(series) ||
+				len(value.List(scope["failed_workflows"])) != 1 {
+				return errors.New("commit reviewer lost the original published series and attempts")
+			}
+			if scope["candidate_workspace_sha256"] != value.MustDigest(inputs["workspace"]) {
+				return fmt.Errorf("commit reviewer lost pending workspace hash %v vs %s", scope["candidate_workspace_sha256"], value.MustDigest(inputs["workspace"]))
+			}
+			if !strings.Contains(native.Agent.Instructions, "whole_series is existing published history") ||
+				!strings.Contains(value.String(value.Obj(value.List(series["commits"])[0])["message"]), "Keep the label at one.") {
+				return errors.New("commit reviewer lost phase instructions or the earlier commit message")
+			}
+			var read agents.Tool
+			for _, tool := range native.Agent.Tools {
+				switch tool.Name {
+				case "read_file":
+					read = tool
+				case "run_validation", "refresh_validation", "validation_receipt", "apply_file_effect":
+					return fmt.Errorf("commit reviewer exposed out-of-role tool %s", tool.Name)
+				}
+			}
+			if read.Execute == nil {
+				return errors.New("commit reviewer lacks scoped source access")
+			}
+			for _, sample := range []struct {
+				args value.Map
+				want string
+				kind string
+			}{
+				{value.Map{"path": "first.go", "commit": head}, published, "published_commit"},
+				{value.Map{"path": "first.go"}, repaired, "pending_worktree"},
+				{value.Map{"path": "first.go", "commit": "HEAD"}, "", ""},
+				{value.Map{"path": "first.go", "commit": nil}, "", ""},
+				{value.Map{"path": "first.go", "commit": series["base"]}, "", ""},
+				{value.Map{"path": "../first.go", "commit": head}, "", ""},
+			} {
+				raw, err := value.Canonical(sample.args)
+				if err != nil {
+					return err
+				}
+				got, err := read.Execute(ctx, raw)
+				if sample.kind == "" {
+					if err == nil {
+						return errors.New("commit read accepted an unassigned revision or path")
+					}
+					continue
+				}
+				row := value.Obj(got)
+				if err != nil || row["source"] != sample.kind || row["sha256"] != value.Hash([]byte(sample.want)) ||
+					sample.kind == "published_commit" && (row["commit"] != head || row["tree"] != tree) {
+					return fmt.Errorf("read did not return exact %s source: %w", sample.kind, err)
+				}
+			}
+			return nil
+		}
 		if strings.Contains(id, "/ci-repair/") && strings.HasSuffix(id, "/implementation") {
 			repair = id
 			fields := value.Obj(native.Agent.OutputSchema["properties"])
@@ -229,6 +311,8 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 		text := string(raw)
 		if id == assignment {
 			text = original
+		} else if id == commit {
+			text = commitText
 		} else if id == repair {
 			text = "The assigned repair and its validation are complete.\n\n" +
 				strings.Repeat("`", 3) + "json\n" + string(raw) + "\n" + strings.Repeat("`", 3) + "\n"
@@ -237,8 +321,8 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 		return agents.Response{Text: text, Structured: raw}, err
 	}
 	status, err := x.f.run(nil)
-	if err != nil || assignment == "" || repair == "" || iterationReport(status)["iteration_complete"] != true {
-		t.Fatalf("structured reports did not permit the managed repair: %s, %s, %v, %v", assignment, repair, status["error"], err)
+	if err != nil || assignment == "" || repair == "" || commit == "" || iterationReport(status)["iteration_complete"] != true {
+		t.Fatalf("structured reports did not permit the managed repair: %s, %s, %s, %v, %v", assignment, repair, commit, status["error"], err)
 	}
 	control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
 	if err != nil {
@@ -246,7 +330,7 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 	}
 	retained := map[string]value.Map{}
 	if err = control.InspectPolicies(context.Background(), func(state value.Map) error {
-		for _, id := range []string{assignment, repair} {
+		for _, id := range []string{assignment, repair, commit} {
 			row := value.Obj(value.Obj(state["tasks"])[id])
 			if row["state"] != "succeeded" {
 				return fmt.Errorf("CI repair task %s did not retain its success", id)
@@ -265,6 +349,7 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 			if round["task"] == strings.TrimSuffix(repair, "/implementation") &&
 				round["diagnosis_guidance"] == ciDiagnosisCurrentBlockersVersion &&
 				round["implementation_output"] == tasks.StructuredCIRepairImplementationVersion &&
+				round["commit_assessment_output"] == tasks.StructuredCIRepairCommitAssessmentVersion &&
 				value.Equal(round["implementation"], retained[repair]["native_evidence"]) && value.Text(round["operation"]) {
 				return nil
 			}
@@ -276,6 +361,7 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 	for _, check := range []struct{ assignment, text, contract string }{
 		{assignment, original, tasks.StructuredCIRepairDiagnosisVersion},
 		{repair, repairText, tasks.StructuredCIRepairImplementationVersion},
+		{commit, commitText, tasks.StructuredCIRepairCommitAssessmentVersion},
 	} {
 		ref := value.Obj(retained[check.assignment]["native_evidence"])
 		envelope, err := tasks.ValidateNativeReceipt(context.Background(), x.f.loc, check.assignment, ref)
@@ -292,6 +378,15 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 	}
 	if _, err := DecodeReport(repairText); err == nil {
 		t.Fatal("The regression did not exercise an invalid legacy raw report")
+	}
+	pushes := 0
+	for _, op := range repairOperations(t, x) {
+		if value.Obj(op["request"])["kind"] == "ci-repair-push" && op["status"] == "verified" {
+			pushes++
+		}
+	}
+	if pushes != 1 || x.creates != 1 || draft.ready != 1 {
+		t.Fatalf("repair publication counts: pushes=%d, drafts=%d, ready=%d", pushes, x.creates, draft.ready)
 	}
 }
 
@@ -452,22 +547,24 @@ func TestCIRepairRetainsAndExhaustsOriginalRoundBudget(t *testing.T) {
 	ctx := context.WithValue(context.Background(), suggestionPolicyKey{}, suggestionPolicy{Owner: "dk-workflows:dk-pr-fix", Options: value.Map{"limits": value.Map{"review_cycles": 1}}})
 	snapshot := value.Map{"head": "one", "workflows": []any{value.Map{"run_id": 11, "attempt": 1}}}
 	first, err := r.ciRepairRecord(ctx, request, snapshot)
-	if err != nil || first["diagnosis_guidance"] != ciDiagnosisCurrentBlockersVersion {
+	if err != nil || first["diagnosis_guidance"] != ciDiagnosisCurrentBlockersVersion || first["commit_assessment_output"] != tasks.StructuredCIRepairCommitAssessmentVersion {
 		t.Fatal("New typed diagnosis did not pin its guidance", err)
 	}
 	again, err := r.ciRepairRecord(ctx, request, snapshot)
 	if err != nil || !value.Equal(first, again) {
 		t.Fatal("resume reset reservation", first, again, err)
 	}
-	// Simulate a retained typed round written before guidance was versioned.
+	// Simulate a retained typed round written before guidance and commit review were versioned.
 	if err = request.development.Control.PolicyControl(ctx, func(state value.Map) error {
 		row := value.Obj(value.Obj(value.Obj(state["go_ci_repairs"])["rounds"])[value.String(first["key"])])
 		delete(row, "diagnosis_guidance")
+		delete(row, "commit_assessment_output")
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	delete(first, "diagnosis_guidance")
+	delete(first, "commit_assessment_output")
 	legacy, err := r.ciRepairRecord(ctx, request, snapshot)
 	if err != nil || !value.Equal(first, legacy) || legacy["diagnosis_output"] != tasks.StructuredCIRepairDiagnosisVersion {
 		t.Fatal("resume rebound the legacy typed round", legacy, err)
