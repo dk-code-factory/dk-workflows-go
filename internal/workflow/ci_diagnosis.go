@@ -12,6 +12,7 @@ import (
 )
 
 const ciDiagnosisEvidence = "ci_failure_evidence"
+const ciDiagnosisCurrentBlockersVersion = "current-blockers-v1"
 
 func (r *Runtime) newCIDiagnosisContract(request Request) string {
 	if r.usesClaudeCIRepair(request) {
@@ -38,8 +39,12 @@ func ciRepairDiagnosis(request Request) bool {
 		request.hasControllerEvidence(ciDiagnosisEvidence)
 }
 
-func (r *Runtime) bindCIDiagnosis(ctx context.Context, diagnose, parent Request, evidence value.Map) (Request, error) {
+func (r *Runtime) bindCIDiagnosis(ctx context.Context, diagnose, parent Request, evidence value.Map, currentBlockers bool) (Request, error) {
 	diagnose.structuredCIDiagnosis = true
+	diagnose.ciDiagnosisCurrentBlockers = currentBlockers
+	if currentBlockers {
+		diagnose.Invocation.Instructions += ciDiagnosisCurrentBlockersGuide
+	}
 	diagnose = diagnose.withControllerEvidence(ciDiagnosisEvidence, evidence)
 	if review, ok := ctx.Value(publishedReviewKey{}).(publishedReview); ok {
 		if parent.development == nil || parent.development.ID != review.id {
@@ -91,6 +96,10 @@ func ciDiagnosisOutputSchema(request Request) (value.Map, error) {
 		"references":     texts,
 	}
 	fields["concerns"] = texts
+	if request.ciDiagnosisCurrentBlockers {
+		fields["concerns"] = value.Map{"type": "array", "items": text,
+			"description": "Unresolved material blockers of the assigned current diagnosis. Put resolved or nonblocking observations and later checkpoints in evidence. Return [] when none remain."}
+	}
 	fields["diagnoses"] = value.Map{"type": "array", "items": value.Map{
 		"type": "object", "properties": row, "required": slices.Sorted(maps.Keys(row)), "additionalProperties": false,
 	}}
@@ -99,3 +108,5 @@ func ciDiagnosisOutputSchema(request Request) (value.Map, error) {
 }
 
 const ciDiagnosisGuide = " This is a read-only diagnosis of the exact failing CI jobs and attempts. Use each assigned failures[].name verbatim in diagnoses; list step and test names separately in named_failures. Include that job's exact log_ref in references. For checklist validation, inspect the supplied failed job log and any material test source or saved plan. Local tests are assigned to implementation and do not determine whether this diagnosis is complete. A bounded log window omits other bytes. If it contains the decisive failure, use that evidence; if decisive evidence is missing, report incomplete. Distinguish the admitted staged change in ci_diagnosis_scope, when supplied, from historical baseline behavior. Preserve applicable confirmed constraints and mark genuine unresolved material concerns unfinished. Do not claim new authority or run tests. Cite short excerpts once and keep the original report within 8192 bytes."
+
+const ciDiagnosisCurrentBlockersGuide = " Use concerns only for unresolved material blockers of the assigned CI diagnosis. Put resolved or nonblocking scope observations and later implementation, test, CI, and readiness checkpoints in evidence. Return concerns as an empty array when no current blocker remains. Mark the diagnosis incomplete for any unresolved material blocker."

@@ -119,6 +119,49 @@ func TestDiagnosisKinds(t *testing.T) {
 	}
 }
 
+func TestCIDiagnosisGuidancePreservesLegacyCaptureAndBlockers(t *testing.T) {
+	t.Parallel()
+	const logRef = "repos/o/r/actions/jobs/100/logs"
+	evidence := value.Map{"failures": []any{value.Map{"name": "failed", "log_ref": logRef}}}
+	runtime := Runtime{}
+	request := ciChild(Request{}, "diagnosis", "reviewer", "Classify the failed job.", value.Map{ciDiagnosisEvidence: evidence})
+	legacy, err := runtime.bindCIDiagnosis(context.Background(), request, Request{}, evidence, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := runtime.bindCIDiagnosis(context.Background(), request, Request{}, evidence, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSchema, oldErr := ciDiagnosisOutputSchema(legacy)
+	newSchema, newErr := ciDiagnosisOutputSchema(current)
+	if oldErr != nil || newErr != nil {
+		t.Fatal(oldErr, newErr)
+	}
+	concerns := value.Obj(value.Obj(newSchema["properties"])["concerns"])
+	if legacy.Invocation.Instructions != request.Invocation.Instructions ||
+		!strings.Contains(current.Invocation.Instructions, "Return concerns as an empty array when no current blocker remains.") ||
+		!strings.Contains(value.String(concerns["description"]), "Unresolved material blockers of the assigned current diagnosis") {
+		t.Fatal("Current guidance was missing or changed the retained prompt")
+	}
+	delete(concerns, "description")
+	if !value.Equal(oldSchema, newSchema) {
+		t.Fatal("The new guidance changed native output shape or another field")
+	}
+	report := value.Map{"complete": true, "diagnoses": []any{value.Map{
+		"name": "failed", "kind": "code", "reason": "The selected assertion failed.", "named_failures": []any{"TestRegression"},
+		"references": []any{logRef},
+	}}, "evidence": []any{"The baseline scope is resolved. Repair and the next CI observation are later checkpoints."},
+		"concerns": []any{}}
+	if rerun, err := diagnosisKinds(report, evidence); err != nil || rerun {
+		t.Fatal("Verified diagnosis with later checkpoints did not permit a code repair", err)
+	}
+	report["concerns"] = []any{"The exact CI evidence leaves a material competing failure unexplained."}
+	if _, err := diagnosisKinds(report, evidence); err == nil {
+		t.Fatal("A genuine current blocker was accepted despite a complete flag and named coverage")
+	}
+}
+
 func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 	t.Parallel()
 	x := newCIRepairFixture(t, "code")
@@ -148,9 +191,12 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 		name := value.Obj(value.Obj(rows["properties"])["name"])
 		inputs := value.Obj(x.f.observed[id]["inputs"])
 		scope := value.Obj(inputs["ci_diagnosis_scope"])
+		concerns := value.Obj(fields["concerns"])
 		if native.Agent.Provider != agents.Claude || !value.Equal(name["enum"], []string{"failed"}) ||
 			value.Obj(scope["requirements"]) == nil || value.Obj(scope["selected_design"]) == nil ||
-			!strings.Contains(native.Agent.Instructions, "Local tests are assigned to implementation") {
+			!strings.Contains(native.Agent.Instructions, "Local tests are assigned to implementation") ||
+			!strings.Contains(native.Agent.Instructions, "later implementation, test, CI, and readiness checkpoints in evidence") ||
+			!strings.Contains(value.String(concerns["description"]), "Unresolved material blockers") {
 			return errors.New("diagnosis omitted the scoped evidence, role or exact named job")
 		}
 		for _, tool := range native.Agent.Tools {
@@ -217,6 +263,7 @@ func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 		for _, raw := range value.Obj(value.Obj(state["go_ci_repairs"])["rounds"]) {
 			round := value.Obj(raw)
 			if round["task"] == strings.TrimSuffix(repair, "/implementation") &&
+				round["diagnosis_guidance"] == ciDiagnosisCurrentBlockersVersion &&
 				round["implementation_output"] == tasks.StructuredCIRepairImplementationVersion &&
 				value.Equal(round["implementation"], retained[repair]["native_evidence"]) && value.Text(round["operation"]) {
 				return nil
@@ -394,6 +441,7 @@ func TestCIRemoteFormattingBindsSourceTreeAndBlob(t *testing.T) {
 func TestCIRepairRetainsAndExhaustsOriginalRoundBudget(t *testing.T) {
 	t.Parallel()
 	r, _, request := integrationRuntime(t)
+	r.Engine.Worker = &ManagedWorker{Worker: &SDKWorker{Provider: agents.Claude}}
 	var err error
 	r.Effects, err = tasks.New(r.Locations, r.Repository, r.PR, r.Directory)
 	if err != nil {
@@ -404,12 +452,25 @@ func TestCIRepairRetainsAndExhaustsOriginalRoundBudget(t *testing.T) {
 	ctx := context.WithValue(context.Background(), suggestionPolicyKey{}, suggestionPolicy{Owner: "dk-workflows:dk-pr-fix", Options: value.Map{"limits": value.Map{"review_cycles": 1}}})
 	snapshot := value.Map{"head": "one", "workflows": []any{value.Map{"run_id": 11, "attempt": 1}}}
 	first, err := r.ciRepairRecord(ctx, request, snapshot)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || first["diagnosis_guidance"] != ciDiagnosisCurrentBlockersVersion {
+		t.Fatal("New typed diagnosis did not pin its guidance", err)
 	}
 	again, err := r.ciRepairRecord(ctx, request, snapshot)
 	if err != nil || !value.Equal(first, again) {
 		t.Fatal("resume reset reservation", first, again, err)
+	}
+	// Simulate a retained typed round written before guidance was versioned.
+	if err = request.development.Control.PolicyControl(ctx, func(state value.Map) error {
+		row := value.Obj(value.Obj(value.Obj(state["go_ci_repairs"])["rounds"])[value.String(first["key"])])
+		delete(row, "diagnosis_guidance")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	delete(first, "diagnosis_guidance")
+	legacy, err := r.ciRepairRecord(ctx, request, snapshot)
+	if err != nil || !value.Equal(first, legacy) || legacy["diagnosis_output"] != tasks.StructuredCIRepairDiagnosisVersion {
+		t.Fatal("resume rebound the legacy typed round", legacy, err)
 	}
 	for _, change := range []value.Map{{"head": "two", "workflows": snapshot["workflows"]}, {"head": "one", "workflows": []any{value.Map{"run_id": 11, "attempt": 2}}}} {
 		if _, err = r.ciRepairRecord(ctx, request, change); err == nil || !strings.Contains(err.Error(), "exhausted") {
