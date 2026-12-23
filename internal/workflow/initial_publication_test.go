@@ -1459,9 +1459,19 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 			x, _ := newScopedDevelopmentReportFixture(t)
 			x.f.multiscope = true
 			const commentary = "Finished the independent review.\n"
+			criterion := "quality"
+			if tc.claude {
+				criterion = "source/reliability"
+			}
 			if tc.claude {
 				x.f.nativeModel = "claude-sonnet-fixture"
 				x.f.nativeResponse = func(id string, native agents.Request, raw []byte) (agents.Response, error) {
+					if id == x.f.id+"/issue-alternatives/assessment" {
+						if !value.Equal(native.Agent.OutputSchema, developmentAssessmentOutputSchema()) {
+							return agents.Response{}, errors.New("Claude assessment lacks the structured output schema")
+						}
+						return agents.Response{Text: commentary + `{"complete":false}`, Structured: raw}, nil
+					}
 					if strings.Contains(id, "/issue-alternatives/comparison-") {
 						if native.Agent.OutputSchema == nil || native.Agent.Provider != agents.Claude {
 							return agents.Response{}, errors.New("Claude comparison lacks the structured output schema")
@@ -1490,13 +1500,16 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 					return errors.New("comparison did not receive whole-problem phase guidance")
 				}
 				inputs := value.Obj(x.f.observed[id]["inputs"])
+				rubrics := value.List(value.Obj(inputs["assessment"])["rubrics"])
+				if tc.claude && (len(rubrics) != 1 || !value.Equal(value.Obj(value.Obj(rubrics[0])["weights"])[criterion], 100)) {
+					return errors.New("comparison did not receive the arbitrary criterion in its Go rubric map")
+				}
 				if strings.HasSuffix(id, "/comparison-0") {
 					if inputs["earlier_selected_design"] != nil {
 						return errors.New("first comparison received an unverified earlier design")
 					}
 					return nil
 				}
-				rubrics := value.List(value.Obj(inputs["assessment"])["rubrics"])
 				if len(rubrics) != 1 || value.Obj(rubrics[0])["id"] != "secondary" ||
 					value.Obj(value.Obj(inputs["alternatives_report_delivery"])["reports"])["assessment"] == nil {
 					return errors.New("later comparison did not receive its assigned rubric and exact assessment reference")
@@ -1530,6 +1543,20 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 				return nil
 			}
 			x.f.semanticReport = func(id string, report value.Map) value.Map {
+				if tc.claude && id == x.f.id+"/issue-alternatives/assessment" {
+					for _, raw := range value.List(report["rubrics"]) {
+						rubric := value.Obj(raw)
+						rubric["weights"] = value.Map{criterion: 100}
+						rubric["anchors"] = value.Map{criterion: value.Obj(rubric["anchors"])["quality"]}
+					}
+				}
+				if tc.claude && (strings.HasSuffix(id, "/comparison-0") || strings.HasSuffix(id, "/comparison-1")) {
+					for _, raw := range value.List(report["solutions"]) {
+						option := value.Obj(raw)
+						option["ratings"] = value.Map{criterion: value.Obj(option["ratings"])["quality"]}
+						option["rating_evidence"] = value.Map{criterion: value.Obj(option["rating_evidence"])["quality"]}
+					}
+				}
 				if tc.claude && id == x.f.id+"/implementation" {
 					report["summary"] = "Completed the selected first implementation."
 				}
@@ -1545,8 +1572,8 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 					for key, field := range value.Obj(earlierDesign["design"]) {
 						option[key] = field
 					}
-					option["ratings"] = value.Map{"quality": 84}
-					option["rating_evidence"] = value.Map{"quality": "The secondary scope independently verifies the trade-off."}
+					option["ratings"] = value.Map{criterion: 84}
+					option["rating_evidence"] = value.Map{criterion: "The secondary scope independently verifies the trade-off."}
 					if tc.conflict {
 						option["id"] = "different-design"
 						option["approach"] = "Replace the two-phase design with a one-phase migration."

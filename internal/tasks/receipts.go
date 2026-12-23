@@ -111,6 +111,9 @@ func nativeReceiptOutput(result value.Map, structured bool, contract any) ([]byt
 		return nil, errors.New("SDK receipt has no structured output for its admitted provider")
 	}
 	output, err := value.Canonical(report)
+	if err == nil && contract == StructuredDevelopmentAssessmentVersion && (len(text) > 8*1024 || len(output) > 8*1024) {
+		return nil, errors.New("development assessment exceeds reserved 8 KB")
+	}
 	if err == nil && contract == StructuredCIRepairDiagnosisVersion && (len(text) > 8*1024 || len(output) > 8*1024) {
 		return nil, errors.New("native CI diagnosis exceeds reserved 8 KB")
 	}
@@ -198,6 +201,10 @@ func validateTerminalReceiptPath(ctx context.Context, path, assignment string, r
 	var version string
 	if structured {
 		switch reference["output_contract"] {
+		case StructuredDevelopmentAssessmentVersion:
+			if structuredDevelopmentAssessmentAssignment.MatchString(assignment) {
+				version = StructuredDevelopmentAssessmentVersion
+			}
 		case StructuredDevelopmentComparisonVersion:
 			if structuredComparisonAssignment.MatchString(assignment) {
 				version = StructuredDevelopmentComparisonVersion

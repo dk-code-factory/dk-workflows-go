@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -159,6 +161,25 @@ func (f *issueAlternativeFixture) api() github.API {
 func issueAssessment() value.Map {
 	return value.Map{"purpose": "parser behavior", "scope": "whole issue", "rationale": "feature", "work_type": "feature", "mandatory_constraints": []any{"preserve bytes"}, "rubrics": []any{value.Map{"id": "whole", "scope": "whole issue", "rationale": "behavior", "evidence": []any{"issue:7"}, "work_type": "feature", "weights": value.Map{"quality": 100}, "anchors": value.Map{"quality": value.Map{"0": "unsupported", "50": "partial", "100": "verified"}}}}}
 }
+func fixtureAssessmentRows(report value.Map) value.Map {
+	report = value.Clone(report).(value.Map)
+	if report["summary"] == nil {
+		report["summary"] = "Assessed the requirements."
+	}
+	for _, raw := range value.List(report["rubrics"]) {
+		rubric := value.Obj(raw)
+		weights, anchors := value.Obj(rubric["weights"]), value.Obj(rubric["anchors"])
+		criteria := make([]any, 0, len(weights))
+		for _, id := range slices.Sorted(maps.Keys(weights)) {
+			criteria = append(criteria, value.Map{"id": id, "weight": weights[id], "anchors": anchors[id]})
+		}
+		rubric["criteria"] = criteria
+		delete(rubric, "weights")
+		delete(rubric, "anchors")
+	}
+	return report
+}
+
 func issueSolution(id, kind string, rating int) value.Map {
 	m := value.Map{"id": id, "kind": kind, "production_loc": value.Map{"min": 1, "expected": 2, "max": 3, "reason": "bounded"}, "complexity": 10, "intrusiveness": 10, "feasible": true, "recommended": true, "material_doubts": []any{}, "evidence": []any{"issue:7"}, "ratings": value.Map{"quality": rating}, "rating_evidence": value.Map{"quality": "preserves mandatory requirements"}}
 	for _, k := range []string{"approach", "components", "pros", "cons", "handled_edges", "unhandled_edges", "complexity_reason", "intrusiveness_reason", "feasibility_reason", "recommendation_reason"} {
@@ -382,6 +403,10 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				}
 			}
 			report = completionFixtureReport(report)
+			structuredAssessment := strings.HasSuffix(assignment, "/issue-alternatives/assessment") && native.Agent.OutputSchema != nil
+			if structuredAssessment {
+				report = fixtureAssessmentRows(report)
+			}
 			structuredComparison := strings.Contains(assignment, "/comparison-") && native.Agent.OutputSchema != nil
 			if structuredComparison {
 				checkSchema := value.Obj(value.Obj(native.Agent.OutputSchema["properties"])["checklist"])
@@ -423,7 +448,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 				return f.nativeResponse(assignment, native, raw)
 			}
 			response = agents.Response{Text: string(raw)}
-			if structuredSearch || structuredReview || structuredComparison {
+			if structuredSearch || structuredReview || structuredAssessment || structuredComparison {
 				response.Structured = raw
 			}
 			return response, nil
