@@ -100,6 +100,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	}
 	if usesBoundedDevelopmentComparison(request, provider) {
 		identity["development_comparison_delivery"] = developmentComparisonDeliveryVersion
+		if canCompactComparisonCriteria(request, provider) {
+			identity["development_comparison_criteria_delivery"] = comparisonCriteriaDeliveryVersion
+		}
 		if request.pageEarlierDesign && developmentComparisonPart(request) == comparisonOptionsPart {
 			identity["earlier_design_delivery"] = earlierDesignDeliveryVersion
 		}
@@ -562,6 +565,10 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 			case selectionCompletionInputs != nil:
 				payload["inputs"], cfg.Tools = selectionCompletionInputs, selectionCompletionTools
 				if err := deliverDevelopmentSelection(request, &cfg, payload, true); err != nil {
+					return cfg, "", err
+				}
+			case canCompactComparisonCriteria(request, provider):
+				if !deliverComparisonCriteriaReferences(payload) {
 					return cfg, "", err
 				}
 			default:

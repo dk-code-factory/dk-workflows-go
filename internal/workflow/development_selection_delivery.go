@@ -274,6 +274,43 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 	return nil
 }
 
+func canCompactComparisonCriteria(request Request, provider agents.Provider) bool {
+	return request.compactComparisonCriteria && provider == agents.Claude && !request.retainedCompletionCheck &&
+		developmentComparisonPart(request) == comparisonOptionsPart
+}
+
+// The native wire may reference identical text that remains inline. The
+// original criterion, including its source and line, stays in the capture.
+func deliverComparisonCriteriaReferences(payload value.Map) bool {
+	inputs := value.Obj(payload["inputs"])
+	requirements := value.Obj(inputs["requirements"])
+	text := value.String(requirements["text"])
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	var compact []any
+	criteria := value.List(requirements["criteria"])
+	for i, raw := range criteria {
+		item := value.Obj(raw)
+		if value.String(item["text"]) != text {
+			continue
+		}
+		if compact == nil {
+			compact = slices.Clone(criteria)
+		}
+		compact[i] = value.Merge(item, value.Map{"text": value.Map{"delivery_reference": "inputs.requirements.text"}})
+	}
+	if compact == nil {
+		return false
+	}
+	wireRequirements := maps.Clone(requirements)
+	wireRequirements["criteria"] = compact
+	wireInputs := maps.Clone(inputs)
+	wireInputs["requirements"] = wireRequirements
+	payload["inputs"] = wireInputs
+	return true
+}
+
 // Keep the original predecessors in the durable request and scoring gate.
 // The native worker gets their exact selection inputs and may read the complete
 // captured reports without accessing other work, the catalog or live sources.

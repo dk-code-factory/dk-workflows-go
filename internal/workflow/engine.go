@@ -74,6 +74,7 @@ type Request struct {
 	compactAssessment         bool   // Go-pinned compact instructions for new Claude assessments
 	comparisonPart            string // Go-owned comparison option or evidence phase
 	optionChecklist           string // Go-owned option-analysis checklist format
+	compactComparisonCriteria bool   // Go-pinned overflow delivery for identical criterion text
 	pageEarlierDesign         bool   // Go-owned delivery pin for the previous selected design
 	splitComparisonSelection  bool   // Go-owned selection from a receipt-bound split comparison
 	development               *developmentAuthority
