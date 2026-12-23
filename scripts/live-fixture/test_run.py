@@ -13,7 +13,7 @@ from unittest.mock import Mock, call, patch
 
 from run import (BASE_VALIDATION, CI_COMPARISON_ADMISSIONS, CI_PREVIOUS_LITERAL_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS,
                  Exercise, FIXTURE_FILES, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
-                 SOURCE_FIXTURE_FILES, admit, digest, private_object, proof_hash, read, save, verify_development, verify_document_retry,
+                 SOURCE_FIXTURE_FILES, STRUCTURED_ASSESSMENT, admit, digest, private_object, proof_hash, read, save, verify_development, verify_document_retry,
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
 
 
@@ -297,6 +297,95 @@ class FixtureTests(unittest.TestCase):
         retain("comparison-evidence-0", {**verification, "options_binding_sha256": "d" * 64})
         publish_control()
         with self.assertRaises(FixtureError):
+            exercise.comparison_evidence(run, before)
+
+    @patch.dict("os.environ", {"CLAUDE_CODE_OAUTH_TOKEN": "offline"})
+    def test_managed_claude_assessment_checks_both_digests_and_original_sdk_receipt(self):
+        self.args.provider = "claude"
+        exercise = Exercise(self.args, self.config, "claude-fixture")
+        run, target, settings = "a" * 32, "b" * 64, "c" * 64
+        root = exercise.cell / "state/dk-workflows/v2"
+        control = root / "plugin-runs" / run
+        (control / "outcomes").mkdir(parents=True)
+        (root / "native-results").mkdir()
+        before, stages, tasks = {}, {}, {}
+
+        def retain(name, report, contract="development-comparison-parts-structured-v1", text="Completed the native review."):
+            native_id = f"{len(before) + 1:032x}"
+            assignment = f"{run}/issue-alternatives/{name}"
+            native_path = root / "native-results" / f"{native_id}.json"
+            save(native_path, {"assignment": assignment, "result": {"taskId": native_id, "provider": "claude",
+                 "cost": {"taskId": native_id, "provider": "claude", "status": "completed"},
+                 "text": text, "structured": report}})
+            envelope_hash = digest(native_path)
+            ref = {"assignment": assignment, "task_id": native_id, "file": native_path.name, "hash": envelope_hash,
+                   "output_contract": contract, "original_sha256": proof_hash(report)}
+            before[native_id] = {"assignment": assignment, "provider": "claude", "status": "completed", "sha256": envelope_hash}
+            path = control / "outcomes" / "staging.json"
+            save(path, {"id": assignment, "complete": True, "report": report, "native_evidence": ref})
+            sha = digest(path)
+            path.rename(path.with_name(f"{sha}.json"))
+            result = {"file": f"{sha}.json", "hash": sha}
+            tasks[assignment] = {"state": "succeeded", "result": result}
+            stages[name] = {"task": assignment, "result": result, "report": proof_hash(report)}
+            return ref
+
+        def publish():
+            proof = {"version": 2, "request": run, "stages": stages, "choices": {"whole": "a"}, "requirements": target,
+                     "comparison_settings_sha256": settings, "assessment_output_contract": STRUCTURED_ASSESSMENT}
+            sha = proof_hash(proof)
+            save(control / "control.json", {"tasks": tasks, "go_development_comparison_protocol": 2,
+                 "go_development_assessment_output": STRUCTURED_ASSESSMENT,
+                 "go_issue_alternatives": {"current": sha, "history": {sha: proof}}})
+
+        criteria = {"source/reliability": 60, "failure fidelity": 40}
+        anchor = {"0": "unsupported", "50": "partial", "100": "verified"}
+        assessment = {"complete": True, "rubrics": [{"id": "whole", "criteria": [
+            {"id": name, "weight": weight, "anchors": anchor} for name, weight in criteria.items()]}]}
+        projection = {**assessment, "rubrics": [
+            {"id": "whole", "weights": criteria, "anchors": {name: anchor for name in criteria}}]}
+        assessment_ref = retain("assessment", assessment, STRUCTURED_ASSESSMENT)
+        solutions = [{"id": item, "ratings": {name: score for name in criteria},
+                      "rating_evidence": {name: "Observed the planned fixture requirement." for name in criteria}}
+                     for item, score in (("a", 100), ("b", 75))]
+        options = {"rubric": "whole", "target_revision": target, "solutions": solutions}
+        option_ref = retain("comparison-0", options)
+        binding = {"assignment": option_ref["assignment"], "receipt": option_ref,
+                   "options_sha256": proof_hash(options), "assessment_sha256": proof_hash(assessment),
+                   "assessment_projection_sha256": proof_hash(projection), "settings_sha256": settings}
+        verification = {"rubric": "whole", "target_revision": target, "options_binding_sha256": proof_hash(binding)}
+        evidence_ref = retain("comparison-evidence-0", verification)
+        publish()
+        self.assertEqual(exercise.comparison_evidence(run, before), [
+            {"rubric": "whole", "options": option_ref["task_id"], "evidence": evidence_ref["task_id"]}])
+        for field in ("assessment_projection_sha256", "assessment_sha256"):
+            with self.subTest(field=field):
+                retain("comparison-evidence-0", {**verification, "options_binding_sha256":
+                       proof_hash({**binding, field: "e" * 64})})
+                publish()
+                with self.assertRaisesRegex(FixtureError, "not bound"):
+                    exercise.comparison_evidence(run, before)
+        retain("comparison-evidence-0", verification)
+        publish()
+        path = root / "native-results" / assessment_ref["file"]
+        envelope = read(path)
+        save(path, {**envelope, "result": {**envelope["result"], "text": "Changed original native text."}})
+        with self.assertRaisesRegex(FixtureError, "bounded native SDK receipt"):
+            exercise.comparison_evidence(run, before)
+        assessment_ref = retain("assessment", assessment, STRUCTURED_ASSESSMENT, text="x" * 8193)
+        publish()
+        with self.assertRaisesRegex(FixtureError, "bounded native SDK receipt"):
+            exercise.comparison_evidence(run, before)
+        rows = assessment["rubrics"][0]["criteria"]
+        retain("assessment", {**assessment, "rubrics": [{"id": "whole", "criteria": [rows[0], rows[0]]}]},
+               STRUCTURED_ASSESSMENT)
+        publish()
+        with self.assertRaisesRegex(FixtureError, "duplicate criterion"):
+            exercise.comparison_evidence(run, before)
+        retain("assessment", assessment, STRUCTURED_ASSESSMENT)
+        retain("comparison-0", {**options, "solutions": [{**solutions[0], "ratings": {"unknown": 100}}, solutions[1]]})
+        publish()
+        with self.assertRaisesRegex(FixtureError, "scores differ"):
             exercise.comparison_evidence(run, before)
 
     def test_managed_diagnosis_joins_exact_first_failed_job_and_native_report(self):
