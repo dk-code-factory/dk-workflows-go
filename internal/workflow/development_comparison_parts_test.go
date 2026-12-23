@@ -154,6 +154,33 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 			if err != nil || f.calls[assessment] != 1 || f.calls[analysis] != 1 || f.calls[verification] != 2 || x.creates != 1 {
 				t.Fatalf("retry did not reuse the complete analysis: %s, %v, %v", final["error"], f.calls, err)
 			}
+			store, err := tasks.NewRepository(f.loc, f.last.developmentRepository(), f.last.Directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := store.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{analysis, verification} {
+				found := false
+				for _, raw := range value.Obj(manifest["entries"]) {
+					components := value.Obj(value.Obj(raw)["components"])
+					if value.Obj(components["task"])["id"] != id {
+						continue
+					}
+					found = true
+					saved, err := store.CapturedAssignment(tasks.Capture{Components: components})
+					pin := value.Obj(saved["execution"])["development_comparison_criteria_delivery"]
+					wantPin := id == analysis && tc.provider == agents.Claude
+					if err != nil || (pin != nil) != wantPin || wantPin && !value.Equal(pin, comparisonCriteriaDeliveryVersion) {
+						t.Fatalf("wrong option delivery pin in retained capture (want pin %t): %v", wantPin, err)
+					}
+				}
+				if !found {
+					t.Fatalf("missing exact comparison capture for %s", id)
+				}
+			}
 			proof, err := f.last.developmentProof(context.Background())
 			if err != nil || !value.Equal(proof["version"], comparisonPartsVersion) {
 				t.Fatalf("missing versioned comparison proof: %v", err)
@@ -514,6 +541,10 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 				}
 				if value.Equal(values[developmentAssessmentPromptControl], developmentAssessmentCompactPrompt) != fixture.new {
 					return errors.New("reopened assignment changed its assessment prompt")
+				}
+				if _, present := values[comparisonCriteriaDeliveryControl]; present != fixture.new ||
+					present && !value.Equal(values[comparisonCriteriaDeliveryControl], comparisonCriteriaDeliveryVersion) {
+					return errors.New("reopened assignment changed its comparison criteria delivery")
 				}
 				return nil
 			}); err != nil {

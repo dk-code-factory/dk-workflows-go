@@ -195,6 +195,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	proof := value.Map{"version": version, "request": request.ID, "requirements": target, "stages": value.Map{}, "choices": value.Map{}, "sources": value.Map{}, "question_previous": value.Map{}}
 	var optionChecklist string
 	var compactAssessment bool
+	var compactCriteria bool
 	if version == comparisonPartsVersion {
 		proof["comparison_settings_sha256"] = value.MustDigest(settings.Options)
 		if err := r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
@@ -219,6 +220,12 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			if present {
 				optionChecklist = value.String(mode)
 				proof["comparison_checklist"] = mode
+			}
+			if pin, present := control[comparisonCriteriaDeliveryControl]; present {
+				if !value.Equal(pin, comparisonCriteriaDeliveryVersion) {
+					return errors.New("retained managed comparison criteria delivery changed")
+				}
+				compactCriteria = true
 			}
 			return nil
 		}); err != nil {
@@ -266,6 +273,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			} else if version == comparisonPartsVersion {
 				child.comparisonPart = comparisonOptionsPart
 				child.optionChecklist = optionChecklist
+				child.compactComparisonCriteria = compactCriteria
 				if previous := data["earlier_selected_design"]; pageEarlierDesign && previous != nil {
 					child.pageEarlierDesign = true
 					child = child.withControllerEvidence("earlier_selected_design", previous)

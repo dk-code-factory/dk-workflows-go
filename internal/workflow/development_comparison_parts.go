@@ -28,6 +28,9 @@ const (
 	comparisonChecklistSubset    = "report-references-v2"
 )
 
+const comparisonCriteriaDeliveryControl = "go_development_comparison_criteria_delivery"
+const comparisonCriteriaDeliveryVersion = 1
+
 func developmentComparisonPart(request Request) string {
 	if request.BehaviorRole == "comparison" && developmentAlternativesReviewer(request) {
 		return request.comparisonPart
@@ -64,6 +67,10 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			if mode, present := control[comparisonChecklistControl]; present && (!validComparisonChecklistMode(mode) || provider != agents.Claude) {
 				return errors.New("retained managed comparison checklist is invalid or unsupported")
 			}
+			if pin, present := control[comparisonCriteriaDeliveryControl]; present &&
+				(!value.Equal(pin, comparisonCriteriaDeliveryVersion) || provider != agents.Claude) {
+				return errors.New("retained managed comparison criteria delivery is invalid or unsupported")
+			}
 			if mode, present := control[developmentAssessmentControl]; present && (mode != tasks.StructuredDevelopmentAssessmentVersion || provider != agents.Claude) {
 				return errors.New("retained managed development assessment is invalid or unsupported")
 			}
@@ -91,6 +98,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			control[earlierDesignDeliveryControl] = earlierDesignDeliveryVersion
 			if provider == agents.Claude {
 				control[comparisonChecklistControl] = comparisonChecklistSubset
+				control[comparisonCriteriaDeliveryControl] = comparisonCriteriaDeliveryVersion
 				control[developmentAssessmentControl] = tasks.StructuredDevelopmentAssessmentVersion
 				control[developmentAssessmentPromptControl] = developmentAssessmentCompactPrompt
 			}

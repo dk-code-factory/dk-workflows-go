@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -15,6 +16,98 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
+
+func TestComparisonCriteriaReferencesOnlyOnPinnedClaudeOptionOverflow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	assessment := issueAssessment()
+	assessment["evidence"] = []any{"issue:7"}
+	worker := &SDKWorker{Provider: agents.Claude, Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}}
+	request := Request{
+		ID: "workflow/issue-alternatives/comparison-0", Role: "reviewer", BehaviorRole: "comparison", originalComparison: true,
+		comparisonPart: comparisonOptionsPart, Checklist: tasks.CompletionChecklist(),
+		Invocation: config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
+	}.withControllerEvidence("assessment", assessment)
+	withRequirements := func(req Request, text, same string) Request {
+		requirements := value.Map{"text": text, "criteria": []any{
+			value.Map{"text": same, "line": 2, "source": "issue:7#body"},
+			value.Map{"text": same, "line": 3, "source": "comment:8"},
+			value.Map{"text": "Keep both revisions.", "line": 4, "source": "issue:7#body"},
+			value.Map{"text": "Keep both revisions. ", "line": 5, "source": "comment:9"},
+		}}
+		req.Inputs = value.Merge(req.Inputs, value.Map{"requirements": requirements, "target_revision": value.MustDigest(requirements),
+			"original_request": text, "rubric": "whole"})
+		schema, err := developmentComparisonOutputSchema(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.nativeOutputSchema = schema
+		return req
+	}
+	small := withRequirements(request, "Keep both revisions.", "Keep both revisions.")
+	old, oldPrompt, err := worker.Prepare(ctx, small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small.compactComparisonCriteria = true
+	fresh, freshPrompt, err := worker.Prepare(ctx, small)
+	if err != nil || freshPrompt != oldPrompt || fresh.Instructions != old.Instructions || !value.Equal(fresh.OutputSchema, old.OutputSchema) {
+		t.Fatal("under-budget comparison delivery changed", err)
+	}
+	large := strings.Repeat("Keep both revisions. ", 850)
+	request = withRequirements(request, large, large)
+	if _, _, err = worker.Prepare(ctx, request); !errors.Is(err, errFreshWorkerContext) {
+		t.Fatal("retained option comparison was not kept on its existing delivery", err)
+	}
+	request.compactComparisonCriteria = true
+	before := value.MustDigest(request.Inputs)
+	agent, wire, err := worker.Prepare(ctx, request)
+	if err != nil || !strings.Contains(agent.Instructions, "Follow next_offset and delivery_reference") {
+		t.Fatal("pinned comparison could not use an inline delivery reference", err)
+	}
+	payload, err := value.Object([]byte(wire[strings.IndexByte(wire, '{'):]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := value.Obj(payload["inputs"])
+	reqs := value.Obj(inputs["requirements"])
+	original := value.Obj(value.Clone(request.Inputs["requirements"]))
+	criteria := value.List(reqs["criteria"])
+	for i, item := range value.List(original["criteria"]) {
+		row := value.Obj(value.Clone(criteria[i]))
+		if i < 2 {
+			if ref := value.Obj(row["text"]); ref["delivery_reference"] != "inputs.requirements.text" {
+				t.Fatalf("missing exact text reference for criterion %d", i)
+			}
+			row["text"] = reqs["text"]
+		}
+		if !value.Equal(row, item) {
+			t.Fatalf("changed criterion %d text or origin", i)
+		}
+	}
+	if reqs["text"] != large || value.MustDigest(request.Inputs) != before || !value.Equal(agent.OutputSchema, request.nativeOutputSchema) ||
+		!value.Equal(value.Obj(inputs["assessment"])["rubrics"], issueAssessment()["rubrics"]) {
+		t.Fatal("reference delivery changed durable inputs, the assigned rubric or native report contract")
+	}
+	if worker.ExecutionIdentity(request, "fixture")["development_comparison_criteria_delivery"] != comparisonCriteriaDeliveryVersion {
+		t.Fatal("new option delivery was not captured in execution identity")
+	}
+	partial := withRequirements(request, large, strings.TrimSpace(large))
+	if _, _, err = worker.Prepare(ctx, partial); !errors.Is(err, errFreshWorkerContext) {
+		t.Fatal("different criterion text reached bounded dispatch", err)
+	}
+	oversized := large + large + large
+	if _, _, err = worker.Prepare(ctx, withRequirements(request, oversized, oversized)); !errors.Is(err, errFreshWorkerContext) {
+		t.Fatal("projected comparison bypassed the fresh-context limit", err)
+	}
+	codex := &SDKWorker{Provider: agents.Codex, Config: worker.Config}
+	if codex.ExecutionIdentity(request, "fixture")["development_comparison_criteria_delivery"] != nil {
+		t.Fatal("Claude delivery pin leaked into Codex execution identity")
+	}
+	if _, _, err = codex.Prepare(ctx, request); !errors.Is(err, errFreshWorkerContext) {
+		t.Fatal("Claude delivery fallback changed Codex admission", err)
+	}
+}
 
 func TestBoundedDevelopmentSelectionRetainsExactReports(t *testing.T) {
 	t.Parallel()
