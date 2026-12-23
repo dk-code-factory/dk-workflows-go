@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -419,9 +420,18 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 	if !selectedFinalizerSkill(skill) {
 		return Outcome{ID: request.ID}, fmt.Errorf("selected %s has no verified finalizer completion contract", skill)
 	}
+	var resumeCIRepair string
 	if skill != "dk-workflows:dk-plain-english" && skill != "dk-workflows:dk-asd-ste100" {
 		if err := r.requirePublishedFeedbackSource(ctx, request); err != nil {
-			return Outcome{ID: request.ID}, err
+			if skill != "dk-workflows:dk-ci" || !errors.Is(err, ci.ErrImplementationRound) {
+				return Outcome{ID: request.ID}, err
+			}
+			// The CI controller may finish publishing the very repair that is
+			// blocking this finalizer. It must prove exact ownership first.
+			resumeCIRepair, err = r.unpublishedCIRepair(ctx, request)
+			if err != nil {
+				return Outcome{ID: request.ID}, err
+			}
 		}
 	}
 	if skill == "dk-workflows:dk-pr-feedback-reply" {
@@ -440,6 +450,7 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 	}
 	child := request
 	child.selectedFinalizer = false
+	child.resumeCIRepair = resumeCIRepair
 	child.ID += "/work"
 	child.Inputs = value.Merge(request.Inputs, value.Map{})
 	for _, key := range []string{"previous", "tasks", "run_start", "review_context", "feedback"} {

@@ -709,6 +709,126 @@ func TestCIRepairPendingPushReconcilesWithoutRepeatingRepair(t *testing.T) {
 	}
 }
 
+func TestCIRepairResumesCommitPreparationFromSelectedFinalizer(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name        string
+		unavailable string
+	}{
+		{name: "same failed head and attempt"},
+		{name: "new attempt while repair is unpublished", unavailable: "new attempt"},
+		{name: "green check while repair is unpublished", unavailable: "success"},
+		{name: "ambiguous retained implemented rounds", unavailable: "ambiguity"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			x := newCIRepairFixture(t, "code")
+			var commit, implementation, diagnosis string
+			x.f.nativeResponse = func(id string, req agents.Request, raw []byte) (agents.Response, error) {
+				if strings.Contains(id, "/ci-repair/") {
+					switch {
+					case strings.HasSuffix(id, "/diagnosis"):
+						diagnosis = id
+					case strings.HasSuffix(id, "/implementation"):
+						implementation = id
+					case strings.HasSuffix(id, "/commit-preparation"):
+						commit = id
+						if x.f.calls[id] == 1 {
+							return agents.Response{Text: "I reviewed the source.\n" + string(raw)}, nil
+						}
+					}
+				}
+				response := agents.Response{Text: string(raw)}
+				if req.Agent.OutputSchema != nil {
+					response.Structured = raw
+				}
+				return response, nil
+			}
+			status, err := x.f.run(nil)
+			if err != nil || iterationReport(status)["iteration_complete"] != false || x.f.calls[commit] != 1 || x.f.calls[implementation] != 1 || x.f.calls[diagnosis] != 1 {
+				t.Fatalf("expected one diagnosis, implementation, and blocked commit review: %v, %v", x.f.calls, err)
+			}
+			if ops := repairOperations(t, x); len(ops) != 0 {
+				t.Fatalf("invalid report still planned publication: %v", ops)
+			}
+			ctx := context.Background()
+			control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			roundKey := strings.TrimSuffix(strings.TrimPrefix(commit, x.f.id+"/ci-repair/"), "/commit-preparation")
+			readRounds := func() value.Map {
+				t.Helper()
+				var rounds value.Map
+				err := control.InspectPolicies(ctx, func(m value.Map) error {
+					rounds = value.Obj(value.Clone(value.Obj(m["go_ci_repairs"])["rounds"]))
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return rounds
+			}
+			before := readRounds()
+			original := value.Obj(before[roundKey])
+			if len(before) != 1 || original["phase"] != "implemented" || value.Obj(original["implementation"]) == nil {
+				t.Fatal("failed commit review did not retain the accepted original repair round", before)
+			}
+			switch test.unavailable {
+			case "new attempt":
+				x.ci = func(head string) ([]any, []any, []any) { return fixtureRound(head, 2, false) }
+			case "success":
+				x.ci = func(head string) ([]any, []any, []any) {
+					checks, runs, jobs := fixtureRound(head, 1, false)
+					for _, rows := range [][]any{checks, runs, jobs} {
+						value.Obj(rows[0])["conclusion"] = "success"
+					}
+					return checks, runs, jobs
+				}
+			case "ambiguity":
+				// Even when the observed attempt still matches the original,
+				// an ambiguous private record must not select a repair.
+				other := value.Obj(value.Clone(original))
+				value.Obj(value.List(other["workflows"])[0])["attempt"] = 2
+				key := ciRepairKey(x.f.last.PR, other)
+				other["task"] = x.f.id + "/ci-repair/" + key
+				if err := control.PolicyControl(ctx, func(m value.Map) error {
+					value.Obj(value.Obj(m["go_ci_repairs"])["rounds"])[key] = other
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				before = readRounds()
+			}
+			status, err = x.f.run(&tasks.Continuation{Retry: true})
+			if err != nil || x.f.calls[implementation] != 1 || x.f.calls[diagnosis] != 1 {
+				t.Fatalf("continuation repeated repair work: %v, %v", x.f.calls, err)
+			}
+			ops := repairOperations(t, x)
+			after := readRounds()
+			if test.unavailable != "" {
+				if iterationReport(status)["iteration_complete"] != false || x.f.calls[commit] != 1 || len(ops) != 0 || !value.Equal(before, after) || x.creates != 1 {
+					t.Fatal("unavailable original round authorized another task or publication", x.f.calls, ops)
+				}
+				for id, count := range x.f.calls {
+					if count > 0 && strings.Contains(id, "/ci-repair/") && id != commit && id != implementation && id != diagnosis {
+						t.Fatal("different attempt started a new paid repair", id)
+					}
+				}
+				return
+			}
+			if iterationReport(status)["iteration_complete"] != true || x.f.calls[commit] != 2 || len(ops) != 1 || ops[0]["status"] != "verified" || x.creates != 1 {
+				t.Fatalf("original commit review did not recover to one verified repair push: calls %v, operations %v, status %v", x.f.calls, ops, iterationReport(status))
+			}
+			published := value.Obj(after[roundKey])
+			if len(after) != 1 || !value.Equal(published["implementation"], original["implementation"]) ||
+				!value.Equal(published["workflows"], original["workflows"]) || published["head"] != original["head"] {
+				t.Fatal("repair completion replaced the original attempt or its implementation receipt")
+			}
+		})
+	}
+}
+
 func TestCIRepairPublishesSupportedLargeSource(t *testing.T) {
 	t.Parallel()
 	x := newCIRepairFixture(t, "code")

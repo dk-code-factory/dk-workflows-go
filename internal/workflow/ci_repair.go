@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -19,6 +20,38 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
+
+func ciRepairKey(pr string, round value.Map) string {
+	return value.MustDigest(value.Map{"pr": pr, "head": round["head"], "workflows": round["workflows"]})
+}
+
+// An unpublished workspace can enter only the selected CI controller that
+// owns the completed repair. Pin its one retained round before polling CI.
+func (r *Runtime) unpublishedCIRepair(ctx context.Context, request Request) (string, error) {
+	selected, err := r.developmentCIRound(ctx, request)
+	if err != nil || !selected {
+		return "", errors.Join(err, ci.ErrImplementationRound)
+	}
+	var eligible string
+	err = request.development.Control.InspectPolicies(ctx, func(m value.Map) error {
+		for key, raw := range value.Obj(value.Obj(m["go_ci_repairs"])["rounds"]) {
+			row := value.Obj(raw)
+			if row["phase"] != "implemented" {
+				continue
+			}
+			if eligible != "" || row["task"] != request.development.ID+"/ci-repair/"+key ||
+				key != ciRepairKey(r.PR, row) || value.Obj(row["implementation"]) == nil {
+				return ci.ErrImplementationRound
+			}
+			eligible = key
+		}
+		if eligible == "" {
+			return ci.ErrImplementationRound
+		}
+		return nil
+	})
+	return eligible, err
+}
 
 // Only a development CI observer within an owning fix workflow can repair.
 // The three-round ceiling is retained on the original request across PR heads,
@@ -40,11 +73,18 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 	if limit < 1 {
 		return nil, errors.New("CI repair budget exhausted")
 	}
-	key := value.MustDigest(value.Map{"pr": r.PR, "head": snapshot["head"], "workflows": snapshot["workflows"]})
+	key := ciRepairKey(r.PR, snapshot)
+	if request.resumeCIRepair != "" && key != request.resumeCIRepair {
+		return nil, ci.ErrImplementationRound
+	}
+	task := a.ID + "/ci-repair/" + key
 	var record value.Map
 	err = a.Control.PolicyControl(ctx, func(m value.Map) error {
 		state := value.Obj(m["go_ci_repairs"])
 		if state == nil {
+			if request.resumeCIRepair != "" {
+				return ci.ErrImplementationRound
+			}
 			if _, present := m["go_ci_repairs"]; present {
 				return errors.New("damaged CI repair budget")
 			}
@@ -59,11 +99,14 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 			state["limit"] = limit
 		}
 		record = value.Obj(rows[key])
+		if request.resumeCIRepair != "" && (record["task"] != task || record["phase"] != "implemented" || value.Obj(record["implementation"]) == nil) {
+			return ci.ErrImplementationRound
+		}
 		if record == nil {
 			if len(rows) >= value.Int(state["limit"]) {
 				return errors.New("CI repair/rerun budget exhausted; private original request retains consumed rounds")
 			}
-			record = value.Map{"task": a.ID + "/ci-repair/" + key, "head": snapshot["head"], "workflows": snapshot["workflows"], "phase": "reserved"}
+			record = value.Map{"task": task, "head": snapshot["head"], "workflows": snapshot["workflows"], "phase": "reserved"}
 			if contract := r.newCIDiagnosisContract(ciChild(request, value.String(record["task"])+"/diagnosis", "reviewer", "", nil)); contract != "" {
 				record["diagnosis_output"] = contract
 				record["diagnosis_guidance"] = ciDiagnosisCurrentBlockersVersion
@@ -251,7 +294,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 	if err != nil {
 		return err
 	}
-	if proof := value.String(snapshot["flake_rerun_proof"]); proof != "" {
+	if proof := value.String(snapshot["flake_rerun_proof"]); proof != "" && request.resumeCIRepair == "" {
 		// The controller verified every failed named test. A rerun is still
 		// separately gated and consumes the original round allowance.
 		return r.rerunCI(ctx, request, pin, snapshot, record)
@@ -267,6 +310,13 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		}
 		if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, child.ID, native); err != nil {
 			return err
+		}
+		if request.resumeCIRepair != "" {
+			owner := request
+			owner.ID = child.ID
+			if err = r.checkCIRound(ctx, owner, (*ci.Observation).CheckImplementationOwner); err != nil {
+				return err
+			}
 		}
 		request.commitImplementation = native
 	} else {
@@ -414,11 +464,14 @@ func (r *Runtime) waitCIRepairRounds(ctx context.Context, request Request) (Outc
 	}
 	for {
 		out, waitErr := r.observeCI(ctx, request)
-		if waitErr == nil || request.development == nil {
-			return out, waitErr
-		}
 		snapshot := value.Obj(out.Report["ci"])
-		if (snapshot["result"] != "failure" && snapshot["result"] != "known_flakes") || !value.Equal(snapshot["round_version"], 1) {
+		failedRound := (snapshot["result"] == "failure" || snapshot["result"] == "known_flakes") && value.Equal(snapshot["round_version"], 1)
+		if waitErr == nil || request.development == nil || !failedRound {
+			if request.resumeCIRepair != "" {
+				out.State, out.Complete = "blocked", false
+				out.Report = value.Merge(out.Report, value.Map{"complete": false})
+				return out, errors.Join(waitErr, ci.ErrImplementationRound)
+			}
 			return out, waitErr
 		}
 		pin, err := r.ObserveBoundary(ctx, "ci", request)
@@ -439,5 +492,6 @@ func (r *Runtime) waitCIRepairRounds(ctx context.Context, request Request) (Outc
 		request.Inputs = value.Merge(request.Inputs, value.Map{})
 		delete(request.Inputs, "head")
 		request.lifecycle = nil
+		request.resumeCIRepair = ""
 	}
 }

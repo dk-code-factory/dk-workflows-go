@@ -2,6 +2,7 @@ package ci
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,9 @@ func TestRoundAssignmentOwnershipSurvivesRestart(t *testing.T) {
 	if _, err = o.Update(roundResult(head, "failure", 1, "fail"), nil); err != nil {
 		t.Fatal(err)
 	}
+	if err = o.CheckImplementationOwner("original/repair-1"); !errors.Is(err, ErrImplementationRound) {
+		t.Fatal("recovery acquired a never-admitted attempt", err)
+	}
 	if err = o.AdmitImplementation("original/repair-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -141,11 +145,20 @@ func TestRoundAssignmentOwnershipSurvivesRestart(t *testing.T) {
 	if err = o.AdmitImplementation("original/repair-2"); err == nil {
 		t.Fatal("second assignment reused an unpublished round")
 	}
+	if err = o.CheckImplementationOwner("original/repair-2"); !errors.Is(err, ErrImplementationRound) {
+		t.Fatal("recovery accepted a foreign owner", err)
+	}
+	if err = o.CheckImplementationOwner("original/repair-1"); err != nil {
+		t.Fatal("recovery lost the retained owner", err)
+	}
 	if err = o.AdmitImplementation("original/repair-1"); err != nil {
 		t.Fatal("same retained assignment could not continue", err)
 	}
 	if _, err = o.Update(roundResult(head, "failure", 2, "fail"), nil); err != nil {
 		t.Fatal(err)
+	}
+	if err = o.CheckImplementationOwner("original/repair-1"); !errors.Is(err, ErrImplementationRound) {
+		t.Fatal("recovery accepted ownership of a stale attempt", err)
 	}
 	if err = o.AdmitImplementation("original/repair-2"); err != nil {
 		t.Fatal("new terminal attempt could not admit repair", err)

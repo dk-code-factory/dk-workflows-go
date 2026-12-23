@@ -41,6 +41,7 @@ type Request struct {
 	structuredCIDiagnosis            bool
 	ciDiagnosisCurrentBlockers       bool
 	structuredCIRepairImplementation bool
+	resumeCIRepair                   string // Exact implemented round allowed to finish from an unpublished workspace.
 
 	selectedFinalizer bool // Go-owned selection; never supplied by a native result
 	feedbackSemantic  bool // Go-owned leaf dispatch; retains the selected feedback skill boundary
