@@ -55,16 +55,16 @@ func (r *Runtime) openCIObservation(request Request, p github.Pull) (*ci.Observa
 // The ordinary dk-ci observer remains the polling owner. Targeted test recipes
 // do not call this source-write gate and remain usable while CI is pending.
 func (r *Runtime) requireCIRound(ctx context.Context, request Request) error {
-	return r.checkCIRound(ctx, request, true)
+	return r.checkCIRound(ctx, request, (*ci.Observation).AdmitImplementation)
 }
 
 // Integration incorporates external work under its existing controller identity;
 // it must recheck CI without consuming a later implementation assignment's slot.
 func (r *Runtime) inspectCIRound(ctx context.Context, request Request) error {
-	return r.checkCIRound(ctx, request, false)
+	return r.checkCIRound(ctx, request, nil)
 }
 
-func (r *Runtime) checkCIRound(ctx context.Context, request Request, admit bool) (err error) {
+func (r *Runtime) checkCIRound(ctx context.Context, request Request, checkOwner func(*ci.Observation, string) error) (err error) {
 	defer func() {
 		if a := request.development; a != nil {
 			err = plugin.DevelopmentIterationStop(ctx, a.Control, a.ID, a.Original, err)
@@ -109,8 +109,8 @@ func (r *Runtime) checkCIRound(ctx context.Context, request Request, admit bool)
 	if !o.RepairAllowed() {
 		return errors.New("published CI head/attempt is incomplete; wait for all round checks before another implementation round")
 	}
-	if admit {
-		return o.AdmitImplementation(request.ID)
+	if checkOwner != nil {
+		return checkOwner(o, request.ID)
 	}
 	return nil
 }

@@ -152,3 +152,19 @@ func (o *Observation) AdmitImplementation(owner string) error {
 	round["implementation_owner"], round["implementation_attempts"] = owner, attempts
 	return storage.Write(o.Path, o.State)
 }
+
+// CheckImplementationOwner verifies existing ownership of the observed attempt
+// for recovery of completed edits. It never admits a new implementation.
+func (o *Observation) CheckImplementationOwner(owner string) error {
+	if o.unlock == nil || owner == "" || !o.RepairAllowed() {
+		return errors.New("current terminal CI round required for implementation recovery")
+	}
+	round := value.Obj(o.Current["round"])
+	if err := validateRound(round); err != nil {
+		return err
+	}
+	if round["implementation_owner"] != owner || round["implementation_attempts"] != value.MustDigest(round["attempts"]) {
+		return ErrImplementationRound
+	}
+	return nil
+}
