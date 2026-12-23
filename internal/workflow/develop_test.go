@@ -384,6 +384,7 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			report = completionFixtureReport(report)
 			structuredComparison := strings.Contains(assignment, "/comparison-") && native.Agent.OutputSchema != nil
 			if structuredComparison {
+				checkSchema := value.Obj(value.Obj(native.Agent.OutputSchema["properties"])["checklist"])
 				if !value.Text(report["summary"]) {
 					report["summary"] = "Compared the exact fixture designs."
 				}
@@ -394,6 +395,10 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 					}
 					if item["evidence"] == nil {
 						item["evidence"] = []any{}
+					}
+					if value.Obj(checkSchema["items"])["anyOf"] != nil && item["status"] == "completed" {
+						refs := map[string]string{"scope": "alternative_coverage", "evidence": "solutions", "validation": "evidence", "deliverables": "solutions"}
+						item["evidence"] = []any{refs[value.String(item["id"])]}
 					}
 				}
 			}
