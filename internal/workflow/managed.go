@@ -679,12 +679,18 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		outputSchema = initialDevelopmentOutputSchema()
 		execution = value.Merge(execution, value.Map{"initial_development_schema_sha256": value.MustDigest(outputSchema)})
 	}
-	if execution["commit_assessment_output"] == tasks.StructuredCommitAssessmentVersion {
+	if version := value.String(execution["commit_assessment_output"]); request.ciCommitReview && !request.retainedCompletionCheck ||
+		version == tasks.StructuredCommitAssessmentVersion || version == tasks.StructuredCIRepairCommitAssessmentVersion {
+		expected := tasks.StructuredCommitAssessmentVersion
+		if request.ciCommitReview {
+			expected = tasks.StructuredCIRepairCommitAssessmentVersion
+		}
 		if outputSchema != nil || external != nil || !d.ReadOnly ||
-			execution["provider"] != string(agents.Claude) || !boundedCommitAssessment(request) {
+			execution["provider"] != string(agents.Claude) || !boundedCommitAssessment(request) || version != expected ||
+			request.ciCommitReview && (!ciRepairCommitReviewer(request) || !value.Text(d.Store.Subject["pr"])) {
 			return nil, errors.New("structured commit assessment requires a bounded Claude commit reviewer")
 		}
-		outputVersion = tasks.StructuredCommitAssessmentVersion
+		outputVersion = version
 		outputSchema = commitAssessmentOutputSchema()
 		execution = value.Merge(execution, value.Map{"commit_assessment_schema_sha256": value.MustDigest(outputSchema)})
 	}
