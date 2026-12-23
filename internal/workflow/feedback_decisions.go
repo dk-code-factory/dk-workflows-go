@@ -73,11 +73,9 @@ func (w *DecisionInvestigator) refreshFixMaintenance(ctx context.Context, manage
 	if oldSource == nil || nextSource == nil || value.Equal(oldSource, nextSource) || !value.Equal(original, current) {
 		return ctx, errors.New("maintenance semantic/policy/runtime controls changed; preserve original assignment")
 	}
-	terminal, err := restoredTerminal(saved, request.ID)
-	if err != nil {
-		return ctx, err
-	}
-	if _, err = tasks.ValidateNativeReceipt(ctx, w.Locations, request.ID, terminal.NativeEvidence); err != nil {
+	// The original capture selects raw or structured SDK output. Legacy
+	// investigation references do not carry that output contract themselves.
+	if err = managed.Store.ValidateOriginal(fresh.Key, value.Obj(entry["result"])); err != nil {
 		return ctx, err
 	}
 	authority := tasks.Continued(ctx)
