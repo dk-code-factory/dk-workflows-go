@@ -53,7 +53,7 @@ func (w *Workspace) rewindSourceCommit(ctx context.Context, receipt, index value
 			return nil, errors.New("commit continuation lost original index proof")
 		}
 	}
-	if len(p.Assessment) > 0 {
+	if len(p.Assessment) > 0 || p.AssessmentCompletion != nil {
 		if e = VerifyCommitAssessment(ctx, w.locations, p); e != nil {
 			return nil, e
 		}
@@ -170,7 +170,7 @@ func (w *Workspace) RetirePreparedCommits(ctx context.Context, id string) error 
 	if e = VerifyPreparedCommit(ctx, r.Directory, p); e != nil {
 		return e
 	}
-	if len(p.Assessment) > 0 {
+	if len(p.Assessment) > 0 || p.AssessmentCompletion != nil {
 		if e = VerifyCommitAssessment(ctx, w.locations, p); e != nil {
 			return e
 		}

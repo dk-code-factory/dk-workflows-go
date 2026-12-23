@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -11,11 +12,13 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 const commitAssessmentSkill = "dk-workflows:dk-commit-message"
 const ciRepairCommitReviewInput = "ci_repair_commit_review"
 const ciRepairCommitPostFailureVersion = "post-failure-purpose-v1"
+const firstDraftCompletionControl = "go_first_draft_commit_completion"
 
 func commitAssessmentReviewer(request Request) bool {
 	return request.commitAssessment && request.Role == "reviewer" && config.CanonicalSkill(request.Invocation.Skill) == commitAssessmentSkill &&
@@ -24,6 +27,82 @@ func commitAssessmentReviewer(request Request) bool {
 
 func boundedCommitAssessment(request Request) bool {
 	return commitAssessmentReviewer(request) && (request.commitFirstDraft != nil || ciRepairCommitReviewer(request)) && !request.retainedCompletionCheck
+}
+
+// Pin delivery before the first admission of this exact child. Existing
+// unpinned commit reviews retain the original capture on continuation.
+func (r *Runtime) pinFirstDraftCompletion(ctx context.Context, request Request) (bool, error) {
+	if r.PR != "" || request.ciCommitReview || request.commitFirstDraft == nil || !boundedCommitAssessment(request) {
+		return false, nil
+	}
+	worker, ok := r.Engine.Worker.(*ManagedWorker)
+	if !ok {
+		return false, nil
+	}
+	sdk, ok := worker.Worker.(*SDKWorker)
+	if !ok {
+		return false, nil
+	}
+	provider, _ := sdk.selection(request)
+	var enabled bool
+	err := r.Engine.Lifecycle.PolicyControl(ctx, func(control value.Map) error {
+		if pin, exists := control[firstDraftCompletionControl]; exists {
+			if !value.Equal(pin, tasks.FirstDraftCommitCompletionVersion) || provider != agents.Claude {
+				return errors.New("unsupported retained first-draft commit completion delivery")
+			}
+			enabled = true
+			return nil
+		}
+		if provider == agents.Claude && value.Obj(control["tasks"])[request.ID] == nil {
+			control[firstDraftCompletionControl] = tasks.FirstDraftCommitCompletionVersion
+			enabled = true
+		}
+		return nil
+	})
+	return enabled, err
+}
+
+func (r *Runtime) firstDraftCompletionProof(ctx context.Context, task string, native value.Map) (*tasks.CommitAssessmentCompletion, error) {
+	var key string
+	if err := r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
+		row := value.Obj(value.Obj(control["tasks"])[task])
+		if row["state"] != "succeeded" {
+			return errors.New("first-draft commit completion has no accepted workflow checkpoint")
+		}
+		key = value.String(value.Obj(row["consumed"])["managed_key"])
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return r.Engine.Worker.(*ManagedWorker).Store.CommitAssessmentCompletion(ctx, key, task, native)
+}
+
+func canCompactFirstDraftCompletion(request Request, provider agents.Provider) bool {
+	return provider == agents.Claude && request.firstDraftCompletion && request.retainedCompletionCheck &&
+		request.commitFirstDraft != nil && commitAssessmentReviewer(request)
+}
+
+// Reference only equal input values after the normal delivery steps. The exact
+// captured assignment and the full retained primary report remain untouched.
+func deliverFirstDraftCompletionReferences(payload value.Map) bool {
+	inputs := maps.Clone(value.Obj(payload["inputs"]))
+	primary := maps.Clone(value.Obj(inputs["primary_assignment"]))
+	request := maps.Clone(value.Obj(primary["request"]))
+	original := maps.Clone(value.Obj(request["inputs"]))
+	changed := false
+	for name, prior := range original {
+		if prior != nil && value.Equal(prior, inputs[name]) {
+			original[name] = value.Map{"delivery_reference": "inputs." + name}
+			changed = true
+		}
+	}
+	if changed {
+		request["inputs"] = original
+		primary["request"] = request
+		inputs["primary_assignment"] = primary
+		payload["inputs"] = inputs
+	}
+	return changed
 }
 
 func ciRepairCommitReviewer(request Request) bool {
@@ -139,6 +218,9 @@ func commitAssessmentGuide(request Request) string {
 	}
 	if request.commitFirstDraft != nil {
 		guide += " first_draft contains the original admitted requirements and exact selected design. Review the owned changes for the first requested publication boundary and check explicitly deferred changes are absent. A historical baseline or provisional interpretation is not by itself a binding rule that the baseline must remain unchanged; examine the actual condition, source authority, and present phase. Leave genuine unresolved applicable conflicts or missing required proof incomplete. Do not waive a governing decision or an explicitly ordered checkpoint."
+	}
+	if request.firstDraftCompletion {
+		guide += " Use one checklist row per ID: scope, evidence, validation, and deliverables. Put multiple references in the same row."
 	}
 	if request.nativeOutputSchema != nil {
 		guide += " Return the required checklist, concise evidence, and concerns as strings. Return groups for normal commit preparation or rewrite_groups for a rewrite. Keep both native text and structured output within the 8192-byte limit. Omit progress commentary and fences."

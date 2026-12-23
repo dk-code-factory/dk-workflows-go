@@ -157,7 +157,7 @@ func (w *Workspace) PlanRewrite(ctx context.Context, scope CommitScope, groups [
 			receiptPaths = append(receiptPaths, path)
 		}
 	}
-	p = CommitPlan{Implementation: scope.Implementation, ReceiptPaths: receiptPaths, OriginalHead: before.Head, Assessment: scope.Assessment, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, After: cloneCommitSnapshot(before), Paths: pathList, Groups: []CommitGroup{}, Commits: []string{}, Tree: value.String(original["tree"]), ReceiptBefore: r.Receipt, IndexBefore: hash, IndexAfter: hash, IndexMode: uint32(mode), RewriteSources: scope.RewriteSources, PublishedHead: scope.PublishedHead, PullRequest: scope.PullRequest, RewriteSource: source, RewriteGroups: groups, Mapping: []RewriteMapping{}}
+	p = CommitPlan{Implementation: scope.Implementation, ReceiptPaths: receiptPaths, OriginalHead: before.Head, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, After: cloneCommitSnapshot(before), Paths: pathList, Groups: []CommitGroup{}, Commits: []string{}, Tree: value.String(original["tree"]), ReceiptBefore: r.Receipt, IndexBefore: hash, IndexAfter: hash, IndexMode: uint32(mode), RewriteSources: scope.RewriteSources, PublishedHead: scope.PublishedHead, PullRequest: scope.PullRequest, RewriteSource: source, RewriteGroups: groups, Mapping: []RewriteMapping{}}
 	effects := []IntegrationChange{}
 	for _, path := range pathList {
 		effects = append(effects, IntegrationChange{Path: path})

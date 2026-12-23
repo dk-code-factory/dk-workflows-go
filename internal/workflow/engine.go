@@ -52,6 +52,7 @@ type Request struct {
 	commitImplementation      value.Map // Go-only completed native implementation generation
 	commitFirstDraft          value.Map // Go-verified requirements and design for the first revision
 	commitAssessment          bool      // Go-owned read-only commit-preparation child
+	firstDraftCompletion      bool      // Go-pinned delivery for a managed Claude first-draft commit review
 	ciCommitReview            bool      // Pinned CI repair commit-preparation contract
 	sourceReassessment        bool      // preparation only; locked task admission still required
 	sourceReassessmentChanged bool

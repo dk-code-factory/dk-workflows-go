@@ -223,6 +223,10 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			return plan, e
 		}
 	}
+	child.firstDraftCompletion, e = r.pinFirstDraftCompletion(ctx, child)
+	if e != nil {
+		return plan, e
+	}
 	var groups []gitstate.CommitGroup
 	var rewrite []gitstate.RewriteGroup
 	child.Validate = func(report value.Map) error {
@@ -274,7 +278,14 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 	if len(scope.Assessment) == 0 {
 		return plan, errors.New("commit assessment lacks original native evidence")
 	}
-	preview := gitstate.CommitPlan{Implementation: scope.Implementation, Assessment: scope.Assessment, Task: scope.Task, Base: base, Before: before, Paths: paths, Groups: groups, RewriteGroups: rewrite}
+	if child.firstDraftCompletion && tasks.ValidateChecklistReport(child.Checklist, out.Report) != nil {
+		scope.AssessmentCompletion, e = r.firstDraftCompletionProof(ctx, scope.Task, scope.Assessment)
+		if e != nil {
+			return plan, e
+		}
+	}
+	preview := gitstate.CommitPlan{Implementation: scope.Implementation, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion,
+		Task: scope.Task, Base: base, Governing: governing, Rules: rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, RewriteGroups: rewrite}
 	if len(rewrite) > 0 {
 		preview.Groups = []gitstate.CommitGroup{}
 		set := map[string]bool{}
