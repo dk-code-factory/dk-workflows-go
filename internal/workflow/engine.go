@@ -38,7 +38,7 @@ func joinObservedFailure(cause, observation error) error {
 
 type Request struct {
 	ciFailureRound                   value.Map // Go-only consumed failure head/attempt fence
-	structuredCIDiagnosis            bool
+	ciDiagnosisContract              string
 	ciDiagnosisCurrentBlockers       bool
 	structuredCIRepairImplementation bool
 	resumeCIRepair                   string // Exact implemented round allowed to finish from an unpublished workspace.

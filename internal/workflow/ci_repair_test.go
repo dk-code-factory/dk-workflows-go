@@ -125,11 +125,11 @@ func TestCIDiagnosisGuidancePreservesLegacyCaptureAndBlockers(t *testing.T) {
 	evidence := value.Map{"failures": []any{value.Map{"name": "failed", "log_ref": logRef}}}
 	runtime := Runtime{}
 	request := ciChild(Request{}, "diagnosis", "reviewer", "Classify the failed job.", value.Map{ciDiagnosisEvidence: evidence})
-	legacy, err := runtime.bindCIDiagnosis(context.Background(), request, Request{}, evidence, false)
+	legacy, err := runtime.bindCIDiagnosis(context.Background(), request, Request{}, evidence, tasks.StructuredCIRepairDiagnosisVersion, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := runtime.bindCIDiagnosis(context.Background(), request, Request{}, evidence, true)
+	current, err := runtime.bindCIDiagnosis(context.Background(), request, Request{}, evidence, tasks.StructuredCIRepairDiagnosisVersion, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +159,146 @@ func TestCIDiagnosisGuidancePreservesLegacyCaptureAndBlockers(t *testing.T) {
 	report["concerns"] = []any{"The exact CI evidence leaves a material competing failure unexplained."}
 	if _, err := diagnosisKinds(report, evidence); err == nil {
 		t.Fatal("A genuine current blocker was accepted despite a complete flag and named coverage")
+	}
+}
+
+type repairLogTailAPI struct {
+	repairEvidenceAPI
+	log string
+}
+
+func (a repairLogTailAPI) CIJobLogTail(_ context.Context, path string, limit int) (github.CIJobLogTail, error) {
+	if path != "repos/o/r/actions/jobs/100/logs" || limit != 16<<10 {
+		return github.CIJobLogTail{}, errors.New("unexpected job or log limit")
+	}
+	return github.CIJobLogTail{
+		Bytes: []byte(a.log[len(a.log)-limit:]), Total: int64(len(a.log)), SHA256: value.Hash([]byte(a.log)),
+	}, nil
+}
+
+func TestCIRepairCodexUsesExactLogTailAndRetainsRawDiagnosis(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	draft := enableDraftFixture(x)
+	const decisive = "--- FAIL: TestRegression\n"
+	log := strings.Repeat("unrelated setup output\n", 900) + decisive
+	const logLimit = 16 << 10
+	if strings.Contains(log[:logLimit], decisive) {
+		t.Fatal("the legacy log prefix would already identify the failure")
+	}
+	setup := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := setup(r); err != nil {
+			return err
+		}
+		if r.PR != "" {
+			api := r.API.(repairEvidenceAPI)
+			api.read = func(context.Context, string, int) ([]byte, bool, error) {
+				return []byte(log[:logLimit]), true, nil
+			}
+			r.API = repairLogTailAPI{repairEvidenceAPI: api, log: log}
+			r.Validation = &ValidationBroker{Config: r.Engine.Config, Repository: r.Repository, Directory: r.Directory}
+		}
+		return nil
+	}
+	var diagnosis, original string
+	var firstEvidence value.Map
+	x.f.nativeCall = func(_ context.Context, id string, native agents.Request) error {
+		if !strings.HasSuffix(id, "/diagnosis") {
+			return nil
+		}
+		diagnosis = id
+		inputs := value.Obj(x.f.observed[id]["inputs"])
+		scope := value.Obj(inputs["ci_diagnosis_scope"])
+		evidence := value.Obj(inputs[ciDiagnosisEvidence])
+		row := value.Obj(value.List(evidence["failures"])[0])
+		window := value.Obj(row["log_window"])
+		if native.Agent.Provider != agents.Codex || native.Agent.OutputSchema != nil ||
+			value.Obj(scope["requirements"]) == nil || value.Obj(scope["selected_design"]) == nil ||
+			!strings.Contains(native.Agent.Instructions, "Local tests are assigned to implementation") ||
+			!strings.Contains(native.Agent.Instructions, "Include findings, evidence and concerns as arrays") ||
+			!strings.Contains(native.Agent.Instructions, "Return concerns as an empty array") {
+			return errors.New("Codex diagnosis lost the raw contract, verified scope or read-only instructions")
+		}
+		if row["logs"] != log[len(log)-logLimit:] || row["truncated"] != true ||
+			!value.Equal(window["start_byte"], len(log)-logLimit) ||
+			!value.Equal(window["total_bytes"], len(log)) || window["raw_sha256"] != value.Hash([]byte(log)) ||
+			row["log_ref"] != "repos/o/r/actions/jobs/100/logs" {
+			return errors.New("Codex diagnosis did not receive the exact bounded job log tail")
+		}
+		policy := false
+		for _, tool := range native.Agent.Tools {
+			switch tool.Name {
+			case "validation_policy":
+				policy = true
+			case "run_validation", "refresh_validation", "validation_receipt", "apply_file_effect":
+				return fmt.Errorf("diagnosis exposed out-of-role tool %s", tool.Name)
+			}
+		}
+		if !policy || firstEvidence != nil && !value.Equal(evidence, firstEvidence) {
+			return errors.New("the read-only policy or exact CI evidence changed on retry")
+		}
+		firstEvidence = evidence
+		return nil
+	}
+	x.f.nativeResponse = func(id string, native agents.Request, raw []byte) (agents.Response, error) {
+		if id == diagnosis {
+			if x.f.calls[id] == 1 {
+				report, err := value.Object(raw)
+				if err != nil {
+					return agents.Response{}, err
+				}
+				value.Obj(value.List(report["diagnoses"])[0])["references"] = []any{"another-job/logs"}
+				raw, err = value.Canonical(report)
+				return agents.Response{Text: string(raw)}, err
+			}
+			original = " " + string(raw) + "\n"
+			return agents.Response{Text: original}, nil
+		}
+		response := agents.Response{Text: string(raw)}
+		if native.Agent.OutputSchema != nil {
+			response.Structured = raw
+		}
+		return response, nil
+	}
+	status, err := x.f.run(nil)
+	if err != nil || diagnosis == "" || !strings.Contains(fmt.Sprint(status), "unsupported failure or log reference") ||
+		x.f.calls[strings.TrimSuffix(diagnosis, "/diagnosis")+"/implementation"] != 0 || len(repairOperations(t, x)) != 0 {
+		t.Fatalf("wrong log reference did not stop diagnosis before edits: %v, %v", status["error"], err)
+	}
+	status, err = x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || x.f.calls[diagnosis] != 2 ||
+		x.f.calls[x.f.id+"/implementation"] != 1 || x.creates != 1 || draft.ready != 1 {
+		t.Fatalf("same-run raw Codex repair did not finish: %v, %v", status["error"], err)
+	}
+	control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = control.InspectPolicies(context.Background(), func(state value.Map) error {
+		rounds := value.Obj(value.Obj(state["go_ci_repairs"])["rounds"])
+		task := strings.TrimSuffix(diagnosis, "/diagnosis")
+		if len(rounds) != 1 || value.Obj(rounds[strings.TrimPrefix(task, x.f.id+"/ci-repair/")])["diagnosis_output"] != ciDiagnosisRawVersion {
+			return errors.New("retry did not retain the single pinned Codex round")
+		}
+		row := value.Obj(value.Obj(state["tasks"])[diagnosis])
+		raw, err := control.Outcome(row)
+		if err != nil {
+			return err
+		}
+		report, err := value.Object(raw)
+		if err != nil {
+			return err
+		}
+		ref := value.Obj(report["native_evidence"])
+		envelope, err := tasks.ValidateNativeReceipt(context.Background(), x.f.loc, diagnosis, ref)
+		if err != nil || row["state"] != "succeeded" || ref["output_contract"] != nil || envelope["text"] != original {
+			return fmt.Errorf("accepted Codex diagnosis did not preserve its exact raw receipt: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -626,6 +766,34 @@ func TestCIRepairRetainsAndExhaustsOriginalRoundBudget(t *testing.T) {
 		if _, err = r.ciRepairRecord(ctx, request, change); err == nil || !strings.Contains(err.Error(), "exhausted") {
 			t.Fatal("new head/attempt bypassed retained limit", err)
 		}
+	}
+}
+
+func TestCIRepairRetainedUnpinnedCodexDiagnosisStaysLegacy(t *testing.T) {
+	t.Parallel()
+	r, _, request := integrationRuntime(t)
+	r.Engine.Worker = &ManagedWorker{Worker: &SDKWorker{Provider: agents.Codex}}
+	var err error
+	r.Effects, err = tasks.New(r.Locations, r.Repository, r.PR, r.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := false
+	request = integrationCIRound(t, r, request, &pending)
+	ctx := context.WithValue(context.Background(), suggestionPolicyKey{}, suggestionPolicy{Owner: "dk-workflows:dk-pr-fix", Options: value.Map{"limits": value.Map{"review_cycles": 1}}})
+	snapshot := value.Map{"head": "one", "workflows": []any{value.Map{"run_id": 11, "attempt": 1}}}
+	key := ciRepairKey(r.PR, snapshot)
+	legacy := value.Map{"task": request.development.ID + "/ci-repair/" + key, "head": snapshot["head"], "workflows": snapshot["workflows"], "phase": "reserved"}
+	if err = request.development.Control.PolicyControl(ctx, func(state value.Map) error {
+		state["go_ci_repairs"] = value.Map{"version": 1, "limit": 1, "rounds": value.Map{key: legacy}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy["key"] = key
+	record, err := r.ciRepairRecord(ctx, request, snapshot)
+	if err != nil || !value.Equal(record, legacy) {
+		t.Fatal("continuation rebound the legacy Codex diagnosis", record, err)
 	}
 }
 

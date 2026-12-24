@@ -713,17 +713,25 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		outputSchema = publishedDevelopmentReviewOutputSchema(request)
 		execution = value.Merge(execution, value.Map{"published_development_review_schema_sha256": value.MustDigest(outputSchema)})
 	}
-	if (request.structuredCIDiagnosis && !request.retainedCompletionCheck) || execution["ci_diagnosis_output"] != nil {
+	if (request.ciDiagnosisContract != "" && !request.retainedCompletionCheck) || execution["ci_diagnosis_output"] != nil {
+		contract, provider := request.ciDiagnosisContract, execution["provider"]
 		if outputSchema != nil || external != nil || !d.ReadOnly || !value.Text(d.Store.Subject["pr"]) || request.retainedCompletionCheck ||
-			execution["provider"] != string(agents.Claude) || execution["ci_diagnosis_output"] != tasks.StructuredCIRepairDiagnosisVersion {
-			return nil, errors.New("structured CI diagnosis requires the captured read-only native PR assignment")
+			!ciRepairDiagnosis(request) || execution["ci_diagnosis_output"] != contract {
+			return nil, errors.New("CI diagnosis requires the captured read-only native PR assignment")
 		}
-		outputSchema, err = ciDiagnosisOutputSchema(request)
-		if err != nil {
-			return nil, err
+		switch {
+		case contract == tasks.StructuredCIRepairDiagnosisVersion && provider == string(agents.Claude):
+			outputSchema, err = ciDiagnosisOutputSchema(request)
+			if err != nil {
+				return nil, err
+			}
+			outputVersion = tasks.StructuredCIRepairDiagnosisVersion
+			execution = value.Merge(execution, value.Map{"ci_diagnosis_schema_sha256": value.MustDigest(outputSchema)})
+		case contract == ciDiagnosisRawVersion && provider == string(agents.Codex):
+			// Keep the original raw report and its ordinary native receipt.
+		default:
+			return nil, errors.New("CI diagnosis contract does not match the captured provider")
 		}
-		outputVersion = tasks.StructuredCIRepairDiagnosisVersion
-		execution = value.Merge(execution, value.Map{"ci_diagnosis_schema_sha256": value.MustDigest(outputSchema)})
 	}
 	if (request.structuredCIRepairImplementation && !request.retainedCompletionCheck) || execution["ci_repair_implementation_output"] != nil {
 		if outputSchema != nil || external != nil || d.ReadOnly || !value.Text(d.Store.Subject["pr"]) ||

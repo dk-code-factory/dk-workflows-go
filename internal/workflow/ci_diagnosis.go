@@ -13,35 +13,47 @@ import (
 
 const ciDiagnosisEvidence = "ci_failure_evidence"
 const ciDiagnosisCurrentBlockersVersion = "current-blockers-v1"
+const ciDiagnosisRawVersion = "ci-repair-diagnosis-raw-v1"
 
 func (r *Runtime) newCIDiagnosisContract(request Request) string {
-	if r.usesClaudeCIRepair(request) {
+	switch r.ciRepairProvider(request) {
+	case agents.Claude:
 		return tasks.StructuredCIRepairDiagnosisVersion
+	case agents.Codex:
+		return ciDiagnosisRawVersion
+	default:
+		return ""
 	}
-	return ""
 }
 
 func (r *Runtime) usesClaudeCIRepair(request Request) bool {
+	return r.ciRepairProvider(request) == agents.Claude
+}
+
+func (r *Runtime) ciRepairProvider(request Request) agents.Provider {
 	managed, ok := r.Engine.Worker.(*ManagedWorker)
 	if !ok {
-		return false
+		return ""
 	}
 	worker, ok := managed.Worker.(*SDKWorker)
 	if !ok {
-		return false
+		return ""
 	}
 	provider, _ := worker.selection(request)
-	return provider == agents.Claude
+	return provider
 }
 
 func ciRepairDiagnosis(request Request) bool {
-	return request.structuredCIDiagnosis && request.Role == "reviewer" && request.Invocation.Skill == "" &&
+	return request.ciDiagnosisContract != "" && request.Role == "reviewer" && request.Invocation.Skill == "" &&
 		request.hasControllerEvidence(ciDiagnosisEvidence)
 }
 
-func (r *Runtime) bindCIDiagnosis(ctx context.Context, diagnose, parent Request, evidence value.Map, currentBlockers bool) (Request, error) {
-	diagnose.structuredCIDiagnosis = true
+func (r *Runtime) bindCIDiagnosis(ctx context.Context, diagnose, parent Request, evidence value.Map, contract string, currentBlockers bool) (Request, error) {
+	diagnose.ciDiagnosisContract = contract
 	diagnose.ciDiagnosisCurrentBlockers = currentBlockers
+	if contract == ciDiagnosisRawVersion {
+		diagnose.Invocation.Instructions += " Include findings, evidence and concerns as arrays. Use [] when an array has no entries."
+	}
 	if currentBlockers {
 		diagnose.Invocation.Instructions += ciDiagnosisCurrentBlockersGuide
 	}
@@ -69,7 +81,7 @@ func (r *Runtime) bindCIDiagnosis(ctx context.Context, diagnose, parent Request,
 }
 
 func ciDiagnosisOutputSchema(request Request) (value.Map, error) {
-	if !ciRepairDiagnosis(request) {
+	if request.ciDiagnosisContract != tasks.StructuredCIRepairDiagnosisVersion || !ciRepairDiagnosis(request) {
 		return nil, errors.New("structured CI diagnosis requires captured failed job evidence")
 	}
 	evidence := value.Obj(request.Inputs[ciDiagnosisEvidence])
