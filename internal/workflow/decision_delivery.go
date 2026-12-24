@@ -15,7 +15,17 @@ import (
 const decisionAssignmentDeliveryVersion = 1
 
 func focusedComparisonDecisionRead(request Request, provider agents.Provider) bool {
-	return request.focusedDecisionRead && provider == agents.Codex && developmentComparisonPart(request) == comparisonEvidencePart
+	if provider != agents.Codex {
+		return false
+	}
+	switch developmentComparisonPart(request) {
+	case comparisonEvidencePart:
+		return validComparisonDecisionReadVersion(request.focusedDecisionRead)
+	case comparisonOptionsPart:
+		return request.focusedDecisionRead == comparisonOptionDecisionReadVersion
+	default:
+		return false
+	}
 }
 
 type decisionAssignmentDelivery struct {

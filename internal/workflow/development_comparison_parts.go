@@ -32,7 +32,15 @@ const comparisonCriteriaDeliveryControl = "go_development_comparison_criteria_de
 const comparisonCriteriaDeliveryVersion = 1
 
 const comparisonDecisionReadControl = "go_development_comparison_decision_read"
+
+// Version 1 scopes the focused reader to verification; version 2 also
+// enables the same reader during option analysis.
 const comparisonDecisionReadVersion = 1
+const comparisonOptionDecisionReadVersion = 2
+
+func validComparisonDecisionReadVersion(pin any) bool {
+	return value.Equal(pin, comparisonDecisionReadVersion) || value.Equal(pin, comparisonOptionDecisionReadVersion)
+}
 
 func developmentComparisonPart(request Request) string {
 	if request.BehaviorRole == "comparison" && developmentAlternativesReviewer(request) {
@@ -75,7 +83,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 				return errors.New("retained managed comparison criteria delivery is invalid or unsupported")
 			}
 			if pin, present := control[comparisonDecisionReadControl]; present &&
-				(!value.Equal(pin, comparisonDecisionReadVersion) || provider != agents.Codex) {
+				(!validComparisonDecisionReadVersion(pin) || provider != agents.Codex) {
 				return errors.New("retained managed comparison decision read is invalid or unsupported")
 			}
 			if mode, present := control[developmentAssessmentControl]; present && (mode != tasks.StructuredDevelopmentAssessmentVersion || provider != agents.Claude) {
@@ -104,7 +112,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			control["go_development_comparison_protocol"] = version
 			control[earlierDesignDeliveryControl] = earlierDesignDeliveryVersion
 			if provider == agents.Codex {
-				control[comparisonDecisionReadControl] = comparisonDecisionReadVersion
+				control[comparisonDecisionReadControl] = comparisonOptionDecisionReadVersion
 			}
 			if provider == agents.Claude {
 				control[comparisonChecklistControl] = comparisonChecklistSubset
