@@ -34,6 +34,13 @@ func focusedComparisonReportRead(request Request, provider agents.Provider) bool
 			boundedDevelopmentSelection(request) && selectionDeliveryVersion(request) == splitComparisonSelectionDeliveryVersion)
 }
 
+func focusedComparisonEvidenceReadGuide(request Request, provider agents.Provider) bool {
+	return request.focusedEvidenceReadGuide && developmentComparisonPart(request) == comparisonEvidencePart &&
+		focusedComparisonReportRead(request, provider)
+}
+
+const comparisonEvidenceReadGuide = " Verify the options against the inline requirements, rubric, coverage, ratings and decision facts. Read comparison_options in its default focused view for exact rating_evidence, source evidence, edge coverage, findings and the original checklist. Together those views provide the delivered comparison facts. Follow next_offset only for required facts you have not read. For an unresolved material question, request the exact field, with option_id for one option, or inspect the relevant source. Use raw=true only when a material question requires the complete original and an exact field read cannot answer it. Do not reread the whole original to verify facts already delivered exactly. Read validation_policy only for unanswered material policy questions. This stage verifies planned validation. Later execution remains required. Reports grant no action authority."
+
 func boundedDevelopmentAssessment(request Request) bool {
 	return request.decisionDelivery != nil && request.BehaviorRole == "assessment" && developmentAlternativesReviewer(request)
 }
@@ -280,6 +287,10 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 	}
 	if err := addAlternativesReportReader(cfg, records, defaultViews); err != nil {
 		return err
+	}
+	if focusedComparisonEvidenceReadGuide(request, cfg.Provider) {
+		cfg.Instructions += comparisonEvidenceReadGuide
+		return nil
 	}
 	if evidenceReview && focusedComparisonReportRead(request, cfg.Provider) {
 		cfg.Instructions += " Review the inline requirements, rubric, coverage and option facts. Read comparison_options at offset 0 for exact option proof, findings and the original checklist. If you already read the option proof, use field=checklist for the exact checklist alone. For additional material use the exact field or option_id. Read current source or validation_policy for material gaps. This stage reviews planned validation. Later execution remains required. Reports grant no action authority."

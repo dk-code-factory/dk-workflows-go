@@ -480,7 +480,35 @@ func TestComparisonEvidencePagerPreservesExactFullOptions(t *testing.T) {
 			t.Errorf("focused reader accepted foreign or ambiguous reference %s", args)
 		}
 	}
-
+	request.focusedEvidenceReadGuide = true
+	next := agents.AgentConfig{Provider: agents.Codex}
+	nextPayload := value.Map{"inputs": request.Inputs}
+	if err := deliverDevelopmentComparison(request, &next, nextPayload); err != nil ||
+		!value.Equal(focusedPayload["inputs"], nextPayload["inputs"]) || captured != value.MustDigest(request.Inputs) {
+		t.Fatalf("evidence read guidance changed delivered or retained facts: %v", err)
+	}
+	worker.Provider = agents.Codex
+	if worker.ExecutionIdentity(request, "fixture")["development_comparison_report_read"] != comparisonEvidenceReadGuideVersion ||
+		strings.Contains(native.Instructions, comparisonEvidenceReadGuide) || !strings.Contains(next.Instructions, "an exact field read cannot answer it") ||
+		!strings.Contains(next.Instructions, "Do not reread the whole original to verify facts already delivered exactly") {
+		t.Fatal("new evidence guide leaked into historical instructions or was not pinned to its native identity")
+	}
+	nextReader := validationTool(t, next.Tools, "read_assigned_alternatives_report")
+	if nextReader.Description != reader.Description || !value.Equal(nextReader.InputSchema, reader.InputSchema) {
+		t.Fatal("new evidence guide changed report reader permissions")
+	}
+	for _, args := range []string{
+		`{"report":"comparison_options","offset":0}`,
+		`{"report":"comparison_options","option_id":"a","field":"ratings","offset":0}`,
+		`{"report":"comparison_options","raw":true,"offset":0}`,
+		`{"report":"comparison_options","raw":true,"offset":3072}`,
+	} {
+		previous, previousErr := reader.Execute(ctx, []byte(args))
+		got, err := nextReader.Execute(ctx, []byte(args))
+		if previousErr != nil || err != nil || !value.Equal(got, previous) {
+			t.Fatalf("guided evidence reader changed access for %s: %v, %v", args, previousErr, err)
+		}
+	}
 }
 
 func TestFocusedComparisonEvidencePagesRespectEncodedLimit(t *testing.T) {
@@ -623,6 +651,7 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 		new, retainedSplit, retainedTyped bool
 		retainedChecklist                 string
 		retainedDecisionRead              int
+		retainedReportRead                int
 	}{
 		{name: "fresh", new: true}, {name: "legacy-single"}, {name: "retained-split", retainedSplit: true},
 		{name: "retained-compact-v1", retainedSplit: true, retainedChecklist: comparisonChecklistSingle},
@@ -632,6 +661,7 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 		{name: "retained-evidence-only-codex", provider: agents.Codex, retainedSplit: true, retainedDecisionRead: comparisonDecisionReadVersion},
 		{name: "retained-options-codex", provider: agents.Codex, retainedSplit: true, retainedDecisionRead: comparisonOptionDecisionReadVersion},
 		{name: "retained-selection-codex", provider: agents.Codex, retainedSplit: true, retainedDecisionRead: comparisonSelectionDecisionReadVersion},
+		{name: "retained-focused-reports-codex", provider: agents.Codex, retainedSplit: true, retainedDecisionRead: comparisonSelectionDecisionReadVersion, retainedReportRead: comparisonReportReadVersion},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
@@ -663,6 +693,9 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 					}
 					if fixture.retainedDecisionRead != 0 {
 						values[comparisonDecisionReadControl] = fixture.retainedDecisionRead
+					}
+					if fixture.retainedReportRead != 0 {
+						values[comparisonReportReadControl] = fixture.retainedReportRead
 					}
 					return nil
 				}); err != nil {
@@ -697,16 +730,22 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 					return errors.New("reopened assignment changed its comparison decision read")
 				}
 				reportPin, hasReportPin := values[comparisonReportReadControl]
-				wantReport := fixture.new && w.Provider == agents.Codex
-				if hasReportPin != wantReport || hasReportPin && !value.Equal(reportPin, comparisonReportReadVersion) {
+				wantReportVersion := fixture.retainedReportRead
+				if fixture.new && w.Provider == agents.Codex {
+					wantReportVersion = comparisonEvidenceReadGuideVersion
+				}
+				wantReport := wantReportVersion != 0
+				if hasReportPin != wantReport || hasReportPin && !value.Equal(reportPin, wantReportVersion) {
 					return errors.New("reopened assignment changed its predecessor report reader")
 				}
 				leaf := Request{Role: "reviewer", BehaviorRole: "comparison", originalComparison: true,
 					Invocation:       config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
-					decisionDelivery: &decisionAssignmentDelivery{}, focusedDecisionRead: value.Int(pin), focusedReportRead: hasReportPin}
+					decisionDelivery: &decisionAssignmentDelivery{}, focusedDecisionRead: value.Int(pin), focusedReportRead: hasReportPin,
+					focusedEvidenceReadGuide: value.Equal(reportPin, comparisonEvidenceReadGuideVersion)}
 				for _, phase := range []string{comparisonOptionsPart, comparisonEvidencePart} {
 					leaf.comparisonPart = phase
-					if got := w.ExecutionIdentity(leaf, "fixture")["development_comparison_report_read"]; (got != nil) != (wantReport && phase == comparisonEvidencePart) {
+					if got := w.ExecutionIdentity(leaf, "fixture")["development_comparison_report_read"]; (got != nil) != (wantReport && phase == comparisonEvidencePart) ||
+						got != nil && !value.Equal(got, wantReportVersion) {
 						return errors.New("predecessor reader changed the wrong comparison phase")
 					}
 					wantFocused := wantRead == comparisonSelectionDecisionReadVersion || wantRead == comparisonOptionDecisionReadVersion ||
@@ -720,7 +759,8 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 				leaf.splitComparisonSelection = true
 				wantSelection := wantRead == comparisonSelectionDecisionReadVersion
 				identity := w.ExecutionIdentity(leaf, "fixture")
-				if (identity["development_comparison_report_read"] != nil) != wantReport {
+				if got := identity["development_comparison_report_read"]; (got != nil) != wantReport ||
+					got != nil && !value.Equal(got, comparisonReportReadVersion) {
 					return errors.New("wrong automatic selection predecessor reader")
 				}
 				if got := identity["development_selection_decision_read"]; (got != nil) != wantSelection ||

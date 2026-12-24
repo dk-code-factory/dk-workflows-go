@@ -105,7 +105,11 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 		}
 	}
 	if focusedComparisonReportRead(request, provider) {
-		identity["development_comparison_report_read"] = comparisonReportReadVersion
+		version := comparisonReportReadVersion
+		if focusedComparisonEvidenceReadGuide(request, provider) {
+			version = comparisonEvidenceReadGuideVersion
+		}
+		identity["development_comparison_report_read"] = version
 	}
 	if usesBoundedDevelopmentComparison(request, provider) {
 		identity["development_comparison_delivery"] = developmentComparisonDeliveryVersion
