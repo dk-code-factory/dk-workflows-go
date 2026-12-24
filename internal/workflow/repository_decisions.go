@@ -285,6 +285,8 @@ func investigationResponseInstructions(phase string, structured bool) string {
 		phaseFields = "Include a top-level settled boolean, an explanation string, and a sources array."
 		if structured {
 			phaseFields = "For a complete inspection, give an explicit settled verdict, a concise nonempty explanation, and sources containing only exact proof handles. Use an empty sources array when there is no proof to cite. An inspected question can remain unsettled. Set complete=false when the assigned investigation is unfinished or required proof is inaccessible."
+		} else {
+			phaseFields += " If the assigned inspection is complete and you inspected all required proof, set complete=true even if available evidence leaves historical intent or scope unresolved. In that case, set settled=false and describe the unresolved gap in explanation. Set complete=false when the assigned investigation is unfinished or required proof is inaccessible."
 		}
 	case "origins":
 		phaseFields = "Include a top-level sources array."
