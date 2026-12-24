@@ -28,15 +28,15 @@ REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
 STRUCTURED_ASSESSMENT = "development-assessment-claude-structured-v1"
-CI_LITERAL_ADMISSION = "live-ci-planned-validation-v33"
+CI_LITERAL_ADMISSION = "live-ci-current-design-doubts-v34"
 CI_COMPARISON_ADMISSIONS = {
     "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", CI_LITERAL_ADMISSION,
-    "live-ci-paged-comparison-design-v31", "live-ci-published-head-review-v32",
+    "live-ci-paged-comparison-design-v31", "live-ci-published-head-review-v32", "live-ci-planned-validation-v33",
 }
 CI_STRUCTURED_DIAGNOSIS_ADMISSIONS = {
     "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
-    "live-ci-published-head-review-v32", CI_LITERAL_ADMISSION,
+    "live-ci-published-head-review-v32", "live-ci-planned-validation-v33", CI_LITERAL_ADMISSION,
 }
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
@@ -50,7 +50,7 @@ CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-decision-counterfactual-v24", "live-ci-post-native-freshness-v25",
     "live-ci-compact-comparison-v26", "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
-    "live-ci-published-head-review-v32",
+    "live-ci-published-head-review-v32", "live-ci-planned-validation-v33",
 }
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
@@ -675,8 +675,11 @@ class Exercise:
             "During assessment, define validation design anchors from current source, tests, CI configuration and "
             "planned execution steps. During comparison, apply the rubric as written. Use the stated no-run anchor "
             "for any criterion requiring observed execution until it occurs. During alternatives review, record "
-            "unexecuted smoke and exact-head CI runs as pending checkpoints. The workflow must observe the actual "
-            "first-head failure and repaired-head success. Claim only observed results. Preserve all material "
+            "unexecuted smoke and exact-head CI runs as pending checkpoints in the validation checklist. The workflow "
+            "must observe the actual first-head failure and repaired-head success. Claim only observed results. "
+            "Use material_doubts for unanswered questions about current design feasibility or its supporting evidence, "
+            "including uncertainty about whether existing CI and watch logic can distinguish the two exact source heads. "
+            "The timing of pending execution alone does not belong in material_doubts. Preserve all material "
             "counterevidence and report any unresolved material doubt, including for infeasible options.",
             inputs={"decision_scope": {"paths": list(FIXTURE_FILES)}},
             managed_workspace=True, development={"admission_key": admission,
