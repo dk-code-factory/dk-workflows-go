@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import io
+import json
 from pathlib import Path
 import signal
 import subprocess
@@ -10,8 +12,10 @@ import shutil
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
+import zipfile
 
 from run import (BASE_VALIDATION, CI_COMPARISON_ADMISSIONS, CI_PREVIOUS_LITERAL_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS,
+                 CI_WATCH_SOURCES, CI_WATCH_TESTS,
                  Exercise, FIXTURE_FILES, FIXTURE_JOB, FIXTURE_WORKFLOW, FixtureError, FixtureRPCError, OPERATION,
                  SOURCE_FIXTURE_FILES, STRUCTURED_ASSESSMENT, admit, digest, private_object, proof_hash, read, save, verify_development, verify_document_retry,
                  verify_fixture_checkout, verify_fixture_tree, verify_missing_source, verify_restricted, verify_source_change)
@@ -182,14 +186,17 @@ class FixtureTests(unittest.TestCase):
         exercise.state = {"workflows": {}, "evidence": {}}
         exercise.client = Mock()
         exercise.client.tool.return_value = {"id": run, "state": "queued"}
-        with patch.object(exercise, "open"), patch.object(exercise, "status", return_value={"state": "blocked"}):
+        watch = {"kind": "offline_controller_capability", "controller_revision": "b" * 40}
+        with patch.object(exercise, "ci_watch_capability", return_value=watch) as capability, patch.object(
+                exercise, "open"), patch.object(exercise, "status", return_value={"state": "blocked"}):
             with self.assertRaisesRegex(FixtureError, "before the attributable draft"):
                 exercise.run_ci()
+        capability.assert_called_once_with()
         method, = exercise.client.tool.call_args.args
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
-        self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-current-design-doubts-v34"
+        self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}, "fixture_ci_watch_evidence": watch})
+        admission = "codex-live-ci-watch-evidence-v35"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         for contracts in (CI_COMPARISON_ADMISSIONS, CI_PREVIOUS_LITERAL_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS):
@@ -197,10 +204,10 @@ class FixtureTests(unittest.TestCase):
             self.assertIn("live-ci-paged-comparison-design-v31", contracts)
             self.assertIn("live-ci-published-head-review-v32", contracts)
             self.assertIn("live-ci-planned-validation-v33", contracts)
-        for contracts in (CI_COMPARISON_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS):
             self.assertIn("live-ci-current-design-doubts-v34", contracts)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
                          {"id": run, "state": "queued", "admission_key": admission})
+        self.assertEqual(read(exercise.state_path)["evidence"]["ci_watch_capability"], watch)
         request = start["request"]
         first = request.index("replace only the existing integer literal 1 with 2 in answer()")
         failed = request.index("After that exact draft head's fixture CI fails")
@@ -227,6 +234,8 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("The workflow must observe the actual first-head failure and repaired-head success", request)
         self.assertIn("Claim only observed results", request)
         self.assertIn("Preserve all material counterevidence and report any unresolved material doubt", request)
+        self.assertIn("parameters.fixture_ci_watch_evidence", request)
+        self.assertIn("require real smoke and exact-head CI results", request)
 
     def test_managed_ci_with_saved_id_does_not_use_the_new_admission_key(self):
         self.args.scenario = "ci"
@@ -244,19 +253,86 @@ class FixtureTests(unittest.TestCase):
                          "codex-live-ci-comparison-evidence-v27", "codex-live-ci-focused-comparison-review-v28",
                          "codex-live-ci-focused-comparison-selection-v29", "codex-live-ci-structured-repair-v30",
                          "codex-live-ci-paged-comparison-design-v31", "codex-live-ci-published-head-review-v32",
-                         "codex-live-ci-planned-validation-v33"):
+                         "codex-live-ci-planned-validation-v33", "codex-live-ci-current-design-doubts-v34"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}
                 exercise.state = {"workflows": {"development": saved.copy()}, "evidence": {}}
                 exercise.client = Mock()
-                with patch.object(exercise, "open"), patch.object(
+                with patch.object(exercise, "ci_watch_capability") as capability, patch.object(exercise, "open"), patch.object(
                         exercise, "status", return_value={"state": "blocked"}) as status:
                     with self.assertRaisesRegex(FixtureError, "before the attributable draft"):
                         exercise.run_ci()
                 status.assert_called_once_with("development", run)
+                capability.assert_not_called()
                 exercise.client.tool.assert_not_called()
                 self.assertEqual(exercise.state["workflows"]["development"], saved)
+
+    def test_ci_watch_capability_uses_pinned_archive_and_only_offline_test_passes(self):
+        self.args.controller_source = self.args.runtime
+        exercise = Exercise(self.args, self.config, "gpt-fixture")
+        tmp = self.args.runtime / "scratch"
+        tmp.mkdir()
+        exercise.env["TMPDIR"] = str(tmp)
+        revision = "b" * 40
+        identity = {"binary_revision": revision, "binary_sha256": "c" * 64, "fixture_revision": "d" * 40}
+        exercise.state = {"identity": identity}
+        exercise.build_settings = {"vcs.modified": "false"}
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as snapshot:
+            snapshot.writestr("go.mod", "reviewed archive bytes")
+        tests = [{"Action": "pass", "Package": "github.com/dk-code-factory/dk-workflows-go/" + pkg, "Test": name}
+                 for pkg, names in CI_WATCH_TESTS.items() for name in names]
+        commands = []
+
+        def run(command, *, cwd, env, **_):
+            commands.append(command)
+            self.assertTrue({"GH_TOKEN", "CODEX_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "GIT_CONFIG_COUNT"}.isdisjoint(env))
+            self.assertEqual(env["GOPROXY"], "off")
+            if command[0] == "go":
+                self.assertEqual((cwd / "go.mod").read_text(), "reviewed archive bytes")
+                self.assertEqual(Path(env["HOME"]).parent, cwd.parent)
+                self.assertIn("-count=1", command)
+                self.assertIn("./internal/github", command)
+                self.assertIn("./internal/ci", command)
+                output = "\n".join(map(json.dumps, tests)).encode()
+            elif command[-1] == "--show-toplevel":
+                output = str(self.args.controller_source).encode()
+            elif command[-1] == "HEAD":
+                output = revision.encode()
+            elif command[-2] == "--format=zip":
+                self.assertEqual(command[-1], revision)
+                output = archive.getvalue()
+            else:
+                self.assertTrue(command[-1].startswith(revision + ":"))
+                output = b"e" * 40
+            return SimpleNamespace(returncode=0, stdout=output)
+
+        with patch.dict("run.os.environ", {"GH_TOKEN": "test", "CODEX_API_KEY": "test",
+                        "CLAUDE_CODE_OAUTH_TOKEN": "test", "GIT_CONFIG_COUNT": "test"}), patch(
+                            "run.subprocess.run", side_effect=run) as command:
+            proof = exercise.ci_watch_capability()
+            self.assertEqual(proof["kind"], "offline_controller_capability")
+            self.assertEqual(proof["controller_revision"], revision)
+            self.assertEqual(proof["binary_sha256"], identity["binary_sha256"])
+            self.assertEqual(proof["fixture_revision"], identity["fixture_revision"])
+            self.assertEqual(proof["sources"], {path: {"function": name, "git_blob": "e" * 40}
+                                                for path, name in CI_WATCH_SOURCES.items()})
+            self.assertEqual(proof["passed_offline_tests"], CI_WATCH_TESTS)
+            self.assertEqual(len(commands), 2 + len(CI_WATCH_SOURCES) + 2)
+            tests.pop()
+            with self.assertRaisesRegex(FixtureError, "missing a required passing test"):
+                exercise.ci_watch_capability()
+            command.reset_mock()
+            exercise.build_settings["vcs.modified"] = "true"
+            with self.assertRaisesRegex(FixtureError, "clean controller Git revision"):
+                exercise.ci_watch_capability()
+            command.assert_not_called()
+            exercise.build_settings["vcs.modified"] = "false"
+            identity["binary_revision"] = "f" * 40
+            with self.assertRaisesRegex(FixtureError, "matching|tagged binary's Git revision"):
+                exercise.ci_watch_capability()
+            self.assertEqual(command.call_count, 2)
 
     def test_managed_comparison_proof_joins_each_exact_original_receipt(self):
         exercise = Exercise(self.args, self.config, "gpt-fixture")
