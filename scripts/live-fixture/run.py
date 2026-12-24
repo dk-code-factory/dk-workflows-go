@@ -28,14 +28,15 @@ REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
 STRUCTURED_ASSESSMENT = "development-assessment-claude-structured-v1"
-CI_LITERAL_ADMISSION = "live-ci-published-head-review-v32"
+CI_LITERAL_ADMISSION = "live-ci-planned-validation-v33"
 CI_COMPARISON_ADMISSIONS = {
     "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", CI_LITERAL_ADMISSION,
-    "live-ci-paged-comparison-design-v31",
+    "live-ci-paged-comparison-design-v31", "live-ci-published-head-review-v32",
 }
 CI_STRUCTURED_DIAGNOSIS_ADMISSIONS = {
-    "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31", CI_LITERAL_ADMISSION,
+    "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
+    "live-ci-published-head-review-v32", CI_LITERAL_ADMISSION,
 }
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
@@ -49,6 +50,7 @@ CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-decision-counterfactual-v24", "live-ci-post-native-freshness-v25",
     "live-ci-compact-comparison-v26", "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
+    "live-ci-published-head-review-v32",
 }
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
@@ -669,7 +671,12 @@ class Exercise:
             "For each alternatives comparison, fully score exactly two designs against the same requirements: "
             "the smallest feasible ordered design and one materially distinct publication design, such as "
             "publishing both edits in a single revision. Evaluate each independently. Briefly explain why "
-            "reverse-order and refactor variants are excluded in alternative_coverage. Preserve all material "
+            "reverse-order and refactor variants are excluded in alternative_coverage. "
+            "During assessment, define validation design anchors from current source, tests, CI configuration and "
+            "planned execution steps. During comparison, apply the rubric as written. Use the stated no-run anchor "
+            "for any criterion requiring observed execution until it occurs. During alternatives review, record "
+            "unexecuted smoke and exact-head CI runs as pending checkpoints. The workflow must observe the actual "
+            "first-head failure and repaired-head success. Claim only observed results. Preserve all material "
             "counterevidence and report any unresolved material doubt, including for infeasible options.",
             inputs={"decision_scope": {"paths": list(FIXTURE_FILES)}},
             managed_workspace=True, development={"admission_key": admission,

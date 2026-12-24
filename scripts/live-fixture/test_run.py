@@ -189,14 +189,15 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}})
-        admission = "codex-live-ci-published-head-review-v32"
+        admission = "codex-live-ci-planned-validation-v33"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         for contracts in (CI_COMPARISON_ADMISSIONS, CI_PREVIOUS_LITERAL_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS):
             self.assertIn("live-ci-structured-repair-v30", contracts)
             self.assertIn("live-ci-paged-comparison-design-v31", contracts)
-        for contracts in (CI_COMPARISON_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS):
             self.assertIn("live-ci-published-head-review-v32", contracts)
+        for contracts in (CI_COMPARISON_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS):
+            self.assertIn("live-ci-planned-validation-v33", contracts)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
                          {"id": run, "state": "queued", "admission_key": admission})
         request = start["request"]
@@ -215,6 +216,12 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("the smallest feasible ordered design and one materially distinct publication design", request)
         self.assertIn("Evaluate each independently", request)
         self.assertIn("reverse-order and refactor variants are excluded in alternative_coverage", request)
+        self.assertIn("define validation design anchors from current source, tests, CI configuration and planned execution steps", request)
+        self.assertIn("During comparison, apply the rubric as written", request)
+        self.assertIn("Use the stated no-run anchor for any criterion requiring observed execution until it occurs", request)
+        self.assertIn("During alternatives review, record unexecuted smoke and exact-head CI runs as pending checkpoints", request)
+        self.assertIn("The workflow must observe the actual first-head failure and repaired-head success", request)
+        self.assertIn("Claim only observed results", request)
         self.assertIn("Preserve all material counterevidence and report any unresolved material doubt", request)
 
     def test_managed_ci_with_saved_id_does_not_use_the_new_admission_key(self):
@@ -232,7 +239,7 @@ class FixtureTests(unittest.TestCase):
                          "codex-live-ci-post-native-freshness-v25", "codex-live-ci-compact-comparison-v26",
                          "codex-live-ci-comparison-evidence-v27", "codex-live-ci-focused-comparison-review-v28",
                          "codex-live-ci-focused-comparison-selection-v29", "codex-live-ci-structured-repair-v30",
-                         "codex-live-ci-paged-comparison-design-v31"):
+                         "codex-live-ci-paged-comparison-design-v31", "codex-live-ci-published-head-review-v32"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}
