@@ -101,6 +101,11 @@ func TestDecisionAssignmentOverflowUsesBoundedExactDelivery(t *testing.T) {
 	if len(seen) != len(exact) || len(prepared.Tools) != 1 || prepared.Tools[0].Name != "read_assigned_decision" {
 		t.Fatalf("delivered %d of %d commitments or an incorrect read capability", len(seen), len(exact))
 	}
+	const retainedInstructions = " Inputs.repository_decisions.delivery.pages contains every selected commitment and its exact scope, status, applicability and proof handles. Account for all pages. Use read_assigned_decision with kind=decision and the exact selected decision ID for its full captured record, or kind=proof and an exact assigned source ID for captured evidence. Follow next_offset. Neither a source reference nor a read grants action permission."
+	const retainedToolDescription = "Read a full assigned decision record or its captured proof in bounded pages. Proofs default to exact GitHub statement text where available. Set raw=true for the original proof object. Follow next_offset with the same kind and raw setting."
+	if !strings.HasSuffix(prepared.Instructions, retainedInstructions) || prepared.Tools[0].Description != retainedToolDescription {
+		t.Fatal("retained assignment decision read instructions changed")
+	}
 	read := prepared.Tools[0].Execute
 	proof, err := read(ctx, json.RawMessage(`{"kind":"proof","id":"history","offset":0}`))
 	if err != nil || value.Obj(proof)["data"] != base64.StdEncoding.EncodeToString([]byte("Proof history")) {
@@ -202,5 +207,81 @@ func testRetainedDecisionDeliveryCompletion(t *testing.T, worker *SDKWorker, run
 	after, err := store.CapturedAssignment(capture)
 	if err != nil || !value.Equal(saved, after) {
 		t.Fatal("bounded completion recovery rewrote the original captured assignment", err)
+	}
+}
+
+func TestFocusedComparisonDecisionReadsPreserveExactRawEvidence(t *testing.T) {
+	t.Parallel()
+	const id = "fixture-decision"
+	decision := value.Map{
+		"id": id, "revision": 2, "status": "confirmed",
+		"constraint": "Preserve the whole constraint.", "scope": value.Map{"statement": "Test fixture."},
+		"sources": []any{"selected-proof"}, "counterevidence": []any{"other-proof"},
+		"rationale": "Retain the failure signal.", "unsafe_simplification": "Combine the changes.",
+		"consequence": "The failure would no longer be observable.", "revision_quote": "Keep both revisions.",
+	}
+	record := value.Map{"decision": decision, "sources": strings.Repeat("Captured source metadata. ", 180)}
+	records := map[string]value.Map{id: record}
+	paths := []string{"allowed.go"}
+	deliver := decisionAssignmentDelivery{sources: map[string]decisions.Source{
+		"other-proof": {ID: "other-proof", Path: "out-of-scope.go"},
+	}}
+	focused := deliver.readTool(records, &paths, true)
+	ctx := context.Background()
+	defaultArgs := json.RawMessage(`{"kind":"decision","id":"fixture-decision","offset":0}`)
+	raw, err := focused.Execute(ctx, defaultArgs)
+	page := value.Obj(raw)
+	details, decodeErr := value.Object([]byte(value.String(page["data"])))
+	want := value.Map{
+		"rationale": decision["rationale"], "unsafe_simplification": decision["unsafe_simplification"],
+		"consequence": decision["consequence"], "revision_quote": decision["revision_quote"],
+	}
+	if err != nil || decodeErr != nil || page["representation"] != "decision_rationale" ||
+		page["record_sha256"] != value.MustDigest(record) || !value.Equal(details, want) {
+		t.Fatalf("focused page lost exact rationale or original record identity: %v, %v", err, decodeErr)
+	}
+	var original strings.Builder
+	for offset := 0; ; {
+		args, _ := value.Canonical(value.Map{"kind": "decision", "id": id, "offset": offset, "raw": true})
+		raw, err := focused.Execute(ctx, args)
+		page := value.Obj(raw)
+		if err != nil || page["sha256"] != value.MustDigest(record) || page["representation"] != nil {
+			t.Fatalf("raw page lost exact original record at byte %d: %v", offset, err)
+		}
+		original.WriteString(value.String(page["data"]))
+		if page["next_offset"] == nil {
+			break
+		}
+		offset = value.Int(page["next_offset"])
+	}
+	if data, _ := value.Canonical(record); original.String() != string(data) {
+		t.Fatal("raw paging did not reconstruct the exact selected record")
+	}
+	for _, arg := range []string{
+		`{"kind":"decision","id":"foreign","offset":0,"raw":true}`,
+		`{"kind":"decision","id":"fixture-decision","offset":999}`,
+		`{"kind":"proof","id":"other-proof","offset":0,"raw":true}`,
+	} {
+		if _, err := focused.Execute(ctx, json.RawMessage(arg)); err == nil {
+			t.Fatalf("focused reader accepted an unauthorized read %s", arg)
+		}
+	}
+
+	for _, focus := range []bool{false, true} {
+		ctx, cancel := context.WithCancelCause(ctx)
+		cfg := agents.AgentConfig{Tools: []agents.Tool{deliver.readTool(records, &paths, focus)}}
+		// Simulate the controller-delivered assignment and a batch of repeated
+		// decision reads while retaining the existing initial and total caps.
+		if err := boundAssignment(&cfg, strings.Repeat("x", 32*1024), cancel); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		for i := 0; i < 6 && err == nil; i++ {
+			_, err = cfg.Tools[0].Execute(ctx, defaultArgs)
+		}
+		if focus && err != nil || !focus && (err != errDeliveryContextExhausted || context.Cause(ctx) != errDeliveryContextExhausted) {
+			t.Fatalf("unexpected delivery result for focused=%v: %v", focus, err)
+		}
+		cancel(nil)
 	}
 }
