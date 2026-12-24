@@ -31,6 +31,9 @@ const (
 const comparisonCriteriaDeliveryControl = "go_development_comparison_criteria_delivery"
 const comparisonCriteriaDeliveryVersion = 1
 
+const comparisonDecisionReadControl = "go_development_comparison_decision_read"
+const comparisonDecisionReadVersion = 1
+
 func developmentComparisonPart(request Request) string {
 	if request.BehaviorRole == "comparison" && developmentAlternativesReviewer(request) {
 		return request.comparisonPart
@@ -71,6 +74,10 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 				(!value.Equal(pin, comparisonCriteriaDeliveryVersion) || provider != agents.Claude) {
 				return errors.New("retained managed comparison criteria delivery is invalid or unsupported")
 			}
+			if pin, present := control[comparisonDecisionReadControl]; present &&
+				(!value.Equal(pin, comparisonDecisionReadVersion) || provider != agents.Codex) {
+				return errors.New("retained managed comparison decision read is invalid or unsupported")
+			}
 			if mode, present := control[developmentAssessmentControl]; present && (mode != tasks.StructuredDevelopmentAssessmentVersion || provider != agents.Claude) {
 				return errors.New("retained managed development assessment is invalid or unsupported")
 			}
@@ -96,6 +103,9 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			version = comparisonPartsVersion
 			control["go_development_comparison_protocol"] = version
 			control[earlierDesignDeliveryControl] = earlierDesignDeliveryVersion
+			if provider == agents.Codex {
+				control[comparisonDecisionReadControl] = comparisonDecisionReadVersion
+			}
 			if provider == agents.Claude {
 				control[comparisonChecklistControl] = comparisonChecklistSubset
 				control[comparisonCriteriaDeliveryControl] = comparisonCriteriaDeliveryVersion

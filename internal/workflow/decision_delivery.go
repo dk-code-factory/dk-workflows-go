@@ -14,6 +14,10 @@ import (
 
 const decisionAssignmentDeliveryVersion = 1
 
+func focusedComparisonDecisionRead(request Request, provider agents.Provider) bool {
+	return request.focusedDecisionRead && provider == agents.Codex && developmentComparisonPart(request) == comparisonEvidencePart
+}
+
 type decisionAssignmentDelivery struct {
 	store   *decisions.Store
 	sources map[string]decisions.Source
@@ -82,14 +86,21 @@ func (d *decisionAssignmentDelivery) prepare(request Request, cfg *agents.AgentC
 		inputs["primary_assignment"] = primary
 	}
 	payload["inputs"] = inputs
-	tool := d.readTool(records, sourcePaths(request))
+	focused := focusedComparisonDecisionRead(request, cfg.Provider)
+	tool := d.readTool(records, sourcePaths(request), focused)
 	for _, existing := range cfg.Tools {
 		if existing.Name == tool.Name {
 			return errors.New("repository decision delivery tool name conflicts with an assigned tool")
 		}
 	}
 	cfg.Tools = append(cfg.Tools, tool)
-	cfg.Instructions += " Inputs.repository_decisions.delivery.pages contains every selected commitment and its exact scope, status, applicability and proof handles. Account for all pages. Use read_assigned_decision with kind=decision and the exact selected decision ID for its full captured record, or kind=proof and an exact assigned source ID for captured evidence. Follow next_offset. Neither a source reference nor a read grants action permission."
+	cfg.Instructions += " Inputs.repository_decisions.delivery.pages contains every selected commitment and its exact scope, status, applicability and proof handles. Account for all pages."
+	if focused {
+		cfg.Instructions += " Use the inline commitments first. For a material question, read_assigned_decision with kind=decision gives exact rationale, consequences and authority excerpts for that selected ID. Set raw=true when other details from the full record are material. Use kind=proof for an exact assigned source."
+	} else {
+		cfg.Instructions += " Use read_assigned_decision with kind=decision and the exact selected decision ID for its full captured record, or kind=proof and an exact assigned source ID for captured evidence."
+	}
+	cfg.Instructions += " Follow next_offset. Neither a source reference nor a read grants action permission."
 	return nil
 }
 
@@ -142,8 +153,12 @@ func decisionAssignmentPages(commitments []any) ([]value.Map, map[string]value.M
 	return pages, records, nil
 }
 
-func (d *decisionAssignmentDelivery) readTool(records map[string]value.Map, paths *[]string) agents.Tool {
-	return agents.Tool{Name: "read_assigned_decision", Description: "Read a full assigned decision record or its captured proof in bounded pages. Proofs default to exact GitHub statement text where available. Set raw=true for the original proof object. Follow next_offset with the same kind and raw setting.",
+func (d *decisionAssignmentDelivery) readTool(records map[string]value.Map, paths *[]string, focused bool) agents.Tool {
+	description := "Read a full assigned decision record or its captured proof in bounded pages. Proofs default to exact GitHub statement text where available. Set raw=true for the original proof object. Follow next_offset with the same kind and raw setting."
+	if focused {
+		description = "Read exact rationale, consequences and authority excerpts for a selected decision, or its captured proof. Set raw=true for the full decision record or original proof object. Proofs otherwise favor exact GitHub statement text. Follow next_offset with the same kind and raw setting."
+	}
+	return agents.Tool{Name: "read_assigned_decision", Description: description,
 		InputSchema: value.Map{"type": "object", "properties": value.Map{
 			"kind": value.Map{"type": "string", "enum": []string{"decision", "proof"}}, "id": value.Map{"type": "string"},
 			"offset": value.Map{"type": "integer", "minimum": 0}, "raw": value.Map{"type": "boolean"},
@@ -165,6 +180,21 @@ func (d *decisionAssignmentDelivery) readTool(records map[string]value.Map, path
 				record, selected := records[id]
 				if !selected {
 					return nil, errors.New("decision is outside the selected assignment")
+				}
+				if focused && !value.Bool(args["raw"]) {
+					details := selectionReportFields(value.Obj(record["decision"]), []string{
+						"rationale", "unsafe_simplification", "consequence", "decision_date", "revision_quote", "supersession_quote",
+					})
+					data, err := value.Canonical(details)
+					if err != nil {
+						return nil, err
+					}
+					if offset > len(data) {
+						return nil, errors.New("assigned decision offset is outside the record")
+					}
+					return assignedRecordPage(id, data, offset, value.Map{
+						"representation": "decision_rationale", "record_sha256": value.MustDigest(record),
+					})
 				}
 				return assignedDecisionRecordPage(id, record, offset)
 			case "proof":

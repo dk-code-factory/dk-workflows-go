@@ -74,6 +74,11 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 					}
 				}
 				if strings.HasSuffix(id, "/comparison-evidence-0") {
+					decisions := validationTool(t, request.Agent.Tools, "read_assigned_decision")
+					raw, err := decisions.Execute(ctx, []byte(`{"kind":"decision","id":"decision-00","offset":0}`))
+					if err != nil || (value.Obj(raw)["representation"] == "decision_rationale") != (tc.provider == agents.Codex) {
+						return fmt.Errorf("wrong comparison decision view: %v", err)
+					}
 					for _, tool := range request.Agent.Tools {
 						switch tool.Name {
 						case "write_file", "run_validation", "refresh_validation", "validation_receipt":
@@ -175,6 +180,11 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 					wantPin := id == analysis && tc.provider == agents.Claude
 					if err != nil || (pin != nil) != wantPin || wantPin && !value.Equal(pin, comparisonCriteriaDeliveryVersion) {
 						t.Fatalf("wrong option delivery pin in retained capture (want pin %t): %v", wantPin, err)
+					}
+					focusedPin := value.Obj(saved["execution"])["development_comparison_decision_read"]
+					wantFocused := id == verification && tc.provider == agents.Codex
+					if (focusedPin != nil) != wantFocused || wantFocused && !value.Equal(focusedPin, comparisonDecisionReadVersion) {
+						t.Fatal("wrong decision-read pin in retained capture")
 					}
 				}
 				if !found {
@@ -478,12 +488,15 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 	t.Parallel()
 	for _, fixture := range []struct {
 		name                              string
+		provider                          agents.Provider
 		new, retainedSplit, retainedTyped bool
 		retainedChecklist                 string
 	}{
 		{name: "fresh", new: true}, {name: "legacy-single"}, {name: "retained-split", retainedSplit: true},
 		{name: "retained-compact-v1", retainedSplit: true, retainedChecklist: comparisonChecklistSingle},
 		{name: "retained-structured-assessment", retainedSplit: true, retainedTyped: true, retainedChecklist: comparisonChecklistSubset},
+		{name: "fresh-codex", provider: agents.Codex, new: true},
+		{name: "retained-split-codex", provider: agents.Codex, retainedSplit: true},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
@@ -491,6 +504,9 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 			f := newNativeContinuationFixture(t)
 			w := f.worker()
 			w.Provider, w.Model = agents.Claude, "claude-fixture"
+			if fixture.provider == agents.Codex {
+				w.Provider, w.Model = agents.Codex, "gpt-fixture"
+			}
 			r := Runtime{Engine: &Engine{Worker: &ManagedWorker{Worker: w}, Config: f.loader, Lifecycle: f.control}, Repository: w.Repository}
 			request := Request{ID: f.id}
 			if err := f.control.Admit(ctx, value.Hash([]byte("fixture workflow"))); err != nil {
@@ -530,19 +546,25 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 			}
 			if err := f.control.InspectPolicies(ctx, func(values value.Map) error {
 				want := fixture.retainedChecklist
-				if fixture.new {
+				newClaude := fixture.new && w.Provider == agents.Claude
+				if newClaude {
 					want = comparisonChecklistSubset
+				}
+				pin, hasPin := values[comparisonDecisionReadControl]
+				if hasPin != (fixture.new && w.Provider == agents.Codex) ||
+					hasPin && !value.Equal(pin, comparisonDecisionReadVersion) {
+					return errors.New("reopened assignment changed its comparison decision read")
 				}
 				if value.String(values[comparisonChecklistControl]) != want {
 					return errors.New("reopened assignment changed its option checklist format")
 				}
-				if (values[developmentAssessmentControl] == tasks.StructuredDevelopmentAssessmentVersion) != (fixture.new || fixture.retainedTyped) {
+				if (values[developmentAssessmentControl] == tasks.StructuredDevelopmentAssessmentVersion) != (newClaude || fixture.retainedTyped) {
 					return errors.New("reopened assignment changed its assessment output contract")
 				}
-				if value.Equal(values[developmentAssessmentPromptControl], developmentAssessmentCompactPrompt) != fixture.new {
+				if value.Equal(values[developmentAssessmentPromptControl], developmentAssessmentCompactPrompt) != newClaude {
 					return errors.New("reopened assignment changed its assessment prompt")
 				}
-				if _, present := values[comparisonCriteriaDeliveryControl]; present != fixture.new ||
+				if _, present := values[comparisonCriteriaDeliveryControl]; present != newClaude ||
 					present && !value.Equal(values[comparisonCriteriaDeliveryControl], comparisonCriteriaDeliveryVersion) {
 					return errors.New("reopened assignment changed its comparison criteria delivery")
 				}

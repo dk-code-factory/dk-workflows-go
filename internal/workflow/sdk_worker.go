@@ -82,6 +82,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	identity := value.Map{"provider": string(provider), "model": model, "effort": config.ReasoningEffort(request.Invocation.Agent), "billing": string(agents.Subscription), "contract": contract}
 	if request.decisionDelivery != nil {
 		identity["repository_decision_delivery"] = decisionAssignmentDeliveryVersion
+		if focusedComparisonDecisionRead(request, provider) {
+			identity["development_comparison_decision_read"] = comparisonDecisionReadVersion
+		}
 	}
 	if developmentAlternativesReviewer(request) {
 		identity["development_alternatives_validation"] = developmentAlternativesValidationVersion
