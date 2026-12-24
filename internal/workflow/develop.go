@@ -966,6 +966,10 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 	child.initialDevelopmentDraft = firstDraft
 	if firstDraft {
 		child = child.withControllerEvidence("alternatives_evidence", proof)
+		child.initialDecisionRead, err = r.pinInitialDevelopmentDecisionRead(ctx, child)
+		if err != nil {
+			return developmentBlocked(request, "implementation", nil), err
+		}
 	}
 	if err := r.retireSupersededCommitPreparation(ctx, child); err != nil {
 		return developmentBlocked(request, "commit-preparation", nil), err
