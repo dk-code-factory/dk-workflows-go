@@ -31,17 +31,17 @@ REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
 STRUCTURED_ASSESSMENT = "development-assessment-claude-structured-v1"
-CI_LITERAL_ADMISSION = "live-ci-validation-design-anchors-v36"
+CI_LITERAL_ADMISSION = "live-ci-planning-checklist-v37"
 CI_COMPARISON_ADMISSIONS = {
     "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", CI_LITERAL_ADMISSION,
     "live-ci-paged-comparison-design-v31", "live-ci-published-head-review-v32", "live-ci-planned-validation-v33",
-    "live-ci-current-design-doubts-v34", "live-ci-watch-evidence-v35",
+    "live-ci-current-design-doubts-v34", "live-ci-watch-evidence-v35", "live-ci-validation-design-anchors-v36",
 }
 CI_STRUCTURED_DIAGNOSIS_ADMISSIONS = {
     "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
     "live-ci-published-head-review-v32", "live-ci-planned-validation-v33", "live-ci-current-design-doubts-v34",
-    "live-ci-watch-evidence-v35", CI_LITERAL_ADMISSION,
+    "live-ci-watch-evidence-v35", "live-ci-validation-design-anchors-v36", CI_LITERAL_ADMISSION,
 }
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
@@ -56,7 +56,7 @@ CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-compact-comparison-v26", "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
     "live-ci-published-head-review-v32", "live-ci-planned-validation-v33", "live-ci-current-design-doubts-v34",
-    "live-ci-watch-evidence-v35",
+    "live-ci-watch-evidence-v35", "live-ci-validation-design-anchors-v36",
 }
 CI_WATCH_SOURCES = {
     "internal/workflow/handlers.go": "observeCI",
@@ -763,9 +763,11 @@ class Exercise:
             "attempt attribution is missing. Use 100 for both planned observations, smoke and exact attribution. "
             "During comparison, apply the rubric as written. When the 0 anchor applies, give no partial credit. "
             "A plan score certifies no live outcome. Use the stated no-run anchor "
-            "for any criterion requiring observed execution until it occurs. During alternatives review, record "
-            "unexecuted smoke and exact-head CI runs as pending checkpoints in the validation checklist. The workflow "
-            "must observe the actual first-head failure and repaired-head success. Claim only observed results. "
+            "for any criterion requiring observed execution until it occurs. During alternatives review, mark "
+            "the validation checklist item completed once its planning review is supported. In its evidence, explicitly "
+            "name pending TestFixtureSmoke, first-head CI failure and repaired-head CI success. If the checklist "
+            "accepts only field references, put that entry in top-level evidence and cite that field. The workflow "
+            "must observe actual smoke execution, first-head CI failure and repaired-head CI success. Claim only observed results. "
             "Use material_doubts for unanswered questions about current design feasibility or its supporting evidence, "
             "including uncertainty about whether existing CI and watch logic can distinguish the two exact source heads. "
             "The timing of pending execution alone does not belong in material_doubts. Preserve all material "

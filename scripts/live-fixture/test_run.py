@@ -196,7 +196,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}, "fixture_ci_watch_evidence": watch})
-        admission = "codex-live-ci-validation-design-anchors-v36"
+        admission = "codex-live-ci-planning-checklist-v37"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         for contracts in (CI_COMPARISON_ADMISSIONS, CI_PREVIOUS_LITERAL_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS):
@@ -206,6 +206,7 @@ class FixtureTests(unittest.TestCase):
             self.assertIn("live-ci-planned-validation-v33", contracts)
             self.assertIn("live-ci-current-design-doubts-v34", contracts)
             self.assertIn("live-ci-watch-evidence-v35", contracts)
+            self.assertIn("live-ci-validation-design-anchors-v36", contracts)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
                          {"id": run, "state": "queued", "admission_key": admission})
         self.assertEqual(read(exercise.state_path)["evidence"]["ci_watch_capability"], watch)
@@ -234,11 +235,13 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("When the 0 anchor applies, give no partial credit", request)
         self.assertIn("A plan score certifies no live outcome", request)
         self.assertIn("Use the stated no-run anchor for any criterion requiring observed execution until it occurs", request)
-        self.assertIn("unexecuted smoke and exact-head CI runs as pending checkpoints in the validation checklist", request)
+        self.assertIn("mark the validation checklist item completed once its planning review is supported", request)
+        self.assertIn("In its evidence, explicitly name pending TestFixtureSmoke, first-head CI failure and repaired-head CI success", request)
+        self.assertIn("If the checklist accepts only field references, put that entry in top-level evidence and cite that field", request)
         self.assertIn("Use material_doubts for unanswered questions about current design feasibility or its supporting evidence", request)
         self.assertIn("uncertainty about whether existing CI and watch logic can distinguish the two exact source heads", request)
         self.assertIn("The timing of pending execution alone does not belong in material_doubts", request)
-        self.assertIn("The workflow must observe the actual first-head failure and repaired-head success", request)
+        self.assertIn("The workflow must observe actual smoke execution, first-head CI failure and repaired-head CI success", request)
         self.assertIn("Claim only observed results", request)
         self.assertIn("Preserve all material counterevidence and report any unresolved material doubt", request)
         self.assertIn("parameters.fixture_ci_watch_evidence", request)
@@ -261,7 +264,7 @@ class FixtureTests(unittest.TestCase):
                          "codex-live-ci-focused-comparison-selection-v29", "codex-live-ci-structured-repair-v30",
                          "codex-live-ci-paged-comparison-design-v31", "codex-live-ci-published-head-review-v32",
                          "codex-live-ci-planned-validation-v33", "codex-live-ci-current-design-doubts-v34",
-                         "codex-live-ci-watch-evidence-v35"):
+                         "codex-live-ci-watch-evidence-v35", "codex-live-ci-validation-design-anchors-v36"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}
