@@ -33,13 +33,15 @@ const comparisonCriteriaDeliveryVersion = 1
 
 const comparisonDecisionReadControl = "go_development_comparison_decision_read"
 
-// Version 1 scopes the focused reader to verification; version 2 also
-// enables the same reader during option analysis.
+// Version 1 scopes the focused reader to verification. Version 2 adds
+// option analysis and version 3 adds the automatic selection assignment.
 const comparisonDecisionReadVersion = 1
 const comparisonOptionDecisionReadVersion = 2
+const comparisonSelectionDecisionReadVersion = 3
 
 func validComparisonDecisionReadVersion(pin any) bool {
-	return value.Equal(pin, comparisonDecisionReadVersion) || value.Equal(pin, comparisonOptionDecisionReadVersion)
+	return value.Equal(pin, comparisonDecisionReadVersion) || value.Equal(pin, comparisonOptionDecisionReadVersion) ||
+		value.Equal(pin, comparisonSelectionDecisionReadVersion)
 }
 
 func developmentComparisonPart(request Request) string {
@@ -112,7 +114,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			control["go_development_comparison_protocol"] = version
 			control[earlierDesignDeliveryControl] = earlierDesignDeliveryVersion
 			if provider == agents.Codex {
-				control[comparisonDecisionReadControl] = comparisonOptionDecisionReadVersion
+				control[comparisonDecisionReadControl] = comparisonSelectionDecisionReadVersion
 			}
 			if provider == agents.Claude {
 				control[comparisonChecklistControl] = comparisonChecklistSubset
