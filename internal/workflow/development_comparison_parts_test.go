@@ -73,12 +73,12 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 						return errors.New("reference subset schema did not retain a reason only for unfinished work")
 					}
 				}
+				decisions := validationTool(t, request.Agent.Tools, "read_assigned_decision")
+				raw, err := decisions.Execute(ctx, []byte(`{"kind":"decision","id":"decision-00","offset":0}`))
+				if err != nil || (value.Obj(raw)["representation"] == "decision_rationale") != (tc.provider == agents.Codex) {
+					return fmt.Errorf("wrong comparison decision view: %v", err)
+				}
 				if strings.HasSuffix(id, "/comparison-evidence-0") {
-					decisions := validationTool(t, request.Agent.Tools, "read_assigned_decision")
-					raw, err := decisions.Execute(ctx, []byte(`{"kind":"decision","id":"decision-00","offset":0}`))
-					if err != nil || (value.Obj(raw)["representation"] == "decision_rationale") != (tc.provider == agents.Codex) {
-						return fmt.Errorf("wrong comparison decision view: %v", err)
-					}
 					for _, tool := range request.Agent.Tools {
 						switch tool.Name {
 						case "write_file", "run_validation", "refresh_validation", "validation_receipt":
@@ -182,7 +182,7 @@ func TestManagedComparisonPartsReuseAcceptedOptionsAfterEvidenceFailure(t *testi
 						t.Fatalf("wrong option delivery pin in retained capture (want pin %t): %v", wantPin, err)
 					}
 					focusedPin := value.Obj(saved["execution"])["development_comparison_decision_read"]
-					wantFocused := id == verification && tc.provider == agents.Codex
+					wantFocused := tc.provider == agents.Codex
 					if (focusedPin != nil) != wantFocused || wantFocused && !value.Equal(focusedPin, comparisonDecisionReadVersion) {
 						t.Fatal("wrong decision-read pin in retained capture")
 					}
@@ -491,12 +491,14 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 		provider                          agents.Provider
 		new, retainedSplit, retainedTyped bool
 		retainedChecklist                 string
+		retainedDecisionRead              int
 	}{
 		{name: "fresh", new: true}, {name: "legacy-single"}, {name: "retained-split", retainedSplit: true},
 		{name: "retained-compact-v1", retainedSplit: true, retainedChecklist: comparisonChecklistSingle},
 		{name: "retained-structured-assessment", retainedSplit: true, retainedTyped: true, retainedChecklist: comparisonChecklistSubset},
 		{name: "fresh-codex", provider: agents.Codex, new: true},
 		{name: "retained-split-codex", provider: agents.Codex, retainedSplit: true},
+		{name: "retained-evidence-only-codex", provider: agents.Codex, retainedSplit: true, retainedDecisionRead: comparisonDecisionReadVersion},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
@@ -526,6 +528,9 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 					if fixture.retainedTyped {
 						values[developmentAssessmentControl] = tasks.StructuredDevelopmentAssessmentVersion
 					}
+					if fixture.retainedDecisionRead != 0 {
+						values[comparisonDecisionReadControl] = fixture.retainedDecisionRead
+					}
 					return nil
 				}); err != nil {
 					t.Fatal(err)
@@ -551,9 +556,23 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 					want = comparisonChecklistSubset
 				}
 				pin, hasPin := values[comparisonDecisionReadControl]
-				if hasPin != (fixture.new && w.Provider == agents.Codex) ||
-					hasPin && !value.Equal(pin, comparisonDecisionReadVersion) {
+				wantRead := fixture.retainedDecisionRead
+				if fixture.new && w.Provider == agents.Codex {
+					wantRead = comparisonOptionDecisionReadVersion
+				}
+				if hasPin != (wantRead != 0) || hasPin && !value.Equal(pin, wantRead) {
 					return errors.New("reopened assignment changed its comparison decision read")
+				}
+				leaf := Request{Role: "reviewer", BehaviorRole: "comparison", originalComparison: true,
+					Invocation:       config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
+					decisionDelivery: &decisionAssignmentDelivery{}, focusedDecisionRead: value.Int(pin)}
+				for _, phase := range []string{comparisonOptionsPart, comparisonEvidencePart} {
+					leaf.comparisonPart = phase
+					wantFocused := wantRead == comparisonOptionDecisionReadVersion || wantRead == comparisonDecisionReadVersion && phase == comparisonEvidencePart
+					if got := w.ExecutionIdentity(leaf, "fixture")["development_comparison_decision_read"]; (got != nil) != wantFocused ||
+						wantFocused && !value.Equal(got, comparisonDecisionReadVersion) {
+						return errors.New("comparison read pin changed the wrong leaf identity")
+					}
 				}
 				if value.String(values[comparisonChecklistControl]) != want {
 					return errors.New("reopened assignment changed its option checklist format")
