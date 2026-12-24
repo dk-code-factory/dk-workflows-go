@@ -26,10 +26,6 @@ func (r *Runtime) newCIDiagnosisContract(request Request) string {
 	}
 }
 
-func (r *Runtime) usesClaudeCIRepair(request Request) bool {
-	return r.ciRepairProvider(request) == agents.Claude
-}
-
 func (r *Runtime) ciRepairProvider(request Request) agents.Provider {
 	managed, ok := r.Engine.Worker.(*ManagedWorker)
 	if !ok {

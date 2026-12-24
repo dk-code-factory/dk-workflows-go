@@ -743,6 +743,13 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		outputSchema = ciRepairImplementationOutputSchema()
 		execution = value.Merge(execution, value.Map{"ci_repair_implementation_schema_sha256": value.MustDigest(outputSchema)})
 	}
+	if (request.rawCIRepairImplementation && !request.retainedCompletionCheck) || execution["ci_repair_implementation_guidance"] != nil {
+		if outputSchema != nil || external != nil || d.ReadOnly || !value.Text(d.Store.Subject["pr"]) ||
+			!request.rawCIRepairImplementation || !ciRepairImplementation(request) ||
+			execution["provider"] != string(agents.Codex) || execution["ci_repair_implementation_guidance"] != ciRepairRawImplementationVersion {
+			return nil, errors.New("raw CI repair requires the captured native Codex PR implementation")
+		}
+	}
 	cacheable := value.Text(execution["provider"]) && value.Text(execution["model"]) && value.Text(execution["contract"])
 	settings := value.Map{}
 	behavior := value.Map{}
