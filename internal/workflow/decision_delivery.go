@@ -275,6 +275,10 @@ func assignedDecisionRecordPage(id string, record value.Map, offset int) (value.
 }
 
 func assignedRecordPage(id string, data []byte, offset int, metadata value.Map) (value.Map, error) {
+	return assignedRecordPageWithSpan(id, data, offset, 3072, metadata)
+}
+
+func assignedRecordPageWithSpan(id string, data []byte, offset, span int, metadata value.Map) (value.Map, error) {
 	hash := value.Hash(data)
 	page := func(end int) value.Map {
 		result := value.Map{"id": id, "encoding": "utf-8", "data": string(data[offset:end]), "sha256": hash, "offset": offset, "total_bytes": len(data)}
@@ -284,12 +288,15 @@ func assignedRecordPage(id string, data []byte, offset int, metadata value.Map) 
 		maps.Copy(result, metadata)
 		return result
 	}
-	result := page(min(offset+3072, len(data)))
+	result := page(min(offset+span, len(data)))
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		return nil, err
 	}
 	if len(encoded) > decisions.PageBytes {
+		if span > 3072 {
+			return assignedRecordPage(id, data, offset, metadata)
+		}
 		// Canonical record bytes are ASCII. Even six-byte JSON escapes fit
 		// with the bounded decision ID and metadata in the smaller page.
 		result = page(min(offset+1024, len(data)))

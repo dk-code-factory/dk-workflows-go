@@ -32,6 +32,8 @@ const comparisonCriteriaDeliveryControl = "go_development_comparison_criteria_de
 const comparisonCriteriaDeliveryVersion = 1
 
 const comparisonDecisionReadControl = "go_development_comparison_decision_read"
+const comparisonReportReadControl = "go_development_comparison_report_read"
+const comparisonReportReadVersion = 1
 
 // Version 1 scopes the focused reader to verification. Version 2 adds
 // option analysis and version 3 adds the automatic selection assignment.
@@ -88,6 +90,10 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 				(!validComparisonDecisionReadVersion(pin) || provider != agents.Codex) {
 				return errors.New("retained managed comparison decision read is invalid or unsupported")
 			}
+			if pin, present := control[comparisonReportReadControl]; present &&
+				(!value.Equal(pin, comparisonReportReadVersion) || provider != agents.Codex) {
+				return errors.New("retained managed comparison report read is invalid or unsupported")
+			}
 			if mode, present := control[developmentAssessmentControl]; present && (mode != tasks.StructuredDevelopmentAssessmentVersion || provider != agents.Claude) {
 				return errors.New("retained managed development assessment is invalid or unsupported")
 			}
@@ -115,6 +121,7 @@ func (r *Runtime) developmentProofVersion(ctx context.Context, request Request, 
 			control[earlierDesignDeliveryControl] = earlierDesignDeliveryVersion
 			if provider == agents.Codex {
 				control[comparisonDecisionReadControl] = comparisonSelectionDecisionReadVersion
+				control[comparisonReportReadControl] = comparisonReportReadVersion
 			}
 			if provider == agents.Claude {
 				control[comparisonChecklistControl] = comparisonChecklistSubset

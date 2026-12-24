@@ -2,12 +2,14 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -254,7 +256,22 @@ func TestManagedSplitSelectionRetryKeepsBothAcceptedComparisonReceipts(t *testin
 	reject := true
 	var comparisonHash string
 	f.nativeCall = func(ctx context.Context, id string, request agents.Request) error {
-		if !strings.HasSuffix(id, selectionSuffix) {
+		switch {
+		case strings.HasSuffix(id, "/issue-alternatives/comparison-evidence-0"):
+			reader := validationTool(t, request.Agent.Tools, "read_assigned_alternatives_report")
+			raw, err := reader.Execute(ctx, []byte(`{"report":"comparison_options","offset":0}`))
+			if err != nil {
+				return err
+			}
+			checklist, err := reader.Execute(ctx, []byte(`{"report":"comparison_options","field":"checklist","offset":0}`))
+			data, decodeErr := value.Object([]byte(value.String(value.Obj(raw)["data"])))
+			exact, marshalErr := value.Canonical(data["checklist"])
+			if err != nil || decodeErr != nil || marshalErr != nil || len(value.List(data["checklist"])) != 4 ||
+				value.Obj(checklist)["data"] != string(exact) {
+				return errors.New("evidence review did not receive the exact option checklist by default")
+			}
+			return nil
+		case !strings.HasSuffix(id, selectionSuffix):
 			return nil
 		}
 		payload, err := value.Object([]byte(request.Prompt[strings.IndexByte(request.Prompt, '{'):]))
@@ -276,6 +293,20 @@ func TestManagedSplitSelectionRetryKeepsBothAcceptedComparisonReceipts(t *testin
 		raw, err := reader.Execute(ctx, []byte(`{"report":"comparison","offset":0}`))
 		if err != nil || value.Obj(raw)["report_sha256"] != comparisonHash || value.Obj(raw)["representation"] != "selection_evidence" {
 			return fmt.Errorf("selector could not read its exact comparison evidence: %v", err)
+		}
+		option, err := reader.Execute(ctx, []byte(`{"report":"comparison","option_id":"a","offset":0}`))
+		exactOption, rawErr := reader.Execute(ctx, []byte(`{"report":"comparison","option_id":"a","offset":0,"raw":true}`))
+		loc, locErr := reader.Execute(ctx, []byte(`{"report":"comparison","option_id":"a","field":"production_loc","offset":0}`))
+		detail, detailErr := value.Object([]byte(value.String(value.Obj(option)["data"])))
+		fullOption, fullErr := value.Object([]byte(value.String(value.Obj(exactOption)["data"])))
+		estimate, encodeErr := value.Canonical(fullOption["production_loc"])
+		if err != nil || rawErr != nil || locErr != nil || detailErr != nil || fullErr != nil || encodeErr != nil ||
+			value.Obj(option)["representation"] != "option_supplement" || value.Obj(option)["report_sha256"] != comparisonHash ||
+			value.Obj(exactOption)["report_sha256"] != comparisonHash || value.Obj(loc)["data"] != string(estimate) ||
+			detail["ratings"] != nil || detail["rating_evidence"] != nil || value.Obj(detail["production_loc"])["min"] != nil ||
+			value.Obj(detail["production_loc"])["reason"] != value.Obj(fullOption["production_loc"])["reason"] ||
+			detail["handled_edges"] != fullOption["handled_edges"] {
+			return errors.New("selector lost a scoped exact option or duplicated inline scoring evidence")
 		}
 		decisions := validationTool(t, request.Agent.Tools, "read_assigned_decision")
 		excerpt, err := decisions.Execute(ctx, []byte(`{"kind":"decision","id":"decision-00","offset":0}`))
@@ -415,6 +446,88 @@ func TestComparisonEvidencePagerPreservesExactFullOptions(t *testing.T) {
 		if _, err := reader.Execute(ctx, []byte(args)); err == nil {
 			t.Errorf("accepted foreign proof read %s", args)
 		}
+	}
+	request.focusedReportRead = true
+	native := agents.AgentConfig{Provider: agents.Codex}
+	focusedPayload := value.Map{"inputs": request.Inputs}
+	if err := deliverDevelopmentComparison(request, &native, focusedPayload); err != nil ||
+		!value.Equal(payload["inputs"], focusedPayload["inputs"]) || captured != value.MustDigest(request.Inputs) {
+		t.Fatalf("focused evidence delivery changed inline or retained facts: %v", err)
+	}
+	reader = validationTool(t, native.Tools, "read_assigned_alternatives_report")
+	option := issueSolution("a", "smallest", 90)
+	originalOption, _ := value.Canonical(option)
+	wantRatings, _ := value.Canonical(option["ratings"])
+	for _, c := range []struct {
+		args string
+		want []byte
+	}{
+		{`{"report":"comparison_options","option_id":"a","raw":true,"offset":0}`, originalOption},
+		{`{"report":"comparison_options","option_id":"a","field":"ratings","offset":0}`, wantRatings},
+	} {
+		raw, err := reader.Execute(ctx, []byte(c.args))
+		if err != nil || value.Obj(raw)["data"] != string(c.want) || value.Obj(raw)["sha256"] != value.Hash(c.want) ||
+			value.Obj(raw)["report_sha256"] != value.MustDigest(analysis) {
+			t.Fatalf("focused mode changed exact option or field bytes: %v", err)
+		}
+	}
+	for _, args := range []string{
+		`{"report":"assessment","option_id":"a","raw":true,"offset":0}`,
+		`{"report":"comparison_options","option_id":"foreign","raw":true,"offset":0}`,
+		`{"report":"comparison_options","option_id":"a","field":"approach","raw":true,"offset":0}`,
+	} {
+		if _, err := reader.Execute(ctx, []byte(args)); err == nil {
+			t.Errorf("focused reader accepted foreign or ambiguous reference %s", args)
+		}
+	}
+
+}
+
+func TestFocusedComparisonEvidencePagesRespectEncodedLimit(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, checklist string
+		firstNext       int
+	}{
+		{"fits-one-page", strings.Repeat("p", 3500), 0},
+		{"encoded-escape-overflow", strings.Repeat(`\`, 2050), 3072},
+		{"offset-follow-up", strings.Repeat("p", 5000), 4096},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			data, err := value.Canonical(value.Map{"checklist": c.checklist})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const report = "comparison_options"
+			cfg := agents.AgentConfig{}
+			if err := addAlternativesReportReader(&cfg, map[string][]byte{report: data}, map[string]alternativesReportView{
+				report: {data: data, representation: "option_evidence", inlineOptions: map[string]value.Map{}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			reader := validationTool(t, cfg.Tools, "read_assigned_alternatives_report")
+			var joined strings.Builder
+			for offset := 0; ; {
+				args, _ := value.Canonical(value.Map{"report": report, "offset": offset})
+				raw, err := reader.Execute(context.Background(), args)
+				page := value.Obj(raw)
+				encoded, encodeErr := json.Marshal(page)
+				next := value.Int(page["next_offset"])
+				if err != nil || encodeErr != nil || len(encoded) > decisions.PageBytes ||
+					page["sha256"] != value.Hash(data) || !value.Equal(page["offset"], offset) || offset == 0 && next != c.firstNext {
+					t.Fatalf("invalid page at %d, next %d, size %d: %v", offset, next, len(encoded), err)
+				}
+				joined.WriteString(value.String(page["data"]))
+				if next == 0 {
+					break
+				}
+				offset = next
+			}
+			if joined.String() != string(data) {
+				t.Fatal("focused evidence pages changed the original checklist")
+			}
+		})
 	}
 }
 
@@ -583,11 +696,19 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 				if hasPin != (wantRead != 0) || hasPin && !value.Equal(pin, wantRead) {
 					return errors.New("reopened assignment changed its comparison decision read")
 				}
+				reportPin, hasReportPin := values[comparisonReportReadControl]
+				wantReport := fixture.new && w.Provider == agents.Codex
+				if hasReportPin != wantReport || hasReportPin && !value.Equal(reportPin, comparisonReportReadVersion) {
+					return errors.New("reopened assignment changed its predecessor report reader")
+				}
 				leaf := Request{Role: "reviewer", BehaviorRole: "comparison", originalComparison: true,
 					Invocation:       config.Invocation{Skill: "dk-workflows:dk-issue-alternatives"},
-					decisionDelivery: &decisionAssignmentDelivery{}, focusedDecisionRead: value.Int(pin)}
+					decisionDelivery: &decisionAssignmentDelivery{}, focusedDecisionRead: value.Int(pin), focusedReportRead: hasReportPin}
 				for _, phase := range []string{comparisonOptionsPart, comparisonEvidencePart} {
 					leaf.comparisonPart = phase
+					if got := w.ExecutionIdentity(leaf, "fixture")["development_comparison_report_read"]; (got != nil) != (wantReport && phase == comparisonEvidencePart) {
+						return errors.New("predecessor reader changed the wrong comparison phase")
+					}
 					wantFocused := wantRead == comparisonSelectionDecisionReadVersion || wantRead == comparisonOptionDecisionReadVersion ||
 						wantRead == comparisonDecisionReadVersion && phase == comparisonEvidencePart
 					if got := w.ExecutionIdentity(leaf, "fixture")["development_comparison_decision_read"]; (got != nil) != wantFocused ||
@@ -599,6 +720,9 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 				leaf.splitComparisonSelection = true
 				wantSelection := wantRead == comparisonSelectionDecisionReadVersion
 				identity := w.ExecutionIdentity(leaf, "fixture")
+				if (identity["development_comparison_report_read"] != nil) != wantReport {
+					return errors.New("wrong automatic selection predecessor reader")
+				}
 				if got := identity["development_selection_decision_read"]; (got != nil) != wantSelection ||
 					wantSelection && !value.Equal(got, comparisonSelectionDecisionReadVersion) ||
 					identity["development_comparison_decision_read"] != nil {
@@ -609,7 +733,8 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 					return errors.New("retained completion changed its selection decision reader")
 				}
 				leaf.Inputs = value.Map{"answer": value.Map{"user_source": "issue:7"}}
-				if w.ExecutionIdentity(leaf, "fixture")["development_selection_decision_read"] != nil {
+				if identity := w.ExecutionIdentity(leaf, "fixture"); identity["development_selection_decision_read"] != nil ||
+					identity["development_comparison_report_read"] != nil {
 					return errors.New("sourced resolution inherited the automatic decision reader")
 				}
 				if value.String(values[comparisonChecklistControl]) != want {

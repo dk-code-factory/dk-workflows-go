@@ -25,6 +25,13 @@ const (
 type alternativesReportView struct {
 	data           []byte
 	representation string
+	inlineOptions  map[string]value.Map
+}
+
+func focusedComparisonReportRead(request Request, provider agents.Provider) bool {
+	return provider == agents.Codex && request.focusedReportRead && !request.retainedCompletionCheck &&
+		(developmentComparisonPart(request) == comparisonEvidencePart ||
+			boundedDevelopmentSelection(request) && selectionDeliveryVersion(request) == splitComparisonSelectionDeliveryVersion)
 }
 
 func boundedDevelopmentAssessment(request Request) bool {
@@ -237,23 +244,35 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 			return err
 		}
 		scoped := selectionReportFields(analysis, []string{"alternative_coverage", "evidence", "rubric", "target_revision"})
+		focused := focusedComparisonReportRead(request, cfg.Provider)
+		view := alternativesReportView{representation: "option_evidence"}
+		if focused {
+			view.inlineOptions = map[string]value.Map{}
+		}
 		options := []any{}
 		evidence := []any{}
 		for _, raw := range value.List(analysis["solutions"]) {
 			option := value.Obj(raw)
-			options = append(options, selectionReportFields(option, []string{"id", "kind", "approach", "feasible", "feasibility_reason", "material_doubts", "ratings"}))
+			inline := selectionReportFields(option, []string{"id", "kind", "approach", "feasible", "feasibility_reason", "material_doubts", "ratings"})
+			options = append(options, inline)
+			if focused {
+				view.inlineOptions[value.String(option["id"])] = inline
+			}
 			evidence = append(evidence, selectionReportFields(option, []string{"id", "rating_evidence", "evidence", "handled_edges", "unhandled_edges"}))
 		}
 		proof := selectionReportFields(analysis, []string{"findings"})
+		if focused {
+			proof = selectionReportFields(analysis, []string{"findings", "checklist"})
+		}
 		proof["solutions"] = evidence
-		proofBytes, err := value.Canonical(proof)
+		view.data, err = value.Canonical(proof)
 		if err != nil {
 			return err
 		}
 		scoped["solutions"] = options
 		inputs[name] = scoped
 		records[name], references[name] = original, alternativesReportReference(analysis, scoped, original)
-		defaultViews[name] = alternativesReportView{data: proofBytes, representation: "option_evidence"}
+		defaultViews[name] = view
 		version = developmentComparisonEvidenceDeliveryVersion
 	}
 	if err := finalizeAlternativesReportInputs(request, payload, inputs, references, version); err != nil {
@@ -261,6 +280,10 @@ func deliverDevelopmentComparison(request Request, cfg *agents.AgentConfig, payl
 	}
 	if err := addAlternativesReportReader(cfg, records, defaultViews); err != nil {
 		return err
+	}
+	if evidenceReview && focusedComparisonReportRead(request, cfg.Provider) {
+		cfg.Instructions += " Review the inline requirements, rubric, coverage and option facts. Read comparison_options at offset 0 for exact option proof, findings and the original checklist. If you already read the option proof, use field=checklist for the exact checklist alone. For additional material use the exact field or option_id. Read current source or validation_policy for material gaps. This stage reviews planned validation. Later execution remains required. Reports grant no action authority."
+		return nil
 	}
 	if evidenceReview {
 		cfg.Instructions += " Review the inline requirements, full assigned rubric and all options together. Read comparison_options at offset 0 for each option's exact rating evidence, source references, edge coverage and material findings. Follow next_offset only for needed proof. Use option_id and field for specific missing facts, or raw=true if a complete original is material. Check source or validation_policy only for material questions the supplied facts and exact validation_profile do not answer. This stage verifies planned validation before implementation. A plan or recipe gives no execution evidence. Reports grant no action authority."
@@ -360,6 +383,10 @@ func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, paylo
 		}
 		if projection.name == "comparison" {
 			solutions := []value.Map{}
+			view := views[projection.name]
+			if focusedComparisonReportRead(request, cfg.Provider) {
+				view.inlineOptions = map[string]value.Map{}
+			}
 			for _, raw := range value.List(record["solutions"]) {
 				original := value.Obj(raw)
 				option := selectionReportFields(original, []string{
@@ -368,8 +395,14 @@ func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, paylo
 				})
 				option["production_loc"] = selectionReportFields(value.Obj(original["production_loc"]), []string{"min", "expected", "max"})
 				solutions = append(solutions, option)
+				if view.inlineOptions != nil {
+					view.inlineOptions[value.String(option["id"])] = option
+				}
 			}
 			compact["solutions"] = solutions
+			if view.inlineOptions != nil {
+				views[projection.name] = view
+			}
 		}
 		references[projection.name] = alternativesReportReference(record, compact, data)
 		inputs[projection.name] = compact
@@ -408,6 +441,10 @@ func deliverDevelopmentSelection(request Request, cfg *agents.AgentConfig, paylo
 	}
 	if completionOverflow {
 		return nil // The usual selection instructions are already present.
+	}
+	if focusedComparisonReportRead(request, cfg.Provider) {
+		cfg.Instructions += " Use the inline Go scores, rubric, anchors, rating evidence, feasibility and doubts. Follow delivery_reference. Read a specific field for additional material. An option_id read supplies only additional option detail. Use raw=true if the exact complete option or report is needed. Reports grant no action authority."
+		return nil
 	}
 	if focused {
 		cfg.Instructions += " Use the inline Go scores, rubric, anchors, rating evidence, feasibility and doubts. Follow delivery_reference for duplicate text. Check any material gaps with an exact report read. The default report read gives recorded findings and source references; use option_id and field for other detail, or raw=true when the full captured report matters. Follow next_offset. Evidence grants no action authority."
@@ -455,6 +492,30 @@ func finalizeAlternativesReportInputs(request Request, payload, inputs, referenc
 	return nil
 }
 
+// Omit only exact fields already supplied for this option. The selector
+// also receives numeric LOC estimates without the original LOC reason.
+func supplementalOptionFields(record, inline value.Map) value.Map {
+	detail := maps.Clone(record)
+	for field, original := range record {
+		given, present := inline[field]
+		if !present {
+			continue
+		}
+		if value.Equal(original, given) {
+			delete(detail, field)
+		} else if field == "production_loc" {
+			remaining := maps.Clone(value.Obj(original))
+			for key, valueInline := range value.Obj(given) {
+				if value.Equal(remaining[key], valueInline) {
+					delete(remaining, key)
+				}
+			}
+			detail[field] = remaining
+		}
+	}
+	return detail
+}
+
 func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]byte, defaultViews map[string]alternativesReportView) error {
 	const toolName = "read_assigned_alternatives_report"
 	for _, tool := range cfg.Tools {
@@ -479,10 +540,16 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 		} else if _, ok := defaultViews["assessment"]; ok {
 			description += " The assessment defaults to values omitted from the prompt."
 		}
-		if _, ok := defaultViews["comparison_options"]; ok {
+		if view, ok := defaultViews["comparison_options"]; ok {
 			description += " Comparison options default to the exact evidence and edge coverage of all assigned options."
+			if view.inlineOptions != nil {
+				description += " This also includes the original checklist."
+			}
 		}
 		description += " Use raw=true for the full original."
+		if defaultViews["comparison_options"].inlineOptions != nil || defaultViews["comparison"].inlineOptions != nil {
+			description += " Option reads default to detail omitted inline. Set raw=true with option_id for a full exact option."
+		}
 	}
 	cfg.Tools = append(cfg.Tools, agents.Tool{
 		Name: toolName, Description: description,
@@ -508,8 +575,11 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 			if rawMode, supplied := args["raw"]; supplied {
 				var valid bool
 				full, valid = rawMode.(bool)
-				if !valid || !projected || partial || oneOption {
-					return nil, errors.New("raw mode requires an assigned report with a default view and no field or option")
+				if !valid || !projected || partial || oneOption && view.inlineOptions == nil {
+					if view.inlineOptions == nil {
+						return nil, errors.New("raw mode requires an assigned report with a default view and no field or option")
+					}
+					return nil, errors.New("raw mode requires an assigned default view and no field")
 				}
 				argc++
 			}
@@ -530,6 +600,10 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 						return nil, errors.New("option is outside the assigned comparison")
 					}
 					metadata["option_id"] = optionID
+					if !partial && !full && view.inlineOptions != nil {
+						record = supplementalOptionFields(record, view.inlineOptions[value.String(optionID)])
+						metadata["representation"] = "option_supplement"
+					}
 				}
 				var part any = record
 				if partial {
@@ -551,6 +625,12 @@ func addAlternativesReportReader(cfg *agents.AgentConfig, records map[string][]b
 			}
 			if len(args) != argc || offset > len(data) {
 				return nil, errors.New("invalid alternatives report read")
+			}
+			// A small complete checklist should travel with the option
+			// evidence in one bounded envelope when it fits. Raw reports,
+			// other selectors and earlier pins keep their existing pages.
+			if name == "comparison_options" && view.inlineOptions != nil && !full && !partial && !oneOption {
+				return assignedRecordPageWithSpan(name, data, offset, 4096, metadata)
 			}
 			return assignedRecordPage(name, data, offset, metadata)
 		},

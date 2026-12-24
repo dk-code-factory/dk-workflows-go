@@ -78,6 +78,7 @@ type Request struct {
 	optionChecklist           string // Go-owned option-analysis checklist format
 	compactComparisonCriteria bool   // Go-pinned overflow delivery for identical criterion text
 	pageEarlierDesign         bool   // Go-owned delivery pin for the previous selected design
+	focusedReportRead         bool   // Go-pinned Codex comparison predecessor reads
 	focusedDecisionRead       int    // Go-pinned scope of the focused Codex comparison decision reader
 	splitComparisonSelection  bool   // Go-owned selection from a receipt-bound split comparison
 	development               *developmentAuthority
