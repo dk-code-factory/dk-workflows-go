@@ -908,6 +908,16 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 		{name: "Codex refuses unassigned replacement before reuse", phase: "verify", provider: agents.Codex, fields: value.Map{
 			"supported": true, "explanation": "Another proof suffices.", "replaced_sources": []string{"blob-current"},
 		}, wantError: "not an assigned stale supporting source"},
+		{name: "Codex refuses question key instead of text before reuse", phase: "verify", provider: agents.Codex, fields: value.Map{
+			"supported": true, "explanation": "The assigned code supports ordering.",
+			"questions": []any{value.Map{"question": "Was the ordering intentional?", "kind": "intent", "proofs": []string{"code-exact"}}},
+		}, wantError: "investigation question requires nonempty text"},
+		{name: "Codex preserves legacy origins question without kind", phase: "origins", provider: agents.Codex, fields: value.Map{
+			"sources": []string{"code-exact"}, "questions": []any{value.Map{"text": "Which ordering is required?"}},
+		}},
+		{name: "Codex refuses unknown reconciliation question kind", phase: "reconcile", provider: agents.Codex, fields: value.Map{
+			"questions": []any{value.Merge(question, value.Map{"kind": "unknown"})},
+		}, wantError: "unknown investigation question kind"},
 		{name: "reconciliation retains replacement", phase: "reconcile", fields: value.Map{
 			"supersedes": []string{"d-earlier"}, "supersession_source": "pr-exact",
 			"supersession_quote": "This scoped decision replaces the earlier choice.", "questions": []any{question},
@@ -997,6 +1007,10 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 					required = append(required, "two supported claims that cannot both hold for the same subject and applicable scope",
 						"Different labels for compatible roles can both be correct", "kind=intent for unresolved historical rationale",
 						"kind=boundary for uncertain applicability", "Copy every character verbatim")
+					if provider == agents.Codex {
+						required = append(required, "exact question keys text", "kind (intent, boundary or contradiction)",
+							"decisions (array of related decision IDs) and proofs (array of exact proof handles)")
+					}
 					for _, phrase := range required {
 						if !strings.Contains(request.Agent.Instructions, phrase) {
 							return agents.Response{}, fmt.Errorf("missing %s instruction %q", tc.phase, phrase)
@@ -1025,8 +1039,12 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) || report != nil {
 					t.Fatal("malformed or blocked result was accepted", report, err)
 				}
-				if strings.Contains(tc.wantError, "uncaptured source") {
-					checkRejectedInvestigationCitation(t, store, catalog, loc, checkout, tc.phase, input, payload, receipt)
+				if strings.Contains(tc.wantError, "uncaptured source") || strings.Contains(tc.wantError, "investigation question") {
+					original := structured
+					if provider == agents.Codex {
+						original = text
+					}
+					checkRejectedInvestigationReport(t, store, catalog, loc, checkout, tc.phase, input, original, receipt)
 				}
 				investigator.Start.ReuseOnly = true
 				if reused, err := investigator.Investigate(ctx, tc.phase, input); err == nil || reused != nil || calls.Load() != 1 {
@@ -1041,10 +1059,14 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 			want := value.Merge(payload, value.Map{
 				"findings": []any{}, "evidence": []any{}, "execution_evidence": native.TaskID,
 			})
-			if _, ok := want["questions"]; !ok {
+			if _, ok := want["questions"]; !ok && provider == agents.Claude {
 				want["questions"] = []any{}
 			}
-			if err != nil || !value.Equal(report, want) || !value.Equal(value.Obj(receipt["result"])["structured"], payload) {
+			var wantStructured any
+			if provider == agents.Claude {
+				wantStructured = payload
+			}
+			if err != nil || !value.Equal(report, want) || !value.Equal(value.Obj(receipt["result"])["structured"], wantStructured) {
 				t.Fatal("phase receipt or material fields changed", report, err)
 			}
 			investigator.Start.ReuseOnly = true
@@ -1056,11 +1078,11 @@ func TestCandidateReviewRetainsTypedQuestionsAndPhaseResults(t *testing.T) {
 	}
 }
 
-func checkRejectedInvestigationCitation(t *testing.T, store *decisions.Store, before decisions.Catalog, loc storage.Locations, checkout, phase string, input, payload, receipt value.Map) {
+func checkRejectedInvestigationReport(t *testing.T, store *decisions.Store, before decisions.Catalog, loc storage.Locations, checkout, phase string, input value.Map, original []byte, receipt value.Map) {
 	t.Helper()
 	after, err := store.Read("")
 	if err != nil || decisions.Snapshot(after) != decisions.Snapshot(before) {
-		t.Fatal("invalid citation changed the decision catalog", err)
+		t.Fatal("invalid report changed the decision catalog", err)
 	}
 	repoTasks, err := tasks.NewRepository(loc, store.Repository, checkout)
 	if err != nil {
@@ -1074,14 +1096,12 @@ func checkRejectedInvestigationCitation(t *testing.T, store *decisions.Store, be
 	entry := value.Obj(value.Obj(manifest["entries"])[key])
 	saved, err := repoTasks.Saved(entry)
 	if err != nil || entry["claim"] != nil || saved["status"] != "failed" || value.Obj(saved["normalized"])["complete"] != false {
-		t.Fatal("invalid citation became complete rather than retaining a failed attempt", err, saved["status"])
+		t.Fatal("invalid report became complete rather than retaining a failed attempt", err, saved["status"])
 	}
 	raw, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
-	original, decodeErr := value.Object(raw)
 	result := value.Obj(receipt["result"])
-	if err != nil || decodeErr != nil || !value.Equal(original, payload) || !value.Equal(result["structured"], payload) ||
-		value.Obj(result["cost"])["status"] != "completed" {
-		t.Fatal("validation altered the returned original or the SDK receipt", err, decodeErr)
+	if err != nil || string(raw) != string(original) || value.Obj(result["cost"])["status"] != "completed" {
+		t.Fatal("validation altered the returned original or the SDK receipt", err)
 	}
 }
 
