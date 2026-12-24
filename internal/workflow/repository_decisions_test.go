@@ -1108,14 +1108,19 @@ func checkRejectedInvestigationReport(t *testing.T, store *decisions.Store, befo
 func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 	t.Parallel()
 	const raw = `{"complete":true,"summary":"Inspected the applicable call path.","findings":[],"evidence":[],"settled":true,"explanation":"The pinned test covers this branch.","sources":["code-proof"]}`
+	const unresolved = `{"complete":true,"summary":"Inspected the available proof.","findings":[],"evidence":[],"settled":false,"explanation":"The current code shows ordering, but the available proof does not establish historical intent.","sources":["code-proof"]}`
 	const structured = `{"complete":true,"summary":"Inspected the applicable call path.","settled":true,"explanation":"The pinned test covers this branch.","sources":["code-proof"]}`
 	const prefix = "I finished checking the assigned boundary and its exact proof.\n\n"
 	for _, tc := range []struct {
-		name, text, output, wantError string
-		claude, settled               bool
+		name, text, output, wantError, explanation string
+		claude, settled                            bool
 	}{
 		{name: "prefaced settlement", text: prefix + "```json\n" + raw + "\n```", settled: true},
 		{name: "prefaced unresolved", text: prefix + strings.Replace(raw, `"settled":true`, `"settled":false`, 1)},
+		{name: "Codex completes inspection without settling intent", text: unresolved,
+			explanation: "The current code shows ordering, but the available proof does not establish historical intent."},
+		{name: "Codex unfinished inspection cannot settle", text: strings.Replace(unresolved, `"complete":true`, `"complete":false`, 1),
+			wantError: "investigator incomplete"},
 		{name: "incomplete", text: prefix + strings.Replace(raw, `"complete":true`, `"complete":false`, 1), wantError: "investigator incomplete"},
 		{name: "nonboolean completion", text: prefix + strings.Replace(raw, `"complete":true`, `"complete":"true"`, 1), wantError: "explicit completion"},
 		{name: "nonboolean verdict", text: prefix + strings.Replace(raw, `"settled":true`, `"settled":"true"`, 1), wantError: "settled boolean"},
@@ -1165,6 +1170,17 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 					if !value.Equal(request.Agent.OutputSchema, schema) {
 						return agents.Response{}, fmt.Errorf("unexpected boundary output schema for %s", provider)
 					}
+					const blocker = "Set complete=false when the assigned investigation is unfinished or required proof is inaccessible."
+					required := []string{blocker, "An inspected question can remain unsettled."}
+					if !tc.claude {
+						required = []string{blocker, "set complete=true even if available evidence leaves historical intent or scope unresolved",
+							"set settled=false and describe the unresolved gap in explanation"}
+					}
+					for _, phrase := range required {
+						if !strings.Contains(request.Agent.Instructions, phrase) {
+							return agents.Response{}, fmt.Errorf("missing %s boundary instruction %q", provider, phrase)
+						}
+					}
 					return agents.Response{Text: tc.text, Structured: json.RawMessage(tc.output)}, nil
 				}),
 				OnResult: func(_ Request, result agents.Result) error { native = result; return nil },
@@ -1188,8 +1204,12 @@ func TestDecisionInvestigatorRetainsBoundaryReport(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || report["settled"] != tc.settled || report["execution_evidence"] != native.TaskID ||
-				report["explanation"] != "The pinned test covers this branch." || !value.Equal(report["sources"], []string{"code-proof"}) {
+			explanation := tc.explanation
+			if explanation == "" {
+				explanation = "The pinned test covers this branch."
+			}
+			if err != nil || report["complete"] != true || report["settled"] != tc.settled || report["execution_evidence"] != native.TaskID ||
+				report["explanation"] != explanation || !value.Equal(report["sources"], []string{"code-proof"}) {
 				t.Fatal("boundary report did not retain the exact verdict and proof", report, err)
 			}
 			if tc.claude {
