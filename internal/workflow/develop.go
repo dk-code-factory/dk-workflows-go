@@ -197,7 +197,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	var compactAssessment bool
 	var compactCriteria bool
 	var focusedDecisionRead int
-	var focusedReportRead bool
+	var focusedReportRead, focusedEvidenceReadGuide bool
 	if version == comparisonPartsVersion {
 		proof["comparison_settings_sha256"] = value.MustDigest(settings.Options)
 		if err := r.Engine.Lifecycle.InspectPolicies(ctx, func(control value.Map) error {
@@ -236,10 +236,11 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 				focusedDecisionRead = value.Int(pin)
 			}
 			if pin, present := control[comparisonReportReadControl]; present {
-				if !value.Equal(pin, comparisonReportReadVersion) {
+				if !validComparisonReportReadVersion(pin) {
 					return errors.New("retained managed comparison report read changed")
 				}
 				focusedReportRead = true
+				focusedEvidenceReadGuide = value.Equal(pin, comparisonEvidenceReadGuideVersion)
 			}
 			return nil
 		}); err != nil {
@@ -284,6 +285,7 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 			if strings.HasPrefix(name, comparisonEvidencePart+"-") {
 				child.comparisonPart = comparisonEvidencePart
 				child.focusedReportRead = focusedReportRead
+				child.focusedEvidenceReadGuide = focusedEvidenceReadGuide
 				child = child.withControllerEvidence("comparison_options", data["comparison_options"]).
 					withControllerEvidence("options_binding", data["options_binding"])
 			} else if version == comparisonPartsVersion {
