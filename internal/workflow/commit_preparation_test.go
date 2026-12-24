@@ -45,7 +45,7 @@ func TestCommitControllerConfiguredGroupsAndAllOwnedKinds(t *testing.T) {
 		for _, path := range value.List(inputs["owned_changes"]) {
 			groups = append(groups, value.Map{"paths": []any{path}, "message": "fix: accept " + value.String(path) + "\n\nSigned-off-by: Fixture <fixture@example.invalid>\n"})
 		}
-		return value.Map{"groups": groups}
+		return value.Map{"groups": groups, "rewrite_groups": []any{}}
 	}
 	status, e := f.run(nil)
 	if e != nil {
@@ -58,6 +58,14 @@ func TestCommitControllerConfiguredGroupsAndAllOwnedKinds(t *testing.T) {
 	p, state, e := f.last.Workspace.ReconcileCommits(context.Background())
 	if e != nil || state != "applied" || len(p.Commits) != 2 {
 		t.Fatal(state, p, e)
+	}
+	raw, e := tasks.ValidateNativeReceiptOutput(context.Background(), f.last.Locations, p.Task, p.Assessment)
+	if e != nil {
+		t.Fatal(e)
+	}
+	native, e := value.StructuredReport(string(raw))
+	if e != nil || !value.Equal(native["rewrite_groups"], []any{}) || len(p.RewriteGroups) != 0 {
+		t.Fatalf("ordinary commit plan lost the original empty array: %v", e)
 	}
 	series, e := gitstate.Series(context.Background(), f.last.Directory, p.Base, p.After.Head)
 	if e != nil {
@@ -79,6 +87,48 @@ func TestCommitControllerConfiguredGroupsAndAllOwnedKinds(t *testing.T) {
 		t.Fatal("native evidence/budgets changed on reopen")
 	}
 }
+
+func TestCommitControllerRejectsInvalidRewritePlaceholders(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		rewrite any
+		group   string
+		want    string
+	}{
+		{name: "missing ordinary plan", rewrite: []any{}, want: "empty rewrite proposal"},
+		{name: "malformed", rewrite: value.Map{}, group: "one", want: "cannot unmarshal object"},
+		{name: "null", group: "one", want: "empty rewrite proposal"},
+		{name: "ordinary plan misses owned path", rewrite: []any{}, group: "unowned", want: "commit group has no accepted path effect"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newIssueAlternativeFixture(t)
+			f.implement = true
+			f.bound = true
+			f.policy = implementationUnrelatedPolicy()
+			f.implementationEffects = []fileEffect{{Kind: "add", Path: "one", Content: "one\n", Mode: 0644}}
+			f.commitReport = func(value.Map) value.Map {
+				report := value.Map{"rewrite_groups": tc.rewrite, "groups": []any{}}
+				if tc.group != "" {
+					report["groups"] = []any{value.Map{"paths": []string{tc.group}, "message": "Add one"}}
+				}
+				return report
+			}
+			status, err := f.run(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status["state"] != "blocked" || !strings.Contains(value.String(status["error"]), tc.want) {
+				t.Fatalf("want blocked workflow with %q, got %v (%v)", tc.want, status["state"], status["error"])
+			}
+			if head, err := gitstate.Resolve(context.Background(), f.last.Directory, "HEAD", "commit"); err != nil || head != f.tip {
+				t.Fatalf("invalid commit report changed HEAD: %s (%v)", head, err)
+			}
+		})
+	}
+}
+
 func TestCommitControllerSeparatelyAuthorizedRewriteActualGit(t *testing.T) {
 	t.Parallel()
 	testCommitControllerRewrite(t, false)

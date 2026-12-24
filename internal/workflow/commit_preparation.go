@@ -240,14 +240,18 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			}
 			d := json.NewDecoder(bytes.NewReader(data))
 			d.DisallowUnknownFields()
-			if e = d.Decode(&rewrite); e != nil {
+			var proposal []gitstate.RewriteGroup
+			if e = d.Decode(&proposal); e != nil {
 				return e
 			}
-			if len(rewrite) == 0 {
+			if len(proposal) > 0 {
+				rewrite = proposal
+				return nil
+			}
+			// An explicit empty array can accompany an ordinary group plan.
+			if proposal == nil || len(paths) == 0 || len(value.List(report["groups"])) == 0 {
 				return errors.New("empty rewrite proposal")
 			}
-
-			return nil
 		}
 		if len(paths) == 0 && report["groups"] != nil && len(value.List(report["groups"])) == 0 {
 			return nil
