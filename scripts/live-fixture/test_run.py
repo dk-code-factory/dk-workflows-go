@@ -196,7 +196,7 @@ class FixtureTests(unittest.TestCase):
         start = exercise.client.tool.call_args.kwargs
         self.assertEqual(method, "start_workflow")
         self.assertEqual(start["inputs"], {"decision_scope": {"paths": list(FIXTURE_FILES)}, "fixture_ci_watch_evidence": watch})
-        admission = "codex-live-ci-watch-evidence-v35"
+        admission = "codex-live-ci-validation-design-anchors-v36"
         self.assertEqual(start["development"]["admission_key"], admission)
         self.assertEqual(start["validation"], BASE_VALIDATION)
         for contracts in (CI_COMPARISON_ADMISSIONS, CI_PREVIOUS_LITERAL_ADMISSIONS, CI_STRUCTURED_DIAGNOSIS_ADMISSIONS):
@@ -205,6 +205,7 @@ class FixtureTests(unittest.TestCase):
             self.assertIn("live-ci-published-head-review-v32", contracts)
             self.assertIn("live-ci-planned-validation-v33", contracts)
             self.assertIn("live-ci-current-design-doubts-v34", contracts)
+            self.assertIn("live-ci-watch-evidence-v35", contracts)
         self.assertEqual(read(exercise.state_path)["workflows"]["development"],
                          {"id": run, "state": "queued", "admission_key": admission})
         self.assertEqual(read(exercise.state_path)["evidence"]["ci_watch_capability"], watch)
@@ -225,7 +226,13 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("Evaluate each independently", request)
         self.assertIn("reverse-order and refactor variants are excluded in alternative_coverage", request)
         self.assertIn("define validation design anchors from current source, tests, CI configuration and planned execution steps", request)
+        self.assertIn("Use 0 if either required CI outcome lacks a distinct planned published head", request)
+        self.assertIn("Use 50 only if both distinct head outcomes can be exercised but planned smoke or exact head, run and "
+                      "attempt attribution is missing", request)
+        self.assertIn("Use 100 for both planned observations, smoke and exact attribution", request)
         self.assertIn("During comparison, apply the rubric as written", request)
+        self.assertIn("When the 0 anchor applies, give no partial credit", request)
+        self.assertIn("A plan score certifies no live outcome", request)
         self.assertIn("Use the stated no-run anchor for any criterion requiring observed execution until it occurs", request)
         self.assertIn("unexecuted smoke and exact-head CI runs as pending checkpoints in the validation checklist", request)
         self.assertIn("Use material_doubts for unanswered questions about current design feasibility or its supporting evidence", request)
@@ -253,7 +260,8 @@ class FixtureTests(unittest.TestCase):
                          "codex-live-ci-comparison-evidence-v27", "codex-live-ci-focused-comparison-review-v28",
                          "codex-live-ci-focused-comparison-selection-v29", "codex-live-ci-structured-repair-v30",
                          "codex-live-ci-paged-comparison-design-v31", "codex-live-ci-published-head-review-v32",
-                         "codex-live-ci-planned-validation-v33", "codex-live-ci-current-design-doubts-v34"):
+                         "codex-live-ci-planned-validation-v33", "codex-live-ci-current-design-doubts-v34",
+                         "codex-live-ci-watch-evidence-v35"):
             with self.subTest(admission=previous):
                 exercise = Exercise(self.args, self.config, "gpt-fixture")
                 saved = {"id": run, "admission_key": previous}

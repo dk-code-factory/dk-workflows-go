@@ -31,17 +31,17 @@ REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
 STRUCTURED_ASSESSMENT = "development-assessment-claude-structured-v1"
-CI_LITERAL_ADMISSION = "live-ci-watch-evidence-v35"
+CI_LITERAL_ADMISSION = "live-ci-validation-design-anchors-v36"
 CI_COMPARISON_ADMISSIONS = {
     "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", CI_LITERAL_ADMISSION,
     "live-ci-paged-comparison-design-v31", "live-ci-published-head-review-v32", "live-ci-planned-validation-v33",
-    "live-ci-current-design-doubts-v34",
+    "live-ci-current-design-doubts-v34", "live-ci-watch-evidence-v35",
 }
 CI_STRUCTURED_DIAGNOSIS_ADMISSIONS = {
     "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
     "live-ci-published-head-review-v32", "live-ci-planned-validation-v33", "live-ci-current-design-doubts-v34",
-    CI_LITERAL_ADMISSION,
+    "live-ci-watch-evidence-v35", CI_LITERAL_ADMISSION,
 }
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
@@ -56,6 +56,7 @@ CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-compact-comparison-v26", "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
     "live-ci-published-head-review-v32", "live-ci-planned-validation-v33", "live-ci-current-design-doubts-v34",
+    "live-ci-watch-evidence-v35",
 }
 CI_WATCH_SOURCES = {
     "internal/workflow/handlers.go": "observeCI",
@@ -757,7 +758,11 @@ class Exercise:
             "publishing both edits in a single revision. Evaluate each independently. Briefly explain why "
             "reverse-order and refactor variants are excluded in alternative_coverage. "
             "During assessment, define validation design anchors from current source, tests, CI configuration and "
-            "planned execution steps. During comparison, apply the rubric as written. Use the stated no-run anchor "
+            "planned execution steps. Use 0 if either required CI outcome lacks a distinct planned published head. "
+            "Use 50 only if both distinct head outcomes can be exercised but planned smoke or exact head, run and "
+            "attempt attribution is missing. Use 100 for both planned observations, smoke and exact attribution. "
+            "During comparison, apply the rubric as written. When the 0 anchor applies, give no partial credit. "
+            "A plan score certifies no live outcome. Use the stated no-run anchor "
             "for any criterion requiring observed execution until it occurs. During alternatives review, record "
             "unexecuted smoke and exact-head CI runs as pending checkpoints in the validation checklist. The workflow "
             "must observe the actual first-head failure and repaired-head success. Claim only observed results. "

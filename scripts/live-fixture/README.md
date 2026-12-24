@@ -117,8 +117,10 @@ The source checkout's HEAD must match the binary's recorded Git revision.
 Before model dispatch, the driver runs the named head, attempt and restart
 checks from a private export of that commit. It uses cached Go dependencies
 and supplies no fixture credentials to the checks. The request carries the
-source blobs and test names as design evidence. Actual smoke and CI outcomes
-still require their original live proofs. Continue an existing request with
+source blobs and test names as design evidence. From v36, the validation design
+rubric gives credit for a plan only if both required CI outcomes can be
+observed on distinct published heads. Actual smoke and CI outcomes still
+require their original live proofs. Continue an existing request with
 its original saved workflow ID and pinned binary. Start a newly authorized request in a
 fresh evidence root to exercise option analysis and independent evidence
 verification with separate original SDK receipts for each rubric. The evidence
@@ -128,7 +130,7 @@ with exact findings and source references available in focused reads (v29).
 Either reviewer can request original fields or the full report. From v31, later
 rubric analysis reads the earlier selected design from its assigned report,
 with the assigned rubric and earlier option ID inline. The driver verifies both
-comparison receipts for v27 through v35. The Claude v30 through v35 exercises also
+comparison receipts for v27 through v36. The Claude v30 through v36 exercises also
 verify the original structured diagnosis against the failed job and attempt.
 From v32, the published PR reviewer lists and reads scoped source at the
 exact published Git head, independent of local repair changes.
