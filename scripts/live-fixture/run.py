@@ -5,6 +5,7 @@ import argparse
 import base64
 import fcntl
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -15,8 +16,10 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
+import zipfile
 
 TAG = "dk-workflows-go live acceptance"
 PROVIDERS = {"codex", "claude"}
@@ -28,15 +31,17 @@ REPO = re.compile(r"github\.com/[a-z0-9-]+/[a-z0-9_.-]+")
 FIXTURE_WORKFLOW = ".github/workflows/fixture.yml"
 FIXTURE_JOB = "Live fixture test"
 STRUCTURED_ASSESSMENT = "development-assessment-claude-structured-v1"
-CI_LITERAL_ADMISSION = "live-ci-planned-validation-v33"
+CI_LITERAL_ADMISSION = "live-ci-watch-evidence-v35"
 CI_COMPARISON_ADMISSIONS = {
     "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", CI_LITERAL_ADMISSION,
-    "live-ci-paged-comparison-design-v31", "live-ci-published-head-review-v32",
+    "live-ci-paged-comparison-design-v31", "live-ci-published-head-review-v32", "live-ci-planned-validation-v33",
+    "live-ci-current-design-doubts-v34",
 }
 CI_STRUCTURED_DIAGNOSIS_ADMISSIONS = {
     "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
-    "live-ci-published-head-review-v32", CI_LITERAL_ADMISSION,
+    "live-ci-published-head-review-v32", "live-ci-planned-validation-v33", "live-ci-current-design-doubts-v34",
+    CI_LITERAL_ADMISSION,
 }
 CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-exact-literal-rounds-v8", "live-ci-comparison-delivery-v9",
@@ -50,8 +55,20 @@ CI_PREVIOUS_LITERAL_ADMISSIONS = {
     "live-ci-decision-counterfactual-v24", "live-ci-post-native-freshness-v25",
     "live-ci-compact-comparison-v26", "live-ci-comparison-evidence-v27", "live-ci-focused-comparison-review-v28",
     "live-ci-focused-comparison-selection-v29", "live-ci-structured-repair-v30", "live-ci-paged-comparison-design-v31",
-    "live-ci-published-head-review-v32",
+    "live-ci-published-head-review-v32", "live-ci-planned-validation-v33", "live-ci-current-design-doubts-v34",
 }
+CI_WATCH_SOURCES = {
+    "internal/workflow/handlers.go": "observeCI",
+    "internal/github/rounds.go": "RoundSnapshot",
+    "internal/ci/round.go": "Observation.updateRound",
+}
+CI_WATCH_TESTS = {
+    "internal/github": ("TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs",),
+    "internal/ci": ("TestRoundWaitsForAllChecksAndRetainsAttemptsAcrossRestart",
+                    "TestRoundWaitRetainsExtensionAndSupersededHeadHistory"),
+}
+CI_WATCH_GUIDANCE = (" Use parameters.fixture_ci_watch_evidence for design. "
+                     "Keep material disagreement and require real smoke and exact-head CI results.")
 FIXTURE_FILES = ("answer.go", "answer_test.go", "go.mod", "live-fixture.json", "sentinel.txt", FIXTURE_WORKFLOW)
 SOURCE_FIXTURE_FILES = ("go.mod", "live-fixture.json", "sentinel.txt")
 TARGETED = {"path": "answer_test.go", "name": "TestFixtureSmoke"}
@@ -342,6 +359,7 @@ class Exercise:
         settings = dict(line.strip().removeprefix("build\t").split("=", 1)
                         for line in build if line.strip().startswith("build\t") and "=" in line)
         require(settings.get("-tags") == "dk_live_fixture", "Use a Go binary built with -tags dk_live_fixture.")
+        self.build_settings = settings
         identity = {"fixture": self.repo, "fixture_revision": self.config["fixture_revision"],
                     "provider": self.args.provider, "model": self.model, "scenario": self.args.scenario,
                     "binary_sha256": digest(self.args.binary), "binary_revision": settings.get("vcs.revision"),
@@ -649,8 +667,74 @@ class Exercise:
                           (self.checkout / "sentinel.txt").read_text().strip())
         self.check_checkout()
 
+    def ci_watch_capability(self):
+        identity = self.state["identity"]
+        revision = identity["binary_revision"]
+        require(SHA.fullmatch(revision or "") and self.build_settings.get("vcs.modified") == "false",
+                "Fresh managed CI requires a tagged binary built at a clean controller Git revision.")
+        source = (getattr(self.args, "controller_source", None) or Path(__file__).resolve().parents[2]).resolve()
+        require(source.is_dir(), "Use --controller-source with the matching local controller checkout.")
+        # Do not forward the fixture environment, runtime configuration or credentials.
+        host_home = Path.home()
+        go_path = Path(os.environ.get("GOPATH", str(host_home / "go")).split(os.pathsep)[0])
+        env = {"PATH": os.environ.get("PATH", os.defpath), "TMPDIR": self.env["TMPDIR"], "HOME": self.env["TMPDIR"],
+               "GOCACHE": os.environ.get("GOCACHE", str(host_home / ".cache/go-build")),
+               "GOMODCACHE": os.environ.get("GOMODCACHE", str(go_path / "pkg/mod")),
+               "GOENV": "off", "GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+               "GIT_NO_REPLACE_OBJECTS": "1"}
+
+        def offline(command, cwd, message):
+            remaining = self.deadline - time.monotonic()
+            require(remaining > 0, "The fixture observation deadline expired before offline CI watch verification.")
+            result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    timeout=remaining)
+            require(result.returncode == 0, message)
+            return result.stdout
+
+        message = "Use --controller-source with the local controller checkout at the tagged binary's Git revision."
+        git = ("git", "-C", str(source))
+        root = offline((*git, "rev-parse", "--show-toplevel"), source, message).decode().strip()
+        current = offline((*git, "rev-parse", "HEAD"), source, message).decode().strip()
+        require(Path(root).resolve() == source and current == revision, message)
+        sources = {}
+        for path, function in CI_WATCH_SOURCES.items():
+            blob = offline((*git, "rev-parse", f"{revision}:{path}"), source, message).decode().strip()
+            require(SHA.fullmatch(blob), "A CI watch capability source blob is missing.")
+            sources[path] = {"function": function, "git_blob": blob}
+
+        # Execute only the reviewed snapshot. A checkout may contain ignored or local test files.
+        with tempfile.TemporaryDirectory(prefix="ci-watch-", dir=env["TMPDIR"]) as tmp:
+            env["HOME"] = str(Path(tmp) / "home")
+            Path(env["HOME"]).mkdir(mode=0o700)
+            archive = offline((*git, "archive", "--format=zip", revision), source, message)
+            snapshot = Path(tmp) / "source"
+            with zipfile.ZipFile(io.BytesIO(archive)) as files:
+                files.extractall(snapshot)
+            names = [name for cases in CI_WATCH_TESTS.values() for name in cases]
+            output = offline(("go", "test", "-json", "-count=1", "-run", "^(" + "|".join(names) + ")$",
+                              *("./" + pkg for pkg in CI_WATCH_TESTS)), snapshot,
+                             "The offline CI watch checks failed. Verify the local Go toolchain and cached dependencies.")
+        passed = {(event.get("Package"), event.get("Test")) for event in map(json.loads, output.splitlines())
+                  if event.get("Action") == "pass"}
+        module = "github.com/dk-code-factory/dk-workflows-go/"
+        require(all((module + pkg, name) in passed for pkg, names in CI_WATCH_TESTS.items() for name in names),
+                "The offline CI watch capability is missing a required passing test.")
+        return {"kind": "offline_controller_capability", "controller_revision": revision,
+                "binary_sha256": identity["binary_sha256"], "fixture_revision": identity["fixture_revision"],
+                "sources": sources, "passed_offline_tests": CI_WATCH_TESTS,
+                "observed_capability": "Managed CI joins current jobs by exact published head, run and attempt. "
+                                       "The observer retains superseded head and attempt evidence across restart."}
+
     def run_ci(self):
         barrier_path = self.cell / "draft-barrier.json"
+        inputs = {"decision_scope": {"paths": list(FIXTURE_FILES)}}
+        watch_guidance = ""
+        if not self.args.continue_workflow and "development" not in self.state["workflows"]:
+            watch = self.ci_watch_capability()
+            self.note("ci_watch_capability", watch)
+            inputs["fixture_ci_watch_evidence"] = watch
+            watch_guidance = CI_WATCH_GUIDANCE
         self.open(hold=not barrier_path.exists())
         if self.args.continue_workflow:
             require(not barrier_path.exists() or self.state["evidence"].get("interrupted"),
@@ -675,10 +759,14 @@ class Exercise:
             "During assessment, define validation design anchors from current source, tests, CI configuration and "
             "planned execution steps. During comparison, apply the rubric as written. Use the stated no-run anchor "
             "for any criterion requiring observed execution until it occurs. During alternatives review, record "
-            "unexecuted smoke and exact-head CI runs as pending checkpoints. The workflow must observe the actual "
-            "first-head failure and repaired-head success. Claim only observed results. Preserve all material "
-            "counterevidence and report any unresolved material doubt, including for infeasible options.",
-            inputs={"decision_scope": {"paths": list(FIXTURE_FILES)}},
+            "unexecuted smoke and exact-head CI runs as pending checkpoints in the validation checklist. The workflow "
+            "must observe the actual first-head failure and repaired-head success. Claim only observed results. "
+            "Use material_doubts for unanswered questions about current design feasibility or its supporting evidence, "
+            "including uncertainty about whether existing CI and watch logic can distinguish the two exact source heads. "
+            "The timing of pending execution alone does not belong in material_doubts. Preserve all material "
+            "counterevidence and report any unresolved material doubt, including for infeasible options."
+            + watch_guidance,
+            inputs=inputs,
             managed_workspace=True, development={"admission_key": admission,
                 "link_pr": True, "manage_readiness": True, "initial_publication": {
                     "version": 1, "base": self.config["base"], "title": f"Live acceptance ({self.args.provider})",
@@ -1393,6 +1481,8 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--controller-source", type=Path,
+                        help="local checkout at the tagged build revision for fresh managed CI watch checks")
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--provider", choices=sorted(PROVIDERS), required=True)
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), required=True)
