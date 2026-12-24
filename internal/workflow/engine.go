@@ -80,6 +80,7 @@ type Request struct {
 	pageEarlierDesign         bool   // Go-owned delivery pin for the previous selected design
 	focusedReportRead         bool   // Go-pinned Codex comparison predecessor reads
 	focusedDecisionRead       int    // Go-pinned scope of the focused Codex comparison decision reader
+	publishedDecisionRead     bool   // Go-pinned decision delivery for the published development reviewer
 	splitComparisonSelection  bool   // Go-owned selection from a receipt-bound split comparison
 	development               *developmentAuthority
 	developmentClarifications []policies.Clarification

@@ -16,6 +16,8 @@ const decisionAssignmentDeliveryVersion = 1
 
 const initialDevelopmentDecisionReadControl = "go_initial_development_decision_read"
 const initialDevelopmentDecisionReadVersion = 1
+const publishedReviewDecisionReadControl = "go_published_review_decision_reads"
+const publishedReviewDecisionReadVersion = 1
 
 func focusedComparisonDecisionRead(request Request, provider agents.Provider) bool {
 	if provider != agents.Codex {
@@ -69,6 +71,47 @@ func (r *Runtime) pinInitialDevelopmentDecisionRead(ctx context.Context, request
 
 func focusedInitialDevelopmentDecisionRead(request Request, provider agents.Provider) bool {
 	return provider == agents.Codex && request.initialDecisionRead && boundedInitialDevelopmentImplementation(request)
+}
+
+// Admit delivery per review slot so another slot cannot upgrade a retained task.
+func (r *Runtime) pinPublishedReviewDecisionRead(ctx context.Context, request Request) (bool, error) {
+	worker, ok := r.Engine.Worker.(*ManagedWorker)
+	if !ok {
+		return false, nil
+	}
+	sdk, ok := worker.Worker.(*SDKWorker)
+	if !ok {
+		return false, nil
+	}
+	provider, _ := sdk.selection(request)
+	var enabled bool
+	err := r.Engine.Lifecycle.PolicyControl(ctx, func(control value.Map) error {
+		raw, exists := control[publishedReviewDecisionReadControl]
+		pins := value.Obj(raw)
+		if exists && pins == nil {
+			return errors.New("invalid retained published review decision delivery")
+		}
+		if pin, pinned := pins[request.ID]; pinned {
+			if !value.Equal(pin, publishedReviewDecisionReadVersion) || provider != agents.Codex {
+				return errors.New("unsupported retained published review decision delivery")
+			}
+			enabled = true
+		} else if provider == agents.Codex && value.Obj(control["tasks"])[request.ID] == nil {
+			if pins == nil {
+				pins = value.Map{}
+				control[publishedReviewDecisionReadControl] = pins
+			}
+			pins[request.ID] = publishedReviewDecisionReadVersion
+			enabled = true
+		}
+		return nil
+	})
+	return enabled, err
+}
+
+func focusedPublishedReviewDecisionRead(request Request, provider agents.Provider) bool {
+	return provider == agents.Codex && request.publishedDecisionRead && publishedDevelopmentReviewer(request) &&
+		!request.retainedCompletionCheck
 }
 
 type decisionAssignmentDelivery struct {
@@ -140,7 +183,7 @@ func (d *decisionAssignmentDelivery) prepare(request Request, cfg *agents.AgentC
 	}
 	payload["inputs"] = inputs
 	focused := focusedComparisonDecisionRead(request, cfg.Provider) || focusedSelectionDecisionRead(request, cfg.Provider) ||
-		focusedInitialDevelopmentDecisionRead(request, cfg.Provider)
+		focusedInitialDevelopmentDecisionRead(request, cfg.Provider) || focusedPublishedReviewDecisionRead(request, cfg.Provider)
 	tool := d.readTool(records, sourcePaths(request), focused)
 	for _, existing := range cfg.Tools {
 		if existing.Name == tool.Name {

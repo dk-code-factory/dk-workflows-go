@@ -111,6 +111,15 @@ func publishedDevelopmentReviewer(request Request) bool {
 	return request.Role == "reviewer" && request.Invocation.Skill == "" && request.hasControllerEvidence(publishedDevelopmentReviewInput)
 }
 
+func (r *Runtime) bindPublishedReview(ctx context.Context, request Request) (Request, error) {
+	request, err := bindPublishedDevelopmentReview(ctx, request)
+	if err != nil || !publishedDevelopmentReviewer(request) {
+		return request, err
+	}
+	request.publishedDecisionRead, err = r.pinPublishedReviewDecisionRead(ctx, request)
+	return request, err
+}
+
 func publishedReviewCurrentBlockers(request Request) bool {
 	return publishedDevelopmentReviewer(request) &&
 		value.Obj(request.Inputs[publishedDevelopmentReviewInput])["guidance"] == publishedReviewCurrentBlockersVersion

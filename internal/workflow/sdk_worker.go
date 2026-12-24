@@ -151,6 +151,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	}
 	if publishedDevelopmentReviewer(request) {
 		identity["published_development_review"] = publishedDevelopmentReviewVersion
+		if focusedPublishedReviewDecisionRead(request, provider) {
+			identity["published_review_decision_read"] = publishedReviewDecisionReadVersion
+		}
 		if provider == agents.Claude && !request.retainedCompletionCheck {
 			identity["published_development_review_output"] = tasks.StructuredPublishedDevelopmentReviewVersion
 		}

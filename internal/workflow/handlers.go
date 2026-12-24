@@ -117,7 +117,7 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 	if err != nil {
 		return request, err
 	}
-	return bindPublishedDevelopmentReview(ctx, request)
+	return r.bindPublishedReview(ctx, request)
 }
 
 func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outcome) (Outcome, error) {
@@ -347,7 +347,7 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	if err != nil {
 		return request, err
 	}
-	return bindPublishedDevelopmentReview(ctx, request)
+	return r.bindPublishedReview(ctx, request)
 }
 func (r *Runtime) waitCI(ctx context.Context, request Request) (Outcome, error) {
 	return r.waitCIRepairRounds(ctx, request)
