@@ -305,7 +305,12 @@ func investigationResponseInstructions(phase string, structured bool) string {
 		phaseFields += " A completed inspection may find no authoritative source. Leave the unproven intent provisional and preserve material unresolved questions as typed objects in questions, with text, kind (intent, boundary or contradiction), related decision IDs and any available exact proof handles. Set complete=false if required evidence is inaccessible or the assigned inspection or material report is unfinished."
 	}
 	if phase == "origins" || phase == "verify" || phase == "reconcile" {
-		phaseFields += " Use kind=contradiction only for two supported claims that cannot both hold for the same subject and applicable scope. State both incompatible claims and cite their exact proof handles. Different labels for compatible roles can both be correct. Use kind=intent for unresolved historical rationale and kind=boundary for uncertain applicability. Omit questions when the evidence is compatible and no material uncertainty remains."
+		phaseFields += " Use kind=contradiction only for two supported claims that cannot both hold for the same subject and applicable scope. State both incompatible claims and cite their exact proof handles. Different labels for compatible roles can both be correct. Use kind=intent for unresolved historical rationale and kind=boundary for uncertain applicability."
+		if structured {
+			phaseFields += " Omit questions when the evidence is compatible and no material uncertainty remains."
+		} else {
+			phaseFields += " In the raw JSON report, use the exact question keys text (the question as a string), kind (intent, boundary or contradiction), decisions (array of related decision IDs) and proofs (array of exact proof handles). Use empty arrays when no decisions or proofs apply. Use an empty questions array when none remain."
+		}
 	}
 	switch phase {
 	case "discover", "maintenance", "origins", "verify", "reconcile", "boundary":
@@ -486,6 +491,28 @@ func validateInvestigationReport(store *decisions.Store, phase string, input, re
 		}
 	case "semantic-search":
 		return requireArray("matched_ids")
+	}
+	if phase == "origins" || phase == "verify" || phase == "reconcile" {
+		// Mirror candidate ingestion, including its default for a missing kind,
+		// before a complete report can become reusable.
+		b, err := json.Marshal(report["questions"])
+		if err != nil {
+			return err
+		}
+		var questions []decisions.Question
+		if err := json.Unmarshal(b, &questions); err != nil {
+			return fmt.Errorf("invalid investigation questions: %w", err)
+		}
+		for _, q := range questions {
+			if q.Text == "" {
+				return errors.New("investigation question requires nonempty text")
+			}
+			switch q.Kind {
+			case "", "contradiction", "intent", "boundary":
+			default:
+				return errors.New("unknown investigation question kind")
+			}
+		}
 	}
 	return validateInvestigationCitations(store, phase, report)
 }
