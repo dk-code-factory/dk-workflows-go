@@ -158,9 +158,10 @@ initial document, connector and independent reviews. A missing connection
 blocked only its own review. After the document changed, a bounded retry on the
 same workflow ID refreshed its review and reused both sibling results. Revoking
 the connector then blocked only its review and preserved the other results and
-all original receipts. Managed draft publication and recovery still need live
-verification. The isolated Codex runtime still requires sign-in before its
-restricted assignment and targeted test can be verified. Running the fixtures
-requires a source checkout, dedicated services and explicit authorization for
-the named repository, provider and scenario.
+all original receipts. Both native providers passed the restricted assignment
+and selected Go test. Their managed fixtures resumed after interruption at
+draft creation, preserved the original receipts, and passed CI on the repaired
+heads. The controller then marked each original PR ready on its passing head.
+Running the fixtures requires a source checkout, dedicated services and
+explicit authorization for the named repository, provider and scenario.
 [Live verification inventory](https://github.com/dk-code-factory/dk-workflows-go/blob/main/scripts/live-fixture/README.md#verification-inventory)
