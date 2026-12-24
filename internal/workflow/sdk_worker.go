@@ -170,8 +170,13 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 			}
 		}
 	}
-	if provider == agents.Claude && ciRepairImplementation(request) {
-		identity["ci_repair_implementation_output"] = tasks.StructuredCIRepairImplementationVersion
+	if ciRepairImplementation(request) {
+		if provider == agents.Claude && request.structuredCIRepairImplementation {
+			identity["ci_repair_implementation_output"] = tasks.StructuredCIRepairImplementationVersion
+		}
+		if provider == agents.Codex && request.rawCIRepairImplementation {
+			identity["ci_repair_implementation_guidance"] = ciRepairRawImplementationVersion
+		}
 	}
 	if developmentComparisonGuide(request) != "" {
 		identity["development_comparison_guide"] = developmentComparisonGuideVersion

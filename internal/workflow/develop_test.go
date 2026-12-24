@@ -391,6 +391,9 @@ func (f *issueAlternativeFixture) manager() *plugin.Manager {
 			if f.move != "" && strings.HasSuffix(assignment, f.move) {
 				f.body += "\n- [ ] Changed during assessment"
 			}
+			if strings.Contains(native.Agent.Instructions, ciRepairRawImplementationGuide) {
+				report["concerns"] = []any{}
+			}
 			if f.semanticReport != nil {
 				report = f.semanticReport(assignment, report)
 			}

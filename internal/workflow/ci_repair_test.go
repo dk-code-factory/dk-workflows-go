@@ -302,6 +302,94 @@ func TestCIRepairCodexUsesExactLogTailAndRetainsRawDiagnosis(t *testing.T) {
 	}
 }
 
+func TestCIRepairCodexAuthenticatesRawImplementationBeforeReuse(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	draft := enableDraftFixture(x)
+	effects := x.f.iterationEffects
+	x.f.iterationEffects = nil
+	var implementation, original string
+	x.f.nativeCall = func(_ context.Context, id string, native agents.Request) error {
+		if !strings.Contains(id, "/ci-repair/") || !strings.HasSuffix(id, "/implementation") {
+			return nil
+		}
+		implementation = id
+		inputs := value.Obj(x.f.observed[id]["inputs"])
+		if native.Agent.Provider != agents.Codex || native.Agent.OutputSchema != nil ||
+			value.Obj(inputs["diagnosis"])["complete"] != true || value.Obj(inputs[ciDiagnosisEvidence]) == nil ||
+			!strings.Contains(native.Agent.Instructions, "Record the repaired-head CI and readiness checks as later checkpoints in evidence") ||
+			!strings.Contains(native.Agent.Instructions, "Use [] for findings and concerns") {
+			return errors.New("repair lacks the scoped Codex report contract")
+		}
+		return nil
+	}
+	x.f.nativeResponse = func(id string, native agents.Request, raw []byte) (agents.Response, error) {
+		switch {
+		case native.Agent.OutputSchema != nil:
+			return agents.Response{Text: string(raw), Structured: raw}, nil
+		case id != implementation:
+			return agents.Response{Text: string(raw)}, nil
+		}
+		report, err := value.Object(raw)
+		if err != nil {
+			return agents.Response{}, err
+		}
+		if x.f.calls[id] == 1 {
+			report["concerns"] = []any{"A required current verification is missing."}
+		} else {
+			report["evidence"] = []any{"The assigned repair is complete. Repaired-head CI remains a controller checkpoint."}
+		}
+		raw, err = value.Canonical(report)
+		original = " " + string(raw) + "\n"
+		return agents.Response{Text: original}, err
+	}
+	run, err := x.f.run(nil)
+	if err != nil || implementation == "" || !strings.Contains(fmt.Sprint(run), "completed CI repair must have no unresolved findings or concerns") ||
+		len(repairOperations(t, x)) != 0 {
+		t.Fatalf("complete raw report with a material concern did not block publication: %v, %v", run["error"], err)
+	}
+	control, err := tasks.OpenWorkflow(x.f.loc, x.f.id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := control.InspectPolicies(context.Background(), func(state value.Map) error {
+		task := value.Obj(value.Obj(state["tasks"])[implementation])
+		if task["state"] != "blocked" {
+			return errors.New("rejected native report was retained as a successful repair")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	x.f.iterationEffects = effects
+	run, err = x.f.run(&tasks.Continuation{Retry: true})
+	diagnosis := strings.TrimSuffix(implementation, "/implementation") + "/diagnosis"
+	if err != nil || iterationReport(run)["iteration_complete"] != true ||
+		x.f.calls[implementation] != 2 || x.f.calls[diagnosis] != 1 ||
+		x.f.calls[x.f.id+"/implementation"] != 1 || x.creates != 1 || draft.ready != 1 {
+		t.Fatalf("ordinary continuation did not preserve the round and accepted diagnosis: %v, %v", run["error"], err)
+	}
+	if err := control.InspectPolicies(context.Background(), func(state value.Map) error {
+		rounds := value.Obj(value.Obj(state["go_ci_repairs"])["rounds"])
+		if len(rounds) != 1 {
+			return errors.New("same-run continuation created a second repair round")
+		}
+		for _, v := range rounds {
+			round := value.Obj(v)
+			ref := value.Obj(round["implementation"])
+			envelope, e := tasks.ValidateNativeReceipt(context.Background(), x.f.loc, implementation, ref)
+			if e != nil || ref["output_contract"] != nil || round["implementation_guidance"] != ciRepairRawImplementationVersion ||
+				envelope["text"] != original {
+				return fmt.Errorf("published repair lost the exact raw implementation receipt: %w", e)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCIRepairClaudeAcceptsExactStructuredDiagnosis(t *testing.T) {
 	t.Parallel()
 	x := newCIRepairFixture(t, "code")

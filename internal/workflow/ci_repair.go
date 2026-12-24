@@ -19,6 +19,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	agents "github.com/dkropachev/universal-ai-sdk"
 )
 
 func ciRepairKey(pr string, round value.Map) string {
@@ -111,10 +112,14 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 				record["diagnosis_output"] = contract
 				record["diagnosis_guidance"] = ciDiagnosisCurrentBlockersVersion
 			}
-			if r.usesClaudeCIRepair(ciChild(request, value.String(record["task"])+"/implementation", "implementation", "", nil)) {
+			implementation := ciChild(request, task+"/implementation", "implementation", "", nil)
+			switch r.ciRepairProvider(implementation) {
+			case agents.Claude:
 				record["implementation_output"] = tasks.StructuredCIRepairImplementationVersion
 				record["commit_assessment_output"] = tasks.StructuredCIRepairCommitAssessmentVersion
 				record["commit_assessment_guidance"] = ciRepairCommitPostFailureVersion
+			case agents.Codex:
+				record["implementation_guidance"] = ciRepairRawImplementationVersion
 			}
 			rows[key] = record
 		}
@@ -130,6 +135,10 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 		}
 		if contract, present := record["implementation_output"]; present && contract != tasks.StructuredCIRepairImplementationVersion {
 			return errors.New("unsupported retained CI implementation output contract")
+		}
+		if guidance, present := record["implementation_guidance"]; present &&
+			(guidance != ciRepairRawImplementationVersion || record["implementation_output"] != nil) {
+			return errors.New("unsupported retained CI repair implementation guidance")
 		}
 		if contract, present := record["commit_assessment_output"]; present &&
 			(contract != tasks.StructuredCIRepairCommitAssessmentVersion || record["implementation_output"] != tasks.StructuredCIRepairImplementationVersion) {
@@ -394,11 +403,16 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			}
 		}
 		child.Inputs = value.Map{"ci_failure_evidence": evidence, "diagnosis": diagnosis.Report, "remote_format_patch": patch}
-		if record["implementation_output"] == tasks.StructuredCIRepairImplementationVersion {
-			child.structuredCIRepairImplementation = true
+		child.structuredCIRepairImplementation = record["implementation_output"] == tasks.StructuredCIRepairImplementationVersion
+		child.rawCIRepairImplementation = record["implementation_guidance"] == ciRepairRawImplementationVersion
+		if child.structuredCIRepairImplementation || child.rawCIRepairImplementation {
 			child = child.withControllerEvidence(ciDiagnosisEvidence, evidence).withControllerEvidence("diagnosis", diagnosis.Report)
-			child.Invocation.Instructions += ciRepairImplementationGuide
 			child.Validate = validateCompletedCIRepairReport
+			if child.rawCIRepairImplementation {
+				child.Invocation.Instructions += ciRepairRawImplementationGuide
+			} else {
+				child.Invocation.Instructions += ciRepairImplementationGuide
+			}
 		}
 		if patch != nil {
 			paths := []string{}

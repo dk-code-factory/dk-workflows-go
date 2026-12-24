@@ -41,6 +41,7 @@ type Request struct {
 	ciDiagnosisContract              string
 	ciDiagnosisCurrentBlockers       bool
 	structuredCIRepairImplementation bool
+	rawCIRepairImplementation        bool
 	resumeCIRepair                   string // Exact implemented round allowed to finish from an unpublished workspace.
 	ciCommitReviewGuidance           string // Pinned by the new repair reservation, never native input.
 
