@@ -285,3 +285,61 @@ func TestFocusedComparisonDecisionReadsPreserveExactRawEvidence(t *testing.T) {
 		cancel(nil)
 	}
 }
+
+func TestFirstDraftDecisionDeliveryPinsOnlyUnstartedCodexImplementation(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"fresh-codex", "legacy-codex", "claude"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newNativeContinuationFixture(t)
+			if err := f.control.Transition(ctx, "running"); err != nil {
+				t.Fatal(err)
+			}
+			sdk := f.worker()
+			sdk.Provider, sdk.Model = agents.Codex, "gpt-fixture"
+			if mode == "claude" {
+				sdk.Provider, sdk.Model = agents.Claude, "claude-fixture"
+			}
+			r := Runtime{Engine: &Engine{Lifecycle: f.control, Worker: &ManagedWorker{Worker: sdk}}}
+			request := Request{ID: f.id + "/implementation", Role: "implementation", initialDevelopmentDraft: true,
+				commitController: &Request{ID: f.id}, decisionDelivery: &decisionAssignmentDelivery{}}
+			begin := func() {
+				t.Helper()
+				if _, err := f.control.Begin(ctx, request.ID, "exact-implementation", false, -1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "legacy-codex" {
+				begin()
+			}
+			before := sdk.ExecutionIdentity(request, "test")
+			want := mode == "fresh-codex"
+			pin, err := r.pinInitialDevelopmentDecisionRead(ctx, request)
+			if pin != want || err != nil {
+				t.Fatalf("first admission has wrong delivery pin: %t %v", pin, err)
+			}
+			if mode != "legacy-codex" {
+				begin()
+			}
+			request.initialDecisionRead, err = r.pinInitialDevelopmentDecisionRead(ctx, request)
+			if request.initialDecisionRead != want || err != nil {
+				t.Fatalf("retained admission changed the delivery pin: %t %v", request.initialDecisionRead, err)
+			}
+			after := sdk.ExecutionIdentity(request, "test")
+			if want {
+				if after["initial_development_decision_read"] != initialDevelopmentDecisionReadVersion {
+					t.Fatal("execution identity did not record the specific delivery")
+				}
+				delete(after, "initial_development_decision_read")
+			}
+			if !value.Equal(before, after) {
+				t.Fatal("unrelated execution identity changed")
+			}
+			request.retainedCompletionCheck = true
+			if sdk.ExecutionIdentity(request, "test")["initial_development_decision_read"] != nil {
+				t.Fatal("first-draft decision delivery escaped into completion review")
+			}
+		})
+	}
+}

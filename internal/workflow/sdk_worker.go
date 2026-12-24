@@ -130,6 +130,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	if canPageInitialDevelopmentEvidence(request) {
 		identity["initial_development_delivery"] = initialDevelopmentDeliveryVersion
 	}
+	if focusedInitialDevelopmentDecisionRead(request, provider) {
+		identity["initial_development_decision_read"] = initialDevelopmentDecisionReadVersion
+	}
 	if commitAssessmentReviewer(request) {
 		identity["commit_assessment_review"] = 2
 		if provider == agents.Claude && boundedCommitAssessment(request) {

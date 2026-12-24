@@ -14,6 +14,9 @@ import (
 
 const decisionAssignmentDeliveryVersion = 1
 
+const initialDevelopmentDecisionReadControl = "go_initial_development_decision_read"
+const initialDevelopmentDecisionReadVersion = 1
+
 func focusedComparisonDecisionRead(request Request, provider agents.Provider) bool {
 	if provider != agents.Codex {
 		return false
@@ -32,6 +35,40 @@ func focusedComparisonDecisionRead(request Request, provider agents.Provider) bo
 func focusedSelectionDecisionRead(request Request, provider agents.Provider) bool {
 	return provider == agents.Codex && request.focusedDecisionRead == comparisonSelectionDecisionReadVersion &&
 		boundedDevelopmentSelection(request) && selectionDeliveryVersion(request) == splitComparisonSelectionDeliveryVersion
+}
+
+// Pin before admitting this implementation child. A previously started
+// implementation without a pin retains its original delivery on continuation.
+func (r *Runtime) pinInitialDevelopmentDecisionRead(ctx context.Context, request Request) (bool, error) {
+	worker, ok := r.Engine.Worker.(*ManagedWorker)
+	if !ok {
+		return false, nil
+	}
+	sdk, ok := worker.Worker.(*SDKWorker)
+	if !ok {
+		return false, nil
+	}
+	provider, _ := sdk.selection(request)
+	var enabled bool
+	err := r.Engine.Lifecycle.PolicyControl(ctx, func(control value.Map) error {
+		if pin, exists := control[initialDevelopmentDecisionReadControl]; exists {
+			if !value.Equal(pin, initialDevelopmentDecisionReadVersion) || provider != agents.Codex {
+				return errors.New("unsupported retained initial development decision delivery")
+			}
+			enabled = true
+			return nil
+		}
+		if provider == agents.Codex && value.Obj(control["tasks"])[request.ID] == nil {
+			control[initialDevelopmentDecisionReadControl] = initialDevelopmentDecisionReadVersion
+			enabled = true
+		}
+		return nil
+	})
+	return enabled, err
+}
+
+func focusedInitialDevelopmentDecisionRead(request Request, provider agents.Provider) bool {
+	return provider == agents.Codex && request.initialDecisionRead && boundedInitialDevelopmentImplementation(request)
 }
 
 type decisionAssignmentDelivery struct {
@@ -102,7 +139,8 @@ func (d *decisionAssignmentDelivery) prepare(request Request, cfg *agents.AgentC
 		inputs["primary_assignment"] = primary
 	}
 	payload["inputs"] = inputs
-	focused := focusedComparisonDecisionRead(request, cfg.Provider) || focusedSelectionDecisionRead(request, cfg.Provider)
+	focused := focusedComparisonDecisionRead(request, cfg.Provider) || focusedSelectionDecisionRead(request, cfg.Provider) ||
+		focusedInitialDevelopmentDecisionRead(request, cfg.Provider)
 	tool := d.readTool(records, sourcePaths(request), focused)
 	for _, existing := range cfg.Tools {
 		if existing.Name == tool.Name {

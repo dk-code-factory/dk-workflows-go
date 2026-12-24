@@ -130,7 +130,7 @@ with exact findings and source references available in focused reads (v29).
 Either reviewer can request original fields or the full report. From v31, later
 rubric analysis reads the earlier selected design from its assigned report,
 with the assigned rubric and earlier option ID inline. The driver verifies both
-comparison receipts for v27 through v36. The Claude v30 through v36 exercises also
+comparison receipts for v27 through v37. The Claude v30 through v37 exercises also
 verify the original structured diagnosis against the failed job and attempt.
 From v32, the published PR reviewer lists and reads scoped source at the
 exact published Git head, independent of local repair changes.
@@ -143,8 +143,10 @@ The read-only commit reviewer checks the implementation’s historical receipts.
 Later CI checkpoints remain required and belong in the review evidence.
 Unresolved blockers for the current review belong in its concerns.
 Alternatives reviewers check requirements and planned test scope using source
-references and any retained evidence. The implementation still has to execute
-the selected test, and the driver still checks its receipt and current CI.
+references and any retained evidence. From v37, the validation checklist
+identifies the pending smoke, first-head failure and repaired-head success
+checkpoints. The implementation still has to execute the selected test, and
+the driver still checks its receipt and current CI.
 The CI fixture asks reviewers to score two publication designs independently
 against the same requirements. They explain excluded variants in the coverage,
 keep material counterevidence, and report unresolved doubts. Reports use the

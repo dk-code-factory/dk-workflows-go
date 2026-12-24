@@ -48,6 +48,7 @@ type Request struct {
 	feedbackSemantic  bool // Go-owned leaf dispatch; retains the selected feedback skill boundary
 
 	commitController          *Request  // Go-only originating development action, not a native input
+	initialDecisionRead       bool      // Go-pinned decision delivery for managed Codex first drafts
 	initialDevelopmentDraft   bool      // Go-verified admission for this first implementation assignment
 	commitImplementation      value.Map // Go-only completed native implementation generation
 	commitFirstDraft          value.Map // Go-verified requirements and design for the first revision

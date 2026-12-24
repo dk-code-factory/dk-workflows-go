@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -860,7 +861,7 @@ func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t 
 		}
 		return report
 	}
-	x.f.nativeCall = func(_ context.Context, id string, request agents.Request) error {
+	x.f.nativeCall = func(ctx context.Context, id string, request agents.Request) error {
 		for suffix, fields := range map[string][]string{
 			"/issue-alternatives/assessment": {
 				`work_type to exactly "small_fix", "feature" or "mixed"`,
@@ -905,9 +906,31 @@ func TestDevelopmentExplicitDecisionScopeReachesAlternativesAndImplementation(t 
 				return fmt.Errorf("%s did not receive the source-based validation checklist instructions", suffix)
 			}
 		}
-		if strings.HasSuffix(id, "/implementation") && (strings.Contains(request.Agent.Instructions, "Assessment fields") ||
-			!strings.Contains(request.Agent.Instructions, "Validation execution uses only run_validation")) {
-			return errors.New("implementation did not keep its original validation instructions")
+		if strings.HasSuffix(id, "/implementation") {
+			if strings.Contains(request.Agent.Instructions, "Assessment fields") ||
+				!strings.Contains(request.Agent.Instructions, "Validation execution uses only run_validation") || request.Agent.OutputSchema != nil {
+				return errors.New("implementation did not keep its original validation and raw report contract")
+			}
+			read := validationTool(t, request.Agent.Tools, "read_assigned_decision")
+			focused, err := read.Execute(ctx, []byte(`{"kind":"decision","id":"decision-00","offset":0}`))
+			if err != nil || value.Obj(focused)["representation"] != "decision_rationale" ||
+				!strings.Contains(value.String(value.Obj(focused)["data"]), "Preserves accepted output") {
+				return errors.Join(err, errors.New("first draft did not receive the focused decision rationale"))
+			}
+			full, err := read.Execute(ctx, []byte(`{"kind":"decision","id":"decision-00","offset":0,"raw":true}`))
+			if err != nil || value.Obj(full)["sha256"] != value.Obj(focused)["record_sha256"] ||
+				!strings.Contains(value.String(value.Obj(full)["data"]), "Retain exact behavior of first.go.") {
+				return errors.Join(err, errors.New("first draft could not read the exact full decision"))
+			}
+			proof, err := read.Execute(ctx, []byte(`{"kind":"proof","id":"fixture-proof","offset":0,"raw":true}`))
+			data, decodeErr := base64.StdEncoding.DecodeString(value.String(value.Obj(proof)["data"]))
+			if err != nil || decodeErr != nil || string(data) != "fixture behavior" ||
+				value.Obj(value.Clone(value.Obj(proof)["source"]))["sha256"] != value.Hash(data) {
+				return errors.Join(err, errors.New("first draft lost access to the selected source"))
+			}
+			if _, err := read.Execute(ctx, []byte(`{"kind":"decision","id":"decision-11","offset":0,"raw":true}`)); err == nil {
+				return errors.New("first draft acquired a decision outside its selected scope")
+			}
 		}
 		return nil
 	}
