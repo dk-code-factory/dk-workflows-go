@@ -5,11 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -341,5 +344,134 @@ func TestFirstDraftDecisionDeliveryPinsOnlyUnstartedCodexImplementation(t *testi
 				t.Fatal("first-draft decision delivery escaped into completion review")
 			}
 		})
+	}
+}
+
+func TestPublishedReviewDecisionDeliveryFitsScopedReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newNativeContinuationFixture(t)
+	if err := f.control.Transition(ctx, "running"); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		raw, err := tasks.Git(ctx, f.directory, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	const path, published = "answer.go", "package fixture\nfunc answerLabel() string { return \"one\" }\n"
+	git("init", "-q")
+	if err := storage.Atomic(filepath.Join(f.directory, path), []byte(published)); err != nil {
+		t.Fatal(err)
+	}
+	git("add", path)
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "publish")
+	head := git("rev-parse", "HEAD")
+	if err := storage.Atomic(filepath.Join(f.directory, path), []byte(strings.Replace(published, "one", "two", 1))); err != nil {
+		t.Fatal(err)
+	}
+	sdk := f.worker()
+	sdk.ToolsContext = func(_ context.Context, request Request) ([]agents.Tool, error) {
+		return ScopedRepositoryTools(f.directory, false, request)
+	}
+	runtime := Runtime{Locations: f.loc, Directory: f.directory, Repository: sdk.Repository,
+		Engine: &Engine{Config: f.loader, Lifecycle: f.control, Worker: &ManagedWorker{Worker: sdk}}}
+	store, err := runtime.decisionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sourceText = "Retain the intentionally failing first published revision."
+	proofSource, err := store.Capture(ctx, decisions.Source{ID: "stage-proof", Kind: "user", Author: "user:fixture", CheckedAt: "2026-12-15T00:00:00Z"}, []byte(sourceText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery := &decisionAssignmentDelivery{store: store, sources: map[string]decisions.Source{proofSource.ID: proofSource}}
+	records := []any{}
+	for i := range 4 {
+		records = append(records, value.Map{
+			"decision": value.Map{"id": fmt.Sprintf("decision-%d", i), "revision": 1, "status": "provisional",
+				"constraint": "Keep the failing first revision observable.", "rationale": sourceText, "sources": []string{proofSource.ID}},
+			"sources": strings.Repeat("Previously captured decision provenance. ", 92),
+		})
+	}
+	proof := value.Map{"request": f.id}
+	scope := publishedReview{id: f.id, proof: value.MustDigest(proof), evidence: value.Map{
+		"requirements": value.Map{"text": strings.Repeat("Retain the supplied requirements. ", 900)},
+	}}
+	ctx = context.WithValue(ctx, publishedReviewKey{}, scope)
+	paths := []string{path}
+	template := Request{Role: "reviewer", Binding: &StageBinding{Paths: &paths}, decisionDelivery: delivery,
+		development: &developmentAuthority{ID: f.id}, lifecycle: &github.LifecyclePin{Pull: github.Pull{Head: head}}}
+	template = template.withControllerEvidence("head", head).
+		withControllerEvidence("development_alternatives", value.Map{"proof": proof}).
+		withControllerEvidence("repository_decisions", value.Map{"commitments": records, "proof_source_fingerprint": value.MustDigest(delivery.sources)})
+	for slot, provider := range []agents.Provider{agents.Codex, agents.Codex, agents.Claude} {
+		sdk.Provider = provider
+		if provider == agents.Claude {
+			sdk.Model = "claude-fixture"
+		}
+		request := template
+		request.ID = fmt.Sprintf("%s/pr-iteration/own_pr/%d", f.id, slot)
+		begin := func() {
+			t.Helper()
+			if _, err := f.control.Begin(ctx, request.ID, "exact-review", false, -1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The second review already has an admitted assignment with no pin.
+		if slot == 1 {
+			begin()
+		}
+		prepared, err := runtime.bindPublishedReview(ctx, request)
+		wantFocused := slot == 0
+		if err != nil || prepared.publishedDecisionRead != wantFocused {
+			t.Fatalf("slot %d delivery pin = %t (%v)", slot, prepared.publishedDecisionRead, err)
+		}
+		if slot != 1 {
+			begin()
+		}
+		retained, err := runtime.bindPublishedReview(ctx, request)
+		key := sdk.ExecutionIdentity(retained, "published-review-fixture")["published_review_decision_read"]
+		if err != nil || retained.publishedDecisionRead != wantFocused || (key != nil) != wantFocused {
+			t.Fatalf("slot %d changed its retained delivery pin: %v (%v)", slot, key, err)
+		}
+		retained.policyDelivery = policyDeliveryDigest(retained)
+		agent, _, err := sdk.Prepare(ctx, retained)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := validationTool(t, agent.Tools, "read_assigned_decision")
+		if !wantFocused {
+			if strings.Contains(read.Description, "exact rationale") {
+				t.Fatal("an unpinned review received the new default")
+			}
+			raw, err := read.Execute(ctx, json.RawMessage(`{"kind":"decision","id":"decision-0","offset":0}`))
+			if err != nil || value.Obj(raw)["sha256"] != value.MustDigest(records[0]) || value.Obj(raw)["representation"] != nil {
+				t.Fatalf("unpinned review lost the original full-record page: %v", err)
+			}
+			continue
+		}
+		result, err := validationTool(t, agent.Tools, "read_file").Execute(ctx, json.RawMessage(`{"path":"answer.go"}`))
+		if err != nil || value.Obj(result)["head"] != head || value.Obj(result)["sha256"] != value.Hash([]byte(published)) {
+			t.Fatalf("review did not read the exact published source: %v", err)
+		}
+		for _, idx := range []int{0, 1, 2, 3, 1, 2} {
+			args := fmt.Appendf(nil, `{"kind":"decision","id":"decision-%d","offset":0}`, idx)
+			result, err := read.Execute(ctx, args)
+			if err != nil || value.Obj(result)["representation"] != "decision_rationale" || value.Obj(result)["record_sha256"] != value.MustDigest(records[idx]) {
+				t.Fatalf("assigned decision %d did not fit or lost its source identity: %v", idx, err)
+			}
+		}
+		result, err = read.Execute(ctx, json.RawMessage(`{"kind":"proof","id":"stage-proof","offset":0,"raw":true}`))
+		if err != nil || value.Obj(result)["data"] != base64.StdEncoding.EncodeToString([]byte(sourceText)) {
+			t.Fatalf("exact scoped proof unavailable: %v", err)
+		}
+		result, err = read.Execute(ctx, json.RawMessage(`{"kind":"decision","id":"decision-0","offset":0,"raw":true}`))
+		if err != nil || value.Obj(result)["sha256"] != value.MustDigest(records[0]) || value.Obj(result)["representation"] != nil {
+			t.Fatalf("focused review lost the original full-record page: %v", err)
+		}
 	}
 }
