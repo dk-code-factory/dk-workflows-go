@@ -121,11 +121,11 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 		if !value.Text(record["task"]) || record["head"] != snapshot["head"] || !value.Equal(record["workflows"], snapshot["workflows"]) {
 			return errors.New("damaged CI repair identity")
 		}
-		if contract, present := record["diagnosis_output"]; present && contract != tasks.StructuredCIRepairDiagnosisVersion {
+		diagnosisContract, pinned := record["diagnosis_output"]
+		if pinned && diagnosisContract != tasks.StructuredCIRepairDiagnosisVersion && diagnosisContract != ciDiagnosisRawVersion {
 			return errors.New("unsupported retained CI diagnosis output contract")
 		}
-		if guidance, present := record["diagnosis_guidance"]; present &&
-			(guidance != ciDiagnosisCurrentBlockersVersion || record["diagnosis_output"] != tasks.StructuredCIRepairDiagnosisVersion) {
+		if guidance, present := record["diagnosis_guidance"]; present && (guidance != ciDiagnosisCurrentBlockersVersion || !pinned) {
 			return errors.New("unsupported retained CI diagnosis guidance")
 		}
 		if contract, present := record["implementation_output"]; present && contract != tasks.StructuredCIRepairImplementationVersion {
@@ -331,8 +331,8 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		request.commitImplementation = native
 	} else {
 		captureEvidence := github.FailureEvidence
-		structuredDiagnosis := record["diagnosis_output"] == tasks.StructuredCIRepairDiagnosisVersion
-		if structuredDiagnosis {
+		diagnosisContract := value.String(record["diagnosis_output"])
+		if diagnosisContract != "" {
 			captureEvidence = github.FailureEvidenceWithLogTails
 		}
 		call, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -349,8 +349,8 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			return err
 		}
 		diagnose := ciChild(request, task+"/diagnosis", "reviewer", "Classify EVERY supplied failed check as code, format, rerun (concrete transient infrastructure evidence only), or unknown. Return diagnoses [{name,kind,reason,named_failures:[exact test/step/failure names],references:[supplied log_ref/artifact ref]}], concerns, evidence and checklist. Missing/truncated decisive evidence and unknown failures remain incomplete. A flake claim never waives a check. Do not edit or coordinate.", value.Map{"ci_failure_evidence": evidence})
-		if structuredDiagnosis {
-			diagnose, e = r.bindCIDiagnosis(ctx, diagnose, request, evidence, record["diagnosis_guidance"] == ciDiagnosisCurrentBlockersVersion)
+		if diagnosisContract != "" {
+			diagnose, e = r.bindCIDiagnosis(ctx, diagnose, request, evidence, diagnosisContract, record["diagnosis_guidance"] == ciDiagnosisCurrentBlockersVersion)
 			if e != nil {
 				return e
 			}
@@ -367,7 +367,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		if err = r.CheckBoundary(ctx, "ci", pin, request); err != nil {
 			return err
 		}
-		if structuredDiagnosis {
+		if diagnosisContract != "" {
 			if err = r.inspectCIRound(ctx, request); err != nil {
 				return err
 			}

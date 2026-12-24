@@ -158,8 +158,17 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 			identity["published_development_review_output"] = tasks.StructuredPublishedDevelopmentReviewVersion
 		}
 	}
-	if provider == agents.Claude && ciRepairDiagnosis(request) && !request.retainedCompletionCheck {
-		identity["ci_diagnosis_output"] = tasks.StructuredCIRepairDiagnosisVersion
+	if ciRepairDiagnosis(request) && !request.retainedCompletionCheck {
+		switch request.ciDiagnosisContract {
+		case tasks.StructuredCIRepairDiagnosisVersion:
+			if provider == agents.Claude {
+				identity["ci_diagnosis_output"] = tasks.StructuredCIRepairDiagnosisVersion
+			}
+		case ciDiagnosisRawVersion:
+			if provider == agents.Codex {
+				identity["ci_diagnosis_output"] = ciDiagnosisRawVersion
+			}
+		}
 	}
 	if provider == agents.Claude && ciRepairImplementation(request) {
 		identity["ci_repair_implementation_output"] = tasks.StructuredCIRepairImplementationVersion
