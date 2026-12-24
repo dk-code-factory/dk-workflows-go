@@ -1616,17 +1616,34 @@ func TestDecisionToolsBindControllerRepositoryAndPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools := DecisionTools(loc, dir, decisions.ReadContext{Repository: s.Repository, PR: d.OverlayPR})
-	raw, _ := json.Marshal(value.Map{"directory": dir, "paths": []string{"src/a.go"}, "pr": "https://github.com/fork/r/pull/99"})
-	got, err := tools[0].Execute(ctx, raw)
-	if err != nil {
-		t.Fatal(err)
+	for _, tool := range tools {
+		if value.Obj(tool.InputSchema)["required"] != nil || !strings.Contains(tool.Description, "Omit directory") {
+			t.Fatal("bound tool requires an external checkout argument", tool.Name, tool.InputSchema)
+		}
 	}
-	ms := got.(value.Map)["matches"].([]decisions.Match)
-	if len(ms) != 1 || ms[0].ID != d.ID || ms[0].Applicability != "applicable" {
-		t.Fatal(got)
+	if !value.Equal(decisions.ToolSchema("search_decisions")["required"], []string{"directory"}) {
+		t.Fatal("standalone decision tool no longer requires a checkout")
+	}
+	query := value.Map{"paths": []string{"src/a.go"}, "pr": "https://github.com/fork/r/pull/99"}
+	for _, directory := range []value.Map{nil, {"directory": ""}, {"directory": "."}, {"directory": dir}} {
+		raw, _ := json.Marshal(value.Merge(query, directory))
+		got, err := tools[0].Execute(ctx, raw)
+		if err != nil {
+			t.Fatal(directory, err)
+		}
+		ms := got.(value.Map)["matches"].([]decisions.Match)
+		if len(ms) != 1 || ms[0].ID != d.ID || ms[0].Applicability != "applicable" {
+			t.Fatal(directory, got)
+		}
+	}
+	for _, directory := range []string{t.TempDir(), filepath.Dir(dir), ".github", "/"} {
+		raw, _ := json.Marshal(value.Merge(query, value.Map{"directory": directory}))
+		if _, err := tools[0].Execute(ctx, raw); err == nil || !strings.Contains(err.Error(), "restricted to the assigned repository") {
+			t.Fatal("accepted another checkout", directory, err)
+		}
 	}
 	c, _ := s.Read("")
-	raw, _ = json.Marshal(value.Map{"directory": dir, "id": d.ID, "snapshot": decisions.Snapshot(c)})
+	raw, _ := json.Marshal(value.Map{"id": d.ID, "snapshot": decisions.Snapshot(c)})
 	if _, err = tools[1].Execute(ctx, raw); err != nil {
 		t.Fatal(err)
 	}

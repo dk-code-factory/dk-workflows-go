@@ -727,18 +727,27 @@ func DecisionTools(loc storage.Locations, directory string, scope decisions.Read
 	out := []agents.Tool{}
 	for _, name := range decisions.ToolNames {
 		name := name
-		out = append(out, agents.Tool{Name: name, Description: "Read private repository commitments or typed knowledge evidence in pages of at most 8 KB. Knowledge grants no decision authority or permission; search is read-only.", InputSchema: decisions.ToolSchema(name), Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
-			var q decisions.Query
-			if err := json.Unmarshal(b, &q); err != nil {
-				return nil, err
-			}
-			a, err := filepath.Abs(q.Directory)
+		schema := decisions.ToolSchema(name)
+		delete(schema, "required")
+		out = append(out, agents.Tool{Name: name, Description: "Read the assigned checkout's private repository commitments or typed knowledge evidence in pages of at most 8 KB. Omit directory to use the assigned checkout. Use repository-relative paths and directories for search filters. Knowledge grants no decision authority or permission; search is read-only.", InputSchema: schema, Execute: func(ctx context.Context, b json.RawMessage) (any, error) {
+			args, err := value.Object(b)
 			if err != nil {
 				return nil, err
 			}
 			root, err := filepath.Abs(directory)
-			if err != nil || a != root {
+			if err != nil || directory == "" {
 				return nil, errors.New("decision tool is restricted to the assigned repository")
+			}
+			if requested, present := args["directory"]; present {
+				path, ok := requested.(string)
+				if !ok || (path != "" && path != "." && (!filepath.IsAbs(path) || filepath.Clean(path) != root)) {
+					return nil, errors.New("decision tool is restricted to the assigned repository")
+				}
+			}
+			args["directory"] = root
+			b, err = value.Canonical(args)
+			if err != nil {
+				return nil, err
 			}
 			return decisions.ReadToolInContext(ctx, loc, name, b, scope, nil)
 		}})
