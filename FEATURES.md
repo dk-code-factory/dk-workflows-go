@@ -64,8 +64,10 @@ a named Go test failure under a current and then withdrawn declaration. The
 Go integration broker also verified scoped documentation changes and connector
 credential revocation against HTTPS fixture services. The Claude source-only
 workflow verified the original reviews, selective document refresh on the same
-workflow ID and scoped connector revocation. Managed publication recovery
-remains unverified, and the isolated Codex runtime still requires sign-in.
+workflow ID and scoped connector revocation. Claude and Codex each passed the
+restricted assignment and targeted Go test. Both managed runs recovered their
+original drafts after interruption, passed CI on the repaired heads and marked
+the original PRs ready.
 [Live verification inventory](https://github.com/dk-code-factory/dk-workflows-go/blob/main/scripts/live-fixture/README.md#verification-inventory)
 
 ## Bundled skills
