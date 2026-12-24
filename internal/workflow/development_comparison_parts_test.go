@@ -274,8 +274,26 @@ func TestManagedSplitSelectionRetryKeepsBothAcceptedComparisonReceipts(t *testin
 		comparisonHash = hash
 		reader := validationTool(t, request.Agent.Tools, "read_assigned_alternatives_report")
 		raw, err := reader.Execute(ctx, []byte(`{"report":"comparison","offset":0}`))
-		if err != nil || value.Obj(raw)["report_sha256"] != comparisonHash {
+		if err != nil || value.Obj(raw)["report_sha256"] != comparisonHash || value.Obj(raw)["representation"] != "selection_evidence" {
 			return fmt.Errorf("selector could not read its exact comparison evidence: %v", err)
+		}
+		decisions := validationTool(t, request.Agent.Tools, "read_assigned_decision")
+		excerpt, err := decisions.Execute(ctx, []byte(`{"kind":"decision","id":"decision-00","offset":0}`))
+		if err != nil || value.Obj(excerpt)["representation"] != "decision_rationale" {
+			return fmt.Errorf("selector did not receive the focused decision default: %v", err)
+		}
+		full, err := decisions.Execute(ctx, []byte(`{"kind":"decision","id":"decision-00","offset":0,"raw":true}`))
+		page := value.Obj(full)
+		if err != nil || page["sha256"] != value.Obj(excerpt)["record_sha256"] ||
+			page["sha256"] != value.Hash([]byte(value.String(page["data"]))) {
+			return fmt.Errorf("selector lost access to the exact captured decision: %v", err)
+		}
+		proof, err := decisions.Execute(ctx, []byte(`{"kind":"proof","id":"fixture-proof","offset":0}`))
+		if err != nil || value.Obj(proof)["data"] != "Zml4dHVyZSBiZWhhdmlvcg==" {
+			return fmt.Errorf("selector lost access to its exact captured source: %v", err)
+		}
+		if _, err := decisions.Execute(ctx, []byte(`{"kind":"decision","id":"decision-11","offset":0}`)); err == nil {
+			return errors.New("selector received a decision outside its source scope")
 		}
 		return nil
 	}
@@ -499,6 +517,8 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 		{name: "fresh-codex", provider: agents.Codex, new: true},
 		{name: "retained-split-codex", provider: agents.Codex, retainedSplit: true},
 		{name: "retained-evidence-only-codex", provider: agents.Codex, retainedSplit: true, retainedDecisionRead: comparisonDecisionReadVersion},
+		{name: "retained-options-codex", provider: agents.Codex, retainedSplit: true, retainedDecisionRead: comparisonOptionDecisionReadVersion},
+		{name: "retained-selection-codex", provider: agents.Codex, retainedSplit: true, retainedDecisionRead: comparisonSelectionDecisionReadVersion},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			t.Parallel()
@@ -558,7 +578,7 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 				pin, hasPin := values[comparisonDecisionReadControl]
 				wantRead := fixture.retainedDecisionRead
 				if fixture.new && w.Provider == agents.Codex {
-					wantRead = comparisonOptionDecisionReadVersion
+					wantRead = comparisonSelectionDecisionReadVersion
 				}
 				if hasPin != (wantRead != 0) || hasPin && !value.Equal(pin, wantRead) {
 					return errors.New("reopened assignment changed its comparison decision read")
@@ -568,11 +588,29 @@ func TestDevelopmentComparisonProtocolKeepsLegacyAssessment(t *testing.T) {
 					decisionDelivery: &decisionAssignmentDelivery{}, focusedDecisionRead: value.Int(pin)}
 				for _, phase := range []string{comparisonOptionsPart, comparisonEvidencePart} {
 					leaf.comparisonPart = phase
-					wantFocused := wantRead == comparisonOptionDecisionReadVersion || wantRead == comparisonDecisionReadVersion && phase == comparisonEvidencePart
+					wantFocused := wantRead == comparisonSelectionDecisionReadVersion || wantRead == comparisonOptionDecisionReadVersion ||
+						wantRead == comparisonDecisionReadVersion && phase == comparisonEvidencePart
 					if got := w.ExecutionIdentity(leaf, "fixture")["development_comparison_decision_read"]; (got != nil) != wantFocused ||
 						wantFocused && !value.Equal(got, comparisonDecisionReadVersion) {
 						return errors.New("comparison read pin changed the wrong leaf identity")
 					}
+				}
+				leaf.BehaviorRole = "selection"
+				leaf.splitComparisonSelection = true
+				wantSelection := wantRead == comparisonSelectionDecisionReadVersion
+				identity := w.ExecutionIdentity(leaf, "fixture")
+				if got := identity["development_selection_decision_read"]; (got != nil) != wantSelection ||
+					wantSelection && !value.Equal(got, comparisonSelectionDecisionReadVersion) ||
+					identity["development_comparison_decision_read"] != nil {
+					return errors.New("wrong automatic decision-reader selection identity")
+				}
+				leaf.retainedCompletionCheck = true
+				if got := w.ExecutionIdentity(leaf, "fixture")["development_selection_decision_read"]; !value.Equal(got, identity["development_selection_decision_read"]) {
+					return errors.New("retained completion changed its selection decision reader")
+				}
+				leaf.Inputs = value.Map{"answer": value.Map{"user_source": "issue:7"}}
+				if w.ExecutionIdentity(leaf, "fixture")["development_selection_decision_read"] != nil {
+					return errors.New("sourced resolution inherited the automatic decision reader")
 				}
 				if value.String(values[comparisonChecklistControl]) != want {
 					return errors.New("reopened assignment changed its option checklist format")

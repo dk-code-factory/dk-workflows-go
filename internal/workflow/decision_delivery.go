@@ -22,10 +22,16 @@ func focusedComparisonDecisionRead(request Request, provider agents.Provider) bo
 	case comparisonEvidencePart:
 		return validComparisonDecisionReadVersion(request.focusedDecisionRead)
 	case comparisonOptionsPart:
-		return request.focusedDecisionRead == comparisonOptionDecisionReadVersion
+		return request.focusedDecisionRead == comparisonOptionDecisionReadVersion ||
+			request.focusedDecisionRead == comparisonSelectionDecisionReadVersion
 	default:
 		return false
 	}
+}
+
+func focusedSelectionDecisionRead(request Request, provider agents.Provider) bool {
+	return provider == agents.Codex && request.focusedDecisionRead == comparisonSelectionDecisionReadVersion &&
+		boundedDevelopmentSelection(request) && selectionDeliveryVersion(request) == splitComparisonSelectionDeliveryVersion
 }
 
 type decisionAssignmentDelivery struct {
@@ -96,7 +102,7 @@ func (d *decisionAssignmentDelivery) prepare(request Request, cfg *agents.AgentC
 		inputs["primary_assignment"] = primary
 	}
 	payload["inputs"] = inputs
-	focused := focusedComparisonDecisionRead(request, cfg.Provider)
+	focused := focusedComparisonDecisionRead(request, cfg.Provider) || focusedSelectionDecisionRead(request, cfg.Provider)
 	tool := d.readTool(records, sourcePaths(request), focused)
 	for _, existing := range cfg.Tools {
 		if existing.Name == tool.Name {

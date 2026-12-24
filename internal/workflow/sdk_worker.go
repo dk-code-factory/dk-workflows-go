@@ -100,6 +100,9 @@ func (w *SDKWorker) ExecutionIdentity(request Request, contract string) value.Ma
 	}
 	if boundedDevelopmentSelection(request) {
 		identity["development_selection_delivery"] = selectionDeliveryVersion(request)
+		if focusedSelectionDecisionRead(request, provider) {
+			identity["development_selection_decision_read"] = comparisonSelectionDecisionReadVersion
+		}
 	}
 	if usesBoundedDevelopmentComparison(request, provider) {
 		identity["development_comparison_delivery"] = developmentComparisonDeliveryVersion
