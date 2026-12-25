@@ -221,6 +221,12 @@ func ResolveExisting(path string) (string, error) {
 		if !errors.Is(e, os.ErrNotExist) {
 			return "", e
 		}
+		// Only genuinely absent entries belong to the unresolved suffix.
+		if _, err := os.Lstat(p); err == nil {
+			return "", fmt.Errorf("cannot resolve existing path %q", p)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
 		parent := filepath.Dir(p)
 		if parent == p {
 			return "", e
@@ -386,11 +392,10 @@ func TryLockRegularFile(f *os.File) error {
 // OpenLockedRegular opens an existing non-symlink inode and locks it without
 // waiting. Callers must compare its identity/content with their retained proof.
 func OpenLockedRegular(path string) (*os.File, error) {
-	fd, e := syscall.Open(path, syscall.O_RDWR|syscall.O_NOFOLLOW, 0)
+	f, e := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if e != nil {
 		return nil, e
 	}
-	f := os.NewFile(uintptr(fd), path)
 	if e = TryLockRegularFile(f); e != nil {
 		_ = f.Close()
 		return nil, e

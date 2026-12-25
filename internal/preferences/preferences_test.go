@@ -79,3 +79,17 @@ func TestScopeGlobsAndForeignOwners(t *testing.T) {
 		t.Fatal("foreign preference admitted")
 	}
 }
+
+func TestPrepareRequiresChangesObject(t *testing.T) {
+	t.Parallel()
+	s, err := New(storage.Locations{Home: t.TempDir()}, "", "remote:github.com/o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proposal, err := s.Prepare(nil); err == nil || proposal != nil {
+		t.Fatal("missing changes produced a proposal", proposal, err)
+	}
+	if _, err := s.Prepare(value.Map{}); err != nil {
+		t.Fatal("explicit empty object should remain a no-op", err)
+	}
+}

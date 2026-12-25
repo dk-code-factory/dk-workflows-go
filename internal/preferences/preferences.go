@@ -294,6 +294,9 @@ func (s Store) apply(m, changes value.Map) ([]any, []any, error) {
 	return sortedRecords(records), reused, nil
 }
 func (s Store) Prepare(changes value.Map) (value.Map, error) {
+	if changes == nil {
+		return nil, errors.New("changes must be an object")
+	}
 	m, e := s.Read()
 	if e != nil {
 		return nil, e
