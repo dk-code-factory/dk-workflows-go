@@ -306,3 +306,60 @@ func TestRoundWaitRetainsExtensionAndSupersededHeadHistory(t *testing.T) {
 		t.Fatal("returning head reset exhausted observation", o.Current, old)
 	}
 }
+
+func TestRoundKeepsExternalCheckSourcesAcrossRestart(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	head := strings.Repeat("a", 40)
+	open := func() *Observation {
+		t.Helper()
+		o, err := Open(loc, "", "https://github.com/o/r/pull/1", head, Options{Timeout: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(o.Close)
+		return o
+	}
+	check := func(app int, bucket string) value.Map {
+		return value.Map{"name": "build", "app_id": app, "bucket": bucket}
+	}
+	update := func(o *Observation, state string, checks ...any) {
+		t.Helper()
+		if _, err := o.Update(value.Map{"head": head, "round_version": 1, "result": state, "checks": checks}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := open()
+	update(o, "pending", check(11, "pending"))
+	o.Close()
+	o = open()
+	update(o, "success", check(22, "pass"))
+	if o.RepairAllowed() {
+		t.Fatal("unrelated app cleared the missing check")
+	}
+	update(o, "success", check(22, "pass"), check(11, "pass"))
+	if !o.RepairAllowed() {
+		t.Fatal("both checks should release the gate")
+	}
+}
+
+func TestLegacyRoundUsesOriginalSourceOnly(t *testing.T) {
+	t.Parallel()
+	for _, missing := range []bool{false, true} {
+		t.Run(map[bool]string{true: "missing", false: "available"}[missing], func(t *testing.T) {
+			t.Parallel()
+			legacy := value.Map{"version": 1, "required": value.Map{"check:<nil>:build": true}, "attempts": value.Map{}}
+			snapshot := func(app int) value.Map {
+				return value.Map{"result": "success", "round_version": 1, "checks": []any{value.Map{"name": "build", "app_id": app, "bucket": "pass"}}}
+			}
+			o := Observation{Current: value.Map{"round": legacy}}
+			if !missing {
+				o.Current["last_result"] = snapshot(11)
+			}
+			err := o.updateRound(snapshot(22))
+			if (err != nil) != missing || o.RepairAllowed() || !value.Equal(legacy["version"], 1) {
+				t.Fatal(err, o.Current)
+			}
+		})
+	}
+}
