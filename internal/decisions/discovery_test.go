@@ -115,3 +115,22 @@ func TestDiscoveryRejectsConflictingDuplicateBeforeRecording(t *testing.T) {
 		t.Fatal("candidate identity collision ignored", err)
 	}
 }
+
+func TestRepeatedQuestionKeepsSourcedSettlement(t *testing.T) {
+	t.Parallel()
+	q := Question{Kind: "contradiction", Text: "Which selection?", Decisions: []string{"first"}, Proofs: []string{"proof"}}
+	c := Catalog{}
+	id := retainQuestion(&c, "", "maintenance-one", q)
+	stored := &c.Coverage.Questions[0]
+	stored.Disposition = "sourced_revision"
+	stored.Proofs = append(stored.Proofs, "decision:second")
+	if got := retainQuestion(&c, "", id, q); got != id || len(c.Coverage.Questions) != 1 || c.Coverage.Questions[0].Disposition != "sourced_revision" {
+		t.Fatal("replay reopened a settled question", c.Coverage.Questions)
+	}
+	q.Proofs = nil
+	distinct := retainQuestion(&c, "", id, q)
+	q.Proofs = []string{}
+	if got := retainQuestion(&c, "", id, q); got != distinct || len(c.Coverage.Questions) != 2 {
+		t.Fatal("empty proof list generated another question", c.Coverage.Questions)
+	}
+}

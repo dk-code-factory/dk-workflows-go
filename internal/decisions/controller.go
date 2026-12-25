@@ -659,6 +659,9 @@ func retainQuestion(c *Catalog, owner, base string, proposed Question) string {
 	contextID := owner
 	if contextID == "" {
 		contextID = base
+		// Missing and explicitly empty link lists compare equal below.
+		q.Decisions = append([]string{}, q.Decisions...)
+		q.Proofs = append([]string{}, q.Proofs...)
 	}
 	distinct := "q-" + value.MustDigest([]any{contextID, q.Kind, q.Text, q.Decisions, q.Proofs})
 	for _, retained := range c.Coverage.Questions {
@@ -668,6 +671,11 @@ func retainQuestion(c *Catalog, owner, base string, proposed Question) string {
 		retainedLinks := slices.Clone(retained.Decisions)
 		slices.Sort(retainedLinks)
 		retainedProofs := slices.Clone(retained.Proofs)
+		// A sourced settlement appends the resolver after the original
+		// proof list. It is not part of the reported question's identity.
+		if n := len(retainedProofs); retained.Disposition == "sourced_revision" && n > 0 && strings.HasPrefix(retainedProofs[n-1], "decision:") {
+			retainedProofs = retainedProofs[:n-1]
+		}
 		slices.Sort(retainedProofs)
 		if retained.Kind == q.Kind && retained.Text == q.Text &&
 			slices.Equal(slices.Compact(retainedLinks), q.Decisions) &&

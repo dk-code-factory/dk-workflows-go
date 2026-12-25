@@ -300,6 +300,12 @@ func TestGitHubSourceFitsEncodedPage(t *testing.T) {
 		if body[0] == 'a' && text != body {
 			t.Fatal("unnecessary truncation")
 		}
+		if len(text) < len(body) {
+			body = body[:len(body)-1] + "!"
+			if _, err := b.ReadCurrent(t.Context(), pin, "reviewer"); statusOf(err) != Drifted {
+				t.Fatal("edit beyond the shortened preview was not detected", err)
+			}
+		}
 		title = strings.Repeat("x", SourcePageBytes)
 		if _, err = b.Observe(t.Context(), req, "reviewer"); statusOf(err) != Unavailable {
 			t.Fatal("unbounded metadata accepted", err)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -74,6 +75,7 @@ type Observation struct {
 type result struct {
 	identity value.Map
 	source   value.Map
+	preview  value.Map
 	document decisions.DocumentationCapture
 }
 
@@ -216,7 +218,7 @@ func (b Broker) ReadCurrent(ctx context.Context, proof Observation, role string)
 	if observed(proof.Requirement, result) != proof {
 		return nil, accessError(proof.Requirement, Drifted, "source or access identity changed; refresh the affected task")
 	}
-	return result.source, nil
+	return result.preview, nil
 }
 
 func (b Broker) ReadDocumentation(ctx context.Context, proof Observation, role string, offset int) (value.Map, error) {
@@ -276,7 +278,10 @@ func (b Broker) read(ctx context.Context, req config.IntegrationRequirement, rol
 	if err != nil {
 		return result{}, err
 	}
-	if !fitSourcePage(data.source) {
+	// Bind the observation to the provider's original bounded source,
+	// including any tail omitted only to fit the encoded tool page.
+	data.preview = maps.Clone(data.source)
+	if !fitSourcePage(data.preview) {
 		return result{}, accessError(req, Unavailable, "source exceeds the bounded read size")
 	}
 	return data, nil
