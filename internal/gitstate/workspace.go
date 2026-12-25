@@ -838,6 +838,11 @@ func inspectWorkspace(ctx context.Context, dir string, modes *WorkspaceSnapshot)
 	for p, state := range s.Files {
 		path := filepath.Join(dir, filepath.FromSlash(p))
 		parent, err := storage.ResolveExisting(filepath.Dir(path))
+		if storage.IsNotDirectory(err) {
+			// A regular file may now obscure indexed descendants. Verify
+			// the nearest existing ancestor before accepting a missing path.
+			parent, err = integrationPhysicalParent(filepath.Dir(path))
+		}
 		if err != nil {
 			return s, err
 		}
@@ -849,7 +854,7 @@ func inspectWorkspace(ctx context.Context, dir string, modes *WorkspaceSnapshot)
 			return s, errors.New("workspace file escapes checkout")
 		}
 		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || storage.IsNotDirectory(err) {
 			state.Kind = "missing"
 			s.Files[p] = state
 			continue

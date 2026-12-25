@@ -132,10 +132,15 @@ func (w *Workspace) commitIndexPath(hash string) string {
 func (w *Workspace) retainCommitIndex(raw []byte) (string, error) {
 	h := value.Hash(raw)
 	p := w.commitIndexPath(h)
-	if e := os.MkdirAll(filepath.Dir(p), 0700); e != nil {
+	if existing, _, e := readCommitIndex(p); e == nil {
+		if !bytes.Equal(existing, raw) {
+			return "", errors.New("damaged retained commit index")
+		}
+		return h, nil
+	} else if !errors.Is(e, os.ErrNotExist) {
 		return "", e
 	}
-	if e := os.WriteFile(p, raw, 0600); e != nil {
+	if e := storage.Atomic(p, raw); e != nil {
 		return "", e
 	}
 	return h, nil
@@ -163,10 +168,17 @@ func (w *Workspace) commitOwnedPaths(ctx context.Context, r workspaceRecord, bef
 	if e != nil {
 		return nil, e
 	}
+	protected, e := w.protectedForeignPaths(ctx, r)
+	if e != nil {
+		return nil, e
+	}
 	paths := []string{}
+owned:
 	for _, p := range r.Owned {
-		if e = w.checkSourceOwnership(ctx, r, []string{p}); e != nil {
-			continue
+		for foreign := range protected {
+			if integrationPathsOverlap(p, foreign) {
+				continue owned
+			}
 		}
 		s := before.Files[p]
 		f, e := integrationFileState(ctx, r.Directory, tree[p])

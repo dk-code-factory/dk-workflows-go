@@ -390,7 +390,10 @@ func (r *Runtime) commitAction(ctx context.Context, request Request, scope gitst
 				c.AfterMode = 0755
 			}
 		}
-		if c.Before == c.After && c.BeforeMode != c.AfterMode {
+		if c.Before == c.After {
+			if c.BeforeMode == c.AfterMode {
+				continue
+			}
 			c.Kind = "mode"
 		}
 		changes = append(changes, c)

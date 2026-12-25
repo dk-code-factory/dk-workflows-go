@@ -658,3 +658,38 @@ func TestSourceChangesRejectsInvalidRenameOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkspaceDirectoryReplacedByFile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir, git := seriesFixture(t)
+	paths := []string{"parent/direct", "parent/nested/deep"}
+	for _, path := range paths {
+		writeWorkspace(t, filepath.Join(dir, path), "original\n")
+	}
+	git("add", ".")
+	git("commit", "--quiet", "-m", "Add tracked descendants")
+	parent := filepath.Join(dir, "parent")
+	if err := os.Rename(parent, filepath.Join(dir, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspace(t, parent, "replacement\n")
+	snapshot, err := InspectWorkspace(ctx, dir)
+	if err != nil || snapshot.Files["parent"].Kind != "file" {
+		t.Fatal("replacement file missing", err)
+	}
+	for _, path := range paths {
+		if state := snapshot.Files[path]; state.Kind != "missing" || len(state.Index) != 1 {
+			t.Fatal(path, state)
+		}
+	}
+	if err := os.Rename(parent, filepath.Join(dir, "other")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other", parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectWorkspace(ctx, dir); err == nil {
+		t.Fatal("symlink parent was treated as a missing directory")
+	}
+}
