@@ -698,7 +698,7 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 		if info, e := os.Lstat(filepath.Join(r.Directory, p)); e == nil && info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
 			return plan, errors.New("integration effects cannot replace special permission modes")
 		}
-		if original[p].Mode == "120000" || working[p].Mode == "120000" {
+		if original[p].Mode == "120000" || next[p].Mode == "120000" || working[p].Mode == "120000" || index[p].Mode == "120000" {
 			return plan, fmt.Errorf("integration requires scoped symlink reconciliation for %s", p)
 		}
 		if foreign[p] || (!owned[p] && (before.Staged[p] != "" || before.Files[p].Kind == "file" && original[p].Blob == "")) {
@@ -722,22 +722,23 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 		if e != nil {
 			return plan, e
 		}
-		if before.Files[p].Mode != nil && state.Kind == "file" {
-			mode := *before.Files[p].Mode
-			if state.Executable != before.Files[p].Executable {
+		if state.Kind == "file" {
+			// A clean target or working merge can still change executable
+			// status after a repair supplied the ordinary permissions.
+			mode := integrationMode(working[p])
+			if before.Files[p].Mode != nil {
+				mode = *before.Files[p].Mode
+			}
+			if repaired := workingModes[p]; repaired != 0 {
+				mode = repaired
+			}
+			if state.Executable != (mode&0100 != 0) {
 				if state.Executable {
 					mode |= 0111
 				} else {
 					mode &^= 0111
 				}
 			}
-			state.Mode = &mode
-		}
-		if state.Kind == "file" && state.Mode == nil {
-			mode := integrationMode(working[p])
-			state.Mode = &mode
-		}
-		if mode, ok := workingModes[p]; ok && state.Kind == "file" {
 			state.Mode = &mode
 		}
 		idx := index[p]

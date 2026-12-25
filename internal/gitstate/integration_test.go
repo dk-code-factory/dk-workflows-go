@@ -1562,3 +1562,100 @@ func TestIntegrationRecoveryWithChangedFilesAfterReceipt(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+func TestIntegrationReconcilesRepairModeWithLaterTarget(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	ours := integrationExternal(t, w, base, "a", "ours\n")
+	initial, err := w.PlanIntegration(ctx, integrationSource(ours, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.ApplyIntegration(ctx, initial.ID, integrationAllow, nil); err != nil {
+		t.Fatal(err)
+	}
+	head := integrationExternal(t, w, base, "a", "theirs\n")
+	gitWorkspace(t, w.source, "checkout", "--quiet", "--detach", base)
+	gitWorkspace(t, w.source, "update-index", "--chmod=+x", "a")
+	gitWorkspace(t, w.source, "-c", "user.name=Original", "-c", "user.email=original@example.invalid", "commit", "--quiet", "-m", "Make executable")
+	source := integrationSource(head, gitWorkspace(t, w.source, "rev-parse", "HEAD"))
+	plan, err := w.PlanIntegration(ctx, source)
+	var conflict *IntegrationConflictError
+	if !errors.As(err, &conflict) || plan.ConflictKind != "head" {
+		t.Fatal(plan.ConflictKind, err)
+	}
+	if err := w.ResolveIntegrationConflicts(ctx, plan.ID, []IntegrationResolution{{Path: "a", Content: "resolved\n", Mode: 0640, Evidence: value.Hash([]byte("head repair"))}}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err = w.PlanIntegration(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := plan.After.Files["a"]
+	if !state.Executable || state.Mode == nil || *state.Mode&0100 == 0 || *state.Mode&0666 != 0640 {
+		t.Fatal("later target and retained repair permissions disagree", state, filePermission(state))
+	}
+	if _, err = w.ApplyIntegration(ctx, plan.ID, integrationAllow, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Check(ctx, "editing"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "a")); err != nil || string(data) != "resolved\n" {
+		t.Fatal("repair content lost", err)
+	}
+}
+
+func TestIntegrationRejectsSymlinkInIndexOrMergedHead(t *testing.T) {
+	t.Parallel()
+	for _, layer := range []string{"index", "head"} {
+		t.Run(layer, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			w, dir, base := integrationFixture(t)
+			before := snapWorkspace(t, dir)
+			path := filepath.Join(dir, "a")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if layer == "index" {
+				// Git keeps the staged symlink at a when the regular file is
+				// renamed to c. Only the rename endpoint needs a resolution.
+				if err := os.Symlink("b", path); err != nil {
+					t.Fatal(err)
+				}
+				gitWorkspace(t, dir, "add", "a")
+				gitWorkspace(t, dir, "restore", "--source=HEAD", "--worktree", "a")
+				gitWorkspace(t, w.source, "mv", "a", "c")
+			} else {
+				// A regular working resolution must not hide a symlink at HEAD.
+				gitWorkspace(t, w.source, "rm", "a")
+				if err := os.Symlink("b", filepath.Join(w.source, "a")); err != nil {
+					t.Fatal(err)
+				}
+				gitWorkspace(t, w.source, "add", "a")
+			}
+			after := snapWorkspace(t, dir)
+			if err := w.AcceptOwned(ctx, before, after, []string{"a"}); err != nil {
+				t.Fatal(err)
+			}
+			gitWorkspace(t, w.source, "-c", "user.name=Original", "-c", "user.email=original@example.invalid", "commit", "--quiet", "-m", "Change path")
+			source := integrationSource(gitWorkspace(t, w.source, "rev-parse", "HEAD"), base)
+			plan, err := w.PlanIntegration(ctx, source)
+			var conflict *IntegrationConflictError
+			if !errors.As(err, &conflict) || len(plan.Conflicts) != 1 {
+				t.Fatal("expected conflict", plan.Conflicts, err)
+			}
+			if err = w.ResolveIntegrationConflicts(ctx, plan.ID, []IntegrationResolution{{Path: plan.Conflicts[0].Path, Content: "a\n", Mode: 0644, Evidence: value.Hash([]byte("repair"))}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = w.PlanIntegration(ctx, source); err == nil || !strings.Contains(err.Error(), "symlink") {
+				t.Fatal("unhandled symlink reached preparation", err)
+			}
+			if !value.Equal(after, snapWorkspace(t, dir)) {
+				t.Fatal("changed checkout during planning")
+			}
+		})
+	}
+}
