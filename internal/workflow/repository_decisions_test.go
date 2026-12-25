@@ -2175,6 +2175,9 @@ func TestDecisionInvestigationRejectsUnusableReportsBeforeRetention(t *testing.T
 			t.Fatal(phase, "accepted whitespace-only rationale")
 		}
 	}
+	if err := validateInvestigationReport(s, "maintenance", nil, value.Map{"candidates": []any{}, "questions": []any{value.Map{"kind": "scope", "text": "Which path?"}}}); err != nil {
+		t.Fatal("valid maintenance question rejected", err)
+	}
 	for _, question := range []any{false, value.Map{"text": ""}} {
 		if err := validateInvestigationReport(s, "maintenance", nil, value.Map{"candidates": []any{}, "questions": []any{question}}); err == nil {
 			t.Fatal("accepted malformed maintenance question", question)

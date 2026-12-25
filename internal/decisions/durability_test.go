@@ -350,6 +350,10 @@ func TestOnlyCurrentRepositoryReplacementSettlesContradiction(t *testing.T) {
 				t.Fatal("wrong active commitment", first)
 			}
 			r.Worker = &fixtureInvestigator{calls: map[string]int{}}
+			before, err := s.Read("")
+			if err != nil {
+				t.Fatal(err)
+			}
 			c, err := r.Bootstrap(t.Context(), "HEAD")
 			q := c.Coverage.Questions[0]
 			if state == "current" {
@@ -358,6 +362,8 @@ func TestOnlyCurrentRepositoryReplacementSettlesContradiction(t *testing.T) {
 				}
 			} else if err == nil || !strings.Contains(err.Error(), "unresolved decision question") || q.Disposition != "" {
 				t.Fatal("invalid global settlement", q, err)
+			} else if c.Generation != before.Generation {
+				t.Fatal("retry changed the catalog without resolving a question")
 			}
 		})
 	}

@@ -519,8 +519,8 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 	}
 	for n := range c.Coverage.Questions {
 		q := c.Coverage.Questions[n]
-		// ResolveQuestion can commit while the investigator runs. Apply all
-		// automated dispositions to a still-open question under the store lock.
+		// Question positions are append-only. ResolveQuestion can commit while
+		// the investigator runs, so check the disposition under the store lock.
 		updateOpen := func(apply func(*Catalog, *Question)) error {
 			var e error
 			c, e = r.Store.Update(ctx, "", func(c *Catalog) error {
@@ -536,20 +536,27 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			return e
 		}
 		if q.Disposition == "" && q.Kind == "contradiction" {
-			if err := updateOpen(func(c *Catalog, v *Question) {
-				for _, h := range c.Decisions {
-					d := h[len(h)-1]
-					if settlesQuestion(*c, d, *v, r.Store.Policy) {
-						v.Disposition = "sourced_revision"
-						v.Answer = d.SupersessionQuote
-						v.Source = d.SupersessionSource
-						v.Scope = &d.Scope
-						v.Proofs = append(v.Proofs, "decision:"+d.ID)
-						break
-					}
+			for id, h := range c.Decisions {
+				// Avoid writing a snapshot on each retry of an unresolved
+				// contradiction. Recheck any match against the live catalog.
+				if !settlesQuestion(c, h[len(h)-1], q, r.Store.Policy) {
+					continue
 				}
-			}); err != nil {
-				return c, err
+				if err := updateOpen(func(c *Catalog, v *Question) {
+					history := c.Decisions[id]
+					d := history[len(history)-1]
+					if !settlesQuestion(*c, d, *v, r.Store.Policy) {
+						return
+					}
+					v.Disposition = "sourced_revision"
+					v.Answer = d.SupersessionQuote
+					v.Source = d.SupersessionSource
+					v.Scope = &d.Scope
+					v.Proofs = append(v.Proofs, "decision:"+id)
+				}); err != nil {
+					return c, err
+				}
+				break
 			}
 		}
 		if q.Disposition != "" {

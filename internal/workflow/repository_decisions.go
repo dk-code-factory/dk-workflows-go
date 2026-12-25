@@ -509,6 +509,11 @@ func validateInvestigationReport(store *decisions.Store, phase string, input, re
 			if q.Text == "" {
 				return errors.New("investigation question requires nonempty text")
 			}
+			// Maintenance accepts descriptive question kinds. Only candidate
+			// review phases restrict the kind to a closed set.
+			if phase == "maintenance" {
+				continue
+			}
 			switch q.Kind {
 			case "", "contradiction", "intent", "boundary":
 			default:

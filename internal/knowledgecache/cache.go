@@ -202,16 +202,22 @@ func Open(ctx context.Context, directory, repository string, selected value.Map)
 	if err = h.catalog.Start(ctx); err != nil {
 		return nil, err
 	}
-	// Remove expired receipts and unreferenced evidence from previous builds.
-	// The SDK retains live pins and in-flight builds across catalogs.
-	if _, err = h.catalog.Collect(ctx); err != nil {
-		return nil, err
-	}
 	i, err := pipeline.For(d.key)
 	if err != nil {
 		return nil, err
 	}
 	h.access, err = openReader(ctx, i.OpenAccess, d.key)
+	// Ordinary admissions already evict unpinned builds. Only scan the
+	// whole catalog for expired receipts if the budget still blocks a read.
+	if errors.Is(err, data.ErrLimit) && ctx.Err() == nil {
+		report, collectErr := h.catalog.Collect(ctx)
+		if collectErr != nil {
+			return nil, errors.Join(err, collectErr)
+		}
+		if report.BytesReclaimed > 0 {
+			h.access, err = openReader(ctx, i.OpenAccess, d.key)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +326,7 @@ func (d *Descriptor) spec() (data.PipelineSpec[key, entry], error) {
 		Retention: &data.RetentionPolicy{
 			Snapshots: data.SnapshotRetention{KeepLast: 1, IdleTTL: 7 * 24 * time.Hour, Eviction: data.LeastRecentlyUsed},
 			Sources:   data.SourceRetention{EvidenceMode: data.CapturedEvidence, UnreferencedTTL: time.Hour},
-			History:   data.HistoryRetention{RejectedProposalTTL: time.Hour, RunDetailsTTL: time.Hour, DecisionTTL: time.Hour},
+			History:   data.HistoryRetention{RejectedProposalTTL: time.Hour, RunDetailsTTL: 14 * 24 * time.Hour, DecisionTTL: time.Hour},
 			Pins:      data.PinPolicy{LeaseDuration: time.Minute, RenewEvery: 20 * time.Second},
 			Budget:    data.RetentionBudget{MaxBytes: 16 << 20, OnFull: data.RejectGrowth},
 		},
