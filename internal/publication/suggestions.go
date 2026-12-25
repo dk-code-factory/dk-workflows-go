@@ -314,11 +314,11 @@ func (p SuggestionPublisher) Send(ctx context.Context, operation value.Map) (any
 	}
 	request, expected, err := suggestionRecord(operation)
 	if err != nil {
-		return nil, err
+		return nil, BeforeDispatch(err)
 	}
 	// Also protect direct adapter callers; the journal rechecks before pending.
 	if err = p.Check(ctx, operation, false); err != nil {
-		return nil, err
+		return nil, BeforeDispatch(err)
 	}
 	additions := []any{}
 	for _, item := range value.List(request["changes"]) {

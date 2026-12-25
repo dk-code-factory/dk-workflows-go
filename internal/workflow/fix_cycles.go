@@ -727,7 +727,7 @@ func (r *Runtime) reconcileFixPublication(ctx context.Context, request Request, 
 	if err = gitstate.VerifyPreparedCommit(ctx, r.Directory, plan); err != nil {
 		return false, err
 	}
-	if operation["status"] == "prepared" {
+	if unsentRepair(operation) {
 		pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
 		if err != nil {
 			return false, err
@@ -737,7 +737,7 @@ func (r *Runtime) reconcileFixPublication(ctx context.Context, request Request, 
 			return false, err
 		}
 		if head == plan.After.Head && value.Equal(integrationExpected(pin), intent["expected"]) {
-			return false, nil // Exact original unsent preparation can dispatch.
+			return false, nil // Resume the exact unsent repair through publishRepair.
 		}
 	}
 	if operation["status"] == "pending" || operation["status"] == "verified" {

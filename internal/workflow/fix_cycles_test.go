@@ -69,7 +69,7 @@ func TestFixCyclesPublishesBeforeNextSelectedSourceOwner(t *testing.T) {
 
 func TestFixCyclesFindingAfterSelectedEditReachesRepair(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"local", "ci", "ci-interrupted"} {
+	for _, mode := range []string{"local", "ci", "ci-interrupted", "ci-stopped"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			testFixCyclesFindingAfterSelectedEdit(t, mode)
@@ -79,7 +79,11 @@ func TestFixCyclesFindingAfterSelectedEditReachesRepair(t *testing.T) {
 
 func testFixCyclesFindingAfterSelectedEdit(t *testing.T, mode string) {
 	t.Helper()
-	interrupt := mode == "ci-interrupted"
+	phaseToStop := "after-fix-repair-preparation"
+	if mode == "ci-stopped" {
+		phaseToStop = "before-ci-repair-push"
+	}
+	interrupt := mode == "ci-interrupted" || mode == "ci-stopped"
 	if interrupt {
 		mode = "ci"
 	}
@@ -103,7 +107,7 @@ func testFixCyclesFindingAfterSelectedEdit(t *testing.T, mode string) {
 	if interrupt {
 		x.f.beforeDevelop = func(r *Runtime) {
 			r.integrationFault = func(phase string) error {
-				if phase == "after-fix-repair-preparation" && !interrupted {
+				if phase == phaseToStop && !interrupted {
 					interrupted = true
 					return errors.New("interrupt selected implementation's durable publication")
 				}

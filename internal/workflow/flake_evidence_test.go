@@ -669,3 +669,27 @@ func TestFlakeDiscoveryBoundsFailedIssuesAndProofs(t *testing.T) {
 		}
 	}
 }
+
+type failedFlakeWrite struct {
+	*decisions.Store
+	writes int
+}
+
+func (s *failedFlakeWrite) PutKnowledge(context.Context, string, decisions.Knowledge) (decisions.Catalog, error) {
+	s.writes++
+	return decisions.Catalog{}, context.Canceled
+}
+func TestFlakeDiscoveryPreservesWriteError(t *testing.T) {
+	t.Parallel()
+	r, store, _, _, data, old := newFlakeOverlayFixture(t)
+	c, err := newFlakeCollector(r.API, r.Repository, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := value.Obj(data["repos/o/r/issues/42"])
+	failing := &failedFlakeWrite{Store: store}
+	_, err = c.persist(context.Background(), failing, "", flakeDeclaration{Test: old.Flake.Test}, *old.Flake.Evidence, issue, time.Hour)
+	if !errors.Is(err, context.Canceled) || failing.writes != 1 {
+		t.Fatal("retried or masked cancellation", err, failing.writes)
+	}
+}

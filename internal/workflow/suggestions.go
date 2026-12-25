@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -126,7 +125,7 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 				candidate.Inputs[key] = consumed
 			}
 		}
-		candidate = r.bindActionGate(candidate)
+		candidate = r.bindActionGate(candidate, ctx)
 		boundaries := []string{"publication"}
 		if kind == "commit-suggestion" {
 			boundaries = []string{"commit", "push"}
@@ -144,7 +143,7 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 		return Outcome{ID: request.ID}, err
 	}
 	if (action == "suggestion-commit" || action == "suggestion-reconcile") && value.Text(value.Obj(result["receipt"])["commit"]) {
-		result, err = r.ValidateSuggestion(ctx, result)
+		result, err = r.validateSuggestion(ctx, request, result)
 	}
 	out := complete(request, value.Map{"suggestion": result})
 	if result["status"] == "web_session_required" || result["complete"] == false || err != nil {
@@ -157,17 +156,28 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 // exact-head CI controller. The commit receipt survives a failed/cancelled wait;
 // reconciling resumes observation without replaying the mutation or its budget.
 func (r *Runtime) ValidateSuggestion(ctx context.Context, result value.Map) (value.Map, error) {
+	return r.validateSuggestion(ctx, Request{}, result)
+}
+
+func (r *Runtime) validateSuggestion(ctx context.Context, parent Request, result value.Map) (value.Map, error) {
 	result = value.Clone(result).(value.Map)
 	commit := value.String(value.Obj(result["receipt"])["commit"])
 	if result["status"] != "verified" || commit == "" {
 		return result, errors.New("verified suggestion commit required before CI observation")
 	}
-	out, err := r.waitCI(ctx, Request{ID: "suggestion-ci", Invocation: config.Invocation{Skill: "dk-workflows:dk-ci"}, Inputs: value.Map{"head": commit}})
+	out, err := r.waitCI(ctx, suggestionCIRequest(parent, commit))
 	result["validation_result"], result["complete"] = out.Report, err == nil && out.Complete
 	if err != nil {
 		result["validation_error"] = err.Error()
 	}
 	return result, err
+}
+
+func suggestionCIRequest(parent Request, commit string) Request {
+	child := ciChild(parent, "suggestion-ci", "validation-controller", "", value.Map{"head": commit})
+	child.Invocation.Skill = "dk-workflows:dk-ci"
+	child.development = parent.development
+	return child
 }
 
 // Normalize raw and retained changes to the same immutable Git-blob identity.

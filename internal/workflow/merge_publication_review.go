@@ -61,7 +61,7 @@ func (r *Runtime) mergeReviewSource(ctx context.Context, request Request, approv
 func (r *Runtime) mergeReviewers() ([]config.Invocation, error) {
 	// Select the same configured reviewer stages as incoming review, excluding
 	// publication, approval and other side-effect stages from this read-only proof.
-	groups, _, err := r.Engine.Config.Plan(incomingReviewSkill, "tasks", r.Repository, r.Engine.Upstream, nil)
+	groups, review, err := r.Engine.Config.Plan(incomingReviewSkill, "tasks", r.Repository, r.Engine.Upstream, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -72,6 +72,15 @@ func (r *Runtime) mergeReviewers() ([]config.Invocation, error) {
 				selected, settings, err := r.Engine.Config.Plan(call.Skill, "reviewers", r.Repository, r.Engine.Upstream, call.Options)
 				if err != nil {
 					return nil, err
+				}
+				// Incoming review adds simplification to the first reviewer stage.
+				// Pin it as a read-only leaf so it participates in the same proof.
+				simplification := value.Obj(review.Options["simplification"])
+				if len(stages) == 0 && simplification["enabled"] == true {
+					selected, err = r.withMergeSimplification(selected, simplification["reviewer"])
+					if err != nil {
+						return nil, err
+					}
 				}
 				pinned := make([]any, 0, len(selected))
 				for _, batch := range selected {
@@ -97,6 +106,31 @@ func (r *Runtime) mergeReviewers() ([]config.Invocation, error) {
 		return nil, errors.New("merge requires a configured current-head reviewer stage")
 	}
 	return stages, nil
+}
+
+func (r *Runtime) withMergeSimplification(groups [][]config.Invocation, raw any) ([][]config.Invocation, error) {
+	extra, err := config.ParseInvocation(raw)
+	if err != nil {
+		return nil, err
+	}
+	extra, err = r.Engine.Config.Configured(extra, r.Repository, r.Engine.Upstream)
+	if err != nil {
+		return nil, err
+	}
+	extra, err = reviewerInvocation(extra)
+	if err != nil {
+		return nil, err
+	}
+	// An identical configured reviewer already supplies this coverage.
+	for _, group := range groups {
+		for _, reviewer := range group {
+			reviewer.Role = "reviewer"
+			if value.Equal(extra, reviewer) {
+				return groups, nil
+			}
+		}
+	}
+	return append(groups, []config.Invocation{extra}), nil
 }
 
 func validateMergeReviewer(engine *Engine, reviewer config.Invocation) error {

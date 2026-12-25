@@ -101,7 +101,7 @@ func (f *remoteAnswerFixture) call(_ context.Context, method, path string, input
 
 func TestDecisionAnswersPermitActualRemoteSuggestionCommitWithUnchangedCheckout(t *testing.T) {
 	t.Parallel()
-	for _, movement := range []string{"none", "head", "source", "blob", "mode", "local", "replacement", "post-effect-target"} {
+	for _, movement := range []string{"none", "head", "source", "blob", "mode", "local", "replacement", "post-effect-target", "integration"} {
 		t.Run(movement, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -164,6 +164,8 @@ func TestDecisionAnswersPermitActualRemoteSuggestionCommitWithUnchangedCheckout(
 				}
 			case "replacement":
 				request.Inputs = value.Map{"action": "suggestion-prepare", "head": fixture.head, "comment_id": 4902140698, "source_hash": snapshot["source_hash"], "reason": "Reviewed exact remote replacement", "message": "Fix tuple", "validation": "ci", "changes": []any{value.Map{"path": remoteAnswerPath, "before": fixture.before, "after": "different replacement\n"}}}
+			case "integration":
+				ctx = integrationContext(ctx, []integrationUse{{Role: "reviewer"}})
 			case "post-effect-target":
 				fixture.postDrift = true
 			}

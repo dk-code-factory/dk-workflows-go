@@ -217,6 +217,31 @@ func TestMergeReviewRetainsCleanIndependentVerification(t *testing.T) {
 			t.Fatal("repeated reusable clean review or independent verification", id, calls)
 		}
 	}
+	originalSettings, err := storage.Read(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := value.Merge(originalSettings, value.Map{"skill_defaults": value.Map{incomingReviewSkill: value.Map{"options": value.Map{
+		"simplification": value.Map{"enabled": true, "reviewer": value.Map{"skill": "dk-workflows:dk-plain-english", "required": true}},
+	}}}})
+	if err := storage.Write(settings, changed); err != nil {
+		t.Fatal(err)
+	}
+	extra, err := r.mergeReviewers()
+	if err != nil || len(extra) != 1 {
+		t.Fatal(extra, err)
+	}
+	groups, err := config.Groups(extra[0].Options["reviewers"])
+	if err != nil || len(groups) != 2 || groups[1][0].Skill != "dk-workflows:dk-plain-english" {
+		t.Fatal(groups, err)
+	}
+	updated, err := r.mergeReviewSource(ctx, request, approved, extra)
+	if err != nil || updated == proof["source"] {
+		t.Fatal("changed simplification did not invalidate review", err)
+	}
+	if err := storage.Write(settings, originalSettings); err != nil {
+		t.Fatal(err)
+	}
 	title = "Changed publication source"
 	stages, err := r.mergeReviewers()
 	if err != nil {

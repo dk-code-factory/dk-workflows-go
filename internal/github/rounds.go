@@ -36,20 +36,20 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 	}
 	workflows := []any{}
 	jobs := map[int]value.Map{}
-	seenRuns := map[int]bool{}
+	seenRuns := map[int]value.Map{}
 	pending := false
 	for _, raw := range runs {
 		run := value.Obj(raw)
 		id, attempt, workflow := value.Int(run["id"]), value.Int(run["run_attempt"]), value.Int(run["workflow_id"])
-		if id <= 0 || attempt <= 0 || workflow <= 0 || seenRuns[id] || run["head_sha"] != p.Head {
+		if id <= 0 || attempt <= 0 || workflow <= 0 || seenRuns[id] != nil || run["head_sha"] != p.Head {
 			return nil, errors.New("ambiguous or stale workflow-run identity")
 		}
-		seenRuns[id] = true
 		rows, err := Pages(ctx, api, fmt.Sprintf("repos/%s/actions/runs/%d/jobs?filter=all", p.Repository, id), "jobs")
 		if err != nil {
 			return nil, err
 		}
-		workflows = append(workflows, value.Map{"run_id": id, "attempt": attempt, "workflow_id": workflow, "status": run["status"], "conclusion": run["conclusion"]})
+		seenRuns[id] = value.Map{"run_id": id, "attempt": attempt, "workflow_id": workflow, "status": run["status"], "conclusion": run["conclusion"]}
+		workflows = append(workflows, seenRuns[id])
 		pending = pending || run["status"] != "completed"
 		if len(rows) == 0 {
 			// A queued workflow may not have materialized jobs yet. Even a
@@ -148,14 +148,12 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 	}
 	for _, raw := range fresh {
 		run := value.Obj(raw)
-		matched := false
-		for _, old := range workflows {
-			previous := value.Obj(old)
-			if value.Equal(previous["run_id"], run["id"]) && value.Equal(previous["attempt"], run["run_attempt"]) && value.Equal(previous["workflow_id"], run["workflow_id"]) && previous["status"] == run["status"] && previous["conclusion"] == run["conclusion"] && run["head_sha"] == p.Head {
-				matched = true
-			}
+		id := value.Int(run["id"])
+		previous := seenRuns[id]
+		delete(seenRuns, id)
+		if previous == nil || !value.Equal(previous["run_id"], run["id"]) || !value.Equal(previous["attempt"], run["run_attempt"]) || !value.Equal(previous["workflow_id"], run["workflow_id"]) || previous["status"] != run["status"] || previous["conclusion"] != run["conclusion"] || run["head_sha"] != p.Head {
+			pending = true
 		}
-		pending = pending || !matched
 	}
 	result := checkResult(checks)
 	if pending {

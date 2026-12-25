@@ -85,7 +85,8 @@ func (j Journal) Load(path string) (value.Map, error) {
 	if !value.Equal(m["schema_version"], 1) || !value.Text(m["operation_id"]) || len(request) != 4 || !value.Text(request["kind"]) || !value.Text(request["target"]) || value.Obj(request["expected"]) == nil || value.Obj(request["approved"]) == nil || m["request_hash"] != value.MustDigest(request) || (status != "prepared" && status != "pending" && status != "verified" && status != "not_applied") {
 		return nil, errors.New("invalid or changed prepared publication")
 	}
-	if status == "not_applied" && (request["kind"] == "integration-push" || request["kind"] == "initial-push" || request["kind"] == "ci-repair-push" || request["kind"] == "fix-repair-push") {
+	repair := request["kind"] == "ci-repair-push" || request["kind"] == "fix-repair-push"
+	if status == "not_applied" && (request["kind"] == "integration-push" || request["kind"] == "initial-push" || repair && m["pre_dispatch_stop"] == nil) {
 		proof := value.Obj(m["no_effect"])
 		if !value.Equal(proof["version"], 1) || len(proof) != 2 || m["response"] == nil || m["receipt"] == nil || proof["digest"] != value.MustDigest(value.Map{"intent": m["intent"], "response": m["response"], "receipt": m["receipt"]}) {
 			return nil, errors.New("integration no-effect evidence missing or changed")
