@@ -278,6 +278,9 @@ func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github
 		}
 		operation["operation"] = path
 		if operation["pre_dispatch_stop"] != nil {
+			if !value.Equal(req["expected"], integrationExpected(pin)) {
+				return errors.New("unsent repair lifecycle changed before retry")
+			}
 			operation = nil
 		}
 	}

@@ -1586,6 +1586,20 @@ func testCIRepairResumesPush(t *testing.T, stop string) {
 	if err != nil || iterationReport(status)["iteration_complete"] != false || len(ops) != 1 || !unsentRepair(ops[0]) {
 		t.Fatal("missing unsent repair", ops, err)
 	}
+	if stop == "before-ci-repair-push" {
+		// The pin can change between initial recovery checks and preparation.
+		approved := value.Obj(value.Obj(ops[0]["request"])["approved"])
+		plan := gitstate.CommitPlan{ID: value.String(approved["plan"])}
+		plan.After.Head = value.String(approved["commit"])
+		record := value.Map{"task": approved["task"], "operation": ops[0]["operation"]}
+		moved := github.LifecyclePin{Pull: github.Pull{Head: "changed"}}
+		err := x.f.last.publishRepair(context.Background(), Request{}, moved, plan, record, "ci-repair-push", func(context.Context, Request, value.Map, value.Map) error {
+			return errors.New("unexpected preparation")
+		})
+		if err == nil || !strings.Contains(err.Error(), "lifecycle changed") || len(repairOperations(t, x)) != 1 {
+			t.Fatal("reprepared against a different remote", err)
+		}
+	}
 	calls := value.Clone(x.f.calls)
 	blocked = false
 	status, err = x.f.run(&tasks.Continuation{Retry: true})
