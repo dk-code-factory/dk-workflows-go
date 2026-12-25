@@ -229,10 +229,18 @@ func (r Resolver) resolveSelectors(ctx context.Context, selectors []decisions.Se
 			if value.Obj(selected.Resources[logical])["kind"] != "directory" {
 				continue
 			}
-			for i := 1; i < len(parts); i++ {
+			for i := 1; i <= len(parts); i++ {
+				// A recursive wildcard can keep matching below the link, even
+				// if it already consumed the entire logical prefix.
+				suffix := i
+				if parts[i-1] == "**" {
+					suffix--
+				} else if i == len(parts) {
+					break
+				}
 				if preferences.Matches(value.Map{"type": "glob", "path": strings.Join(parts[:i], "/")}, logical) {
 					routes[logical] = physical
-					add(decisions.Selector{Kind: "glob", Path: filepath.ToSlash(filepath.Join(physical, strings.Join(parts[i:], "/")))})
+					add(decisions.Selector{Kind: "glob", Path: filepath.ToSlash(filepath.Join(physical, strings.Join(parts[suffix:], "/")))})
 				}
 			}
 		}

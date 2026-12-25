@@ -174,6 +174,13 @@ func (r *Runtime) validationToolsForOperation(ctx context.Context, request Reque
 		return errors.New("accepted validation operation unavailable")
 	}
 	rebuild := func(ctx context.Context) error {
+		unavailable := func(err error) error {
+			clear(runs)
+			for _, id := range ids {
+				diagnostics[id] = err.Error()
+			}
+			return err
+		}
 		var failures []error
 		projectBatch, projectBatchErr = map[string]ValidationOperation{}, nil
 		selectedProjects := []string{}
@@ -197,22 +204,19 @@ func (r *Runtime) validationToolsForOperation(ctx context.Context, request Reque
 		if len(ids) > 0 && r.Validation.Directory != "" {
 			inventory, err := r.Validation.setupInventory(ctx, request)
 			if err != nil {
-				for _, id := range ids {
-					delete(runs, id)
-					diagnostics[id] = err.Error()
-				}
-				return err
+				return unavailable(err)
 			}
 			shared = &inventory
 		}
 		for _, id := range ids {
 			if err := ctx.Err(); err != nil {
-				return err
+				return unavailable(err)
 			}
-			if err := rebuildOne(ctx, id, shared); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
+			err := rebuildOne(ctx, id, shared)
+			if ctx.Err() != nil {
+				return unavailable(ctx.Err())
+			}
+			if err != nil {
 				diagnostics[id] = err.Error()
 				failures = append(failures, err)
 			} else {

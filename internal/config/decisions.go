@@ -16,7 +16,7 @@ func (l Loader) ConfigureDecisionOptions(ctx context.Context, repository, expect
 	if expected == "" {
 		return nil, errors.New("configuration admission requires expected digest of the current raw scope (empty object for absent scope)")
 	}
-	if err := validateDecisionOptions(options); err != nil {
+	if err := ValidateOptions(RepoDecisions, options); err != nil {
 		return nil, err
 	}
 	if _, _, err := l.ReadScope(repository); err != nil {
@@ -53,7 +53,7 @@ func (l Loader) ConfigureDecisionOptions(ctx context.Context, repository, expect
 		defaults[RepoDecisions] = selected
 	}
 	selected["options"] = value.Clone(options)
-	if err = ValidateSchema("schemas/config.schema.json", next); err != nil {
+	if err = validateScope(next); err != nil {
 		return nil, err
 	}
 	root, err := l.Locations.Path("tasks")

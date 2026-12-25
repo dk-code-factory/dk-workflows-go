@@ -29,7 +29,7 @@ func sourceIdentity(s string) string {
 	return strings.ToLower(strings.TrimPrefix(s, "remote:"))
 }
 func sourceRelative(s string) bool {
-	return utf8.ValidString(s) && s != "." && s != "" && !filepath.IsAbs(s) && filepath.ToSlash(filepath.Clean(s)) == s && !strings.HasPrefix(s, "../") && !strings.ContainsAny(s, "\\\x00")
+	return utf8.ValidString(s) && s != "." && s != ".." && s != "" && !filepath.IsAbs(s) && filepath.ToSlash(filepath.Clean(s)) == s && !strings.HasPrefix(s, "../") && !strings.ContainsAny(s, "\\\x00")
 }
 func decodeSourcePolicy(repository string, raw value.Map) (SourcePolicy, error) {
 	p := SourcePolicy{Mode: "all", Include: []string{}, Exclude: []string{}}

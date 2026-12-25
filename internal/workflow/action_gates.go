@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
@@ -137,9 +138,9 @@ func checkDecisionAction(ctx context.Context, request Request, paths []string, a
 	action.Evidence = value.MustDigest(value.Map{"effect": action.Evidence, "consumed": evidence})
 	c := policyWriteContext(request, paths)
 	c.Evidence = evidence
-	// Aliases participate in exact path applicability without inventing another
-	// effect. Physical and logical endpoint identities remain in the evidence.
-	if len(paths) > 0 && action.Changes != nil {
+	if action.Boundary == "apply" && len(action.Changes) == 1 {
+		action = withWriteAliases(action, paths)
+	} else if len(paths) > 0 && action.Changes != nil {
 		original := append([]policies.Change{}, action.Changes...)
 		for _, path := range paths {
 			found := false
@@ -189,6 +190,19 @@ func (r *Runtime) CheckDecisionAction(ctx context.Context, request Request, acti
 type writeArguments struct {
 	Path, Content string
 	Expected      string `json:"expected_sha256"`
+}
+
+// A single write can have logical and physical names. Bind both to the same
+// change in the independent assessment and the subsequent write gate.
+func withWriteAliases(action policies.Action, paths []string) policies.Action {
+	change := action.Changes[0]
+	for _, path := range paths {
+		if !slices.Contains(change.Endpoints(), path) {
+			change.Aliases = append(slices.Clone(change.Aliases), path)
+		}
+	}
+	action.Changes = []policies.Change{change}
+	return action
 }
 
 func writeDecisionAction(path string, args writeArguments) (policies.Action, error) {

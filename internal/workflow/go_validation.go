@@ -268,12 +268,22 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 	if err != nil {
 		return tasks.Capture{}, err
 	}
+	// Selection also determines whether a repair falls back to the broad
+	// suite. A cached checkpoint must still cover the accepted selection.
 	if err = b.checkProfile(request, false); err != nil {
 		return tasks.Capture{}, err
 	}
 	for _, op := range b.Operations {
 		if op.ID == value.String(request.Inputs["operation"]) {
 			if err := validateOperation(op, request); err != nil {
+				return tasks.Capture{}, err
+			}
+			if op.Kind != TargetedTest {
+				if err = b.checkProfile(request, true); err != nil {
+					return tasks.Capture{}, err
+				}
+			}
+			if err = admitValidation(request.ValidationProfile, op.Kind); err != nil {
 				return tasks.Capture{}, err
 			}
 			source, err := validationSources(ctx, b.Directory, op)
@@ -288,7 +298,12 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 			if err != nil {
 				return tasks.Capture{}, err
 			}
-			consumed := value.Map{"source": source, "recipe": validationRecipe(op), "selection": request.ValidationProfile.TargetedTests, "reuse_contract": b.ReuseContract}
+			consumed := value.Map{"source": source, "recipe": validationRecipe(op), "reuse_contract": b.ReuseContract}
+			if op.Kind == TargetedTest {
+				consumed["selection"] = request.ValidationProfile.TargetedTests
+			} else {
+				consumed["broad_policy"] = request.ValidationProfile
+			}
 			if request.development != nil {
 				consumed["development_authority"] = request.development.payload()
 			}

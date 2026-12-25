@@ -283,7 +283,16 @@ func (l Loader) CheckValidation(p *ValidationProfile, invocation *ValidationOpti
 		return err
 	}
 	current.UserRequest = p.UserRequest
+	// Older profiles encoded targeted-only scopes as an empty object.
+	// Compare both forms as absent without rewriting retained references.
 	accepted := *p
+	accepted.References = append([]ValidationReference(nil), p.References...)
+	empty, absent := value.MustDigest(ValidationOptions{}), value.MustDigest(nil)
+	for i, ref := range accepted.References {
+		if ref.Fingerprint == empty {
+			accepted.References[i].Fingerprint = absent
+		}
+	}
 	accepted.TargetedTests, current.TargetedTests = nil, nil
 	accepted.TestProvenance, current.TestProvenance = "", ""
 	if !value.Equal(accepted, current) {
@@ -293,7 +302,7 @@ func (l Loader) CheckValidation(p *ValidationProfile, invocation *ValidationOpti
 }
 
 func broadPolicy(o *ValidationOptions) any {
-	if o == nil {
+	if o == nil || o.BroadLocation == "" && len(o.Constraints) == 0 {
 		return nil
 	}
 	return ValidationOptions{BroadLocation: o.BroadLocation, Constraints: o.Constraints}

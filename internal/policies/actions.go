@@ -58,7 +58,7 @@ type Action struct {
 // Effects keeps intermediate content identities separate from current physical
 // source observations while matching every path/kind in the complete operation.
 func (a Action) Effects() []Change {
-	if len(a.Steps) == 0 {
+	if a.Changes == nil || len(a.Steps) == 0 {
 		return a.Changes
 	}
 	out := append([]Change{}, a.Changes...)
@@ -194,6 +194,14 @@ func actionContext(c Context, a Action) Context {
 	if a.Changes != nil {
 		c.Paths = []string{}
 		c.ChangeKinds = []string{}
+	} else if a.Paths != nil && len(a.Steps) > 0 {
+		// Partial steps add known endpoints but cannot establish a complete plan.
+		c.Paths = append([]string{}, a.Paths...)
+		for _, step := range a.Steps {
+			for _, change := range step {
+				c.Paths = append(c.Paths, change.Endpoints()...)
+			}
+		}
 	}
 	for _, change := range c.Effects {
 		c.Paths = append(c.Paths, change.Endpoints()...)
@@ -546,7 +554,7 @@ func RequiredActionPermit(ctx context.Context, w *tasks.Workflow, p *Profile, r 
 		return "", err
 	}
 	c = actionContext(c, a)
-	s, err := Read(ctx, w)
+	s, err := ReadReportState(ctx, w, false)
 	if err != nil {
 		return "", err
 	}
