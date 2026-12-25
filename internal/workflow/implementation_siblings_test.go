@@ -378,3 +378,51 @@ func TestManagedImplementationContinuationRefreshesIndexBaseline(t *testing.T) {
 		t.Fatal("continued effect retained stale index", err)
 	}
 }
+
+func TestManagedImplementationSiblingBaselineSurvivesRejectedEdit(t *testing.T) {
+	t.Parallel()
+	f := newImplementationFixture(t)
+	run := productionSiblingRunner(t, f)
+	a, b := siblingRequest(f, "editor", "modify.go"), siblingRequest(f, "sibling", "mode.go")
+	var session *implementationSession
+	tools := f.sdk.ToolsContext
+	f.sdk.ToolsContext = func(ctx context.Context, req Request) ([]agents.Tool, error) {
+		if req.ID == a.ID && req.implementation != nil {
+			session = req.implementation
+		}
+		return tools(ctx, req)
+	}
+	retried := false
+	next := fileEffect{Kind: "modify", Path: "modify.go", Expected: value.Hash([]byte("after\n")), ExpectedMode: 0644, Content: "continued\n", Mode: 0644}
+	f.beforeEffect = func(ctx context.Context, _ agents.Request, tool agents.Tool, effect fileEffect) error {
+		if effect != next {
+			return nil
+		}
+		out, err := run(b, []fileEffect{allImplementationEffects()[4]})
+		if err != nil || !out.Complete {
+			return errors.Join(err, errors.New("sibling incomplete"))
+		}
+		invalid := next
+		invalid.Expected = value.Hash([]byte("stale"))
+		raw, err := value.Canonical(invalid)
+		if err != nil {
+			return err
+		}
+		if _, err = tool.Execute(ctx, raw); err == nil || !strings.Contains(err.Error(), "planned source bytes/mode changed") {
+			return errors.Join(err, errors.New("expected rejected precondition"))
+		}
+		snapshot, err := f.workspace.Snapshot(ctx)
+		if err != nil {
+			return err
+		}
+		if session == nil || !value.Equal(session.baseline["workspace"], snapshot) {
+			return errors.New("workspace still precedes accepted sibling after rejected edit")
+		}
+		retried = true
+		return nil
+	}
+	out, err := run(a, []fileEffect{allImplementationEffects()[1], next})
+	if err != nil || !out.Complete || !retried {
+		t.Fatal(out, err, retried)
+	}
+}

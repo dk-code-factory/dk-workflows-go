@@ -382,6 +382,8 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 			if err := r.retainedResourcePins(s); err != nil {
 				return err
 			}
+			// Include routes that first became observable after tool delivery.
+			r.resourcePins = s.Resources
 		}
 		for _, b := range p.Bindings {
 			relevant, err := actionRelevant(r, b, c)
@@ -423,6 +425,11 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 			id := questionID(b.Policy.ID, governing(b), scope)
 			q, ok := s.Questions[id]
 			if !ok {
+				if w != nil {
+					if err := r.pinQuestionResources(s, b, c, scope); err != nil {
+						return err
+					}
+				}
 				q = Question{ID: id, Policy: b.Policy.ID, Governing: governing(b), Scope: scope, Text: b.Policy.Instruction, Purpose: "action"}
 				s.Questions[id] = q
 			}
@@ -553,6 +560,7 @@ func RequiredActionPermit(ctx context.Context, w *tasks.Workflow, p *Profile, r 
 	if err := CheckAction(ctx, w, p, r, c, a); err != nil {
 		return "", err
 	}
+	r.resourceContext = ctx
 	c = actionContext(c, a)
 	s, err := ReadReportState(ctx, w, false)
 	if err != nil {

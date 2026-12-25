@@ -339,8 +339,8 @@ func prepareActionTransition(ctx context.Context, request Request, action polici
 			expected := any(value.Map{"kind": "directory", "mode": uint32(0755)})
 			for _, c := range effects {
 				if c.PreviousPath == path && c.Kind == "rename" {
+					// A later effect may supply a replacement at this path.
 					expected = nil
-					break
 				}
 				if c.Path == path {
 					if c.After == "" {

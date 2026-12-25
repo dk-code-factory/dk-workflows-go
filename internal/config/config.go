@@ -125,11 +125,23 @@ func (l Loader) ScopePath(repository string) (string, error) {
 	}
 	name := "user"
 	if repository != "" {
-		identity := repository
-		if !strings.HasPrefix(identity, "path:") {
-			identity = strings.ToLower(identity)
-		}
+		identity := sourceIdentity(repository)
 		name = value.MustDigest(identity)
+		if !strings.HasPrefix(repository, "path:") {
+			// Older explicit remote: invocations used a separate file. Keep
+			// that file in place when it is the only existing scope.
+			legacy := filepath.Join(root, value.MustDigest("remote:"+identity)+".json")
+			if _, err := os.Lstat(legacy); err == nil {
+				if _, err := os.Lstat(filepath.Join(root, name+".json")); errors.Is(err, os.ErrNotExist) {
+					return legacy, nil
+				} else if err != nil {
+					return "", err
+				}
+				return "", fmt.Errorf("conflicting repository configuration scopes for %s and remote:%s", identity, identity)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+		}
 	}
 	return filepath.Join(root, name+".json"), nil
 }

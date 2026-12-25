@@ -204,6 +204,18 @@ func (b *ValidationBroker) checkProfile(request Request, broad bool) error {
 	return b.Config.CheckValidation(p, request.Validation)
 }
 
+// The original development request can restrict the PR's local validation route.
+func validationPolicyStatus(request Request, ids []string, project bool) value.Map {
+	route := request.ValidationProfile.BroadLocation
+	if request.development != nil {
+		original := request.development.Original.SelectedValidation
+		if original == nil || original.BroadLocation == "ci" || len(original.Constraints) > 0 {
+			route = "ci"
+		}
+	}
+	return value.Map{"profile": request.ValidationProfile, "development_authority": request.development.payload(), "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": route, "operations": ids, "project_subprocess_execution": project}
+}
+
 // Tools snapshots controller recipes and their scoped evidence before delivery.
 // Both policy and source freshness are checked again immediately before invoking
 // an executor. No approval callback or model assertion grants this capability.
@@ -296,14 +308,7 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		if err := b.checkProfile(request, true); err != nil {
 			return nil, err
 		}
-		route := request.ValidationProfile.BroadLocation
-		if request.development != nil {
-			original := request.development.Original.SelectedValidation
-			if original.BroadLocation == "ci" || len(original.Constraints) > 0 {
-				route = "ci"
-			}
-		}
-		return value.Map{"profile": request.ValidationProfile, "development_authority": request.development.payload(), "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": route, "operations": ids, "project_subprocess_execution": b.GoTests}, ctx.Err()
+		return validationPolicyStatus(request, ids, b.GoTests), ctx.Err()
 	}}}
 	if len(operations) == 0 {
 		return tools, nil

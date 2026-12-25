@@ -283,8 +283,12 @@ func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstrea
 		i.PolicySource = policyPath
 		policyRaw, e := storage.Read(policyPath)
 		if e == nil {
-			i.Policy, e = decodeSourcePolicy(repository, policyRaw)
-			i.PolicySaved = policyRaw["policy"] != nil
+			var policy SourcePolicy
+			policy, e = decodeSourcePolicy(repository, policyRaw)
+			if e == nil {
+				i.Policy = policy
+				i.PolicySaved = policyRaw["policy"] != nil
+			}
 		}
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
 			i.unresolved("source-policy", policyPath, e.Error(), nil)

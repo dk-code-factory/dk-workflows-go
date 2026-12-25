@@ -37,6 +37,7 @@ func PrepareActionTransitionWithEffects(ctx context.Context, w *tasks.Workflow, 
 	if err := CheckAction(ctx, w, p, r, c, a); err != nil {
 		return nil, err
 	}
+	r.resourceContext = ctx
 	token := &ActionTransition{control: w, profile: p, resolver: r, context: c, action: a, original: map[string]*SourceObservations{}, effects: effects}
 	if p == nil {
 		return token, nil
