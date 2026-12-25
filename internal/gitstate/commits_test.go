@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -518,5 +519,48 @@ func TestCommitRewriteUsesNativeTrailerSeparatorsAndKeepsPriorPlan(t *testing.T)
 	}
 	if p, state, err := w.ReconcileCommits(ctx); err != nil || state != "prepared" || p.ID != first.ID {
 		t.Fatal("lost original plan", state, err)
+	}
+}
+
+func TestCommitOwnershipReadErrorIsNotAnEmptyPlan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, _ := acceptedRewritePlanningFixture(t)
+	r := mustWorkspaceRecord(t, w)
+	if err := os.Remove(filepath.Join(w.root, "receipts", r.Receipt+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := w.commitOwnedPaths(ctx, r, *r.Expected); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("lost receipt was ignored", paths, err)
+	}
+}
+
+func TestCommitRetentionPreservesExistingIndexProof(t *testing.T) {
+	t.Parallel()
+	w := &Workspace{root: t.TempDir()}
+	data := []byte("retained index")
+	hash, err := w.retainCommitIndex(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := w.commitIndexPath(hash)
+	original := time.Unix(1000000000, 0)
+	if err = os.Chtimes(path, original, original); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := w.retainCommitIndex(data); err != nil || again != hash {
+		t.Fatal("failed to reuse identical proof", err)
+	}
+	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(original) {
+		t.Fatal("rewrote an identical proof", err)
+	}
+	if err = os.WriteFile(path, []byte("damaged"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.retainCommitIndex(data); err == nil {
+		t.Fatal("damaged proof was overwritten")
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != "damaged" {
+		t.Fatal("retained evidence changed", err)
 	}
 }
