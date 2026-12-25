@@ -163,7 +163,10 @@ func (c Change) removedPath() string {
 func topologyEndpoint(effects []Change, path string) bool {
 	own, related := false, false
 	for _, effect := range effects {
-		for _, endpoint := range effect.Endpoints() {
+		for _, endpoint := range []string{effect.Path, effect.removedPath()} {
+			if endpoint == "" {
+				continue
+			}
 			if endpoint == path {
 				own = true
 			}

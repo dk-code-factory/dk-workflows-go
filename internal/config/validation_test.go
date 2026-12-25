@@ -156,6 +156,12 @@ func TestTargetedOnlySelectionDoesNotRevokeBroadValidation(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		last := len(p.References) - 1
+		legacy := value.MustDigest(ValidationOptions{})
+		p.References[last].Fingerprint = legacy
+		if err = l.CheckValidation(&p, nil); err != nil || p.References[last].Fingerprint != legacy {
+			t.Fatal("retained empty reference rejected or mutated", err)
+		}
 		if err = l.CheckValidation(&p, &ValidationOptions{Constraints: []string{"no_local_broad"}}); err == nil {
 			t.Fatal("broad constraint ignored")
 		}

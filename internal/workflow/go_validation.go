@@ -268,13 +268,20 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 	if err != nil {
 		return tasks.Capture{}, err
 	}
+	// Selection also determines whether a repair falls back to the broad
+	// suite. A cached checkpoint must still cover the accepted selection.
+	if err = b.checkProfile(request, false); err != nil {
+		return tasks.Capture{}, err
+	}
 	for _, op := range b.Operations {
 		if op.ID == value.String(request.Inputs["operation"]) {
 			if err := validateOperation(op, request); err != nil {
 				return tasks.Capture{}, err
 			}
-			if err = b.checkProfile(request, op.Kind != TargetedTest); err != nil {
-				return tasks.Capture{}, err
+			if op.Kind != TargetedTest {
+				if err = b.checkProfile(request, true); err != nil {
+					return tasks.Capture{}, err
+				}
 			}
 			if err = admitValidation(request.ValidationProfile, op.Kind); err != nil {
 				return tasks.Capture{}, err
@@ -295,9 +302,7 @@ func (r *Runtime) captureValidation(ctx context.Context, request Request) (tasks
 			if op.Kind == TargetedTest {
 				consumed["selection"] = request.ValidationProfile.TargetedTests
 			} else {
-				policy := *request.ValidationProfile
-				policy.TargetedTests, policy.TestProvenance = nil, ""
-				consumed["broad_policy"] = policy
+				consumed["broad_policy"] = request.ValidationProfile
 			}
 			if request.development != nil {
 				consumed["development_authority"] = request.development.payload()

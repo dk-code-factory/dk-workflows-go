@@ -66,6 +66,13 @@ func TestValidationCaptureRequiresCurrentBroadPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	selection := []any{value.Map{"path": "regression_test.go", "name": "TestRegression"}}
+	if err = storage.Write(path, value.Map{"validation": value.Map{"targeted_tests": selection}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.captureValidation(t.Context(), request); err == nil || !strings.Contains(err.Error(), "selected test policy changed") {
+		t.Fatal("broad fallback reused after targeted selection changed", err)
+	}
 	if err = storage.Write(path, value.Map{"validation": value.Map{"constraints": []any{"no_local_broad"}}}); err != nil {
 		t.Fatal(err)
 	}
