@@ -132,7 +132,7 @@ func (r *Controller) Inventory(ctx context.Context, revision string) (Catalog, e
 				src := c.Sources[sid]
 				drift = drift || src.Kind == "code" && oldBlobs[src.Path] != "" && oldBlobs[src.Path] != newBlobs[src.Path]
 			}
-			if drift {
+			if drift && d.Status != "retired" {
 				d.Revision++
 				d.Status = "stale"
 				c.Decisions[id] = append(h, d)
@@ -239,6 +239,9 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			for _, d := range proposed {
 				if history := c.Decisions[d.ID]; len(history) > 0 {
 					old := history[len(history)-1]
+					if old.Status == "retired" {
+						continue
+					}
 					old.Revision++
 					old.Status = "stale"
 					c.Decisions[d.ID] = append(history, old)
@@ -414,9 +417,11 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 						}
 						if hadConfirmed {
 							q := Question{ID: "drift-" + value.MustDigest([]any{id, c.Coverage.Commit})[:24], Kind: "contradiction", Text: "Current code no longer supports the recorded sourced decision: " + explanation, Decisions: []string{id}, Proofs: d.Sources}
-							c.Coverage.Questions = append(c.Coverage.Questions, q)
+							questionID := retainQuestion(c, id, q.ID, q)
 							d.Status = "conflicting"
-							d.Conflicts = append(d.Conflicts, q.ID)
+							if !contains(d.Conflicts, questionID) {
+								d.Conflicts = append(d.Conflicts, questionID)
+							}
 							c.Coverage.Candidates[id] = "accepted"
 						} else {
 							d.Status = "retired"
@@ -498,6 +503,9 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 						c.Coverage.Candidates[id] = "verify"
 					}
 				}
+				if (d.Status == "provisional" || d.Status == "confirmed") && hasOpenConflict(*c, d) {
+					d.Status = "conflicting"
+				}
 				if e := ValidateDecision(d, *c, r.Store.Policy); e != nil {
 					return e
 				}
@@ -509,40 +517,46 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			}
 		}
 	}
-	for n, q := range c.Coverage.Questions {
-		// A verified replacement with identical authority boundaries settles
-		// historical evolution without asking for the same choice again.
+	for n := range c.Coverage.Questions {
+		q := c.Coverage.Questions[n]
+		// Question positions are append-only. ResolveQuestion can commit while
+		// the investigator runs, so check the disposition under the store lock.
+		updateOpen := func(apply func(*Catalog, *Question)) error {
+			var e error
+			c, e = r.Store.Update(ctx, "", func(c *Catalog) error {
+				v := &c.Coverage.Questions[n]
+				if v.Disposition == "" {
+					apply(c, v)
+				}
+				return nil
+			})
+			if e == nil {
+				q = c.Coverage.Questions[n]
+			}
+			return e
+		}
 		if q.Disposition == "" && q.Kind == "contradiction" {
-			for resolver, h := range c.Decisions {
-				d := h[len(h)-1]
-				if d.Status != "confirmed" || len(q.Decisions) == 0 || !r.Store.Policy.Authoritative(c.Sources[d.SupersessionSource]) {
+			for id, h := range c.Decisions {
+				// Avoid writing a snapshot on each retry of an unresolved
+				// contradiction. Recheck any match against the live catalog.
+				if !settlesQuestion(c, h[len(h)-1], q, r.Store.Policy) {
 					continue
 				}
-				settles := true
-				for _, id := range q.Decisions {
-					old := c.Decisions[id]
-					settles = settles && len(old) > 0 && contains(d.Supersedes, id)
-					if len(old) > 0 {
-						settles = settles && value.Equal(old[len(old)-1].Scope.Clauses, d.Scope.Clauses)
+				if err := updateOpen(func(c *Catalog, v *Question) {
+					history := c.Decisions[id]
+					d := history[len(history)-1]
+					if !settlesQuestion(*c, d, *v, r.Store.Policy) {
+						return
 					}
+					v.Disposition = "sourced_revision"
+					v.Answer = d.SupersessionQuote
+					v.Source = d.SupersessionSource
+					v.Scope = &d.Scope
+					v.Proofs = append(v.Proofs, "decision:"+id)
+				}); err != nil {
+					return c, err
 				}
-				if settles {
-					var e error
-					c, e = r.Store.Update(ctx, "", func(c *Catalog) error {
-						v := &c.Coverage.Questions[n]
-						v.Disposition = "sourced_revision"
-						v.Answer = d.SupersessionQuote
-						v.Source = d.SupersessionSource
-						v.Scope = &d.Scope
-						v.Proofs = append(v.Proofs, "decision:"+resolver)
-						return nil
-					})
-					if e != nil {
-						return c, e
-					}
-					q = c.Coverage.Questions[n]
-					break
-				}
+				break
 			}
 		}
 		if q.Disposition != "" {
@@ -557,8 +571,7 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 			if e != nil {
 				return c, e
 			}
-			c, e = r.Store.Update(ctx, "", func(c *Catalog) error {
-				v := &c.Coverage.Questions[n]
+			e = updateOpen(func(_ *Catalog, v *Question) {
 				v.Rounds++
 				if report["settled"] == true {
 					// A model's settlement alone cannot resolve a material contradiction.
@@ -567,23 +580,19 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 						v.Answer = value.String(report["explanation"])
 					}
 				}
-				return nil
 			})
 			if e != nil {
 				return c, e
 			}
-			q = c.Coverage.Questions[n]
 			if q.Disposition != "" {
 				break
 			}
 		}
 		if q.Disposition == "" {
 			if q.Kind != "contradiction" {
-				var e error
-				c, e = r.Store.Update(ctx, "", func(c *Catalog) error {
-					c.Coverage.Questions[n].Disposition = "provisional"
-					c.Coverage.Questions[n].Answer = "Historical intent or boundary evidence remains incomplete after three independent rounds"
-					return nil
+				e := updateOpen(func(_ *Catalog, v *Question) {
+					v.Disposition = "provisional"
+					v.Answer = "Historical intent or boundary evidence remains incomplete after three independent rounds"
 				})
 				if e != nil {
 					return c, e
@@ -612,7 +621,37 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 	})
 }
 
+// Only a verified repository replacement with identical authority boundaries
+// can settle a contradiction globally.
+func settlesQuestion(c Catalog, d Decision, q Question, policy Policy) bool {
+	if len(q.Decisions) == 0 || len(d.Supersedes) == 0 || !verifiedReplacement(c, d, policy, "") {
+		return false
+	}
+	for _, id := range q.Decisions {
+		old := c.Decisions[id]
+		if len(old) == 0 || !contains(d.Supersedes, id) || !value.Equal(old[len(old)-1].Scope.Clauses, d.Scope.Clauses) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasOpenConflict(c Catalog, d Decision) bool {
+	for _, id := range d.Conflicts {
+		if !slices.ContainsFunc(c.Coverage.Questions, func(q Question) bool {
+			return q.ID == id && q.Disposition != ""
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 func retainCandidateQuestion(c *Catalog, owner string, proposed Question) string {
+	return retainQuestion(c, owner, "q-"+value.MustDigest([]any{owner, proposed.Text})[:24], proposed)
+}
+
+func retainQuestion(c *Catalog, owner, base string, proposed Question) string {
 	links := append(slices.Clone(proposed.Decisions), owner)
 	slices.Sort(links)
 	proofs := slices.Clone(proposed.Proofs)
@@ -621,7 +660,6 @@ func retainCandidateQuestion(c *Catalog, owner string, proposed Question) string
 		Kind: proposed.Kind, Text: proposed.Text,
 		Decisions: slices.Compact(links), Proofs: slices.Compact(proofs),
 	}
-	base := "q-" + value.MustDigest([]any{owner, q.Text})[:24]
 	q.ID = base
 	// Older question IDs only bind owner and text. Keep those IDs for exact
 	// repeats and give different evidence or classifications their own ID.
