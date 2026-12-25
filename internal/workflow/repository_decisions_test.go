@@ -2198,3 +2198,52 @@ func TestDecisionActionsRejectPartialQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionActionsUseInvocationModel(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	r := Runtime{Locations: loc, Repository: "github.com/o/r", Engine: &Engine{Config: config.Loader{Locations: loc}}}
+	s, err := r.decisionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(t.Context(), "", func(c *decisions.Catalog) error {
+		c.Decisions["routing"] = []decisions.Decision{{ID: "routing", Revision: 1, Constraint: "Keep routing", Status: "provisional", Scope: decisions.Scope{Clauses: []decisions.Clause{{RepositoryWide: true}}}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	base := &SDKWorker{Config: r.Engine.Config, Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+		calls++
+		if request.Agent.Model != "claude-override" {
+			return agents.Response{}, fmt.Errorf("unexpected model %q", request.Agent.Model)
+		}
+		return agents.Response{Structured: json.RawMessage(`{"complete":true,"matched_ids":["routing"]}`)}, nil
+	})}
+	r.DecisionWorker = &DecisionInvestigator{Base: base, Locations: loc}
+	for _, action := range []string{"search", "resolve"} {
+		out, err := r.decisions(t.Context(), Request{Inputs: value.Map{"action": action, "query": action + " routes"}, Invocation: config.Invocation{Agent: value.Map{"model": "claude-override"}}})
+		if err != nil || !out.Complete {
+			t.Fatal(action, err)
+		}
+	}
+	if calls != 2 || r.DecisionWorker.Agent != nil {
+		t.Fatal("invocation model was ignored or leaked", calls)
+	}
+}
+
+func TestDiscoveryRejectsUnusableBoundariesBeforeRetention(t *testing.T) {
+	t.Parallel()
+	s, err := decisions.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := value.Map{"interval": decisions.Interval{ID: "fixture"}}
+	for _, q := range []decisions.Question{{}, {Kind: "intent", Text: " "}, {Kind: "contradictions", Text: "Which scope?"}} {
+		report := value.Map{"candidates": []any{}, "boundaries": []any{q}}
+		if err := validateInvestigationReport(s, "discover", input, report); err == nil {
+			t.Fatal("invalid discovery question accepted", q)
+		}
+	}
+}

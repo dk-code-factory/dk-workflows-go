@@ -299,6 +299,7 @@ func TestOnlyCurrentRepositoryReplacementSettlesContradiction(t *testing.T) {
 			proof(t, s, "old", "comment", "Old context")
 			proof(t, s, "old", "comment", "Updated context")
 			a, b := decision("first", scoped("src")), decision("second", scoped("src"))
+			a.Status, a.Conflicts = "conflicting", []string{"q"}
 			put(t, s, a)
 			b.Supersedes = []string{a.ID}
 			b.SupersessionSource, b.SupersessionQuote = "proof", quote
@@ -359,6 +360,17 @@ func TestOnlyCurrentRepositoryReplacementSettlesContradiction(t *testing.T) {
 			if state == "current" {
 				if err != nil || q.Disposition != "sourced_revision" {
 					t.Fatal("current replacement did not settle", q, err)
+				}
+				// With no paths the identical scopes are uncertain. The
+				// settled contradiction must not ask for a second answer.
+				selection, err := s.Resolve(Query{})
+				if err != nil || selection["blocked"] != false || selection["count"] != 2 || value.Obj(value.List(selection["commitments"])[0])["applicability"] != "uncertain" {
+					t.Fatal("settled conflict blocked an uncertain task", selection, err)
+				}
+				proof(t, s, "support", "comment", "Changed support")
+				selection, err = s.Resolve(Query{})
+				if err != nil || selection["blocked"] != true {
+					t.Fatal("stale resolver still settled the conflict", selection, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), "unresolved decision question") || q.Disposition != "" {
 				t.Fatal("invalid global settlement", q, err)
