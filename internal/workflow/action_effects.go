@@ -8,22 +8,37 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"os"
-	"path/filepath"
 )
 
 func verifyPlannedSources(tree tasks.SelectedSources, changes []policies.Change, after bool) error {
 	if changes == nil {
 		return nil
 	}
+	// Rename sources and destinations describe two complete states. A swap
+	// or replacement can occupy a path in both, in either declaration order.
+	moved, written := map[string]bool{}, map[string]bool{}
+	for _, c := range changes {
+		if c.Kind == "rename" {
+			if moved[c.PreviousPath] {
+				return errors.New("multiple renames claim the same source")
+			}
+			moved[c.PreviousPath] = true
+		}
+		written[c.Path] = c.After != ""
+	}
 	for _, c := range changes {
 		path, hash, mode := c.Path, c.Before, c.BeforeMode
 		if c.Kind == "rename" {
 			path = c.PreviousPath
-			if !after {
+			if !after && !moved[c.Path] {
 				if _, exists := tree.Resources[c.Path]; exists {
 					return errors.New("rename target contains existing foreign source")
 				}
 			}
+		}
+		if !after && c.Kind == "add" && moved[c.Path] {
+			// The rename independently verifies the original bytes and mode.
+			continue
 		}
 		if after {
 			path, hash, mode = c.Path, c.After, c.AfterMode
@@ -41,7 +56,7 @@ func verifyPlannedSources(tree tasks.SelectedSources, changes []policies.Change,
 		if !present || entry["kind"] != "file" || entry["sha256"] != hash || !value.Equal(entry["mode"], mode) {
 			return errors.New("planned source bytes/mode changed; needs-refresh")
 		}
-		if after && c.Kind == "rename" {
+		if after && c.Kind == "rename" && !written[c.PreviousPath] {
 			if _, exists := tree.Resources[c.PreviousPath]; exists {
 				return errors.New("rename original remains; needs-reconciliation")
 			}
@@ -56,27 +71,7 @@ func verifySourceEffects(before, after tasks.SelectedSources, changes []policies
 		}
 		return nil
 	}
-	expected := value.Merge(before.Resources, value.Map{})
-	for _, c := range changes {
-		if c.Kind == "rename" {
-			delete(expected, c.PreviousPath)
-		}
-		if c.Kind == "delete" {
-			delete(expected, c.Path)
-		} else {
-			expected[c.Path] = value.Map{"kind": "file", "sha256": c.After, "mode": c.AfterMode}
-			// Only missing ancestors necessary for a declared destination may be
-			// created, with ordinary 0755 directory permissions. Existing parents
-			// remain exact resources, including the source-root marker; unrelated
-			// directories are never exempted.
-			for parent := filepath.ToSlash(filepath.Dir(c.Path)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
-				if _, exists := before.Resources[parent]; exists {
-					break
-				}
-				expected[parent] = value.Map{"kind": "directory", "mode": uint32(0755)}
-			}
-		}
-	}
+	expected := expectedSourceTree(before.Resources, changes)
 	if !value.Equal(expected, after.Resources) {
 		return errors.New("source effect expanded or differs from exact plan; needs-reconciliation")
 	}

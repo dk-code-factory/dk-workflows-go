@@ -87,6 +87,8 @@ func expectedSourceTree(before value.Map, changes []policies.Change) value.Map {
 		if c.Kind == "rename" {
 			delete(after, c.PreviousPath)
 		}
+	}
+	for _, c := range changes {
 		if c.Kind == "delete" {
 			delete(after, c.Path)
 			continue
@@ -252,11 +254,25 @@ func applyLockedImplementationEffect(ctx context.Context, directory string, requ
 			if anchor == nil {
 				return nil, errors.Join(errors.New("source or index changed outside accepted effects; reconcile foreign work"), err)
 			}
-			if err = verifyImplementationContinuation(ctx, s.store, s.workspace, directory, s.capture.Key, request, anchor, before.Resources, index); err != nil {
+			integrated, err := verifyImplementationContinuation(ctx, s.store, s.workspace, directory, s.capture.Key, request, anchor, before.Resources, index)
+			if err != nil {
 				return nil, err
 			}
 			if err = verifyImplementationSourceScope(request, anchor, before.Resources, resolved.Routes); err != nil {
 				return nil, err
+			}
+			// A failed precondition or authority check can abort this edit
+			// before it writes a receipt. A retry must start from the complete
+			// verified generation, including accepted sibling effects.
+			if s.workspace != nil {
+				snapshot, err := s.workspace.Snapshot(ctx)
+				if err != nil {
+					return nil, err
+				}
+				s.baseline["workspace"] = snapshot
+			}
+			if integrated {
+				delete(s.baseline, "projection_anchor")
 			}
 			s.baseline["tree"] = before.Resources
 			s.baseline["index"] = index
@@ -632,7 +648,7 @@ func (d LeafDefinition) projectImplementationSources(ctx context.Context, reques
 		if workspace == nil && request.implementation != nil {
 			workspace = request.implementation.workspace
 		}
-		if err = verifyImplementationContinuation(ctx, d.Store, workspace, d.Directory, key, request, latest, tree.Resources, index); err != nil {
+		if _, err = verifyImplementationContinuation(ctx, d.Store, workspace, d.Directory, key, request, latest, tree.Resources, index); err != nil {
 			return nil, nil, nil, err
 		}
 		scopeErr := verifyImplementationSourceScope(request, latest, tree.Resources, routes)
@@ -777,7 +793,7 @@ func (r *Runtime) implementationOwnedSourceIntent(ctx context.Context, request R
 	}
 	if latest != nil {
 		key := tasks.Key(r.Effects.Subject, request.ID, skill, nil)
-		if err = verifyImplementationContinuation(ctx, r.Effects, r.Workspace, r.Directory, key, request, latest, tree.Resources, index); err != nil {
+		if _, err = verifyImplementationContinuation(ctx, r.Effects, r.Workspace, r.Directory, key, request, latest, tree.Resources, index); err != nil {
 			return nil, err
 		}
 		if !latestCurrent {
@@ -903,14 +919,14 @@ func advanceImplementationIntegration(ctx context.Context, directory string, req
 // An accepted owned effect can precede a later disjoint integration. Preserve its
 // immutable task artifact; project only a proven integration suffix from that
 // exact workspace postimage, under the original consumed source/input scope.
-func verifyImplementationContinuation(ctx context.Context, store *tasks.Store, workspace *gitstate.Workspace, directory, key string, request Request, anchor, tree, index value.Map) error {
+func verifyImplementationContinuation(ctx context.Context, store *tasks.Store, workspace *gitstate.Workspace, directory, key string, request Request, anchor, tree, index value.Map) (integrated bool, err error) {
 	originalErr := gitstate.VerifySourceEditContinuation(ctx, store, workspace, directory, key, anchor, tree, index)
 	if originalErr == nil {
-		return nil
+		return false, nil
 	}
 	rows, err := store.SourceEdits("")
 	if err != nil {
-		return errors.Join(originalErr, err)
+		return false, errors.Join(originalErr, err)
 	}
 	found := false
 	for _, row := range rows {
@@ -928,15 +944,15 @@ func verifyImplementationContinuation(ctx context.Context, store *tasks.Store, w
 		if row["key"] == key && value.Equal(tree, intent["before"]) && value.Equal(index, intent["index"]) {
 			continue
 		}
-		return errors.Join(originalErr, errors.New("unresolved source effect blocks integration projection"))
+		return false, errors.Join(originalErr, errors.New("unresolved source effect blocks integration projection"))
 	}
 	if !found {
-		return errors.Join(originalErr, errors.New("integration continuation lost original applied task artifact"))
+		return false, errors.Join(originalErr, errors.New("integration continuation lost original applied task artifact"))
 	}
 	candidate := request
 	candidate.implementation = &implementationSession{workspace: workspace, baseline: value.Map{"tree": anchor["after"], "index": anchor["index"], "workspace": anchor["workspace_after"], "original_routes": anchor["original_routes"]}}
 	if err := advanceImplementationIntegration(ctx, directory, candidate, tree, index); err != nil {
-		return errors.Join(originalErr, err)
+		return false, errors.Join(originalErr, err)
 	}
-	return nil
+	return true, nil
 }

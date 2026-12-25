@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -210,5 +211,105 @@ func TestAssessmentBindsAliasWithoutDuplicatingWrite(t *testing.T) {
 	}
 	if _, err := r.AssessWrite(t.Context(), request, "aliasB/file.go", content+"a", value.Hash([]byte("old")), "user-gate", false); err == nil || calls != 1 {
 		t.Fatal("oversized proposal reached worker", calls, err)
+	}
+}
+
+func TestValidationPolicyReportsOriginalDevelopmentRoute(t *testing.T) {
+	t.Parallel()
+	for _, options := range []*config.ValidationOptions{{BroadLocation: "ci"}, {BroadLocation: "local", Constraints: []string{"no_local_broad"}}} {
+		b, request, _ := validationFixture(t, "local")
+		b.GoTests = true
+		original, err := b.Config.Validation(b.Repository, "", options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.development = &developmentAuthority{
+			ID:       "original",
+			Original: plugin.Input{SelectedValidation: &original, Validation: options},
+			Resolver: policies.Resolver{Repository: b.Repository, Locations: b.Config.Locations, Directory: b.Directory},
+			Current:  func(context.Context) error { return nil },
+		}
+		r := Runtime{Directory: b.Directory, Validation: b}
+		tools, _, err := r.validationTools(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"validation_policy", "refresh_validation"} {
+			raw, err := validationTool(t, tools, name).Execute(t.Context(), []byte("{}"))
+			status := value.Obj(raw)
+			if err != nil || status["broad_validation"] != "ci" || !value.Equal(status["development_authority"], request.development.payload()) {
+				t.Fatal(name, status, err)
+			}
+		}
+		if _, err = runValidation(validationTool(t, tools, "run_validation"), string(BroadSuite)); err == nil {
+			t.Fatal("original broad policy lost")
+		}
+	}
+}
+
+func TestValidationRenameAndReplacementAreOrderIndependent(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"swap", "recreate", "reversed", "occupied"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			b, request, _ := validationFixture(t, "local")
+			r := Runtime{Directory: b.Directory, Repository: b.Repository, Validation: b}
+			path := func(name string) string { return filepath.Join(b.Directory, name) }
+			write := func(name, content string) error { return os.WriteFile(path(name), []byte(content), 0600) }
+			hash := func(s string) string { return value.Hash([]byte(s)) }
+			if err := write("a", "first"); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "swap" || scenario == "occupied" {
+				if err := write("b", "second"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			move := policies.Change{Kind: "rename", Path: "b", PreviousPath: "a", Before: hash("first"), After: hash("first"), BeforeMode: 0600, AfterMode: 0600}
+			replace := policies.Change{Kind: "add", Path: "a", After: hash("second"), AfterMode: 0600}
+			if scenario == "swap" {
+				replace.Kind, replace.PreviousPath, replace.Before, replace.BeforeMode = "rename", "b", hash("second"), 0600
+			}
+			op := b.Operations[1]
+			op.Effect = ValidationSourceWrite
+			op.Changes = []policies.Change{move, replace}
+			if scenario == "reversed" {
+				op.Changes = []policies.Change{replace, move}
+			}
+			called := false
+			op.Execute = func(context.Context) (value.Map, error) {
+				called = true
+				return value.Map{}, errors.Join(write("b", "first"), write("a", "second"))
+			}
+			b.Operations = []ValidationOperation{op}
+			action := policies.Action{Boundary: "apply", Changes: op.Changes, Evidence: hash("plan")}
+			verify, err := prepareActionTransition(t.Context(), r.bindActionGate(request, t.Context()), action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tools, err := b.Tools(t.Context(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := runValidation(validationTool(t, tools, "run_validation"), op.ID)
+			if scenario == "occupied" {
+				if err == nil || called || !strings.Contains(err.Error(), "foreign source") {
+					t.Fatal("occupied target overwritten", err)
+				}
+				return
+			}
+			if err != nil || !called {
+				t.Fatal(result, err)
+			}
+			if err = verify(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err = write("a", "foreign"); err != nil {
+				t.Fatal(err)
+			}
+			if err = verify(t.Context()); err == nil {
+				t.Fatal("unplanned postimage accepted")
+			}
+		})
 	}
 }

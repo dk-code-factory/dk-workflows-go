@@ -26,6 +26,7 @@ func (r *Runtime) validationToolsForOperation(ctx context.Context, request Reque
 	}
 	if !r.Validation.GoTests {
 		b := *r.Validation
+		b.PR = r.PR
 		if selectedOperation != "" {
 			b.Operations = nil
 			for _, op := range r.Validation.Operations {
@@ -238,7 +239,11 @@ func (r *Runtime) validationToolsForOperation(ctx context.Context, request Reque
 			available = append(available, id)
 		}
 		sort.Strings(available)
-		return value.Map{"profile": profile, "operations": ids, "available": len(runs) > 0, "available_operations": available, "validation_unavailable": value.Clone(diagnostics), "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": profile.BroadLocation}
+		result := validationPolicyStatus(request, ids, true)
+		result["available"] = len(runs) > 0
+		result["available_operations"] = available
+		result["validation_unavailable"] = value.Clone(diagnostics)
+		return result
 	}
 	tools := []agents.Tool{{Name: "validation_policy", Description: "Read retained validation policy, routing and per-operation availability diagnostics.", InputSchema: emptySchema, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
 		mu.Lock()
