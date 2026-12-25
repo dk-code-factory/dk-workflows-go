@@ -226,6 +226,29 @@ func readGoPackages(parent context.Context, directory string, test config.GoTest
 	return packages, nil
 }
 
+// A header shared by several packages counts once as a resource. Its nested
+// includes still need to be followed relative to every distinct package base.
+type goResourceVisits struct {
+	files    map[[2]string]bool
+	contexts map[[3]string]bool
+}
+
+func (v goResourceVisits) visit(root, name, base string) (bool, error) {
+	key := [3]string{root, name, base}
+	if v.contexts[key] {
+		return false, nil
+	}
+	v.contexts[key] = true
+	if len(v.contexts) > 8192 {
+		return false, errors.New("Go assembly include contexts exceed admission limit")
+	}
+	v.files[[2]string{root, name}] = true
+	if len(v.files) > 4096 {
+		return false, errors.New("Go compilation resource scope exceeds admission limit")
+	}
+	return true, nil
+}
+
 func inspectGoTestEvidence(ctx context.Context, directory string, test config.GoTestSelection, environment []string) (*goTestEvidence, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -337,7 +360,7 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 	paths := map[string]bool{}
 	var addResource func(string, string, string) error
 	modules := map[string]*goModuleResources{}
-	visitedIncludes := map[string]bool{}
+	visits := goResourceVisits{files: map[[2]string]bool{}, contexts: map[[3]string]bool{}}
 	includeDirective := regexp.MustCompile(`^\s*#\s*include\b`)
 	include := regexp.MustCompile(`^\s*#\s*include\s+"([^"\r\n]+)"\s*(?://.*)?$`)
 	addResource = func(resourceRoot, name string, includeBase string) error {
@@ -348,13 +371,8 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 		if clean != name || filepath.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, "../") {
 			return errors.New("Go compilation resource leaves the root module")
 		}
-		contextKey := resourceRoot + "\x00" + name + "\x00" + includeBase
-		if visitedIncludes[contextKey] {
-			return nil
-		}
-		visitedIncludes[contextKey] = true
-		if len(visitedIncludes) > 8192 {
-			return errors.New("Go assembly include contexts exceed admission limit")
+		if fresh, err := visits.visit(resourceRoot, name, includeBase); err != nil || !fresh {
+			return err
 		}
 		data, err := regularGoInput(resourceRoot, name)
 		if err != nil {
@@ -364,9 +382,6 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 			paths[name] = true
 		} else {
 			modules[resourceRoot].Files[name] = value.Hash(data)
-		}
-		if len(visitedIncludes) > 4096 {
-			return errors.New("Go compilation resource scope exceeds admission limit")
 		}
 		if strings.HasSuffix(name, ".s") || strings.HasSuffix(name, ".h") {
 			for _, line := range strings.Split(string(data), "\n") {

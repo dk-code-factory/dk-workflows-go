@@ -348,3 +348,33 @@ func TestImplementationSiblingFixtureRuntimeRemainsConsumed(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedImplementationContinuationRefreshesIndexBaseline(t *testing.T) {
+	t.Parallel()
+	f := newImplementationFixture(t)
+	var session *implementationSession
+	tools := f.sdk.ToolsContext
+	f.sdk.ToolsContext = func(ctx context.Context, request Request) ([]agents.Tool, error) {
+		session = request.implementation
+		return tools(ctx, request)
+	}
+	f.effects = allImplementationEffects()[:2]
+	f.beforeEffect = func(_ context.Context, _ agents.Request, _ agents.Tool, effect fileEffect) error {
+		if effect.Path == "modify.go" {
+			// Model a stale in-memory generation while retaining the exact
+			// durable anchor and actual index for the continuation proof.
+			if session == nil || session.baseline["projection_anchor"] == nil {
+				return errors.New("missing first applied effect")
+			}
+			session.baseline["index"] = value.Map{"head": "stale"}
+		}
+		return nil
+	}
+	if out, err := f.execute(); err != nil || !out.Complete {
+		t.Fatal(out, err)
+	}
+	index, err := sourceIndexEvidence(t.Context(), f.directory)
+	if err != nil || !value.Equal(session.baseline["index"], index) {
+		t.Fatal("continued effect retained stale index", err)
+	}
+}

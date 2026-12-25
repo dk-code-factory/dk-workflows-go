@@ -338,6 +338,18 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		if request.Role != "implementation" && request.Role != "validation-controller" {
 			return nil, errors.New("validation execution requires an implementation assignment")
 		}
+		if op.Effect == ValidationSourceWrite {
+			// Take the lock before checking the evidence the callback will consume.
+			lockPath, lockErr := repositoryEditLock(filepath.Join(b.Directory, ".source-effect"))
+			if lockErr != nil {
+				return nil, lockErr
+			}
+			unlock, lockErr := storage.Lock(ctx, lockPath)
+			if lockErr != nil {
+				return nil, lockErr
+			}
+			defer unlock()
+		}
 		if err := b.checkProfile(request, op.Kind != TargetedTest); err != nil {
 			return nil, err
 		}
@@ -367,16 +379,6 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		var result value.Map
 		var executeErr error
 		if op.Effect == ValidationSourceWrite {
-			// Serialize cooperating callbacks across the physical source root.
-			lockPath, lockErr := repositoryEditLock(filepath.Join(b.Directory, ".source-effect"))
-			if lockErr != nil {
-				return nil, lockErr
-			}
-			unlock, lockErr := storage.Lock(ctx, lockPath)
-			if lockErr != nil {
-				return nil, lockErr
-			}
-			defer unlock()
 			beforeEffect, err := sourceEffectTree(ctx, b.Directory)
 			if err != nil {
 				return nil, err

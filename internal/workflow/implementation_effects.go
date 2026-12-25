@@ -259,6 +259,7 @@ func applyLockedImplementationEffect(ctx context.Context, directory string, requ
 				return nil, err
 			}
 			s.baseline["tree"] = before.Resources
+			s.baseline["index"] = index
 		}
 	}
 	if err = verifyPlannedSources(before, resolved.Physical, false); err != nil {
