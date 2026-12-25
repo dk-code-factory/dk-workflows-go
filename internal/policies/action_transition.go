@@ -93,7 +93,7 @@ func (a *ActionTransition) observed(binding Binding, current *SourceObservations
 				expected.Hash = ""
 				expected.Mode = 0
 				found = true
-				break
+				// A swap or replacement may also write this endpoint.
 			}
 			if effect.Path == before.Path {
 				expected.Exists = effect.After != ""
@@ -151,7 +151,7 @@ func topologySourceTransition(before, now SourceObservation, effects []Change) b
 		if before.Kind != "directory" {
 			valid := false
 			for _, effect := range effects {
-				if effect.Path == before.Path && effect.After == "" && effect.Before == before.Hash && effect.BeforeMode == before.Mode {
+				if effect.removedPath() == before.Path && effect.Before == before.Hash && effect.BeforeMode == before.Mode {
 					valid = true
 				}
 			}
@@ -180,7 +180,8 @@ func topologySourceTransition(before, now SourceObservation, effects []Change) b
 			}
 			allowed := false
 			for _, effect := range effects {
-				if effect.Before != "" && effect.After == "" && (strings.HasPrefix(effect.Path, before.Path+"/"+child+"/") || effect.Path == before.Path+"/"+child) {
+				removed := effect.removedPath()
+				if strings.HasPrefix(removed, before.Path+"/"+child+"/") || removed == before.Path+"/"+child {
 					allowed = true
 				}
 			}
@@ -217,10 +218,10 @@ func topologySourceTransition(before, now SourceObservation, effects []Change) b
 func (a *ActionTransition) permitsBlockedDeletion(parent, path, hash string, mode uint32) bool {
 	created, deleted := false, false
 	for _, effect := range a.effects {
-		if effect.Path == parent && effect.Before == "" && effect.After == hash && effect.AfterMode == mode {
+		if effect.Path == parent && (effect.Kind == "rename" || effect.Before == "") && effect.After == hash && effect.AfterMode == mode {
 			created = true
 		}
-		if effect.Path == path && effect.Before != "" && effect.After == "" {
+		if effect.removedPath() == path {
 			deleted = true
 		}
 	}

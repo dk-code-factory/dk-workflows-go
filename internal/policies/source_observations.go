@@ -150,14 +150,26 @@ func (r Resolver) checkLegacyApplySources(c Context) error {
 	return nil
 }
 
+func (c Change) removedPath() string {
+	switch c.Kind {
+	case "delete":
+		return c.Path
+	case "rename":
+		return c.PreviousPath
+	}
+	return ""
+}
+
 func topologyEndpoint(effects []Change, path string) bool {
 	own, related := false, false
 	for _, effect := range effects {
-		if effect.Path == path {
-			own = true
-		}
-		if strings.HasPrefix(effect.Path, path+"/") || strings.HasPrefix(path, effect.Path+"/") {
-			related = true
+		for _, endpoint := range effect.Endpoints() {
+			if endpoint == path {
+				own = true
+			}
+			if strings.HasPrefix(endpoint, path+"/") || strings.HasPrefix(path, endpoint+"/") {
+				related = true
+			}
 		}
 	}
 	return own && related
@@ -188,7 +200,7 @@ func (r Resolver) topologyBlockedEndpoint(effects []Change, path string, observe
 			return false
 		}
 		for _, effect := range effects {
-			if effect.Path == parent && effect.Before != "" && effect.After == "" {
+			if effect.removedPath() == parent {
 				return true
 			}
 		}
