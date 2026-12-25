@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 	"time"
 
@@ -150,6 +151,10 @@ func TestOpenLockedRegularPreservesInodeAndRejectsSymlinkOrLiveOwner(t *testing.
 		t.Fatal(e)
 	}
 	defer first.Close()
+	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, first.Fd(), syscall.F_GETFD, 0)
+	if errno != 0 || flags&syscall.FD_CLOEXEC == 0 {
+		t.Fatal("locked descriptor must close on exec", flags, errno)
+	}
 	if next, e := OpenLockedRegular(path); e == nil {
 		next.Close()
 		t.Fatal("live inode owner was bypassed")
@@ -181,5 +186,33 @@ func TestOpenLockedRegularPreservesInodeAndRejectsSymlinkOrLiveOwner(t *testing.
 	raw, e := os.ReadFile(path)
 	if e != nil || string(raw) != "original" {
 		t.Fatal("content changed", string(raw), e)
+	}
+}
+
+func TestResolveExistingRejectsDanglingLinksButAllowsMissingSuffixes(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(root, "future")
+	if got, err := ResolveExisting(filepath.Join(alias, "future", "file")); err != nil || got != filepath.Join(missing, "file") {
+		t.Fatal("future descendant did not resolve under existing target", got, err)
+	}
+	link := filepath.Join(t.TempDir(), "dangling")
+	if err := os.Symlink(missing, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, filepath.Join(link, "file")} {
+		if got, err := ResolveExisting(path); err == nil {
+			t.Errorf("treated dangling link as absent in %q", got)
+		}
+		if err := Outside(path, root); err == nil {
+			t.Errorf("accepted %q as outside its target root", path)
+		}
 	}
 }

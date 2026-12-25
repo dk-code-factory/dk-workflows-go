@@ -1,12 +1,15 @@
 #!/bin/sh
 set -eu
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$repo"
 output=${1:-dist}
 mkdir -p "$output"
 output=$(CDPATH='' cd -- "$output" && pwd)
+cd "$repo"
 work=$(mktemp -d)
-trap 'rm -r -- "$work"' EXIT HUP INT TERM
+trap 'rm -r -- "$work"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 for target_os in linux darwin; do
   for arch in amd64 arm64; do
     package="dk-workflows-go-$target_os-$arch"

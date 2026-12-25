@@ -171,6 +171,8 @@ type fakeBackend struct {
 	calls     []string
 	fail      bool
 	wantWrite bool
+	wantModel string
+	edit      json.RawMessage
 }
 
 func (b *fakeBackend) Run(ctx context.Context, r agents.Request, _ func(agents.Event)) (agents.Response, error) {
@@ -180,6 +182,9 @@ func (b *fakeBackend) Run(ctx context.Context, r agents.Request, _ func(agents.E
 	}
 	id := value.String(payload["assignment"])
 	b.calls = append(b.calls, id)
+	if b.wantModel != "" && r.Agent.Model != b.wantModel {
+		return agents.Response{}, fmt.Errorf("%s model %q, want %q", id, r.Agent.Model, b.wantModel)
+	}
 	wantRole := "coordinator"
 	if id != "coordinator" {
 		wantRole = map[string]string{"experiment/0": "reviewer", "experiment/1": "verifier", "experiment/2": "implementation", "experiment/3": "reviewer"}[id]
@@ -207,6 +212,11 @@ func (b *fakeBackend) Run(ctx context.Context, r agents.Request, _ func(agents.E
 		for _, tool := range r.Agent.Tools {
 			if tool.Name == "edit_file" {
 				editable = true
+				if b.edit != nil {
+					if _, err := tool.Execute(ctx, b.edit); err != nil {
+						return agents.Response{}, err
+					}
+				}
 			}
 		}
 		if editable != (b.wantWrite && id == "experiment/2") {
@@ -261,8 +271,8 @@ func TestBothSchedulersUseSameStagesAndNoReviewWrites(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, own)
 			for _, mode := range []string{"go", "agent"} {
-				backend := &fakeBackend{wantWrite: own}
-				r, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, StageTimeout: 15 * time.Second})
+				backend := &fakeBackend{wantWrite: own, wantModel: "gpt-fixture"}
+				r, e := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: mode, Number: 1, Backend: backend, Model: backend.wantModel, StageTimeout: 15 * time.Second})
 				if e != nil {
 					t.Fatal(mode, e)
 				}
@@ -311,5 +321,18 @@ func TestEditsAuthorizeResolvedChangedPath(t *testing.T) {
 	}
 	if _, err := editTool(root, []any{"changed.py", "unchanged.py"}).Execute(context.Background(), raw); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPatchCheckPreservesGitDiagnostics(t *testing.T) {
+	t.Parallel()
+	root := fixture(t, true)
+	if _, err := git(context.Background(), root, "--git-dir="+filepath.Join(root, "source.git"), "config", "core.whitespace", "blank-at-eol"); err != nil {
+		t.Fatal(err)
+	}
+	backend := &fakeBackend{wantWrite: true, edit: json.RawMessage(`{"path":"source.py","old":"x=1","new":"x=2 "}`)}
+	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend})
+	if err == nil || run.Complete || !strings.Contains(run.PatchCheck, "source.py:1:") {
+		t.Fatalf("patch check = %q, complete = %v, error = %v", run.PatchCheck, run.Complete, err)
 	}
 }

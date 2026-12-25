@@ -107,6 +107,10 @@ func (b *prefixBackend) Run(ctx context.Context, request agents.Request, _ func(
 					}
 				}
 			}
+			// A rejected request must remain in the log without counting as a delivery.
+			if _, err := tool.Execute(ctx, json.RawMessage(`{"kind":"diff","page":99}`)); err == nil {
+				return agents.Response{}, fmt.Errorf("out-of-range page accepted")
+			}
 		}
 	}
 	model := "gpt-fixture"
@@ -133,6 +137,9 @@ func prefixFixture(t *testing.T) (string, string, value.Map) {
 	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend, StageTimeout: 15 * time.Second, Paged: true, Model: "gpt-fixture"})
 	if err != nil || !run.Complete || len(backend.calls) != 4 {
 		t.Fatal(run, err, backend.calls)
+	}
+	if len(run.Tools) == 0 || run.Tools[len(run.Tools)-1]["rejected"] != true {
+		t.Fatal("rejected page was not retained", run.Tools)
 	}
 	return root, filepath.Join(root, "runs", "1-codex-go-paged", "result.json"), snapshot
 }
@@ -185,6 +192,7 @@ func TestPrefixMismatchFailsBeforeModelSubmission(t *testing.T) {
 		func(r *Run) { r.Tools = append(r.Tools, value.Map{"stage": "experiment/0", "name": "edit_file"}) },
 		func(r *Run) { value.Obj(r.Coverage["experiment/0"])["diff"] = 99 },
 		func(r *Run) { value.Obj(r.Tools[0]["input"])["page"] = 99 },
+		func(r *Run) { r.Tools[0]["rejected"] = true },
 		func(r *Run) { r.Tools = nil },
 		func(r *Run) { r.Options.Paged = false },
 		func(r *Run) { r.Options.Prefix = "recursive" },

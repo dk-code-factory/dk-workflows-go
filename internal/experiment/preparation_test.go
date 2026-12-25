@@ -3,6 +3,7 @@ package experiment
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -60,5 +61,31 @@ func TestConcurrentPreparationCannotReplaceSnapshot(t *testing.T) {
 	snapshot, err := storage.Read(path)
 	if err != nil || snapshot["fingerprint"] != "first" {
 		t.Fatal(snapshot, err)
+	}
+}
+
+func TestSnapshotPathsPreserveEmptyDiffAndExactFilenames(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := fixture(t, false)
+	source := filepath.Join(root, "seed", ".git")
+	paths, err := snapshotPaths(ctx, root, source, "HEAD", "HEAD")
+	if err != nil || paths == nil || len(paths) != 0 {
+		t.Fatal("empty diff must yield an empty array", paths, err)
+	}
+	name := " spaced\nfilename "
+	seed := filepath.Join(root, "seed")
+	if err := os.WriteFile(filepath.Join(seed, name), []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(ctx, seed, "add", "--", name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(ctx, seed, "commit", "-m", "add path"); err != nil {
+		t.Fatal(err)
+	}
+	paths, err = snapshotPaths(ctx, root, source, "HEAD^", "HEAD")
+	if err != nil || len(paths) != 1 || paths[0] != name {
+		t.Fatal("changed filename lost", paths, err)
 	}
 }
