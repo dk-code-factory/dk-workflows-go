@@ -248,6 +248,18 @@ func validateCommitGroups(paths []string, groups []CommitGroup, p CommitRules) e
 	}
 	return nil
 }
+func (w *Workspace) checkPriorCommit(r workspaceRecord) error {
+	if r.Commit != "" {
+		old, e := w.loadCommit(r.Commit)
+		if e != nil {
+			return e
+		}
+		if old.State != "applied" && old.State != "not-applied" {
+			return errors.New("prior commit effect requires reconciliation")
+		}
+	}
+	return nil
+}
 func (w *Workspace) PlanCommits(ctx context.Context, scope CommitScope, groups []CommitGroup, gate CommitGate) (CommitPlan, error) {
 	var p CommitPlan
 	if gate == nil || !value.Text(scope.Task) || !workspaceDigest.MatchString(scope.Governing) || !oid.MatchString(scope.Base) {
@@ -275,14 +287,8 @@ func (w *Workspace) PlanCommits(ctx context.Context, scope CommitScope, groups [
 	if !value.Equal(r.Expected, &before) {
 		return p, errors.New("workspace moved during commit planning")
 	}
-	if r.Commit != "" {
-		old, e := w.loadCommit(r.Commit)
-		if e != nil {
-			return p, e
-		}
-		if old.State != "applied" && old.State != "not-applied" {
-			return p, errors.New("prior commit effect requires reconciliation")
-		}
+	if e = w.checkPriorCommit(r); e != nil {
+		return p, e
 	}
 	if _, e = workspaceGit(ctx, r.Directory, "merge-base", "--is-ancestor", scope.Base, before.Head); e != nil {
 		return p, e
@@ -652,11 +658,23 @@ func (w *Workspace) ReconcileCommits(ctx context.Context) (CommitPlan, string, e
 		if series["fingerprint"] != p.SeriesFingerprint {
 			return p, "uncertain", errors.New("recovered commit series/configuration changed")
 		}
+		// A receipt can become durable before the final applied record.
+		if record.State != "applying" && record.State != "applied" {
+			record.State = "applying"
+			if e = w.saveCommit(record); e != nil {
+				return p, "uncertain", e
+			}
+		}
 		if e = w.acceptCommits(ctx, &r, record); e != nil {
 			return p, "uncertain", e
 		}
 		record.State = "applied"
 	} else {
+		// A previous attempt may already have written the receipt. Never
+		// invalidate its provenance when the checkout changes afterwards.
+		if r.Receipt != p.ReceiptBefore {
+			return p, "uncertain", errors.New("commit workspace changed after ownership advanced")
+		}
 		before, err := inspectWorkspaceWithModes(ctx, r.Directory, &p.Before)
 		if err == nil && value.Equal(before, p.Before) && value.Hash(raw) == p.IndexBefore && uint32(mode) == p.IndexMode && r.Base == p.Before.Head {
 			record.State = "not-applied"

@@ -59,6 +59,9 @@ func (w *Workspace) PlanRewrite(ctx context.Context, scope CommitScope, groups [
 	if !value.Equal(r.Expected, &before) {
 		return p, errors.New("rewrite ownership moved")
 	}
+	if e = w.checkPriorCommit(r); e != nil {
+		return p, e
+	}
 	ownedPaths, e := w.commitOwnedPaths(ctx, r, before)
 	if e != nil {
 		return p, e
@@ -245,8 +248,8 @@ func (w *Workspace) PlanRewrite(ctx context.Context, scope CommitScope, groups [
 		}
 		author := value.Obj(originals[g.Sources[0]]["author"])
 		for _, source := range g.Sources {
-			if !value.Equal(originals[source]["author"], author) || !value.Equal(commitTrailers(value.String(originals[source]["message"])), commitTrailers(g.Message)) {
-				return p, errors.New("grouping cannot merge different authors or remove exact source trailers")
+			if !value.Equal(originals[source]["author"], author) {
+				return p, errors.New("grouping cannot merge different authors")
 			}
 		}
 		commit, e := tasks.ControllerCommitTree(ctx, r.Directory, tree, parent, g.Message, author)
@@ -267,6 +270,8 @@ func (w *Workspace) PlanRewrite(ctx context.Context, scope CommitScope, groups [
 	if e != nil {
 		return p, e
 	}
+	// Compare native trailer interpretation and the original trailer bytes
+	// for every source only after Git has read both complete series.
 	if e = VerifyMappedRewrite(original, candidate, p.Mapping); e != nil {
 		return p, e
 	}

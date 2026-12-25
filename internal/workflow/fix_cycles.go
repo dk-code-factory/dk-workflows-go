@@ -270,7 +270,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 		if err := r.reconcileCIRepairs(ctx, request); err != nil {
 			return Outcome{ID: request.ID}, err
 		}
-		if err := r.reconcileFixRepairs(ctx, request); err != nil {
+		if err := r.reconcileFixRepairs(ctx, request); err != nil && (failedCandidate != nil || !errors.As(err, &failedCandidate)) {
 			return Outcome{ID: request.ID}, err
 		}
 		var err error

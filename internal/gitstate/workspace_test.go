@@ -645,3 +645,16 @@ func TestWorkspaceNewIndexEvidenceMissingOrUnsupportedFailsClosed(t *testing.T) 
 		})
 	}
 }
+
+func TestSourceChangesRejectsInvalidRenameOrigin(t *testing.T) {
+	t.Parallel()
+	dir, git := seriesFixture(t)
+	const path = "old-\xff"
+	writeWorkspace(t, filepath.Join(dir, path), "rename\n")
+	git("add", "--", path)
+	git("commit", "--quiet", "-m", "Add source")
+	git("mv", "--", path, "new")
+	if _, err := sourceChanges(context.Background(), dir); err == nil || !strings.Contains(err.Error(), "invalid Git rename source") {
+		t.Fatal(err)
+	}
+}

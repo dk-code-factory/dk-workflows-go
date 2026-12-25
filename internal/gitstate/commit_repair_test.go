@@ -231,6 +231,12 @@ func TestCommitLockRecoveryPreservesLiveForeignAndChangedEvidence(t *testing.T) 
 				if _, e = w.ApplyCommits(ctx, p.ID, commitAllow, nil); e == nil {
 					t.Fatal("foreign lock bypassed")
 				}
+				if _, e = os.Lstat(commitIndexOwner(index, p.ID)); !errors.Is(e, os.ErrNotExist) {
+					t.Fatal("failed acquisition left an owner link", e)
+				}
+				if current, e = os.Lstat(index + ".lock"); e != nil || !os.SameFile(original, current) {
+					t.Fatal("foreign lock changed on acquisition", e)
+				}
 			}
 		})
 	}
@@ -449,5 +455,72 @@ func TestCommitActiveLockTakeoverPreservesForeignNativeLock(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+func TestCommitReconciliationKeepsReceiptValidUntilLockRetirement(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, info, p := preparedCommitFixture(t)
+	stop := errors.New("interrupt after index installation")
+	_, err := w.ApplyCommits(ctx, p.ID, commitAllow, func(phase string) error {
+		if phase == "after-index" {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	path := filepath.Join(info.Directory, "owned")
+	writeWorkspace(t, path, "unexpected\n")
+	if _, state, err := w.ReconcileCommits(ctx); err == nil || state != "uncertain" {
+		t.Fatal(state, err)
+	}
+	writeWorkspace(t, path, "accepted\n")
+	index := filepath.Join(mustWorkspaceRecord(t, w).GitDirectory, "index")
+	owner := commitIndexOwner(index, p.ID)
+	if err := os.Link(index, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(index+".lock", []byte("foreign"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, state, err := w.ReconcileCommits(ctx); err == nil || state != "uncertain" {
+		t.Fatal("foreign lock failed to block retirement", state, err)
+	}
+	receipt := mustWorkspaceRecord(t, w).Receipt
+	if receipt == p.ReceiptBefore {
+		t.Fatal("missing accepted commit receipt")
+	}
+	if err := os.Remove(index + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	if _, state, err := w.ReconcileCommits(ctx); err != nil || state != "applied" || mustWorkspaceRecord(t, w).Receipt != receipt {
+		t.Fatal(state, err)
+	}
+}
+
+func TestCommitLockAcquisitionPreservesChangedOwner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, _, p := preparedCommitFixture(t)
+	index := filepath.Join(mustWorkspaceRecord(t, w).GitDirectory, "index")
+	owner := commitIndexOwner(index, p.ID)
+	stop := errors.New("stop before linking native lock")
+	_, err := w.ApplyCommits(ctx, p.ID, commitAllow, func(phase string) error {
+		if phase != "before-index-lock" {
+			return nil
+		}
+		if err := os.WriteFile(owner, []byte("changed owner"), 0600); err != nil {
+			return err
+		}
+		return stop
+	})
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(owner); err != nil || string(raw) != "changed owner" {
+		t.Fatal("cleanup discarded changed ownership evidence", err)
 	}
 }

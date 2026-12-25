@@ -485,3 +485,38 @@ func TestCommitRewriteReconcilesRefAndReceiptWindows(t *testing.T) {
 		})
 	}
 }
+
+func TestCommitSubjectCannotSatisfyRequiredTrailer(t *testing.T) {
+	t.Parallel()
+	rules := commitRules()
+	rules.RequiredTrailers = []string{"Fix"}
+	if err := rules.Message("Fix: handle empty input\n"); err == nil {
+		t.Fatal("subject supplied required trailer")
+	}
+	if err := rules.Message("Subject\n\nFix: handle empty input\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommitRewriteUsesNativeTrailerSeparatorsAndKeepsPriorPlan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, info := acceptedRewritePlanningFixture(t)
+	gitWorkspace(t, info.Directory, "config", "trailer.separators", "=")
+	groups := planningRewriteGroups()
+	groups[0].Message += "\nNote: first paragraph\n"
+	groups[1].Message += "\nNote: second paragraph\n"
+	scope := commitScope(info.Base)
+	permit := value.Hash([]byte("rewrite permission"))
+	first, err := w.PlanRewrite(ctx, scope, groups, permit, commitAllow)
+	if err != nil {
+		t.Fatal("ordinary paragraphs were interpreted as trailers", err)
+	}
+	scope.Task = "another/commit-preparation"
+	if _, err := w.PlanRewrite(ctx, scope, groups, permit, commitAllow); err == nil || !strings.Contains(err.Error(), "prior commit") {
+		t.Fatal("replaced pending rewrite", err)
+	}
+	if p, state, err := w.ReconcileCommits(ctx); err != nil || state != "prepared" || p.ID != first.ID {
+		t.Fatal("lost original plan", state, err)
+	}
+}

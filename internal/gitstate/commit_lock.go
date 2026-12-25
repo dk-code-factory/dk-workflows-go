@@ -49,9 +49,20 @@ func (w *Workspace) createCommitIndexLock(index string, p CommitPlan, post []byt
 	}
 	defer os.Remove(f.Name())
 	owner := commitIndexOwner(index, p.ID)
+	var owned, linked bool
 	defer func() {
 		if err != nil {
-			_ = cleanupCommitIndexLock(f, index, p)
+			if linked {
+				err = errors.Join(err, cleanupCommitIndexLock(f, index, p))
+			} else if owned {
+				// A competing Git writer may already hold index.lock.
+				// Retire only the unchanged private ownership link.
+				cleanupErr := verifyCommitIndexInode(f, p)
+				if cleanupErr == nil {
+					cleanupErr = removeSameCommitFile(f, owner)
+				}
+				err = errors.Join(err, cleanupErr)
+			}
 			_ = f.Close()
 		}
 	}()
@@ -70,6 +81,7 @@ func (w *Workspace) createCommitIndexLock(index string, p CommitPlan, post []byt
 	if e = os.Link(f.Name(), owner); e != nil {
 		return nil, e
 	}
+	owned = true
 	if e = os.Remove(f.Name()); e != nil {
 		return nil, e
 	}
@@ -84,6 +96,7 @@ func (w *Workspace) createCommitIndexLock(index string, p CommitPlan, post []byt
 	if e = os.Link(owner, index+".lock"); e != nil {
 		return nil, e
 	}
+	linked = true
 	if e = syncCommitLockDirectory(index); e != nil {
 		return nil, e
 	}
