@@ -362,3 +362,36 @@ func TestProjectExecutionSourceEffectsRequireTypedDispositionAndDenyReplay(t *te
 		t.Fatal("replay denial changed immutable effect history", err)
 	}
 }
+
+func TestProjectExecutionMalformedEnvelopePreservesDecodeError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, _, _ := testStore(t)
+	id, err := s.BeginProjectExecution(ctx, "assignment", "operation", value.Map{"source": "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "project-" + id + ".json"
+	raw := []byte("{")
+	if err = storage.Atomic(filepath.Join(s.Root, "results", name), raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ProjectExecutionStatus(ctx, "assignment", "operation"); err == nil || !strings.Contains(err.Error(), "damaged interrupted project receipt") || !strings.Contains(err.Error(), "EOF") {
+		t.Fatal(err)
+	}
+	m, err := s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := value.MustDigest([]string{"assignment", "operation"})
+	row := value.Obj(value.Obj(m["go_project_executions"])[key])
+	attempt := value.Obj(value.List(row["attempts"])[0])
+	if attempt["state"] != "pending" {
+		t.Fatal(attempt)
+	}
+	attempt["state"] = "terminal"
+	attempt["result"] = value.Map{"file": name, "execution_id": id, "hash": value.Hash(raw)}
+	if err = s.validateProjectExecutions(m); err == nil || !strings.Contains(err.Error(), "damaged project receipt identity") || !strings.Contains(err.Error(), "EOF") {
+		t.Fatal(err)
+	}
+}

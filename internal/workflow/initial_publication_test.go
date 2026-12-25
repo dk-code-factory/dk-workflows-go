@@ -161,6 +161,9 @@ func bindInitialFixture(x *initialFixture, base github.API) {
 				}
 				return result, nil
 			}
+			if strings.HasPrefix(path, "repos/O/R/git/ref/heads/") {
+				path = strings.Replace(path, "repos/O/R/", "repos/o/r/", 1)
+			}
 			if strings.HasPrefix(path, "repos/o/r/git/ref/heads/") {
 				ref, err := url.PathUnescape(strings.TrimPrefix(path, "repos/o/r/git/ref/heads/"))
 				if err != nil {
@@ -208,6 +211,13 @@ func (x *initialFixture) operations(t *testing.T) []value.Map {
 func TestInitialPublicationControllerExactDraftAndRestart(t *testing.T) {
 	t.Parallel()
 	x := newInitialFixture(t)
+	x.mutate = func(raw value.Map) error {
+		raw["html_url"] = "https://github.com/O/R/pull/9"
+		for _, ref := range []string{"head", "base"} {
+			value.Obj(value.Obj(raw[ref])["repo"])["full_name"] = "O/R"
+		}
+		return nil
+	}
 	status, err := x.f.run(nil)
 	if err != nil || initialReport(status)["initial_publication_complete"] != true {
 		t.Fatal(status, err)

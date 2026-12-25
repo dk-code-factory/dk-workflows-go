@@ -509,3 +509,90 @@ func TestStageBindingsReusableAnalysisCannotAuthorizePublication(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskSelectorAliasesNormalizeOnce(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"task_bindings", "task_dependencies"} {
+		bind, selector := bindTaskDependencies, any([]any{"0"})
+		if key == "task_bindings" {
+			bind, selector = bindTaskBindings, value.Map{"inputs": []any{"head"}}
+		}
+		slots := value.Map{"1": selector}
+		request := Request{ID: "run", Inputs: value.Map{key: slots}}
+		bound, err := bind(request)
+		if err != nil || len(value.Obj(bound.Inputs[key])) != 1 || value.Obj(bound.Inputs[key])["run/1"] == nil || slots["run/1"] != nil {
+			t.Fatal(key, bound.Inputs, err)
+		}
+		again, err := bind(bound)
+		if err != nil || !value.Equal(again.Inputs, bound.Inputs) {
+			t.Fatal(key, again.Inputs, err)
+		}
+		slots["run/1"] = selector
+		if _, err := bind(request); err == nil {
+			t.Fatal("duplicate slot admitted", key)
+		}
+	}
+}
+
+func TestStageBindingImplicitPinsStayCurrent(t *testing.T) {
+	t.Parallel()
+	for _, field := range []string{"commit_series", "feedback", "after feedback"} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			r := suggestionRuntime(t)
+			target := strings.Repeat("b", 40)
+			input := "feedback"
+			if field == "commit_series" {
+				input = field
+				for _, args := range [][]string{{"init"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "--allow-empty", "-m", "Fixture"}, {"rev-parse", "HEAD"}} {
+					raw, err := tasks.Git(ctx, r.Directory, args...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					target = strings.TrimSpace(string(raw))
+				}
+			}
+			api := r.API
+			reads := 0
+			r.API = decisionAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+				switch {
+				case path == "repos/o/r/git/ref/heads/main":
+					reads++
+					tip := target
+					if reads > 2 && field != "after feedback" || reads > 4 {
+						tip = strings.Repeat("c", 40)
+					}
+					return value.Map{"object": value.Map{"sha": tip}}, nil
+				case strings.Contains(path, "/comments?"), strings.Contains(path, "/reviews?"):
+					return []any{}, nil
+				case path == "graphql":
+					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": r.PR, "headRefOid": strings.Repeat("a", 40), "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}}}}}, nil
+				}
+				return api.Call(ctx, method, path, body)
+			})
+			_, err := r.RefreshStageContext(ctx, Request{Inputs: value.Map{input: value.Map{}}, Binding: &StageBinding{Inputs: &[]string{input}}})
+			if err == nil || !strings.Contains(err.Error(), "target_changed") {
+				t.Fatal("movement during stage capture", reads, err)
+			}
+		})
+	}
+}
+
+func TestWorktreeReadFileRejectsInvalidLineRanges(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := storage.Atomic(filepath.Join(dir, "file"), []byte("line\n")); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := RepositoryTools(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := validationTool(t, tools, "read_file")
+	for _, args := range []string{`"offset":-1`, `"limit":-1`, `"limit":1001`, `"offset":1,"limit":9223372036854775807`} {
+		if _, err := read.Execute(context.Background(), json.RawMessage(`{"path":"file",`+args+`}`)); err == nil {
+			t.Fatal("accepted invalid range", args)
+		}
+	}
+}

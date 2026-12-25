@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -196,6 +197,9 @@ func (s *Store) validateProjectExecutions(m value.Map) error {
 					return errors.New("missing or changed immutable project receipt")
 				}
 				envelope, err := value.Object(data)
+				if err != nil {
+					return fmt.Errorf("damaged project receipt identity: %w", err)
+				}
 				if effectErr := validateSourceEffectReceipt(value.Obj(envelope["intent"]), value.Obj(envelope["receipt"])); effectErr != nil {
 					return effectErr
 				}
@@ -205,7 +209,7 @@ func (s *Store) validateProjectExecutions(m value.Map) error {
 				if _, boundErr := projectExecutionJSON(envelope["receipt"], projectReceiptBytes); boundErr != nil {
 					return boundErr
 				}
-				if err != nil || !value.Equal(envelope["version"], 1) || len(envelope) != 6 || envelope["assignment"] != assignment || envelope["operation"] != operation || envelope["id"] != id || !value.Equal(envelope["intent"], a["intent"]) || value.Obj(envelope["receipt"]) == nil {
+				if !value.Equal(envelope["version"], 1) || len(envelope) != 6 || envelope["assignment"] != assignment || envelope["operation"] != operation || envelope["id"] != id || !value.Equal(envelope["intent"], a["intent"]) || value.Obj(envelope["receipt"]) == nil {
 					return errors.New("damaged project receipt identity")
 				}
 			default:
@@ -248,6 +252,9 @@ func (s *Store) ProjectExecutionStatus(ctx context.Context, assignment, operatio
 			return err
 		}
 		envelope, err := value.Object(data)
+		if err != nil {
+			return fmt.Errorf("damaged interrupted project receipt; retain original intent: %w", err)
+		}
 		if effectErr := validateSourceEffectReceipt(value.Obj(envelope["intent"]), value.Obj(envelope["receipt"])); effectErr != nil {
 			return effectErr
 		}
@@ -257,7 +264,7 @@ func (s *Store) ProjectExecutionStatus(ctx context.Context, assignment, operatio
 		if _, boundErr := projectExecutionJSON(envelope["receipt"], projectReceiptBytes); boundErr != nil {
 			return boundErr
 		}
-		if err != nil || !value.Equal(envelope["version"], 1) || len(envelope) != 6 || envelope["id"] != id || envelope["assignment"] != assignment || envelope["operation"] != operation || !value.Equal(envelope["intent"], last["intent"]) || value.Obj(envelope["receipt"]) == nil {
+		if !value.Equal(envelope["version"], 1) || len(envelope) != 6 || envelope["id"] != id || envelope["assignment"] != assignment || envelope["operation"] != operation || !value.Equal(envelope["intent"], last["intent"]) || value.Obj(envelope["receipt"]) == nil {
 			return errors.New("damaged interrupted project receipt; retain original intent")
 		}
 		ref := value.Map{"file": name, "hash": value.Hash(data), "execution_id": id}

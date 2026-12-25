@@ -552,3 +552,54 @@ func TestFailedCompletionArtifactAndAuthorityRemainValidated(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshClaimRecoveryPrecedesPendingCompletion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, spec, _ := testStore(t)
+	capture := func(version string) Capture {
+		t.Helper()
+		raw, err := value.Canonical(value.Map{"request": value.Map{"inputs": value.Map{"revision": version}}, "source_files": value.Map{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(s.Root, "inputs", value.Hash(raw)+".json")
+		if err := storage.Atomic(path, raw); err != nil {
+			t.Fatal(err)
+		}
+		spec["inputs"] = value.Map{"assignment": path}
+		spec["go_checklist"] = CompletionChecklist()
+		c, err := CaptureSpec(ctx, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if err := s.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := capture("original")
+	start, err := s.Start(ctx, first, StartOptions{Run: "run", Cycle: "cycle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := value.Map{"complete": true, "findings": []any{}}
+	raw, _ := value.Canonical(report)
+	if done, err := s.Finish(ctx, first, value.String(value.Obj(start["claim"])["id"]), raw, report, "complete"); err != nil || done["status"] != "acceptance_pending" {
+		t.Fatal(done, err)
+	}
+	next := capture("changed")
+	options := StartOptions{Run: "run", Cycle: "refresh", Refresh: true}
+	start, err = s.Start(ctx, next, options)
+	if err != nil || start["action"] != "invoke" {
+		t.Fatal(start, err)
+	}
+	options.Refresh = false
+	if pending, err := s.Start(ctx, next, options); err != nil || pending["action"] != "recover_required" {
+		t.Fatal(pending, err)
+	}
+	options.Recover = value.String(value.Obj(start["claim"])["id"])
+	if recovered, err := s.Start(ctx, next, options); err != nil || recovered["action"] != "invoke" {
+		t.Fatal(recovered, err)
+	}
+}

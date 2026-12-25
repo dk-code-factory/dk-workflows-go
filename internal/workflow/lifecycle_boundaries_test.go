@@ -421,3 +421,58 @@ func TestLifecycleStopBetweenClaimAndNativeLaunchRetainsClaim(t *testing.T) {
 		t.Fatal("matching retained claim could not recover", out, err, f.counts)
 	}
 }
+
+func TestLifecycleRecordsOutcomeEncodingFailure(t *testing.T) {
+	t.Parallel()
+	f := newLifecycleFixture(t)
+	e := Engine{Config: config.Loader{Locations: f.loc}, Lifecycle: f.control,
+		Freshness: func(context.Context, Request) (tasks.Capture, error) {
+			return tasks.Capture{Fingerprint: "original", Cacheable: true}, nil
+		},
+		Worker: workerFunc(func(ctx context.Context, req Request) (Outcome, error) {
+			return Outcome{Complete: true, Report: value.Map{"invalid": make(chan int)}}, nil
+		})}
+	out, err := e.Execute(context.Background(), Request{ID: f.id, Invocation: config.Invocation{Skill: "dk-workflows:dk-plain-english", Required: true}})
+	if err == nil || out.Complete || !strings.Contains(err.Error(), "unsupported type") {
+		t.Fatal(out, err)
+	}
+	state, err := storage.Read(filepath.Join(f.control.Root, "control.json"))
+	task := value.Obj(value.Obj(state["tasks"])[f.id])
+	if err != nil || state["state"] != "blocked" || task["state"] != "blocked" {
+		t.Fatal(state, err)
+	}
+	raw, err := f.control.Outcome(task)
+	if err != nil || !strings.Contains(string(raw), "unsupported type") {
+		t.Fatal(string(raw), err)
+	}
+}
+
+func TestLifecycleInterruptsMissingManagedReference(t *testing.T) {
+	t.Parallel()
+	f := newLifecycleFixture(t)
+	f.configure = func(e *Engine, _ *ManagedWorker) {
+		e.AfterLeaf = func(ctx context.Context, req Request, out Outcome) (Outcome, error) {
+			if req.ID == f.id+"/0" {
+				return out, os.Rename(f.store.Manifest(), f.store.Manifest()+".saved")
+			}
+			return out, nil
+		}
+	}
+	out, err := f.run(tasks.Continuation{})
+	if err == nil || out.Complete {
+		t.Fatal(out, err)
+	}
+	state, err := storage.Read(filepath.Join(f.control.Root, "control.json"))
+	task := value.Obj(value.Obj(state["tasks"])[f.id+"/0"])
+	if err != nil || state["state"] != "blocked" || task["state"] != "interrupted" || task["native_claim"] == nil {
+		t.Fatal(state, err)
+	}
+	if err = os.Rename(f.store.Manifest()+".saved", f.store.Manifest()); err != nil {
+		t.Fatal(err)
+	}
+	f.configure = nil
+	f.finishBlocked = true
+	if out, err = f.resume(t, tasks.Continuation{Retry: true}); err != nil || !out.Complete || f.counts[f.id+"/0"] != 1 {
+		t.Fatal(out, err, f.counts)
+	}
+}

@@ -202,6 +202,7 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 		return Outcome{ID: request.ID}, errors.New("schedule and reviewer_phase are only supported inside a reviewer list")
 	}
 	ancestors, _ := ctx.Value(invocationAncestorsKey{}).([]string)
+	unbound := request.Inputs
 	if len(ancestors) == 0 {
 		request, err = bindTaskBindings(request)
 		if err != nil {
@@ -229,16 +230,21 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 		}
 	}
 	identity := value.MustDigest(value.Map{"request": request, "execution": e.ExecutionIdentity})
-	if err := e.Lifecycle.Admit(ctx, identity); err != nil {
+	// Before selectors were canonicalized, admission also hashed the relative
+	// keys. Recognize that exact request on upgrade without restoring aliases.
+	legacy := ""
+	if unbound["task_bindings"] != nil || unbound["task_dependencies"] != nil {
+		previous := request
+		previous.Inputs = value.Merge(unbound, request.Inputs)
+		legacy = value.MustDigest(value.Map{"request": previous, "execution": e.ExecutionIdentity})
+	}
+	if err := e.Lifecycle.AdmitBound(ctx, identity, legacy); err != nil {
 		return Outcome{ID: request.ID}, err
 	}
+	out := Outcome{ID: request.ID}
 	ctx, err = e.integrationRun(ctx)
-	if err != nil {
-		return Outcome{ID: request.ID}, err
-	}
-	out, err := e.execute(ctx, request, ancestors)
-	if err != nil {
-		out.Complete = false
+	if err == nil {
+		out, err = e.execute(ctx, request, ancestors)
 	}
 	state := "succeeded"
 	if err != nil || !outcomeSatisfied(out) {
@@ -253,7 +259,8 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	// A durable user cancellation prevails over the execution's later return.
 	raw, marshalErr := json.Marshal(out)
 	if marshalErr != nil {
-		return out, errors.Join(err, marshalErr)
+		err = errors.Join(err, marshalErr)
+		out.Complete, state = false, "blocked"
 	}
 	finishErr := e.Lifecycle.FinishRun(recordCtx, state, raw)
 	if finishErr != nil && ctx.Err() != nil {
@@ -791,27 +798,32 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	} else if ctx.Err() != nil {
 		out.State = "interrupted"
 	}
-	raw, err := json.Marshal(out)
-	if err != nil {
-		return out, errors.Join(workErr, err)
-	}
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	var native value.Map
-	if terminalReference != nil {
-		native = terminalReference
-	} else if isManaged {
+	native := terminalReference
+	if native == nil && isManaged {
 		var referenceErr error
 		native, referenceErr = managed.resultReference(captured)
 		if referenceErr != nil {
-			return out, errors.Join(workErr, referenceErr)
+			// Preserve the claim for reconciliation against the native store.
+			workErr = errors.Join(workErr, referenceErr)
+			out.Complete, out.State, out.Error = false, "interrupted", workErr.Error()
 		}
 	}
+	raw, marshalErr := json.Marshal(out)
+	if marshalErr != nil {
+		workErr = errors.Join(workErr, marshalErr)
+		if out.State != "interrupted" {
+			out.State = "blocked"
+		}
+		out = Outcome{ID: request.ID, State: out.State, Error: workErr.Error()}
+		raw, _ = json.Marshal(out)
+	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	nativeRefs := []value.Map{native}
 	if terminalReference != nil {
 		nativeRefs = append(nativeRefs, value.Map{"claim": reconciliation["claim"]})
 	}
-	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, ctx.Err() != nil, nativeRefs...)
+	err = e.Lifecycle.Finish(recordCtx, request.ID, raw, out.Complete && workErr == nil, out.State == "interrupted", nativeRefs...)
 	if err != nil {
 		out.Complete = false
 		out.State = "blocked"

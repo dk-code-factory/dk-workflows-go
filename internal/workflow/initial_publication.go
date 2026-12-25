@@ -90,7 +90,7 @@ func (p *initialPublication) observe(ctx context.Context, allowAbsent bool) (git
 	if p.pr != "" {
 		pin, err = github.ObserveLifecycle(ctx, p.runtime.API, p.runtime.Repository, p.pr)
 		repo := strings.SplitN(p.runtime.Repository, "/", 2)[1]
-		if err == nil && (!pin.Pull.Draft || pin.Pull.HeadRef != p.branch || pin.Pull.BaseRef != p.original.Development.InitialPublication.Base || pin.Pull.HeadRepository != repo || pin.Pull.Head != head) {
+		if err == nil && (!pin.Pull.Draft || pin.Pull.HeadRef != p.branch || pin.Pull.BaseRef != p.original.Development.InitialPublication.Base || !strings.EqualFold(pin.Pull.HeadRepository, repo) || pin.Pull.Head != head) {
 			return pin, errors.New("original draft lifecycle or branch identity changed")
 		}
 		if err == nil {
@@ -456,7 +456,7 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 	if err = github.RequireWriteAccess(ctx, p.runtime.API, pin.Pull); err != nil {
 		return nil, err
 	}
-	if !pin.Pull.Draft || (!p.reconcileCreate && pin.Pull.Head != p.intended) || pin.Pull.HeadRef != p.branch || pin.Pull.HeadRepository != repo || pin.Pull.BaseRef != e["base"] || pin.Pull.BaseTip != p.base {
+	if !pin.Pull.Draft || (!p.reconcileCreate && pin.Pull.Head != p.intended) || pin.Pull.HeadRef != p.branch || !strings.EqualFold(pin.Pull.HeadRepository, repo) || pin.Pull.BaseRef != e["base"] || pin.Pull.BaseTip != p.base {
 		return nil, errors.New("initial publication requires exact open draft source/base and intended first-code head")
 	}
 	return value.Map{"pr": pr, "id": response["id"], "request": a["request"], "created_head": value.Obj(response["head"])["sha"], "head": pin.Pull.Head, "base": pin.Pull.BaseTip, "draft": true, "residual_race": "GitHub create has no atomic head/base guard or idempotency key; native result attribution and current readback are separate"}, nil
@@ -494,7 +494,7 @@ func (p *initialPublication) createIdentity(ctx context.Context, operation value
 
 	repo := strings.SplitN(p.runtime.Repository, "/", 2)[1]
 	pr := "https://" + p.runtime.Repository + "/pull/" + strconv.Itoa(value.Int(response["number"]))
-	if response["html_url"] != pr || !value.Equal(value.Obj(response["user"])["id"], e["actor"]) {
+	if !strings.EqualFold(value.String(response["html_url"]), pr) || !value.Equal(value.Obj(response["user"])["id"], e["actor"]) {
 		return nil, "", errors.New("original create subject or actor differs")
 	}
 	for _, id := range value.List(e["pull_ids"]) {
@@ -511,6 +511,9 @@ func (p *initialPublication) createIdentity(ctx context.Context, operation value
 	wanted := value.Map{"url": pr, "actor": e["actor"], "title": p.original.Development.InitialPublication.Title, "branch": p.branch, "source": repo, "base": e["base"], "repository": repo}
 	observed := value.Map{"url": response["html_url"], "actor": value.Obj(response["user"])["id"], "title": response["title"], "head": value.Obj(response["head"])["sha"], "branch": value.Obj(response["head"])["ref"], "source": value.Obj(value.Obj(response["head"])["repo"])["full_name"], "base": value.Obj(response["base"])["ref"], "repository": value.Obj(value.Obj(response["base"])["repo"])["full_name"]}
 	for key, want := range wanted {
+		if (key == "url" || key == "source" || key == "repository") && strings.EqualFold(value.String(observed[key]), value.String(want)) {
+			continue
+		}
 		if !value.Equal(observed[key], want) {
 			return nil, "", fmt.Errorf("original create response %s differs: got %v wanted %v", key, observed[key], want)
 		}

@@ -154,7 +154,11 @@ func (r *Runtime) ValidateSuggestion(ctx context.Context, result value.Map) (val
 	if result["status"] != "verified" || commit == "" {
 		return result, errors.New("verified suggestion commit required before CI observation")
 	}
-	out, err := r.waitCI(ctx, Request{ID: "suggestion-ci", Invocation: config.Invocation{Skill: "dk-workflows:dk-ci"}, Inputs: value.Map{"head": commit}})
+	validate := r.observeCI
+	if policy, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy); ok && policy.Owner == "dk-workflows:dk-pr-fix" && r.Workspace != nil && r.Effects != nil {
+		validate = r.waitCI
+	}
+	out, err := validate(ctx, Request{ID: "suggestion-ci", Invocation: config.Invocation{Skill: "dk-workflows:dk-ci"}, Inputs: value.Map{"head": commit}})
 	result["validation_result"], result["complete"] = out.Report, err == nil && out.Complete
 	if err != nil {
 		result["validation_error"] = err.Error()
