@@ -830,3 +830,54 @@ func TestCommitControllerNullPolicyRootBlocksEffects(t *testing.T) {
 		t.Fatal("unsupported root started native preparation", f.calls)
 	}
 }
+
+func TestCommitControllerEmptyGroupsForExistingSeries(t *testing.T) {
+	t.Parallel()
+	f := newIssueAlternativeFixture(t)
+	f.implement, f.bound = true, true
+	f.policy = implementationUnrelatedPolicy()
+	f.beforeDevelop = func(r *Runtime) {
+		ctx := context.Background()
+		tree, err := gitstate.Resolve(ctx, r.Directory, f.tip, "tree")
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, err := tasks.ControllerCommitTree(ctx, r.Directory, tree, f.tip, "Existing work\n", value.Map{"name": "Original", "email": "author@example.invalid", "date": "2026-12-15T00:00:00Z"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := r.Workspace.PlanIntegration(ctx, gitstate.IntegrationSource{Head: head, Target: f.tip, Evidence: value.Hash([]byte("external series"))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = r.Workspace.ApplyIntegration(ctx, plan.ID, func(context.Context, gitstate.IntegrationPlan, string) error { return nil }, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.commitReport = func(value.Map) value.Map {
+		return value.Map{"groups": []any{}, "rewrite_groups": []any{}}
+	}
+	status, err := f.run(nil)
+	if err != nil || f.calls[f.id+"/commit-preparation"] != 1 || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "draft" {
+		t.Fatal(status["state"], status["error"], err)
+	}
+}
+
+func TestCommitActionPreservesIntermediateOnlyPaths(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, _, request := integrationRuntime(t)
+	r.PR = ""
+	before, err := r.Workspace.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := gitstate.CommitPlan{Before: before, Base: before.Head, Paths: []string{"temporary"}, RewriteGroups: []gitstate.RewriteGroup{
+		{Changes: []gitstate.RewriteChange{{Path: "temporary", Content: "temporary", Mode: 0644}}},
+		{Changes: []gitstate.RewriteChange{{Path: "temporary", Delete: true}}},
+	}}
+	_, action, err := r.commitAction(ctx, request, gitstate.CommitScope{Task: request.ID + "/commit-preparation"}, plan, "commit")
+	if err != nil || action.Validate() != nil || len(action.Changes) != 0 || len(action.Steps) != 2 || len(action.Steps[0]) != 1 || len(action.Steps[1]) != 1 || action.Steps[0][0].Kind != "add" || action.Steps[1][0].Kind != "delete" {
+		t.Fatal("intermediate effects lost", action, err)
+	}
+}

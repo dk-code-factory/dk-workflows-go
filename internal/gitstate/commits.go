@@ -248,6 +248,18 @@ func validateCommitGroups(paths []string, groups []CommitGroup, p CommitRules) e
 	}
 	return nil
 }
+func (w *Workspace) checkPriorCommit(r workspaceRecord) error {
+	if r.Commit != "" {
+		old, e := w.loadCommit(r.Commit)
+		if e != nil {
+			return e
+		}
+		if old.State != "applied" && old.State != "not-applied" {
+			return errors.New("prior commit effect requires reconciliation")
+		}
+	}
+	return nil
+}
 func (w *Workspace) PlanCommits(ctx context.Context, scope CommitScope, groups []CommitGroup, gate CommitGate) (CommitPlan, error) {
 	var p CommitPlan
 	if gate == nil || !value.Text(scope.Task) || !workspaceDigest.MatchString(scope.Governing) || !oid.MatchString(scope.Base) {
@@ -275,14 +287,8 @@ func (w *Workspace) PlanCommits(ctx context.Context, scope CommitScope, groups [
 	if !value.Equal(r.Expected, &before) {
 		return p, errors.New("workspace moved during commit planning")
 	}
-	if r.Commit != "" {
-		old, e := w.loadCommit(r.Commit)
-		if e != nil {
-			return p, e
-		}
-		if old.State != "applied" && old.State != "not-applied" {
-			return p, errors.New("prior commit effect requires reconciliation")
-		}
+	if e = w.checkPriorCommit(r); e != nil {
+		return p, e
 	}
 	if _, e = workspaceGit(ctx, r.Directory, "merge-base", "--is-ancestor", scope.Base, before.Head); e != nil {
 		return p, e

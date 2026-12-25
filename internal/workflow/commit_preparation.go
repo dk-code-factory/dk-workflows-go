@@ -249,11 +249,11 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 				return nil
 			}
 			// An explicit empty array can accompany an ordinary group plan.
-			if proposal == nil || len(paths) == 0 || len(value.List(report["groups"])) == 0 {
+			if proposal == nil || len(paths) > 0 && len(value.List(report["groups"])) == 0 {
 				return errors.New("empty rewrite proposal")
 			}
 		}
-		if len(paths) == 0 && report["groups"] != nil && len(value.List(report["groups"])) == 0 {
+		if len(paths) == 0 && value.List(report["groups"]) != nil && len(value.List(report["groups"])) == 0 {
 			return nil
 		}
 		if len(value.List(report["groups"])) == 0 {
@@ -362,6 +362,12 @@ func (r *Runtime) commitAction(ctx context.Context, request Request, scope gitst
 		modes[string(path)] = mode
 	}
 	for _, path := range p.Paths {
+		file := p.Before.Files[path]
+		if _, tracked := modes[path]; !tracked && (file.Kind == "" || file.Kind == "missing") {
+			// A rewrite may create and delete this path between commits.
+			// Its intermediate effects remain in rewriteStepChanges.
+			continue
+		}
 		old, e := tasks.Git(ctx, r.Directory, "--no-replace-objects", "show", p.Before.Head+":"+path)
 		c := policies.Change{Path: path, Kind: "modify"}
 		if e == nil {
@@ -373,7 +379,6 @@ func (r *Runtime) commitAction(ctx context.Context, request Request, scope gitst
 			}
 			c.Kind = "add"
 		}
-		file := p.Before.Files[path]
 		if file.Kind == "" || file.Kind == "missing" {
 			c.Kind = "delete"
 		} else {
