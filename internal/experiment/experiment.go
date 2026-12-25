@@ -45,6 +45,16 @@ func (a *ReadOnlyAPI) Call(ctx context.Context, method, path string, body value.
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	output, err := gitOutput(ctx, dir, args...)
+	if err != nil {
+		return "", err
+	}
+	return output, nil
+}
+
+// gitOutput retains stdout on failure for commands such as diff --check.
+// Ordinary Git reads must discard partial output on error.
+func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmdArgs := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)
 	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
 	cmd.Dir = dir
@@ -533,7 +543,7 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 	}
 	result.Patch, e = git(context.WithoutCancel(ctx), checkout, "diff", "--no-ext-diff", "--no-textconv", "HEAD")
 	err = errors.Join(err, e)
-	check, ce := git(context.WithoutCancel(ctx), checkout, "diff", "--check", "HEAD")
+	check, ce := gitOutput(context.WithoutCancel(ctx), checkout, "diff", "--check", "HEAD")
 	result.PatchCheck = check
 	if ce != nil {
 		result.PatchCheck += ce.Error()

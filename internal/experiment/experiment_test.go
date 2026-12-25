@@ -327,6 +327,9 @@ func TestEditsAuthorizeResolvedChangedPath(t *testing.T) {
 func TestPatchCheckPreservesGitDiagnostics(t *testing.T) {
 	t.Parallel()
 	root := fixture(t, true)
+	if _, err := git(context.Background(), root, "--git-dir="+filepath.Join(root, "source.git"), "config", "core.whitespace", "blank-at-eol"); err != nil {
+		t.Fatal(err)
+	}
 	backend := &fakeBackend{wantWrite: true, edit: json.RawMessage(`{"path":"source.py","old":"x=1","new":"x=2 "}`)}
 	run, err := Execute(context.Background(), Options{Root: root, Provider: "codex", Mode: "go", Number: 1, Backend: backend})
 	if err == nil || run.Complete || !strings.Contains(run.PatchCheck, "source.py:1:") {
