@@ -30,6 +30,9 @@ func TestAutomatedFindingUsesWebResourceAndFreshNonce(t *testing.T) {
 		t.Run(fmt.Sprint(deferred), func(t *testing.T) {
 			t.Parallel()
 			p, s, fragment := webFixture()
+			if deferred {
+				fragment = strings.ReplaceAll(fragment, "/o/r/", "/O/R/")
+			}
 			writes := 0
 			reads := 0
 			client := &http.Client{Transport: webTransport(func(r *http.Request) (*http.Response, error) {
@@ -42,9 +45,9 @@ func TestAutomatedFindingUsesWebResourceAndFreshNonce(t *testing.T) {
 					if r.URL.Path == "/o/r/pull/1/changes" {
 						body = webMeta + fragment
 						if deferred {
-							body = webMeta + `<review-thread-collapsible data-hidden-comment-ids="4902140698,10" data-deferred-content-url="/o/r/pull/1/threads/3278147367?rendering_on_files_tab=true">`
+							body = webMeta + `<review-thread-collapsible data-hidden-comment-ids="4902140698,10" data-deferred-content-url="/O/R/pull/1/threads/3278147367?rendering_on_files_tab=true">`
 						}
-					} else if r.URL.Path != "/o/r/pull/1/threads/3278147367" {
+					} else if r.URL.Path != "/O/R/pull/1/threads/3278147367" {
 						t.Fatal(r.URL.Path)
 					}
 				} else {

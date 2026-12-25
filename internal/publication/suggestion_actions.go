@@ -38,6 +38,9 @@ func (s SuggestionActions) Execute(ctx context.Context, action, pr string, input
 		}
 		request := value.Merge(input, value.Map{"kind": "dismiss-suggestion", "pr": pr})
 		delete(request, "action")
+		if request["head"] == nil {
+			delete(request, "head")
+		}
 		if request["dismissal_reason"] == nil {
 			request["dismissal_reason"] = "WONT_FIX"
 		}
