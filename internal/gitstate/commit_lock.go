@@ -53,10 +53,15 @@ func (w *Workspace) createCommitIndexLock(index string, p CommitPlan, post []byt
 	defer func() {
 		if err != nil {
 			if linked {
-				_ = cleanupCommitIndexLock(f, index, p)
+				err = errors.Join(err, cleanupCommitIndexLock(f, index, p))
 			} else if owned {
 				// A competing Git writer may already hold index.lock.
-				_ = removeSameCommitFile(f, owner)
+				// Retire only the unchanged private ownership link.
+				cleanupErr := verifyCommitIndexInode(f, p)
+				if cleanupErr == nil {
+					cleanupErr = removeSameCommitFile(f, owner)
+				}
+				err = errors.Join(err, cleanupErr)
 			}
 			_ = f.Close()
 		}

@@ -1359,6 +1359,7 @@ func (w *Workspace) ReconcileIntegration(ctx context.Context) (IntegrationResult
 		// A previous attempt may already have written the receipt. Never
 		// invalidate its provenance when the checkout changes afterwards.
 		if r.Receipt != p.ReceiptBefore {
+			result.State = "uncertain"
 			return result, errors.New("integration workspace changed after ownership advanced")
 		}
 		// Deleted endpoints need their original full-mode pins for a no-effect

@@ -1554,8 +1554,8 @@ func TestIntegrationRecoveryWithChangedFilesAfterReceipt(t *testing.T) {
 	}
 	path := filepath.Join(dir, "a")
 	writeWorkspace(t, path, "unexpected\n")
-	if _, err = w.ReconcileIntegration(ctx); err == nil {
-		t.Fatal("unexpected edit was accepted")
+	if result, err := w.ReconcileIntegration(ctx); err == nil || result.State != "uncertain" {
+		t.Fatal("unexpected edit was accepted", result, err)
 	}
 	writeWorkspace(t, path, "remote\n")
 	if result, err := w.ReconcileIntegration(ctx); err != nil || result.State != "applied" {
