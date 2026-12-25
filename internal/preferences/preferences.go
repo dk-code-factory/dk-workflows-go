@@ -412,13 +412,12 @@ func componentMatch(pattern, name string) bool {
 				b.WriteString(`\[`)
 				continue
 			}
-			part := string(r[i+1 : j])
+			part := strings.ReplaceAll(string(r[i+1:j]), "\\", `\\`)
 			if strings.HasPrefix(part, "!") {
 				part = "^" + part[1:]
 			} else if strings.HasPrefix(part, "^") {
 				part = "\\" + part
 			}
-			part = strings.ReplaceAll(part, "\\", `\\`)
 			b.WriteString("[" + part + "]")
 			i = j
 		default:

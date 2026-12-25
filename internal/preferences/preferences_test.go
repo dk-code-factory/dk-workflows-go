@@ -93,3 +93,13 @@ func TestPrepareRequiresChangesObject(t *testing.T) {
 		t.Fatal("explicit empty object should remain a no-op", err)
 	}
 }
+
+func TestGlobLeadingCaretIsLiteral(t *testing.T) {
+	t.Parallel()
+	selector := value.Map{"type": "glob", "path": "[^a].go"}
+	for name, want := range map[string]bool{"^.go": true, "a.go": true, "b.go": false, `\.go`: false} {
+		if got := Matches(selector, name); got != want {
+			t.Errorf("glob matched %q = %t, want %t", name, got, want)
+		}
+	}
+}
