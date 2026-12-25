@@ -399,6 +399,13 @@ func TestLifecycleTerminalGapRequiresManagedOriginals(t *testing.T) {
 	if err := f.control.ValidateManagedOriginals(context.Background(), f.store); err != nil {
 		t.Fatal(err)
 	}
+	original, err := tasks.NewImplementationStore(f.loc, "github.com/o/r", "", f.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.control.ValidateManagedOriginals(context.Background(), original, f.store); err != nil {
+		t.Fatal("linked PR originals not found after checking the repository", err)
+	}
 	manifest, err := f.store.Read()
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +439,7 @@ func TestLifecycleResumesCanonicalAndLegacyTaskSelectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	value.Obj(legacy.Inputs["task_dependencies"])[f.id+"/1"] = []any{}
-	identity := value.MustDigest(value.Map{"request": legacy, "execution": (&Engine{}).ExecutionIdentity})
+	identity := value.MustDigest(value.Map{"request": legacy, "execution": ""})
 	if err = f.control.Admit(ctx, identity); err != nil {
 		t.Fatal(err)
 	}

@@ -560,7 +560,9 @@ func TestStageBindingImplicitPinsStayCurrent(t *testing.T) {
 				case path == "repos/o/r/git/ref/heads/main":
 					reads++
 					tip := target
-					if reads > 2 && field != "after feedback" || reads > 4 {
+					// Let the target move back after collection to test the
+					// snapshot itself separately from the final boundary read.
+					if field == "after feedback" && reads > 4 || field != "after feedback" && reads > 2 && reads <= 4 {
 						tip = strings.Repeat("c", 40)
 					}
 					return value.Map{"object": value.Map{"sha": tip}}, nil
@@ -572,7 +574,11 @@ func TestStageBindingImplicitPinsStayCurrent(t *testing.T) {
 				return api.Call(ctx, method, path, body)
 			})
 			_, err := r.RefreshStageContext(ctx, Request{Inputs: value.Map{input: value.Map{}}, Binding: &StageBinding{Inputs: &[]string{input}}})
-			if err == nil || !strings.Contains(err.Error(), "target_changed") {
+			want := "target_changed"
+			if field == "feedback" {
+				want = "PR changed between feedback and stage capture"
+			}
+			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatal("movement during stage capture", reads, err)
 			}
 		})

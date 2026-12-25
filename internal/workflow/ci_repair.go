@@ -54,13 +54,18 @@ func (r *Runtime) unpublishedCIRepair(ctx context.Context, request Request) (str
 	return eligible, err
 }
 
+func (r *Runtime) ciRepairOwner(ctx context.Context) (suggestionPolicy, bool) {
+	owner, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
+	return owner, ok && owner.Owner == "dk-workflows:dk-pr-fix" && r.Workspace != nil && r.Effects != nil
+}
+
 // Only a development CI observer within an owning fix workflow can repair.
 // The three-round ceiling is retained on the original request across PR heads,
 // observers and sessions. Native task retries keep their existing allowances.
 func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot value.Map) (value.Map, error) {
 	a := request.development
-	owner, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
-	if a == nil || !ok || owner.Owner != "dk-workflows:dk-pr-fix" || r.Workspace == nil || r.Effects == nil {
+	owner, ok := r.ciRepairOwner(ctx)
+	if a == nil || !ok {
 		return nil, errors.New("CI repair requires managed development and its owning fix policy")
 	}
 	settings, err := r.Engine.Config.Effective(owner.Owner, r.Repository, r.Engine.Upstream, owner.Options)
@@ -492,7 +497,10 @@ func (r *Runtime) waitCIRepairRounds(ctx context.Context, request Request) (Outc
 		out, waitErr := r.observeCI(ctx, request)
 		snapshot := value.Obj(out.Report["ci"])
 		failedRound := (snapshot["result"] == "failure" || snapshot["result"] == "known_flakes") && value.Equal(snapshot["round_version"], 1)
-		if waitErr == nil || request.development == nil || !failedRound {
+		// Standalone observers retain the original failure and commit receipt.
+		// They must still reconcile pending effects before polling.
+		_, canRepair := r.ciRepairOwner(ctx)
+		if waitErr == nil || request.development == nil || !failedRound || !canRepair {
 			if request.resumeCIRepair != "" {
 				out.State, out.Complete = "blocked", false
 				out.Report = value.Merge(out.Report, value.Map{"complete": false})
