@@ -16,6 +16,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -24,6 +25,58 @@ import (
 
 func ciRepairKey(pr string, round value.Map) string {
 	return value.MustDigest(value.Map{"pr": pr, "head": round["head"], "workflows": round["workflows"]})
+}
+
+// A publishing round may already be historical or awaiting reconciliation.
+// Resume it as local work only while its original push is still unsent.
+func (r *Runtime) preparedCIRepair(row value.Map) (value.Map, error) {
+	if row["phase"] != "publishing" {
+		return nil, nil
+	}
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	op, err := journal.Load(value.String(row["operation"]))
+	if err != nil || op["status"] != "prepared" {
+		return nil, err
+	}
+	req := value.Obj(op["request"])
+	if req["kind"] != "ci-repair-push" || req["target"] != r.PR ||
+		value.Obj(req["approved"])["task"] != row["task"] || value.Obj(req["expected"])["head"] != row["head"] {
+		return nil, ci.ErrImplementationRound
+	}
+	return req, nil
+}
+
+func (r *Runtime) resumableCIRepair(row value.Map) (bool, error) {
+	if row["phase"] == "implemented" {
+		return row["operation"] == nil, nil
+	}
+	req, err := r.preparedCIRepair(row)
+	return req != nil, err
+}
+
+func (r *Runtime) preparedCIRepairMatches(ctx context.Context, request Request, pin github.LifecyclePin, head string) (bool, error) {
+	var matched bool
+	err := request.development.Control.InspectPolicies(ctx, func(m value.Map) error {
+		for key, raw := range value.Obj(value.Obj(m["go_ci_repairs"])["rounds"]) {
+			row := value.Obj(raw)
+			if row["head"] != pin.Pull.Head || request.resumeCIRepair != "" && request.resumeCIRepair != key {
+				continue
+			}
+			req, err := r.preparedCIRepair(row)
+			if err != nil {
+				return err
+			}
+			if req != nil && value.Equal(req["expected"], integrationExpected(pin)) &&
+				value.Obj(req["approved"])["commit"] == head && row["task"] == request.development.ID+"/ci-repair/"+key {
+				matched = true
+			}
+		}
+		return nil
+	})
+	return matched, err
 }
 
 // An unpublished workspace can enter only the selected CI controller that
@@ -37,7 +90,11 @@ func (r *Runtime) unpublishedCIRepair(ctx context.Context, request Request) (str
 	err = request.development.Control.InspectPolicies(ctx, func(m value.Map) error {
 		for key, raw := range value.Obj(value.Obj(m["go_ci_repairs"])["rounds"]) {
 			row := value.Obj(raw)
-			if row["phase"] != "implemented" {
+			resumable, err := r.resumableCIRepair(row)
+			if err != nil {
+				return err
+			}
+			if !resumable {
 				continue
 			}
 			if eligible != "" || row["task"] != request.development.ID+"/ci-repair/"+key ||
@@ -100,8 +157,11 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 			state["limit"] = limit
 		}
 		record = value.Obj(rows[key])
-		if request.resumeCIRepair != "" && (record["task"] != task || record["phase"] != "implemented" || value.Obj(record["implementation"]) == nil) {
-			return ci.ErrImplementationRound
+		if request.resumeCIRepair != "" {
+			resumable, err := r.resumableCIRepair(record)
+			if err != nil || !resumable || record["task"] != task || value.Obj(record["implementation"]) == nil {
+				return errors.Join(err, ci.ErrImplementationRound)
+			}
 		}
 		if record == nil {
 			if len(rows) >= value.Int(state["limit"]) {
@@ -170,7 +230,7 @@ func ciChild(parent Request, id, role, instructions string, inputs value.Map) Re
 }
 func diagnosisKinds(report, evidence value.Map) (bool, error) {
 	rows, ok := report["diagnoses"].([]any)
-	if !ok || len(rows) != len(value.List(evidence["failures"])) || len(value.List(report["concerns"])) > 0 {
+	if !ok || len(rows) != len(value.List(evidence["failures"])) || fixConcerns(Outcome{Report: report}) {
 		return false, errors.New("CI diagnosis lacks complete named failure coverage")
 	}
 	seen := map[string]bool{}

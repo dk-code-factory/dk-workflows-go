@@ -107,6 +107,11 @@ func TestDiagnosisKinds(t *testing.T) {
 				"name": "failed", "kind": test.kind, "reason": "The log identifies the failure.",
 				"named_failures": []any{"TestRegression"}, "references": []any{logRef},
 			}}}
+			for _, malformed := range []any{"unresolved", value.Map{"reason": "unresolved"}} {
+				if _, err := diagnosisKinds(value.Merge(report, value.Map{"concerns": malformed}), evidence); err == nil {
+					t.Fatal("invalid concerns allowed diagnosis", malformed)
+				}
+			}
 			rerun, err := diagnosisKinds(report, evidence)
 			if test.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), test.wantError) || rerun {
@@ -1502,5 +1507,41 @@ func TestCIRepairCallbackGitFailureRetiresManagedJob(t *testing.T) {
 	status, err := x.f.run(nil)
 	if err != nil || !called || status["state"] != "blocked" || !strings.Contains(fmt.Sprint(status), "external fixture clone") {
 		t.Fatal("callback error did not retire and record the managed job", status, err, called)
+	}
+}
+
+func TestCIRepairResumesPreparedPush(t *testing.T) {
+	t.Parallel()
+	x := newCIRepairFixture(t, "code")
+	blocked := true
+	setup := x.f.runtimeSetup
+	x.f.runtimeSetup = func(r *Runtime) error {
+		if err := setup(r); err != nil || r.PR == "" {
+			return err
+		}
+		r.integrationFault = func(phase string) error {
+			if blocked && phase == "after-ci-repair-preparation" {
+				return errors.New("interrupted before CI repair dispatch")
+			}
+			return nil
+		}
+		return nil
+	}
+	status, err := x.f.run(nil)
+	ops := repairOperations(t, x)
+	if err != nil || iterationReport(status)["iteration_complete"] != false || len(ops) != 1 || ops[0]["status"] != "prepared" {
+		t.Fatal("missing unsent repair", ops, err)
+	}
+	calls := value.Clone(x.f.calls)
+	blocked = false
+	status, err = x.f.run(&tasks.Continuation{Retry: true})
+	after := repairOperations(t, x)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || len(after) != 1 || after[0]["operation_id"] != ops[0]["operation_id"] || after[0]["status"] != "verified" {
+		t.Fatal("original repair did not resume", iterationReport(status), after, err)
+	}
+	for id, count := range value.Obj(calls) {
+		if strings.Contains(id, "/ci-repair/") && x.f.calls[id] != value.Int(count) {
+			t.Fatal("repeated repair work", id, count, x.f.calls[id])
+		}
 	}
 }
