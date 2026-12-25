@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -352,16 +353,21 @@ func candidates(c Catalog, q Query, offset, budget int, semantic map[string]bool
 				reasons = append(reasons, "path scope (including rename/ancestor/descendant)")
 			}
 		}
-		a, ar := areaSignal(d, q, c)
 		if len(q.Areas) > 0 {
 			signals++
-			if a {
+			if area, why := areaSignal(d, Query{Areas: q.Areas}, c); area {
 				matched++
+				reasons = append(reasons, why...)
 			}
 		}
-		reasons = append(reasons, ar...)
 		if q.Query != "" {
 			signals++
+			queryArea, why := areaSignal(d, Query{Query: q.Query}, c)
+			for _, reason := range why {
+				if !contains(reasons, reason) {
+					reasons = append(reasons, reason)
+				}
+			}
 			text := d.Scope.Statement + " " + d.Constraint
 			for _, cl := range d.Scope.Clauses {
 				text += " " + strings.Join(cl.Conditions, " ")
@@ -373,7 +379,7 @@ func candidates(c Catalog, q Query, offset, budget int, semantic map[string]bool
 					}
 				}
 			}
-			if textMatch(q.Query, text) || a || semantic[d.ID] {
+			if textMatch(q.Query, text) || queryArea || semantic[d.ID] {
 				matched++
 				reasons = append(reasons, "bounded scope/condition text match")
 			}
@@ -419,6 +425,26 @@ func verifiedReplacement(c Catalog, d Decision, policy Policy, pr string) bool {
 	return (d.OverlayPR == "" || d.OverlayPR == pr) && policy.Authoritative(c.Sources[d.SupersessionSource]) && effectiveStatus(c, d, policy) == "confirmed"
 }
 
+// A repository-wide settlement with identical scope clauses resolves the
+// contradiction even when the task has not established applicability yet.
+// Keep both commitments visible until the replacement covers the task.
+func currentSettlement(c Catalog, question Question, id string, task Query, policy Policy) bool {
+	if question.Disposition != "sourced_revision" || !contains(question.Decisions, id) || len(question.Proofs) == 0 {
+		return false
+	}
+	resolver, ok := strings.CutPrefix(question.Proofs[len(question.Proofs)-1], "decision:")
+	history := c.Decisions[resolver]
+	if !ok || len(history) == 0 {
+		return false
+	}
+	d := history[len(history)-1]
+	if question.Source != d.SupersessionSource || question.Answer != d.SupersessionQuote || !settlesQuestion(c, d, question, policy) {
+		return false
+	}
+	app, _, _ := evaluate(d, task, c)
+	return app != "excluded"
+}
+
 func concise(xs []string) []string { return conciseWithGetter(xs, "get_decision") }
 
 func conciseWithGetter(xs []string, getter string) []string {
@@ -452,14 +478,29 @@ func coversDecisionTask(d Decision, q Query, c Catalog) bool {
 	}
 	return true
 }
+func runeBoundary(s string, limit int) int {
+	end := min(limit, len(s))
+	for end > 0 && end < len(s) && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return end
+}
+
 func clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	for n > 0 && !unicode.IsSpace(rune(s[n])) && n > len(s)/2 {
-		n--
+	end := runeBoundary(s, n)
+	for pos := end; pos > n/2; {
+		r, _ := utf8.DecodeRuneInString(s[pos:])
+		if unicode.IsSpace(r) {
+			end = pos
+			break
+		}
+		_, size := utf8.DecodeLastRuneInString(s[:pos])
+		pos -= size
 	}
-	return strings.ToValidUTF8(s[:n], "") + "…"
+	return strings.ToValidUTF8(s[:end], "") + "…"
 }
 func (s *Store) Search(q Query) (value.Map, error) {
 	return s.SearchContext(context.Background(), q)
@@ -663,7 +704,14 @@ func (s *Store) resolveContext(ctx context.Context, q Query) (value.Map, error) 
 		for _, id := range d.Conflicts {
 			settled := false
 			for _, question := range c.Coverage.Questions {
-				if question.ID == id && question.Disposition == "user_resolved" && question.Scope != nil && resolutionCurrent(c, question) && s.Policy.Authoritative(c.Sources[question.Source]) {
+				if question.ID != id {
+					continue
+				}
+				if currentSettlement(c, question, d.ID, q, s.Policy) {
+					settled = true
+					exceptions = append(exceptions, question)
+				}
+				if question.Disposition == "user_resolved" && question.Scope != nil && resolutionCurrent(c, question) && s.Policy.Authoritative(c.Sources[question.Source]) {
 					scopeDecision := Decision{Scope: *question.Scope}
 					if coversTask(scopeDecision.Scope, q, c) && m.Status != "stale" {
 						settled = true

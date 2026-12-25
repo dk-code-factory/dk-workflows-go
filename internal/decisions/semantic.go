@@ -28,13 +28,10 @@ func scopeDocuments(c Catalog, ids []string) []ScopeDocument {
 				}
 			}
 		}
-		text := strings.Join(parts, "\n")
+		text := strings.ToValidUTF8(strings.Join(parts, "\n"), "")
 		for len(text) > 0 {
-			end := len(text)
-			if end > 6000 {
-				end = 6000
-			}
-			docs = append(docs, ScopeDocument{ID: id, Text: strings.ToValidUTF8(text[:end], "")})
+			end := runeBoundary(text, 6000)
+			docs = append(docs, ScopeDocument{ID: id, Text: text[:end]})
 			text = text[end:]
 		}
 	}

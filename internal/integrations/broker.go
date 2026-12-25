@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -74,6 +75,7 @@ type Observation struct {
 type result struct {
 	identity value.Map
 	source   value.Map
+	preview  value.Map
 	document decisions.DocumentationCapture
 }
 
@@ -216,7 +218,7 @@ func (b Broker) ReadCurrent(ctx context.Context, proof Observation, role string)
 	if observed(proof.Requirement, result) != proof {
 		return nil, accessError(proof.Requirement, Drifted, "source or access identity changed; refresh the affected task")
 	}
-	return result.source, nil
+	return result.preview, nil
 }
 
 func (b Broker) ReadDocumentation(ctx context.Context, proof Observation, role string, offset int) (value.Map, error) {
@@ -276,8 +278,10 @@ func (b Broker) read(ctx context.Context, req config.IntegrationRequirement, rol
 	if err != nil {
 		return result{}, err
 	}
-	encoded, err := json.Marshal(data.source)
-	if err != nil || len(encoded) > SourcePageBytes {
+	// Bind the observation to the provider's original bounded source,
+	// including any tail omitted only to fit the encoded tool page.
+	data.preview = maps.Clone(data.source)
+	if !fitSourcePage(data.preview) {
 		return result{}, accessError(req, Unavailable, "source exceeds the bounded read size")
 	}
 	return data, nil
@@ -361,6 +365,38 @@ func readMCPEvent(body io.Reader, id int) ([]byte, error) {
 		return nil, err
 	}
 	return nil, errors.New("MCP response event did not arrive")
+}
+
+// Keep identity and revision metadata intact. JSON escaping can expand a
+// provider's bounded text beyond the tool page, so shorten only its preview.
+func fitSourcePage(source value.Map) bool {
+	fits := func() bool {
+		b, err := json.Marshal(source)
+		return err == nil && len(b) <= SourcePageBytes
+	}
+	if fits() {
+		return true
+	}
+	for _, key := range []string{"body", "description", "text"} {
+		text, ok := source[key].(string)
+		if !ok {
+			continue
+		}
+		source["truncated"] = true
+		low, high := 0, len(text)
+		for low < high {
+			mid := (low + high + 1) / 2
+			source[key], _ = sourceText(text, mid)
+			if fits() {
+				low = mid
+			} else {
+				high = mid - 1
+			}
+		}
+		source[key], _ = sourceText(text, low)
+		return source[key] != "" && fits()
+	}
+	return false
 }
 
 func sourceText(s any, limit int) (string, bool) {

@@ -115,10 +115,20 @@ func (e Evidence) FindStatements(ctx context.Context, number int, query string, 
 		out = append(out, value.Map{"source": h.src.ID, "author": h.src.Author, "kind": h.src.Kind, "stale": h.src.Stale, "snippet": h.snippet, "statement_offset": h.position, "original_sha256": h.src.SHA256})
 	}
 	r := value.Map{"matches": out, "total": len(hits), "matching": "lexical over captured statements; absence does not establish missing historical intent", "catalog_snapshot": Snapshot(c)}
-	if end < len(hits) {
-		r["next_offset"] = end
+	// Escaped snippets can require six JSON bytes per source byte.
+	// Retry with fewer hits, resuming at the first omitted result.
+	for {
+		if end < len(hits) {
+			r["next_offset"] = end
+		}
+		page, err := bounded(r)
+		if err == nil || len(out) <= 1 {
+			return page, err
+		}
+		end--
+		out = out[:len(out)-1]
+		r["matches"] = out
 	}
-	return bounded(r)
 }
 
 func (e Evidence) Statement(id string, offset int) (value.Map, error) {

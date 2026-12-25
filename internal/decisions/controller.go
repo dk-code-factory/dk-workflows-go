@@ -261,22 +261,12 @@ func (r *Controller) Bootstrap(ctx context.Context, revision string) (Catalog, e
 				if err := ValidateDecision(d, *c, r.Store.Policy); err != nil {
 					return err
 				}
-				if len(c.Decisions[d.ID]) == 0 {
-					c.Decisions[d.ID] = []Decision{d}
-					c.Coverage.Candidates[d.ID] = "origins"
-				}
+				c.Decisions[d.ID] = []Decision{d}
+				c.Coverage.Candidates[d.ID] = "origins"
 			}
 			for _, q := range boundaries {
-				if q.Kind == "" {
-					q.Kind = "boundary"
-				}
-				q.ID = "q-" + value.MustDigest([]any{i.ID, q.Text})[:24]
-				q.Rounds = 0
-				q.Disposition = ""
-				q.Answer = ""
-				q.Scope = nil
-				q.Source = ""
-				c.Coverage.Questions = append(c.Coverage.Questions, q)
+				base := "q-" + value.MustDigest([]any{i.ID, q.Text})[:24]
+				retainQuestion(c, "", base, q)
 			}
 			c.Coverage.Intervals[n].Disposition = "discovered"
 			return nil
@@ -652,7 +642,10 @@ func retainCandidateQuestion(c *Catalog, owner string, proposed Question) string
 }
 
 func retainQuestion(c *Catalog, owner, base string, proposed Question) string {
-	links := append(slices.Clone(proposed.Decisions), owner)
+	links := slices.Clone(proposed.Decisions)
+	if owner != "" {
+		links = append(links, owner)
+	}
 	slices.Sort(links)
 	proofs := slices.Clone(proposed.Proofs)
 	slices.Sort(proofs)
@@ -661,9 +654,16 @@ func retainQuestion(c *Catalog, owner, base string, proposed Question) string {
 		Decisions: slices.Compact(links), Proofs: slices.Compact(proofs),
 	}
 	q.ID = base
-	// Older question IDs only bind owner and text. Keep those IDs for exact
-	// repeats and give different evidence or classifications their own ID.
-	distinct := "q-" + value.MustDigest([]any{owner, q.Kind, q.Text, q.Decisions, q.Proofs})
+	// Use the original ID for exact repeats. Discovery and maintenance
+	// questions have a source context but no implicit decision owner.
+	contextID := owner
+	if contextID == "" {
+		contextID = base
+		// Missing and explicitly empty link lists compare equal below.
+		q.Decisions = append([]string{}, q.Decisions...)
+		q.Proofs = append([]string{}, q.Proofs...)
+	}
+	distinct := "q-" + value.MustDigest([]any{contextID, q.Kind, q.Text, q.Decisions, q.Proofs})
 	for _, retained := range c.Coverage.Questions {
 		if retained.ID != base && retained.ID != distinct {
 			continue
@@ -671,6 +671,11 @@ func retainQuestion(c *Catalog, owner, base string, proposed Question) string {
 		retainedLinks := slices.Clone(retained.Decisions)
 		slices.Sort(retainedLinks)
 		retainedProofs := slices.Clone(retained.Proofs)
+		// A sourced settlement appends the resolver after the original
+		// proof list. It is not part of the reported question's identity.
+		if n := len(retainedProofs); retained.Disposition == "sourced_revision" && n > 0 && strings.HasPrefix(retainedProofs[n-1], "decision:") {
+			retainedProofs = retainedProofs[:n-1]
+		}
 		slices.Sort(retainedProofs)
 		if retained.Kind == q.Kind && retained.Text == q.Text &&
 			slices.Equal(slices.Compact(retainedLinks), q.Decisions) &&
@@ -678,6 +683,10 @@ func retainQuestion(c *Catalog, owner, base string, proposed Question) string {
 			return retained.ID
 		}
 		q.ID = distinct
+	}
+	if owner == "" {
+		// Keep the original link order in the boundary assignment.
+		q.Decisions, q.Proofs = proposed.Decisions, proposed.Proofs
 	}
 	c.Coverage.Questions = append(c.Coverage.Questions, q)
 	return q.ID

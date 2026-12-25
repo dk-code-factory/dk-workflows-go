@@ -228,3 +228,19 @@ func documentationFixtureBroker(t *testing.T, server *httptest.Server, scope, ro
 			return ""
 		}}, req
 }
+
+func TestDocumentationMatchesConfiguredMixedCaseScope(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, "Document")
+	}))
+	t.Cleanup(server.Close)
+	for scope, pr := range map[string]string{"O/R": "", "O/r#7": "https://github.com/o/r/pull/7"} {
+		b, req := documentationFixtureBroker(t, server, scope, "/v2/reference", nil, false)
+		observation, err := b.Observe(t.Context(), req, "reviewer")
+		if err != nil || observation.Documentation.PR != pr || observation.Documentation.Repository != "github.com/o/r" {
+			t.Fatal(scope, observation, err)
+		}
+	}
+}

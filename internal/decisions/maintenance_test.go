@@ -18,9 +18,8 @@ type investigatorFunc func(context.Context, string, value.Map) (value.Map, error
 func (f investigatorFunc) Investigate(c context.Context, p string, m value.Map) (value.Map, error) {
 	return f(c, p, m)
 }
-func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) {
-	t.Parallel()
-	s, _ := fixture(t)
+func maintenanceFixture(t *testing.T) (apiFunc, value.Map, value.Map, func()) {
+	t.Helper()
 	url := "https://github.com/owner/repo/pull/1"
 	pull := value.Map{"number": 1, "html_url": url, "title": "routing", "body": "explicit rationale", "state": "open", "user": value.Map{"id": 42}, "head": value.Map{"sha": "head", "ref": "topic", "repo": value.Map{"full_name": "owner/repo"}}, "base": value.Map{"sha": "base", "ref": "main", "repo": value.Map{"full_name": "owner/repo"}}, "updated_at": "2026-12-10T12:00:00Z"}
 	comment := value.Map{"id": 101, "body": "Keep replica zero as leader", "html_url": url + "#issuecomment-101", "user": value.Map{"id": 42}, "author_association": "MEMBER", "created_at": "2026-12-10T12:00:00Z", "updated_at": "2026-12-10T12:00:00Z"}
@@ -48,6 +47,14 @@ func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) 
 		t.Fatalf("unexpected fixture API %s %s", method, path)
 		return nil, nil
 	})
+	return api, pull, comment, func() { deleted = true }
+}
+
+func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) {
+	t.Parallel()
+	s, _ := fixture(t)
+	api, pull, comment, deleteComment := maintenanceFixture(t)
+	url := value.String(pull["html_url"])
 	calls := 0
 	worker := investigatorFunc(func(_ context.Context, phase string, _ value.Map) (value.Map, error) {
 		if phase != "maintenance" {
@@ -154,8 +161,55 @@ func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) 
 			source = k
 		}
 	}
-	deleted = true
+	deleteComment()
 	if e = collector.Revalidate(context.Background(), []string{source}); e == nil {
 		t.Fatal("deleted source accepted")
+	}
+}
+
+func TestMaintenanceReplayPreservesIndependentCandidatesAndAnswers(t *testing.T) {
+	t.Parallel()
+	s, _ := fixture(t)
+	api, pull, _, _ := maintenanceFixture(t)
+	one := decision("one", scoped("src"))
+	two := decision("two", scoped("docs"))
+	first := Question{Text: "Which behavior?", Proofs: []string{"one"}}
+	second := Question{Text: first.Text, Proofs: []string{"two"}}
+	calls := 0
+	r := Controller{Store: s, Worker: investigatorFunc(func(context.Context, string, value.Map) (value.Map, error) {
+		calls++
+		return value.Map{"candidates": []Decision{one, one, two, two}, "questions": []any{first, first, second, second}}, nil
+	})}
+	c, err := r.Maintain(t.Context(), api)
+	if err != nil || len(c.Decisions) != 2 || len(c.Coverage.Questions) != 2 {
+		t.Fatal("lost distinct scopes or proof sets", c, err)
+	}
+	for _, q := range c.Coverage.Questions {
+		answer := "Use " + q.Proofs[0]
+		src := proof(t, s, q.Proofs[0], "user", answer)
+		if _, err := s.ResolveQuestion(t.Context(), q.ID, answer, src.ID, scoped("src")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := s.Update(t.Context(), "", func(c *Catalog) error {
+		for id, history := range c.Decisions {
+			d := history[0]
+			if d.OverlayPR != "" {
+				d.Revision++
+				d.Status = "retired"
+				c.Decisions[id] = append(history, d)
+				c.Coverage.Candidates[id] = "rejected"
+			}
+		}
+		c.Coverage.Complete = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.PR = value.String(pull["html_url"])
+	after, err := r.Maintain(t.Context(), api)
+	if err != nil || calls != 2 || !value.Equal(after.Decisions, before.Decisions) || !value.Equal(after.Coverage, before.Coverage) || after.Maintenance["overlay-pr-1"] == "" {
+		t.Fatal("replayed report changed retained answers, candidates or coverage", after.Coverage, calls, err)
 	}
 }

@@ -792,6 +792,10 @@ func decisionDependent(r Request) bool {
 	return r.Role == "implementation" || r.Role == "reviewer" || r.Role == "coding" || r.Role == "feedback-assessor" || r.Role == "finalizer-verifier" || r.Role == "pr-description-author" || r.Role == "commit-organizer"
 }
 func (r *Runtime) decisionStore(overrides ...value.Map) (*decisions.Store, error) {
+	return r.decisionStoreFor(nil, overrides...)
+}
+
+func (r *Runtime) decisionStoreFor(agent value.Map, overrides ...value.Map) (*decisions.Store, error) {
 	repository := r.Repository
 	if strings.HasPrefix(repository, "path:") {
 		// Use the original task namespace's exact local source identity. This
@@ -822,6 +826,9 @@ func (r *Runtime) decisionStore(overrides ...value.Map) (*decisions.Store, error
 		w := r.DecisionWorker.copy()
 		w.Store = s
 		w.PR = r.PR
+		if agent != nil {
+			w.Agent = agent
+		}
 		s.Semantic = w.Match
 	}
 	return s, nil
@@ -870,7 +877,7 @@ func (r *Runtime) decisions(ctx context.Context, request Request) (Outcome, erro
 	if request.Invocation.Skill == config.RepoDecisions {
 		options = request.Invocation.Options
 	}
-	s, err := r.decisionStore(options)
+	s, err := r.decisionStoreFor(request.Invocation.Agent, options)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -1077,7 +1084,7 @@ func (r *Runtime) selectDecisionContext(ctx context.Context, request Request) (R
 // resolveDecisionContext also revalidates an original consumed query. Source
 // projections keep that historical identity separate from current source scope.
 func (r *Runtime) resolveDecisionContext(ctx context.Context, request Request, q decisions.Query) (Request, error) {
-	s, err := r.decisionStore()
+	s, err := r.decisionStoreFor(request.Invocation.Agent)
 	if err != nil {
 		return request, err
 	}
@@ -1090,12 +1097,6 @@ func (r *Runtime) resolveDecisionContext(ctx context.Context, request Request, q
 	request.decisionQuery, err = value.Object(query)
 	if err != nil {
 		return request, err
-	}
-	if r.DecisionWorker != nil {
-		worker := r.DecisionWorker.copy()
-		worker.Store = s
-		worker.Agent = request.Invocation.Agent
-		s.Semantic = worker.Match
 	}
 	q, err = s.PopulateCommitContext(ctx, r.Directory, q)
 	if err != nil {
