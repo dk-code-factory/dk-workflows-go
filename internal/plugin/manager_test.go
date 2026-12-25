@@ -118,6 +118,39 @@ func TestFIFOImmutableInputWaitOnlyCancellationAndRetainedResults(t *testing.T) 
 	}
 }
 
+func TestShutdownPreservesDurablyCompletedWorkflow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	committed := make(chan error, 1)
+	var m *Manager
+	m = testManager(t, func(ctx context.Context, id string, in Input) (value.Map, error) {
+		control, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
+		if err == nil {
+			err = control.Admit(ctx, "original")
+		}
+		if err == nil {
+			err = control.FinishRun(ctx, "succeeded", []byte(`{"complete":true}`))
+		}
+		committed <- err
+		<-ctx.Done()
+		return value.Map{"complete": true}, err
+	})
+	row, err := m.Start(ctx, inputFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-committed; err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err := m.Status(value.String(row["id"]))
+	if err != nil || status["state"] != "succeeded" || status["error"] != nil {
+		t.Fatal(status, err)
+	}
+}
+
 func TestQueuedCancellationAndServerClosePreserveAcceptedWork(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})

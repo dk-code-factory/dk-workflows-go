@@ -399,6 +399,13 @@ func TestLifecycleTerminalGapRequiresManagedOriginals(t *testing.T) {
 	if err := f.control.ValidateManagedOriginals(context.Background(), f.store); err != nil {
 		t.Fatal(err)
 	}
+	original, err := tasks.NewImplementationStore(f.loc, "github.com/o/r", "", f.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.control.ValidateManagedOriginals(context.Background(), original, f.store); err != nil {
+		t.Fatal("linked PR originals not found after checking the repository", err)
+	}
 	manifest, err := f.store.Read()
 	if err != nil {
 		t.Fatal(err)
@@ -416,5 +423,34 @@ func TestLifecycleTerminalGapRequiresManagedOriginals(t *testing.T) {
 	}
 	if f.counts[f.id+"/0"] != 1 || f.counts[f.id+"/1"] != 1 {
 		t.Fatal("terminal validation replayed work", f.counts)
+	}
+}
+
+func TestLifecycleResumesCanonicalAndLegacyTaskSelectors(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newLifecycleFixture(t)
+	f.finishBlocked = true
+	// Reconstruct a request admitted before relative aliases were removed.
+	legacy := f.request()
+	var err error
+	legacy.Invocation, err = f.definition.Config.Configured(legacy.Invocation, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value.Obj(legacy.Inputs["task_dependencies"])[f.id+"/1"] = []any{}
+	identity := value.MustDigest(value.Map{"request": legacy, "execution": ""})
+	if err = f.control.Admit(ctx, identity); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.resume(t, tasks.Continuation{}); err != nil || !out.Complete {
+		t.Fatal(out, err)
+	}
+	f.requestOverride = func(r Request) Request {
+		r.Inputs["task_dependencies"] = value.Map{f.id + "/1": []any{}}
+		return r
+	}
+	if out, err := f.resume(t, tasks.Continuation{}); err != nil || !out.Complete || f.counts[f.id+"/0"] != 1 || f.counts[f.id+"/1"] != 1 {
+		t.Fatal(out, err, f.counts)
 	}
 }

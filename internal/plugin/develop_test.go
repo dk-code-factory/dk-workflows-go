@@ -1081,3 +1081,79 @@ func TestDevelopmentMCPUnknownIDsNeverCreateAdmissionHistory(t *testing.T) {
 		t.Fatal("foreign history was reset or manufactured", string(foreignAfter), entries)
 	}
 }
+
+func TestLinkedDevelopmentResumeChecksOriginalsBeforeQueueing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	m.GitHub = developmentGitHub(t, nil)
+	in := developmentInput(t)
+	admitted, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(admitted["id"])
+	developmentReleased(t, m, id)
+	if _, err = m.LinkDevelopmentPR(ctx, id, "https://github.com/o/r/pull/9"); err != nil {
+		t.Fatal(err)
+	}
+	control, err := tasks.OpenWorkflow(loc, id, in.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Transition(ctx, "running"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = control.Begin(ctx, "review", "review-assignment", false, -1, value.Map{"managed_key": "missing", "freshness_required": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.Finish(ctx, "review", []byte(`{"complete":true}`), true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.FinishRun(ctx, "succeeded", []byte(`{"complete":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Resume(ctx, id, tasks.Continuation{}); err == nil || !strings.Contains(err.Error(), "original managed result") {
+		t.Fatal("queued without the retained PR result", err)
+	}
+}
+
+func TestMergedPRStopSurvivesBranchDeletion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := developmentInput(t)
+	in.SelectedDevelopment = &DevelopmentAdmission{Repository: "github.com/o/r"}
+	in.Development.InitialPublication = &InitialPublication{Version: 1, Base: "main", Title: "Fix parser"}
+	in.LinkedPR = "https://github.com/o/r/pull/9"
+	in.LinkedRepository = "github.com/o/r"
+	// The local remote has no branch for the new workflow ID.
+	in.WorkspaceSource, in.Directory = in.Directory, pluginWorkspaceSource(t)
+	pluginGit(t, in.Directory, "config", "url.file://"+in.Directory+".insteadOf", "https://github.com/o/r.git")
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	m.GitHub = func(string, string) github.API {
+		return developmentAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+			if method != "GET" || path != "repos/o/r/pulls/9" {
+				return nil, errors.New("unexpected lookup")
+			}
+			pull := developmentPull("closed")
+			pull["merged"] = true
+			return pull, nil
+		})
+	}
+	id := tasks.ID()
+	control, err := tasks.CreateWorkflow(ctx, loc, id, in.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.runDevelopment(ctx, id, in); initialPublicationTerminalCause(err) != "pr_merged" {
+		t.Fatal("terminal observation changed", err)
+	}
+	if err = CheckInitialPublicationStop(ctx, control, id, in.Development.InitialPublication); err == nil || !strings.Contains(err.Error(), "pr_merged") {
+		t.Fatal(err)
+	}
+}

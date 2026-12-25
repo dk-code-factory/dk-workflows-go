@@ -488,7 +488,7 @@ func (m *Manager) runDevelopment(ctx context.Context, id string, in Input) (valu
 	setupReconciliation := report["prerequisite"] == "setup" && in.LinkedPR != "" && in.Development.ManageReadiness
 	if in.LinkedPR != "" && (report["prerequisite"] == "dk-workflows:dk-issue-alternatives" || setupReconciliation) {
 		if _, err = github.ObserveLifecycle(ctx, m.api(repository, in.Directory), repository, in.LinkedPR); err != nil {
-			if in.Development.InitialPublication != nil {
+			if in.Development.InitialPublication != nil && !DevelopmentIterationTerminal(err) {
 				// The native exact-ref read distinguishes a previously observed deletion
 				// from unavailable GitHub metadata. Failure remains uncertainty.
 				remote := "https://" + repository + ".git"

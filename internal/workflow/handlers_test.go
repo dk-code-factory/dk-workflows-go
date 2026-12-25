@@ -99,3 +99,27 @@ func TestParallelPlansKeepRoutedAncestorsImmutable(t *testing.T) {
 		t.Fatal("parallel plans modified the routed ancestry backing array", out, err, backing)
 	}
 }
+
+func TestCodingRoleRechecksDevelopmentGate(t *testing.T) {
+	t.Parallel()
+	r := &Runtime{Engine: &Engine{DevelopmentGate: func(context.Context, Request) error {
+		return fmt.Errorf("changed governing requirements")
+	}}}
+	request := Request{Role: "coding"}
+	if _, err := r.RefreshConsumedContext(context.Background(), request); err == nil || !strings.Contains(err.Error(), "changed governing") {
+		t.Fatal(err)
+	}
+	if out, err := r.afterStageLeaf(context.Background(), request, complete(request, nil)); err == nil || out.Complete || !strings.Contains(err.Error(), "changed governing") {
+		t.Fatal(out, err)
+	}
+}
+
+func TestConfigurationFailureNeverReportsComplete(t *testing.T) {
+	t.Parallel()
+	r := suggestionRuntime(t)
+	req := Request{ID: "settings", Inputs: value.Map{"action": "set", "scope": "user", "skill": config.RepoDecisions, "expected": "wrong"}}
+	out, err := r.configuration(context.Background(), req)
+	if err == nil || out.Complete || out.Report["complete"] != false {
+		t.Fatal(out, err)
+	}
+}

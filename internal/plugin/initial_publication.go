@@ -50,7 +50,7 @@ func (m *Manager) initialDevelopmentPR(ctx context.Context, id string, in Input,
 		}
 		return nil, InitialPublicationStop(ctx, control, id, in.Development.InitialPublication, err)
 	}
-	if !pin.Pull.Draft || pin.Pull.Head != receipt["head"] || pin.Pull.BaseTip != receipt["base"] || pin.Pull.BaseRef != in.Development.InitialPublication.Base || pin.Pull.HeadRef != "dk-workflows/"+id || pin.Pull.HeadRepository != strings.SplitN(repository, "/", 2)[1] {
+	if !pin.Pull.Draft || pin.Pull.Head != receipt["head"] || pin.Pull.BaseTip != receipt["base"] || pin.Pull.BaseRef != in.Development.InitialPublication.Base || pin.Pull.HeadRef != "dk-workflows/"+id || !strings.EqualFold(pin.Pull.HeadRepository, strings.SplitN(repository, "/", 2)[1]) {
 		return nil, errors.New("initial association requires exact open draft/head/source/base")
 	}
 	if err = github.RequireWriteAccess(ctx, m.api(repository, in.Directory), pin.Pull); err != nil {

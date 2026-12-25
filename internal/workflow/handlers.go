@@ -124,7 +124,7 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 	if original := r.originalComparisonRuntime(request); original != nil {
 		return original.afterStageLeaf(ctx, request, out)
 	}
-	if request.Role == "implementation" && r.Engine.DevelopmentGate != nil {
+	if (request.Role == "implementation" || request.Role == "coding") && r.Engine != nil && r.Engine.DevelopmentGate != nil {
 		if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
 			out.Complete = false
 			return out, err
@@ -223,6 +223,7 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 		}
 		inputs["feedback_policy"] = fresh
 	}
+	var seriesPin *github.LifecyclePin
 	if _, selected := inputs["commit_series"]; selected {
 		rules, governing, err := r.commitSettings()
 		if err != nil {
@@ -236,6 +237,7 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 		if err != nil {
 			return request, err
 		}
+		seriesPin = &pin
 		series, err := gitstate.ValidateCommitSeries(ctx, r.Directory, pin.Pull.BaseTip, head, rules)
 		if err != nil {
 			return request, err
@@ -267,7 +269,7 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 	if err != nil {
 		return request, err
 	}
-	if feedbackSelected || review.Identity != "" {
+	if feedbackSelected || seriesPin != nil || review.Identity != "" {
 		head, base, target = true, true, true
 	}
 	pin, err := github.ObserveSelectedLifecycle(ctx, r.API, r.Repository, r.PR, head, base, target)
@@ -281,9 +283,10 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 	} else {
 		request.lifecycle = &pin
 	}
-	needsPR := false
-	for _, key := range []string{"head", "base", "target"} {
-		needsPR = needsPR || inputSelected(request, key)
+	if seriesPin != nil {
+		if err := seriesPin.Check(pin, true, true, true); err != nil {
+			return request, err
+		}
 	}
 	if feedbackSelected {
 		out, err := r.feedback(ctx, request)
@@ -291,11 +294,15 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 			return request, err
 		}
 		inputs["feedback"] = out.Report["conversation"]
-		if err := r.CheckBoundary(ctx, "semantic", pin, request); err != nil {
+		current, err := r.ObserveBoundary(ctx, "semantic", request)
+		if err != nil {
+			return request, err
+		}
+		if err := pin.Check(current, true, true, true); err != nil {
 			return request, err
 		}
 	}
-	if needsPR {
+	if head || base || target {
 		p := pin.Pull
 		pins := value.Map{"head": p.Head, "base": p.Base, "target": p.BaseTip}
 		if feedbackSelected {
@@ -312,7 +319,7 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 	}
 	request.Inputs = inputs
 	for _, key := range []string{"head", "base", "target"} {
-		if needsPR && inputSelected(request, key) {
+		if inputSelected(request, key) {
 			request = request.withControllerEvidence(key, inputs[key])
 		}
 	}
@@ -326,7 +333,7 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	if original := r.originalComparisonRuntime(request); original != nil {
 		return original.RefreshConsumedContext(ctx, request)
 	}
-	if request.Role == "implementation" && r.Engine != nil && r.Engine.DevelopmentGate != nil {
+	if (request.Role == "implementation" || request.Role == "coding") && r.Engine != nil && r.Engine.DevelopmentGate != nil {
 		if err := r.Engine.DevelopmentGate(ctx, request); err != nil {
 			return request, err
 		}
@@ -501,6 +508,11 @@ func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error
 	return complete(request, value.Map{"conversation": conversation, "evidence": []any{p.URL}, "fingerprint": value.MustDigest(conversation)}), nil
 }
 func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, error) {
+	finish := func(report value.Map, err error) (Outcome, error) {
+		out := complete(request, report)
+		out.Complete, out.Report["complete"] = err == nil, err == nil
+		return out, err
+	}
 	action := value.String(request.Inputs["action"])
 	if action == "admit" || action == "history" {
 		a, err := config.DecodeAdmission(request.Inputs["admission"])
@@ -512,7 +524,7 @@ func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, 
 		}
 		if action == "history" {
 			result, err := r.Engine.Config.AdmissionHistory(a.Scope, a.Domain, a.ID)
-			return complete(request, value.Map{"configuration_history": result}), err
+			return finish(value.Map{"configuration_history": result}, err)
 		}
 		if a.Request != request.Invocation.Instructions {
 			return Outcome{}, errors.New("configuration admission must retain exact original invocation request")
@@ -521,7 +533,7 @@ func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, 
 			return Outcome{}, err
 		}
 		result, err := r.Engine.Config.Admit(ctx, a)
-		return complete(request, value.Map{"configuration": result}), err
+		return finish(value.Map{"configuration": result}, err)
 	}
 	if action == "set" && request.Inputs["skill"] == config.RepoDecisions {
 		scope := r.Repository
@@ -531,7 +543,7 @@ func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, 
 			return Outcome{}, errors.New("decision configuration scope must be user or repository")
 		}
 		result, err := r.Engine.Config.ConfigureDecisionOptions(ctx, scope, value.String(request.Inputs["expected"]), value.Obj(request.Inputs["options"]))
-		return complete(request, value.Map{"configuration": result}), err
+		return finish(value.Map{"configuration": result}, err)
 	}
 	if action != "" && action != "inspect" {
 		return Outcome{}, errors.New("configuration writes require prepared request-bound configuration transaction")
@@ -544,7 +556,7 @@ func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, 
 	if e != nil {
 		return Outcome{}, e
 	}
-	return complete(request, value.Map{"configuration": settings}), ctx.Err()
+	return finish(value.Map{"configuration": settings}, ctx.Err())
 }
 func (r *Runtime) preference(ctx context.Context, request Request) (Outcome, error) {
 	repository := r.Repository

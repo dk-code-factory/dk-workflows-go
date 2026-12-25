@@ -748,6 +748,9 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		if e := json.Unmarshal(b, &args); e != nil {
 			return nil, e
 		}
+		if args.Offset < 0 || args.Limit < 0 || args.Limit > 1000 {
+			return nil, errors.New("invalid read_file offset or limit")
+		}
 		if args.Commit != nil {
 			var commit string
 			if e := json.Unmarshal(args.Commit, &commit); e != nil {
