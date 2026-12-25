@@ -12,7 +12,7 @@ import (
 
 func TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"success", "rerun-queued", "old-job", "missing-job", "unavailable", "movement", "wrong-head", "missing-protected", "wrong-app", "missing-app", "missing-app-id"} {
+	for _, scenario := range []string{"success", "duplicate-reread", "rerun-queued", "old-job", "missing-job", "unavailable", "movement", "wrong-head", "missing-protected", "wrong-app", "missing-app", "missing-app-id"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			p := Pull{Repository: "o/r", URL: "https://github.com/o/r/pull/1", Head: strings.Repeat("a", 40), BaseRef: "main"}
@@ -36,6 +36,9 @@ func TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs(t *testing.T) {
 					return []any{}, nil
 				case strings.Contains(path, "/check-runs?"):
 					checks := []any{value.Map{"id": 101, "head_sha": p.Head, "name": "test", "status": "completed", "conclusion": "success", "app": value.Map{"slug": "github-actions", "id": 7}}}
+					if scenario == "duplicate-reread" {
+						checks = append(checks, value.Merge(value.Obj(checks[0]), value.Map{"id": 102, "name": "second"}))
+					}
 					if scenario == "missing-app" {
 						delete(value.Obj(checks[0]), "app")
 					} else if scenario == "missing-app-id" {
@@ -50,10 +53,19 @@ func TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs(t *testing.T) {
 					if scenario == "rerun-queued" || scenario == "movement" && reads == 2 {
 						run["status"], run["conclusion"] = "queued", nil
 					}
+					if scenario == "duplicate-reread" {
+						other := run
+						if reads == 1 {
+							other = value.Merge(run, value.Map{"id": 12, "workflow_id": 8})
+						}
+						return value.Map{"total_count": 2, "workflow_runs": []any{run, other}}, nil
+					}
 					if scenario == "wrong-head" {
 						run["head_sha"] = strings.Repeat("b", 40)
 					}
 					return value.Map{"total_count": 1, "workflow_runs": []any{run}}, nil
+				case strings.Contains(path, "/runs/12/jobs?"):
+					return value.Map{"total_count": 1, "jobs": []any{value.Map{"id": 32, "run_id": 12, "run_attempt": 2, "head_sha": p.Head, "name": "second", "status": "completed", "conclusion": "success", "check_run_url": "https://api.github.com/repos/o/r/check-runs/102"}}}, nil
 				case strings.Contains(path, "/runs/11/jobs?"):
 					if scenario == "unavailable" {
 						return nil, errors.New("job evidence unavailable")

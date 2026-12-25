@@ -85,6 +85,10 @@ func (s *Store) Read(snapshot string) (Catalog, error) {
 	return c, nil
 }
 func Snapshot(c Catalog) string { b, _ := value.Canonical(c); return value.Hash(b) }
+
+// ErrCatalogChanged means another writer advanced the expected snapshot.
+var ErrCatalogChanged = errors.New("decision catalog changed; reassess against current revision")
+
 func (s *Store) Update(ctx context.Context, expected string, fn func(*Catalog) error) (Catalog, error) {
 	unlock, err := storage.Lock(ctx, filepath.Join(s.Root, ".lock"))
 	if err != nil {
@@ -96,7 +100,7 @@ func (s *Store) Update(ctx context.Context, expected string, fn func(*Catalog) e
 		return c, err
 	}
 	if expected != "" && expected != Snapshot(c) {
-		return c, errors.New("decision catalog changed; reassess against current revision")
+		return c, ErrCatalogChanged
 	}
 	if err = fn(&c); err != nil {
 		return c, err
