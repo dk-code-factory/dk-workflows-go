@@ -123,3 +123,43 @@ func TestConfigurationFailureNeverReportsComplete(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+func TestFeedbackRejectsLifecycleChangesDuringPagination(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"base", "head ref", "draft", "merged"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			r := suggestionRuntime(t)
+			api := r.API
+			paginated := false
+			r.API = decisionAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+				switch {
+				case strings.Contains(path, "/comments?"), strings.Contains(path, "/reviews?"):
+					paginated = true
+					return []any{}, nil
+				case path == "graphql":
+					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": r.PR, "headRefOid": strings.Repeat("a", 40), "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}}}}}, nil
+				case path == "repos/o/r/pulls/1" && paginated:
+					p := handlerPull(strings.Repeat("a", 40))
+					switch change {
+					case "base":
+						value.Obj(p["base"])["sha"] = strings.Repeat("c", 40)
+					case "head ref":
+						value.Obj(p["head"])["ref"] = "different"
+					case "draft":
+						p["draft"] = false
+					case "merged":
+						p["merged"], p["state"] = true, "closed"
+					}
+					return p, nil
+				}
+				return api.Call(ctx, method, path, body)
+			})
+			out, err := r.feedback(context.Background(), Request{ID: "feedback"})
+			want := map[string]string{"base": "base_changed", "head ref": "pr_identity_changed", "draft": "draft_changed", "merged": "pr_merged"}[change]
+			if err == nil || !strings.Contains(err.Error(), want) || out.Complete {
+				t.Fatal(change, out, err)
+			}
+		})
+	}
+}

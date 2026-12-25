@@ -1157,3 +1157,40 @@ func TestMergedPRStopSurvivesBranchDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestManualLinkCannotReviveStoppedInitialPublication(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	m := developmentManager(t, loc)
+	in := developmentInput(t)
+	in.ManagedWorkspace = true
+	in.Development.InitialPublication = &InitialPublication{Version: 1, Base: "main", Title: "Fix parser"}
+	m.GitHub = developmentGitHub(t, nil)
+	row, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(row["id"])
+	developmentReleased(t, m, id)
+	control, err := tasks.OpenWorkflow(loc, id, in.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := &github.LifecycleError{Code: "pr_closed"}
+	if err = InitialPublicationStop(ctx, control, id, in.Development.InitialPublication, cause); !errors.Is(err, cause) {
+		t.Fatal(err)
+	}
+	const pr = "https://github.com/o/r/pull/9"
+	if _, err = m.LinkDevelopmentPR(ctx, id, pr); err == nil || !strings.Contains(err.Error(), "pr_closed") {
+		t.Fatal("manual association bypassed the original stop", err)
+	}
+	store, err := tasks.New(loc, "github.com/o/r", pr, in.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := store.Read()
+	if err != nil || manifest["go_development_origin"] != nil || manifest["go_development_budget"] != nil {
+		t.Fatal("stopped publication claimed an unrelated PR", manifest, err)
+	}
+}

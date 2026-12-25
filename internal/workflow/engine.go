@@ -1206,7 +1206,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					o, err = e.execute(integrateOutcomes(ctx, selected), child, ancestors)
 				}
 				o.ID = id
-				o.Optional = !call.Required
+				o.Optional = optionalTask(call, err)
 				o.configuredReview = role == "reviewer" || call.Skill == "dk-workflows:dk-pr-reviewers-run"
 				if err != nil {
 					o.Complete = false
@@ -1216,7 +1216,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					}
 				}
 				outcomes[n] = o
-				if call.Required && (err != nil || !outcomeSatisfied(o)) {
+				if !o.Optional && (err != nil || !outcomeSatisfied(o)) {
 					if err == nil {
 						err = errors.New("required task is incomplete")
 					}

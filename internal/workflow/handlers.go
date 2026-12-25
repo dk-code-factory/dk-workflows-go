@@ -440,7 +440,7 @@ func (r *Runtime) pull(ctx context.Context) (github.Pull, error) {
 	if r.API == nil {
 		return github.Pull{}, errors.New("native GitHub API unavailable")
 	}
-	return github.FetchPull(ctx, r.API, r.Repository, r.PR)
+	return github.FetchLifecyclePull(ctx, r.API, r.Repository, r.PR)
 }
 func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
 	pin, e := r.ObserveBoundary(ctx, "semantic")
@@ -496,8 +496,9 @@ func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error
 	if e != nil {
 		return Outcome{}, e
 	}
-	if fresh.Head != p.Head || fresh.BaseTip != p.BaseTip {
-		return Outcome{}, errors.New("PR changed while collecting feedback; retry a fresh snapshot")
+	pin := github.LifecyclePin{Pull: p}
+	if err := pin.Check(github.LifecyclePin{Pull: fresh}, true, true, true); err != nil {
+		return Outcome{}, fmt.Errorf("PR changed while collecting feedback; retry a fresh snapshot: %w", err)
 	}
 	conversation["threads"], conversation["pr"], conversation["head"], conversation["base"], conversation["target"] = threads, p.URL, p.Head, p.Base, p.BaseTip
 	suggestions, e := github.Suggestions(value.List(conversation["inline_comments"]), p)

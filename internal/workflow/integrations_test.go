@@ -170,3 +170,27 @@ func TestIntegrationToolAndActionRejectRevokedGeneration(t *testing.T) {
 		t.Fatal("transferred capability escaped its role binding", err)
 	}
 }
+
+func TestOptionalIntegrationDenialDoesNotExcuseRequirementDrift(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newLifecycleFixture(t)
+	if err := f.control.Admit(ctx, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	api := &integrationGitHub{}
+	api.revoked.Store(true)
+	e := Engine{Lifecycle: f.control, Integrations: &integrations.Broker{GitHub: api, Repository: "github.com/o/r"}}
+	groups := [][]config.Invocation{{{Skill: "test:optional", Role: "reviewer", Required: false, Integrations: []config.IntegrationRequirement{integrationFixtureRequirement()}}}}
+	parent := Request{ID: f.id}
+	denied, err := e.groups(ctx, parent, groups, nil)
+	if err != nil || len(denied) != 1 || !denied[0].Optional || denied[0].Report["integration_status"] != "permission-denied" {
+		t.Fatal("unchanged optional requirement became mandatory", denied, err)
+	}
+	groups[0][0].Integrations = nil
+	groups = append(groups, []config.Invocation{{Skill: "test:dependent", Required: true, Role: "verifier"}})
+	changed, err := e.groups(ctx, parent, groups, nil)
+	if err == nil || !strings.Contains(err.Error(), "retained integration requirements changed") || len(changed) != 1 || changed[0].Optional || aggregate(f.id, changed).Complete {
+		t.Fatal("retained plan drift released dependent work", changed, err)
+	}
+}

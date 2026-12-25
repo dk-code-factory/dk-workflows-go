@@ -65,7 +65,9 @@ func ObservePullMetadata(repository, pr string, raw any) (Pull, error) {
 	return p, nil
 }
 
-func fetchLifecyclePull(ctx context.Context, api API, repository, pr string) (Pull, error) {
+// FetchLifecyclePull reads one active PR and its target. Callers collecting
+// paginated evidence compare the reads on either side with LifecyclePin.Check.
+func FetchLifecyclePull(ctx context.Context, api API, repository, pr string) (Pull, error) {
 	p, err := pullSubject(repository, pr)
 	if err != nil {
 		return p, err
@@ -112,7 +114,7 @@ func ObserveSelectedLifecycle(ctx context.Context, api API, repository, pr strin
 	if api == nil {
 		return pin, lifecycleError("lifecycle_unavailable", "restore GitHub access and retry observation", nil)
 	}
-	p, err := fetchLifecyclePull(ctx, api, repository, pr)
+	p, err := FetchLifecyclePull(ctx, api, repository, pr)
 	if err != nil {
 		return pin, lifecycleReadError("restore GitHub access and retry observation; do not infer success", err)
 	}
@@ -133,7 +135,7 @@ func ObserveSelectedLifecycle(ctx context.Context, api API, repository, pr strin
 	if head && headTip != p.Head {
 		return pin, lifecycleError("head_changed", "refresh affected evidence; external-push integration requires its controller", nil)
 	}
-	fresh, err := fetchLifecyclePull(ctx, api, repository, pr)
+	fresh, err := FetchLifecyclePull(ctx, api, repository, pr)
 	if err != nil {
 		return pin, lifecycleReadError("retry observation; lifecycle changed or access is unavailable", err)
 	}

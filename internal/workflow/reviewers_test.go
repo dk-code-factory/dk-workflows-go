@@ -285,3 +285,31 @@ func TestStandaloneReviewerFailureWithSelectionDriftStopsLaterPhases(t *testing.
 		t.Fatal(calls, err)
 	}
 }
+
+func TestOptionalPlanReviewerPreflightUsesRetainedSlots(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newLifecycleFixture(t)
+	e := reviewerEngine(t, workerFunc(func(context.Context, Request) (Outcome, error) {
+		return Outcome{}, errors.New("unexpected work during preflight")
+	}))
+	e.Lifecycle = f.control
+	const skill = "dk-workflows:dk-pr-reviewers-run"
+	reviewers := []any{value.Map{"skill": "test:missing", "required": true}, value.Map{"skill": "test:remaining", "required": true}}
+	options := value.Map{"reviewers": reviewers, "execution": "sequential"}
+	groups, _, err := e.Config.Plan(skill, "reviewers", "", "", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := Request{ID: f.id + "/0", reviewerPlanOwned: true, Invocation: config.Invocation{Skill: skill, Required: false}}
+	if _, _, _, err = e.selectRetainedReviewers(ctx, stage, "each_cycle", groups); err != nil {
+		t.Fatal(err)
+	}
+	options["reviewers"] = reviewers[1:]
+	request := lifecyclePlan(f.id)
+	request.Invocation.Options["tasks"] = []any{value.Map{"skill": skill, "required": false, "options": options}}
+	request.Inputs = value.Map{"task_bindings": value.Map{stage.ID + "/1": value.Map{"inputs": []any{"head"}}}}
+	if err := e.Preflight(request); err != nil {
+		t.Fatal("preflight lost the remaining reviewer's original slot", err)
+	}
+}
