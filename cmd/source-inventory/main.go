@@ -58,7 +58,7 @@ func run() error {
 			previous[value.String(m["path"])] = m
 		}
 	}
-	coverage := value.Map{}
+	var coverage value.Map
 	if *coveragePath != "" {
 		coverage, err = storage.Read(*coveragePath)
 		if err != nil {
@@ -102,22 +102,7 @@ func run() error {
 				kind = "test"
 			}
 			m := value.Map{"path": relative, "symbols": names, "source_sha256": value.Hash(b), "kind": kind, "status": "pending"}
-			if old := previous[relative]; old != nil && (!*candidate || old["source_sha256"] == m["source_sha256"]) {
-				for _, key := range []string{"status", "goImplementation", "scope"} {
-					if v, ok := old[key]; ok {
-						m[key] = v
-					}
-				}
-			}
-			if kind == "test" {
-				m["status"] = "reference"
-			}
-			if !*candidate {
-				if annotation := value.Obj(coverage[relative]); annotation != nil {
-					m = value.Merge(m, annotation)
-				}
-			}
-			modules = append(modules, m)
+			modules = append(modules, annotate(relative, m, previous[relative], coverage, *candidate))
 			return nil
 		})
 		if err != nil {
@@ -158,19 +143,7 @@ func run() error {
 		}
 		identity := "dk-workflows:" + entry.Name()
 		m := value.Map{"skill": identity, "defaults": filepath.ToSlash(filepath.Join(relative, "config.json")), "source_sha256": value.MustDigest(resource), "status": "pending"}
-		if old := oldSkills[identity]; old != nil && (!*candidate || old["source_sha256"] == m["source_sha256"]) {
-			for _, key := range []string{"status", "goImplementation", "scope"} {
-				if v, ok := old[key]; ok {
-					m[key] = v
-				}
-			}
-		}
-		if !*candidate {
-			if annotation := value.Obj(coverage[identity]); annotation != nil {
-				m = value.Merge(m, annotation)
-			}
-		}
-		skills = append(skills, m)
+		skills = append(skills, annotate(identity, m, oldSkills[identity], coverage, *candidate))
 	}
 	report["skills"] = skills
 	if *candidate && commit != report["commit"] {
@@ -191,4 +164,29 @@ func run() error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(report)
+}
+
+func annotate(key string, item, old, coverage value.Map, candidate bool) value.Map {
+	// An explicit coverage file replaces prior annotations, even when empty.
+	reuse := coverage == nil
+	if candidate {
+		// Candidate reports carry forward only unchanged, reviewed sources.
+		reuse = old["source_sha256"] == item["source_sha256"]
+	}
+	if reuse {
+		for _, field := range []string{"status", "goImplementation", "scope"} {
+			if v, ok := old[field]; ok {
+				item[field] = v
+			}
+		}
+	}
+	if item["kind"] == "test" {
+		item["status"] = "reference"
+	}
+	if !candidate {
+		if annotation := value.Obj(coverage[key]); annotation != nil {
+			return value.Merge(item, annotation)
+		}
+	}
+	return item
 }
