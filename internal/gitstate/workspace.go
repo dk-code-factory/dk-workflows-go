@@ -194,6 +194,9 @@ func sourceChanges(ctx context.Context, dir string) ([]string, error) {
 			if i >= len(parts)-1 {
 				return nil, errors.New("truncated Git rename")
 			}
+			if len(parts[i]) == 0 || !utf8.Valid(parts[i]) {
+				return nil, errors.New("invalid Git rename source path")
+			}
 			names = append(names, string(parts[i]))
 		}
 	}

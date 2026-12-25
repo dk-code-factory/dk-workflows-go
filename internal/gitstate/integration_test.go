@@ -1494,3 +1494,71 @@ func TestIntegrationLegacyParentPlanRetainsIdentityAndRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestIntegrationReplansAfterSourceOwnershipRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	source := integrationSource(integrationExternal(t, w, base, "a", "remote\n"), base)
+	before, err := w.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspace(t, filepath.Join(dir, "b"), "owned\n")
+	after, err := inspectWorkspaceWithModes(ctx, dir, &before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := w.PlanIntegration(ctx, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AcceptOwned(ctx, before, after, []string{"b"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.ApplyIntegration(ctx, stale.ID, integrationAllow, nil); err == nil {
+		t.Fatal("accepted stale ownership")
+	}
+	if current, err := w.Snapshot(ctx); err != nil || !value.Equal(current, after) {
+		t.Fatal("stale plan changed checkout", err)
+	}
+	plan, err := w.PlanIntegration(ctx, source)
+	if err != nil || plan.Previous != stale.ID || plan.ReceiptBefore == stale.ReceiptBefore || len(plan.ForeignPreserved) != 0 {
+		t.Fatal("plan did not reflect recovered source edit", err)
+	}
+	if _, err = w.ApplyIntegration(ctx, plan.ID, integrationAllow, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Check(ctx, "editing"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIntegrationRecoveryWithChangedFilesAfterReceipt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w, dir, base := integrationFixture(t)
+	plan, err := w.PlanIntegration(ctx, integrationSource(integrationExternal(t, w, base, "a", "remote\n"), base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("interrupt after receipt")
+	_, err = w.ApplyIntegration(ctx, plan.ID, integrationAllow, func(phase string) error {
+		if phase == "after-ownership" {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "a")
+	writeWorkspace(t, path, "unexpected\n")
+	if _, err = w.ReconcileIntegration(ctx); err == nil {
+		t.Fatal("unexpected edit was accepted")
+	}
+	writeWorkspace(t, path, "remote\n")
+	if result, err := w.ReconcileIntegration(ctx); err != nil || result.State != "applied" {
+		t.Fatal(result, err)
+	}
+}

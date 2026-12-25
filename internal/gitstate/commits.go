@@ -652,11 +652,23 @@ func (w *Workspace) ReconcileCommits(ctx context.Context) (CommitPlan, string, e
 		if series["fingerprint"] != p.SeriesFingerprint {
 			return p, "uncertain", errors.New("recovered commit series/configuration changed")
 		}
+		// A receipt can become durable before the final applied record.
+		if record.State != "applying" && record.State != "applied" {
+			record.State = "applying"
+			if e = w.saveCommit(record); e != nil {
+				return p, "uncertain", e
+			}
+		}
 		if e = w.acceptCommits(ctx, &r, record); e != nil {
 			return p, "uncertain", e
 		}
 		record.State = "applied"
 	} else {
+		// A previous attempt may already have written the receipt. Never
+		// invalidate its provenance when the checkout changes afterwards.
+		if r.Receipt != p.ReceiptBefore {
+			return p, "uncertain", errors.New("commit workspace changed after ownership advanced")
+		}
 		before, err := inspectWorkspaceWithModes(ctx, r.Directory, &p.Before)
 		if err == nil && value.Equal(before, p.Before) && value.Hash(raw) == p.IndexBefore && uint32(mode) == p.IndexMode && r.Base == p.Before.Head {
 			record.State = "not-applied"
