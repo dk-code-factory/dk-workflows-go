@@ -119,7 +119,7 @@ func TestUnpinnedQuestionRequiresCurrentSelectorMatch(t *testing.T) {
 			ctx := t.Context()
 			r, w := fixture(t)
 			r.Directory = t.TempDir()
-			for _, name := range []string{"target", "other"} {
+			for _, name := range []string{"target", "other", "unrelated"} {
 				if err := os.WriteFile(filepath.Join(r.Directory, name), []byte("old"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -177,7 +177,7 @@ func TestUnpinnedQuestionRequiresCurrentSelectorMatch(t *testing.T) {
 			}
 			for _, q := range state.Questions {
 				answer := Answer{Question: q.ID, Governing: q.Governing, Permit: true, Statement: "Permit these bytes", Interpretation: "Permit these bytes"}
-				for _, target := range []string{"other", "target"} {
+				for _, target := range []string{"other", "unrelated", "target"} {
 					if err = os.Remove(link); err != nil {
 						t.Fatal(err)
 					}
@@ -185,9 +185,12 @@ func TestUnpinnedQuestionRequiresCurrentSelectorMatch(t *testing.T) {
 						t.Fatal(err)
 					}
 					err = AnswerQuestion(ctx, w, r, answer)
-					if target == "other" {
+					if target != "target" {
 						if err == nil {
 							t.Fatal("accepted answer for moved selector")
+						}
+						if !historical && CheckAction(ctx, w, p, r, c, a) == nil {
+							t.Fatal("delivered resolver lost the route established with the question")
 						}
 						if _, e := os.Stat(answerPath(w, q)); !os.IsNotExist(e) {
 							t.Fatal("stale original persisted", e)

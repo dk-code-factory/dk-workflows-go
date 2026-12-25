@@ -382,6 +382,8 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 			if err := r.retainedResourcePins(s); err != nil {
 				return err
 			}
+			// Include routes that first became observable after tool delivery.
+			r.resourcePins = s.Resources
 		}
 		for _, b := range p.Bindings {
 			relevant, err := actionRelevant(r, b, c)
