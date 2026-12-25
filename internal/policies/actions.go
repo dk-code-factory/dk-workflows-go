@@ -553,6 +553,7 @@ func RequiredActionPermit(ctx context.Context, w *tasks.Workflow, p *Profile, r 
 	if err := CheckAction(ctx, w, p, r, c, a); err != nil {
 		return "", err
 	}
+	r.resourceContext = ctx
 	c = actionContext(c, a)
 	s, err := ReadReportState(ctx, w, false)
 	if err != nil {

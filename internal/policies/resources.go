@@ -184,6 +184,19 @@ func (r Resolver) resolveSelectors(ctx context.Context, selectors []decisions.Se
 			selected, err = tasks.SelectSourceTreeRoutes(ctx, r.Directory)
 		} else {
 			selected, err = tasks.SelectSourcePaths(ctx, r.Directory, []string{prefix})
+			if storage.IsNotDirectory(err) {
+				// Only a blocked literal prefix can describe a future route.
+				// A failure inside an existing selector tree remains an error.
+				if _, statErr := os.Lstat(filepath.Join(r.Directory, filepath.FromSlash(prefix))); storage.IsNotDirectory(statErr) {
+					physical, resolveErr := r.resolveResource(prefix)
+					if resolveErr != nil {
+						return nil, resolveErr
+					}
+					routes[prefix] = physical
+					add(decisions.Selector{Kind: "glob", Path: filepath.ToSlash(filepath.Join(physical, strings.Join(parts[n:], "/")))})
+					continue
+				}
+			}
 		}
 		if err != nil {
 			return nil, err

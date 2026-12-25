@@ -256,9 +256,17 @@ func (r Resolver) currentQuestionScope(b Binding, c Context, legacy bool) error 
 		if !value.Equal(expected, current) {
 			return errors.New("accepted policy selector resource routes changed before answer; needs-refresh")
 		}
-	}
-	if _, err := r.Relevant(b, c); err != nil {
-		return err
+	} else {
+		// A selector can become available after initial pinning. Recheck its
+		// paths and kinds using the same association as CheckAction. The saved
+		// task and mode are policy labels, not the original invocation.
+		b.Policy.Scope.Tasks = nil
+		c.Mode = ""
+		if relevant, err := actionRelevant(r, b, c); err != nil {
+			return err
+		} else if !relevant {
+			return errors.New("policy no longer covers the proposed action; needs-refresh")
+		}
 	}
 	if c.ObservedSources == nil {
 		if legacy {
