@@ -51,14 +51,17 @@ func (p GitHubPublisher) ExplicitAccess(ctx context.Context, request value.Map, 
 			return nil, errors.New("current PR metadata edit permission is unavailable or denied")
 		}
 	case "resolve-thread", "reply-inline":
+		if !positive(request["parent"]) {
+			return nil, errors.New("positive inline parent ID required")
+		}
 		parent := value.Int(request["parent"])
 		raw, err := p.API.Call(ctx, "GET", root+"/pulls/comments/"+strconv.Itoa(parent), nil)
 		if err != nil {
 			return nil, err
 		}
 		item := value.Obj(raw)
-		if !positive(request["parent"]) || !value.Equal(item["id"], parent) || item["in_reply_to_id"] != nil ||
-			!strings.HasSuffix(value.String(item["pull_request_url"]), "/"+root+"/pulls/"+n) || !value.Text(item["path"]) || !value.Text(item["updated_at"]) {
+		if !value.Equal(item["id"], parent) || item["in_reply_to_id"] != nil ||
+			!strings.HasSuffix(strings.ToLower(value.String(item["pull_request_url"])), "/"+root+"/pulls/"+n) || !value.Text(item["path"]) || !value.Text(item["updated_at"]) {
 			return nil, errors.New("current inline root is missing or does not belong to this PR")
 		}
 		proof["path"] = item["path"]

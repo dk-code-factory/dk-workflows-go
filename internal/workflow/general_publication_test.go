@@ -198,6 +198,8 @@ func TestMergeReviewRetainsCleanIndependentVerification(t *testing.T) {
 		report["blockers"] = []any{}
 		if strings.HasSuffix(request.ID, "/verify") {
 			report["verified"], report["review_digest"] = true, request.Inputs["review_digest"]
+		} else if !strings.Contains(request.Invocation.Instructions, "Review the pinned published source for merge.") {
+			t.Fatal("merge instructions missing at reviewer leaf")
 		}
 	}
 	request := Request{ID: "merge", Invocation: config.Invocation{Skill: publishSkill}, Inputs: value.Map{}}
@@ -223,5 +225,19 @@ func TestMergeReviewRetainsCleanIndependentVerification(t *testing.T) {
 	refreshed, err := r.mergeReviewSource(ctx, request, approved, stages)
 	if err != nil || refreshed == proof["source"] {
 		t.Fatal("changed PR metadata failed to invalidate review", refreshed, proof, err)
+	}
+}
+
+func TestPublicationPayloadDefaultsForNullFields(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ raw, allowed, changed value.Map }{
+		{value.Map{"kind": "merge-pr", "method": nil}, value.Map{"method": "squash"}, value.Map{"method": "rebase"}},
+		{value.Map{"kind": "post-review", "body": nil, "event": nil}, value.Map{"body": "", "event": "COMMENT"}, value.Map{"event": "APPROVE"}},
+		{value.Map{"kind": "post-review", "body": nil}, value.Map{"body": ""}, value.Map{"body": "different"}},
+	} {
+		approved := value.Merge(test.raw, test.allowed)
+		if !publicationPayloadMatches(test.raw, approved) || publicationPayloadMatches(test.raw, value.Merge(approved, test.changed)) {
+			t.Fatal("incorrect null or default handling", test)
+		}
 	}
 }

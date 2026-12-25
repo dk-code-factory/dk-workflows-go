@@ -310,6 +310,8 @@ func TestNativeSuggestionRangeAndDeletion(t *testing.T) {
 		{"one\ntwo\nthree\n", "replacement", "one\nreplacement\nthree\n", 2, 2},
 		{"one\ntwo\nthree\n", "", "one\n", 2, 3},
 		{"one\ntwo", "replacement", "one\nreplacement", 2, 2},
+		{"one\r\ntwo", "new\nlines", "one\r\nnew\r\nlines", 2, 2},
+		{"one\r\ntwo\r\nthree", "new\nlines", "one\r\nnew\r\nlines", 2, 3},
 		{"one\r\ntwo\r\n", "new\nlines", "one\r\nnew\r\nlines\r\n", 2, 2},
 	} {
 		s := github.Suggestion{Path: "test.py", Side: "RIGHT", StartLine: test.start, Line: test.end, Replacement: &test.replacement}
@@ -359,5 +361,15 @@ func TestSuggestionChangedProseKeepsHistoricalReceipt(t *testing.T) {
 	retained, err := j.Load(operation)
 	if err != nil || retained["status"] != "verified" || retained["receipt"] == nil {
 		t.Fatal("lost historical receipt", retained, err)
+	}
+}
+
+func TestDismissalChecksPRWithoutWebSession(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"dismiss", "prepare-dismiss"} {
+		_, err := (SuggestionActions{}).Execute(context.Background(), action, suggestionPR, value.Map{"pr": "other", "comment_id": 12})
+		if err == nil || !strings.Contains(err.Error(), "PR disagrees") {
+			t.Fatal(action, err)
+		}
 	}
 }
