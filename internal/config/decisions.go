@@ -60,7 +60,7 @@ func (l Loader) ConfigureDecisionOptions(ctx context.Context, repository, expect
 	if err != nil {
 		return nil, err
 	}
-	history := filepath.Join(root, "configuration-history", value.MustDigest(repository), before+".json")
+	history := filepath.Join(root, "configuration-history", value.MustDigest(path), before+".json")
 	if err = storage.Write(history, raw); err != nil {
 		return nil, err
 	}

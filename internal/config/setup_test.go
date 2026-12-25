@@ -474,3 +474,28 @@ func TestSetupRejectsParentDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestMalformedSourcePolicyDoesNotPartiallySelectGuidance(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	root := t.TempDir()
+	setupFile(t, root, "AGENTS.md", "Valid guidance")
+	const repo = "github.com/o/r"
+	path, err := l.admissionPath(repo, "instruction-sources")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"unknown", "custom"} {
+		policy := value.Map{"mode": mode, "include": []any{"other.md"}, "exclude": []any{".."}}
+		if err = storage.Write(path, value.Map{"version": 1, "repository": repo, "policy": policy}); err != nil {
+			t.Fatal(err)
+		}
+		inventory, err := l.InspectGoverningSetup(t.Context(), root, repo, "", nil)
+		if err != nil || inventory.Complete || inventory.PolicySaved || inventory.Policy.Mode != "all" || len(inventory.Policy.Include) != 0 || len(inventory.Sources) != 1 || !inventory.Sources[0].Selected {
+			t.Fatal(inventory, err)
+		}
+		if _, err = inventory.Governing("test:work"); err == nil {
+			t.Fatal("invalid source policy lost its blocker")
+		}
+	}
+}

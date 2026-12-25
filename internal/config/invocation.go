@@ -118,6 +118,7 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 	if i.Skill == "" {
 		return i, nil
 	}
+	i.Skill = CanonicalSkill(i.Skill)
 	m := value.Map{}
 	scopes := []string{""}
 	if upstream != "" {
