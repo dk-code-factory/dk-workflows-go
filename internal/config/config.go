@@ -360,8 +360,8 @@ func (l Loader) domain(skill, repository string) (value.Map, []string, error) {
 	identity := "user"
 	if repository != "" {
 		identity = repository
-		if !strings.HasPrefix(identity, "remote:") && !strings.HasPrefix(identity, "path:") {
-			identity = "remote:" + identity
+		if !strings.HasPrefix(repository, "path:") {
+			identity = "remote:" + sourceIdentity(repository)
 		}
 	}
 	var path, domain string

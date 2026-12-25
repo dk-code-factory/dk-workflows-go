@@ -463,3 +463,14 @@ func TestSetupSourceEnvelopeRequiresExplicitPolicyField(t *testing.T) {
 		t.Fatal("reset history lost exact explicit null request", history, err)
 	}
 }
+
+func TestSetupRejectsParentDirectory(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"include", "exclude"} {
+		policy := value.Map{"mode": "all", "include": []any{}, "exclude": []any{}}
+		policy[key] = []any{".."}
+		if _, err := decodeSourcePolicy("repo", value.Map{"version": 1, "repository": "repo", "policy": policy}); err == nil {
+			t.Fatalf("accepted parent directory in %s", key)
+		}
+	}
+}

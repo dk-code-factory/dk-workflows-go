@@ -293,7 +293,7 @@ func (l Loader) CheckValidation(p *ValidationProfile, invocation *ValidationOpti
 }
 
 func broadPolicy(o *ValidationOptions) any {
-	if o == nil {
+	if o == nil || o.BroadLocation == "" && len(o.Constraints) == 0 {
 		return nil
 	}
 	return ValidationOptions{BroadLocation: o.BroadLocation, Constraints: o.Constraints}

@@ -141,3 +141,23 @@ func TestValidationEffectiveScopeSnapshotDoesNotCacheAcrossCalls(t *testing.T) {
 		t.Fatal("malformed fresh scope used old snapshot")
 	}
 }
+
+func TestTargetedOnlySelectionDoesNotRevokeBroadValidation(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	targeted := &ValidationOptions{TargetedTests: []GoTestSelection{{Path: "x_test.go", Name: "TestX"}}}
+	for _, initial := range []*ValidationOptions{nil, targeted} {
+		p, err := l.Validation("", "", initial)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, current := range []*ValidationOptions{nil, targeted, {}} {
+			if err = l.CheckValidation(&p, current); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = l.CheckValidation(&p, &ValidationOptions{Constraints: []string{"no_local_broad"}}); err == nil {
+			t.Fatal("broad constraint ignored")
+		}
+	}
+}
