@@ -26,7 +26,7 @@ func managesReadiness(original plugin.Input) bool {
 
 func readinessStale(err error) bool {
 	var access *integrations.AccessError
-	return errors.Is(err, errReadinessStale) || errors.As(err, &access) && access.Status == integrations.Drifted
+	return errors.Is(err, errReadinessStale) || errors.Is(err, errDevelopmentRequirementsChanged) || errors.As(err, &access) && access.Status == integrations.Drifted
 }
 
 func (r *Runtime) readinessPublisher(guard func(context.Context, value.Map, github.LifecyclePin, bool) error) publication.DraftPublisher {
@@ -392,8 +392,7 @@ func (r *Runtime) reconcileReadiness(ctx context.Context, request Request, origi
 				if err == nil {
 					return r.retainReadyDevelopment(ctx, request, value.Map{"pr": r.PR}, op)
 				}
-				var access *integrations.AccessError
-				if errors.As(err, &access) && access.Status != integrations.Drifted {
+				if !readinessStale(err) {
 					return Outcome{}, err
 				}
 			}

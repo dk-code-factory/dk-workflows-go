@@ -16,7 +16,27 @@ import (
 
 func TestDevelopmentReadinessRetainsSelectedLocalSuiteBeforePush(t *testing.T) {
 	t.Parallel()
+	testSelectedLocalSuiteBeforePush(t, false)
+}
+
+func TestFixCyclesResumeFailedLocalCandidateBeforePush(t *testing.T) {
+	t.Parallel()
+	testSelectedLocalSuiteBeforePush(t, true)
+}
+
+func testSelectedLocalSuiteBeforePush(t *testing.T, interrupt bool) {
 	x := smallFixFixture(t, "local")
+	if interrupt {
+		x.f.beforeDevelop = func(r *Runtime) {
+			before := r.Engine.BeforeWorkspace
+			r.Engine.BeforeWorkspace = func(ctx context.Context, req Request) error {
+				if strings.Contains(req.ID, "/fix-repair/") && strings.Contains(req.ID, "/cycle-validation/") {
+					return fmt.Errorf("interrupted before local validation")
+				}
+				return before(ctx, req)
+			}
+		}
+	}
 	draft := enableDraftFixture(x)
 	x.ci = nil
 	const base = "package first\nfunc answer() int { return 2 }\nfunc other() int { return 1 }\n"
@@ -57,6 +77,13 @@ func TestDevelopmentReadinessRetainsSelectedLocalSuiteBeforePush(t *testing.T) {
 		return nil
 	}
 	status, err := x.f.run(nil)
+	if interrupt {
+		if err != nil || !strings.Contains(value.String(status["error"]), "interrupted before local validation") {
+			t.Fatal("missed interruption", status["error"], err)
+		}
+		x.f.beforeDevelop = nil
+		status, err = x.f.run(&tasks.Continuation{})
+	}
 	head, headErr := gitstate.Resolve(context.Background(), x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
 	raw, showErr := tasks.Git(context.Background(), x.remote, "show", head+":first.go")
 	if err != nil || headErr != nil || showErr != nil || failedSuites != 2 || repairs != 2 || string(raw) != corrected || draft.ready != 1 {

@@ -1397,6 +1397,21 @@ type IntegrationResolution struct {
 	Proof         IntegrationRepairProof
 }
 
+// ValidateContent checks a single proposed file before recording a successful
+// conflict resolution or accepting it into the integration.
+func (r IntegrationResolution) ValidateContent() error {
+	if len(r.Content) > 8<<20 {
+		return errors.New("repair content exceeds bound")
+	}
+	if r.Delete && (r.Content != "" || r.Mode != 0) {
+		return errors.New("delete repair cannot contain bytes/mode")
+	}
+	if !r.Delete && (r.Mode == 0 || r.Mode > 0777) {
+		return errors.New("regular repair mode required")
+	}
+	return nil
+}
+
 // CheckIntegrationRepairOwnership verifies current foreign exclusions and the
 // affected original preimages before a semantic assignment can be dispatched.
 func (w *Workspace) CheckIntegrationRepairOwnership(ctx context.Context, id string) error {
@@ -1496,22 +1511,19 @@ func (w *Workspace) ResolveIntegrationConflicts(ctx context.Context, id string, 
 		for _, c := range record.Plan.Conflicts {
 			matched = matched || c.Path == resolution.Path
 		}
-		if !matched || evidence[resolution.Path] != "" || !workspaceDigest.MatchString(resolution.Evidence) || resolution.Mode & ^uint32(0777) != 0 {
+		if !matched || evidence[resolution.Path] != "" || !workspaceDigest.MatchString(resolution.Evidence) {
 			return errors.New("invalid repair attribution or scope")
 		}
+		if err := resolution.ValidateContent(); err != nil {
+			return err
+		}
 		total += len(resolution.Content)
-		if len(resolution.Content) > 8<<20 || total > 16<<20 {
+		if total > 16<<20 {
 			return errors.New("repair content exceeds bound")
 		}
 		if resolution.Delete {
-			if resolution.Content != "" || resolution.Mode != 0 {
-				return errors.New("delete repair cannot contain bytes/mode")
-			}
 			files[resolution.Path] = IntegrationFile{}
 		} else {
-			if resolution.Mode == 0 {
-				return errors.New("regular repair mode required")
-			}
 			raw, e := controllerGit(ctx, r.Directory, "", []byte(resolution.Content), "hash-object", "-w", "--stdin")
 			if e != nil {
 				return e

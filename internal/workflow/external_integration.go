@@ -354,6 +354,17 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 	return r.publishIntegratedRevision(ctx, boundary, request, pin, plan.ID)
 }
 
+func validateConflictResolution(report value.Map) error {
+	proposal := value.Obj(report["resolution"])
+	content, hasContent := proposal["content"].(string)
+	deletion, hasDelete := proposal["delete"].(bool)
+	mode := value.Int(proposal["mode"])
+	if len(proposal) != 3 || !hasContent || !hasDelete || !value.Equal(proposal["mode"], mode) || mode < 0 || mode > 0777 {
+		return errors.New("bounded exact resolution missing")
+	}
+	return (gitstate.IntegrationResolution{Content: content, Mode: uint32(mode), Delete: deletion}).ValidateContent()
+}
+
 func (r *Runtime) repairExternalConflict(ctx context.Context, parent Request, plan gitstate.IntegrationPlan) error {
 	attached, err := r.attachDevelopment(ctx, parent)
 	if err != nil {
@@ -392,19 +403,10 @@ func (r *Runtime) repairExternalConflict(ctx context.Context, parent Request, pl
 		}
 		paths := []string{conflict.Path}
 		inputs := []string{"external_conflict"}
-		child := Request{ID: parent.ID + "/external-integration/" + plan.ID + "/" + value.Hash([]byte(conflict.Path)), Role: "reviewer", Invocation: config.Invocation{Instructions: "Resolve only the supplied original three-way file conflict. Return complete:true and resolution:{content:string,mode:integer,delete:boolean}, rationale and evidence. Preserve intended changes from both authors. Report incomplete if semantics are uncertain. You have no Git, publication or permission authority. A proposal cannot waive any supplied human gate.", Role: "reviewer", Required: true, Agent: parent.Invocation.Agent}, Inputs: value.Map{"external_conflict": supplied}, Binding: &StageBinding{Paths: &paths, Inputs: &inputs}, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, policyRoot: parent.policyRoot, policyOrigins: append(append([]string{}, parent.policyOrigins...), parent.ID)}
+		child := Request{ID: parent.ID + "/external-integration/" + plan.ID + "/" + value.Hash([]byte(conflict.Path)), Role: "reviewer", Invocation: config.Invocation{Instructions: "Resolve only the supplied original three-way file conflict. Return complete:true and resolution:{content:string,mode:integer,delete:boolean}, rationale and evidence. For a deletion, return empty content and mode 0. For a file, return a permission mode from 1 through 511 in decimal. Preserve intended changes from both authors. Report incomplete if semantics are uncertain. You have no Git, publication or permission authority. A proposal cannot waive any supplied human gate.", Role: "reviewer", Required: true, Agent: parent.Invocation.Agent}, Inputs: value.Map{"external_conflict": supplied}, Binding: &StageBinding{Paths: &paths, Inputs: &inputs}, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, policyRoot: parent.policyRoot, policyOrigins: append(append([]string{}, parent.policyOrigins...), parent.ID)}
 		child.development = parent.development
 		child.Contract = parent.Contract + "/external-conflict-v1"
-		child.Validate = func(report value.Map) error {
-			proposal := value.Obj(report["resolution"])
-			_, content := proposal["content"].(string)
-			_, deletion := proposal["delete"].(bool)
-			mode := value.Int(proposal["mode"])
-			if len(proposal) != 3 || !content || !deletion || !value.Equal(proposal["mode"], mode) || mode < 0 || mode > 0777 || len(value.String(proposal["content"])) > 8<<20 {
-				return errors.New("bounded exact resolution missing")
-			}
-			return nil
-		}
+		child.Validate = validateConflictResolution
 		engine := *r.Engine
 		originalPrepare := engine.BeforeLeaf
 		selected := child
@@ -541,10 +543,11 @@ func (r *Runtime) prepareIntegrationAction(ctx context.Context, request Request,
 		}
 		for _, policy := range selected {
 			if reservation, _ := ctx.Value(nativeCapacityKey{}).(*nativeReservation); reservation != nil {
-				return nil, reservation.deferInvestigation("integration-action/"+action.Evidence+"/"+policy, func(call context.Context) error {
+				err := reservation.deferInvestigation("integration-action/"+action.Evidence+"/"+policy, func(call context.Context) error {
 					_, e := r.AssessDecisionAction(context.WithValue(call, integrationRepairKey{}, true), request, action, proposed, policy, original)
 					return e
 				})
+				return nil, errors.Join(err, errors.New("integration action assessment deferred until active editor terminates; explicit editor refresh required"))
 			}
 			if _, err = r.AssessDecisionAction(context.WithValue(ctx, integrationRepairKey{}, true), request, action, proposed, policy, original); err != nil {
 				return nil, err
