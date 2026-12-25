@@ -588,6 +588,21 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 							}
 						}
 					}
+					// The legacy ID only includes the constraint. Compare the
+					// original proposal so replay preserves subsequent revisions.
+					if history := c.Decisions[d.ID]; len(history) > 0 {
+						original := history[0]
+						original.DiscoveredAt = ""
+						proposal := d
+						proposal.DiscoveredAt = ""
+						if value.Equal(original, proposal) {
+							continue
+						}
+						d.ID = "pr-" + value.MustDigest(proposal)[:24]
+						if len(c.Decisions[d.ID]) > 0 {
+							continue
+						}
+					}
 					if err := ValidateDecision(d, *c, r.Store.Policy); err != nil {
 						return err
 					}
@@ -609,13 +624,11 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 				if q.Kind == "" {
 					q.Kind = "contradiction"
 				}
-				q.Rounds = 0
-				q.Disposition = ""
-				q.Answer = ""
-				q.Scope = nil
-				q.Source = ""
-				c.Coverage.Questions = append(c.Coverage.Questions, q)
-				c.Coverage.Complete = false
+				before := len(c.Coverage.Questions)
+				retainQuestion(c, "", q.ID, q)
+				if len(c.Coverage.Questions) > before {
+					c.Coverage.Complete = false
+				}
 			}
 			c.Maintenance[key] = revision
 			if unmerged && url == r.PR {
