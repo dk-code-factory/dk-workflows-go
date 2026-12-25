@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -527,6 +528,10 @@ func (e *policyStatusUnavailable) Error() string {
 func (e *policyStatusUnavailable) Unwrap() error { return e.cause }
 
 func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.Map, error) {
+	return m.readRun(ctx, id, immediate, true)
+}
+
+func (m *Manager) readRun(ctx context.Context, id string, immediate, includeResult bool) (value.Map, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -564,7 +569,7 @@ func (m *Manager) status(ctx context.Context, id string, immediate bool) (value.
 			return nil, err
 		}
 	}
-	result := public(r, true)
+	result := public(r, includeResult)
 	if r.PolicyVersion == 1 {
 		state, err := m.readRetainedPolicies(ctx, r, immediate)
 		if err != nil {
@@ -1029,75 +1034,97 @@ func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, 
 	if err != nil {
 		return nil, "", err
 	}
-	rows := []value.Map{}
+	type candidate struct {
+		id      string
+		created time.Time
+	}
+	var page []candidate
 	for _, e := range entries {
 		if !e.IsDir() || !runID.MatchString(e.Name()) {
 			continue
 		}
-		if admissionKey != "" {
-			raw, readErr := os.ReadFile(filepath.Join(m.root, e.Name(), "run.json"))
-			var route struct {
-				Input struct {
-					Skill       string              `json:"skill"`
-					Directory   string              `json:"directory"`
-					Development *DevelopmentOptions `json:"development"`
-				} `json:"input"`
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
+		}
+		// Read routing fields only. Other checkouts may use a different schema,
+		// and their policy locks and live PR observations are unrelated.
+		id := e.Name()
+		raw, err := os.ReadFile(filepath.Join(m.root, id, "run.json"))
+		var route struct {
+			Created json.RawMessage `json:"created"`
+			Input   struct {
+				Skill       string          `json:"skill"`
+				Directory   string          `json:"directory"`
+				Development json.RawMessage `json:"development"`
+			} `json:"input"`
+		}
+		var created time.Time
+		if errors.Is(err, os.ErrNotExist) {
+			partial, scope, err := m.partialAdmission(ctx, id)
+			if err != nil {
+				return nil, "", err
 			}
-			if errors.Is(readErr, os.ErrNotExist) {
-				_, scope, scopeErr := m.partialAdmission(ctx, e.Name())
-				if scopeErr != nil {
-					return nil, "", scopeErr
-				}
-				if scope == nil || scope.Skill != config.DevelopSkill || (directory != "" && scope.Directory != directory) || scope.AdmissionKey != admissionKey {
+			if directory != "" && scope != nil && scope.Directory != "" && scope.Directory != directory {
+				continue
+			}
+			if admissionKey != "" && (scope == nil || scope.Skill != config.DevelopSkill || scope.AdmissionKey != admissionKey) {
+				continue
+			}
+			created = partial["created"].(time.Time)
+		} else {
+			if err != nil || json.Unmarshal(raw, &route) != nil || route.Input.Directory == "" || route.Input.Skill == "" {
+				return nil, "", fmt.Errorf("unreadable retained admission scope %s", id)
+			}
+			if directory != "" && route.Input.Directory != directory {
+				continue
+			}
+			if admissionKey != "" {
+				if route.Input.Skill != config.DevelopSkill {
 					continue
 				}
-			} else if readErr != nil || json.Unmarshal(raw, &route) != nil || route.Input.Skill == "" || route.Input.Directory == "" {
-				return nil, "", fmt.Errorf("unreadable retained admission scope %s", e.Name())
+				var dev *DevelopmentOptions
+				if json.Unmarshal(route.Input.Development, &dev) != nil || dev == nil {
+					return nil, "", errors.New("damaged development admission scope")
+				}
+				if dev.AdmissionKey != admissionKey {
+					continue
+				}
 			}
-			if readErr == nil && (route.Input.Skill != config.DevelopSkill || (directory != "" && route.Input.Directory != directory)) {
-				continue
-			}
-			if readErr == nil && route.Input.Development == nil {
-				return nil, "", errors.New("damaged development admission scope")
-			}
-			if readErr == nil && route.Input.Development.AdmissionKey != admissionKey {
-				continue
+			if len(route.Created) > 0 && json.Unmarshal(route.Created, &created) != nil {
+				return nil, "", fmt.Errorf("invalid creation time for retained run %s", id)
 			}
 		}
-		row, err := m.StatusContext(ctx, e.Name())
+		page = append(page, candidate{id, created})
+	}
+	sort.Slice(page, func(i, j int) bool {
+		if page[i].created.Equal(page[j].created) {
+			return page[i].id > page[j].id
+		}
+		return page[i].created.After(page[j].created)
+	})
+	if before != "" {
+		index := slices.IndexFunc(page, func(c candidate) bool { return c.id == before })
+		if index < 0 {
+			return nil, "", errors.New("workflow listing cursor is unavailable or outside the selected scope")
+		}
+		page = page[index+1:]
+	}
+	next := ""
+	if len(page) > 20 {
+		page = page[:20]
+		next = page[19].id
+	}
+	rows := make([]value.Map, 0, len(page))
+	for _, c := range page {
+		row, err := m.readRun(ctx, c.id, false, false)
 		if err != nil {
 			return nil, "", err
 		}
 		if directory != "" && row["directory"] != "" && row["directory"] != directory {
-			continue
+			return nil, "", errors.New("workflow directory changed during listing")
 		}
 		delete(row, "result")
 		rows = append(rows, row)
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		a, b := rows[i]["created"].(time.Time), rows[j]["created"].(time.Time)
-		if a.Equal(b) {
-			return value.String(rows[i]["id"]) > value.String(rows[j]["id"])
-		}
-		return a.After(b)
-	})
-	if before != "" {
-		found := false
-		for i, row := range rows {
-			if row["id"] == before {
-				rows = rows[i+1:]
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, "", errors.New("workflow listing cursor is unavailable or outside the selected scope")
-		}
-	}
-	next := ""
-	if len(rows) > 20 {
-		rows = rows[:20]
-		next = value.String(rows[len(rows)-1]["id"])
 	}
 	return rows, next, nil
 }

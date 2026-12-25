@@ -1081,3 +1081,38 @@ func TestDevelopmentMCPUnknownIDsNeverCreateAdmissionHistory(t *testing.T) {
 		t.Fatal("foreign history was reset or manufactured", string(foreignAfter), entries)
 	}
 }
+
+func TestListingSkipsUnrelatedHistoryAndLiveReadiness(t *testing.T) {
+	t.Parallel()
+	m := developmentManager(t, storage.Locations{Home: t.TempDir()})
+	ctx := context.Background()
+	in := developmentInput(t)
+	in.ManagedWorkspace = true
+	in.Development.ManageReadiness = true
+	a, err := m.admitDevelopment(ctx, in, "github.com/o/r", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tasks.ID()
+	if _, err = tasks.CreateWorkflow(ctx, m.locations, id, in.Directory); err != nil {
+		t.Fatal(err)
+	}
+	r := record{ID: id, Schema: 1, Created: time.Now(), Input: in, Development: a, DevelopmentPR: &DevelopmentPR{URL: "https://github.com/o/r/pull/9", Head: "head", Base: "base", Observed: time.Now()}, State: "succeeded", Result: value.Map{"complete": true, "report": value.Map{"ready": true}}}
+	if err := storage.Write(filepath.Join(m.root, id, "run.json"), r); err != nil {
+		t.Fatal(err)
+	}
+	m.GitHub = func(string, string) github.API { t.Fatal("listing requested live PR status"); return nil }
+	if rows, err := m.List(t.TempDir()); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	foreign := filepath.Join(m.root, tasks.ID(), "run.json")
+	if err := storage.Write(foreign, value.Map{"schema": 99, "input": value.Map{"directory": t.TempDir(), "skill": "dk-workflows:dk-pr-review"}}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := m.List(in.Directory); err != nil || len(rows) != 1 || rows[0]["id"] != id || rows[0]["result"] != nil {
+		t.Fatal(rows, err)
+	}
+	if _, err := m.List(""); err == nil {
+		t.Fatal("unfiltered listing hid unknown schema")
+	}
+}
