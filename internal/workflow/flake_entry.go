@@ -170,7 +170,12 @@ func (r *Runtime) discoverFlakeEvidence(ctx context.Context, request Request, st
 		}
 	}
 	discovered, unresolved := []any{}, []any{}
+	atLimit := func() bool { return len(discovered)+len(unresolved) >= 32 }
+discovery:
 	for _, n := range numbers {
+		if atLimit() {
+			break
+		}
 		issue := c.issue(ctx, n)
 		if issue.err != nil {
 			unresolved = append(unresolved, value.Map{"issue": n, "reason": issue.err.Error()})
@@ -180,6 +185,9 @@ func (r *Runtime) discoverFlakeEvidence(ctx context.Context, request Request, st
 			unresolved = append(unresolved, value.Map{"issue": n, "reason": "no structured flake declaration"})
 		}
 		for _, d := range issue.declarations {
+			if atLimit() {
+				break discovery
+			}
 			proof, err := c.prove(ctx, n, d, issue.data)
 			if err != nil {
 				unresolved = append(unresolved, value.Map{"issue": n, "test": d.Test, "reason": err.Error()})
@@ -194,16 +202,9 @@ func (r *Runtime) discoverFlakeEvidence(ctx context.Context, request Request, st
 			default:
 				discovered = append(discovered, value.Map{"issue": n, "test": d.Test, "knowledge": record.ID, "revision": record.Revision})
 			}
-			if len(discovered)+len(unresolved) >= 32 {
-				more = true
-				break
-			}
-		}
-		if len(discovered)+len(unresolved) >= 32 {
-			more = true
-			break
 		}
 	}
+	more = more || atLimit()
 	return complete(request, value.Map{"flakes": discovered, "unresolved": unresolved, "limited": more, "checked_at": c.now.Format(time.RFC3339)}), nil
 }
 

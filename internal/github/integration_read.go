@@ -3,7 +3,6 @@ package github
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -31,7 +30,9 @@ func (c CLI) ReadIntegration(ctx context.Context, path string) (any, error) {
 	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.ContainsAny(path, "\x00\r\n") || strings.HasPrefix(path, "-") {
 		return nil, errors.New("invalid GitHub read route")
 	}
-	out := &nativeAPIOutput{limit: 256 << 10, digest: sha256.New()}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	out := &nativeAPIOutput{limit: 256 << 10, stop: cancel}
 	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", c.Host, "--method", http.MethodGet, "--include", path)
 	cmd.Dir, cmd.Stdout = c.Directory, out
 	err := cmd.Run()

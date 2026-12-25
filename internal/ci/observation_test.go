@@ -97,3 +97,46 @@ func TestCorruptDeadlineAndDeniedAccessPreserved(t *testing.T) {
 		t.Fatal(path, want)
 	}
 }
+
+func TestObservationRevisitsMoveWindowsOutOfHistory(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	for i, head := range []string{"a", "b", "a", "b", "b", "a"} {
+		o, err := Open(loc, "", "https://github.com/o/r/pull/2", head, Options{Timeout: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Close()
+		history := value.List(o.State["history"])
+		if len(history) != min(i, 1) || len(history) > 0 && value.Obj(history[0])["head"] == head {
+			t.Fatal("revisited head duplicated history", o.State)
+		}
+	}
+}
+
+func TestEmptyRoundWithObligationsStaysPending(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"fresh", "configured", "prior check", "prior attempt"} {
+		o := Observation{Current: value.Map{}}
+		result := value.Map{"round_version": 1, "result": "no_checks", "raw_result": "no_checks", "checks": []any{}}
+		previous := value.Map{"round_version": 1, "result": "pending"}
+		switch scenario {
+		case "configured":
+			result["required_checks"] = []any{value.Map{"name": "test"}}
+		case "prior check":
+			previous["checks"] = []any{value.Map{"name": "test", "bucket": "pending"}}
+		case "prior attempt":
+			previous["workflows"] = []any{value.Map{"run_id": 1, "attempt": 1}}
+		}
+		if err := o.updateRound(previous); err != nil {
+			t.Fatal(err)
+		}
+		want := "pending"
+		if scenario == "fresh" {
+			want = "no_checks"
+		}
+		if err := o.updateRound(result); err != nil || result["result"] != want || result["raw_result"] != want {
+			t.Fatal(scenario, result, err)
+		}
+	}
+}

@@ -639,3 +639,33 @@ func knownFlakeRerun(t *testing.T, mode string) {
 		t.Fatal("known-flake rerun did not retain its proof and verified exact attempt")
 	}
 }
+
+func TestFlakeDiscoveryBoundsFailedIssuesAndProofs(t *testing.T) {
+	t.Parallel()
+	for _, declarations := range []bool{false, true} {
+		r, store, _, _, _, _ := newFlakeProofFixture(t)
+		reads := 0
+		r.API = repairEvidenceAPI{call: func(_ context.Context, _, path string, _ value.Map) (any, error) {
+			if strings.Contains(path, "/issues/") {
+				reads++
+				if declarations && reads == 32 {
+					issue := flakeFixtureIssue(t, flakeDeclaration{Test: "test"})
+					issue["number"], issue["html_url"] = 32, "https://github.com/o/r/issues/32"
+					issue["body"] = value.String(issue["body"]) + "\n" + value.String(flakeFixtureIssue(t, flakeDeclaration{Test: "other"})["body"])
+					return issue, nil
+				}
+			}
+			return nil, errors.New("unavailable")
+		}}
+		var issues []any
+		for n := 1; n <= 40; n++ {
+			issues = append(issues, n)
+		}
+		req := Request{ID: "discover", Invocation: config.Invocation{Skill: ciFlakesSkill}}
+		out, err := r.discoverFlakeEvidence(context.Background(), req, store, value.Map{"issues": issues})
+		rows := value.List(out.Report["unresolved"])
+		if err != nil || len(rows) != 32 || out.Report["limited"] != true || reads != 32 || declarations && value.Obj(rows[31])["test"] != "test" {
+			t.Fatal(reads, out.Report, err)
+		}
+	}
+}

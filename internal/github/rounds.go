@@ -109,7 +109,7 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 		}
 		delete(jobs, value.Int(check["check_run_id"]))
 	}
-	// Successful inherited jobs can be omitted from filter=latest check lists.
+	// Inherited jobs can be omitted from filter=latest check lists.
 	// Read those exact check identities rather than treating old pending checks
 	// or an arbitrary historical success as current validation.
 	for id, job := range jobs {
@@ -124,11 +124,11 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 		if value.Int(check["id"]) != id || check["head_sha"] != p.Head || check["name"] != job["name"] || check["status"] != job["status"] || check["conclusion"] != job["conclusion"] || value.Obj(check["app"])["slug"] != "github-actions" || value.Int(value.Obj(check["app"])["id"]) <= 0 {
 			return nil, errors.New("inherited job lacks matching exact-head check evidence")
 		}
-		if check["status"] != "completed" || check["conclusion"] != "success" {
-			pending = true
-			continue
+		bucket, err := checkRunBucket(check)
+		if err != nil {
+			return nil, err
 		}
-		checks = append(checks, value.Merge(job, value.Map{"check_run_id": id, "bucket": "pass", "app": "github-actions", "app_id": value.Obj(check["app"])["id"], "link": check["html_url"], "startedAt": check["started_at"]}))
+		checks = append(checks, value.Merge(job, value.Map{"check_run_id": id, "bucket": bucket, "app": "github-actions", "app_id": value.Obj(check["app"])["id"], "link": check["html_url"], "startedAt": check["started_at"]}))
 		delete(jobs, id)
 	}
 	snapshot["checks"] = checks
@@ -157,8 +157,10 @@ func RoundSnapshot(ctx context.Context, api API, p Pull) (value.Map, error) {
 		}
 		pending = pending || !matched
 	}
+	result := checkResult(checks)
 	if pending {
-		snapshot["result"], snapshot["raw_result"] = "pending", "pending"
+		result = "pending"
 	}
+	snapshot["result"], snapshot["raw_result"] = result, result
 	return snapshot, nil
 }

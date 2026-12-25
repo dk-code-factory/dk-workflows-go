@@ -120,7 +120,9 @@ func (o *Observation) updateRound(result value.Map) error {
 	round["successful"] = !pending && successful
 	round["repair_allowed"] = !pending && (successful || failed)
 	o.Current["round"] = round
-	if pending && result["result"] != "no_checks" {
+	checkless := result["result"] == "no_checks" && len(value.List(result["required_checks"])) == 0 &&
+		len(value.Obj(round["required"])) == 0 && len(value.Obj(round["attempts"])) == 0
+	if pending && !checkless {
 		result["result"], result["raw_result"] = "pending", "pending"
 	} else if !successful && result["result"] == "success" {
 		result["result"], result["raw_result"] = "failure", "failure"

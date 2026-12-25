@@ -28,8 +28,9 @@ func requiredChecks(ctx context.Context, api API, p Pull) ([]any, error) {
 		return nil, errors.New("required-check target branch is unavailable")
 	}
 	result := []any{}
-	add := func(context string, app int) error {
-		if context == "" || app < 0 {
+	add := func(context string, rawApp any) error {
+		app := value.Int(rawApp)
+		if context == "" || rawApp != nil && (app <= 0 || !value.Equal(rawApp, app)) {
 			return errors.New("invalid required CI check policy")
 		}
 		row := value.Map{"name": context, "app_id": app}
@@ -52,7 +53,14 @@ func requiredChecks(ctx context.Context, api API, p Pull) ([]any, error) {
 		if requires {
 			for _, raw := range value.List(rule["requiredStatusChecks"]) {
 				check := value.Obj(raw)
-				if err := add(value.String(check["context"]), value.Int(value.Obj(check["app"])["databaseId"])); err != nil {
+				var id any
+				if check["app"] != nil {
+					id = value.Obj(check["app"])["databaseId"]
+					if id == nil {
+						return nil, errors.New("required CI app identity missing")
+					}
+				}
+				if err := add(value.String(check["context"]), id); err != nil {
 					return nil, err
 				}
 			}
@@ -73,7 +81,7 @@ func requiredChecks(ctx context.Context, api API, p Pull) ([]any, error) {
 		}
 		for _, raw := range checks {
 			check := value.Obj(raw)
-			if err := add(value.String(check["context"]), value.Int(check["integration_id"])); err != nil {
+			if err := add(value.String(check["context"]), check["integration_id"]); err != nil {
 				return nil, err
 			}
 		}
