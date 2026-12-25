@@ -162,10 +162,7 @@ func requireCIRerunAttempt(ctx context.Context, api github.API, pull github.Pull
 func (p *ciRepairPublisher) Send(ctx context.Context, operation value.Map) (any, error) {
 	req := value.Obj(operation["request"])
 	if err := p.Check(ctx, operation, false); err != nil {
-		if req["kind"] == "ci-rerun" {
-			err = publication.BeforeDispatch(err)
-		}
-		return nil, err
+		return nil, publication.BeforeDispatch(err)
 	}
 	r := p.runtime
 	a, e := value.Obj(req["approved"]), value.Obj(req["expected"])
@@ -182,11 +179,11 @@ func (p *ciRepairPublisher) Send(ctx context.Context, operation value.Map) (any,
 	host := strings.Split(strings.TrimPrefix(r.Repository, "remote:"), "/")[0]
 	remote := "https://" + host + "/" + value.String(e["head_repository"]) + ".git"
 	if _, err := github.RemoteIdentity(remote); err != nil {
-		return nil, err
+		return nil, publication.BeforeDispatch(err)
 	}
 	if r.integrationFault != nil {
 		if err := r.integrationFault("before-ci-repair-push"); err != nil {
-			return nil, err
+			return nil, publication.BeforeDispatch(err)
 		}
 	}
 	return tasks.ControllerPush(ctx, r.Directory, remote, value.String(a["commit"]), "refs/heads/"+value.String(e["head_ref"]), value.String(e["head"]))
@@ -255,6 +252,12 @@ func (r *Runtime) publishCIRepair(ctx context.Context, request Request, pin gith
 	return r.publishRepair(ctx, request, pin, plan, record, "ci-repair-push", updateCIRepair)
 }
 
+// A verified pre-dispatch stop retains the original intent but proves
+// that retrying with a fresh preparation cannot duplicate a remote push.
+func unsentRepair(op value.Map) bool {
+	return op["status"] == "prepared" || op["status"] == "not_applied" && op["pre_dispatch_stop"] != nil
+}
+
 func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github.LifecyclePin, plan gitstate.CommitPlan, record value.Map, kind string, update func(context.Context, Request, value.Map, value.Map) error) error {
 	journal, err := publication.New(r.Locations, r.Directory)
 	if err != nil {
@@ -263,16 +266,22 @@ func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github
 	var operation value.Map
 	if path := value.String(record["operation"]); path != "" {
 		operation, err = journal.Load(path)
-		if err == nil {
-			req := value.Obj(operation["request"])
-			approved := value.Obj(req["approved"])
-			if request.resumeCIRepair != "" && (operation["status"] != "prepared" || req["kind"] != kind || req["target"] != r.PR ||
-				approved["task"] != record["task"] || approved["plan"] != plan.ID || approved["commit"] != plan.After.Head) {
-				return errors.New("prepared CI repair no longer matches the original commit plan")
-			}
-			operation["operation"] = path
+		if err != nil {
+			return err
 		}
-	} else {
+		req := value.Obj(operation["request"])
+		approved := value.Obj(req["approved"])
+		if request.resumeCIRepair != "" && !unsentRepair(operation) ||
+			req["kind"] != kind || req["target"] != r.PR || approved["task"] != record["task"] ||
+			approved["plan"] != plan.ID || approved["commit"] != plan.After.Head {
+			return errors.New("prepared repair no longer matches the original commit plan")
+		}
+		operation["operation"] = path
+		if operation["pre_dispatch_stop"] != nil {
+			operation = nil
+		}
+	}
+	if operation == nil {
 		approved := value.Map{"task": record["task"], "plan": plan.ID, "commit": plan.After.Head}
 		if proof := record["local_validation"]; proof != nil {
 			approved["local_validation"] = proof

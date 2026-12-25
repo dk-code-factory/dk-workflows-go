@@ -38,7 +38,7 @@ func (r *Runtime) preparedCIRepair(row value.Map) (value.Map, error) {
 		return nil, err
 	}
 	op, err := journal.Load(value.String(row["operation"]))
-	if err != nil || op["status"] != "prepared" {
+	if err != nil || !unsentRepair(op) {
 		return nil, err
 	}
 	req := value.Obj(op["request"])
@@ -485,9 +485,13 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 				paths = append(paths, effect.Path)
 			}
 			// Only pure-format assignments have a known complete source scope.
-			pure := true
+			pure, code := true, false
 			for _, d := range value.List(diagnosis.Report["diagnoses"]) {
 				pure = pure && value.Obj(d)["kind"] == "format"
+				code = code || value.Obj(d)["kind"] == "code"
+			}
+			if code {
+				child.Invocation.Instructions += " For overlapping code repairs, first apply the exact formatter replacement, then use a separate modify effect on its output."
 			}
 			if pure {
 				child.Binding = &StageBinding{Paths: &paths}
@@ -499,13 +503,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 						return err
 					}
 				}
-				for _, effect := range patch.Effects {
-					data, mode, e := storageReadRepair(r.Directory, effect.Path)
-					if e != nil || mode != effect.Mode || value.Hash(data) != value.Hash([]byte(effect.Content)) {
-						return errors.New("remote formatter replacements were not applied exactly")
-					}
-				}
-				return nil
+				return r.validateFormatEffects(child.ID, patch.Effects, code)
 			}
 		}
 		out, e := r.Engine.execute(ctx, child, nil)
@@ -532,6 +530,54 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 	}
 	if err = r.publishCIRepair(ctx, request, pin, plan, record); err != nil {
 		return err
+	}
+	return nil
+}
+
+// A code fix may edit the formatter's output. In that case require the
+// exact replacement and every subsequent modification in this task's history.
+func (r *Runtime) validateFormatEffects(id string, effects []fileEffect, code bool) error {
+	var rows []value.Map
+	for _, effect := range effects {
+		data, mode, err := storageReadRepair(r.Directory, effect.Path)
+		if err != nil || mode != effect.Mode {
+			return errors.Join(err, errors.New("remote formatter target missing or mode changed"))
+		}
+		actual, formatted := value.Hash(data), value.Hash([]byte(effect.Content))
+		if actual == formatted {
+			continue
+		}
+		if !code || actual == effect.Expected {
+			return errors.New("remote formatter replacements were not applied exactly")
+		}
+		if rows == nil {
+			key := tasks.Key(r.Effects.Subject, id, "dk-workflows-go:leaf", nil)
+			rows, err = r.Effects.SourceEdits(key)
+			if err != nil {
+				return err
+			}
+		}
+		last := effect.Expected
+		applied := false
+		for _, row := range rows {
+			intent := value.Obj(value.Obj(row["envelope"])["intent"])
+			if value.Obj(row["observation"])["disposition"] != "applied" || intent["directory"] != r.Directory {
+				continue
+			}
+			for _, raw := range value.List(intent["changes"]) {
+				change := value.Obj(raw)
+				if change["path"] != effect.Path && change["previous_path"] != effect.Path {
+					continue
+				}
+				if change["kind"] != "modify" || change["before"] != last || !value.Equal(change["before_mode"], effect.Mode) || !value.Equal(change["after_mode"], effect.Mode) || !applied && change["after"] != formatted {
+					return errors.New("code repair did not follow the exact remote formatter replacement")
+				}
+				last, applied = value.String(change["after"]), true
+			}
+		}
+		if !applied || last != actual {
+			return errors.New("missing managed edits after remote formatting")
+		}
 	}
 	return nil
 }

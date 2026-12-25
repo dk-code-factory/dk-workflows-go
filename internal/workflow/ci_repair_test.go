@@ -950,18 +950,52 @@ func TestCIRerunUsesActualAttemptAndWaitsWithoutEditing(t *testing.T) {
 }
 func TestCIRemoteFormattingUsesManagedEffectsAndNewHeadCI(t *testing.T) {
 	t.Parallel()
+	for _, mode := range []string{"format", "mixed", "missing-format"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			testCIRemoteFormatting(t, mode)
+		})
+	}
+}
+
+func testCIRemoteFormatting(t *testing.T, mode string) {
+	t.Helper()
 	x := newCIRepairFixture(t, "format")
 	before := "package first\nfunc Value()int{return 1}\n"
 	after := "package first\n\nfunc Value() int { return 1 }\n"
 	x.f.implementationEffects = []fileEffect{{Kind: "add", Path: "first.go", Content: before, Mode: 0644}}
 	effect := fileEffect{Kind: "modify", Path: "first.go", Expected: value.Hash([]byte(before)), ExpectedMode: 0644, Content: after, Mode: 0644}
 	x.f.iterationEffects = []fileEffect{effect}
+	if mode != "format" {
+		next := effect
+		next.Expected = value.Hash([]byte(after))
+		after = strings.Replace(after, "return 1", "return 2", 1)
+		next.Content = after
+		x.f.iterationEffects = append(x.f.iterationEffects, next)
+		if mode == "missing-format" {
+			next.Expected = effect.Expected
+			x.f.iterationEffects = []fileEffect{next}
+		}
+		report := x.f.semanticReport
+		x.f.semanticReport = func(id string, original value.Map) value.Map {
+			result := report(id, original)
+			if strings.HasSuffix(id, "/diagnosis") {
+				second := value.Merge(value.Obj(value.List(result["diagnoses"])[0]), value.Map{"name": "sibling", "kind": "code", "references": []any{"repos/o/r/actions/jobs/101/logs"}})
+				result["diagnoses"] = append(value.List(result["diagnoses"]), second)
+			}
+			return result
+		}
+	}
 	x.ci = func(head string) ([]any, []any, []any) {
 		checks, runs, jobs := fixtureRound(head, 1, false)
 		if raw, err := tasks.Git(context.Background(), x.remote, "show", head+":first.go"); err == nil && string(raw) == after {
 			value.Obj(checks[0])["conclusion"] = "success"
 			value.Obj(jobs[0])["conclusion"] = "success"
 			value.Obj(runs[0])["conclusion"] = "success"
+		}
+		if mode != "format" {
+			value.Obj(checks[1])["conclusion"] = value.Obj(checks[0])["conclusion"]
+			value.Obj(jobs[1])["conclusion"] = value.Obj(jobs[0])["conclusion"]
 		}
 		return checks, runs, jobs
 	}
@@ -973,6 +1007,10 @@ func TestCIRemoteFormattingUsesManagedEffectsAndNewHeadCI(t *testing.T) {
 		a := r.API.(repairEvidenceAPI)
 		base, read := a.call, a.read
 		a.call = func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			if path == "repos/o/r/actions/jobs/101" {
+				first, err := base(ctx, method, "repos/o/r/actions/jobs/100", body)
+				return value.Merge(value.Obj(first), value.Map{"id": 101, "name": "sibling"}), err
+			}
 			if strings.Contains(path, "/artifacts?") {
 				head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
 				return value.Map{"total_count": 1, "artifacts": []any{value.Map{"id": 77, "name": "dk-format-patch", "size_in_bytes": 1000, "expired": false, "workflow_run": value.Map{"head_sha": head}}}}, err
@@ -1005,11 +1043,17 @@ func TestCIRemoteFormattingUsesManagedEffectsAndNewHeadCI(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, err := tasks.Git(context.Background(), x.remote, "show", head+":first.go")
+	if mode == "missing-format" {
+		if err != nil || string(raw) != before || len(repairOperations(t, x)) != 0 || iterationReport(status)["iteration_complete"] != false {
+			t.Fatal("unproven replacement was published", err, status)
+		}
+		return
+	}
 	if err != nil || string(raw) != after {
 		t.Fatal("remote formatter patch was not published", string(raw), err, status)
 	}
 	rows, err := x.f.last.Effects.SourceEdits("")
-	if err != nil || len(rows) != 1 || value.Obj(rows[0]["observation"])["disposition"] != "applied" {
+	if err != nil || len(rows) != len(x.f.iterationEffects) || value.Obj(rows[0]["observation"])["disposition"] != "applied" {
 		t.Fatal("format patch lacks owned managed effect", rows, err, status)
 	}
 }
@@ -1512,6 +1556,16 @@ func TestCIRepairCallbackGitFailureRetiresManagedJob(t *testing.T) {
 
 func TestCIRepairResumesPreparedPush(t *testing.T) {
 	t.Parallel()
+	for _, stop := range []string{"after-ci-repair-preparation", "before-ci-repair-push"} {
+		t.Run(stop, func(t *testing.T) {
+			t.Parallel()
+			testCIRepairResumesPush(t, stop)
+		})
+	}
+}
+
+func testCIRepairResumesPush(t *testing.T, stop string) {
+	t.Helper()
 	x := newCIRepairFixture(t, "code")
 	blocked := true
 	setup := x.f.runtimeSetup
@@ -1520,7 +1574,7 @@ func TestCIRepairResumesPreparedPush(t *testing.T) {
 			return err
 		}
 		r.integrationFault = func(phase string) error {
-			if blocked && phase == "after-ci-repair-preparation" {
+			if blocked && phase == stop {
 				return errors.New("interrupted before CI repair dispatch")
 			}
 			return nil
@@ -1529,14 +1583,25 @@ func TestCIRepairResumesPreparedPush(t *testing.T) {
 	}
 	status, err := x.f.run(nil)
 	ops := repairOperations(t, x)
-	if err != nil || iterationReport(status)["iteration_complete"] != false || len(ops) != 1 || ops[0]["status"] != "prepared" {
+	if err != nil || iterationReport(status)["iteration_complete"] != false || len(ops) != 1 || !unsentRepair(ops[0]) {
 		t.Fatal("missing unsent repair", ops, err)
 	}
 	calls := value.Clone(x.f.calls)
 	blocked = false
 	status, err = x.f.run(&tasks.Continuation{Retry: true})
 	after := repairOperations(t, x)
-	if err != nil || iterationReport(status)["iteration_complete"] != true || len(after) != 1 || after[0]["operation_id"] != ops[0]["operation_id"] || after[0]["status"] != "verified" {
+	if stop == "before-ci-repair-push" {
+		if ops[0]["status"] != "not_applied" || ops[0]["pre_dispatch_stop"] == nil || len(after) != 2 {
+			t.Fatal(ops, after)
+		}
+		for _, op := range after {
+			if op["operation_id"] != ops[0]["operation_id"] {
+				if op["status"] != "verified" || op["request_hash"] != ops[0]["request_hash"] || err != nil || iterationReport(status)["iteration_complete"] != true {
+					t.Fatal("failed fresh preparation", op, err)
+				}
+			}
+		}
+	} else if err != nil || iterationReport(status)["iteration_complete"] != true || len(after) != 1 || after[0]["operation_id"] != ops[0]["operation_id"] || after[0]["status"] != "verified" {
 		t.Fatal("original repair did not resume", iterationReport(status), after, err)
 	}
 	for id, count := range value.Obj(calls) {
