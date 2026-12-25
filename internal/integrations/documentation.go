@@ -51,11 +51,11 @@ func (b Broker) readDocumentation(ctx context.Context, req config.IntegrationReq
 	}
 	_, repoScope, _ := strings.Cut(registered.Repository, "/")
 	pr := ""
-	if req.Scope != repoScope {
+	if !strings.EqualFold(req.Scope, repoScope) {
 		repo, number, exact := strings.Cut(req.Scope, "#")
 		pr = "https://" + registered.Repository + "/pull/" + number
 		selected, err := tasks.Identity(registered.Repository, b.PR)
-		if !exact || repo != repoScope || err != nil || selected["pr"] != pr {
+		if !exact || !strings.EqualFold(repo, repoScope) || err != nil || selected["pr"] != pr {
 			return result{}, accessError(req, Denied, "documentation registration is outside the selected repository or PR scope")
 		}
 	}

@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
@@ -271,5 +273,36 @@ func TestGitHubUsesCanonicalRepositoryScope(t *testing.T) {
 	r.Scope = "o/other"
 	if _, err := b.Observe(t.Context(), r, "reviewer"); statusOf(err) != Denied {
 		t.Fatal("cross-repository scope admitted", err)
+	}
+}
+
+func TestGitHubSourceFitsEncodedPage(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{strings.Repeat("<中&", 800), strings.Repeat("\n", 4096), strings.Repeat("a", 4096)} {
+		title := "Fixture"
+		b := Broker{Repository: "github.com/o/r", GitHub: fixtureGitHub(func(_ context.Context, _, route string, _ value.Map) (any, error) {
+			if route == "user" {
+				return value.Map{"id": 1}, nil
+			}
+			return value.Map{"id": 7, "html_url": "https://github.com/o/r/issues/7", "updated_at": "2026-12-20", "title": title, "body": body}, nil
+		})}
+		req := config.IntegrationRequirement{Provider: "github", Operation: "issue", Scope: "o/r#7", Connection: "repository"}
+		pin, err := b.Observe(t.Context(), req, "reviewer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := b.ReadCurrent(t.Context(), pin, "reviewer")
+		encoded, _ := json.Marshal(page)
+		text := value.String(page["body"])
+		if err != nil || len(encoded) > SourcePageBytes || text == "" || !utf8.ValidString(text) || !strings.HasPrefix(body, text) || page["truncated"] != (text != body) || page["title"] != title {
+			t.Fatal("preview or identity invalid", len(encoded), err)
+		}
+		if body[0] == 'a' && text != body {
+			t.Fatal("unnecessary truncation")
+		}
+		title = strings.Repeat("x", SourcePageBytes)
+		if _, err = b.Observe(t.Context(), req, "reviewer"); statusOf(err) != Unavailable {
+			t.Fatal("unbounded metadata accepted", err)
+		}
 	}
 }

@@ -276,8 +276,7 @@ func (b Broker) read(ctx context.Context, req config.IntegrationRequirement, rol
 	if err != nil {
 		return result{}, err
 	}
-	encoded, err := json.Marshal(data.source)
-	if err != nil || len(encoded) > SourcePageBytes {
+	if !fitSourcePage(data.source) {
 		return result{}, accessError(req, Unavailable, "source exceeds the bounded read size")
 	}
 	return data, nil
@@ -361,6 +360,38 @@ func readMCPEvent(body io.Reader, id int) ([]byte, error) {
 		return nil, err
 	}
 	return nil, errors.New("MCP response event did not arrive")
+}
+
+// Keep identity and revision metadata intact. JSON escaping can expand a
+// provider's bounded text beyond the tool page, so shorten only its preview.
+func fitSourcePage(source value.Map) bool {
+	fits := func() bool {
+		b, err := json.Marshal(source)
+		return err == nil && len(b) <= SourcePageBytes
+	}
+	if fits() {
+		return true
+	}
+	for _, key := range []string{"body", "description", "text"} {
+		text, ok := source[key].(string)
+		if !ok {
+			continue
+		}
+		source["truncated"] = true
+		low, high := 0, len(text)
+		for low < high {
+			mid := (low + high + 1) / 2
+			source[key], _ = sourceText(text, mid)
+			if fits() {
+				low = mid
+			} else {
+				high = mid - 1
+			}
+		}
+		source[key], _ = sourceText(text, low)
+		return source[key] != "" && fits()
+	}
+	return false
 }
 
 func sourceText(s any, limit int) (string, bool) {
