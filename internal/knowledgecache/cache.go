@@ -202,11 +202,16 @@ func Open(ctx context.Context, directory, repository string, selected value.Map)
 	if err = h.catalog.Start(ctx); err != nil {
 		return nil, err
 	}
+	// Remove expired receipts and unreferenced evidence from previous builds.
+	// The SDK retains live pins and in-flight builds across catalogs.
+	if _, err = h.catalog.Collect(ctx); err != nil {
+		return nil, err
+	}
 	i, err := pipeline.For(d.key)
 	if err != nil {
 		return nil, err
 	}
-	h.access, err = i.OpenAccess(ctx, data.AccessOptions{Role: "reader", Principal: "go-selected-knowledge", ToolPrefix: "knowledge_cache", Scope: scope(d.key), Freshness: data.RequireCurrent, Consistency: data.Pinned})
+	h.access, err = openReader(ctx, i.OpenAccess, d.key)
 	if err != nil {
 		return nil, err
 	}
@@ -219,6 +224,17 @@ func Open(ctx context.Context, directory, repository string, selected value.Map)
 		return nil, err
 	}
 	return h, nil
+}
+
+func openReader(ctx context.Context, open func(context.Context, data.AccessOptions) (*data.Access[key, entry], error), k key) (*data.Access[key, entry], error) {
+	options := data.AccessOptions{Role: "reader", Principal: "go-selected-knowledge", ToolPrefix: "knowledge_cache", Scope: scope(k), Freshness: data.RequireCurrent, Consistency: data.Pinned}
+	access, err := open(ctx, options)
+	// A concurrent owner can close its catalog during a shared build. Join
+	// or start a replacement once, only while this reader is still active.
+	if errors.Is(err, data.ErrInterrupted) && ctx.Err() == nil {
+		return open(ctx, options)
+	}
+	return access, err
 }
 
 func (h *Handle) Snapshot() data.SnapshotInfo { return h.snapshot }
@@ -299,6 +315,15 @@ func (d *Descriptor) spec() (data.PipelineSpec[key, entry], error) {
 		}
 		return nil
 	}), Contract: contract, Mode: data.Cache,
+		// Evict unpinned cache heads before the shared 64 MiB store fills.
+		// Leave room for the manifest, active readers and pending writes.
+		Retention: &data.RetentionPolicy{
+			Snapshots: data.SnapshotRetention{KeepLast: 1, IdleTTL: 7 * 24 * time.Hour, Eviction: data.LeastRecentlyUsed},
+			Sources:   data.SourceRetention{EvidenceMode: data.CapturedEvidence, UnreferencedTTL: time.Hour},
+			History:   data.HistoryRetention{RejectedProposalTTL: time.Hour, RunDetailsTTL: time.Hour, DecisionTTL: time.Hour},
+			Pins:      data.PinPolicy{LeaseDuration: time.Minute, RenewEvery: 20 * time.Second},
+			Budget:    data.RetentionBudget{MaxBytes: 16 << 20, OnFull: data.RejectGrowth},
+		},
 		Roles:  map[string]data.AccessPolicy{"reader": data.ReaderPolicy()},
 		Limits: data.Limits{MaxSourceBytes: decisions.PageBytes, MaxRecordBytes: decisions.PageBytes, MaxProposalBytes: 64 << 10, MaxExportBytes: decisions.PageBytes, MaxPageSize: maxRecords, MaxRunDuration: 10 * time.Second},
 		Inputs: []data.Input[key, entry]{{ID: inputID, Revision: pipelineRevision, Sources: func(ctx context.Context, k key, _ data.SourceSelection) ([]data.SourceBinding, error) {
