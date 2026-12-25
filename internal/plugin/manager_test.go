@@ -676,3 +676,58 @@ func TestRetainedRunRereadDoesNotMergeOptionalHistoricalFields(t *testing.T) {
 		t.Fatal("inspection rewrote durable result", err)
 	}
 }
+
+func TestCanceledQueueReleasesCapacityAndResumesAtTail(t *testing.T) {
+	t.Parallel()
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls []string
+	m := testManager(t, func(ctx context.Context, id string, in Input) (value.Map, error) {
+		calls = append(calls, id)
+		if len(calls) == 1 {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return value.Map{"complete": true}, nil
+	})
+	ctx := context.Background()
+	in := inputFixture(t)
+	start := func() string {
+		t.Helper()
+		row, err := m.Start(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.String(row["id"])
+	}
+	active := start()
+	<-started
+	before, waiting, after := start(), start(), start()
+	for range 65 {
+		id := start()
+		if row, err := m.Cancel(id); err != nil || row["state"] != "canceled" {
+			t.Fatal(row, err)
+		}
+	}
+	if _, err := m.Cancel(waiting); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if row, err := m.Resume(ctx, waiting, tasks.Continuation{}); err != nil || row["state"] != "queued" {
+			t.Fatal(row, err)
+		}
+	}
+	close(release)
+	if row := waitTerminal(t, m, waiting); row["state"] != "succeeded" {
+		t.Fatal(row)
+	}
+	if err := m.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(calls, []string{active, before, after, waiting}) {
+		t.Fatal("wrong execution order", calls)
+	}
+}

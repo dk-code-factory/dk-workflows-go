@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -95,7 +96,8 @@ type Manager struct {
 	cancel            context.CancelFunc
 	mu                sync.Mutex
 	active            map[string]*job
-	queue             chan *job
+	queue             []*job
+	available         *sync.Cond
 	done              chan struct{}
 	closed            bool
 }
@@ -120,7 +122,8 @@ func New(ctx context.Context, loc storage.Locations, runner Runner) (*Manager, e
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	m := &Manager{locations: loc, root: root, runner: runner, ctx: ctx, cancel: cancel, active: map[string]*job{}, queue: make(chan *job, 64), done: make(chan struct{})}
+	m := &Manager{locations: loc, root: root, runner: runner, ctx: ctx, cancel: cancel, active: map[string]*job{}, queue: make([]*job, 0, 64), done: make(chan struct{})}
+	m.available = sync.NewCond(&m.mu)
 	go m.loop()
 	return m, nil
 }
@@ -331,7 +334,8 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	}
 	m.active[id] = j
 	accepted := public(j.r, false)
-	m.queue <- j
+	m.queue = append(m.queue, j)
+	m.available.Signal()
 	return accepted, nil
 }
 
@@ -365,9 +369,26 @@ func public(r record, result bool) value.Map {
 	}
 	return v
 }
+
+// next transfers ownership from the cancellable FIFO to the single worker.
+// On shutdown the worker drains canceled entries to retain their outcomes.
+func (m *Manager) next() *job {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for len(m.queue) == 0 && !m.closed {
+		m.available.Wait()
+	}
+	if len(m.queue) == 0 {
+		return nil
+	}
+	j := m.queue[0]
+	m.queue = slices.Delete(m.queue, 0, 1)
+	return j
+}
+
 func (m *Manager) loop() {
 	defer close(m.done)
-	for j := range m.queue {
+	for j := m.next(); j != nil; j = m.next() {
 		j.mu.Lock()
 		canRun := false
 		if j.ctx.Err() == nil {
@@ -772,6 +793,22 @@ func (m *Manager) CancelContext(ctx context.Context, id string) (value.Map, erro
 		stop()
 		// Loss of persistence must not leave the owning execution running.
 		j.cancel()
+		// Only a job still in the FIFO can retire here. A worker may have
+		// dequeued a job before its running state was written.
+		if i := slices.Index(m.queue, j); i >= 0 {
+			m.queue = slices.Delete(m.queue, i, i+1)
+			j.mu.Lock()
+			j.r.State, j.r.Error = "canceled", "queued workflow canceled before execution"
+			err = errors.Join(err, m.save(j))
+			j.mu.Unlock()
+			delete(m.active, id)
+			j.unlock()
+			m.mu.Unlock()
+			if err != nil {
+				return nil, fmt.Errorf("queued workflow stopped but cancellation could not be retained: %w", err)
+			}
+			return m.StatusContext(ctx, id)
+		}
 		m.mu.Unlock()
 		j.mu.Lock()
 		if j.r.State == "queued" || terminal(j.r.State) && j.r.State != "succeeded" && j.r.State != "canceled" {
@@ -987,7 +1024,8 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	}
 	m.active[id] = j
 	retained = true
-	m.queue <- j
+	m.queue = append(m.queue, j)
+	m.available.Signal()
 	return m.policyPublic(ctx, r, false)
 }
 func (m *Manager) List(directory string) ([]value.Map, error) {
@@ -1106,7 +1144,7 @@ func (m *Manager) Close(ctx context.Context) error {
 	if !m.closed {
 		m.closed = true
 		m.cancel()
-		close(m.queue)
+		m.available.Signal()
 	}
 	m.mu.Unlock()
 	select {
