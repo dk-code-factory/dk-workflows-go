@@ -613,3 +613,59 @@ func TestInitialPublicationNullableEmptyBodyContract(t *testing.T) {
 		})
 	}
 }
+
+func TestInitialPublicationUsesRefreshedBase(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []string{"before-first-push", "pending-draft"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+			x := newInitialFixture(t)
+			var retry *tasks.Continuation
+			if stage == "pending-draft" {
+				x.lost = true
+				status, err := x.f.run(nil)
+				if err != nil || x.creates != 1 || initialReport(status)["initial_publication_complete"] == true {
+					t.Fatal("draft response loss did not interrupt publication", status, err)
+				}
+				x.lost = false
+				retry = &tasks.Continuation{}
+			}
+			updated := ""
+			x.f.beforeDevelop = func(r *Runtime) {
+				r.initialPublicationFault = func(phase string) error {
+					if phase != "before-prepare" {
+						return nil
+					}
+					// Move the target on the permission read after the first
+					// complete base observation, before the controller refreshes.
+					x.apiMutation = func(method, path string) error {
+						if method != "GET" || path != "repos/o/r" || updated != "" {
+							return nil
+						}
+						var err error
+						updated, err = initialExternalCommit(r, x.f.tip, "target.txt", "target advanced before push\n")
+						if err != nil {
+							return err
+						}
+						_, err = tasks.ControllerPush(context.Background(), r.Directory, "file://"+x.remote, updated, "refs/heads/main", x.f.tip)
+						return err
+					}
+					return nil
+				}
+			}
+			status, err := x.f.run(retry)
+			if err != nil || updated == "" || initialReport(status)["initial_publication_complete"] != true || x.creates != 1 {
+				t.Fatal("publication did not use the integrated target", updated, initialReport(status), status["error"], err)
+			}
+			for _, op := range x.operations(t) {
+				req := value.Obj(op["request"])
+				if stage == "before-first-push" && value.Obj(req["expected"])["base_head"] != updated || op["status"] != "verified" {
+					t.Fatal("stale target in initial publication", req)
+				}
+			}
+			if initialReport(status)["base"] != updated {
+				t.Fatal("draft verified against stale target", initialReport(status))
+			}
+		})
+	}
+}

@@ -438,7 +438,11 @@ func NativeSuggestionChange(source github.Suggestion, before string) (value.Map,
 	}
 	replacement := *source.Replacement
 	ending := "\n"
-	if strings.HasSuffix(lines[source.Line-1], "\r\n") {
+	sample := lines[source.Line-1]
+	if !strings.HasSuffix(sample, "\n") && source.Line > 1 {
+		sample = lines[source.Line-2]
+	}
+	if strings.HasSuffix(sample, "\r\n") {
 		ending = "\r\n"
 		replacement = strings.ReplaceAll(replacement, "\n", ending)
 	}

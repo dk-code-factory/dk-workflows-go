@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -224,6 +225,20 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 }
 
 func publicationPayloadMatches(raw, approved value.Map) bool {
+	// Mirror Prepare's optional defaults without changing the retained intent.
+	raw = maps.Clone(raw)
+	switch raw["kind"] {
+	case "merge-pr":
+		if raw["method"] == nil {
+			delete(raw, "method")
+		}
+	case "post-review":
+		for _, key := range []string{"body", "event"} {
+			if raw[key] == nil {
+				delete(raw, key)
+			}
+		}
+	}
 	for key, wanted := range raw {
 		if !value.Equal(approved[key], wanted) {
 			return false

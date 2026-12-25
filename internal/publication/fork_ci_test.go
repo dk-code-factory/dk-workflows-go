@@ -14,7 +14,7 @@ import (
 
 func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"success", "lost-response", "delay", "permission", "changed-head", "advanced-attempt", "deployment", "moved-source", "post-deployment"} {
+	for _, mode := range []string{"success", "new-base", "lost-response", "delay", "permission", "changed-head", "advanced-attempt", "deployment", "moved-source", "post-deployment"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -92,9 +92,25 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 			if err != nil || duplicate["operation"] != op["operation"] {
 				t.Fatal("changed evidence bypassed run/attempt dedup", duplicate, err)
 			}
+			if mode == "new-base" {
+				oldPath := value.String(op["operation"])
+				p.BaseTip = strings.Repeat("d", 40)
+				approved["pull"] = value.Clone(p)
+				op, err = j.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": "new-target"}, approved)
+				if err != nil || op["operation"] == oldPath {
+					t.Fatal("stale preparation reused", op, err)
+				}
+				retired, err := j.Load(oldPath)
+				if err != nil || retired["status"] != "not_applied" || retired["intent"] != nil {
+					t.Fatal(retired, err)
+				}
+				if _, err = j.Execute(ctx, oldPath, publisher, false); err == nil {
+					t.Fatal("retired authorization dispatched")
+				}
+			}
 			path := value.String(op["operation"])
 			result, err := j.Execute(ctx, path, publisher, false)
-			if mode == "success" || mode == "advanced-attempt" {
+			if mode == "success" || mode == "new-base" || mode == "advanced-attempt" {
 				if err != nil || result["status"] != "verified" || value.Obj(result["receipt"])["ci_success"] != nil {
 					t.Fatal(result, err)
 				}
@@ -136,6 +152,14 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 			_, _ = reopened.Execute(ctx, path, publisher, false)
 			if sends != 1 {
 				t.Fatal("verified operation resent", sends)
+			}
+			if mode == "new-base" {
+				p.BaseTip = strings.Repeat("e", 40)
+				approved["pull"] = value.Clone(p)
+				next, err := j.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": "later-target"}, approved)
+				if err != nil || next["operation"] != path {
+					t.Fatal("replaced a sent approval", next, err)
+				}
 			}
 		})
 	}

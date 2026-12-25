@@ -264,6 +264,14 @@ func (r *Runtime) publishIntegratedRevision(ctx context.Context, boundary string
 	if head == pin.Pull.Head {
 		return pin, nil
 	}
+	// An interrupted CI repair owns its own push. Let its selected
+	// finalizer observe the failed remote attempt before resuming it.
+	if request.Invocation.Skill == "dk-workflows:dk-ci" && request.development != nil &&
+		(boundary == "publication" && request.selectedFinalizer || boundary == "ci" && request.resumeCIRepair != "") {
+		if ok, err := r.preparedCIRepairMatches(ctx, request, pin, head); err != nil || ok {
+			return pin, err
+		}
+	}
 	if id == "" {
 		return pin, errors.New("unpublished local revision has no retained integration authority")
 	}

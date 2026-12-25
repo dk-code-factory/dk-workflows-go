@@ -15,6 +15,9 @@ func TestSuggestionFences(t *testing.T) {
 		body, replacement string
 		native, automatic bool
 	}{
+		{"```suggestion``` is inline", "", false, false},
+		{"```foo()``` should be:\n```suggestion\nbar()\n```", "bar()", true, true},
+		{"~~~code `sample`\n```suggestion\nbar()\n```\n~~~", "", false, false},
 		{"Use a consistent return tuple.", "", false, false},
 		{"```suggestion\nreturn self.RETHROW, None, None\n```", "return self.RETHROW, None, None", true, true},
 		{"```suggestion\n```", "", true, true},

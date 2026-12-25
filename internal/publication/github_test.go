@@ -249,3 +249,33 @@ func TestInlineReviewCommentRepositoryIdentityIgnoresDisplayCasing(t *testing.T)
 		}
 	}
 }
+
+func TestExplicitAccessChecksParentBeforeReadingInlineRoot(t *testing.T) {
+	t.Parallel()
+	const pr = "https://github.com/o/r/pull/1"
+	reads := 0
+	p := GitHubPublisher{API: gitHubAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+		switch path {
+		case "user":
+			return value.Map{"login": "alice", "id": 12}, nil
+		case "repos/o/r":
+			return value.Map{"permissions": value.Map{"pull": true}}, nil
+		case "repos/o/r/pulls/1":
+			return value.Map{"html_url": pr, "state": "open", "user": value.Map{"id": 7}}, nil
+		case "repos/o/r/pulls/comments/10":
+			reads++
+			return value.Map{"id": 10, "pull_request_url": "https://api.github.com/repos/O/R/pulls/1", "path": "file.go", "updated_at": "now"}, nil
+		}
+		t.Fatal("unexpected request", method, path)
+		return nil, nil
+	})}
+	for _, kind := range []string{"reply-inline", "resolve-thread"} {
+		for _, parent := range []any{nil, 0, -1, 10.5, "10", 10} {
+			before := reads
+			_, err := p.ExplicitAccess(context.Background(), value.Map{"pr": pr, "kind": kind, "parent": parent}, false)
+			if (err == nil) != (parent == 10) || (reads != before) != (parent == 10) {
+				t.Fatal(kind, parent, err, reads)
+			}
+		}
+	}
+}

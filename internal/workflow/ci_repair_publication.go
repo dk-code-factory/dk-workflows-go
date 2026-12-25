@@ -264,6 +264,12 @@ func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github
 	if path := value.String(record["operation"]); path != "" {
 		operation, err = journal.Load(path)
 		if err == nil {
+			req := value.Obj(operation["request"])
+			approved := value.Obj(req["approved"])
+			if request.resumeCIRepair != "" && (operation["status"] != "prepared" || req["kind"] != kind || req["target"] != r.PR ||
+				approved["task"] != record["task"] || approved["plan"] != plan.ID || approved["commit"] != plan.After.Head) {
+				return errors.New("prepared CI repair no longer matches the original commit plan")
+			}
 			operation["operation"] = path
 		}
 	} else {
@@ -280,8 +286,8 @@ func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github
 	if err = update(ctx, request, record, value.Map{"phase": "publishing", "operation": path}); err != nil {
 		return err
 	}
-	if kind == "fix-repair-push" && r.integrationFault != nil {
-		if err = r.integrationFault("after-fix-repair-preparation"); err != nil {
+	if r.integrationFault != nil {
+		if err = r.integrationFault("after-" + strings.TrimSuffix(kind, "-push") + "-preparation"); err != nil {
 			return err
 		}
 	}

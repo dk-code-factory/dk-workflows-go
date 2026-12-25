@@ -26,15 +26,15 @@ func (s SuggestionActions) Execute(ctx context.Context, action, pr string, input
 		if value.Text(input["operation"]) {
 			return s.executeOperation(ctx, action, pr, input)
 		}
+		if input["pr"] != nil && input["pr"] != pr {
+			return nil, errors.New("dismissal PR disagrees with target")
+		}
 		if s.Publisher.Web == nil {
 			id, err := SuggestionCommentID(input["comment_id"])
 			if err != nil {
 				return nil, err
 			}
 			return s.Publisher.DismissSuggestion(ctx, pr, id, value.String(input["source_hash"]), value.String(input["reason"]))
-		}
-		if input["pr"] != nil && input["pr"] != pr {
-			return nil, errors.New("dismissal PR disagrees with target")
 		}
 		request := value.Merge(input, value.Map{"kind": "dismiss-suggestion", "pr": pr})
 		delete(request, "action")

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/testprocess"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -25,6 +26,11 @@ func init() {
 		}
 		if err = os.WriteFile(os.Getenv("DK_INITIAL_GH_INPUT"), raw, 0600); err != nil {
 			os.Exit(4)
+		}
+		if os.Getenv("DK_GH_STREAM") == "1" {
+			_, _ = os.Stdout.WriteString(strings.Repeat("x", 256<<10+1))
+			time.Sleep(15 * time.Second) // Simulate an upstream stall after overflow.
+			os.Exit(0)
 		}
 		if response := os.Getenv("DK_INITIAL_GH_RESPONSE"); response != "" {
 			data, err := os.ReadFile(response)
@@ -224,4 +230,25 @@ func recordedNativeFixture(t *testing.T) string {
 	t.Setenv("DK_INITIAL_GH_FIXTURE", "1")
 	t.Setenv("DK_INITIAL_GH_INPUT", filepath.Join(root, "input.json"))
 	return root
+}
+
+func TestBoundedNativeReadsStopAtOverflow(t *testing.T) {
+	if !testprocess.IsChild() {
+		t.Parallel()
+	}
+	if runInTestProcess(t) {
+		return
+	}
+	root := recordedNativeFixture(t)
+	t.Setenv("DK_GH_STREAM", "1")
+	cli := CLI{Host: "github.com", Directory: root}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	prefix, truncated, err := cli.CIResource(ctx, "repos/o/r/actions/jobs/10/logs", 20)
+	if err != nil || !truncated || string(prefix) != strings.Repeat("x", 20) {
+		t.Fatal("failed to retain prefix before upstream stall", truncated, err)
+	}
+	if _, err = cli.ReadIntegration(ctx, "repos/o/r"); err == nil || !strings.Contains(err.Error(), "exceeds bound") || ctx.Err() != nil {
+		t.Fatal("integration did not enforce read bound", err, ctx.Err())
+	}
 }

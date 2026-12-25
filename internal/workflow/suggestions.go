@@ -110,7 +110,15 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 			// The journal/adapter separately checks the live expectedHeadOid
 			// before send and its exact observed commit receipt afterward. The
 			// expected head advance must not itself manufacture another permit.
-			gateSnapshot = value.Merge(snapshot, value.Map{"head": head})
+			// GitHub can move the diff anchor after the commit. Pin the
+			// original digest and keep checking the same live prose as the adapter.
+			source := value.Obj(snapshot["source"])
+			prose := value.Map{}
+			for _, key := range []string{"url", "author", "body", "updated_at", "path"} {
+				prose[key] = source[key]
+			}
+			gateSnapshot = value.Merge(snapshot, value.Map{"head": head, "source_hash": approved["source_hash"]})
+			gateSnapshot["source"] = prose
 		}
 		candidate.Inputs = value.Map{"head": head, "source_hash": approved["source_hash"], "source": value.MustDigest(gateSnapshot), "reason": approved["reason"], "dismissal_reason": dismissalReason, "note": approved["note"], "message": message, "changes": changes, "kind": kind, "comment_id": approved["comment_id"]}
 		for _, key := range []string{"repository_decisions", "decision_scope"} {

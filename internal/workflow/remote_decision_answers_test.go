@@ -67,7 +67,7 @@ func (f *remoteAnswerFixture) call(_ context.Context, method, path string, input
 	case path == "repos/o/r/git/ref/heads/main":
 		return value.Map{"object": value.Map{"sha": f.target}}, nil
 	case path == "repos/o/r/pulls/comments/4902140698":
-		return value.Map{"id": 4902140698, "html_url": "https://github.com/o/r/pull/1#discussion_r4902140698", "pull_request_url": "https://api.github.com/repos/o/r/pulls/1", "user": value.Map{"login": "github-code-quality[bot]"}, "body": f.body, "updated_at": "2026-12-13T03:52:06Z", "path": remoteAnswerPath, "commit_id": strings.Repeat("a", 40), "side": "RIGHT", "line": 1}, nil
+		return value.Map{"id": 4902140698, "html_url": "https://github.com/o/r/pull/1#discussion_r4902140698", "pull_request_url": "https://api.github.com/repos/o/r/pulls/1", "user": value.Map{"login": "github-code-quality[bot]"}, "body": f.body, "updated_at": "2026-12-13T03:52:06Z", "path": remoteAnswerPath, "commit_id": f.head, "side": "RIGHT", "line": 1 + f.writes}, nil
 	case path == "user":
 		return value.Map{"id": 7, "login": "user7"}, nil
 	case strings.HasPrefix(path, "repos/o/fork/git/trees/"):

@@ -83,6 +83,7 @@ func (r *Runtime) mergeReviewers() ([]config.Invocation, error) {
 						// The engine's reviewer broker consumes the validated
 						// calls even if a saved plan changes during dispatch.
 						reviewer.Role = "reviewer"
+						reviewer.Instructions += " Review the pinned published source for merge. Report all findings and blockers. Do not edit, approve, or publish."
 						group = append(group, value.Clone(reviewer))
 					}
 					pinned = append(pinned, group)
@@ -132,7 +133,6 @@ func (r *Runtime) cleanMergeReview(ctx context.Context, request Request, approve
 		child := review
 		child.ID += fmt.Sprintf("/%d", i)
 		child.Invocation = invocation
-		child.Invocation.Instructions += " Review the pinned published source for merge. Report all findings and blockers. Do not edit, approve, or publish."
 		if err := r.Engine.Preflight(child); err != nil {
 			return nil, err
 		}

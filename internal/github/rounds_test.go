@@ -97,12 +97,21 @@ func TestRoundSnapshotRequiresCurrentWorkflowAttemptJobs(t *testing.T) {
 
 func TestRoundSnapshotPartialRerunKeepsSuccessfulSibling(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"pending", "terminal", "inherited-check-omitted", "inherited-app-id-missing", "inherited-app-id-zero"} {
+	for _, scenario := range []string{"pending", "terminal", "inherited-check-omitted", "skipped", "neutral", "failure", "cancelled", "inherited-app-id-missing", "inherited-app-id-zero"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			p := Pull{Repository: "o/r", URL: "https://github.com/o/r/pull/1", Head: strings.Repeat("a", 40), BaseRef: "main"}
 			check := func(id int, name, status, conclusion string) value.Map {
 				return value.Map{"id": id, "head_sha": p.Head, "name": name, "status": status, "conclusion": conclusion, "app": value.Map{"slug": "github-actions", "id": 7}}
+			}
+			inheritedConclusion, inheritedBucket := "success", "pass"
+			switch scenario {
+			case "skipped", "neutral":
+				inheritedConclusion, inheritedBucket = scenario, "skipping"
+			case "failure":
+				inheritedConclusion, inheritedBucket = scenario, "fail"
+			case "cancelled":
+				inheritedConclusion, inheritedBucket = scenario, "cancel"
 			}
 			status, conclusion := "completed", "success"
 			if scenario == "pending" {
@@ -124,7 +133,7 @@ func TestRoundSnapshotPartialRerunKeepsSuccessfulSibling(t *testing.T) {
 					}
 					return value.Map{"total_count": len(checks), "check_runs": checks}, nil
 				case path == "repos/o/r/check-runs/101":
-					inherited := check(101, "unchanged", "completed", "success")
+					inherited := check(101, "unchanged", "completed", inheritedConclusion)
 					if scenario == "inherited-app-id-missing" {
 						delete(value.Obj(inherited["app"]), "id")
 					} else if scenario == "inherited-app-id-zero" {
@@ -136,7 +145,7 @@ func TestRoundSnapshotPartialRerunKeepsSuccessfulSibling(t *testing.T) {
 				case strings.Contains(path, "/actions/runs?"):
 					return value.Map{"total_count": 1, "workflow_runs": []any{value.Map{"id": 11, "workflow_id": 7, "run_attempt": 2, "head_sha": p.Head, "status": status, "conclusion": conclusion}}}, nil
 				case strings.Contains(path, "/runs/11/jobs?filter=all"):
-					return value.Map{"total_count": 3, "jobs": []any{job(101, 1, "unchanged", "completed", "success"), job(102, 1, "rerun", "completed", "failure"), job(202, 2, "rerun", status, conclusion)}}, nil
+					return value.Map{"total_count": 3, "jobs": []any{job(101, 1, "unchanged", "completed", inheritedConclusion), job(102, 1, "rerun", "completed", "failure"), job(202, 2, "rerun", status, conclusion)}}, nil
 				default:
 					return nil, fmt.Errorf("unexpected path %s", path)
 				}
@@ -151,16 +160,50 @@ func TestRoundSnapshotPartialRerunKeepsSuccessfulSibling(t *testing.T) {
 			want := "success"
 			if scenario == "pending" {
 				want = "pending"
+			} else if inheritedBucket == "fail" || inheritedBucket == "cancel" {
+				want = "failure"
 			}
 			if err != nil || snapshot["result"] != want || len(value.List(snapshot["checks"])) != 2 {
 				t.Fatal("partial rerun lost inherited successful sibling", snapshot, err)
 			}
 			for _, raw := range value.List(snapshot["checks"]) {
 				check := value.Obj(raw)
-				if check["name"] == "unchanged" && (value.Int(check["attempt"]) != 2 || value.Int(check["job_attempt"]) != 1) {
+				if check["name"] == "unchanged" && (check["bucket"] != inheritedBucket || value.Int(check["attempt"]) != 2 || value.Int(check["job_attempt"]) != 1) {
 					t.Fatal("inherited job manufactured current execution", check)
 				}
 			}
 		})
+	}
+}
+
+func TestRequiredCheckAppIdentity(t *testing.T) {
+	t.Parallel()
+	for _, id := range []any{nil, 7, 0, 1.5, "7", false, value.Map{}} {
+		for _, graphPolicy := range []bool{true, false} {
+			row := value.Map{"context": "test", "integration_id": id}
+			var protection any
+			var rules []any
+			if graphPolicy {
+				row["app"] = nil
+				if id != nil {
+					row["app"] = value.Map{"databaseId": id}
+				}
+				protection = value.Map{"requiresStatusChecks": true, "requiredStatusChecks": []any{row}}
+				rules = []any{}
+			} else {
+				rules = []any{value.Map{"type": "required_status_checks", "parameters": value.Map{"required_status_checks": []any{row}}}}
+			}
+			api := apiFunc(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+				if path == "graphql" {
+					return value.Map{"data": value.Map{"repository": value.Map{"ref": value.Map{"name": "main", "branchProtectionRule": protection}}}}, nil
+				}
+				return rules, nil
+			})
+			got, err := requiredChecks(context.Background(), api, Pull{Repository: "o/r", BaseRef: "main"})
+			valid := id == nil || value.Equal(id, 7)
+			if (err == nil) != valid || valid && (len(got) != 1 || value.Int(value.Obj(got[0])["app_id"]) != value.Int(id)) {
+				t.Fatal(graphPolicy, id, got, err)
+			}
+		}
 	}
 }

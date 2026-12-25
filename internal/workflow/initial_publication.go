@@ -688,6 +688,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 		// A moved current head cannot erase its native effect. The ordinary
 		// postcheck still blocks completion until integration is published.
 		p.path = value.String(draft["operation"])
+		p.base = pin.Pull.BaseTip
 		p.reconcileCreate = true
 		_, reconcileErr := journal.Execute(ctx, p.path, p, true)
 		p.reconcileCreate = false
@@ -750,6 +751,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 			return nil, err
 		}
 	}
+	p.base = pin.Pull.BaseTip
 	expected := value.Map{"head": pin.Pull.Head, "base": pin.Pull.BaseRef, "base_head": pin.Pull.BaseTip, "branch": p.branch, "repository": r.Repository, "remote": remote, "actor": 0, "pull_ids": []any{}}
 	approved := value.Map{"version": 1, "request": request.ID, "plan": plan.ID, "publication": value.MustDigest(original.Development.InitialPublication), "commit": p.intended}
 	if !owned || pin.Pull.Head != p.intended {

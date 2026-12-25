@@ -141,7 +141,7 @@ func SuggestionReplacement(body string) (*string, bool) {
 		for n < len(trim) && trim[n] == trim[0] {
 			n++
 		}
-		if n < 3 {
+		if n < 3 || trim[0] == '`' && strings.ContainsRune(trim[n:], '`') {
 			continue
 		}
 		fence = trim[:n]
