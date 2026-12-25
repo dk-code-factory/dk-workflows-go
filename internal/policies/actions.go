@@ -423,6 +423,11 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 			id := questionID(b.Policy.ID, governing(b), scope)
 			q, ok := s.Questions[id]
 			if !ok {
+				if w != nil {
+					if err := r.pinQuestionResources(s, b, c, scope); err != nil {
+						return err
+					}
+				}
 				q = Question{ID: id, Policy: b.Policy.ID, Governing: governing(b), Scope: scope, Text: b.Policy.Instruction, Purpose: "action"}
 				s.Questions[id] = q
 			}

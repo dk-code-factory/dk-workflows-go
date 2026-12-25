@@ -112,52 +112,92 @@ func TestPermitAndTransitionUseCurrentCallContext(t *testing.T) {
 
 func TestUnpinnedQuestionRequiresCurrentSelectorMatch(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	r, w := fixture(t)
-	r.Directory = t.TempDir()
-	for _, name := range []string{"target", "other"} {
-		if err := os.WriteFile(filepath.Join(r.Directory, name), []byte("old"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	link := filepath.Join(r.Directory, "selector")
-	if err := os.Symlink("target", link); err != nil {
-		t.Fatal(err)
-	}
-	policy := requestPolicy()
-	policy.Interpretation = "structured"
-	policy.Scope = Scope{Paths: []decisions.Selector{{Kind: "file", Path: "selector"}}}
-	p := admit(t, r, w, policy)
-	c := Context{Task: "run/0"}
-	a := Action{Boundary: "apply", Evidence: value.Hash([]byte("action")), Changes: []Change{{Path: "target", Kind: "modify", Before: value.Hash([]byte("old")), After: value.Hash([]byte("new")), BeforeMode: 0600, AfterMode: 0600}}}
-	if err := CheckAction(ctx, w, p, r, c, a); err == nil {
-		t.Fatal("missing action gate")
-	}
-	state, err := Read(ctx, w)
-	if err != nil || len(state.Questions) != 1 {
-		t.Fatal(err, state)
-	}
-	for _, q := range state.Questions {
-		answer := Answer{Question: q.ID, Governing: q.Governing, Permit: true, Statement: "Permit these bytes", Interpretation: "Permit these bytes"}
-		for _, target := range []string{"other", "target"} {
-			if err = os.Remove(link); err != nil {
+	for _, name := range []string{"historical", "direct", "unavailable-at-admission"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			historical := name == "historical"
+			ctx := t.Context()
+			r, w := fixture(t)
+			r.Directory = t.TempDir()
+			for _, name := range []string{"target", "other"} {
+				if err := os.WriteFile(filepath.Join(r.Directory, name), []byte("old"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(r.Directory, "selector")
+			policy := requestPolicy()
+			policy.Interpretation = "structured"
+			policy.Scope = Scope{Paths: []decisions.Selector{{Kind: "file", Path: "selector"}}}
+			p := admit(t, r, w, policy)
+			if name == "unavailable-at-admission" {
+				if err := os.Symlink("missing", link); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				r, err = r.PinResources(ctx, w, p)
+				if err != nil || len(r.resourcePins) != 0 {
+					t.Fatal("expected an unavailable selector", r.resourcePins, err)
+				}
+				if err = os.Remove(link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink("target", link); err != nil {
 				t.Fatal(err)
 			}
-			if err = os.Symlink(target, link); err != nil {
-				t.Fatal(err)
+			c := Context{Task: "run/0"}
+			a := Action{Boundary: "apply", Evidence: value.Hash([]byte("action")), Changes: []Change{{Path: "target", Kind: "modify", Before: value.Hash([]byte("old")), After: value.Hash([]byte("new")), BeforeMode: 0600, AfterMode: 0600}}}
+			if !historical {
+				// The new target also matches the action. Only the retained route
+				// distinguishes this selector movement from the original question.
+				second := a.Changes[0]
+				second.Path = "other"
+				a.Changes = append(a.Changes, second)
 			}
-			err = AnswerQuestion(ctx, w, r, answer)
-			if target == "other" {
-				if err == nil {
-					t.Fatal("accepted answer for moved selector")
-				}
-				if _, e := os.Stat(answerPath(w, q)); !os.IsNotExist(e) {
-					t.Fatal("stale original persisted", e)
-				}
-			} else if err != nil {
-				t.Fatal("restored selector rejected", err)
+			if err := CheckAction(ctx, w, p, r, c, a); err == nil {
+				t.Fatal("missing action gate")
 			}
-		}
+			state, err := Read(ctx, w)
+			if err != nil || len(state.Questions) != 1 {
+				t.Fatal(err, state)
+			}
+			if state.ResourceAuthority == nil || state.Resources[policy.ID].Routes["selector"] != "target" {
+				t.Fatal("question omitted route pin", state)
+			}
+			if historical {
+				// Earlier controls could contain action questions without any pins.
+				if err = w.PolicyControl(ctx, func(m value.Map) error {
+					record := value.Obj(m["go_decision_policies"])
+					delete(record, "resources")
+					delete(record, "resource_authority")
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, q := range state.Questions {
+				answer := Answer{Question: q.ID, Governing: q.Governing, Permit: true, Statement: "Permit these bytes", Interpretation: "Permit these bytes"}
+				for _, target := range []string{"other", "target"} {
+					if err = os.Remove(link); err != nil {
+						t.Fatal(err)
+					}
+					if err = os.Symlink(target, link); err != nil {
+						t.Fatal(err)
+					}
+					err = AnswerQuestion(ctx, w, r, answer)
+					if target == "other" {
+						if err == nil {
+							t.Fatal("accepted answer for moved selector")
+						}
+						if _, e := os.Stat(answerPath(w, q)); !os.IsNotExist(e) {
+							t.Fatal("stale original persisted", e)
+						}
+					} else if err != nil {
+						t.Fatal("restored selector rejected", err)
+					}
+				}
+			}
+		})
 	}
 }
 
