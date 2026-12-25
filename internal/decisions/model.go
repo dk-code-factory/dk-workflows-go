@@ -183,6 +183,20 @@ func now() string        { return time.Now().UTC().Format(time.RFC3339) }
 func relative(s string) bool {
 	return s != "" && s != "." && !strings.ContainsAny(s, "\\\x00") && !strings.HasPrefix(s, "/") && path.Clean(s) == s && s != ".." && !strings.HasPrefix(s, "../")
 }
+
+// Validate checks area fields before planning results are retained or applied.
+func (a Area) Validate() error {
+	if !identifier.MatchString(a.ID) || a.Revision < 1 || !value.Text(a.Name) || !value.Text(a.Description) || len(a.Includes) == 0 || a.ConfusedWith == nil {
+		return errors.New("area needs positive revision, description and explicit boundaries")
+	}
+	for _, p := range a.Anchors {
+		if !relative(p) {
+			return errors.New("invalid area anchor")
+		}
+	}
+	return nil
+}
+
 func (s Scope) Validate(c Catalog) error {
 	if strings.TrimSpace(s.Statement) == "" || len(s.Clauses) == 0 {
 		return errors.New("explicit scope statement and clauses required")
@@ -337,8 +351,11 @@ func contains(xs []string, s string) bool {
 	}
 	return false
 }
+func activeProofIDs(d Decision) []string {
+	return append(append([]string{}, d.Sources...), d.Counterevidence...)
+}
 func proofIDs(d Decision) []string {
-	return append(append(append([]string{}, d.Sources...), d.Counterevidence...), d.HistoricalSources...)
+	return append(activeProofIDs(d), d.HistoricalSources...)
 }
 func AssessmentSubject(d Decision) string {
 	return value.MustDigest(value.Map{"id": d.ID, "constraint": d.Constraint, "rationale": d.Rationale, "unsafe_simplification": d.UnsafeSimplification, "consequence": d.Consequence, "scope": d.Scope, "sources": d.Sources, "counterevidence": d.Counterevidence, "supersedes": d.Supersedes, "supersession_source": d.SupersessionSource, "supersession_quote": d.SupersessionQuote})

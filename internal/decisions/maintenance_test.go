@@ -99,6 +99,14 @@ func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) 
 			t.Fatal("overlay promotion changed historical scope", old)
 		}
 	}
+	preMergeIndex := h[0].Sources[0]
+	if !contains(d.HistoricalSources, preMergeIndex) || contains(d.Sources, preMergeIndex) || len(d.Sources) == 0 {
+		t.Fatal("promoted choice must retain the old index only as history", d)
+	}
+	collector := Evidence{Store: s, API: api}
+	if e = collector.Revalidate(context.Background(), d.Sources); e != nil {
+		t.Fatal("merged proof no longer validates", e)
+	}
 	// A comment edit without any new commit or PR updated_at is still detected
 	// when directly consumed. The old immutable proof is retained.
 	_, e = s.Update(context.Background(), "", func(c *Catalog) error {
@@ -112,7 +120,6 @@ func TestMaintenanceOverlayPromotionDiscussionEditsAndCoverageGap(t *testing.T) 
 	if e != nil {
 		t.Fatal(e)
 	}
-	collector := Evidence{Store: s, API: api}
 	if e = collector.Revalidate(context.Background(), []string{source}); e != nil {
 		t.Fatal(e)
 	}

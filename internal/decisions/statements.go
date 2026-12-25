@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -51,7 +50,7 @@ func (e Evidence) FindStatements(ctx context.Context, number int, query string, 
 		return nil, err
 	}
 	prefix := fmt.Sprintf("https://%s/pull/%d", e.Store.Repository, number)
-	terms := words(query)
+	terms := wordOffsets(query)
 	type hit struct {
 		src             Source
 		score, position int
@@ -70,25 +69,18 @@ func (e Evidence) FindStatements(ctx context.Context, number int, query string, 
 			return nil, err
 		}
 		text := string(body)
-		seen := words(text)
+		seen := wordOffsets(text)
 		score := 0
-		position := -1
-		lower := strings.ToLower(text)
+		position := len(text)
 		for term := range terms {
-			if seen[term] {
+			if offset, ok := seen[term]; ok {
 				score++
-				if p := strings.Index(lower, term); p >= 0 && (position < 0 || p < position) {
-					position = p
-				}
+				position = min(position, offset)
 			}
 		}
 		if score == 0 {
 			continue
 		}
-		if position < 0 {
-			position = 0
-		}
-		position = originalFoldOffset(text, position)
 		start := position - 128
 		if start < 0 {
 			start = 0
@@ -129,18 +121,6 @@ func (e Evidence) FindStatements(ctx context.Context, number int, query string, 
 	return bounded(r)
 }
 
-// strings.ToLower preserves rune count but can change UTF-8 byte widths.
-// Convert its match position before slicing or reporting offsets in the original.
-func originalFoldOffset(text string, folded int) int {
-	offset := 0
-	for original, r := range text {
-		if offset >= folded {
-			return original
-		}
-		offset += utf8.RuneLen(unicode.ToLower(r))
-	}
-	return len(text)
-}
 func (e Evidence) Statement(id string, offset int) (value.Map, error) {
 	c, err := e.Store.Read("")
 	if err != nil {

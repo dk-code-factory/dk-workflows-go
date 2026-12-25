@@ -163,6 +163,9 @@ func (e Evidence) Blob(ctx context.Context, path string, start int) (value.Map, 
 	if err != nil {
 		return nil, err
 	}
+	if c.Coverage.Commit == "" {
+		return nil, errors.New("inventory not pinned")
+	}
 	data, err := tasks.Git(ctx, e.Directory, "show", c.Coverage.Commit+":"+path)
 	if err != nil {
 		return nil, err
@@ -300,6 +303,9 @@ func (e Evidence) Revalidate(ctx context.Context, ids []string) error {
 			return fmt.Errorf("consumed source %s is stale", id)
 		}
 		if src.Kind == "code" {
+			if src.Commit == "" {
+				return errors.New("consumed code proof is not pinned")
+			}
 			b, err := tasks.Git(ctx, e.Directory, "cat-file", "blob", src.Commit+":"+src.Path)
 			if err != nil {
 				return err
@@ -376,7 +382,7 @@ func (e Evidence) Revalidate(ctx context.Context, ids []string) error {
 				c.Sources[id] = s
 				for did, h := range c.Decisions {
 					d := h[len(h)-1]
-					if contains(d.Sources, id) || contains(d.Counterevidence, id) {
+					if d.Status != "retired" && (contains(d.Sources, id) || contains(d.Counterevidence, id)) {
 						d.Revision++
 						d.Status = "stale"
 						c.Decisions[did] = append(h, d)
@@ -520,7 +526,7 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 			if merged {
 				for id, h := range c.Decisions {
 					d := h[len(h)-1]
-					if d.OverlayPR == value.String(row["html_url"]) {
+					if d.Status != "retired" && d.OverlayPR != "" && d.OverlayPR == url {
 						d.Scope.Clauses = append([]Clause(nil), d.Scope.Clauses...)
 						d.Revision++
 						d.OverlayPR = ""
@@ -531,7 +537,22 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 							}
 						}
 						d.Status = "provisional"
-						d.Sources = append(d.Sources, value.String(proof["source"]))
+						// A PR index covers mutable conversation metadata. Keep the
+						// pre-merge index in history and reverify individual statements.
+						current := value.String(proof["source"])
+						active := []string{}
+						for _, sid := range d.Sources {
+							src := c.Sources[sid]
+							if sid != current && src.URL == url && src.Endpoint == "" && strings.HasPrefix(sid, key+"-") {
+								d.HistoricalSources = append(d.HistoricalSources, sid)
+							} else {
+								active = append(active, sid)
+							}
+						}
+						if !contains(active, current) {
+							active = append(active, current)
+						}
+						d.Sources = active
 						c.Decisions[id] = append(h, d)
 						c.Coverage.Candidates[id] = "verify"
 						c.Coverage.Complete = false

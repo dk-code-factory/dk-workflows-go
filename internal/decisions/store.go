@@ -154,7 +154,7 @@ func (s *Store) Capture(ctx context.Context, source Source, data []byte) (Source
 			c.Sources[old.ID] = old
 			for id, h := range c.Decisions {
 				d := h[len(h)-1]
-				if !wasStale && (contains(d.Sources, source.ID) || contains(d.Counterevidence, source.ID)) {
+				if d.Status != "retired" && !wasStale && (contains(d.Sources, source.ID) || contains(d.Counterevidence, source.ID)) {
 					d.Revision++
 					d.Status = "stale"
 					c.Decisions[id] = append(h, d)
@@ -217,13 +217,11 @@ func (s *Store) checkQuote(src Source, quote string) error {
 }
 func (s *Store) PutArea(ctx context.Context, expected string, a Area) (Catalog, error) {
 	return s.Update(ctx, expected, func(c *Catalog) error {
-		if !identifier.MatchString(a.ID) || a.Revision != len(c.Areas[a.ID])+1 || strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Description) == "" || len(a.Includes) == 0 || a.ConfusedWith == nil {
-			return errors.New("area needs append-only revision, description and explicit boundaries")
+		if err := a.Validate(); err != nil {
+			return err
 		}
-		for _, p := range a.Anchors {
-			if !relative(p) {
-				return errors.New("invalid area anchor")
-			}
+		if a.Revision != len(c.Areas[a.ID])+1 {
+			return errors.New("area revision must append to history")
 		}
 		c.Areas[a.ID] = append(c.Areas[a.ID], a)
 		// A changed boundary forces scope reassessment, never implicit expansion.
@@ -235,7 +233,7 @@ func (s *Store) PutArea(ctx context.Context, expected string, a Area) (Catalog, 
 					affected = affected || r.ID == a.ID && r.Revision != a.Revision
 				}
 			}
-			if affected {
+			if affected && d.Status != "retired" {
 				d.Revision++
 				d.Status = "stale"
 				c.Decisions[id] = append(h, d)
@@ -396,7 +394,7 @@ func (s *Store) PolicyEvidence(id string) (Decision, value.Map, error) {
 		return Decision{}, nil, errors.New("missing policy decision")
 	}
 	d := history[len(history)-1]
-	if d.Status != "confirmed" {
+	if effectiveStatus(c, d, s.Policy) != "confirmed" {
 		return d, nil, errors.New("policy decision is not confirmed")
 	}
 	c.Decisions[id] = history[:len(history)-1]
@@ -404,7 +402,7 @@ func (s *Store) PolicyEvidence(id string) (Decision, value.Map, error) {
 		return d, nil, err
 	}
 	proofs := value.Map{}
-	for _, sid := range proofIDs(d) {
+	for _, sid := range activeProofIDs(d) {
 		src, ok := c.Sources[sid]
 		if !ok || src.Stale || src.ReplacedBy != "" {
 			return d, nil, errors.New("policy proof unavailable or stale")

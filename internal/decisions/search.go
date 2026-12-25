@@ -111,9 +111,15 @@ func pathSignal(d Decision, q Query) bool {
 	}
 	return false
 }
-func words(s string) map[string]bool {
-	m := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) }) {
+
+// wordOffsets maps each normalized term to its first token in the original bytes.
+func wordOffsets(s string) map[string]int {
+	m := map[string]int{}
+	next := 0
+	for token := range strings.FieldsFuncSeq(s, func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) }) {
+		start := next + strings.Index(s[next:], token)
+		next = start + len(token)
+		w := strings.ToLower(token)
 		switch w {
 		case "the", "a", "an", "to", "of", "for", "in", "and", "or", "how", "is", "with", "does", "choose":
 			continue
@@ -126,7 +132,9 @@ func words(s string) map[string]bool {
 		case "snapshot", "publication", "publish":
 			w = "snapshot"
 		}
-		m[w] = true
+		if _, seen := m[w]; !seen {
+			m[w] = start
+		}
 	}
 	return m
 }
@@ -134,14 +142,15 @@ func words(s string) map[string]bool {
 // Text matching is bounded by candidate shards, includes unassigned decisions,
 // and keeps uncertain candidates. It is a retrieval signal, never authority.
 func textMatch(q, text string) bool {
-	a, b := words(q), words(text)
+	a, b := wordOffsets(q), wordOffsets(text)
 	for _, specific := range []string{"paxos", "raft", "snapshot", "capability"} {
-		if a[specific] && !b[specific] {
+		_, requested := a[specific]
+		if _, found := b[specific]; requested && !found {
 			return false
 		}
 	}
 	for w := range a {
-		if b[w] {
+		if _, found := b[w]; found {
 			return true
 		}
 	}
@@ -387,13 +396,16 @@ func candidates(c Catalog, q Query, offset, budget int, semantic map[string]bool
 }
 func effectiveStatus(c Catalog, d Decision, policy Policy) string {
 	status := d.Status
+	if status == "confirmed" && hasOpenConflict(c, d) {
+		status = "conflicting"
+	}
 	if status == "confirmed" {
 		a := c.Assessments[d.Verification]
 		if a.Subject != AssessmentSubject(d) || !policy.Authoritative(c.Sources[a.AuthoritySource]) {
 			status = "provisional"
 		}
 	}
-	for _, src := range append(append([]string{}, d.Sources...), d.Counterevidence...) {
+	for _, src := range activeProofIDs(d) {
 		if status != "retired" && c.Sources[src].Stale {
 			status = "stale"
 		}
@@ -403,6 +415,10 @@ func effectiveStatus(c Catalog, d Decision, policy Policy) string {
 	}
 	return status
 }
+func verifiedReplacement(c Catalog, d Decision, policy Policy, pr string) bool {
+	return (d.OverlayPR == "" || d.OverlayPR == pr) && policy.Authoritative(c.Sources[d.SupersessionSource]) && effectiveStatus(c, d, policy) == "confirmed"
+}
+
 func concise(xs []string) []string { return conciseWithGetter(xs, "get_decision") }
 
 func conciseWithGetter(xs []string, getter string) []string {
@@ -625,17 +641,15 @@ func (s *Store) resolveContext(ctx context.Context, q Query) (value.Map, error) 
 		d.Status = m.Status
 		state := c.Coverage.Candidates[d.ID]
 		srcs := []Source{}
-		for _, id := range append(append([]string{}, d.Sources...), d.Counterevidence...) {
+		for _, id := range activeProofIDs(d) {
 			srcs = append(srcs, c.Sources[id])
 		}
 		exceptions := []Question{}
 		superseded := []string{}
 		for id, h := range c.Decisions {
 			latest := h[len(h)-1]
-			if latest.Status == "confirmed" && c.Assessments[latest.Verification].Subject == AssessmentSubject(latest) && contains(latest.Supersedes, d.ID) && coversDecisionTask(latest, q, c) && s.Policy.Authoritative(c.Sources[latest.SupersessionSource]) && !c.Sources[latest.SupersessionSource].Stale {
-				if latest.OverlayPR == "" || latest.OverlayPR == q.PR {
-					superseded = append(superseded, id)
-				}
+			if contains(latest.Supersedes, d.ID) && verifiedReplacement(c, latest, s.Policy, q.PR) && coversDecisionTask(latest, q, c) {
+				superseded = append(superseded, id)
 			}
 		}
 		sort.Strings(superseded)

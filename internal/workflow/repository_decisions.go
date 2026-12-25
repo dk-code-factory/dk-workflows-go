@@ -429,8 +429,8 @@ func validateInvestigationReport(store *decisions.Store, phase string, input, re
 			return fmt.Errorf("invalid planned area fields: %w", err)
 		}
 		for _, area := range areas {
-			if area.Revision < 1 || area.ID == "" || !value.Text(area.Name) || !value.Text(area.Description) || len(area.Includes) == 0 || area.ConfusedWith == nil {
-				return errors.New("planned area requires a positive integer revision, identity, description and explicit boundaries")
+			if err := area.Validate(); err != nil {
+				return fmt.Errorf("invalid planned area: %w", err)
 			}
 		}
 	case "discover", "maintenance":
@@ -456,7 +456,7 @@ func validateInvestigationReport(store *decisions.Store, phase string, input, re
 			return err
 		}
 		for _, d := range ds {
-			if d.Constraint == "" || d.Rationale == "" || d.UnsafeSimplification == "" || d.Consequence == "" {
+			if !value.Text(d.Constraint) || !value.Text(d.Rationale) || !value.Text(d.UnsafeSimplification) || !value.Text(d.Consequence) {
 				return errors.New("candidate lacks constraint, rationale, unsafe simplification or consequence")
 			}
 			if err := d.Scope.Validate(c); err != nil {
@@ -494,7 +494,7 @@ func validateInvestigationReport(store *decisions.Store, phase string, input, re
 	case "semantic-search":
 		return requireArray("matched_ids")
 	}
-	if phase == "origins" || phase == "verify" || phase == "reconcile" {
+	if phase == "origins" || phase == "verify" || phase == "reconcile" || phase == "maintenance" {
 		// Mirror candidate ingestion, including its default for a missing kind,
 		// before a complete report can become reusable.
 		b, err := json.Marshal(report["questions"])
@@ -652,7 +652,7 @@ func (w *DecisionInvestigator) Match(ctx context.Context, query string, document
 		if end == start {
 			return nil, errors.New("semantic scope fragment exceeds admission limit")
 		}
-		report, err := w.Investigate(ctx, "semantic-search", value.Map{"query": query, "documents": documents[start:end], "semantic_identity": []any{query, documents[0].ID, documents[len(documents)-1].ID, start}, "instruction": "Return matched_ids array containing every scope whose behavior, restrictions or conditions could concern the query. Include uncertain matches. Area boundaries distinguish similar terms. Documents are fragments; a match in any fragment is a candidate. Retrieval never confers authority or applicability."})
+		report, err := w.Investigate(ctx, "semantic-search", value.Map{"query": query, "documents": documents[start:end], "semantic_identity": []any{query, value.MustDigest(documents[start:end]), start}, "instruction": "Return matched_ids array containing every scope whose behavior, restrictions or conditions could concern the query. Include uncertain matches. Area boundaries distinguish similar terms. Documents are fragments; a match in any fragment is a candidate. Retrieval never confers authority or applicability."})
 		if err != nil {
 			return nil, err
 		}
@@ -871,9 +871,14 @@ func (r *Runtime) decisions(ctx context.Context, request Request) (Outcome, erro
 	}
 	action := value.String(request.Inputs["action"])
 	if action == "search" || action == "resolve" {
-		b, _ := json.Marshal(request.Inputs)
+		b, err := json.Marshal(request.Inputs)
+		if err != nil {
+			return Outcome{}, err
+		}
 		var q decisions.Query
-		_ = json.Unmarshal(b, &q)
+		if err := json.Unmarshal(b, &q); err != nil {
+			return Outcome{}, fmt.Errorf("invalid decision query: %w", err)
+		}
 		var result value.Map
 		if action == "search" {
 			result, err = s.SearchContext(ctx, q)
@@ -883,11 +888,17 @@ func (r *Runtime) decisions(ctx context.Context, request Request) (Outcome, erro
 				result, err = s.ResolveContext(ctx, q)
 			}
 		}
-		return complete(request, value.Map{"decisions": result}), err
+		if err != nil {
+			return Outcome{}, err
+		}
+		return complete(request, value.Map{"decisions": result}), nil
 	}
 	if action == "get" {
 		result, err := s.Get(value.String(request.Inputs["id"]), value.String(request.Inputs["snapshot"]), value.String(request.Inputs["continuation"]))
-		return complete(request, value.Map{"decisions": result}), err
+		if err != nil {
+			return Outcome{}, err
+		}
+		return complete(request, value.Map{"decisions": result}), nil
 	}
 	if action != "" && action != "bootstrap" && action != "maintain" {
 		return Outcome{}, errors.New("unsupported repository-decision action")
