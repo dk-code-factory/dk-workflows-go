@@ -602,3 +602,23 @@ func TestWorktreeReadFileRejectsInvalidLineRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestWorktreeListFilesRejectsInvalidLimits(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	tools, err := RepositoryTools(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := validationTool(t, tools, "list_files")
+	for _, args := range []string{`{"limit":-1}`, `{"limit":10001}`} {
+		if _, err := list.Execute(context.Background(), json.RawMessage(args)); err == nil {
+			t.Fatal("accepted invalid list limit", args)
+		}
+	}
+	for _, args := range []string{`{}`, `{"limit":10000}`} {
+		if _, err := list.Execute(context.Background(), json.RawMessage(args)); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+}

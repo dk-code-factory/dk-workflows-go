@@ -336,8 +336,32 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 }
 
 func (m *Manager) save(j *job) error {
-	j.r.Updated = time.Now().UTC()
-	return storage.Write(filepath.Join(m.root, j.r.ID, "run.json"), j.r)
+	return m.saveRecord(&j.r)
+}
+
+func (m *Manager) saveRecord(r *record) error {
+	r.Updated = time.Now().UTC()
+	return storage.Write(filepath.Join(m.root, r.ID, "run.json"), r)
+}
+
+// Commit the association before exposing it to Resume or starting PR work.
+// The worker may still update its result if the handoff fails.
+func (m *Manager) retainInitialAssociation(j *job, linked *DevelopmentPR, result value.Map) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	next := j.r
+	if next.DevelopmentPR == nil {
+		next.DevelopmentPR = linked
+	} else if next.DevelopmentPR.URL != linked.URL || next.DevelopmentPR.Repository != linked.Repository {
+		return errors.New("original development association changed")
+	}
+	next.Result = result
+	if err := m.saveRecord(&next); err != nil {
+		return err
+	}
+	j.r.DevelopmentPR, j.r.Updated = next.DevelopmentPR, next.Updated
+	j.r.Result = value.Clone(result).(value.Map)
+	return nil
 }
 func terminal(s string) bool { return s != "queued" && s != "running" }
 func public(r record, result bool) value.Map {
@@ -420,19 +444,7 @@ func (m *Manager) loop() {
 				var linked *DevelopmentPR
 				linked, err = m.initialDevelopmentPR(j.ctx, id, in, result)
 				if err == nil {
-					j.mu.Lock()
-					if j.r.DevelopmentPR == nil {
-						j.r.DevelopmentPR = linked
-					} else if j.r.DevelopmentPR.URL != linked.URL || j.r.DevelopmentPR.Repository != linked.Repository {
-						err = errors.New("original development association changed")
-					}
-					// Retain association and the original publication before any PR
-					// semantic work. A process death resumes this same development ID.
-					if err == nil {
-						j.r.Result = result
-						err = m.save(j)
-					}
-					j.mu.Unlock()
+					err = m.retainInitialAssociation(j, linked, result)
 					if err == nil {
 						initial = value.Clone(value.Obj(value.Obj(result["report"])["initial_publication"])).(value.Map)
 						in.LinkedPR, in.LinkedRepository = linked.URL, linked.Repository

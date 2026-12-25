@@ -709,3 +709,34 @@ func TestRetainedRunRereadDoesNotMergeOptionalHistoricalFields(t *testing.T) {
 		t.Fatal("inspection rewrote durable result", err)
 	}
 }
+
+func TestInitialAssociationSaveFailureKeepsPreviousRecord(t *testing.T) {
+	t.Parallel()
+	m := &Manager{root: t.TempDir()}
+	j := &job{r: record{ID: tasks.ID(), State: "running", Result: value.Map{"prior": true}}}
+	linked := &DevelopmentPR{URL: "https://github.com/o/r/pull/1", Repository: "github.com/o/r"}
+	initial := value.Map{"initial_publication_complete": true}
+	result := value.Map{"report": value.Map{"initial_publication": initial}}
+	path := filepath.Join(m.root, j.r.ID, "run.json")
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.retainInitialAssociation(j, linked, result); err == nil {
+		t.Fatal("save unexpectedly succeeded")
+	}
+	if j.r.DevelopmentPR != nil || j.r.Result["prior"] != true || !j.r.Updated.IsZero() {
+		t.Fatal("in-memory association exposed before durable save", j.r)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.retainInitialAssociation(j, linked, result); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := public(j.r, true)
+	initial["initial_publication_complete"] = false
+	stored := value.Obj(value.Obj(value.Obj(snapshot["result"])["report"])["initial_publication"])
+	if stored["initial_publication_complete"] != true || j.r.DevelopmentPR != linked {
+		t.Fatal("retained result aliases the mutable handoff", snapshot)
+	}
+}

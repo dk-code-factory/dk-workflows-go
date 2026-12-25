@@ -97,3 +97,21 @@ func TestSelectedSourcesBoundAmplificationEscapesAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSelectedSourceOverlapAtTraversalLimit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	w := selectedSources{ctx: ctx, root: t.TempDir(), capturer: NewContinuationResourceCapturer(ctx), selection: SelectedSources{Resources: value.Map{}, Routes: value.Map{}}}
+	w.capturer.remaining = 1
+	for range 2 {
+		if err := w.visit("missing", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.capturer.remaining != 0 || len(w.selection.Missing) != 1 {
+		t.Fatal(w.selection, w.capturer.remaining)
+	}
+	if err := w.visit("other", nil); err == nil || !strings.Contains(err.Error(), "traversal limit") {
+		t.Fatal("new path visited after exhaustion", err)
+	}
+}

@@ -604,6 +604,11 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 	}); err != nil {
 		return nil, err
 	}
+	if initial := r.Input.Development.InitialPublication; initial != nil {
+		if err := CheckInitialPublicationStop(ctx, control, id, initial); err != nil {
+			return nil, err
+		}
+	}
 	repository, upstream, err := github.RepositoryContext(ctx, r.Input.Directory, "", "", "")
 	if err != nil {
 		return nil, err

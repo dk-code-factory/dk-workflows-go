@@ -72,9 +72,12 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 	if len(ancestors) != 1 || request.ID != request.policyRoot || r.Engine.Lifecycle == nil || request.selectedFinalizer || request.Inputs["analysis_only"] == true {
 		return Outcome{ID: request.ID}, errors.New("standalone publication requires an original explicit workflow request")
 	}
-	original, err := plugin.RetainedPublicationAdmission(r.Locations, request.ID, r.Directory)
+	original, err := plugin.RetainedPublicationAdmissionContext(ctx, r.Locations, request.ID, r.Directory)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
+	}
+	if original.ManagedWorkspace && r.Workspace == nil {
+		return Outcome{ID: request.ID}, errors.New("standalone publication requires its managed workspace")
 	}
 	raw := value.Obj(request.Inputs["publication"])
 	if original.PR != r.PR || original.Skill != request.Invocation.Skill || original.Request != request.Invocation.Instructions ||

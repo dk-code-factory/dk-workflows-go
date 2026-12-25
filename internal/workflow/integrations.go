@@ -270,6 +270,17 @@ func (e *Engine) pinIntegrationGroup(ctx context.Context, parent Request, groups
 	return e.pinIntegrationSlots(ctx, ids)
 }
 
+// A changed retained plan is a workflow error even through optional stages.
+// A failure to read an unchanged integration remains local to its consumer.
+type integrationPinError struct{ error }
+
+func (e *integrationPinError) Unwrap() error { return e.error }
+
+func optionalTask(call config.Invocation, err error) bool {
+	var pin *integrationPinError
+	return !call.Required && !errors.As(err, &pin)
+}
+
 // A slot keeps its original obligations even if it was blocked before its
 // first claim. The checkpoint records only typed selectors, never remote state
 // or credentials. Existing workflows with no requirements need no extra state.
@@ -334,6 +345,9 @@ func (e *Engine) pinIntegrationSlots(ctx context.Context, slots map[string][]con
 		}
 		return nil
 	})
+	for id, failure := range failures {
+		failures[id] = &integrationPinError{failure}
+	}
 	return failures, err
 }
 

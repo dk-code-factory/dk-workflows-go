@@ -807,6 +807,9 @@ func repositoryTools(directory string, write bool, paths *[]string, admitted map
 		if args.Limit == 0 {
 			args.Limit = 1000
 		}
+		if args.Limit < 1 || args.Limit > 10000 {
+			return nil, errors.New("invalid list_files limit")
+		}
 		if published {
 			return listPublishedReviewFiles(ctx, root, request, args.Path, args.Limit)
 		}

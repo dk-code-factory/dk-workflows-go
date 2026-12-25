@@ -509,6 +509,24 @@ func (w *Workspace) verifyIdentity(ctx context.Context, r workspaceRecord) error
 	return nil
 }
 
+// VerifyCheckout checks an existing assignment without creating or recovering
+// a worktree. The caller must still check current contents at effect boundaries.
+func (w *Workspace) VerifyCheckout(ctx context.Context, directory string) error {
+	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := w.load()
+	if err != nil {
+		return err
+	}
+	if r.State != "ready" || r.Recreating || r.Directory != directory {
+		return errors.New("runtime directory differs from the ready managed checkout")
+	}
+	return w.verifyIdentity(ctx, r)
+}
+
 // Check is shared by admission, acceptance, validation, staging and publication.
 // It compares index entries as well as file bytes/modes and branch history.
 func (w *Workspace) Check(ctx context.Context, boundary string) error {

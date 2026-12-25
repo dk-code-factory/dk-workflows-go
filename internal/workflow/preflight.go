@@ -105,7 +105,7 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 				}
 				childID := fmt.Sprintf("%s/%d", graphRequest.ID, index)
 				index++
-				if err = e.preflight(Request{ID: childID, Invocation: call, Inputs: request.Inputs, Role: role, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: request.policyOrigins, development: request.development}, ancestors); err != nil {
+				if err = e.preflight(Request{ID: childID, Invocation: call, Inputs: request.Inputs, Role: role, reviewerPlanOwned: kind == "tasks", Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: request.policyOrigins, development: request.development}, ancestors); err != nil {
 					return err
 				}
 			}
