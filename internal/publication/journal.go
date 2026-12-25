@@ -110,11 +110,11 @@ func (j Journal) Load(path string) (value.Map, error) {
 				return nil, errors.New("initial publication original receipt missing or changed")
 			}
 		}
-		if status == "not_applied" && kind == "initial-draft" {
-			retired := value.Obj(m["unsent_retirement"])
-			if len(retired) != 3 || !value.Equal(retired["version"], 1) || retired["request_hash"] != m["request_hash"] || retired["reason"] != "intended head/base superseded before dispatch" || m["intent"] != nil || m["response"] != nil {
-				return nil, errors.New("initial draft retirement proof missing or changed")
-			}
+	}
+	if status == "not_applied" && (request["kind"] == "initial-draft" || request["kind"] == "ci-approve") {
+		retired := value.Obj(m["unsent_retirement"])
+		if len(retired) != 3 || !value.Equal(retired["version"], 1) || retired["request_hash"] != m["request_hash"] || retired["reason"] != "intended head/base superseded before dispatch" || m["intent"] != nil || m["response"] != nil {
+			return nil, errors.New("unsent retirement proof missing or changed")
 		}
 	}
 	argv := value.List(m["reconcile_argv"])
@@ -202,7 +202,22 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 		if kind == "ci-approve" && prior["kind"] == kind {
 			a := value.Obj(prior["approved"])
 			if value.Equal(a["run_id"], approved["run_id"]) && value.Equal(a["attempt"], approved["attempt"]) {
-				return m, nil
+				// The target dispatch lock excludes a concurrent send. Retire
+				// only a stale, unsent approval. An intent remains send-once.
+				if m["status"] == "not_applied" {
+					continue
+				}
+				if m["status"] != "prepared" || value.Equal(a["pull"], approved["pull"]) {
+					return m, nil
+				}
+				if m["intent"] != nil || m["response"] != nil || m["receipt"] != nil {
+					return nil, errors.New("fork approval may have been dispatched")
+				}
+				path := value.String(m["operation"])
+				delete(m, "operation")
+				if err := retireUnsent(path, m); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if m["status"] == "prepared" && m["request_hash"] == digest {

@@ -613,3 +613,42 @@ func TestInitialPublicationNullableEmptyBodyContract(t *testing.T) {
 		})
 	}
 }
+
+func TestInitialPublicationUsesIntegratedBaseBeforeFirstPush(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	updated := ""
+	x.f.beforeDevelop = func(r *Runtime) {
+		r.initialPublicationFault = func(phase string) error {
+			if phase == "before-prepare" {
+				reads := 0
+				x.apiMutation = func(method, path string) error {
+					if method == "GET" && path == "repos/o/r/git/ref/heads/main" {
+						reads++
+						if reads == 2 {
+							var err error
+							updated, err = initialExternalCommit(r, x.f.tip, "target.txt", "target advanced before push\n")
+							if err != nil {
+								return err
+							}
+							_, err = tasks.ControllerPush(context.Background(), r.Directory, "file://"+x.remote, updated, "refs/heads/main", x.f.tip)
+							return err
+						}
+					}
+					return nil
+				}
+			}
+			return nil
+		}
+	}
+	status, err := x.f.run(nil)
+	if err != nil || updated == "" || initialReport(status)["initial_publication_complete"] != true || x.creates != 1 {
+		t.Fatal("publication did not use the integrated target", initialReport(status), err)
+	}
+	for _, op := range x.operations(t) {
+		req := value.Obj(op["request"])
+		if value.Obj(req["expected"])["base_head"] != updated || op["status"] != "verified" {
+			t.Fatal("stale target in initial publication", req)
+		}
+	}
+}

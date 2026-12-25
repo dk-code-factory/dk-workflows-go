@@ -17,7 +17,7 @@ import (
 
 func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
+	for _, mode := range []string{"clean", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -46,6 +46,7 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 			}
 			r := &Runtime{Engine: engine, Repository: engine.Repository, PR: "https://github.com/o/r/pull/1", Directory: dir, Locations: loc}
 			reviewed, sends, jobs := 0, 0, 0
+			target := head
 			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
 			pull := func() value.Map {
 				return value.Map{"number": 1, "html_url": r.PR, "state": "open", "draft": false, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": fork}, "base": value.Map{"sha": head, "ref": "main", "repo": base}}
@@ -67,6 +68,8 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 						result["body"] = "Changed review requirements"
 					}
 					return result, nil
+				case path == "repos/o/r/git/ref/heads/main":
+					return value.Map{"object": value.Map{"sha": target}}, nil
 				case strings.Contains(path, "/git/ref/heads/"):
 					return value.Map{"object": value.Map{"sha": head}}, nil
 				case path == "graphql":
@@ -80,6 +83,9 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				case strings.HasSuffix(path, "/approve") && method == "POST":
 					sends++
 					jobs = 1
+					if mode == "new-target" {
+						return nil, errors.New("lost response")
+					}
 					return nil, nil
 				case strings.Contains(path, "/attempts/1/jobs?"):
 					list := []any{}
@@ -166,6 +172,25 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				}
 			}
 			out, err := engine.Execute(ctx, request)
+			if mode == "new-target" {
+				if err == nil || sends != 1 {
+					t.Fatal("approval did not remain pending", out, err)
+				}
+				target = strings.Repeat("c", 40)
+				evidence, err := r.beginIncomingReview(ctx, request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				evidence.evidence = "new review"
+				request.forkReview = evidence
+				for range 2 {
+					approval, err := r.approveForkCI(ctx, request)
+					if err != nil || !value.Equal(approval.Report["approved_runs"], 0) || sends != 1 {
+						t.Fatal("historical approval applied to current target", approval, err, sends)
+					}
+				}
+				return
+			}
 			if mode != "clean" {
 				if err == nil || out.Complete || sends != 0 {
 					t.Fatal("unsafe approval", mode, out, err, sends)

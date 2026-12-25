@@ -253,23 +253,24 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 	// Reconcile original intents before preparing another run. No uncertain
 	// response, delayed transition or advanced attempt can authorize a resend.
 	for _, op := range operations {
-		if op["status"] == "verified" && value.Obj(op["request"])["kind"] == "ci-approve" {
-			pull := value.Obj(value.Obj(value.Obj(op["request"])["approved"])["pull"])
-			if pull["Head"] == p.Head && pull["BaseTip"] == p.BaseTip {
-				retain(op)
+		raw := value.Obj(op["request"])
+		if raw["kind"] != "ci-approve" {
+			if op["status"] == "pending" {
+				return Outcome{}, errors.New("pending publication requires reconciliation before fork CI approval")
 			}
-		}
-		if op["status"] != "pending" {
 			continue
 		}
-		if value.Obj(op["request"])["kind"] != "ci-approve" {
-			return Outcome{}, errors.New("pending publication requires reconciliation before fork CI approval")
+		result := op
+		if op["status"] == "pending" {
+			result, err = journal.Execute(ctx, value.String(op["operation"]), publication.ForkCI{API: r.API, ReconcileOnly: true}, true)
+			if err != nil {
+				return Outcome{ID: request.ID, Report: value.Map{"operations": completed}}, err
+			}
 		}
-		result, err := journal.Execute(ctx, value.String(op["operation"]), publication.ForkCI{API: r.API, ReconcileOnly: true}, true)
-		if err != nil {
-			return Outcome{ID: request.ID, Report: value.Map{"operations": completed}}, err
+		pull := value.Obj(value.Obj(raw["approved"])["pull"])
+		if result["status"] == "verified" && pull["Head"] == p.Head && pull["BaseTip"] == p.BaseTip {
+			retain(result)
 		}
-		retain(result)
 	}
 	if err := ready(ctx); err != nil {
 		return Outcome{}, err
@@ -282,22 +283,11 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		identity := p
 		identity.Title, identity.Body = "", ""
 		approved := value.Map{"pull": value.Clone(identity), "run_id": gate["id"], "attempt": gate["attempt"], "repository_id": gate["repository_id"], "head_repository_id": gate["head_repository_id"]}
-		var operation string
-		for _, op := range operations {
-			raw := value.Obj(op["request"])
-			a := value.Obj(raw["approved"])
-			if raw["kind"] == "ci-approve" && value.Equal(a["run_id"], gate["id"]) && value.Equal(a["attempt"], gate["attempt"]) {
-				operation = value.String(op["operation"])
-				break
-			}
+		op, err := journal.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": e.evidence}, approved)
+		if err != nil {
+			return Outcome{}, err
 		}
-		if operation == "" {
-			op, err := journal.Prepare(ctx, "ci-approve", p.URL, value.Map{"review": e.evidence}, approved)
-			if err != nil {
-				return Outcome{}, err
-			}
-			operation = value.String(op["operation"])
-		}
+		operation := value.String(op["operation"])
 		result, err := journal.Execute(ctx, operation, publisher, false)
 		if err != nil {
 			return Outcome{ID: request.ID, Report: value.Map{"operations": completed}}, err
