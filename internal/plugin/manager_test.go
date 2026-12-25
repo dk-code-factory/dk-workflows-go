@@ -600,6 +600,27 @@ func TestResumeActiveTerminalCICannotReturnHistoricalReadiness(t *testing.T) {
 	j.cancel()
 }
 
+func TestReadinessDuringContinuationIsHistorical(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"queued", "running", "interrupted", "canceled", "failed", "blocked"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			original := value.Map{"complete": true, "report": value.Map{"ready": true, "readiness": value.Map{"receipt": value.Map{"head": "old"}}}}
+			r := record{State: state, Input: Input{Development: &DevelopmentOptions{ManageReadiness: true}}, DevelopmentPR: &DevelopmentPR{}, Result: original}
+			view := public(r, true)
+			(&Manager{}).observeDevelopmentReadyStatus(context.Background(), r, view)
+			result := value.Obj(view["result"])
+			report := value.Obj(result["report"])
+			if result["complete"] != false || report["ready"] != nil || report["ready_at_completion"] != true || value.Obj(value.Obj(report["readiness"])["receipt"])["head"] != "old" {
+				t.Fatal("prior readiness was not presented as history", view)
+			}
+			if original["complete"] != true || value.Obj(original["report"])["ready"] != true {
+				t.Fatal("status changed retained result")
+			}
+		})
+	}
+}
+
 func TestRetainedJSONNumbersPreserveNewPrecisionAndLegacyIdentity(t *testing.T) {
 	t.Parallel()
 	for _, precise := range []bool{false, true} {
