@@ -881,3 +881,22 @@ func TestCommitActionPreservesIntermediateOnlyPaths(t *testing.T) {
 		t.Fatal("intermediate effects lost", action, err)
 	}
 }
+
+func TestCommitRewriteSkipsUnchangedTrackedEndpoint(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, _, request := integrationRuntime(t)
+	r.PR = ""
+	before, err := r.Workspace.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := gitstate.CommitPlan{Before: before, Base: before.Head, Paths: []string{"a"}, RewriteGroups: []gitstate.RewriteGroup{
+		{Changes: []gitstate.RewriteChange{{Path: "a", Delete: true}}},
+		{Changes: []gitstate.RewriteChange{{Path: "a", Content: "a\n", Mode: 0644}}},
+	}}
+	_, action, err := r.commitAction(ctx, request, gitstate.CommitScope{Task: request.ID + "/commit-preparation"}, plan, "commit")
+	if err != nil || action.Validate() != nil || len(action.Changes) != 0 || len(action.Steps) != 2 || len(action.Steps[0]) != 1 || action.Steps[0][0].Kind != "delete" || len(action.Steps[1]) != 1 || action.Steps[1][0].Kind != "add" {
+		t.Fatal("unchanged endpoint gained a modification or lost its steps", action, err)
+	}
+}
