@@ -432,6 +432,16 @@ func TestInitialPublicationTargetMovementAfterRetainedPush(t *testing.T) {
 					if err != nil {
 						return err
 					}
+					// This upstream message exceeds the controller's own commit limit.
+					// Reopening must only validate each originally approved series.
+					tree, err := gitstate.Resolve(context.Background(), r.Directory, external, "tree")
+					if err != nil {
+						return err
+					}
+					external, err = tasks.ControllerCommitTree(context.Background(), r.Directory, tree, x.f.tip, strings.Repeat("external ", 60)+"\n", value.Map{"name": "External Author", "email": "external@example.invalid", "date": "2026-12-16T00:00:00Z"})
+					if err != nil {
+						return err
+					}
 					if _, err = tasks.ControllerPush(context.Background(), r.Directory, "file://"+x.remote, external, "refs/heads/main", x.f.tip); err != nil {
 						return err
 					}
