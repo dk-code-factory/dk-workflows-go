@@ -244,3 +244,32 @@ func TestMCPResponseEventDoesNotWaitForStreamClose(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGitHubUsesCanonicalRepositoryScope(t *testing.T) {
+	t.Parallel()
+	b := Broker{GitHub: fixtureGitHub(func(_ context.Context, method, route string, _ value.Map) (any, error) {
+		switch route {
+		case "user":
+			return value.Map{"id": 7}, nil
+		case "repos/o/r":
+			return value.Map{"id": 42, "html_url": "https://github.com/o/r", "full_name": "o/r"}, nil
+		default:
+			t.Fatal(method, route)
+			return nil, nil
+		}
+	})}
+	r := config.IntegrationRequirement{Provider: "github", Connection: "repository", Operation: "repository", Scope: "o/r"}
+	var original Observation
+	for _, repository := range []string{"github.com/o/r", "remote:github.com/o/r", "github.com/o/r.git", "remote:github.com/O/R.git"} {
+		b.Repository = repository
+		got, err := b.Observe(t.Context(), r, "reviewer")
+		if err != nil || original.Identity != "" && got != original {
+			t.Fatal(repository, got, err)
+		}
+		original = got
+	}
+	r.Scope = "o/other"
+	if _, err := b.Observe(t.Context(), r, "reviewer"); statusOf(err) != Denied {
+		t.Fatal("cross-repository scope admitted", err)
+	}
+}
