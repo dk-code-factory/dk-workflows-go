@@ -688,6 +688,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 		// A moved current head cannot erase its native effect. The ordinary
 		// postcheck still blocks completion until integration is published.
 		p.path = value.String(draft["operation"])
+		p.base = pin.Pull.BaseTip
 		p.reconcileCreate = true
 		_, reconcileErr := journal.Execute(ctx, p.path, p, true)
 		p.reconcileCreate = false
