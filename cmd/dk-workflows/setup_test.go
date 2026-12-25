@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,7 +72,7 @@ func TestConfigurationCLIAdmissionAndReadOnlySetup(t *testing.T) {
 func TestConfigurationPluginAdmissionConsumesOriginalRequestAndSetup(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	loc := storage.Locations{Home: t.TempDir()}
 	directory := t.TempDir()
 	if _, err := tasks.Git(ctx, directory, "init"); err != nil {
@@ -84,28 +83,7 @@ func TestConfigurationPluginAdmissionConsumesOriginalRequestAndSetup(t *testing.
 		t.Fatal(err)
 	}
 	runtime := filepath.Join(t.TempDir(), "uninstalled")
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		var diag bytes.Buffer
-		err := pluginCommand(ctx, []string{"serve", "--runtime", runtime}, inR, outW, &diag, loc)
-		_ = outW.Close()
-		done <- err
-	}()
-	t.Cleanup(func() {
-		_ = inW.Close()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("plugin did not stop")
-		}
-		_ = outR.Close()
-	})
-	encoder, decoder := json.NewEncoder(inW), json.NewDecoder(outR)
+	encoder, decoder, _ := pluginTestSession(t, ctx, loc, runtime)
 	sequence := 0
 	call := func(method string, params any) value.Map {
 		t.Helper()
