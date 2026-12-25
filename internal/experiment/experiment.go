@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
@@ -44,14 +45,29 @@ func (a *ReadOnlyAPI) Call(ctx context.Context, method, path string, body value.
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
-	args = append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmdArgs := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)
+	cmd := exec.CommandContext(ctx, "git", cmdArgs...)
 	cmd.Dir = dir
 	b, e := cmd.Output()
 	if e != nil {
-		return "", fmt.Errorf("git %s: %w", args[len(args)-1], e)
+		return string(b), fmt.Errorf("git %s: %w", strings.Join(args, " "), e)
 	}
 	return string(b), nil
+}
+
+func snapshotPaths(ctx context.Context, root, source, base, head string) ([]string, error) {
+	names, err := git(ctx, root, "--git-dir="+source, "diff", "--name-only", "-z", base, head)
+	if err != nil {
+		return nil, err
+	}
+	// JSON would replace invalid bytes and could authorize a different path.
+	if !utf8.ValidString(names) {
+		return nil, errors.New("changed paths must be valid UTF-8")
+	}
+	if names == "" {
+		return []string{}, nil
+	}
+	return strings.Split(strings.TrimSuffix(names, "\x00"), "\x00"), nil
 }
 
 // Prepare retains all paginated feedback and the full merge-base diff. Existing
@@ -121,7 +137,7 @@ func collectSnapshot(ctx context.Context, root, repository string, number int, p
 	if e != nil {
 		return e
 	}
-	names, e := git(ctx, root, "--git-dir="+source, "diff", "--name-only", strings.TrimSpace(merge), p.Head)
+	paths, e := snapshotPaths(ctx, root, source, strings.TrimSpace(merge), p.Head)
 	if e != nil {
 		return e
 	}
@@ -140,7 +156,7 @@ func collectSnapshot(ctx context.Context, root, repository string, number int, p
 	if fresh.Head != p.Head || fresh.Base != p.Base || fresh.BaseTip != p.BaseTip {
 		return errors.New("PR moved while snapshotting")
 	}
-	snapshot := value.Map{"pr": p, "number": number, "repository": repository, "route": route, "account_id": account, "author_id": p.AuthorID, "head": p.Head, "base": p.Base, "merge_base": strings.TrimSpace(merge), "target": p.BaseTip, "title": p.Title, "body": p.Body, "files": files, "changed_paths": strings.Split(strings.TrimSpace(names), "\n"), "diff": diff, "conversation": conversation, "guidance": guidance, "collected_at": time.Now().UTC(), "remote_requests": api.Calls, "remote_mutations": 0}
+	snapshot := value.Map{"pr": p, "number": number, "repository": repository, "route": route, "account_id": account, "author_id": p.AuthorID, "head": p.Head, "base": p.Base, "merge_base": strings.TrimSpace(merge), "target": p.BaseTip, "title": p.Title, "body": p.Body, "files": files, "changed_paths": paths, "diff": diff, "conversation": conversation, "guidance": guidance, "collected_at": time.Now().UTC(), "remote_requests": api.Calls, "remote_mutations": 0}
 	snapshot["fingerprint"] = value.MustDigest(snapshot)
 	return storage.Write(path, snapshot)
 }
@@ -349,19 +365,28 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 				}
 			}
 			result.Tools = append(result.Tools, row)
-			saveErr := storage.Write(filepath.Join(cell, "tools.json"), result.Tools)
+			path := filepath.Join(cell, "tools.json")
+			err := storage.Write(path, result.Tools)
 			mu.Unlock()
-			if saveErr != nil {
-				return nil, saveErr
-			}
 			budget := 18
 			if o.Paged {
 				budget = 40
 			}
-			if calls >= budget {
-				return nil, errors.New("stage tool budget exhausted; report limitations and finish")
+			var output any
+			if err == nil {
+				if calls >= budget {
+					err = errors.New("stage tool budget exhausted; report limitations and finish")
+				} else {
+					output, err = fn(c, b)
+				}
 			}
-			return fn(c, b)
+			if err != nil && o.Paged && name == "read_evidence" {
+				mu.Lock()
+				row["rejected"] = true
+				err = errors.Join(err, storage.Write(path, result.Tools))
+				mu.Unlock()
+			}
+			return output, err
 		}
 	}
 	worker.Tools = func(r workflow.Request) ([]agents.Tool, error) {
@@ -496,7 +521,7 @@ func Execute(ctx context.Context, o Options) (result Run, err error) {
 			}
 			return value.Map{"complete": true, "outcome": out, "next": following}, nil
 		}}
-		coordinator := &workflow.SDKWorker{Provider: agents.Provider(o.Provider), Backend: runtime, Directory: checkout, Config: loader, Tools: func(workflow.Request) ([]agents.Tool, error) {
+		coordinator := &workflow.SDKWorker{Provider: agents.Provider(o.Provider), Model: o.Model, Backend: runtime, Directory: checkout, Config: loader, Tools: func(workflow.Request) ([]agents.Tool, error) {
 			return []agents.Tool{{Name: runStage.Name, Description: runStage.Description, InputSchema: runStage.InputSchema, Execute: logTool("coordinator", runStage.Name, runStage.Execute)}}, nil
 		}, OnResult: saveReceipt, OnEvent: toolAttempts.observe}
 		plan := strings.Join(stages, ", ")

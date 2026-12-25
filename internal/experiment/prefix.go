@@ -181,6 +181,9 @@ func loadPrefix(options Options, snapshot value.Map) (*importedPrefix, error) {
 		switch tool["name"] {
 		case "read_file", "list_files", "search_file":
 		case "read_evidence":
+			if tool["rejected"] == true {
+				continue
+			}
 			args := value.Obj(tool["input"])
 			page, present := args["page"]
 			if !present {
