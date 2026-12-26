@@ -3,13 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -99,33 +96,8 @@ func TestRunUsesRetainedWorkspaceAndRejectsSourceDirectory(t *testing.T) {
 func managedPluginSession(t *testing.T, loc storage.Locations, runtimeDir string) (func(string, any) value.Map, func()) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		var diagnostics bytes.Buffer
-		err := pluginCommand(ctx, []string{"serve", "--runtime", runtimeDir}, inR, outW, &diagnostics, loc)
-		_ = outW.Close()
-		done <- err
-	}()
-	var once sync.Once
-	stop := func() {
-		once.Do(func() {
-			_ = inW.Close()
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Error(err)
-				}
-			case <-time.After(15 * time.Second):
-				t.Error("managed plugin session did not stop")
-			}
-			cancel()
-			_ = outR.Close()
-		})
-	}
-	t.Cleanup(stop)
-	encoder, decoder := json.NewEncoder(inW), json.NewDecoder(outR)
+	t.Cleanup(cancel)
+	encoder, decoder, stop := pluginTestSession(t, ctx, loc, runtimeDir)
 	call := func(id, method string, params any) value.Map {
 		t.Helper()
 		request := value.Map{"jsonrpc": "2.0", "method": method, "params": params}

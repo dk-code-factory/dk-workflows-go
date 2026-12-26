@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -73,23 +74,23 @@ func TestDecisionPolicyCLIStructuredAdmissionAndUnknownEvidence(t *testing.T) {
 	}
 }
 
-type policyCLIExit struct {
+type cliExit struct {
 	err         error
 	diagnostics string
 }
-type policyCLITransport struct {
+type cliTransport struct {
 	input  *io.PipeWriter
 	output *io.PipeReader
 	cancel context.CancelFunc
 	done   chan struct{}
-	exit   policyCLIExit // read only after done closes
+	exit   cliExit // read only after done closes
 }
 
-func policyCLIStart(parent context.Context, run func(context.Context, io.Reader, io.Writer, io.Writer) error) *policyCLITransport {
+func startCLITransport(parent context.Context, run func(context.Context, io.Reader, io.Writer, io.Writer) error) *cliTransport {
 	ctx, cancel := context.WithCancel(parent)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	c := &policyCLITransport{input: inW, output: outR, cancel: cancel, done: make(chan struct{})}
+	c := &cliTransport{input: inW, output: outR, cancel: cancel, done: make(chan struct{})}
 	// io.Pipe writes do not observe context. These unblockers also cover exits
 	// before plugin.New/Serve install their normal scanner and close defers.
 	stopClose := context.AfterFunc(ctx, func() {
@@ -100,7 +101,7 @@ func policyCLIStart(parent context.Context, run func(context.Context, io.Reader,
 		defer stopClose()
 		var diagnostics bytes.Buffer
 		err := run(ctx, inR, outW, &diagnostics)
-		c.exit = policyCLIExit{err: err, diagnostics: diagnostics.String()}
+		c.exit = cliExit{err: err, diagnostics: diagnostics.String()}
 		transportErr := err
 		if c.exit.diagnostics != "" {
 			transportErr = errors.Join(err, fmt.Errorf("plugin diagnostics: %s", c.exit.diagnostics))
@@ -111,7 +112,7 @@ func policyCLIStart(parent context.Context, run func(context.Context, io.Reader,
 	}()
 	return c
 }
-func (c *policyCLITransport) close() policyCLIExit {
+func (c *cliTransport) close() cliExit {
 	_ = c.input.Close()
 	// Let normal EOF drain first; cancellation remains an independent unblocker
 	// for a server that cannot finish its normal input/shutdown path.
@@ -126,8 +127,22 @@ func (c *policyCLITransport) close() policyCLIExit {
 	case <-c.done:
 		return c.exit
 	case <-time.After(10 * time.Second):
-		return policyCLIExit{err: errors.New("server did not stop within fixture shutdown bound")}
+		return cliExit{err: errors.New("server did not stop within fixture shutdown bound")}
 	}
+}
+
+func pluginTestSession(t *testing.T, ctx context.Context, loc storage.Locations, runtime string) (*json.Encoder, *json.Decoder, func()) {
+	t.Helper()
+	transport := startCLITransport(ctx, func(ctx context.Context, input io.Reader, output, diagnostics io.Writer) error {
+		return pluginCommand(ctx, []string{"serve", "--runtime", runtime}, input, output, diagnostics, loc)
+	})
+	stop := sync.OnceFunc(func() {
+		if exit := transport.close(); exit.err != nil {
+			t.Error(exit.err, exit.diagnostics)
+		}
+	})
+	t.Cleanup(stop)
+	return json.NewEncoder(transport.input), json.NewDecoder(transport.output), stop
 }
 
 func TestDecisionPolicyCLITransportUnblocksEarlyFailureAndCancellation(t *testing.T) {
@@ -149,7 +164,7 @@ func TestDecisionPolicyCLITransportUnblocksEarlyFailureAndCancellation(t *testin
 			} else if failure == "flag-diagnostics" {
 				args = append(args, "--unknown-policy-fixture-flag")
 			}
-			c := policyCLIStart(ctx, func(ctx context.Context, input io.Reader, output, diagnostics io.Writer) error {
+			c := startCLITransport(ctx, func(ctx context.Context, input io.Reader, output, diagnostics io.Writer) error {
 				if failure == "cancellation-before-read" {
 					<-ctx.Done()
 					return ctx.Err()
@@ -194,15 +209,7 @@ func TestDecisionPolicyPluginForwardsRetainedProfileToCLIAndAnswers(t *testing.T
 	loc := storage.Locations{Home: t.TempDir()}
 	checkout := t.TempDir()
 	runtime := filepath.Join(t.TempDir(), "not-installed")
-	transport := policyCLIStart(ctx, func(ctx context.Context, input io.Reader, output, diagnostics io.Writer) error {
-		return pluginCommand(ctx, []string{"serve", "--runtime", runtime}, input, output, diagnostics, loc)
-	})
-	t.Cleanup(func() {
-		if exit := transport.close(); exit.err != nil {
-			t.Error(exit.err, exit.diagnostics)
-		}
-	})
-	encoder, decoder := json.NewEncoder(transport.input), json.NewDecoder(transport.output)
+	encoder, decoder, _ := pluginTestSession(t, ctx, loc, runtime)
 	counter := 0
 	rpc := func(method string, params any) value.Map {
 		t.Helper()
