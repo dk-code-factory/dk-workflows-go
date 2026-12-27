@@ -57,8 +57,11 @@ func TestDiscoveryBindsLocalQuestionReferenceToPersistedDecision(t *testing.T) {
 		case "plan-areas":
 			return value.Map{"areas": []Area{}}, nil
 		case "discover":
-			return value.Map{"candidates": []Decision{proposal}, "boundaries": []Question{question}}, nil
+			return value.Map{"candidates": []Decision{proposal, proposal}, "boundaries": []Question{question, question}}, nil
 		case "origins":
+			if d := input["decision"].(Decision); d.Revision != 1 || d.Status != "provisional" {
+				t.Fatal("repeat proposal created a stale revision", d)
+			}
 			return value.Map{"sources": []any{}}, nil
 		case "verify":
 			return value.Map{"supported": true, "explanation": "Checked the fixture source.", "execution_evidence": "independent-fixture-receipt"}, nil
@@ -99,5 +102,35 @@ func TestDiscoveryRejectsAliasThatShadowsCatalogDecision(t *testing.T) {
 	}
 	if _, _, err := BindDiscoveryReport(existing, "fixture-interval", report); err == nil || !strings.Contains(err.Error(), "ambiguous decision reference") {
 		t.Fatal("local label stole an existing decision reference", err)
+	}
+}
+
+func TestDiscoveryRejectsConflictingDuplicateBeforeRecording(t *testing.T) {
+	t.Parallel()
+	first := decision("same", scoped("src"))
+	second := first
+	second.Rationale = "A different reason"
+	report := value.Map{"candidates": []Decision{first, second}}
+	if _, _, err := BindDiscoveryReport(Catalog{}, "interval", report); err == nil || !strings.Contains(err.Error(), "conflicting discovery candidates") {
+		t.Fatal("candidate identity collision ignored", err)
+	}
+}
+
+func TestRepeatedQuestionKeepsSourcedSettlement(t *testing.T) {
+	t.Parallel()
+	q := Question{Kind: "contradiction", Text: "Which selection?", Decisions: []string{"first"}, Proofs: []string{"proof"}}
+	c := Catalog{}
+	id := retainQuestion(&c, "", "maintenance-one", q)
+	stored := &c.Coverage.Questions[0]
+	stored.Disposition = "sourced_revision"
+	stored.Proofs = append(stored.Proofs, "decision:second")
+	if got := retainQuestion(&c, "", id, q); got != id || len(c.Coverage.Questions) != 1 || c.Coverage.Questions[0].Disposition != "sourced_revision" {
+		t.Fatal("replay reopened a settled question", c.Coverage.Questions)
+	}
+	q.Proofs = nil
+	distinct := retainQuestion(&c, "", id, q)
+	q.Proofs = []string{}
+	if got := retainQuestion(&c, "", id, q); got != distinct || len(c.Coverage.Questions) != 2 {
+		t.Fatal("empty proof list generated another question", c.Coverage.Questions)
 	}
 }

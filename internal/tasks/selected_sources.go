@@ -110,11 +110,11 @@ func (w *selectedSources) visit(logical string, ancestors map[string]bool) error
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	if w.capturer.remaining <= 0 || len(ancestors) >= resourceDepthLimit {
-		return errors.New("resource traversal limit exceeded")
-	}
 	if _, seen := w.selection.Resources[logical]; seen {
 		return nil
+	}
+	if w.capturer.remaining <= 0 || len(ancestors) >= resourceDepthLimit {
+		return errors.New("resource traversal limit exceeded")
 	}
 	full := filepath.Join(w.root, filepath.FromSlash(logical))
 	own, err := os.Lstat(full)

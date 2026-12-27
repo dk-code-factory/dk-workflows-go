@@ -137,7 +137,7 @@ func TestActionGateRuntimePostAuthorityIsDurablyUncertain(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, runErr := runValidation(validationTool(t, tools, "run_validation"), op.ID)
-			store, err := b.executionStore()
+			store, err := tasks.New(b.Config.Locations, b.Repository, r.PR, b.Directory)
 			if err != nil {
 				t.Fatal(err)
 			}

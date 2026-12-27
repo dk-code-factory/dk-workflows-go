@@ -107,7 +107,7 @@ func checkSemanticOptions(skill string, m value.Map) error {
 		for _, raw := range value.List(m["personal_accounts"]) {
 			account := value.Obj(raw)
 			account["host"] = strings.ToLower(value.String(account["host"]))
-			key := value.MustDigest([]any{account["host"], account["id"]})
+			key := value.MustDigest([]any{account["host"], value.Int(account["id"])})
 			if seen[key] {
 				return errors.New("personal accounts must be unique per host/account")
 			}

@@ -19,7 +19,7 @@ func DevelopmentSetupBlocksWork(ctx context.Context) bool {
 // Status reports a retained result only as last verified. An owning resume
 // revalidates the selected review/validation evidence and can redraft.
 func (m *Manager) observeDevelopmentReadyStatus(ctx context.Context, r record, result value.Map) {
-	if r.Input.Development == nil || !r.Input.Development.ManageReadiness || r.DevelopmentPR == nil || r.State != "succeeded" {
+	if r.Input.Development == nil || !r.Input.Development.ManageReadiness || r.DevelopmentPR == nil {
 		return
 	}
 	out := value.Obj(result["result"])
@@ -32,6 +32,12 @@ func (m *Manager) observeDevelopmentReadyStatus(ctx context.Context, r record, r
 	projected := value.Obj(value.Obj(result["result"])["report"])
 	projected["ready_at_completion"] = true
 	projected["ready"] = nil
+	// A continuation keeps its previous result for recovery. Until it has
+	// completed, the original receipt describes only the earlier iteration.
+	if r.State != "succeeded" {
+		value.Obj(result["result"])["complete"] = false
+		return
+	}
 	prior := value.Obj(ready["receipt"])
 	checked, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

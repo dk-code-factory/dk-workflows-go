@@ -264,6 +264,10 @@ allowances stay retained; CI observation does not restart CI or reset deadlines.
 Previously successful check identities must remain present and passing; the
 controller validates their original outcome references across failed observations
 so a disappeared check cannot be hidden by unrelated passing checks.
+Check runs retain the app ID, workflow when available and name across reruns.
+Commit statuses use their context. Version 2 round keys recover older producer
+identities from the last retained poll. An absent original leaves the upgrade
+blocked and preserves the observation window and ownership.
 
 Only controller-owned CI dependency evidence omits elapsed/remaining polling
 counters. The immutable observation output retains them; head, check identity,

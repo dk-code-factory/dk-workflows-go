@@ -447,7 +447,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 				return err
 			}
 		}
-		if entry["go_completion"] != nil && !o.Refresh {
+		if entry["claim"] == nil && entry["go_completion"] != nil && !o.Refresh {
 			checks, err := s.completion(entry)
 			if err != nil {
 				return err
@@ -874,6 +874,10 @@ func (s *Store) ValidateOriginal(key string, reference value.Map, expected ...st
 		return err
 	}
 	entry := value.Obj(value.Obj(m["entries"])[key])
+	return s.validateOriginal(entry, reference, expected...)
+}
+
+func (s *Store) validateOriginal(entry, reference value.Map, expected ...string) error {
 	if entry["checklist"] != nil || entry["invalidated"] != nil {
 		return errors.New("retained recovery obligations block original acceptance")
 	}

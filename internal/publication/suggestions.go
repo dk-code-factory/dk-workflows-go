@@ -314,11 +314,11 @@ func (p SuggestionPublisher) Send(ctx context.Context, operation value.Map) (any
 	}
 	request, expected, err := suggestionRecord(operation)
 	if err != nil {
-		return nil, err
+		return nil, BeforeDispatch(err)
 	}
 	// Also protect direct adapter callers; the journal rechecks before pending.
 	if err = p.Check(ctx, operation, false); err != nil {
-		return nil, err
+		return nil, BeforeDispatch(err)
 	}
 	additions := []any{}
 	for _, item := range value.List(request["changes"]) {
@@ -438,7 +438,11 @@ func NativeSuggestionChange(source github.Suggestion, before string) (value.Map,
 	}
 	replacement := *source.Replacement
 	ending := "\n"
-	if strings.HasSuffix(lines[source.Line-1], "\r\n") {
+	sample := lines[source.Line-1]
+	if !strings.HasSuffix(sample, "\n") && source.Line > 1 {
+		sample = lines[source.Line-2]
+	}
+	if strings.HasSuffix(sample, "\r\n") {
 		ending = "\r\n"
 		replacement = strings.ReplaceAll(replacement, "\n", ending)
 	}

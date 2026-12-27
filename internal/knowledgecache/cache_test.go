@@ -319,3 +319,54 @@ func TestCacheGuardRejectsChangedDerivedEvidence(t *testing.T) {
 		t.Fatal("ingestion accepted another projection", err)
 	}
 }
+
+func TestProjectionRetentionFitsSharedStore(t *testing.T) {
+	t.Parallel()
+	d, err := Describe("github.com/o/r", selectedKnowledge("Original"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := d.spec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := spec.Retention
+	if p == nil || p.Budget.MaxBytes <= 0 || p.Budget.MaxBytes >= 64<<20 || p.Snapshots.Eviction != data.LeastRecentlyUsed || p.Snapshots.KeepLast < 1 || p.History.DecisionTTL <= 0 || p.Sources.UnreferencedTTL <= 0 {
+		t.Fatal("derived builds must be evictable before the shared store fills", p)
+	}
+}
+
+func TestOpenReaderRetriesOnlyInterruptedSharedBuild(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		failure   error
+		cancel    bool
+		wantCalls int
+	}{
+		{"interrupted", data.ErrInterrupted, false, 2},
+		{"cancelled", data.ErrInterrupted, true, 1},
+		{"invalid", data.ErrInvalidRecord, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			k := key{Repository: "github.com/o/r", Projection: "original"}
+			_, err := openReader(ctx, func(_ context.Context, o data.AccessOptions) (*data.Access[key, entry], error) {
+				calls++
+				if !value.Equal(o.Scope, scope(k)) || o.Consistency != data.Pinned || o.Freshness != data.RequireCurrent {
+					t.Fatal("changed reader scope or freshness", o)
+				}
+				if tc.cancel {
+					cancel()
+				}
+				return nil, tc.failure
+			}, k)
+			if !errors.Is(err, tc.failure) || tc.wantCalls != calls {
+				t.Fatal("unexpected retry or lost error", calls, err)
+			}
+		})
+	}
+}

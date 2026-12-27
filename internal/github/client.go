@@ -114,6 +114,9 @@ type nativeAPIOutput struct {
 	count  int64
 	digest hash.Hash
 	limit  int
+	// Only prefix-only reads may stop early. Recorded calls and log tails
+	// need byte counts and digests for the entire stream.
+	stop context.CancelFunc
 }
 
 // Initial bodies can expand sixfold in JSON, and API responses include metadata.
@@ -151,13 +154,18 @@ func retainNativeAPIOutput(result value.Map, field string, raw []byte) error {
 
 func (b *nativeAPIOutput) Write(data []byte) (int, error) {
 	b.count += int64(len(data))
-	_, _ = b.digest.Write(data)
+	if b.digest != nil {
+		_, _ = b.digest.Write(data)
+	}
 	remaining := b.limit - len(b.prefix)
 	if remaining > len(data) {
 		remaining = len(data)
 	}
 	if remaining > 0 {
 		b.prefix = append(b.prefix, data[:remaining]...)
+	}
+	if b.stop != nil && b.count > int64(b.limit) {
+		b.stop()
 	}
 	return len(data), nil
 }

@@ -242,16 +242,20 @@ func (e *Engine) pinStandaloneReviewers(ctx context.Context, request Request, gr
 	return len(missing) > 0, err
 }
 
+func reviewerPhaseScope(request Request, phase string) string {
+	if request.reviewerPlanOwned && !request.Invocation.Required {
+		return "optional_" + phase
+	}
+	return phase
+}
+
 func (e *Engine) selectRetainedReviewers(ctx context.Context, request Request, phase string, groups [][]config.Invocation) (Request, [][]config.Invocation, []Outcome, error) {
 	owner := request.reviewerOwner
 	if owner == "" {
 		owner = request.ID
 	}
 	slots := collectReviewerSlots(request.ID, phase, request.Binding, groups)
-	scope := phase
-	if request.reviewerPlanOwned && !request.Invocation.Required {
-		scope = "optional_" + phase
-	}
+	scope := reviewerPhaseScope(request, phase)
 	missing, blocked, err := e.pinRequiredReviewers(ctx, owner, scope,
 		map[string]map[string]string{scope: slots.ids}, map[string]map[string]bool{scope: slots.required})
 	if err != nil {
@@ -283,7 +287,7 @@ func (e *Engine) retainedReviewerDependencyGraph(request Request, groups [][]con
 		if err != nil {
 			return err
 		}
-		scope := request.ID + "/each_cycle"
+		scope := request.ID + "/" + reviewerPhaseScope(request, "each_cycle")
 		missing, blocked, err = reconcileReviewerSlots(record, scope, slots.ids, slots.required)
 		return err
 	})

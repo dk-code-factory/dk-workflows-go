@@ -59,6 +59,7 @@ func TestDismissalRecoveryNeverResends(t *testing.T) {
 			if lost && err == nil || !lost && err != nil {
 				t.Fatal(result, err)
 			}
+			input["head"] = nil
 			result, err = actions.Execute(ctx, "dismiss", suggestionPR, input)
 			if err != nil || result["status"] != "verified" || value.Obj(result["receipt"])["dismissed"] != true || value.Obj(result["receipt"])["resolution_note_verified"] != false || w.writes != 1 || f.writes != 0 {
 				t.Fatal(result, err, w.writes)
@@ -105,5 +106,47 @@ func TestDismissalPolicyIsExplicitOptIn(t *testing.T) {
 	}
 	if err := SuggestionCIValidation(l, "github.com/o/r", "", nil)(context.Background(), value.Map{"validation": "ci"}); err == nil {
 		t.Fatal("saved local validation bypassed")
+	}
+}
+
+func TestSuggestionDispatchRefusalLeavesNoPendingIntent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, kind := range []string{"commit-suggestion", "dismiss-suggestion"} {
+		f, j := newSuggestionFixture(), journal(t)
+		p := f.publisher()
+		web := newFinding()
+		var path string
+		if kind == "commit-suggestion" {
+			p, path = prepareSuggestion(t, f, j, true)
+		} else {
+			p.Web = web
+			snapshot, err := p.InspectSuggestion(ctx, suggestionPR, 4902140698)
+			if err != nil {
+				t.Fatal(err)
+			}
+			op, err := (SuggestionActions{Publisher: p, Journal: j}).Execute(ctx, "prepare-dismiss", suggestionPR, value.Map{"comment_id": 4902140698, "reason": "Reviewed.", "source_hash": snapshot["source_hash"]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path = value.String(op["operation"])
+		}
+		p.Authorize = func(context.Context, string, value.Map) error {
+			op, err := j.Load(path)
+			if err != nil {
+				return err
+			}
+			if op["status"] == "pending" {
+				return errors.New("permission changed before dispatch")
+			}
+			return nil
+		}
+		if _, err := j.Execute(ctx, path, p, false); err == nil {
+			t.Fatal("permission change ignored")
+		}
+		op, err := j.Load(path)
+		if err != nil || op["status"] != "not_applied" || op["pre_dispatch_stop"] != op["request_hash"] || f.writes != 0 || web.writes != 0 {
+			t.Fatal("local refusal left uncertain effect", kind, op, err)
+		}
 	}
 }

@@ -35,12 +35,19 @@ func BindDiscoveryReport(c Catalog, intervalID string, report value.Map) ([]Deci
 		}
 	}
 	aliases := make(map[string]string, len(proposed))
-	assigned := make(map[string]bool, len(proposed))
-	for n := range proposed {
-		d := &proposed[n]
+	assigned := make(map[string]int, len(proposed))
+	unique := proposed[:0]
+	for _, d := range proposed {
 		label := d.ID
 		d.ID = "d-" + value.MustDigest([]any{intervalID, label, d.Constraint})[:24]
-		assigned[d.ID] = true
+		if index, ok := assigned[d.ID]; ok {
+			if !value.Equal(unique[index], d) {
+				return nil, nil, fmt.Errorf("conflicting discovery candidates for %q", label)
+			}
+			continue
+		}
+		assigned[d.ID] = len(unique)
+		unique = append(unique, d)
 		if label != "" {
 			if _, duplicate := aliases[label]; duplicate {
 				aliases[label] = ""
@@ -50,7 +57,8 @@ func BindDiscoveryReport(c Catalog, intervalID string, report value.Map) ([]Deci
 		}
 	}
 	resolve := func(ref string) (string, error) {
-		canonical := assigned[ref] || len(c.Decisions[ref]) > 0
+		_, localID := assigned[ref]
+		canonical := localID || len(c.Decisions[ref]) > 0
 		if id, local := aliases[ref]; local {
 			if id == "" || (canonical && id != ref) {
 				return "", fmt.Errorf("ambiguous decision reference %q", ref)
@@ -80,6 +88,16 @@ func BindDiscoveryReport(c Catalog, intervalID string, report value.Map) ([]Deci
 				q.Proofs[i] = "decision:" + id
 			}
 		}
+		if !value.Text(q.Text) {
+			return nil, nil, fmt.Errorf("discovery question %d requires nonempty text", n+1)
+		}
+		switch q.Kind {
+		case "":
+			q.Kind = "boundary"
+		case "boundary", "intent", "contradiction":
+		default:
+			return nil, nil, fmt.Errorf("unknown discovery question kind %q", q.Kind)
+		}
 	}
-	return proposed, questions, nil
+	return unique, questions, nil
 }

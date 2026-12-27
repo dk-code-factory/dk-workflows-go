@@ -340,8 +340,32 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 }
 
 func (m *Manager) save(j *job) error {
-	j.r.Updated = time.Now().UTC()
-	return storage.Write(filepath.Join(m.root, j.r.ID, "run.json"), j.r)
+	return m.saveRecord(&j.r)
+}
+
+func (m *Manager) saveRecord(r *record) error {
+	r.Updated = time.Now().UTC()
+	return storage.Write(filepath.Join(m.root, r.ID, "run.json"), r)
+}
+
+// Commit the association before exposing it to Resume or starting PR work.
+// The worker may still update its result if the handoff fails.
+func (m *Manager) retainInitialAssociation(j *job, linked *DevelopmentPR, result value.Map) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	next := j.r
+	if next.DevelopmentPR == nil {
+		next.DevelopmentPR = linked
+	} else if next.DevelopmentPR.URL != linked.URL || next.DevelopmentPR.Repository != linked.Repository {
+		return errors.New("original development association changed")
+	}
+	next.Result = result
+	if err := m.saveRecord(&next); err != nil {
+		return err
+	}
+	j.r.DevelopmentPR, j.r.Updated = next.DevelopmentPR, next.Updated
+	j.r.Result = value.Clone(result).(value.Map)
+	return nil
 }
 func terminal(s string) bool { return s != "queued" && s != "running" }
 func public(r record, result bool) value.Map {
@@ -441,19 +465,7 @@ func (m *Manager) loop() {
 				var linked *DevelopmentPR
 				linked, err = m.initialDevelopmentPR(j.ctx, id, in, result)
 				if err == nil {
-					j.mu.Lock()
-					if j.r.DevelopmentPR == nil {
-						j.r.DevelopmentPR = linked
-					} else if j.r.DevelopmentPR.URL != linked.URL || j.r.DevelopmentPR.Repository != linked.Repository {
-						err = errors.New("original development association changed")
-					}
-					// Retain association and the original publication before any PR
-					// semantic work. A process death resumes this same development ID.
-					if err == nil {
-						j.r.Result = result
-						err = m.save(j)
-					}
-					j.mu.Unlock()
+					err = m.retainInitialAssociation(j, linked, result)
 					if err == nil {
 						initial = value.Clone(value.Obj(value.Obj(result["report"])["initial_publication"])).(value.Map)
 						in.LinkedPR, in.LinkedRepository = linked.URL, linked.Repository
@@ -513,7 +525,7 @@ func (m *Manager) loop() {
 				j.r.State, j.r.Error = "failed", "workflow is incomplete"
 			}
 		}
-		if j.ctx.Err() != nil {
+		if j.ctx.Err() != nil && (j.r.State != "succeeded" || !m.completedBeforeStop(j)) {
 			j.r.State, j.r.Error = "canceled", "workflow canceled; retained native receipts are preserved"
 		}
 		// If this write fails, the on-disk active record is reconciled as
@@ -526,6 +538,19 @@ func (m *Manager) loop() {
 		j.unlock()
 		m.mu.Unlock()
 	}
+}
+
+// A stop may race with delivery of an already committed success. A worker
+// returning success after cancellation alone is not proof of completion.
+func (m *Manager) completedBeforeStop(j *job) bool {
+	control, err := tasks.OpenWorkflow(m.locations, j.r.ID, j.r.Input.Directory)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(j.ctx), 5*time.Second)
+	defer cancel()
+	recorded, err := control.Completed(ctx)
+	return err == nil && recorded != nil
 }
 
 func (m *Manager) Status(id string) (value.Map, error) {
@@ -793,35 +818,24 @@ func (m *Manager) CancelContext(ctx context.Context, id string) (value.Map, erro
 		stop()
 		// Loss of persistence must not leave the owning execution running.
 		j.cancel()
-		// Only a job still in the FIFO can retire here. A worker may have
-		// dequeued a job before its running state was written.
-		if i := slices.Index(m.queue, j); i >= 0 {
-			m.queue = slices.Delete(m.queue, i, i+1)
-			j.mu.Lock()
-			j.r.State, j.r.Error = "canceled", "queued workflow canceled before execution"
-			err = errors.Join(err, m.save(j))
-			j.mu.Unlock()
-			delete(m.active, id)
-			j.unlock()
-			m.mu.Unlock()
-			if err != nil {
-				return nil, fmt.Errorf("queued workflow stopped but cancellation could not be retained: %w", err)
-			}
-			return m.StatusContext(ctx, id)
-		}
-		m.mu.Unlock()
+		// Retain ownership until the last run.json write.
 		j.mu.Lock()
 		if j.r.State == "queued" || terminal(j.r.State) && j.r.State != "succeeded" && j.r.State != "canceled" {
 			if j.r.State == "queued" {
 				j.r.Error = "queued workflow canceled before execution"
 			}
 			j.r.State = "canceled"
-			if saveErr := m.save(j); saveErr != nil {
-				j.mu.Unlock()
-				return nil, errors.Join(err, saveErr)
-			}
+			err = errors.Join(err, m.save(j))
 		}
 		j.mu.Unlock()
+		// Only a job still in the FIFO can retire here. The worker owns
+		// dequeued jobs even before it saves their running state.
+		if i := slices.Index(m.queue, j); i >= 0 {
+			m.queue = slices.Delete(m.queue, i, i+1)
+			delete(m.active, id)
+			j.unlock()
+		}
+		m.mu.Unlock()
 		if err != nil {
 			return nil, fmt.Errorf("workflow stopped but cancellation could not be retained; preserve effects for reconciliation: %w", err)
 		}
@@ -988,13 +1002,30 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		if err = control.ValidateLocalOriginals(ctx, m.locations); err != nil {
 			return nil, err
 		}
-		if r.Input.PR != "" {
-			repository := strings.SplitN(strings.TrimPrefix(r.Input.PR, "https://"), "/pull/", 2)[0]
-			store, err := tasks.New(m.locations, repository, r.Input.PR, r.Input.Directory)
+		var stores []*tasks.Store
+		if r.Development != nil {
+			// Original comparisons and first-draft tasks stay with the repository
+			// even after subsequent tasks are admitted against a linked PR.
+			original, err := tasks.NewImplementationStore(m.locations, r.Development.Repository, "", r.Input.Directory)
 			if err != nil {
 				return nil, err
 			}
-			if err = control.ValidateManagedOriginals(ctx, store); err != nil {
+			stores = append(stores, original)
+		}
+		pr := r.Input.PR
+		if r.DevelopmentPR != nil {
+			pr = r.DevelopmentPR.URL
+		}
+		if pr != "" {
+			repository := strings.SplitN(strings.TrimPrefix(pr, "https://"), "/pull/", 2)[0]
+			store, err := tasks.New(m.locations, repository, pr, r.Input.Directory)
+			if err != nil {
+				return nil, err
+			}
+			stores = append(stores, store)
+		}
+		if len(stores) != 0 {
+			if err = control.ValidateManagedOriginals(ctx, stores...); err != nil {
 				return nil, err
 			}
 		}

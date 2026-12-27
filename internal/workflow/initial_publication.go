@@ -90,7 +90,7 @@ func (p *initialPublication) observe(ctx context.Context, allowAbsent bool) (git
 	if p.pr != "" {
 		pin, err = github.ObserveLifecycle(ctx, p.runtime.API, p.runtime.Repository, p.pr)
 		repo := strings.SplitN(p.runtime.Repository, "/", 2)[1]
-		if err == nil && (!pin.Pull.Draft || pin.Pull.HeadRef != p.branch || pin.Pull.BaseRef != p.original.Development.InitialPublication.Base || pin.Pull.HeadRepository != repo || pin.Pull.Head != head) {
+		if err == nil && (!pin.Pull.Draft || pin.Pull.HeadRef != p.branch || pin.Pull.BaseRef != p.original.Development.InitialPublication.Base || !strings.EqualFold(pin.Pull.HeadRepository, repo) || pin.Pull.Head != head) {
 			return pin, errors.New("original draft lifecycle or branch identity changed")
 		}
 		if err == nil {
@@ -164,10 +164,18 @@ func (p *initialPublication) authority(ctx context.Context, operation value.Map)
 	if governing != p.plan.Governing || !value.Equal(rules, p.plan.Rules) {
 		return errors.New("initial publication commit policy changed; needs-refresh")
 	}
-	// Reconcile a retained effect against its original base before integrating
-	// a newer target. New push intents bind that newer base independently.
-	seriesBase := value.String(value.Obj(value.Obj(operation["request"])["expected"])["base_head"])
-	if _, err = gitstate.ValidateCommitSeries(ctx, r.Directory, seriesBase, p.intended, rules); err != nil {
+	record := value.Obj(operation["request"])
+	approved := value.Obj(record["approved"])
+	expected := value.Obj(record["expected"])
+	if record["target"] != p.target || approved["request"] != p.request.ID || approved["plan"] != p.plan.ID || approved["publication"] != value.MustDigest(original.Development.InitialPublication) {
+		return errors.New("initial operation lost original request/commit/payload attribution")
+	}
+	kind := value.String(record["kind"])
+	// Recheck the original publication against both ends of its own series.
+	// The current checkout may already include another upstream target.
+	seriesBase := value.String(expected["base_head"])
+	commit := value.String(approved["commit"])
+	if _, err = gitstate.ValidateCommitSeries(ctx, r.Directory, seriesBase, commit, rules); err != nil {
 		return err
 	}
 
@@ -178,18 +186,11 @@ func (p *initialPublication) authority(ctx context.Context, operation value.Map)
 	if err != nil || head != p.intended {
 		return errors.Join(err, errors.New("intended local first-code head changed"))
 	}
-	for _, ancestor := range []string{p.plan.After.Head, p.plan.Base} {
+	for _, ancestor := range []string{p.plan.After.Head, p.plan.Base, commit} {
 		if _, err = tasks.Git(ctx, r.Directory, "--no-replace-objects", "merge-base", "--is-ancestor", ancestor, head); err != nil {
 			return errors.New("initial publication lost verified first-code ancestry")
 		}
 	}
-	record := value.Obj(operation["request"])
-	approved := value.Obj(record["approved"])
-	expected := value.Obj(record["expected"])
-	if record["target"] != p.target || approved["request"] != p.request.ID || approved["plan"] != p.plan.ID || approved["publication"] != value.MustDigest(original.Development.InitialPublication) {
-		return errors.New("initial operation lost original request/commit/payload attribution")
-	}
-	kind := value.String(record["kind"])
 	boundary := "push"
 	if kind == "initial-draft" {
 		boundary = "publication"
@@ -198,13 +199,10 @@ func (p *initialPublication) authority(ctx context.Context, operation value.Map)
 		return consume(ctx)
 	}
 	before := value.String(expected["head"])
-	if kind == "initial-draft" {
-		before = p.plan.Base
+	if kind == "initial-draft" || before == "" {
+		before = seriesBase
 	}
-	if before == "" {
-		before = p.plan.Base
-	}
-	changes, err := gitstate.IntegrationCommitChanges(ctx, r.Directory, before, p.intended)
+	changes, err := gitstate.IntegrationCommitChanges(ctx, r.Directory, before, commit)
 	if err != nil {
 		return err
 	}
@@ -222,7 +220,7 @@ func (p *initialPublication) authority(ctx context.Context, operation value.Map)
 		}
 	}
 	candidate := p.integrationRequest()
-	candidate.Inputs = value.Merge(candidate.Inputs, value.Map{"initial_publication": value.Map{"request_hash": operation["request_hash"], "commit": p.intended, "plan": p.plan.ID}})
+	candidate.Inputs = value.Merge(candidate.Inputs, value.Map{"initial_publication": value.Map{"request_hash": operation["request_hash"], "commit": commit, "plan": p.plan.ID}})
 	candidate = r.bindActionGate(candidate, ctx)
 	consume, err := r.prepareIntegrationAction(ctx, candidate, policies.Action{Boundary: boundary, Changes: effects, Evidence: value.MustDigest(candidate.Inputs["initial_publication"])}, proposed)
 	if err != nil {
@@ -456,7 +454,7 @@ func (p *initialPublication) Observe(ctx context.Context, operation value.Map) (
 	if err = github.RequireWriteAccess(ctx, p.runtime.API, pin.Pull); err != nil {
 		return nil, err
 	}
-	if !pin.Pull.Draft || (!p.reconcileCreate && pin.Pull.Head != p.intended) || pin.Pull.HeadRef != p.branch || pin.Pull.HeadRepository != repo || pin.Pull.BaseRef != e["base"] || pin.Pull.BaseTip != p.base {
+	if !pin.Pull.Draft || (!p.reconcileCreate && pin.Pull.Head != p.intended) || pin.Pull.HeadRef != p.branch || !strings.EqualFold(pin.Pull.HeadRepository, repo) || pin.Pull.BaseRef != e["base"] || pin.Pull.BaseTip != p.base {
 		return nil, errors.New("initial publication requires exact open draft source/base and intended first-code head")
 	}
 	return value.Map{"pr": pr, "id": response["id"], "request": a["request"], "created_head": value.Obj(response["head"])["sha"], "head": pin.Pull.Head, "base": pin.Pull.BaseTip, "draft": true, "residual_race": "GitHub create has no atomic head/base guard or idempotency key; native result attribution and current readback are separate"}, nil
@@ -494,7 +492,7 @@ func (p *initialPublication) createIdentity(ctx context.Context, operation value
 
 	repo := strings.SplitN(p.runtime.Repository, "/", 2)[1]
 	pr := "https://" + p.runtime.Repository + "/pull/" + strconv.Itoa(value.Int(response["number"]))
-	if response["html_url"] != pr || !value.Equal(value.Obj(response["user"])["id"], e["actor"]) {
+	if !strings.EqualFold(value.String(response["html_url"]), pr) || !value.Equal(value.Obj(response["user"])["id"], e["actor"]) {
 		return nil, "", errors.New("original create subject or actor differs")
 	}
 	for _, id := range value.List(e["pull_ids"]) {
@@ -511,6 +509,9 @@ func (p *initialPublication) createIdentity(ctx context.Context, operation value
 	wanted := value.Map{"url": pr, "actor": e["actor"], "title": p.original.Development.InitialPublication.Title, "branch": p.branch, "source": repo, "base": e["base"], "repository": repo}
 	observed := value.Map{"url": response["html_url"], "actor": value.Obj(response["user"])["id"], "title": response["title"], "head": value.Obj(response["head"])["sha"], "branch": value.Obj(response["head"])["ref"], "source": value.Obj(value.Obj(response["head"])["repo"])["full_name"], "base": value.Obj(response["base"])["ref"], "repository": value.Obj(value.Obj(response["base"])["repo"])["full_name"]}
 	for key, want := range wanted {
+		if (key == "url" || key == "source" || key == "repository") && strings.EqualFold(value.String(observed[key]), value.String(want)) {
+			continue
+		}
 		if !value.Equal(observed[key], want) {
 			return nil, "", fmt.Errorf("original create response %s differs: got %v wanted %v", key, observed[key], want)
 		}
@@ -688,6 +689,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 		// A moved current head cannot erase its native effect. The ordinary
 		// postcheck still blocks completion until integration is published.
 		p.path = value.String(draft["operation"])
+		p.base = pin.Pull.BaseTip
 		p.reconcileCreate = true
 		_, reconcileErr := journal.Execute(ctx, p.path, p, true)
 		p.reconcileCreate = false
@@ -750,6 +752,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 			return nil, err
 		}
 	}
+	p.base = pin.Pull.BaseTip
 	expected := value.Map{"head": pin.Pull.Head, "base": pin.Pull.BaseRef, "base_head": pin.Pull.BaseTip, "branch": p.branch, "repository": r.Repository, "remote": remote, "actor": 0, "pull_ids": []any{}}
 	approved := value.Map{"version": 1, "request": request.ID, "plan": plan.ID, "publication": value.MustDigest(original.Development.InitialPublication), "commit": p.intended}
 	if !owned || pin.Pull.Head != p.intended {

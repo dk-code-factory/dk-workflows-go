@@ -53,30 +53,8 @@ func TestSelectedFail(t *testing.T){if err:=os.WriteFile("failed-ran",[]byte("ac
 func TestExcluded(t *testing.T){_ = os.WriteFile("excluded-ran",[]byte("must not run"),0600);t.Fatal("unselected test executed")}
 `)
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
-			defer cancel()
-			inR, inW := io.Pipe()
-			outR, outW := io.Pipe()
-			done := make(chan error, 1)
-			go func() {
-				var diag bytes.Buffer
-				err := pluginCommand(ctx, []string{"serve", "--runtime", filepath.Join(t.TempDir(), "unused-native-runtime")}, inR, outW, &diag, loc)
-				_ = outW.Close()
-				done <- err
-			}()
-			t.Cleanup(func() {
-				_ = inW.Close()
-				select {
-				case err := <-done:
-					if err != nil {
-						t.Error(err)
-					}
-				case <-time.After(15 * time.Second):
-					cancel()
-					t.Error("plugin shutdown exceeded bound")
-				}
-				_ = outR.Close()
-			})
-			encoder, decoder := json.NewEncoder(inW), json.NewDecoder(outR)
+			t.Cleanup(cancel)
+			encoder, decoder, _ := pluginTestSession(t, ctx, loc, filepath.Join(t.TempDir(), "unused-native-runtime"))
 			number := 0
 			if err := encoder.Encode(value.Map{"jsonrpc": "2.0", "id": "init", "method": "initialize", "params": value.Map{"protocolVersion": "2025-06-18"}}); err != nil {
 				t.Fatal(err)

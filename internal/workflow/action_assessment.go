@@ -49,13 +49,8 @@ func (r *Runtime) AssessWrite(ctx context.Context, request Request, path, conten
 	if err != nil {
 		return nil, err
 	}
-	if filepath.ToSlash(relative) != filepath.ToSlash(filepath.Clean(path)) {
-		copy := action.Changes[0]
-		copy.Path = filepath.ToSlash(relative)
-		action.Changes = append(action.Changes, copy)
-	}
-	proposed := map[string]string{filepath.ToSlash(filepath.Clean(path)): content}
-	proposed[filepath.ToSlash(relative)] = content
+	action = withWriteAliases(action, []string{filepath.ToSlash(relative)})
+	proposed := map[string]string{action.Changes[0].Path: content}
 	return r.AssessDecisionAction(ctx, request, action, proposed, policy, original)
 }
 

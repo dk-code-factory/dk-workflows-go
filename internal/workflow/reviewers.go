@@ -142,14 +142,14 @@ func (e *Engine) runReviewerStages(ctx context.Context, request Request, stages 
 		previous := append(prior[:len(prior):len(prior)], results.outcomes...)
 		child = child.withControllerEvidence("previous", dependencyOutcomes(previous))
 		out, err := e.execute(integrateOutcomes(ctx, previous), child, ancestors)
-		out.Optional, out.configuredReview = !call.Required, true
+		out.Optional, out.configuredReview = optionalTask(call, err), true
 		if err != nil {
 			out.Error = err.Error()
 		}
 		if children, _ := out.Report["tasks"].([]Outcome); err != nil || len(children) != 0 || len(missing) == 0 {
 			results.outcomes = append(results.outcomes, out)
 		}
-		if call.Required && (err != nil || !out.Complete) {
+		if !out.Optional && (err != nil || !out.Complete) {
 			if err == nil {
 				err = fmt.Errorf("required %s reviewers incomplete", phase)
 			}
@@ -195,7 +195,7 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 			child = child.withControllerEvidence("previous", dependencyOutcomes(prior))
 			out, err := e.reviewers(integrateOutcomes(ctx, prior), child, ancestors)
 			all = append(all, out)
-			if err != nil && !errors.Is(err, errRetainedReviewerSelection) {
+			if err != nil && err != errRetainedReviewerSelection {
 				return aggregate(request.ID, all), errors.Join(selectionErr, err)
 			}
 			if err != nil {
@@ -314,7 +314,12 @@ func (e *Engine) reviewers(ctx context.Context, request Request, ancestors []str
 		}
 	}
 	outcomes = append(outcomes, missing...)
-	err = errors.Join(err, missingReviewerError(missing))
+	// Only selection drift alone permits later independent phases to run.
+	if missingErr := missingReviewerError(missing); err == nil {
+		err = missingErr
+	} else if missingErr != nil {
+		err = errors.Join(err, missingErr)
+	}
 	out := aggregate(request.ID, outcomes)
 	if phase == "each_cycle" && err == nil {
 		for _, candidate := range outcomes {

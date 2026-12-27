@@ -111,13 +111,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 		continuation := tasks.Continued(ctx)
 		start.Retry, start.Recover = continuation.Retry, continuation.Recover
 		if start.Run != "" {
-			var owned value.Map
-			for i := len(attempts) - 1; i >= 0; i-- {
-				if attempt := value.Obj(attempts[i]); attempt["run"] == start.Run {
-					owned = attempt
-					break
-				}
-			}
+			owned := latestRunAttempt(attempts, start.Run)
 			start.Retry = start.Retry && owned != nil
 			if owned["fingerprint"] == captured.Fingerprint {
 				start.Cycle = value.String(owned["cycle"])
@@ -496,14 +490,21 @@ func (w *ManagedWorker) checkCheckpoint(ctx context.Context, row value.Map) (val
 		return nil, err
 	}
 	attempts := value.List(value.Obj(value.Obj(manifest["entries"])[key])["attempts"])
-	if len(attempts) > 0 {
-		last := value.Obj(attempts[len(attempts)-1])
-		if last["run"] == start.Run {
-			start.Cycle = value.String(last["cycle"])
-		}
+	if owned := latestRunAttempt(attempts, start.Run); owned != nil {
+		start.Cycle = value.String(owned["cycle"])
 	}
 	return nil, w.Store.CheckContinuation(key, start)
 }
+
+func latestRunAttempt(attempts []any, run string) value.Map {
+	for i := len(attempts) - 1; i >= 0; i-- {
+		if attempt := value.Obj(attempts[i]); attempt["run"] == run {
+			return attempt
+		}
+	}
+	return nil
+}
+
 func restoredTerminal(saved value.Map, id string) (Outcome, error) {
 	original, err := base64.StdEncoding.Strict().DecodeString(value.String(saved["original"]))
 	if err != nil {

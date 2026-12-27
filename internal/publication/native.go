@@ -124,6 +124,11 @@ func (j Journal) RetireUnsentInitialDraft(ctx context.Context, path string) erro
 	if err != nil || native != nil {
 		return errors.Join(err, errors.New("native evidence prohibits retiring preparation"))
 	}
+	return retireUnsent(path, m)
+}
+
+// The caller holds the dispatch lock and has checked for any prior effect.
+func retireUnsent(path string, m value.Map) error {
 	m["status"] = "not_applied"
 	m["unsent_retirement"] = value.Map{"version": 1, "request_hash": m["request_hash"], "reason": "intended head/base superseded before dispatch"}
 	return storage.Write(path, m)

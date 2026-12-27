@@ -119,7 +119,7 @@ func TestSemanticSearchRetainsCompactNativeResults(t *testing.T) {
 				t.Fatal(err)
 			}
 			assignment := investigationID("semantic-search", value.Map{
-				"semantic_identity": []any{query, docs[0].ID, docs[len(docs)-1].ID, 0},
+				"semantic_identity": []any{query, value.MustDigest(docs), 0},
 			})
 			key := tasks.Key(taskStore.Subject, assignment, config.RepoDecisions, value.Map{})
 			entry := value.Obj(value.Obj(manifest["entries"])[key])
@@ -180,5 +180,31 @@ func TestNativeSemanticSearchCannotAddUnknownScope(t *testing.T) {
 	matches, ok := report["matches"].([]decisions.Match)
 	if !ok || len(matches) != 1 || matches[0].ID != known.ID || matches[0].Status != "provisional" || matches[0].Applicability != "applicable" {
 		t.Fatalf("semantic selection granted authority or accepted an unknown scope: %v", matches)
+	}
+}
+
+func TestSemanticSearchRetainsDistinctBatchContents(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	store, err := decisions.New(loc, "github.com/o/r", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	base := &SDKWorker{Provider: agents.Claude, Model: "fixture-model", Config: config.Loader{Locations: loc},
+		Backend: leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
+			calls++
+			return agents.Response{Structured: json.RawMessage(`{"complete":true,"matched_ids":[]}`)}, nil
+		})}
+	w := DecisionInvestigator{Base: base, Store: store, Locations: loc}
+	docs := []decisions.ScopeDocument{{ID: "a", Text: "First"}, {ID: "b"}, {ID: "c", Text: "Last"}}
+	for _, text := range []string{"Original", "Changed", "Original"} {
+		docs[1].Text = text
+		if _, err := w.Match(t.Context(), "Find routing", docs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 {
+		t.Fatal("changing the middle fragment displaced the original batch", calls)
 	}
 }

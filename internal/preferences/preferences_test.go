@@ -79,3 +79,27 @@ func TestScopeGlobsAndForeignOwners(t *testing.T) {
 		t.Fatal("foreign preference admitted")
 	}
 }
+
+func TestPrepareRequiresChangesObject(t *testing.T) {
+	t.Parallel()
+	s, err := New(storage.Locations{Home: t.TempDir()}, "", "remote:github.com/o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proposal, err := s.Prepare(nil); err == nil || proposal != nil {
+		t.Fatal("missing changes produced a proposal", proposal, err)
+	}
+	if _, err := s.Prepare(value.Map{}); err != nil {
+		t.Fatal("explicit empty object should remain a no-op", err)
+	}
+}
+
+func TestGlobLeadingCaretIsLiteral(t *testing.T) {
+	t.Parallel()
+	selector := value.Map{"type": "glob", "path": "[^a].go"}
+	for name, want := range map[string]bool{"^.go": true, "a.go": true, "b.go": false, `\.go`: false} {
+		if got := Matches(selector, name); got != want {
+			t.Errorf("glob matched %q = %t, want %t", name, got, want)
+		}
+	}
+}

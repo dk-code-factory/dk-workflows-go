@@ -349,3 +349,31 @@ func TestDevelopmentReadinessRedraftsStaleHeadWhileSetupBlocksWork(t *testing.T)
 		}
 	}
 }
+
+func TestDevelopmentReadinessPreservesReadyOnPolicyReadFailure(t *testing.T) {
+	t.Parallel()
+	x := smallFixFixture(t, "ci")
+	draft := enableDraftFixture(x)
+	if status, err := x.f.run(nil); err != nil || draft.ready != 1 || x.created["draft"] != false {
+		t.Fatal("failed to establish readiness", status["error"], err)
+	}
+	const failure = "temporarily unavailable issue during readiness policy check"
+	x.f.beforeDevelop = func(r *Runtime) {
+		api := r.API
+		checkedPermission := false
+		r.API = issueAlternativeAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			// The controller checks write permission after matching the proof,
+			// then reloads the original issue for the current action policy.
+			if path == "repos/o/r" {
+				checkedPermission = true
+			} else if checkedPermission && path == "repos/o/r/issues/7" {
+				return nil, errors.New(failure)
+			}
+			return api.Call(ctx, method, path, body)
+		})
+	}
+	status, err := x.f.run(&tasks.Continuation{})
+	if err != nil || !strings.Contains(value.String(status["error"]), failure) || draft.draft != 0 || x.created["draft"] != false {
+		t.Fatal("policy read failure changed readiness or was lost", draft.draft, status["error"], err)
+	}
+}

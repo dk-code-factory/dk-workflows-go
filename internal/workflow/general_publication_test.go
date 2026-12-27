@@ -198,6 +198,8 @@ func TestMergeReviewRetainsCleanIndependentVerification(t *testing.T) {
 		report["blockers"] = []any{}
 		if strings.HasSuffix(request.ID, "/verify") {
 			report["verified"], report["review_digest"] = true, request.Inputs["review_digest"]
+		} else if !strings.Contains(request.Invocation.Instructions, "Review the pinned published source for merge.") {
+			t.Fatal("merge instructions missing at reviewer leaf")
 		}
 	}
 	request := Request{ID: "merge", Invocation: config.Invocation{Skill: publishSkill}, Inputs: value.Map{}}
@@ -215,6 +217,31 @@ func TestMergeReviewRetainsCleanIndependentVerification(t *testing.T) {
 			t.Fatal("repeated reusable clean review or independent verification", id, calls)
 		}
 	}
+	originalSettings, err := storage.Read(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := value.Merge(originalSettings, value.Map{"skill_defaults": value.Map{incomingReviewSkill: value.Map{"options": value.Map{
+		"simplification": value.Map{"enabled": true, "reviewer": value.Map{"skill": "dk-workflows:dk-plain-english", "required": true}},
+	}}}})
+	if err := storage.Write(settings, changed); err != nil {
+		t.Fatal(err)
+	}
+	extra, err := r.mergeReviewers()
+	if err != nil || len(extra) != 1 {
+		t.Fatal(extra, err)
+	}
+	groups, err := config.Groups(extra[0].Options["reviewers"])
+	if err != nil || len(groups) != 2 || groups[1][0].Skill != "dk-workflows:dk-plain-english" {
+		t.Fatal(groups, err)
+	}
+	updated, err := r.mergeReviewSource(ctx, request, approved, extra)
+	if err != nil || updated == proof["source"] {
+		t.Fatal("changed simplification did not invalidate review", err)
+	}
+	if err := storage.Write(settings, originalSettings); err != nil {
+		t.Fatal(err)
+	}
 	title = "Changed publication source"
 	stages, err := r.mergeReviewers()
 	if err != nil {
@@ -223,5 +250,19 @@ func TestMergeReviewRetainsCleanIndependentVerification(t *testing.T) {
 	refreshed, err := r.mergeReviewSource(ctx, request, approved, stages)
 	if err != nil || refreshed == proof["source"] {
 		t.Fatal("changed PR metadata failed to invalidate review", refreshed, proof, err)
+	}
+}
+
+func TestPublicationPayloadDefaultsForNullFields(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct{ raw, allowed, changed value.Map }{
+		{value.Map{"kind": "merge-pr", "method": nil}, value.Map{"method": "squash"}, value.Map{"method": "rebase"}},
+		{value.Map{"kind": "post-review", "body": nil, "event": nil}, value.Map{"body": "", "event": "COMMENT"}, value.Map{"event": "APPROVE"}},
+		{value.Map{"kind": "post-review", "body": nil}, value.Map{"body": ""}, value.Map{"body": "different"}},
+	} {
+		approved := value.Merge(test.raw, test.allowed)
+		if !publicationPayloadMatches(test.raw, approved) || publicationPayloadMatches(test.raw, value.Merge(approved, test.changed)) {
+			t.Fatal("incorrect null or default handling", test)
+		}
 	}
 }

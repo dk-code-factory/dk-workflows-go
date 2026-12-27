@@ -16,6 +16,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -24,6 +25,58 @@ import (
 
 func ciRepairKey(pr string, round value.Map) string {
 	return value.MustDigest(value.Map{"pr": pr, "head": round["head"], "workflows": round["workflows"]})
+}
+
+// A publishing round may already be historical or awaiting reconciliation.
+// Resume it as local work only while its original push is still unsent.
+func (r *Runtime) preparedCIRepair(row value.Map) (value.Map, error) {
+	if row["phase"] != "publishing" {
+		return nil, nil
+	}
+	journal, err := publication.New(r.Locations, r.Directory)
+	if err != nil {
+		return nil, err
+	}
+	op, err := journal.Load(value.String(row["operation"]))
+	if err != nil || !unsentRepair(op) {
+		return nil, err
+	}
+	req := value.Obj(op["request"])
+	if req["kind"] != "ci-repair-push" || req["target"] != r.PR ||
+		value.Obj(req["approved"])["task"] != row["task"] || value.Obj(req["expected"])["head"] != row["head"] {
+		return nil, ci.ErrImplementationRound
+	}
+	return req, nil
+}
+
+func (r *Runtime) resumableCIRepair(row value.Map) (bool, error) {
+	if row["phase"] == "implemented" {
+		return row["operation"] == nil, nil
+	}
+	req, err := r.preparedCIRepair(row)
+	return req != nil, err
+}
+
+func (r *Runtime) preparedCIRepairMatches(ctx context.Context, request Request, pin github.LifecyclePin, head string) (bool, error) {
+	var matched bool
+	err := request.development.Control.InspectPolicies(ctx, func(m value.Map) error {
+		for key, raw := range value.Obj(value.Obj(m["go_ci_repairs"])["rounds"]) {
+			row := value.Obj(raw)
+			if row["head"] != pin.Pull.Head || request.resumeCIRepair != "" && request.resumeCIRepair != key {
+				continue
+			}
+			req, err := r.preparedCIRepair(row)
+			if err != nil {
+				return err
+			}
+			if req != nil && value.Equal(req["expected"], integrationExpected(pin)) &&
+				value.Obj(req["approved"])["commit"] == head && row["task"] == request.development.ID+"/ci-repair/"+key {
+				matched = true
+			}
+		}
+		return nil
+	})
+	return matched, err
 }
 
 // An unpublished workspace can enter only the selected CI controller that
@@ -37,7 +90,11 @@ func (r *Runtime) unpublishedCIRepair(ctx context.Context, request Request) (str
 	err = request.development.Control.InspectPolicies(ctx, func(m value.Map) error {
 		for key, raw := range value.Obj(value.Obj(m["go_ci_repairs"])["rounds"]) {
 			row := value.Obj(raw)
-			if row["phase"] != "implemented" {
+			resumable, err := r.resumableCIRepair(row)
+			if err != nil {
+				return err
+			}
+			if !resumable {
 				continue
 			}
 			if eligible != "" || row["task"] != request.development.ID+"/ci-repair/"+key ||
@@ -54,13 +111,18 @@ func (r *Runtime) unpublishedCIRepair(ctx context.Context, request Request) (str
 	return eligible, err
 }
 
+func (r *Runtime) ciRepairOwner(ctx context.Context) (suggestionPolicy, bool) {
+	owner, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
+	return owner, ok && owner.Owner == "dk-workflows:dk-pr-fix" && r.Workspace != nil && r.Effects != nil
+}
+
 // Only a development CI observer within an owning fix workflow can repair.
 // The three-round ceiling is retained on the original request across PR heads,
 // observers and sessions. Native task retries keep their existing allowances.
 func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot value.Map) (value.Map, error) {
 	a := request.development
-	owner, ok := ctx.Value(suggestionPolicyKey{}).(suggestionPolicy)
-	if a == nil || !ok || owner.Owner != "dk-workflows:dk-pr-fix" || r.Workspace == nil || r.Effects == nil {
+	owner, ok := r.ciRepairOwner(ctx)
+	if a == nil || !ok {
 		return nil, errors.New("CI repair requires managed development and its owning fix policy")
 	}
 	settings, err := r.Engine.Config.Effective(owner.Owner, r.Repository, r.Engine.Upstream, owner.Options)
@@ -100,8 +162,11 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 			state["limit"] = limit
 		}
 		record = value.Obj(rows[key])
-		if request.resumeCIRepair != "" && (record["task"] != task || record["phase"] != "implemented" || value.Obj(record["implementation"]) == nil) {
-			return ci.ErrImplementationRound
+		if request.resumeCIRepair != "" {
+			resumable, err := r.resumableCIRepair(record)
+			if err != nil || !resumable || record["task"] != task || value.Obj(record["implementation"]) == nil {
+				return errors.Join(err, ci.ErrImplementationRound)
+			}
 		}
 		if record == nil {
 			if len(rows) >= value.Int(state["limit"]) {
@@ -170,7 +235,7 @@ func ciChild(parent Request, id, role, instructions string, inputs value.Map) Re
 }
 func diagnosisKinds(report, evidence value.Map) (bool, error) {
 	rows, ok := report["diagnoses"].([]any)
-	if !ok || len(rows) != len(value.List(evidence["failures"])) || len(value.List(report["concerns"])) > 0 {
+	if !ok || len(rows) != len(value.List(evidence["failures"])) || fixConcerns(Outcome{Report: report}) {
 		return false, errors.New("CI diagnosis lacks complete named failure coverage")
 	}
 	seen := map[string]bool{}
@@ -420,9 +485,13 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 				paths = append(paths, effect.Path)
 			}
 			// Only pure-format assignments have a known complete source scope.
-			pure := true
+			pure, code := true, false
 			for _, d := range value.List(diagnosis.Report["diagnoses"]) {
 				pure = pure && value.Obj(d)["kind"] == "format"
+				code = code || value.Obj(d)["kind"] == "code"
+			}
+			if code {
+				child.Invocation.Instructions += " For overlapping code repairs, first apply the exact formatter replacement, then use a separate modify effect on its output."
 			}
 			if pure {
 				child.Binding = &StageBinding{Paths: &paths}
@@ -434,13 +503,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 						return err
 					}
 				}
-				for _, effect := range patch.Effects {
-					data, mode, e := storageReadRepair(r.Directory, effect.Path)
-					if e != nil || mode != effect.Mode || value.Hash(data) != value.Hash([]byte(effect.Content)) {
-						return errors.New("remote formatter replacements were not applied exactly")
-					}
-				}
-				return nil
+				return r.validateFormatEffects(child.ID, patch.Effects, code)
 			}
 		}
 		out, e := r.Engine.execute(ctx, child, nil)
@@ -471,6 +534,54 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 	return nil
 }
 
+// A code fix may edit the formatter's output. In that case require the
+// exact replacement and every subsequent modification in this task's history.
+func (r *Runtime) validateFormatEffects(id string, effects []fileEffect, code bool) error {
+	var rows []value.Map
+	for _, effect := range effects {
+		data, mode, err := storageReadRepair(r.Directory, effect.Path)
+		if err != nil || mode != effect.Mode {
+			return errors.Join(err, errors.New("remote formatter target missing or mode changed"))
+		}
+		actual, formatted := value.Hash(data), value.Hash([]byte(effect.Content))
+		if actual == formatted {
+			continue
+		}
+		if !code || actual == effect.Expected {
+			return errors.New("remote formatter replacements were not applied exactly")
+		}
+		if rows == nil {
+			key := tasks.Key(r.Effects.Subject, id, "dk-workflows-go:leaf", nil)
+			rows, err = r.Effects.SourceEdits(key)
+			if err != nil {
+				return err
+			}
+		}
+		last := effect.Expected
+		applied := false
+		for _, row := range rows {
+			intent := value.Obj(value.Obj(row["envelope"])["intent"])
+			if value.Obj(row["observation"])["disposition"] != "applied" || intent["directory"] != r.Directory {
+				continue
+			}
+			for _, raw := range value.List(intent["changes"]) {
+				change := value.Obj(raw)
+				if change["path"] != effect.Path && change["previous_path"] != effect.Path {
+					continue
+				}
+				if change["kind"] != "modify" || change["before"] != last || !value.Equal(change["before_mode"], effect.Mode) || !value.Equal(change["after_mode"], effect.Mode) || !applied && change["after"] != formatted {
+					return errors.New("code repair did not follow the exact remote formatter replacement")
+				}
+				last, applied = value.String(change["after"]), true
+			}
+		}
+		if !applied || last != actual {
+			return errors.New("missing managed edits after remote formatting")
+		}
+	}
+	return nil
+}
+
 // Keep source reads under the same regular-file and byte bounds as managed edits.
 func storageReadRepair(directory, path string) ([]byte, uint32, error) {
 	data, info, err := storage.ReadRegular(filepath.Join(directory, path), 8<<20)
@@ -492,7 +603,10 @@ func (r *Runtime) waitCIRepairRounds(ctx context.Context, request Request) (Outc
 		out, waitErr := r.observeCI(ctx, request)
 		snapshot := value.Obj(out.Report["ci"])
 		failedRound := (snapshot["result"] == "failure" || snapshot["result"] == "known_flakes") && value.Equal(snapshot["round_version"], 1)
-		if waitErr == nil || request.development == nil || !failedRound {
+		// Standalone observers retain the original failure and commit receipt.
+		// They must still reconcile pending effects before polling.
+		_, canRepair := r.ciRepairOwner(ctx)
+		if waitErr == nil || request.development == nil || !failedRound || !canRepair {
 			if request.resumeCIRepair != "" {
 				out.State, out.Complete = "blocked", false
 				out.Report = value.Merge(out.Report, value.Map{"complete": false})

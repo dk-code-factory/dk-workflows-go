@@ -164,8 +164,14 @@ func WorkflowTransition(from, to string) error {
 	return fmt.Errorf("illegal workflow transition %s -> %s", from, to)
 }
 func (w *Workflow) Admit(ctx context.Context, identity string) error {
+	return w.AdmitBound(ctx, identity, "")
+}
+
+// AdmitBound upgrades the exact legacy selector digest to its canonical form
+// as part of admission. All subsequent continuations use the canonical form.
+func (w *Workflow) AdmitBound(ctx context.Context, identity, legacy string) error {
 	return w.transaction(ctx, func(m value.Map) error {
-		if old := value.String(m["identity"]); old != "" && old != identity {
+		if old := value.String(m["identity"]); old != "" && old != identity && old != legacy {
 			return errors.New("retained workflow assignment or permissions changed; preserve original request")
 		}
 		if err := WorkflowTransition(value.String(m["state"]), "running"); err != nil {
@@ -503,7 +509,7 @@ func (w *Workflow) Completed(ctx context.Context) (json.RawMessage, error) {
 	return b, nil
 }
 
-func (w *Workflow) ValidateManagedOriginals(ctx context.Context, store *Store) error {
+func (w *Workflow) ValidateManagedOriginals(ctx context.Context, stores ...*Store) error {
 	unlock, err := storage.Lock(ctx, filepath.Join(w.Root, ".control.lock"))
 	if err != nil {
 		return err
@@ -516,15 +522,39 @@ func (w *Workflow) ValidateManagedOriginals(ctx context.Context, store *Store) e
 	if !value.Equal(m["schema"], 1) || value.Obj(m["tasks"]) == nil {
 		return errors.New("damaged workflow control")
 	}
+	// Managed keys include the store subject. Resolve each retained reference
+	// only in the subject where that exact key was admitted.
+	manifests := make([]value.Map, len(stores))
 	for _, raw := range value.Obj(m["tasks"]) {
 		row := value.Obj(raw)
 		if row["state"] != "succeeded" {
 			continue
 		}
-		if key := value.String(value.Obj(row["consumed"])["managed_key"]); key != "" {
-			if err := store.ValidateOriginal(key, value.Obj(row["native_result"]), value.String(value.Obj(row["consumed"])["completion_contract"])); err != nil {
+		consumed := value.Obj(row["consumed"])
+		key := value.String(consumed["managed_key"])
+		if key == "" {
+			continue
+		}
+		found := false
+		for i, store := range stores {
+			if manifests[i] == nil {
+				manifests[i], err = store.Read()
+				if err != nil {
+					return err
+				}
+			}
+			entry := value.Obj(value.Obj(manifests[i]["entries"])[key])
+			if entry == nil {
+				continue
+			}
+			if err := store.validateOriginal(entry, value.Obj(row["native_result"]), value.String(consumed["completion_contract"])); err != nil {
 				return err
 			}
+			found = true
+			break
+		}
+		if !found {
+			return errors.New("original managed result reference changed")
 		}
 	}
 	return nil

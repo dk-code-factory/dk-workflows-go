@@ -58,7 +58,7 @@ type Action struct {
 // Effects keeps intermediate content identities separate from current physical
 // source observations while matching every path/kind in the complete operation.
 func (a Action) Effects() []Change {
-	if len(a.Steps) == 0 {
+	if a.Changes == nil || len(a.Steps) == 0 {
 		return a.Changes
 	}
 	out := append([]Change{}, a.Changes...)
@@ -194,6 +194,14 @@ func actionContext(c Context, a Action) Context {
 	if a.Changes != nil {
 		c.Paths = []string{}
 		c.ChangeKinds = []string{}
+	} else if a.Paths != nil && len(a.Steps) > 0 {
+		// Partial steps add known endpoints but cannot establish a complete plan.
+		c.Paths = append([]string{}, a.Paths...)
+		for _, step := range a.Steps {
+			for _, change := range step {
+				c.Paths = append(c.Paths, change.Endpoints()...)
+			}
+		}
 	}
 	for _, change := range c.Effects {
 		c.Paths = append(c.Paths, change.Endpoints()...)
@@ -374,6 +382,8 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 			if err := r.retainedResourcePins(s); err != nil {
 				return err
 			}
+			// Include routes that first became observable after tool delivery.
+			r.resourcePins = s.Resources
 		}
 		for _, b := range p.Bindings {
 			relevant, err := actionRelevant(r, b, c)
@@ -415,6 +425,11 @@ func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver,
 			id := questionID(b.Policy.ID, governing(b), scope)
 			q, ok := s.Questions[id]
 			if !ok {
+				if w != nil {
+					if err := r.pinQuestionResources(s, b, c, scope); err != nil {
+						return err
+					}
+				}
 				q = Question{ID: id, Policy: b.Policy.ID, Governing: governing(b), Scope: scope, Text: b.Policy.Instruction, Purpose: "action"}
 				s.Questions[id] = q
 			}
@@ -545,8 +560,9 @@ func RequiredActionPermit(ctx context.Context, w *tasks.Workflow, p *Profile, r 
 	if err := CheckAction(ctx, w, p, r, c, a); err != nil {
 		return "", err
 	}
+	r.resourceContext = ctx
 	c = actionContext(c, a)
-	s, err := Read(ctx, w)
+	s, err := ReadReportState(ctx, w, false)
 	if err != nil {
 		return "", err
 	}

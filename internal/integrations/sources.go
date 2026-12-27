@@ -10,6 +10,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -28,7 +29,11 @@ func (b Broker) readGitHub(ctx context.Context, r config.IntegrationRequirement,
 	default:
 		return result{}, accessError(r, Denied, "the task role cannot read the native GitHub source")
 	}
-	host, repository, _ := strings.Cut(b.Repository, "/")
+	identity, err := tasks.RepositoryIdentity(b.Repository)
+	if err != nil {
+		return result{}, accessError(r, Denied, "invalid selected repository identity")
+	}
+	host, repository, _ := strings.Cut(value.String(identity["repository"]), "/")
 	scope, number, numbered := strings.Cut(r.Scope, "#")
 	if host == "" || repository == "" || !strings.EqualFold(repository, scope) {
 		return result{}, accessError(r, Denied, "GitHub scope must belong to the selected repository")

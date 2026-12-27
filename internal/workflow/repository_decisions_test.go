@@ -2069,7 +2069,7 @@ func TestSemanticMatcherContinuationScopesRetryToOwningRun(t *testing.T) {
 		Start: tasks.StartOptions{Run: tasks.ID(), Cycle: tasks.ID()}}
 	docs := []decisions.ScopeDocument{{ID: "scope", Text: "Captured behavior and scope."}}
 	taskKey := func(query string) string {
-		id := investigationID("semantic-search", value.Map{"semantic_identity": []any{query, "scope", "scope", 0}})
+		id := investigationID("semantic-search", value.Map{"semantic_identity": []any{query, value.MustDigest(docs), 0}})
 		return tasks.Key(store.Subject, id, config.RepoDecisions, nil)
 	}
 	read := func() value.Map {
@@ -2146,5 +2146,104 @@ func TestSemanticMatcherContinuationScopesRetryToOwningRun(t *testing.T) {
 	}
 	if _, err := first.Match(tasks.WithContinuation(ctx, tasks.Continuation{Recover: claimID}), "active claim", docs); err != nil || calls.Load() != 5 {
 		t.Fatal("matching owned recovery did not complete", err, calls.Load())
+	}
+}
+
+func TestDecisionInvestigationRejectsUnusableReportsBeforeRetention(t *testing.T) {
+	t.Parallel()
+	s, err := decisions.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	area := decisions.Area{ID: "routing", Revision: 1, Name: "Routing", Description: "Routes requests", Includes: []string{"requests"}, ConfusedWith: []string{}, Anchors: []string{"src"}}
+	for _, tc := range []struct {
+		id, anchor string
+		valid      bool
+	}{
+		{"routing", "src", true}, {"invalid id", "src", false}, {"routing", "../src", false},
+	} {
+		area.ID, area.Anchors[0] = tc.id, tc.anchor
+		err := validateInvestigationReport(s, "plan-areas", nil, value.Map{"areas": []any{area}})
+		if (err == nil) != tc.valid {
+			t.Fatal(area, err)
+		}
+	}
+	input := value.Map{"interval": decisions.Interval{ID: "interval"}}
+	d := decisions.Decision{Constraint: "Keep routing", Rationale: " ", UnsafeSimplification: "Remove routing", Consequence: "Wrong destination", Scope: decisions.Scope{Statement: "All routes", Clauses: []decisions.Clause{{RepositoryWide: true}}}}
+	for _, phase := range []string{"discover", "maintenance"} {
+		if err := validateInvestigationReport(s, phase, input, value.Map{"candidates": []any{d}, "boundaries": []any{}, "questions": []any{}}); err == nil {
+			t.Fatal(phase, "accepted whitespace-only rationale")
+		}
+	}
+	if err := validateInvestigationReport(s, "maintenance", nil, value.Map{"candidates": []any{}, "questions": []any{value.Map{"kind": "scope", "text": "Which path?"}}}); err != nil {
+		t.Fatal("valid maintenance question rejected", err)
+	}
+	for _, question := range []any{false, value.Map{"text": ""}} {
+		if err := validateInvestigationReport(s, "maintenance", nil, value.Map{"candidates": []any{}, "questions": []any{question}}); err == nil {
+			t.Fatal("accepted malformed maintenance question", question)
+		}
+	}
+}
+
+func TestDecisionActionsRejectPartialQueries(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	r := Runtime{Locations: loc, Repository: "github.com/o/r", Directory: t.TempDir(), Engine: &Engine{Config: config.Loader{Locations: loc}}}
+	for _, action := range []string{"search", "resolve"} {
+		for _, paths := range []any{"src", []any{"src", false}, []string{"../src"}, make(chan int)} {
+			out, err := r.decisions(t.Context(), Request{Inputs: value.Map{"action": action, "paths": paths}})
+			if err == nil || out.Complete || out.Report["complete"] == true {
+				t.Fatal("invalid query reported complete", action, paths, out, err)
+			}
+		}
+	}
+}
+
+func TestDecisionActionsUseInvocationModel(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	r := Runtime{Locations: loc, Repository: "github.com/o/r", Engine: &Engine{Config: config.Loader{Locations: loc}}}
+	s, err := r.decisionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(t.Context(), "", func(c *decisions.Catalog) error {
+		c.Decisions["routing"] = []decisions.Decision{{ID: "routing", Revision: 1, Constraint: "Keep routing", Status: "provisional", Scope: decisions.Scope{Clauses: []decisions.Clause{{RepositoryWide: true}}}}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	base := &SDKWorker{Config: r.Engine.Config, Backend: leafBackend(func(_ context.Context, request agents.Request) (agents.Response, error) {
+		calls++
+		if request.Agent.Model != "claude-override" {
+			return agents.Response{}, fmt.Errorf("unexpected model %q", request.Agent.Model)
+		}
+		return agents.Response{Structured: json.RawMessage(`{"complete":true,"matched_ids":["routing"]}`)}, nil
+	})}
+	r.DecisionWorker = &DecisionInvestigator{Base: base, Locations: loc}
+	for _, action := range []string{"search", "resolve"} {
+		out, err := r.decisions(t.Context(), Request{Inputs: value.Map{"action": action, "query": action + " routes"}, Invocation: config.Invocation{Agent: value.Map{"model": "claude-override"}}})
+		if err != nil || !out.Complete {
+			t.Fatal(action, err)
+		}
+	}
+	if calls != 2 || r.DecisionWorker.Agent != nil {
+		t.Fatal("invocation model was ignored or leaked", calls)
+	}
+}
+
+func TestDiscoveryRejectsUnusableBoundariesBeforeRetention(t *testing.T) {
+	t.Parallel()
+	s, err := decisions.New(storage.Locations{Home: t.TempDir()}, "github.com/o/r", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := value.Map{"interval": decisions.Interval{ID: "fixture"}}
+	for _, q := range []decisions.Question{{}, {Kind: "intent", Text: " "}, {Kind: "contradictions", Text: "Which scope?"}} {
+		report := value.Map{"candidates": []any{}, "boundaries": []any{q}}
+		if err := validateInvestigationReport(s, "discover", input, report); err == nil {
+			t.Fatal("invalid discovery question accepted", q)
+		}
 	}
 }

@@ -38,9 +38,14 @@ func bindTaskBindings(request Request) (Request, error) {
 		if _, err := parseStageBinding(raw); err != nil {
 			return request, err
 		}
-		bound[request.ID+"/"+tail] = raw
+		key := request.ID + "/" + tail
+		if _, duplicate := bound[key]; duplicate {
+			return request, fmt.Errorf("duplicate task_bindings slot %s", key)
+		}
+		bound[key] = raw
 	}
-	request.Inputs = value.Merge(request.Inputs, value.Map{"task_bindings": bound})
+	request.Inputs = value.Merge(request.Inputs, nil)
+	request.Inputs["task_bindings"] = value.Clone(bound)
 	return request, nil
 }
 

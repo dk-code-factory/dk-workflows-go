@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -90,12 +91,16 @@ func TestCompletionSDKRecoveryDeliversOriginalAssignmentAndCapturedFileNames(t *
 					return worker.ExecutionIdentity(r, "offline-completion-runtime"), nil
 				}}
 				managed := &ManagedWorker{Worker: worker, Store: store, Spec: definition.Spec, Start: tasks.StartOptions{Run: f.id, Cycle: f.id}}
-				return &Engine{Config: f.loader, Lifecycle: f.control, Worker: managed}
+				return &Engine{Config: f.loader, Lifecycle: f.control, Worker: managed, Repository: "remote:github.com/o/r"}
 			}
 			paths, inputs := []string{"src"}, []string{"required_input"}
 			request := Request{ID: f.id, Role: "verifier", Invocation: config.Invocation{Instructions: "Assess the selected parser and explicitly provide the omitted compatibility table", Options: value.Map{}, Required: true}, Inputs: value.Map{"required_input": "original selected requirement"}, Binding: &StageBinding{Paths: &paths, Inputs: &inputs}}
 			if !instructionOnly {
 				request.Invocation.Skill = "dk-workflows:dk-commit-message"
+				request.DecisionPolicies = policyFixture(t, f.loc, "remote:github.com/o/r", "other.go", false)
+				if err := policies.Bind(ctx, f.control, request.DecisionPolicies); err != nil {
+					t.Fatal(err)
+				}
 			}
 			run := func(ctx context.Context) (Outcome, error) {
 				engine := makeEngine()

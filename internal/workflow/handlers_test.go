@@ -99,3 +99,67 @@ func TestParallelPlansKeepRoutedAncestorsImmutable(t *testing.T) {
 		t.Fatal("parallel plans modified the routed ancestry backing array", out, err, backing)
 	}
 }
+
+func TestCodingRoleRechecksDevelopmentGate(t *testing.T) {
+	t.Parallel()
+	r := &Runtime{Engine: &Engine{DevelopmentGate: func(context.Context, Request) error {
+		return fmt.Errorf("changed governing requirements")
+	}}}
+	request := Request{Role: "coding"}
+	if _, err := r.RefreshConsumedContext(context.Background(), request); err == nil || !strings.Contains(err.Error(), "changed governing") {
+		t.Fatal(err)
+	}
+	if out, err := r.afterStageLeaf(context.Background(), request, complete(request, nil)); err == nil || out.Complete || !strings.Contains(err.Error(), "changed governing") {
+		t.Fatal(out, err)
+	}
+}
+
+func TestConfigurationFailureNeverReportsComplete(t *testing.T) {
+	t.Parallel()
+	r := suggestionRuntime(t)
+	req := Request{ID: "settings", Inputs: value.Map{"action": "set", "scope": "user", "skill": config.RepoDecisions, "expected": "wrong"}}
+	out, err := r.configuration(context.Background(), req)
+	if err == nil || out.Complete || out.Report["complete"] != false {
+		t.Fatal(out, err)
+	}
+}
+
+func TestFeedbackRejectsLifecycleChangesDuringPagination(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"base", "head ref", "draft", "merged"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			r := suggestionRuntime(t)
+			api := r.API
+			paginated := false
+			r.API = decisionAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
+				switch {
+				case strings.Contains(path, "/comments?"), strings.Contains(path, "/reviews?"):
+					paginated = true
+					return []any{}, nil
+				case path == "graphql":
+					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": r.PR, "headRefOid": strings.Repeat("a", 40), "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}}}}}, nil
+				case path == "repos/o/r/pulls/1" && paginated:
+					p := handlerPull(strings.Repeat("a", 40))
+					switch change {
+					case "base":
+						value.Obj(p["base"])["sha"] = strings.Repeat("c", 40)
+					case "head ref":
+						value.Obj(p["head"])["ref"] = "different"
+					case "draft":
+						p["draft"] = false
+					case "merged":
+						p["merged"], p["state"] = true, "closed"
+					}
+					return p, nil
+				}
+				return api.Call(ctx, method, path, body)
+			})
+			out, err := r.feedback(context.Background(), Request{ID: "feedback"})
+			want := map[string]string{"base": "base_changed", "head ref": "pr_identity_changed", "draft": "draft_changed", "merged": "pr_merged"}[change]
+			if err == nil || !strings.Contains(err.Error(), want) || out.Complete {
+				t.Fatal(change, out, err)
+			}
+		})
+	}
+}
