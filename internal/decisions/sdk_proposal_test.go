@@ -105,7 +105,11 @@ func TestSDKDecisionProposalBoundary(t *testing.T) {
 		return state
 	}
 	submit(proposal("self", 0, decisionRef{ref.Subject, "producer"}), data.Rejected)
-	submit(proposal("verified", 0, ref), data.Published)
+	verified := proposal("verified", 0, ref)
+	first := submit(verified, data.Published)
+	if replay := submit(verified, data.Published); replay.Submission.ID != first.Submission.ID {
+		t.Fatal("replay created another proposal")
+	}
 	if _, err = instance.Submit(ctx, proposal("stale", 0, ref)); !errors.Is(err, data.ErrConflict) {
 		t.Fatal("stale revision", err)
 	}
