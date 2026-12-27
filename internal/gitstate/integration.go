@@ -363,6 +363,10 @@ func integrationIndexTree(ctx context.Context, dir, index, head string, files ma
 	return strings.TrimSpace(string(raw)), err
 }
 
+func (p IntegrationPlan) matchesOwnership(r workspaceRecord) bool {
+	return r.Expected != nil && r.Receipt == p.ReceiptBefore && value.MustDigest(*r.Expected) == p.OwnershipBefore
+}
+
 // PlanIntegration computes physical three-way merges without touching the active
 // index, working files or ref. Dirty owned bytes form a separate overlay; they
 // never enter a published merge commit. Foreign dirty paths are preserved and
@@ -383,15 +387,15 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 			return IntegrationPlan{}, err
 		}
 		if record.State == "prepared" || record.State == "not-applied" {
-			if record.Plan.Theirs == source.Head && record.Plan.Target == source.Target && record.Plan.Evidence == source.Evidence {
+			if record.Plan.Theirs == source.Head && record.Plan.Target == source.Target && record.Plan.Evidence == source.Evidence && record.Plan.matchesOwnership(r) {
 				return record.Plan, nil
 			}
 			current, e := inspectWorkspaceWithModes(ctx, r.Directory, &record.Plan.Before)
 			if e != nil || !value.Equal(current, record.Plan.Before) {
-				return record.Plan, errors.Join(e, errors.New("changing remote cannot replace unresolved integration effects"))
+				return record.Plan, errors.Join(e, errors.New("changed source or ownership cannot replace unresolved integration effects"))
 			}
 			record.State = "not-applied"
-			record.Error = "source changed before dispatch; original exact preimage observed"
+			record.Error = "source or ownership changed before dispatch; original exact preimage observed"
 			if e = w.saveIntegration(record); e != nil {
 				return record.Plan, e
 			}
@@ -694,7 +698,7 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 		if info, e := os.Lstat(filepath.Join(r.Directory, p)); e == nil && info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
 			return plan, errors.New("integration effects cannot replace special permission modes")
 		}
-		if original[p].Mode == "120000" || working[p].Mode == "120000" {
+		if original[p].Mode == "120000" || next[p].Mode == "120000" || working[p].Mode == "120000" || index[p].Mode == "120000" {
 			return plan, fmt.Errorf("integration requires scoped symlink reconciliation for %s", p)
 		}
 		if foreign[p] || (!owned[p] && (before.Staged[p] != "" || before.Files[p].Kind == "file" && original[p].Blob == "")) {
@@ -718,22 +722,23 @@ func (w *Workspace) PlanIntegration(ctx context.Context, source IntegrationSourc
 		if e != nil {
 			return plan, e
 		}
-		if before.Files[p].Mode != nil && state.Kind == "file" {
-			mode := *before.Files[p].Mode
-			if state.Executable != before.Files[p].Executable {
+		if state.Kind == "file" {
+			// A clean target or working merge can still change executable
+			// status after a repair supplied the ordinary permissions.
+			mode := integrationMode(working[p])
+			if before.Files[p].Mode != nil {
+				mode = *before.Files[p].Mode
+			}
+			if repaired := workingModes[p]; repaired != 0 {
+				mode = repaired
+			}
+			if state.Executable != (mode&0100 != 0) {
 				if state.Executable {
 					mode |= 0111
 				} else {
 					mode &^= 0111
 				}
 			}
-			state.Mode = &mode
-		}
-		if state.Kind == "file" && state.Mode == nil {
-			mode := integrationMode(working[p])
-			state.Mode = &mode
-		}
-		if mode, ok := workingModes[p]; ok && state.Kind == "file" {
 			state.Mode = &mode
 		}
 		idx := index[p]
@@ -902,6 +907,9 @@ func (w *Workspace) ApplyIntegration(ctx context.Context, id string, gate Integr
 	}
 	if gate == nil {
 		return result, errors.New("integration requires current controller and scoped decision authority")
+	}
+	if !plan.matchesOwnership(r) {
+		return result, errors.New("integration lost original ownership preimage")
 	}
 	if err := w.checkSourceOwnership(ctx, r, paths); err != nil {
 		return result, err
@@ -1265,7 +1273,7 @@ func (w *Workspace) acceptIntegration(ctx context.Context, r *workspaceRecord, r
 	if value.Equal(r.Expected, &plan.After) && r.Base == plan.Commit {
 		return nil
 	}
-	if value.MustDigest(*r.Expected) != plan.OwnershipBefore || r.Receipt != plan.ReceiptBefore {
+	if !plan.matchesOwnership(*r) {
 		return errors.New("integration lost original ownership preimage")
 	}
 	// The historical owned-path union stays intact for receipt verification.
@@ -1336,12 +1344,25 @@ func (w *Workspace) ReconcileIntegration(ctx context.Context) (IntegrationResult
 	}
 	current, afterErr := inspectWorkspaceWithModes(ctx, r.Directory, &p.After)
 	if afterErr == nil && value.Equal(current, p.After) && record.AfterParents != nil && verifyIntegrationParents(r.Directory, record.AfterParents) == nil {
+		// A receipt can become durable before the final applied record.
+		if record.State != "applying" && record.State != "applied" {
+			record.State = "applying"
+			if err = w.saveIntegration(record); err != nil {
+				return result, err
+			}
+		}
 		if err = w.acceptIntegration(ctx, &r, record); err != nil {
 			return result, err
 		}
 		record.State = "applied"
 		record.Error = ""
 	} else {
+		// A previous attempt may already have written the receipt. Never
+		// invalidate its provenance when the checkout changes afterwards.
+		if r.Receipt != p.ReceiptBefore {
+			result.State = "uncertain"
+			return result, errors.New("integration workspace changed after ownership advanced")
+		}
 		// Deleted endpoints need their original full-mode pins for a no-effect
 		// observation; postimage pins intentionally no longer contain them.
 		before, beforeErr := inspectWorkspaceWithModes(ctx, r.Directory, &p.Before)
@@ -1376,6 +1397,21 @@ type IntegrationResolution struct {
 	Delete        bool
 	Evidence      string
 	Proof         IntegrationRepairProof
+}
+
+// ValidateContent checks a single proposed file before recording a successful
+// conflict resolution or accepting it into the integration.
+func (r IntegrationResolution) ValidateContent() error {
+	if len(r.Content) > 8<<20 {
+		return errors.New("repair content exceeds bound")
+	}
+	if r.Delete && (r.Content != "" || r.Mode != 0) {
+		return errors.New("delete repair cannot contain bytes/mode")
+	}
+	if !r.Delete && (r.Mode == 0 || r.Mode > 0777) {
+		return errors.New("regular repair mode required")
+	}
+	return nil
 }
 
 // CheckIntegrationRepairOwnership verifies current foreign exclusions and the
@@ -1477,22 +1513,19 @@ func (w *Workspace) ResolveIntegrationConflicts(ctx context.Context, id string, 
 		for _, c := range record.Plan.Conflicts {
 			matched = matched || c.Path == resolution.Path
 		}
-		if !matched || evidence[resolution.Path] != "" || !workspaceDigest.MatchString(resolution.Evidence) || resolution.Mode & ^uint32(0777) != 0 {
+		if !matched || evidence[resolution.Path] != "" || !workspaceDigest.MatchString(resolution.Evidence) {
 			return errors.New("invalid repair attribution or scope")
 		}
+		if err := resolution.ValidateContent(); err != nil {
+			return err
+		}
 		total += len(resolution.Content)
-		if len(resolution.Content) > 8<<20 || total > 16<<20 {
+		if total > 16<<20 {
 			return errors.New("repair content exceeds bound")
 		}
 		if resolution.Delete {
-			if resolution.Content != "" || resolution.Mode != 0 {
-				return errors.New("delete repair cannot contain bytes/mode")
-			}
 			files[resolution.Path] = IntegrationFile{}
 		} else {
-			if resolution.Mode == 0 {
-				return errors.New("regular repair mode required")
-			}
 			raw, e := controllerGit(ctx, r.Directory, "", []byte(resolution.Content), "hash-object", "-w", "--stdin")
 			if e != nil {
 				return e

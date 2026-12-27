@@ -2199,3 +2199,47 @@ func TestExternalIntegrationFixtureReadsEachConsumedRef(t *testing.T) {
 		t.Fatal("exact consumed refs/hooks lost", f.refReads, calls)
 	}
 }
+
+func TestExternalIntegrationDeferredAssessmentBlocksAllEffects(t *testing.T) {
+	t.Parallel()
+	ctx := integrationTestContext(t)
+	r, f, request := integrationRuntime(t)
+	request.ID = tasks.ID()
+	profile := policyFixture(t, r.Locations, r.Repository, "a", false)
+	profile.Bindings[0].Policy.Scope.Semantic = "changes externally visible behavior"
+	request.DecisionPolicies = profile
+	r.Engine.Lifecycle = repairControl(t, r.Locations, request.ID, profile)
+	if err := r.Engine.Lifecycle.Admit(ctx, "integration with active editor"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.Workspace.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	integrationPush(t, f, "a", "remote edit\n")
+	reservation := &nativeReservation{}
+	ctx = context.WithValue(ctx, nativeCapacityKey{}, reservation)
+	if _, err := r.ObserveBoundary(ctx, "editing", request); err == nil || reservation.deferred == nil {
+		t.Fatal("expected blocked integration and queued assessment", err)
+	}
+	if after, err := r.Workspace.Snapshot(ctx); err != nil || !value.Equal(before, after) {
+		t.Fatal("deferred policy changed checkout", err)
+	}
+}
+
+func TestExternalIntegrationConflictResolutionValidation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		content       string
+		mode          int
+		delete, valid bool
+	}{
+		{"", 0, true, true}, {"", 0644, false, true}, {"text", 0755, false, true},
+		{"text", 0, true, false}, {"", 0644, true, false}, {"text", 0, false, false},
+	} {
+		report := value.Map{"resolution": value.Map{"content": tc.content, "mode": tc.mode, "delete": tc.delete}}
+		if err := validateConflictResolution(report); (err == nil) != tc.valid {
+			t.Fatal("unexpected resolution validation", tc, err)
+		}
+	}
+}

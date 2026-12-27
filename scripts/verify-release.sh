@@ -14,7 +14,10 @@ output=$(CDPATH='' cd -- "$output" && pwd)
   fi
 )
 work=$(mktemp -d)
-trap 'rm -r -- "$work"' EXIT HUP INT TERM
+trap 'rm -r -- "$work"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 host_os=$(go env GOHOSTOS)
 host_arch=$(go env GOHOSTARCH)
 for target_os in linux darwin; do

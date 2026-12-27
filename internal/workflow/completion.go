@@ -14,6 +14,9 @@ type managedCompletionKey struct{}
 // claims, originals and retry/review allowances are never replaced here.
 func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, captured tasks.Capture) (Outcome, error) {
 	outcomeID := request.ID
+	if (request.DecisionPolicies != nil || request.development != nil) && request.policyDelivery != policyDeliveryDigest(request) {
+		return Outcome{ID: outcomeID}, errors.New("completion requires the original prepared policy assignment")
+	}
 	// Reconstruct the exact prepared request, including captured logical file
 	// names, before native tools are installed on a resumed completion worker.
 	prepared, current, start, err := w.prepare(ctx, request)
@@ -77,6 +80,9 @@ func (w *ManagedWorker) checkCompletion(ctx context.Context, request Request, ca
 	check.Inputs = value.Merge(checkInputs, value.Map{"completion_only": true, "primary_result": state["primary"], "primary_report": state["primary_report"], "completion_round": round, "primary_assignment": value.Map{"request": originalRequest, "configured_options": assignment["configured"], "selected_behavior": assignment["selected_behavior"], "fingerprint": captured.Fingerprint}})
 	check.Checklist = captured.Checklist
 	check.Validate = nil
+	if check.DecisionPolicies != nil || check.development != nil {
+		check.policyDelivery = policyDeliveryDigest(check)
+	}
 	out, workErr := w.Worker.Execute(context.WithValue(ctx, managedCompletionKey{}, true), check)
 	// Acceptance changes during a check preserve the active round as uncertain.
 	captureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordGrace)

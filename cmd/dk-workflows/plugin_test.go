@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,29 +32,8 @@ func TestPluginUsesExistingConfigurationAndBlocksMissingControllers(t *testing.T
 	checkout := t.TempDir()
 	runtimeDir := filepath.Join(t.TempDir(), "not-installed")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		var diag bytes.Buffer
-		err := pluginCommand(ctx, []string{"serve", "--runtime", runtimeDir}, inR, outW, &diag, loc)
-		_ = outW.Close()
-		done <- err
-	}()
-	t.Cleanup(func() {
-		_ = inW.Close()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
-			}
-		case <-time.After(15 * time.Second):
-			t.Error("plugin did not stop")
-		}
-		_ = outR.Close()
-	})
-	encoder, decoder := json.NewEncoder(inW), json.NewDecoder(outR)
+	t.Cleanup(cancel)
+	encoder, decoder, _ := pluginTestSession(t, ctx, loc, runtimeDir)
 	call := func(id, method string, params any) value.Map {
 		t.Helper()
 		m := value.Map{"jsonrpc": "2.0", "method": method, "params": params}

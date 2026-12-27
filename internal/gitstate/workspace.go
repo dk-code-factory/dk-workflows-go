@@ -194,6 +194,9 @@ func sourceChanges(ctx context.Context, dir string) ([]string, error) {
 			if i >= len(parts)-1 {
 				return nil, errors.New("truncated Git rename")
 			}
+			if len(parts[i]) == 0 || !utf8.Valid(parts[i]) {
+				return nil, errors.New("invalid Git rename source path")
+			}
 			names = append(names, string(parts[i]))
 		}
 	}
@@ -504,6 +507,24 @@ func (w *Workspace) verifyIdentity(ctx context.Context, r workspaceRecord) error
 		return errors.New("workspace is not registered to this request")
 	}
 	return nil
+}
+
+// VerifyCheckout checks an existing assignment without creating or recovering
+// a worktree. The caller must still check current contents at effect boundaries.
+func (w *Workspace) VerifyCheckout(ctx context.Context, directory string) error {
+	unlock, err := storage.Lock(ctx, filepath.Join(w.root, ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := w.load()
+	if err != nil {
+		return err
+	}
+	if r.State != "ready" || r.Recreating || r.Directory != directory {
+		return errors.New("runtime directory differs from the ready managed checkout")
+	}
+	return w.verifyIdentity(ctx, r)
 }
 
 // Check is shared by admission, acceptance, validation, staging and publication.
@@ -835,6 +856,11 @@ func inspectWorkspace(ctx context.Context, dir string, modes *WorkspaceSnapshot)
 	for p, state := range s.Files {
 		path := filepath.Join(dir, filepath.FromSlash(p))
 		parent, err := storage.ResolveExisting(filepath.Dir(path))
+		if storage.IsNotDirectory(err) {
+			// A regular file may now obscure indexed descendants. Verify
+			// the nearest existing ancestor before accepting a missing path.
+			parent, err = integrationPhysicalParent(filepath.Dir(path))
+		}
 		if err != nil {
 			return s, err
 		}
@@ -846,7 +872,7 @@ func inspectWorkspace(ctx context.Context, dir string, modes *WorkspaceSnapshot)
 			return s, errors.New("workspace file escapes checkout")
 		}
 		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || storage.IsNotDirectory(err) {
 			state.Kind = "missing"
 			s.Files[p] = state
 			continue

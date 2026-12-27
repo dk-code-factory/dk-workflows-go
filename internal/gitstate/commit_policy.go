@@ -46,7 +46,7 @@ func commitTrailers(message string) []string {
 		}
 		break
 	}
-	if start == len(lines) || start > 0 && lines[start-1] != "" {
+	if start == 0 || start == len(lines) || lines[start-1] != "" {
 		return []string{}
 	}
 	return lines[start:]

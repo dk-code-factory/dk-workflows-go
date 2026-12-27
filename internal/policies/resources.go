@@ -184,6 +184,19 @@ func (r Resolver) resolveSelectors(ctx context.Context, selectors []decisions.Se
 			selected, err = tasks.SelectSourceTreeRoutes(ctx, r.Directory)
 		} else {
 			selected, err = tasks.SelectSourcePaths(ctx, r.Directory, []string{prefix})
+			if storage.IsNotDirectory(err) {
+				// Only a blocked literal prefix can describe a future route.
+				// A failure inside an existing selector tree remains an error.
+				if _, statErr := os.Lstat(filepath.Join(r.Directory, filepath.FromSlash(prefix))); storage.IsNotDirectory(statErr) {
+					physical, resolveErr := r.resolveResource(prefix)
+					if resolveErr != nil {
+						return nil, resolveErr
+					}
+					routes[prefix] = physical
+					add(decisions.Selector{Kind: "glob", Path: filepath.ToSlash(filepath.Join(physical, strings.Join(parts[n:], "/")))})
+					continue
+				}
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -229,10 +242,18 @@ func (r Resolver) resolveSelectors(ctx context.Context, selectors []decisions.Se
 			if value.Obj(selected.Resources[logical])["kind"] != "directory" {
 				continue
 			}
-			for i := 1; i < len(parts); i++ {
+			for i := 1; i <= len(parts); i++ {
+				// A recursive wildcard can keep matching below the link, even
+				// if it already consumed the entire logical prefix.
+				suffix := i
+				if parts[i-1] == "**" {
+					suffix--
+				} else if i == len(parts) {
+					break
+				}
 				if preferences.Matches(value.Map{"type": "glob", "path": strings.Join(parts[:i], "/")}, logical) {
 					routes[logical] = physical
-					add(decisions.Selector{Kind: "glob", Path: filepath.ToSlash(filepath.Join(physical, strings.Join(parts[i:], "/")))})
+					add(decisions.Selector{Kind: "glob", Path: filepath.ToSlash(filepath.Join(physical, strings.Join(parts[suffix:], "/")))})
 				}
 			}
 		}
@@ -380,6 +401,45 @@ func (r Resolver) retainedActionScope(s *State, b Binding, c Context) (Context, 
 		return legacy, r.checkLegacyApplySources(legacy)
 	}
 	return scope, nil
+}
+
+// A selector skipped during admission can become observable before its
+// first action question. Retain that exact observation, never a reconstruction
+// of resources for an older question or assessment.
+func (r Resolver) pinQuestionResources(s *State, b Binding, action, scope Context) error {
+	id := b.Policy.ID
+	if _, exists := s.Resources[id]; exists || r.Directory == "" {
+		return nil
+	}
+	if s.ResourceAuthority == nil && (s.Version == 0 || len(s.Resources)+len(s.Assessments)+len(s.Questions) > 0) {
+		return nil
+	}
+	for _, q := range s.Questions {
+		if q.Policy == id && q.Purpose == "action" {
+			return nil
+		}
+	}
+	for _, a := range s.Assessments {
+		if a.Policy == id {
+			return nil
+		}
+	}
+	observation, err := r.resourceObservation(r.resourceCallContext(), b)
+	if err != nil {
+		return err
+	}
+	if scope.Evidence != value.MustDigest(value.Map{"consumed": action.Evidence, "policy_resources": observation}) {
+		return errors.New("policy selector changed during question creation; needs-refresh")
+	}
+	if s.ResourceAuthority == nil {
+		s.ResourceAuthority = &ResourceAuthority{Version: 1, Pins: map[string]string{}}
+	}
+	if s.Resources == nil {
+		s.Resources = map[string]ResourceObservation{}
+	}
+	s.Resources[id] = observation
+	s.ResourceAuthority.Pins[id] = value.MustDigest(observation)
+	return nil
 }
 
 // PinResources retains the first admitted observation without replacing original

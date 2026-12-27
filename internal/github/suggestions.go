@@ -49,7 +49,7 @@ func suggestion(raw value.Map, p Pull) (Suggestion, error) {
 		s.StartLine = s.Line
 	}
 	s.Replacement, _ = SuggestionReplacement(s.Body)
-	if raw["start_line"] != nil && s.StartSide != "RIGHT" {
+	if s.Side != "RIGHT" || (raw["start_line"] != nil || s.StartSide != "") && s.StartSide != "RIGHT" {
 		s.Replacement = nil
 	}
 	return s, nil
@@ -141,7 +141,7 @@ func SuggestionReplacement(body string) (*string, bool) {
 		for n < len(trim) && trim[n] == trim[0] {
 			n++
 		}
-		if n < 3 {
+		if n < 3 || trim[0] == '`' && strings.ContainsRune(trim[n:], '`') {
 			continue
 		}
 		fence = trim[:n]

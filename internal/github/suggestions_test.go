@@ -15,6 +15,9 @@ func TestSuggestionFences(t *testing.T) {
 		body, replacement string
 		native, automatic bool
 	}{
+		{"```suggestion``` is inline", "", false, false},
+		{"```foo()``` should be:\n```suggestion\nbar()\n```", "bar()", true, true},
+		{"~~~code `sample`\n```suggestion\nbar()\n```\n~~~", "", false, false},
 		{"Use a consistent return tuple.", "", false, false},
 		{"```suggestion\nreturn self.RETHROW, None, None\n```", "return self.RETHROW, None, None", true, true},
 		{"```suggestion\n```", "", true, true},
@@ -45,6 +48,14 @@ func TestSuggestionSourceIdentity(t *testing.T) {
 	s, err := FetchSuggestion(context.Background(), api, p, 4902140698)
 	if err != nil || s.Replacement != nil || s.ID != 4902140698 || s.StartLine != 35 {
 		t.Fatal(s, err)
+	}
+	for _, side := range []value.Map{{"side": "LEFT"}, {"side": ""}, {"side": "LEFT", "start_line": 32, "start_side": "RIGHT"}, {"start_side": "LEFT"}} {
+		row := value.Merge(original, side)
+		row["body"] = "```suggestion\nupdated\n```"
+		got, err := Suggestions([]any{row}, p)
+		if err != nil || len(got) != 1 || got[0].Replacement != nil {
+			t.Fatal("invalid side exposed automatic edit", got, err)
+		}
 	}
 	for key, bad := range map[string]any{"id": 5, "html_url": "https://github.com/other/repo/pull/1355#discussion_r4902140698", "pull_request_url": "https://api.github.com/repos/other/repo/pulls/1355", "path": "../escape", "in_reply_to_id": 1, "updated_at": ""} {
 		changed := value.Clone(original).(value.Map)

@@ -141,3 +141,32 @@ func TestManagedPRPostNativeFreshness(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedCheckpointUsesLatestCycleOwnedByRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newLifecycleFixture(t)
+	resource := filepath.Join(t.TempDir(), "resource")
+	if err := storage.Atomic(resource, []byte("original")); err != nil {
+		t.Fatal(err)
+	}
+	spec := value.Map{"repository": f.store.Subject["repository"], "pr": f.store.Subject["pr"], "task": value.Map{"id": "shared", "instructions": "Check source"}, "skill": value.Map{"identity": "test:review", "resources": value.Map{"guide": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true}
+	c, err := tasks.CaptureSpec(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []string{"original", "other"} {
+		start, err := f.store.Start(ctx, c, tasks.StartOptions{Run: run, Cycle: run + "-cycle"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.store.Finish(ctx, c, value.String(value.Obj(start["claim"])["id"]), []byte(`{"complete":false}`), value.Map{"complete": false}, "failed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worker := ManagedWorker{Store: f.store, Start: tasks.StartOptions{Run: "original"}}
+	row := value.Map{"state": "blocked", "consumed": value.Map{"managed_key": c.Key}}
+	if _, err = worker.checkCheckpoint(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true}), row); err != nil {
+		t.Fatal("lost original cycle after a shared-key attempt", err)
+	}
+}

@@ -145,9 +145,10 @@ func Open(loc storage.Locations, checkout, pr, head string, options Options) (*O
 		rerun = value.MustDigest(value.Map{"pr": identity, "head": head, "run_id": scalar(receipt["run_id"]), "attempt": receipt["attempt"]})
 	}
 	var selected value.Map
-	for _, w := range windows {
+	var selectedIndex int
+	for i, w := range windows {
 		if m := value.Obj(w); m["head"] == head {
-			selected = m
+			selected, selectedIndex = m, i
 		}
 	}
 	if rerun != nil && selected != nil && !value.Equal(selected["rerun"], rerun) {
@@ -170,7 +171,8 @@ func Open(loc storage.Locations, checkout, pr, head string, options Options) (*O
 		now := float64(clock().UnixNano()) / 1e9
 		selected = value.Map{"pr": identity, "head": head, "rerun": rerun, "started": now, "deadline": now + options.Timeout.Seconds(), "window_seconds": options.Timeout.Seconds(), "extension_seconds": options.Extension.Seconds(), "extensions": 0, "attempts": nil, "events": []any{}}
 	} else {
-		if previous != nil && !value.Equal(previous, selected) {
+		if selectedIndex < len(history) {
+			history = append(history[:selectedIndex], history[selectedIndex+1:]...)
 			history = append(history, previous)
 		}
 		selected = value.Clone(selected).(value.Map)

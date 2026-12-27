@@ -136,3 +136,83 @@ func TestScopePathsPreserveLocalCaseAndFoldRemoteCase(t *testing.T) {
 		t.Fatal("remote configuration identity changed")
 	}
 }
+
+func TestScopeRemoteAliasesShareSettingsAndHistory(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	const repo = "github.com/owner/repo"
+	path, err := l.ScopePath(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := l.Locations.Path("tasks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := value.Map{}
+	for i, scope := range []string{"remote:GitHub.com/Owner/Repo", repo} {
+		digest := value.MustDigest(before)
+		if _, err = l.ConfigureDecisionOptions(t.Context(), scope, digest, value.Map{"budget": i + 1}); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := storage.Read(filepath.Join(root, "configuration-history", value.MustDigest(path), digest+".json"))
+		if err != nil || !value.Equal(saved, before) {
+			t.Fatal("lost shared preimage", saved, err)
+		}
+		before, err = storage.Read(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestScopePreservesLegacyPrefixedRepositoryFile(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	const repo = "github.com/owner/repo"
+	path, err := l.ScopePath(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(filepath.Dir(path), value.MustDigest("remote:"+repo)+".json")
+	if err = storage.Write(legacy, value.Map{"validation": value.Map{"constraints": []any{"no_local_broad"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []string{repo, "remote:" + repo} {
+		p, err := l.Validation(scope, "", nil)
+		if err != nil || len(p.Constraints) != 1 || p.Constraints[0].Source != legacy {
+			t.Fatal(p, err)
+		}
+	}
+	if err = storage.Write(path, value.Map{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = l.ReadScope(repo); err == nil {
+		t.Fatal("conflicting legacy scope silently ignored")
+	}
+}
+
+func TestAccountUniquenessNormalizesIntegralNumbers(t *testing.T) {
+	t.Parallel()
+	for _, number := range []string{"1.0", "1e0"} {
+		options, err := value.Object([]byte(`{"personal_accounts":[{"host":"github.com","id":1},{"host":"GITHUB.COM","id":` + number + `}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = loader(t).Effective("dk-workflows:dk-pr-iter", "", "", options); err == nil || !strings.Contains(err.Error(), "unique per host/account") {
+			t.Fatal("duplicate account admitted", err)
+		}
+	}
+}
+
+func TestConfiguredAliasResolvesCanonicalMetadata(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	for alias, canonical := range aliases {
+		writeInvocationScope(t, l, "", value.Map{"skill_defaults": value.Map{alias: value.Map{"instructions": "Use scoped instructions"}}})
+		got, err := l.Configured(Invocation{Skill: alias, Options: value.Map{}}, "", "")
+		if err != nil || got.Skill != canonical || got.Instructions != "Use scoped instructions" {
+			t.Fatal(alias, got, err)
+		}
+	}
+}

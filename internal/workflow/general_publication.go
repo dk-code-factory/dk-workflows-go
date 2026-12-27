@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -71,9 +72,12 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 	if len(ancestors) != 1 || request.ID != request.policyRoot || r.Engine.Lifecycle == nil || request.selectedFinalizer || request.Inputs["analysis_only"] == true {
 		return Outcome{ID: request.ID}, errors.New("standalone publication requires an original explicit workflow request")
 	}
-	original, err := plugin.RetainedPublicationAdmission(r.Locations, request.ID, r.Directory)
+	original, err := plugin.RetainedPublicationAdmissionContext(ctx, r.Locations, request.ID, r.Directory)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
+	}
+	if original.ManagedWorkspace && r.Workspace == nil {
+		return Outcome{ID: request.ID}, errors.New("standalone publication requires its managed workspace")
 	}
 	raw := value.Obj(request.Inputs["publication"])
 	if original.PR != r.PR || original.Skill != request.Invocation.Skill || original.Request != request.Invocation.Instructions ||
@@ -224,6 +228,20 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 }
 
 func publicationPayloadMatches(raw, approved value.Map) bool {
+	// Mirror Prepare's optional defaults without changing the retained intent.
+	raw = maps.Clone(raw)
+	switch raw["kind"] {
+	case "merge-pr":
+		if raw["method"] == nil {
+			delete(raw, "method")
+		}
+	case "post-review":
+		for _, key := range []string{"body", "event"} {
+			if raw[key] == nil {
+				delete(raw, key)
+			}
+		}
+	}
 	for key, wanted := range raw {
 		if !value.Equal(approved[key], wanted) {
 			return false

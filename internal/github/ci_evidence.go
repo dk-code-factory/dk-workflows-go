@@ -32,11 +32,21 @@ type CIJobLogTail struct {
 }
 
 func (c CLI) CIResource(ctx context.Context, path string, limit int) ([]byte, bool, error) {
-	out := &nativeAPIOutput{digest: sha256.New(), limit: limit}
-	if err := c.readCIResource(ctx, path, limit, out); err != nil {
-		return nil, false, err
+	read, cancel := context.WithCancel(ctx)
+	defer cancel()
+	out := &nativeAPIOutput{limit: limit, stop: cancel}
+	err := c.readCIResource(read, path, limit, out)
+	truncated := out.count > int64(limit)
+	if err != nil {
+		// Killing gh at the prefix bound is expected. Preserve caller
+		// cancellation and ordinary nonzero exit statuses.
+		var exit interface{ ExitCode() int }
+		stopped := errors.Is(err, context.Canceled) || errors.As(err, &exit) && exit.ExitCode() == -1
+		if !truncated || ctx.Err() != nil || !stopped {
+			return nil, false, err
+		}
 	}
-	return out.prefix, out.count > int64(limit), nil
+	return out.prefix, truncated, nil
 }
 
 func (c CLI) CIJobLogTail(ctx context.Context, path string, limit int) (CIJobLogTail, error) {
@@ -76,8 +86,7 @@ func (c CLI) readCIResource(ctx context.Context, path string, limit int, out io.
 	}
 	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", c.Host, path)
 	cmd.Dir = c.Directory
-	errout := &nativeAPIOutput{digest: sha256.New(), limit: 4096}
-	cmd.Stdout, cmd.Stderr = out, errout
+	cmd.Stdout = out
 	err := cmd.Run()
 	if err != nil {
 		return fmt.Errorf("CI resource unavailable: %w", err)

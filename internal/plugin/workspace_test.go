@@ -181,3 +181,36 @@ func TestManagedWorkspaceRunnerCannotReturnSuccessAfterForeignEffect(t *testing.
 		t.Fatal(result)
 	}
 }
+
+func TestManagedPublicationRequiresOriginalCheckout(t *testing.T) {
+	t.Parallel()
+	for _, skill := range []string{"dk-workflows:dk-pr-publish", "dk-workflows:dk-pr-review-post"} {
+		t.Run(skill, func(t *testing.T) {
+			t.Parallel()
+			source := pluginWorkspaceSource(t)
+			pluginGit(t, source, "remote", "add", "origin", "https://github.com/o/r.git")
+			in := Input{Skill: skill, PR: "https://github.com/o/r/pull/1", Directory: source, ManagedWorkspace: true, Request: "Publish the original review", Inputs: value.Map{"publication": value.Map{"kind": "post-review"}}}
+			var m *Manager
+			m = testManager(t, func(ctx context.Context, id string, runtime Input) (value.Map, error) {
+				if _, err := RetainedPublicationAdmission(m.locations, id, source); err == nil {
+					return nil, errors.New("source checkout substituted for managed worktree")
+				}
+				accepted, err := RetainedPublicationAdmissionContext(ctx, m.locations, id, runtime.Directory)
+				if err != nil {
+					return nil, err
+				}
+				if accepted.Directory != source || runtime.Directory == source || accepted.Request != in.Request || !value.Equal(accepted.Inputs, in.Inputs) {
+					return nil, errors.New("publication lost the original assigned inputs")
+				}
+				return value.Map{"complete": true}, nil
+			})
+			row, err := m.Start(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result := waitTerminal(t, m, value.String(row["id"])); result["state"] != "succeeded" {
+				t.Fatal(result)
+			}
+		})
+	}
+}

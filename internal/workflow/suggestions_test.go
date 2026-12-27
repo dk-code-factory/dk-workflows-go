@@ -304,3 +304,38 @@ func TestRetainedDismissalReconcilesInterruptionAndRechecksPermission(t *testing
 		t.Fatal("cached readiness bypassed permission", third, err, web.writes)
 	}
 }
+
+func TestStandaloneSuggestionRetainsDevelopmentCIFailure(t *testing.T) {
+	t.Parallel()
+	x := newInitialFixture(t)
+	if status, err := x.f.run(nil); err != nil || initialReport(status)["initial_publication_complete"] != true {
+		t.Fatal(status, err)
+	}
+	x.f.iterationOptions = value.Map{}
+	x.ci = func(head string) ([]any, []any, []any) { return fixtureRound(head, 1, false) }
+	r := *x.f.last
+	r.Workspace, r.Effects = nil, nil
+	input := value.Map{"status": "verified", "receipt": value.Map{"commit": value.Obj(x.created["head"])["sha"]}}
+	result, err := r.ValidateSuggestion(context.Background(), input)
+	if err == nil || !strings.Contains(err.Error(), "CI requires current failure provenance") || result["validation_error"] != err.Error() ||
+		value.Obj(result["validation_result"])["result"] != "failure" || !value.Equal(result["receipt"], input["receipt"]) {
+		t.Fatal(result, err)
+	}
+}
+
+func TestSuggestionCIInheritsPRPolicyAndValidation(t *testing.T) {
+	t.Parallel()
+	r := suggestionRuntime(t)
+	parent := Request{ID: "feedback", policyRoot: "pr", policyOrigins: []string{"pr/0"},
+		DecisionPolicies: policyFixture(t, r.Locations, r.Repository, "first.go", false),
+		Validation:       &config.ValidationOptions{}, ValidationProfile: &config.ValidationProfile{BroadLocation: "ci"},
+		Invocation: config.Invocation{Agent: value.Map{"provider": "codex"}}, Inputs: value.Map{"action": "suggestion-commit"},
+		development: &developmentAuthority{}}
+	check := suggestionCIRequest(parent, "abc")
+	repair := ciChild(check, "repair", "implementation", "", nil)
+	if check.development != parent.development || !value.Equal(check.Inputs, value.Map{"head": "abc"}) || check.Invocation.Skill != "dk-workflows:dk-ci" ||
+		repair.DecisionPolicies != parent.DecisionPolicies || repair.Validation != parent.Validation || repair.ValidationProfile != parent.ValidationProfile ||
+		repair.policyRoot != parent.policyRoot || len(repair.policyOrigins) == 0 || repair.policyOrigins[0] != "pr/0" || !value.Equal(repair.Invocation.Agent, parent.Invocation.Agent) {
+		t.Fatal("suggestion CI lost the original authority or leaked action inputs", check, repair)
+	}
+}

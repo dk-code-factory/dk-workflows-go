@@ -377,9 +377,9 @@ func (c *flakeCollector) persist(ctx context.Context, store flakeDiscoveryStore,
 			Flake: &decisions.FlakeKnowledge{Test: d.Test, Environment: proof.Workflow + " / " + proof.Job,
 				Observation: "Named failure observed in the recorded Actions job", Evidence: &proof}}
 		snapshot := decisions.Snapshot(catalog)
-		if updated, err := store.PutKnowledge(ctx, snapshot, record); err == nil {
+		if _, err := store.PutKnowledge(ctx, snapshot, record); err == nil {
 			return record, nil
-		} else if decisions.Snapshot(updated) == snapshot {
+		} else if !errors.Is(err, decisions.ErrCatalogChanged) {
 			return decisions.Knowledge{}, err
 		}
 	}

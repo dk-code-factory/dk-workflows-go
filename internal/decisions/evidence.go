@@ -163,6 +163,9 @@ func (e Evidence) Blob(ctx context.Context, path string, start int) (value.Map, 
 	if err != nil {
 		return nil, err
 	}
+	if c.Coverage.Commit == "" {
+		return nil, errors.New("inventory not pinned")
+	}
 	data, err := tasks.Git(ctx, e.Directory, "show", c.Coverage.Commit+":"+path)
 	if err != nil {
 		return nil, err
@@ -300,6 +303,9 @@ func (e Evidence) Revalidate(ctx context.Context, ids []string) error {
 			return fmt.Errorf("consumed source %s is stale", id)
 		}
 		if src.Kind == "code" {
+			if src.Commit == "" {
+				return errors.New("consumed code proof is not pinned")
+			}
 			b, err := tasks.Git(ctx, e.Directory, "cat-file", "blob", src.Commit+":"+src.Path)
 			if err != nil {
 				return err
@@ -376,7 +382,7 @@ func (e Evidence) Revalidate(ctx context.Context, ids []string) error {
 				c.Sources[id] = s
 				for did, h := range c.Decisions {
 					d := h[len(h)-1]
-					if contains(d.Sources, id) || contains(d.Counterevidence, id) {
+					if d.Status != "retired" && (contains(d.Sources, id) || contains(d.Counterevidence, id)) {
 						d.Revision++
 						d.Status = "stale"
 						c.Decisions[did] = append(h, d)
@@ -520,7 +526,7 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 			if merged {
 				for id, h := range c.Decisions {
 					d := h[len(h)-1]
-					if d.OverlayPR == value.String(row["html_url"]) {
+					if d.Status != "retired" && d.OverlayPR != "" && d.OverlayPR == url {
 						d.Scope.Clauses = append([]Clause(nil), d.Scope.Clauses...)
 						d.Revision++
 						d.OverlayPR = ""
@@ -531,7 +537,22 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 							}
 						}
 						d.Status = "provisional"
-						d.Sources = append(d.Sources, value.String(proof["source"]))
+						// A PR index covers mutable conversation metadata. Keep the
+						// pre-merge index in history and reverify individual statements.
+						current := value.String(proof["source"])
+						active := []string{}
+						for _, sid := range d.Sources {
+							src := c.Sources[sid]
+							if sid != current && src.URL == url && src.Endpoint == "" && strings.HasPrefix(sid, key+"-") {
+								d.HistoricalSources = append(d.HistoricalSources, sid)
+							} else {
+								active = append(active, sid)
+							}
+						}
+						if !contains(active, current) {
+							active = append(active, current)
+						}
+						d.Sources = active
 						c.Decisions[id] = append(h, d)
 						c.Coverage.Candidates[id] = "verify"
 						c.Coverage.Complete = false
@@ -567,6 +588,21 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 							}
 						}
 					}
+					// The legacy ID only includes the constraint. Compare the
+					// original proposal so replay preserves subsequent revisions.
+					if history := c.Decisions[d.ID]; len(history) > 0 {
+						original := history[0]
+						original.DiscoveredAt = ""
+						proposal := d
+						proposal.DiscoveredAt = ""
+						if value.Equal(original, proposal) {
+							continue
+						}
+						d.ID = "pr-" + value.MustDigest(proposal)[:24]
+						if len(c.Decisions[d.ID]) > 0 {
+							continue
+						}
+					}
 					if err := ValidateDecision(d, *c, r.Store.Policy); err != nil {
 						return err
 					}
@@ -588,13 +624,11 @@ func (r *Controller) Maintain(ctx context.Context, api github.API) (Catalog, err
 				if q.Kind == "" {
 					q.Kind = "contradiction"
 				}
-				q.Rounds = 0
-				q.Disposition = ""
-				q.Answer = ""
-				q.Scope = nil
-				q.Source = ""
-				c.Coverage.Questions = append(c.Coverage.Questions, q)
-				c.Coverage.Complete = false
+				before := len(c.Coverage.Questions)
+				retainQuestion(c, "", q.ID, q)
+				if len(c.Coverage.Questions) > before {
+					c.Coverage.Complete = false
+				}
 			}
 			c.Maintenance[key] = revision
 			if unmerged && url == r.PR {

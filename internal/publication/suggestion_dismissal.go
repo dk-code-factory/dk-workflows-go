@@ -129,18 +129,18 @@ func (p SuggestionPublisher) checkDismissal(ctx context.Context, operation value
 func (p SuggestionPublisher) sendDismissal(ctx context.Context, operation value.Map) (any, error) {
 	request, expected, err := dismissalRecord(operation)
 	if err != nil {
-		return nil, err
+		return nil, BeforeDispatch(err)
 	}
 	if err := p.checkDismissal(ctx, operation, false); err != nil {
-		return nil, err
+		return nil, BeforeDispatch(err)
 	}
 	source, err := sourceFromSnapshot(expected)
 	if err != nil {
-		return nil, err
+		return nil, BeforeDispatch(err)
 	}
 	pull, err := suggestionPull(ctx, p.API, value.String(request["pr"]))
 	if err != nil {
-		return nil, err
+		return nil, BeforeDispatch(err)
 	}
 	if err := p.Web.Dismiss(ctx, pull, source, value.Obj(expected["web_finding"]), value.String(request["dismissal_reason"]), value.String(request["reason"])); err != nil {
 		return nil, err

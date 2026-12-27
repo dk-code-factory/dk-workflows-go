@@ -118,6 +118,39 @@ func TestFIFOImmutableInputWaitOnlyCancellationAndRetainedResults(t *testing.T) 
 	}
 }
 
+func TestShutdownPreservesDurablyCompletedWorkflow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	committed := make(chan error, 1)
+	var m *Manager
+	m = testManager(t, func(ctx context.Context, id string, in Input) (value.Map, error) {
+		control, err := tasks.OpenWorkflow(m.locations, id, in.Directory)
+		if err == nil {
+			err = control.Admit(ctx, "original")
+		}
+		if err == nil {
+			err = control.FinishRun(ctx, "succeeded", []byte(`{"complete":true}`))
+		}
+		committed <- err
+		<-ctx.Done()
+		return value.Map{"complete": true}, err
+	})
+	row, err := m.Start(ctx, inputFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-committed; err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err := m.Status(value.String(row["id"]))
+	if err != nil || status["state"] != "succeeded" || status["error"] != nil {
+		t.Fatal(status, err)
+	}
+}
+
 func TestQueuedCancellationAndServerClosePreserveAcceptedWork(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})
@@ -600,6 +633,27 @@ func TestResumeActiveTerminalCICannotReturnHistoricalReadiness(t *testing.T) {
 	j.cancel()
 }
 
+func TestReadinessDuringContinuationIsHistorical(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"queued", "running", "interrupted", "canceled", "failed", "blocked"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			original := value.Map{"complete": true, "report": value.Map{"ready": true, "readiness": value.Map{"receipt": value.Map{"head": "old"}}}}
+			r := record{State: state, Input: Input{Development: &DevelopmentOptions{ManageReadiness: true}}, DevelopmentPR: &DevelopmentPR{}, Result: original}
+			view := public(r, true)
+			(&Manager{}).observeDevelopmentReadyStatus(context.Background(), r, view)
+			result := value.Obj(view["result"])
+			report := value.Obj(result["report"])
+			if result["complete"] != false || report["ready"] != nil || report["ready_at_completion"] != true || value.Obj(value.Obj(report["readiness"])["receipt"])["head"] != "old" {
+				t.Fatal("prior readiness was not presented as history", view)
+			}
+			if original["complete"] != true || value.Obj(original["report"])["ready"] != true {
+				t.Fatal("status changed retained result")
+			}
+		})
+	}
+}
+
 func TestRetainedJSONNumbersPreserveNewPrecisionAndLegacyIdentity(t *testing.T) {
 	t.Parallel()
 	for _, precise := range []bool{false, true} {
@@ -674,5 +728,36 @@ func TestRetainedRunRereadDoesNotMergeOptionalHistoricalFields(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(latest) {
 		t.Fatal("inspection rewrote durable result", err)
+	}
+}
+
+func TestInitialAssociationSaveFailureKeepsPreviousRecord(t *testing.T) {
+	t.Parallel()
+	m := &Manager{root: t.TempDir()}
+	j := &job{r: record{ID: tasks.ID(), State: "running", Result: value.Map{"prior": true}}}
+	linked := &DevelopmentPR{URL: "https://github.com/o/r/pull/1", Repository: "github.com/o/r"}
+	initial := value.Map{"initial_publication_complete": true}
+	result := value.Map{"report": value.Map{"initial_publication": initial}}
+	path := filepath.Join(m.root, j.r.ID, "run.json")
+	if err := os.MkdirAll(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.retainInitialAssociation(j, linked, result); err == nil {
+		t.Fatal("save unexpectedly succeeded")
+	}
+	if j.r.DevelopmentPR != nil || j.r.Result["prior"] != true || !j.r.Updated.IsZero() {
+		t.Fatal("in-memory association exposed before durable save", j.r)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.retainInitialAssociation(j, linked, result); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := public(j.r, true)
+	initial["initial_publication_complete"] = false
+	stored := value.Obj(value.Obj(value.Obj(snapshot["result"])["report"])["initial_publication"])
+	if stored["initial_publication_complete"] != true || j.r.DevelopmentPR != linked {
+		t.Fatal("retained result aliases the mutable handoff", snapshot)
 	}
 }

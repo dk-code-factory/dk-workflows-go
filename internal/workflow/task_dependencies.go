@@ -144,9 +144,13 @@ func bindTaskDependencies(request Request) (Request, error) {
 			}
 			refs = append(refs, ref)
 		}
+		if _, duplicate := bound[key]; duplicate {
+			return request, fmt.Errorf("duplicate task_dependencies slot %s", key)
+		}
 		bound[key] = refs
 	}
-	request.Inputs = value.Merge(request.Inputs, value.Map{"task_dependencies": bound})
+	request.Inputs = value.Merge(request.Inputs, nil)
+	request.Inputs["task_dependencies"] = bound
 	return request, nil
 }
 

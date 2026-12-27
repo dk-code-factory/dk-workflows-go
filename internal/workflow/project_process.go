@@ -102,6 +102,10 @@ func projectToolIdentity(ctx context.Context, path string) (value.Map, error) {
 		if !native {
 			if file, err := macho.NewFile(reader); err == nil {
 				native = file.Type == macho.TypeExec
+			} else if fat, err := macho.NewFatFile(reader); err == nil {
+				// NewFatFile requires at least one image and checks that all
+				// images share the same Mach-O type.
+				native = fat.Arches[0].Type == macho.TypeExec
 			}
 		}
 		if !native {

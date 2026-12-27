@@ -86,7 +86,8 @@ def main(package, root):
         settings.write_bytes((examples / f"settings-{mode}.json").read_bytes())
         isolated = {**env, "XDG_CONFIG_HOME": str(root / mode),
                     "XDG_STATE_HOME": str(root / f"state-{mode}")}
-        selected = json.loads(run([binary, "config", "--skill", "dk-workflows:dk-pr-iter"], isolated))
+        selected = json.loads(run([binary, "config", "--skill", "dk-workflows:dk-pr-iter",
+                                   "--directory", checkout], isolated))
         configured = json.loads(settings.read_text())["skill_defaults"]["dk-workflows:dk-pr-iter"]["options"]
         check(selected["options"]["routes"]["own_pr"] == configured["routes"]["own_pr"],
               f"{mode} packaged settings did not select the documented iteration route")

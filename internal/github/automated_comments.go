@@ -83,11 +83,11 @@ func (w *WebSession) request(ctx context.Context, p Pull, method, path, nonce st
 		return nil, w.initErr
 	}
 	pr, err := url.Parse(p.URL)
-	if err != nil || pr.Scheme != "https" || pr.Host != w.Host || p.Host != w.Host || pr.User != nil || pr.RawQuery != "" || pr.Fragment != "" || pr.Path != "/"+p.Repository+"/pull/"+strconv.Itoa(p.Number) {
+	if err != nil || pr.Scheme != "https" || pr.Host != w.Host || p.Host != w.Host || pr.User != nil || pr.RawQuery != "" || pr.Fragment != "" || !strings.EqualFold(pr.Path, "/"+p.Repository+"/pull/"+strconv.Itoa(p.Number)) {
 		return nil, errors.New("web session host or PR identity mismatch")
 	}
 	u, err := url.Parse(path)
-	if err != nil || u.IsAbs() || u.Host != "" || u.Fragment != "" || !strings.HasPrefix(u.Path, pr.Path+"/") {
+	if err != nil || u.IsAbs() || u.Host != "" || u.Fragment != "" || !strings.HasPrefix(strings.ToLower(u.Path), strings.ToLower(pr.Path)+"/") {
 		return nil, errors.New("web request must stay within the selected PR")
 	}
 	var body io.Reader
@@ -174,7 +174,7 @@ func automatedState(page string, p Pull, source Suggestion) (value.Map, error) {
 		if !value.Equal(comment["databaseId"], source.ID) {
 			continue
 		}
-		if props["basePath"] != "/"+p.Repository+"/pull/"+strconv.Itoa(p.Number) || comment["url"] != source.URL || value.Obj(comment["author"])["login"] != source.Author {
+		if !strings.EqualFold(value.String(props["basePath"]), "/"+p.Repository+"/pull/"+strconv.Itoa(p.Number)) || !strings.EqualFold(value.String(comment["url"]), source.URL) || value.Obj(comment["author"])["login"] != source.Author {
 			return nil, errors.New("automated comment source identity changed")
 		}
 		automated := value.Obj(comment["automatedComment"])
@@ -235,7 +235,11 @@ func (w *WebSession) inspect(ctx context.Context, p Pull, source Suggestion) (va
 			}
 		}
 		u, err := url.Parse(deferred)
-		if err != nil || deferred == "" || !strings.HasPrefix(u.Path, prPath+"/threads/") || !automatedID.MatchString(strings.TrimPrefix(u.Path, prPath+"/threads/")) {
+		if err != nil {
+			return nil, "", errors.New("invalid deferred suggestion thread URL")
+		}
+		id, ok := strings.CutPrefix(strings.ToLower(u.Path), strings.ToLower(prPath)+"/threads/")
+		if !ok || !automatedID.MatchString(id) {
 			return nil, "", errors.New("automated finding data unavailable for selected comment")
 		}
 		data, err = w.request(ctx, p, "GET", deferred, "", nil)

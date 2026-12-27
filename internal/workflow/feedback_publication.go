@@ -125,7 +125,7 @@ func (r *Runtime) feedbackPublisher(ctx context.Context, request Request) (publi
 		if kind == "edit-pr" {
 			paths = []string{}
 		}
-		candidate = r.bindActionGate(candidate)
+		candidate = r.bindActionGate(candidate, ctx)
 		return r.CheckDecisionAction(ctx, candidate, policies.Action{Boundary: "publication", Paths: paths, Evidence: value.MustDigest(approved)})
 	}
 	return publisher, nil
