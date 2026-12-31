@@ -146,6 +146,9 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 		fields, err = processDefinition(p.loader, repo, descriptor, d)
 	case "skill", "completion":
 		fields, err = skillDefinition(p.loader, repo, descriptor, d)
+		if err == nil {
+			err = s.bindGoverning(ctx, descriptor, d)
+		}
 	}
 	if err != nil {
 		return nil, err

@@ -73,7 +73,7 @@ func TestTaskCompletionRetainsEmptyFinalizers(t *testing.T) {
 	t.Parallel()
 	ctx, s, item, _ := taskDefinitionFixture(t)
 	item["kind"] = "completion"
-	item["options"] = value.Map{"finalizers": []any{}}
+	item["options"] = value.Map{"alternatives": value.Map{"enabled": false}, "finalizers": []any{}}
 	d := value.Obj(item["definition"])
 	d["skill_identity"] = "dk-workflows:dk-pr-fix"
 	request := value.Map{"tasks": []any{item}, "run": "r", "cycle": "c"}
@@ -117,7 +117,7 @@ func TestTaskSkillOccurrenceDefaultsAndBudget(t *testing.T) {
 	t.Parallel()
 	ctx, s, item, _ := taskDefinitionFixture(t)
 	item["kind"], item["skill"], item["selection"], item["index"] = "skill", "dk-workflows:dk-pr-fix", "finalizers", 0
-	item["options"] = value.Map{"finalizers": []any{value.Map{"skill": "example:inspect", "required": false}}}
+	item["options"] = value.Map{"alternatives": value.Map{"enabled": false}, "finalizers": []any{value.Map{"skill": "example:inspect", "required": false}}}
 	req := value.Map{"run": "r", "cycle": "ignored", "tasks": []any{item}}
 	batch, err := s.PrepareTasks(ctx, req)
 	if err != nil {

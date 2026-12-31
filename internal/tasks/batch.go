@@ -63,6 +63,13 @@ func (s *Store) startBatch(ctx context.Context, captures []Capture, o StartOptio
 				}
 				setup, managed := prepared[c.Key]
 				entry := value.Obj(entries[c.Key])
+				descriptor := setup.descriptor
+				if !managed {
+					descriptor = value.Obj(entry["managed"])
+				}
+				if err := s.checkGoverning(ctx, descriptor, c); err != nil {
+					return err
+				}
 				if taskKind(setup.descriptor) == "assessed-alternatives" {
 					if len(captures) != 1 {
 						return errors.New("prepare one assessed stage at a time")

@@ -415,3 +415,16 @@ and Git revisions before starting it. The same request resumes its next
 missing stage across restarts. A new request cannot take over unfinished
 work or inherit an earlier user choice. Preserve the prior request files
 and results for validation.
+
+### Governing evidence for ordinary tasks
+
+When alternatives are enabled, review and fix assignments wait for the
+governing plan. The controller attaches original files to the assignment
+and checks them again before accepting work. It preserves the ordinary
+task's Git revisions. A refreshed design can therefore require a new task
+capture even if the task itself did not change.
+
+Review tasks receive `alternatives_governing_` inputs or the original
+applicability evidence for a skipped comparison. Fix tasks and completion
+receive `alternatives_fix_governing_` inputs. Leave those names to the
+controller. The saved design does not authorize publication.

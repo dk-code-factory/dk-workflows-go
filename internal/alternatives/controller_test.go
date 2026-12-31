@@ -88,6 +88,14 @@ func managedAssessedStages(t *testing.T, manual bool) {
 		if err != nil || replay["action"] != "recover_required" {
 			t.Fatal(replay, err)
 		}
+		if item["stage"] == "alignment" {
+			inputs := value.Obj(c.Components["inputs"])
+			for _, name := range []string{"assessed_selection_api", "assessed_selection_api_comparison", "assessed_inventory", "assessed_assessment", "assessed_interactions"} {
+				if inputs[name] == nil {
+					t.Fatal("missing " + name)
+				}
+			}
+		}
 		claim := value.Obj(row["claim"])
 		id := value.String(claim["id"])
 		proof, err := tasks.NativeBinding(c.Components, claim)
@@ -122,6 +130,15 @@ func managedAssessedStages(t *testing.T, manual bool) {
 			t.Fatal(done, err)
 		}
 		s = open()
+	}
+	nextOrdinary := value.Map{"kind": "skill", "selection": "tasks", "index": 0, "definition": value.Map{"skill_identity": "dk-workflows:dk-pr-feedback-read", "resources": value.Map{"rules": file}, "assigned_instructions": "read feedback", "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "git": value.Map{"checkout": dir, "base": pin, "target": pin, "head": pin}, "governing_inputs_complete": true}}
+	ordinary := func(owner string) value.Map {
+		item := value.Clone(nextOrdinary).(value.Map)
+		item["skill"] = owner
+		return item
+	}
+	if _, err := prepare(ordinary(reviewOwner)); err == nil {
+		t.Fatal("ordinary work bypassed purpose")
 	}
 	assessment := next("assessment")
 	wrong := value.Clone(assessment).(value.Map)
@@ -193,6 +210,28 @@ func managedAssessedStages(t *testing.T, manual bool) {
 		t.Fatal(plan, err)
 	}
 
+	var governed tasks.Capture
+	var claimID string
+	for _, owner := range []string{reviewOwner, fixOwner} {
+		row, err := prepare(ordinary(owner))
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := value.Obj(row["assignment"])
+		inputs := value.Obj(spec["inputs"])
+		prefix := "alternatives_governing_"
+		if owner == fixOwner {
+			prefix = "alternatives_fix_governing_"
+		}
+		if !value.Text(inputs[prefix+"5"]) || value.Obj(spec["git"])["head"] != pin {
+			t.Fatal(inputs)
+		}
+		governed, err = tasks.CaptureSpec(ctx, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimID = value.String(value.Obj(row["claim"])["id"])
+	}
 	if manual {
 		return
 	}
@@ -221,6 +260,9 @@ func managedAssessedStages(t *testing.T, manual bool) {
 	cycle = "reconsider"
 	revised := requested(direct, "inventory")
 	finish(revised, value.Map{"complete": true, "coverage": "all", "decisions": []any{decision}, "evidence": []any{"tree"}})
+	if _, err := s.Finish(ctx, governed, claimID, []byte("obsolete"), value.Map{"complete": true}, "complete"); err == nil {
+		t.Fatal("accepted stale governing plan")
+	}
 	again, err := AssessedPlan(ctx, s, reviewOwner)
 	if err != nil || again["stage"] != "comparison" {
 		t.Fatal(again, err)

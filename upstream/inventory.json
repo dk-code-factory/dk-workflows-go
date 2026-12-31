@@ -136,7 +136,7 @@
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/assessment_alternatives.py",
-      "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. Read-only PR decision plans check historical dependencies and pinned targets. Managed PR stages validate prerequisites, native reports and checklists. Direct comparison requests preserve shared purpose. Scoped refresh and handoff remain open.",
+      "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. Read-only PR decision plans check historical dependencies and pinned targets. Managed PR stages validate prerequisites, native reports and checklists. Direct comparison requests preserve shared purpose. Review and fix tasks consume initial governing evidence. Scoped refresh remains open.",
       "source_sha256": "fb2ad5b3bc18f1e6b52bb0a704258c9ec18b5ef275339c2071f8bb9eea064c0d",
       "status": "partial",
       "symbols": [
@@ -637,12 +637,20 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestReassessmentSupersessionAndEvidence",
+        "internal/alternatives.TestManagedAssessedStages"
+      ],
+      "goImplementation": [
+        "internal/tasks/reassessment.go",
+        "internal/tasks/alternatives_handoff.go"
+      ],
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/fix_alternatives.py",
-      "scope": "Verify PR-specific comparison, selection and historical reassessment gates.",
+      "scope": "Original fix reassessment receipts and enforced PR design inputs for fix tasks and completion. Legacy assignment parity remains.",
       "source_sha256": "0f15bed6f2e84a351ac33add48138fa51d6b45c6dc0f412a8f4bb1226601e7a1",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "reassessment",
         "_binding",
@@ -846,12 +854,20 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/alternatives.TestManagedAssessedStages",
+        "internal/alternatives.TestPendingAssessedChoice"
+      ],
+      "goImplementation": [
+        "internal/tasks/alternatives_handoff.go",
+        "internal/alternatives/controller.go"
+      ],
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/review_alternatives.py",
-      "scope": "Verify PR-specific comparison, selection and historical reassessment gates.",
+      "scope": "Review assignment admission, initial governing files and stale completion guards. Publication reconciliation remains.",
       "source_sha256": "0035aeb1958cf34799cbd88b1ca583a63ef89a4691141bbaa39ba1f0152141a1",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "entry",
         "initial",
@@ -2393,12 +2409,20 @@
   ],
   "skills": [
     {
+      "acceptanceTests": [
+        "internal/alternatives.TestLegacyPlan",
+        "internal/alternatives.TestImpactPlan"
+      ],
       "defaults": "codex/skills/dk-alternatives-review/config.json",
+      "goImplementation": [
+        "internal/alternatives/legacy.go",
+        "internal/alternatives/impact.go"
+      ],
       "issue": 257,
-      "scope": "Verify PR-specific comparison, selection and historical reassessment gates.",
+      "scope": "Retained whole-problem comparisons, impact, alignment and handoff. New legacy assignments remain.",
       "skill": "dk-workflows:dk-alternatives-review",
       "source_sha256": "e76257c5ebd78acd6b34d196dab107dcecce5bef7b4cbc12bd114484f19b7b5d",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "defaults": "codex/skills/dk-asd-ste100/config.json",
