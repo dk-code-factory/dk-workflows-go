@@ -2,6 +2,8 @@ package tasks
 
 import (
 	"errors"
+	"path/filepath"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -48,5 +50,45 @@ func (s *Store) LegacyAlternativeStages(consumer string) (value.Map, error) {
 		}
 		stages[stage] = row
 	}
+	if impact := value.Obj(stages["impact"]); impact != nil && impact["problem"] == nil {
+		inputs := value.Obj(value.Obj(impact["components"])["inputs"])
+		expected := value.Obj(inputs["alternatives_selection"])
+		if expected == nil {
+			expected = value.Obj(inputs["architecture_selection"])
+		}
+		if expected != nil {
+			selection := value.Obj(stages["selection"])
+			path, err := s.impactSelection(value.Obj(entries[value.String(selection["key"])]), expected)
+			if err != nil {
+				impact["problem"] = err.Error()
+			} else {
+				impact["selection_reference"] = path
+			}
+		}
+	}
 	return value.Map{"owner": owner, "stages": stages}, nil
+}
+
+// impactSelection returns only the originally consumed immutable file. It
+// never promotes a superseded selection to current task coverage.
+func (s *Store) impactSelection(entry, expected value.Map) (string, error) {
+	for _, raw := range value.List(entry["attempts"]) {
+		attempt := value.Obj(raw)
+		name := value.String(attempt["result"])
+		if attempt["status"] != "complete" || name == "" || filepath.Base(name) != name || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		path := filepath.Join(s.Root, "results", name)
+		captured, err := Resource(path)
+		if err != nil || !value.Equal(captured, expected) {
+			continue
+		}
+		ref := value.Map{"file": name, "hash": strings.TrimSuffix(name, ".json"), "fingerprint": attempt["fingerprint"]}
+		saved, err := s.Saved(value.Map{"key": entry["key"], "result": ref})
+		if err != nil || saved["status"] != "complete" || saved["claim"] != attempt["id"] {
+			return "", errors.New("damaged impact selection result")
+		}
+		return path, nil
+	}
+	return "", errors.New("missing original impact selection")
 }

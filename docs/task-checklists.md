@@ -330,3 +330,17 @@ A review mismatch requires independent verification. A fix workflow can
 use the required changes directly. Both still require current alignment.
 The command cannot post a review or approve a change. It leaves chains
 that require impact reassessment for the impact controller.
+
+### Checking the impact of a PR update
+
+Run `dk-workflows task alternatives-impact --repository "$repo" --pr "$pr"`
+for a retained incoming whole-problem review. This reads the PR and target
+branch from GitHub. It checks the saved impact report against the live body
+and head, the scoring and selection settings, and the evidence for the
+original decision. A refreshed choice must consume the exact impact result
+if that result assessed an older choice.
+
+Material or uncertain impact calls for new analysis. A nonmaterial change
+can retain the comparison, with current alignment required for a selected
+design. Independent verification must use the same Git revisions. Even
+confirmed mismatches stop at `publication_blocked` in this command.
