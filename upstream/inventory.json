@@ -2558,6 +2558,7 @@
     },
     {
       "acceptanceTests": [
+        "internal/alternatives.TestPendingAssessedChoice",
         "internal/alternatives.TestManagedAssessedStages"
       ],
       "defaults": "codex/skills/dk-pr-alternatives/config.json",

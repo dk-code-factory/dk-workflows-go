@@ -88,6 +88,9 @@ func (s *Store) assessedDefinition(ctx context.Context, loader config.Loader, re
 		}
 	}
 	execution["assessed_alternatives"] = value.Map{"stage": stage, "decision": item["decision"], "owner": assignedOwner, "policy": policy}
+	if answer, ok := item["answer"]; ok {
+		value.Obj(execution["assessed_alternatives"])["answer"] = answer
+	}
 	execution["process_limits"] = workflow.Options["limits"]
 	d["behavior"] = value.Merge(value.Obj(d["behavior"]), value.Map{"skill": provider, "role": stage, "options": local, "upstream": item["upstream"]})
 	d["responsibility"] = task
@@ -136,7 +139,9 @@ func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture,
 	entry := value.Obj(entries[c.Key])
 	if entry != nil {
 		if !value.Equal(entry["managed"], item) || !value.Equal(entry["components"], c.Components) {
-			return errors.New("retained assessed stage changed; explicit reassessment required")
+			if err := s.pendingChoice(entry, item, c); err != nil {
+				return err
+			}
 		}
 	}
 	owner := value.String(item["skill"])
@@ -171,6 +176,9 @@ func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture,
 		if _, ok := metadata["body"].(string); err != nil || !ok || metadata["headRefOid"] != value.Obj(c.Provenance["commits"])["head"] {
 			return errors.New("alignment requires captured PR body and head")
 		}
+	}
+	if err := s.checkAssessedAnswer(entries, item, c); err != nil {
+		return err
 	}
 	return s.assessedDependencies(ctx, entries, c, item, nil)
 }

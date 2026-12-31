@@ -63,7 +63,14 @@ func (Controller) Validate(ctx context.Context, item value.Map, c tasks.Capture,
 		if !value.Equal(choice, report["choice"]) {
 			return errors.New("choice differs from computed selection")
 		}
+		answer := value.Obj(assigned["answer"])
+		if answer != nil && (report["mode"] != "manual" || answer["choice"] != choice) {
+			return errors.New("report differs from explicit user choice")
+		}
 		if report["mode"] == "manual" {
+			if answer == nil {
+				return errors.New("explicit caller selection required")
+			}
 			path := value.String(value.Obj(value.Obj(item["definition"])["inputs"])["user_choice"])
 			if path == "" || report["user_source"] != path || !contains(value.List(report["evidence"]), path) {
 				return errors.New("manual choice requires cited user input")

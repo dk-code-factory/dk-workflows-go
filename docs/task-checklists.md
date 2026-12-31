@@ -370,3 +370,28 @@ Use `task finish` with the worker's native evidence and checklist, then
 inspect `task assessed-plan` again. Recover interrupted work using the
 saved key and exact active claim. Initial assignments reject changes to
 settled inputs. They cannot authorize a new comparison or publication.
+
+When the plan returns `choice_pending`, inspect `scores` and `weights`.
+Only ask the user if `can_prompt` is true. After an explicit answer,
+prepare the saved selection in a new cycle of the same run. Provide the
+exact option ID, the user's original file and the comparison digest from
+`next_task`. For example, a preparation request can look like this.
+
+```json
+{
+  "run": "review",
+  "cycle": "answer",
+  "tasks": [{
+    "key": "<next_task.key>",
+    "user_choice": {
+      "choice": "smallest",
+      "path": "/private/choice.txt",
+      "comparison_sha256": "<next_task.comparison_sha256>"
+    }
+  }]
+}
+```
+
+The worker must report the supplied feasible choice in manual mode,
+cite the file and explain rejected options. This path cannot replace
+an already settled choice.

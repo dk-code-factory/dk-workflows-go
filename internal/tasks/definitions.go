@@ -237,6 +237,12 @@ func (s *Store) PrepareTasks(ctx context.Context, request value.Map) (value.Map,
 				if field == "key" {
 					continue
 				}
+				if field == "user_choice" && len(item) == 2 {
+					if err := answerAssessedChoice(descriptor, value.Obj(v)); err != nil {
+						return nil, err
+					}
+					continue
+				}
 				git := value.Obj(value.Obj(descriptor["definition"])["git"])
 				if field != "git" || git == nil || value.Obj(v) == nil {
 					return nil, errors.New("saved task accepts only explicit Git pin updates")
