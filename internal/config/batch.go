@@ -207,6 +207,9 @@ func (l Loader) admitBatch(ctx context.Context, a Admission, history string, rev
 	journal, err := storage.Read(history)
 	fresh := errors.Is(err, os.ErrNotExist)
 	if fresh {
+		if err = l.verifyReview(a); err != nil {
+			return nil, err
+		}
 		journal = value.Map{"version": 1, "request": request, "binding": binding, "completed": 0, "intent": false}
 	} else if err != nil {
 		return nil, err
@@ -365,9 +368,12 @@ func (l Loader) admitBatch(ctx context.Context, a Admission, history string, rev
 	return value.Map{"id": a.ID, "history": history, "completed": len(steps), "binding": binding, "results": b.Results}, nil
 }
 
-// CheckBatchContext prevents an admission from using an inherited repository
+// CheckAdmissionContext prevents an admission from using an inherited repository
 // as its local target or resolving private state inside the working tree.
-func (l Loader) CheckBatchContext(a Admission, repository, upstream, checkout string) error {
+func (l Loader) CheckAdmissionContext(a Admission, repository, upstream, checkout string) error {
+	if a.Review != nil && (a.Review.Repository != repository || a.Review.Upstream != upstream) {
+		return errors.New("configuration assessment context changed")
+	}
 	if a.Batch == nil {
 		return nil
 	}

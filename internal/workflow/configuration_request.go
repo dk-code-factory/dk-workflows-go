@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
@@ -48,7 +49,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 			if err = r.Engine.checkDecisionPolicies(ctx, request); err != nil {
 				return Outcome{}, err
 			}
-			if err = r.Engine.Config.CheckBatchContext(permit.Admission, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
+			if err = r.Engine.Config.CheckAdmissionContext(permit.Admission, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
 				return Outcome{}, err
 			}
 			receipt, err := r.Engine.Config.AdmitProposal(ctx, permit.Admission, permit.Revisions)
@@ -206,7 +207,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		if err != nil {
 			return Outcome{}, err
 		}
-		if err = r.Engine.Config.CheckBatchContext(a, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
+		if err = r.Engine.Config.CheckAdmissionContext(a, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
 			return Outcome{}, err
 		}
 		for _, layers := range value.Obj(before["domains"]) {
@@ -248,6 +249,45 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	if value.Obj(before["revisions"])[a.Scope] != a.Expected {
 		return Outcome{}, errors.New("configuration target changed before proposal")
 	}
+	preview, err := r.Engine.Config.ReviewContext(a, r.Repository, r.Engine.Upstream)
+	if err != nil {
+		return Outcome{}, err
+	}
+	review := &config.ConfigurationReview{Repository: r.Repository, Upstream: r.Engine.Upstream, Fingerprint: value.String(preview["fingerprint"]), Reviewed: []any{}, Relations: []any{}, Summary: value.String(report["summary"])}
+	if len(value.List(preview["candidates"])) > 0 {
+		assessment, err := run("conflicts", "Review every active earlier configuration decision against the proposed changes. Return kind=clarify with a specific question in summary for ambiguous intent or unresolved conflicts. Otherwise return kind=review, reviewed as all request/id strings and relations as objects containing request, decision, new_decision, choice and evidence. Use replace or narrow only within one scope, exception across scopes, and preserve only when retaining a prior setting. Use an exact quote from the original ask or a clarification excerpt as evidence of the user's choice. Never authorize or execute changes.", value.Map{"review": preview})
+		if err != nil || !assessment.Complete {
+			return assessment, err
+		}
+		if assessment.Report["kind"] == "clarify" {
+			return clarify(assessment.Report), nil
+		}
+		if assessment.Report["kind"] != "review" {
+			return Outcome{}, errors.New("expected explicit configuration conflict assessment")
+		}
+		if raw, exists := assessment.Report["unresolved"]; exists && !value.Equal(raw, []any{}) {
+			return Outcome{}, errors.New("unresolved configuration conflicts require clarification")
+		}
+		review.Summary = value.String(assessment.Report["summary"])
+		review.Reviewed = value.List(assessment.Report["reviewed"])
+		review.Relations = value.List(assessment.Report["relations"])
+	}
+	for _, raw := range review.Relations {
+		quote := value.String(value.Obj(raw)["evidence"])
+		sourced := strings.Contains(ask, quote)
+		for _, reply := range prior {
+			if strings.Contains(value.String(value.Obj(reply)["excerpt"]), quote) {
+				sourced = true
+			}
+		}
+		if !sourced {
+			return Outcome{}, errors.New("configuration conflict resolution requires a sourced user choice")
+		}
+	}
+	if err = review.Validate(preview); err != nil {
+		return Outcome{}, err
+	}
+	a.Review = review
 	result.Report["admission"] = a
 	if prior != nil {
 		result.Report["configuration_question"] = plugin.ConfigurationQuestion(request.ID, r.Repository, r.Engine.Upstream, a, value.Obj(before["revisions"]), prior)

@@ -307,16 +307,22 @@
         "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
         "internal/workflow.TestConfigurationBehaviorProposal",
         "internal/workflow.TestConfigurationTargetAndPreferenceClarifications",
-        "internal/workflow.TestConfigurationAgentRoleAndAsk"
+        "internal/workflow.TestConfigurationAgentRoleAndAsk",
+        "internal/config.TestConfigurationDecisionSupersession",
+        "internal/config.TestConfigurationReviewNewCandidateStalesAdmission",
+        "internal/config.TestConfigurationUpstreamDecisionVisibility",
+        "internal/workflow.TestConfigurationConflictReview"
       ],
       "goImplementation": [
         "internal/config/admission.go",
-        "internal/workflow/configuration_request.go"
+        "internal/workflow/configuration_request.go",
+        "internal/config/configuration_history.go",
+        "internal/config/configuration_review.go"
       ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_requests.py",
-      "scope": "Native inspection and typed option or behavior proposals with sourced clarification, explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
+      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade lineage and remaining domain adapters are open.",
       "source_sha256": "3092387b611d92ca5f2eb8776d889bb54ccc2df548b0f9d96cf290b3090ad442",
       "status": "partial",
       "symbols": [
@@ -2014,16 +2020,22 @@
         "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
         "internal/workflow.TestConfigurationBehaviorProposal",
         "internal/workflow.TestConfigurationTargetAndPreferenceClarifications",
-        "internal/workflow.TestConfigurationAgentRoleAndAsk"
+        "internal/workflow.TestConfigurationAgentRoleAndAsk",
+        "internal/config.TestConfigurationDecisionSupersession",
+        "internal/config.TestConfigurationReviewNewCandidateStalesAdmission",
+        "internal/config.TestConfigurationUpstreamDecisionVisibility",
+        "internal/workflow.TestConfigurationConflictReview"
       ],
       "goImplementation": [
         "internal/config/admission.go",
-        "internal/workflow/configuration_request.go"
+        "internal/workflow/configuration_request.go",
+        "internal/config/configuration_history.go",
+        "internal/config/configuration_review.go"
       ],
       "issue": 255,
       "kind": "entrypoint",
       "path": "scripts/config_requests.py",
-      "scope": "Native inspection and typed option or behavior proposals with sourced clarification, explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
+      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade lineage and remaining domain adapters are open.",
       "source_sha256": "eea81c579a6bb7f3c2c706c127cbaefd3ecce544a0db1e945060b281ed48be9b",
       "status": "partial",
       "symbols": [
@@ -2332,15 +2344,21 @@
         "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
         "internal/workflow.TestConfigurationBehaviorProposal",
         "internal/workflow.TestConfigurationTargetAndPreferenceClarifications",
-        "internal/workflow.TestConfigurationAgentRoleAndAsk"
+        "internal/workflow.TestConfigurationAgentRoleAndAsk",
+        "internal/config.TestConfigurationDecisionSupersession",
+        "internal/config.TestConfigurationReviewNewCandidateStalesAdmission",
+        "internal/config.TestConfigurationUpstreamDecisionVisibility",
+        "internal/workflow.TestConfigurationConflictReview"
       ],
       "defaults": "codex/skills/dk-config/config.json",
       "goImplementation": [
         "internal/config/admission.go",
-        "internal/workflow/configuration_request.go"
+        "internal/workflow/configuration_request.go",
+        "internal/config/configuration_history.go",
+        "internal/config/configuration_review.go"
       ],
       "issue": 255,
-      "scope": "Native inspection and typed option or behavior proposals with sourced clarification, explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
+      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade lineage and remaining domain adapters are open.",
       "skill": "dk-workflows:dk-config",
       "source_sha256": "991654042ce3091fc019e5925874e5090a39c88631ccc6da094720bda44aabb8",
       "status": "partial"

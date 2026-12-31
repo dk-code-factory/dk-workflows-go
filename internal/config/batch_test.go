@@ -238,10 +238,10 @@ func TestDomainBatchPartialResetAndContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.CheckBatchContext(a, "github.com/other/r", "", t.TempDir()) == nil || l.CheckBatchContext(a, repo, "", filepath.Dir(path)) == nil {
+	if l.CheckAdmissionContext(a, "github.com/other/r", "", t.TempDir()) == nil || l.CheckAdmissionContext(a, repo, "", filepath.Dir(path)) == nil {
 		t.Fatal("invalid context accepted")
 	}
-	if err = l.CheckBatchContext(a, repo, "", t.TempDir()); err != nil {
+	if err = l.CheckAdmissionContext(a, repo, "", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = l.Admit(t.Context(), a); err != nil {
