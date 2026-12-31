@@ -62,6 +62,12 @@ func read(path string) (value.Map, error) {
 	}
 	return storage.Read(path)
 }
+func taskStore(loc storage.Locations, repo, pr, dir string) (*tasks.Store, error) {
+	if pr == "" {
+		return tasks.NewRepository(loc, repo, dir)
+	}
+	return tasks.New(loc, repo, pr, dir)
+}
 func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc storage.Locations) error {
 	if len(args) > 0 && args[0] == "develop" {
 		return developCommand(ctx, args[1:], out, diagnostics, loc)
@@ -109,6 +115,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
 	reuseContract := flags.String("reuse-contract", "", "assert pinned external runtime/profile/plugins/backend/tools/callback inputs by version or digest; empty disables run reuse")
+	explain := flags.Bool("explain", false, "explain task reuse blockers with hashed input changes")
 	progressPath := flags.String("progress", "", "progress JSON file to retain with the primary report")
 	after := flags.Int("after", 0, "progress offset")
 	limit := flags.Int("limit", 20, "maximum progress records")
@@ -415,54 +422,65 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		return emit(out, m)
 	case "task":
-		if sub == "original" || sub == "check-original" || sub == "progress" || sub == "result" || sub == "status" {
-			var s *tasks.Store
-			var err error
-			if *pr == "" {
-				s, err = tasks.NewRepository(loc, *repo, *directory)
-			} else {
-				s, err = tasks.New(loc, *repo, *pr, *directory)
-			}
-			if err != nil {
-				return err
-			}
-			if sub == "progress" || sub == "result" || sub == "status" {
-				var result value.Map
-				if sub == "status" {
-					result, err = s.Status(*run)
-				} else if sub == "progress" {
-					result, err = s.Progress(*run, *after, *limit)
-				} else {
-					result, err = s.Result(*taskKey, *section)
-				}
-				if err != nil {
-					return err
-				}
-				return emit(out, result)
-			}
-			request, err := read(*inputPath)
+		ctx = tasks.WithTaskPolicy(ctx, loader, *directory)
+		var spec value.Map
+		var e error
+		switch sub {
+		case "original", "check-original", "progress", "result", "status", "prepare", "resume", "saved-spec":
+			store, err := taskStore(loc, *repo, *pr, *directory)
 			if err != nil {
 				return err
 			}
 			var result value.Map
-			if sub == "original" {
-				result, err = s.OriginalChecks(value.List(request["keys"]))
-			} else {
-				if *evidencePath != "" {
-					return errors.New("historical completion cannot replace native evidence")
-				}
-				original, readErr := os.ReadFile(*originalPath)
+			switch sub {
+			case "status":
+				result, err = store.Status(*run)
+			case "progress":
+				result, err = store.Progress(*run, *after, *limit)
+			case "result":
+				result, err = store.Result(*taskKey, *section)
+			case "saved-spec":
+				result, err = store.SavedTaskSpec(ctx, *taskKey)
+			default:
+				request, readErr := read(*inputPath)
 				if readErr != nil {
 					return readErr
 				}
-				result, err = s.SubmitOriginalCheck(ctx, *taskKey, *expectedState, *claim, *round, original, request)
+				switch sub {
+				case "prepare":
+					result, err = store.PrepareTasks(ctx, request)
+				case "resume":
+					if raw, exists := request["keys"]; exists && value.List(raw) == nil {
+						return errors.New("task keys array required")
+					}
+					result, err = store.ResumeTasks(ctx, value.List(request["keys"]), *run, *explain)
+				case "original":
+					result, err = store.OriginalChecks(value.List(request["keys"]))
+				case "check-original":
+					if *evidencePath != "" || *progressPath != "" {
+						return errors.New("historical completion cannot replace native evidence or progress")
+					}
+					original, readErr := os.ReadFile(*originalPath)
+					if readErr != nil {
+						return readErr
+					}
+					result, err = store.SubmitOriginalCheck(ctx, *taskKey, *expectedState, *claim, *round, original, request)
+				}
 			}
 			if err != nil {
 				return err
 			}
 			return emit(out, result)
 		}
-		spec, e := read(*specPath)
+		if *taskKey != "" && *specPath == "" {
+			store, err := taskStore(loc, *repo, *pr, *directory)
+			if err != nil {
+				return err
+			}
+			spec, e = store.SavedTaskSpec(ctx, *taskKey)
+		} else {
+			spec, e = read(*specPath)
+		}
 		if e != nil {
 			return e
 		}
@@ -472,7 +490,6 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if _, external := spec["go_external_review"]; external {
 			return errors.New("external review evidence requires the managed reviewer controller")
 		}
-		ctx = tasks.WithTaskPolicy(ctx, loader, *directory)
 		if sub == "bind" {
 			bound, err := tasks.BindTaskGuidance(ctx, spec)
 			if err != nil {
@@ -511,12 +528,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if sub == "capture" {
 			return emit(out, c)
 		}
-		var s *tasks.Store
-		if c.Subject["subject_kind"] == "repository" {
-			s, e = tasks.NewRepository(loc, value.String(c.Subject["repository"]), *directory)
-		} else {
-			s, e = tasks.New(loc, value.String(c.Subject["repository"]), value.String(c.Subject["pr"]), *directory)
-		}
+		s, e := taskStore(loc, value.String(c.Subject["repository"]), value.String(c.Subject["pr"]), *directory)
 		if e != nil {
 			return e
 		}
@@ -532,7 +544,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e != nil {
 				return e
 			}
-			description := s.Describe(c, value.Obj(value.Obj(m["entries"])[c.Key]))
+			description := s.InspectTask(c, value.Obj(value.Obj(m["entries"])[c.Key]), *explain)
 			if c.HookPhase != nil {
 				key := value.MustDigest(c.HookPhase["occurrence"])
 				if phase := value.Obj(value.Obj(m["hook_phases"])[key]); phase != nil {
@@ -644,7 +656,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: prepare|resume|saved-spec|bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

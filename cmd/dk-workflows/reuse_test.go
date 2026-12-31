@@ -394,3 +394,52 @@ func TestTaskProgressCLI(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTaskPrepareAndResumeCLI(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	repo, pr := "github.com/o/r", "https://github.com/o/r/pull/1"
+	resource := filepath.Join(dir, "resource")
+	if err := storage.Atomic(resource, []byte("input")); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(dir, "request.json")
+	call := func(sub string, request value.Map, extra ...string) value.Map {
+		t.Helper()
+		if err := storage.Write(input, request); err != nil {
+			t.Fatal(err)
+		}
+		flags := append([]string{"task", sub, "--repository", repo, "--pr", pr, "--directory", dir, "--input", input}, extra...)
+		var out, diagnostics bytes.Buffer
+		if err := command(t.Context(), flags, &out, &diagnostics, loc); err != nil {
+			t.Fatal(err, diagnostics.String())
+		}
+		result, err := value.Object(out.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	definition := value.Map{"skill_identity": "example:inspect", "resources": value.Map{"input": resource}, "responsibility": "inspect", "assigned_instructions": "Read input", "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "governing_inputs_complete": true}
+	prepared := call("prepare", value.Map{"tasks": []any{value.Map{"definition": definition}}, "run": "run", "cycle": "one"})
+	row := value.Obj(value.List(prepared["tasks"])[0])
+	key := value.String(row["key"])
+	id := value.String(value.Obj(row["claim"])["id"])
+	if got := call("saved-spec", value.Map{}, "--task-key", key); !value.Equal(got, row["assignment"]) {
+		t.Fatal(got)
+	}
+	pending := call("record", value.Map{"complete": true}, "--task-key", key, "--claim", id, "--original", input)
+	if pending["action"] != "recheck" {
+		t.Fatal(pending)
+	}
+	items := []any{}
+	for _, raw := range value.List(value.Obj(pending["checklist"])["items"]) {
+		items = append(items, value.Map{"id": value.Obj(raw)["id"], "status": "completed", "evidence": []any{resource}})
+	}
+	call("check", value.Map{"complete": true, "checklist": items}, "--task-key", key, "--claim", id, "--round", value.String(pending["round"]), "--original", input)
+	resumed := call("resume", value.Map{"keys": []any{key}}, "--run", "run")
+	if got := value.Obj(value.List(resumed["tasks"])[0]); got["reusable"] != true {
+		t.Fatal(got)
+	}
+}

@@ -212,3 +212,52 @@ repository's review counters.
 Use `task native-binding --spec task.json --claim ID` to inspect the expected
 native host binding for an unchanged active claim. The response describes
 the required observations. Only the native host can supply execution evidence.
+
+## Saving assignments for another session
+
+Use `task prepare` to retain ordinary task definitions and start them together.
+The request file contains execution options and a nonempty list of definitions.
+For example, an external inspection task could use this request.
+
+```json
+{
+  "run": "review-17",
+  "cycle": "one",
+  "tasks": [
+    {
+      "kind": "task",
+      "definition": {
+        "skill_identity": "example:inspect",
+        "responsibility": "inspect-input",
+        "assigned_instructions": "Check the supplied input against the retained instructions.",
+        "resources": {"guide": "review.md"},
+        "instructions": {},
+        "inputs": {"context": "context.txt"},
+        "options": {},
+        "governing_inputs_complete": true
+      }
+    }
+  ]
+}
+```
+
+New definitions store absolute paths. For older relative paths, supply
+the original source directory with `--directory`. Use the repository and
+PR flags on each command, omitting the PR for repository work.
+
+```sh
+dk-workflows task prepare --repository "$repo" --pr "$pr" --input request.json
+dk-workflows task resume --repository "$repo" --pr "$pr" --run review-17 --explain
+dk-workflows task saved-spec --repository "$repo" --pr "$pr" --task-key "$key"
+```
+
+The preparation response supplies the assignment and its checklist.
+Pass `--task-key` with the subject flags in place of `--spec` to record
+or check a saved assignment. For another preparation use a task entry
+such as `{"key":"<saved key>"}`. Only Git target, base and head pins can be
+updated alongside a key. Supply a new full definition to change other
+inputs. An active claim retains its original definition.
+
+Resume is read-only. A missing input blocks only the corresponding row.
+Use `--explain` on resume or inspect to see reuse blockers and a comparison
+of content identities without the original instruction text.
