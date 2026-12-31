@@ -126,6 +126,18 @@ func (a *App) jwt() (string, error) {
 
 // Authentication exchanges never enter native result logs or mutation journals.
 func (a *App) request(ctx context.Context, token, path string, body value.Map) (value.Map, error) {
+	raw, err := a.response(ctx, token, path, body)
+	if err != nil {
+		return nil, err
+	}
+	m, err := value.Object(raw)
+	if err != nil {
+		return nil, errors.New("invalid GitHub App response")
+	}
+	return m, nil
+}
+
+func (a *App) response(ctx context.Context, token, path string, body value.Map) ([]byte, error) {
 	method := "GET"
 	var payload []byte
 	if body != nil {
@@ -147,6 +159,9 @@ func (a *App) request(ctx context.Context, token, path string, body value.Map) (
 		return nil, errors.New("GitHub App transport unavailable")
 	}
 	defer res.Body.Close()
+	if res.StatusCode == 429 || res.StatusCode == 403 {
+		return nil, rateLimit(a.now(), res.Header)
+	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, fmt.Errorf("GitHub App access failed (HTTP %d)", res.StatusCode)
 	}
@@ -154,11 +169,7 @@ func (a *App) request(ctx context.Context, token, path string, body value.Map) (
 	if err != nil || len(raw) > 4<<20 || jsonunicode.Validate(raw) != nil {
 		return nil, errors.New("incomplete GitHub App response")
 	}
-	m, err := value.Object(raw)
-	if err != nil {
-		return nil, errors.New("invalid GitHub App response")
-	}
-	return m, nil
+	return raw, nil
 }
 
 func permissions(p servicepolicy.Policy) value.Map {

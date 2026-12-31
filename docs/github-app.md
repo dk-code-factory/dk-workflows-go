@@ -66,3 +66,26 @@ Cross-repository fork reads outside the installation scope remain blocked.
 Verify branch rules, target-specific permissions and provider budgets during
 live onboarding. A successful local health check does not establish them.
 On a rejected mutation, inspect the original journal before any retry.
+
+## Change polling
+
+With an App configured, the active daemon polls each pinned checkout on
+startup when due and every minute by default. Use `serve --poll-interval 2m`
+to change the cadence (whole seconds from 1s through 1h). Pause or drain
+stops new scans. An in-flight read can finish. Service status includes
+per-repository Unix timestamps for the last full scan, update cursor, next
+attempt and installation cooldown, plus consecutive failures.
+
+The [repository issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues)
+includes pull requests. Each scan reads open and closed objects in update
+order, overlapping the cursor by one second. SQLite keeps the latest state
+for each repository and number, including type and update time. This index
+is a hint for lifecycle controllers. They must fetch live details and apply
+policy before acting. Polling grants no authority to start jobs.
+
+A full scan every hour repairs pagination drift and removes missing objects.
+Scans stop after five minutes, 2,000 pages of 50, or an invalid or repeated
+page. Incomplete scans retain the prior snapshot. Failed reads back off
+exponentially up to 30 minutes. HTTP 403 and 429 pause polling across the
+installation according to [GitHub rate limit headers](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api),
+with a one-minute default. Deadlines survive daemon restarts.

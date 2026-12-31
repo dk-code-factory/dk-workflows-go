@@ -39,6 +39,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 	flags.SetOutput(diagnostics)
 	socket := flags.String("socket", path, "private service socket")
 	if action == "serve" {
+		interval := flags.Duration("poll-interval", time.Minute, "GitHub change polling interval")
 		appFile := flags.String("app", "", "operator GitHub App configuration file")
 		policy := flags.String("policy", "", "absolute operator policy path")
 		capacity := flags.Int("max-workflows", 4, "maximum concurrent jobs")
@@ -59,6 +60,9 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		if flags.NArg() != 0 || *capacity < 1 || *capacity > 64 || !filepath.IsAbs(runtimeDir) || (*provider != "codex" && *provider != "claude") {
 			return errors.New("invalid service runtime, provider or concurrency")
 		}
+		if *interval < time.Second || *interval > time.Hour || *interval%time.Second != 0 {
+			return errors.New("poll interval requires whole seconds from 1s to 1h")
+		}
 		source := servicepolicy.Source{Path: *policy}
 		if err := source.Validate(); err != nil {
 			return err
@@ -68,7 +72,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 			return err
 		}
 		defer q.Close()
-		server := service.Server{Locations: loc, Queue: q, Policy: source, Runner: workflowRunner(loc, runtimeDir, *provider, *model, 1)}
+		server := service.Server{PollInterval: *interval, Locations: loc, Queue: q, Policy: source, Runner: workflowRunner(loc, runtimeDir, *provider, *model, 1)}
 		if *appFile != "" {
 			server.App, err = github.LoadApp(*appFile)
 			if err != nil {

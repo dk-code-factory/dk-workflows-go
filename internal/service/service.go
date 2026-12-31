@@ -23,12 +23,13 @@ import (
 )
 
 type Server struct {
-	App       *github.App
-	Locations storage.Locations
-	Queue     *scheduler.Store
-	Policy    servicepolicy.Source
-	Runner    plugin.Runner
-	GitHub    func(repository, directory string) github.API
+	PollInterval time.Duration
+	App          *github.App
+	Locations    storage.Locations
+	Queue        *scheduler.Store
+	Policy       servicepolicy.Source
+	Runner       plugin.Runner
+	GitHub       func(repository, directory string) github.API
 }
 
 func decode(m value.Map, dst any) error {
@@ -248,7 +249,15 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 	if err != nil {
 		return nil, err
 	}
-	return value.Map{"status": status, "healthy": true}, nil
+	result := value.Map{"status": status, "healthy": true}
+	if s.App != nil {
+		polls, err := s.Queue.Polls(ctx)
+		if err != nil {
+			return nil, err
+		}
+		result["polls"] = polls
+	}
+	return result, nil
 }
 
 func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
@@ -325,6 +334,16 @@ func (s *Server) dispatch(ctx context.Context) error {
 	defer workers.Wait()
 	defer cancel()
 	failed := make(chan error, 1)
+	if s.App != nil {
+		workers.Go(func() {
+			if err := s.poll(ctx); err != nil {
+				select {
+				case failed <- err:
+				case <-ctx.Done():
+				}
+			}
+		})
+	}
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	for {
