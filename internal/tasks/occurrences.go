@@ -50,11 +50,12 @@ func occurrenceOptions(item value.Map, request value.Map, o *StartOptions) error
 
 func taskDescriptorFields(item value.Map) error {
 	fields := map[string][]string{
-		"task":       {},
-		"hook":       {"run", "cycle", "phase", "index", "process", "upstream"},
-		"finalizer":  {"run", "process", "finalizer", "index", "upstream"},
-		"completion": {"run", "options", "upstream"},
-		"skill":      {"run", "skill", "selection", "index", "options", "upstream"},
+		"task":                  {},
+		"assessed-alternatives": {"skill", "stage", "decision", "dependencies", "options", "policy_options", "alternatives_options", "upstream"},
+		"hook":                  {"run", "cycle", "phase", "index", "process", "upstream"},
+		"finalizer":             {"run", "process", "finalizer", "index", "upstream"},
+		"completion":            {"run", "options", "upstream"},
+		"skill":                 {"run", "skill", "selection", "index", "options", "upstream"},
 	}
 	allowed, ok := fields[taskKind(item)]
 	if !ok {

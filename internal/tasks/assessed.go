@@ -50,7 +50,10 @@ func (s *Store) AssessedStages(consumer string) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries := value.Obj(m["entries"])
+	return s.assessedStages(consumer, value.Obj(m["entries"]))
+}
+
+func (s *Store) assessedStages(consumer string, entries value.Map) (value.Map, error) {
 	route := alternativeRoute(entries, consumer, nil, true)
 	owner := consumer
 	if route != nil {

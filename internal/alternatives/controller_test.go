@@ -1,0 +1,144 @@
+package alternatives
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func TestManagedAssessedStages(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	dir := t.TempDir()
+	ctx := tasks.WithAssessedController(tasks.WithTaskPolicy(t.Context(), config.Loader{Locations: loc}, dir), Controller{})
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := tasks.Git(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "base")
+	pin := run("rev-parse", "HEAD")
+	file := filepath.Join(dir, "rules")
+	if err := os.WriteFile(file, []byte("review rules"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *tasks.Store {
+		t.Helper()
+		s, err := tasks.New(loc, "github.com/owner/repo", "https://github.com/owner/repo/pull/7", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	next := func(stage string) value.Map {
+		t.Helper()
+		plan, err := AssessedPlan(ctx, s, reviewOwner)
+		if err != nil || plan["stage"] != stage {
+			t.Fatal(plan, err)
+		}
+		item := value.Obj(plan["next_task"])
+		definition := value.Obj(item["definition"])
+		definition["resources"], definition["instructions"], definition["inputs"], definition["options"] = value.Map{"rules": file}, value.Map{}, value.Map{}, value.Map{}
+		definition["git"] = value.Map{"checkout": dir, "base": pin, "target": pin, "head": pin}
+		definition["governing_inputs_complete"] = true
+		definition["native_review"] = value.Map{"schema": 2, "skill_version": "1", "required": true, "passes": []any{}}
+		return item
+	}
+	prepare := func(item value.Map) (value.Map, error) {
+		response, err := s.PrepareTasks(ctx, value.Map{"tasks": []any{item}, "run": "review", "cycle": "first"})
+		if err != nil {
+			return nil, err
+		}
+		return value.Obj(value.List(response["tasks"])[0]), nil
+	}
+	finish := func(item, report value.Map) {
+		t.Helper()
+		row, err := prepare(item)
+		if err != nil || row["action"] != "invoke" {
+			t.Fatal(row, err)
+		}
+		c, err := tasks.CaptureSpec(ctx, value.Obj(row["assignment"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Start(ctx, c, tasks.StartOptions{}); err == nil {
+			t.Fatal("unmanaged start bypassed controller")
+		}
+		replay, err := prepare(value.Map{"key": c.Key})
+		if err != nil || replay["action"] != "recover_required" {
+			t.Fatal(replay, err)
+		}
+		claim := value.Obj(row["claim"])
+		id := value.String(claim["id"])
+		proof, err := tasks.NativeBinding(c.Components, claim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := []byte("stage " + value.String(item["stage"]))
+		proof["availability"], proof["inventory_complete"], proof["passes"] = "available", true, []any{}
+		proof["invocation"] = value.Map{"handle": id, "state": "completed", "output_sha256": value.Hash(original), "receipt": "terminal"}
+		raw, err := value.Canonical(proof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := value.Map{"complete": true, "evidence": []any{"missing"}}
+		if _, err = s.FinishNative(ctx, c, id, original, bad, "complete", raw); err == nil {
+			t.Fatal("invalid stage accepted")
+		}
+		checks := []any{}
+		for _, raw := range value.List(c.TaskContract["items"]) {
+			checks = append(checks, value.Map{"id": value.Obj(raw)["id"], "status": "completed", "evidence": []any{"tree"}})
+		}
+		report["checklist"] = checks
+		done, err := s.FinishNative(ctx, c, id, original, report, "complete", raw)
+		if err != nil || done["checklist_complete"] != true {
+			t.Fatal(done, err)
+		}
+		s = open()
+	}
+	assessment := next("assessment")
+	wrong := value.Clone(assessment).(value.Map)
+	wrong["stage"] = "inventory"
+	if _, err := prepare(wrong); err == nil {
+		t.Fatal("skipped purpose")
+	}
+	finish(assessment, featureAssessment())
+	inventory := next("inventory")
+	decision := value.Map{"id": "api", "origin": "introduced", "scope": "API", "decision": "retain interface", "questionable": true, "reason": "check compatibility", "evidence": []any{"diff"}, "rubric": "api"}
+	finish(inventory, value.Map{"complete": true, "coverage": "all", "decisions": []any{decision}, "evidence": []any{"tree"}})
+	comparison := legacyComparison()
+	comparison["rubric"], comparison["target_revision"], comparison["complete"], comparison["evidence"] = "api", pin, true, []any{"tree"}
+	delete(comparison, "anchors")
+	for i, raw := range value.List(comparison["solutions"]) {
+		solution := value.Obj(raw)
+		solution["ratings"], solution["rating_evidence"] = value.Map{"quality": 90 - 30*i}, value.Map{"quality": "diff"}
+	}
+	finish(next("comparison"), comparison)
+	finish(next("selection"), value.Map{"mode": "auto", "complete": true, "evidence": []any{"diff"}, "confident": true, "sensitivity": "stable", "choice": "pr", "reason": "quality", "rejection_reasons": value.Map{"smallest": "worse"}})
+	finish(next("interactions"), value.Map{"complete": true, "reason": "no conflict", "compatible": true, "evidence": []any{"tree"}})
+	alignment := next("alignment")
+	if _, err := prepare(alignment); err == nil {
+		t.Fatal("missing PR metadata")
+	}
+	metadata := filepath.Join(dir, "pr.json")
+	if err := storage.Write(metadata, value.Map{"body": "body", "headRefOid": pin}); err != nil {
+		t.Fatal(err)
+	}
+	value.Obj(value.Obj(alignment["definition"])["inputs"])["alternatives_current_pr"] = metadata
+	finish(alignment, value.Map{"complete": true, "reason": "same design", "alignment": "aligned", "evidence": []any{"tree"}})
+	plan, err := AssessedPlan(ctx, s, reviewOwner)
+	if err != nil || plan["outcome"] != "planned" || plan["current_alignment_required"] != true {
+		t.Fatal(plan, err)
+	}
+}

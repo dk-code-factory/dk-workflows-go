@@ -1,0 +1,220 @@
+package tasks
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// AssessedController supplies the semantic gate without coupling the task
+// store to the review workflow or to its GitHub client.
+type AssessedController interface {
+	Plan(context.Context, string, value.Map) (value.Map, error)
+	Validate(context.Context, value.Map, Capture, value.Map, value.Map) error
+}
+type assessedControllerKey struct{}
+
+func WithAssessedController(ctx context.Context, controller AssessedController) context.Context {
+	return context.WithValue(ctx, assessedControllerKey{}, controller)
+}
+
+func (s *Store) assessedDefinition(ctx context.Context, loader config.Loader, repo string, item, d value.Map) error {
+	owner, stage, decision := value.String(item["skill"]), value.String(item["stage"]), value.String(item["decision"])
+	task, provider, err := AssessedIdentity(owner, stage, decision)
+	if err != nil {
+		return err
+	}
+	if s.Subject["pr"] == nil || d["skill_identity"] != provider || value.Obj(d["git"]) == nil || value.Obj(d["native_review"]) == nil || d["governing_inputs_complete"] != true || d["cacheable"] == false {
+		return errors.New("assessed task requires its PR provider, pinned Git, complete inputs and native execution contract")
+	}
+	if item["decision"] != nil && !value.Text(item["decision"]) {
+		return errors.New("invalid decision ID")
+	}
+	upstream := value.String(item["upstream"])
+	options := value.Obj(item["options"])
+	workflow, err := loader.Effective(owner, repo, upstream, options)
+	if err != nil {
+		return err
+	}
+	if value.Obj(workflow.Options["alternatives"])["enabled"] != true {
+		return errors.New("alternatives disabled")
+	}
+	local := value.Map{}
+	old := value.Obj(options["alternatives"])
+	if v, ok := old["scoring"]; ok {
+		local["scoring"] = v
+	}
+	if v, ok := old["auto_pick"]; ok {
+		local["selection"] = v
+	}
+	for _, name := range []string{"policy_options", "alternatives_options"} {
+		if raw, ok := item[name]; ok {
+			override := value.Obj(raw)
+			if override == nil {
+				return errors.New("invalid alternatives options")
+			}
+			if err := config.ValidateOptions(provider, override); err != nil {
+				return err
+			}
+			local = value.Merge(local, override)
+		}
+	}
+	resolved, err := loader.Effective(provider, repo, upstream, local)
+	if err != nil {
+		return err
+	}
+	policy := value.Map{}
+	switch stage {
+	case "assessment", "inventory", "comparison":
+		for _, field := range []string{"assessment_prompt", "evaluation_prompt", "scoring"} {
+			policy[field] = resolved.Options[field]
+		}
+	case "selection":
+		policy["selection"] = resolved.Options["selection"]
+	}
+	assignedOwner := owner
+	if stage == "assessment" {
+		assignedOwner = "assessment-controller"
+	}
+	value.Obj(d["git"])["head_sensitive"] = true
+	execution := value.Obj(d["options"])
+	for _, reserved := range []string{"alternatives", "architecture", "assessed_alternatives", "hook_phase", "cycle_hook", "alternatives_reassessment"} {
+		if _, ok := execution[reserved]; ok {
+			return errors.New("reserved alternatives execution field")
+		}
+	}
+	execution["assessed_alternatives"] = value.Map{"stage": stage, "decision": item["decision"], "owner": assignedOwner, "policy": policy}
+	execution["process_limits"] = workflow.Options["limits"]
+	d["behavior"] = value.Merge(value.Obj(d["behavior"]), value.Map{"skill": provider, "role": stage, "options": local, "upstream": item["upstream"]})
+	d["responsibility"] = task
+	if !value.Text(d["assigned_instructions"]) {
+		d["assigned_instructions"] = "Return the required stage evidence and explicit completion."
+	}
+	inputs := value.Obj(d["inputs"])
+	for name := range inputs {
+		if strings.HasPrefix(name, "assessed_") {
+			return errors.New("assessed dependencies are controller-owned")
+		}
+		if name == "alternatives_request" || name == "alternatives_reassessment" || name == "architecture_request" {
+			return errors.New("explicit requests require dedicated reassessment")
+		}
+	}
+	if stage == "alignment" && !value.Text(inputs["alternatives_current_pr"]) {
+		return errors.New("alignment requires PR metadata")
+	}
+	m, err := s.Read()
+	if err != nil {
+		return err
+	}
+	entries := value.Obj(m["entries"])
+	for name, key := range value.Obj(item["dependencies"]) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		record, err := s.historicalAlternative(value.Obj(entries[value.String(key)]))
+		if err != nil {
+			return err
+		}
+		inputs["assessed_"+name] = record["reference"]
+	}
+	return nil
+}
+
+func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture, item value.Map) error {
+	controller, ok := ctx.Value(assessedControllerKey{}).(AssessedController)
+	if !ok {
+		return errors.New("assessed alternatives controller required")
+	}
+	native, err := NativeRequired(c.Components)
+	if err != nil || !native || !c.Cacheable || c.TaskContract["required"] != true {
+		return errors.New("assessed stage requires native execution and mandatory checklist")
+	}
+	entry := value.Obj(entries[c.Key])
+	if entry != nil {
+		if !value.Equal(entry["managed"], item) || !value.Equal(entry["components"], c.Components) {
+			return errors.New("retained assessed stage changed; explicit reassessment required")
+		}
+	}
+	owner := value.String(item["skill"])
+	snapshot, err := s.assessedStages(owner, entries)
+	if err != nil {
+		return err
+	}
+	stages := value.Obj(snapshot["stages"])
+	label := value.String(item["stage"])
+	if value.Text(item["decision"]) {
+		label += ":" + value.String(item["decision"])
+	}
+	delete(stages, label)
+	if snapshot["owner"] != owner {
+		return errors.New("resume the retained alternatives owner")
+	}
+	plan, err := controller.Plan(ctx, owner, stages)
+	if err != nil {
+		return err
+	}
+	next := value.Obj(plan["next_task"])
+	if plan["outcome"] != "review_required" || next["stage"] != item["stage"] || !value.Equal(next["decision"], item["decision"]) || !value.Equal(next["dependencies"], item["dependencies"]) {
+		return errors.New("stage differs from the next required alternatives assignment")
+	}
+	if item["stage"] == "alignment" {
+		path := value.String(value.Obj(value.Obj(item["definition"])["inputs"])["alternatives_current_pr"])
+		data, err := os.ReadFile(path)
+		if err != nil || value.Hash(data) != value.Obj(value.Obj(c.Components["inputs"])["alternatives_current_pr"])["sha256"] {
+			return errors.New("alignment metadata changed")
+		}
+		metadata, err := value.Object(data)
+		if _, ok := metadata["body"].(string); err != nil || !ok || metadata["headRefOid"] != value.Obj(c.Provenance["commits"])["head"] {
+			return errors.New("alignment requires captured PR body and head")
+		}
+	}
+	return s.assessedDependencies(ctx, entries, c, item, nil)
+}
+
+func (s *Store) assessedDependencies(ctx context.Context, entries value.Map, c Capture, item, reports value.Map) error {
+	for name, key := range value.Obj(item["dependencies"]) {
+		record, err := s.historicalAlternative(value.Obj(entries[value.String(key)]))
+		if err != nil {
+			return err
+		}
+		resource, err := ResourceContext(ctx, value.String(record["reference"]))
+		if err != nil || !value.Equal(resource, value.Obj(c.Components["inputs"])["assessed_"+name]) {
+			return errors.New("assessed prerequisite changed")
+		}
+		if name != "assessment" && value.Obj(record["commits"])["target"] != value.Obj(c.Provenance["commits"])["target"] {
+			return errors.New("assessed prerequisite target changed")
+		}
+		if reports != nil {
+			reports[name] = record["report"]
+		}
+	}
+	return nil
+}
+
+func (s *Store) validateAssessed(ctx context.Context, entries, entry value.Map, c Capture, report value.Map, evidence []byte) error {
+	controller, ok := ctx.Value(assessedControllerKey{}).(AssessedController)
+	if !ok {
+		return errors.New("assessed alternatives controller required")
+	}
+	item := value.Obj(entry["managed"])
+	reports := value.Map{}
+	if err := s.assessedDependencies(ctx, entries, c, item, reports); err != nil {
+		return err
+	}
+	if item["stage"] == "verification" {
+		key := value.String(value.Obj(item["dependencies"])["alignment"])
+		original, err := s.historicalAlternative(value.Obj(entries[key]))
+		if err != nil {
+			return err
+		}
+		proof, err := value.Object(evidence)
+		if err != nil || original["native_handle"] == value.Obj(proof["invocation"])["handle"] || !value.Equal(original["commits"], c.Provenance["commits"]) {
+			return errors.New("mismatch verification requires independent execution at the original Git revisions")
+		}
+	}
+	return controller.Validate(ctx, item, c, reports, report)
+}
