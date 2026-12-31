@@ -22,13 +22,26 @@ type upgradeEvidence struct {
 	Dependencies string `json:"dependencies"`
 }
 
-func (u upgradeSession) dependencies(ctx context.Context) (string, error) {
+func (u upgradeSession) dependencies(ctx context.Context, operations []value.Map) (string, error) {
 	path, err := u.admissionPath(u.Repository, "instruction-sources")
 	if err != nil {
 		return "", err
 	}
 	policy := SourcePolicy{Mode: "all"}
-	raw, err := storage.Read(path)
+	var raw value.Map
+	for _, op := range operations {
+		if op["domain"] == "instruction-sources" {
+			data, projectErr := projectDomain(op, u.Repository, nil)
+			if projectErr != nil {
+				return "", projectErr
+			}
+			raw, err = value.Object(data)
+			break
+		}
+	}
+	if raw == nil && err == nil {
+		raw, err = storage.Read(path)
+	}
 	if err == nil {
 		policy, err = decodeSourcePolicy(u.Repository, raw)
 		if err != nil {
@@ -37,19 +50,11 @@ func (u upgradeSession) dependencies(ctx context.Context) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	inventory := SetupInventory{Policy: policy, Complete: true}
-	if err = inventory.discoverGuidance(ctx, u.Checkout, false, &SetupWork{}); err != nil {
+	inputs, err := guidanceInputs(ctx, u.Checkout, policy)
+	if err != nil {
 		return "", err
 	}
-	if len(inventory.Unresolved) > 0 {
-		return "", errors.New("restore selected configuration guidance before upgrading")
-	}
-	inputs := value.Map{"layout": u.target, "policy": raw}
-	for _, source := range append(inventory.Sources, inventory.Ancestors...) {
-		if source.Selected || source.Kind == "host-ancestor" {
-			inputs["guidance/"+source.Path] = source.Fingerprint
-		}
-	}
+	inputs["layout"], inputs["policy"] = u.target, raw
 	err = fs.WalkDir(workflows.Assets, "upstream", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -70,7 +75,7 @@ func (u upgradeSession) dependencies(ctx context.Context) (string, error) {
 	return value.MustDigest(inputs), nil
 }
 
-func (u upgradeSession) sources(ctx context.Context, h configlayout.History) (upgradeEvidence, error) {
+func (u upgradeSession) sources(ctx context.Context, h configlayout.History, operations []value.Map) (upgradeEvidence, error) {
 	var evidence upgradeEvidence
 	records := map[string]value.Map{}
 	for id, row := range h.Records {
@@ -81,12 +86,12 @@ func (u upgradeSession) sources(ctx context.Context, h configlayout.History) (up
 		return evidence, err
 	}
 	evidence.Candidates = candidates
-	evidence.Dependencies, err = u.dependencies(ctx)
+	evidence.Dependencies, err = u.dependencies(ctx, operations)
 	if err != nil {
 		return evidence, err
 	}
-	for _, domain := range settingsDomains {
-		for _, scope := range []string{"", domainOwner(domain, u.Repository, u.PR)} {
+	for _, domain := range upgradeDomains() {
+		for _, scope := range domainOwners(domain, domainOwner(domain, u.Repository, u.PR), "") {
 			path, err := u.domainPath(domain, scope)
 			if err != nil {
 				return evidence, err

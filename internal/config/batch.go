@@ -17,6 +17,7 @@ import (
 // DomainBatch retains exact reviewed operations and raw revisions, never
 // caller-selected destinations. Scope in the parent admission is the checkout.
 type DomainBatch struct {
+	Guidance   string            `json:"guidance,omitempty"`
 	PR         string            `json:"pr,omitempty"`
 	Reads      []string          `json:"reads,omitempty"`
 	Upstream   string            `json:"upstream,omitempty"`
@@ -441,6 +442,15 @@ func (l Loader) checkBatchContext(a Admission, repository, upstream, checkout, p
 	_, paths, err := l.batchPaths(repository, a.Batch, migrating)
 	if err != nil {
 		return err
+	}
+	if !migrating {
+		digest, err := a.Batch.instructionFingerprint(context.Background(), repository, checkout)
+		if err != nil {
+			return err
+		}
+		if digest != a.Batch.Guidance {
+			return errors.New("selected repository guidance changed since proposal")
+		}
 	}
 	if checkout != "" {
 		for _, p := range paths {

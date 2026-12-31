@@ -11,6 +11,8 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+func upgradeDomains() []string { return append(slices.Clone(settingsDomains), "instruction-sources") }
+
 // upgradeInventory allows obsolete owned workflow keys during bootstrap.
 // Inherited stores must already satisfy the installed schema. Before admission
 // every owned store must be valid in the projected layout, including untouched ones.
@@ -31,7 +33,7 @@ func (u upgradeSession) upgradeInventory(projected map[string][]byte) error {
 			return err
 		}
 	}
-	for _, domain := range settingsDomains {
+	for _, domain := range upgradeDomains() {
 		for _, owner := range domainOwners(domain, domainOwner(domain, u.Repository, u.PR), u.Upstream) {
 			path, err := u.domainPath(domain, owner)
 			if err != nil {
@@ -57,9 +59,9 @@ func (u upgradeSession) upgradeInventory(projected map[string][]byte) error {
 }
 
 func (u upgradeSession) translate(row value.Map, operations []any) (Admission, []any, error) {
-	reads := settingsDomains
+	reads := upgradeDomains()
 	if u.PR != "" {
-		reads = append(slices.Clone(reads), "pr-partition")
+		reads = append(reads, "pr-partition")
 	}
 	a, err := u.prepareBatchLocked(value.String(row["id"]), "Layout upgrade "+value.String(row["id"]), u.Repository, u.Upstream, u.PR, operations, reads, true)
 	if err != nil {
@@ -197,10 +199,7 @@ func upgradeFingerprint(row value.Map, e upgradeEvidence, a Admission, decisions
 }
 
 func (u upgradeSession) prepare(ctx context.Context, h configlayout.History, row, input value.Map) (value.Map, error) {
-	e, err := u.sources(ctx, h)
-	if err != nil {
-		return nil, err
-	}
+	var err error
 	var a Admission
 	var decisions []any
 	if input["operations"] == "retained" {
@@ -221,6 +220,10 @@ func (u upgradeSession) prepare(ctx context.Context, h configlayout.History, row
 		if err != nil {
 			return nil, err
 		}
+	}
+	e, err := u.sources(ctx, h, a.Batch.Operations)
+	if err != nil {
+		return nil, err
 	}
 	binding := upgradeFingerprint(row, e, a, decisions)
 	raw, submitted := input["assessment"]
@@ -272,7 +275,7 @@ func (u upgradeSession) reusable(ctx context.Context, h configlayout.History, ro
 	if err != nil || a.Batch == nil {
 		return Admission{}, errors.New("missing retained upgrade admission")
 	}
-	e, err := u.sources(ctx, h)
+	e, err := u.sources(ctx, h, a.Batch.Operations)
 	if err != nil {
 		return Admission{}, err
 	}
