@@ -44,3 +44,17 @@ func (s *Store) Checkout(ctx context.Context, repo string) (string, error) {
 	err := s.db.QueryRowContext(ctx, "SELECT directory FROM repositories WHERE repo=?", repo).Scan(&dir)
 	return dir, err
 }
+
+func (s *Store) PinInstallation(ctx context.Context, repo, dir, pin string) error {
+	if !digest.MatchString(pin) || !canonical(repo) || dir == "" {
+		return errors.New("invalid installation pin")
+	}
+	return owned(s.db.ExecContext(ctx, `INSERT INTO repositories(repo,directory,installation) VALUES(?,?,?)
+ ON CONFLICT(repo) DO UPDATE SET installation=excluded.installation
+ WHERE directory=excluded.directory AND (installation='' OR installation=excluded.installation)`, repo, dir, pin))
+}
+func (s *Store) Installation(ctx context.Context, repo string) (string, error) {
+	var pin string
+	err := s.db.QueryRowContext(ctx, "SELECT installation FROM repositories WHERE repo=?", repo).Scan(&pin)
+	return pin, err
+}

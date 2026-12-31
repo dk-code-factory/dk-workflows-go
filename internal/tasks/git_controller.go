@@ -31,6 +31,9 @@ func ControllerGit(ctx context.Context, directory, index string, input []byte, a
 	}
 	command := exec.CommandContext(ctx, "git", append([]string{"-C", directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "merge.renormalize=false", "-c", "user.name=dk-workflows integration", "-c", "user.email=integration@dk-workflows.invalid"}, args...)...)
 	command.Env = os.Environ()
+	if err := installationRead(ctx, &command.Env, directory, args); err != nil {
+		return nil, err
+	}
 	if index != "" {
 		command.Env = append(command.Env, "GIT_INDEX_FILE="+index)
 	}
@@ -90,6 +93,9 @@ func controllerPush(ctx context.Context, directory, remote, commit, ref, expecte
 	}
 	argv := []string{"-C", directory, "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "push", "--porcelain", "--force-with-lease=" + ref + ":" + expected, remote, commit + ":" + ref}
 	command := exec.CommandContext(ctx, "git", argv...)
+	if err := installationGit(ctx, &command.Env, directory, remote, true); err != nil {
+		return nil, err
+	}
 	stdout, stderr := &controllerGitOutput{digest: sha256.New()}, &controllerGitOutput{digest: sha256.New()}
 	command.Stdout, command.Stderr = stdout, stderr
 	receipt := value.Map{"controller_push_version": 1, "executable": "git", "argv": argv, "directory": directory, "started_at": time.Now().UTC().Format(time.RFC3339Nano)}

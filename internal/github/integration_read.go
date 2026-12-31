@@ -34,6 +34,14 @@ func (c CLI) ReadIntegration(ctx context.Context, path string) (any, error) {
 	defer cancel()
 	out := &nativeAPIOutput{limit: 256 << 10, stop: cancel}
 	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", c.Host, "--method", http.MethodGet, "--include", path)
+	env, actor, authErr := c.appEnvironment(ctx, "GET", path)
+	if actor != nil {
+		authErr = errors.New("unsupported installation identity route")
+	}
+	if authErr != nil {
+		return nil, authErr
+	}
+	cmd.Env = env
 	cmd.Dir, cmd.Stdout = c.Directory, out
 	err := cmd.Run()
 	if out.count > int64(out.limit) {

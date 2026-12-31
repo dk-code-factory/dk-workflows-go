@@ -85,6 +85,14 @@ func (c CLI) readCIResource(ctx context.Context, path string, limit int, out io.
 		return errors.New("invalid bounded CI resource")
 	}
 	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", c.Host, path)
+	env, actor, authErr := c.appEnvironment(ctx, "GET", path)
+	if actor != nil {
+		authErr = errors.New("unsupported installation identity route")
+	}
+	if authErr != nil {
+		return authErr
+	}
+	cmd.Env = env
 	cmd.Dir = c.Directory
 	cmd.Stdout = out
 	err := cmd.Run()

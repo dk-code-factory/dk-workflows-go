@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/scheduler"
 	"github.com/dk-code-factory/dk-workflows-go/internal/service"
@@ -21,7 +22,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return errors.New("usage: service health|status|queue|pause|drain|resume|onboard|submit|mcp")
+		return errors.New("usage: service health|status|queue|pause|drain|resume|discover|onboard|submit|mcp")
 	}
 	action := args[0]
 	env := func(name string) string {
@@ -38,6 +39,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 	flags.SetOutput(diagnostics)
 	socket := flags.String("socket", path, "private service socket")
 	if action == "serve" {
+		appFile := flags.String("app", "", "operator GitHub App configuration file")
 		policy := flags.String("policy", "", "absolute operator policy path")
 		capacity := flags.Int("max-workflows", 4, "maximum concurrent jobs")
 		runtimeDir := env("DK_WORKFLOWS_RUNTIME")
@@ -67,6 +69,13 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		}
 		defer q.Close()
 		server := service.Server{Locations: loc, Queue: q, Policy: source, Runner: workflowRunner(loc, runtimeDir, *provider, *model, 1)}
+		if *appFile != "" {
+			server.App, err = github.LoadApp(*appFile)
+			if err != nil {
+				return err
+			}
+			server.GitHub = func(repo, dir string) github.API { return github.CLI{Host: "github.com", Directory: dir} }
+		}
 		return server.Serve(ctx, *socket)
 	}
 	var id, repo, dir, file string
@@ -84,7 +93,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		flags.StringVar(&id, "id", "", "queue job ID")
 	case "health":
 		flags.DurationVar(&wait, "wait", 0, "wait for startup")
-	case "pause", "drain", "resume", "mcp":
+	case "discover", "pause", "drain", "resume", "mcp":
 	default:
 		return errors.New("unknown service command")
 	}

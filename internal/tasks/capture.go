@@ -220,6 +220,9 @@ func Git(ctx context.Context, checkout string, args ...string) ([]byte, error) {
 		return nil, errors.New("Git capture operation required")
 	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", checkout}, args...)...)
+	if err := installationRead(ctx, &cmd.Env, checkout, args); err != nil {
+		return nil, err
+	}
 	b, e := cmd.Output()
 	if e != nil {
 		return nil, fmt.Errorf("Git capture failed for %s: %w", args[0], e)

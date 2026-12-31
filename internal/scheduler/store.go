@@ -151,7 +151,7 @@ func (s *Store) initialize(ctx context.Context, capacity int) error {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(singleton,capacity) VALUES(1,?)", capacity); err != nil {
 			return err
 		}
-	case 1, 2, 3:
+	case 1, 2, 3, 4:
 		var stored int
 		if err = tx.QueryRowContext(ctx, "SELECT capacity FROM settings WHERE singleton=1").Scan(&stored); err != nil {
 			return err
@@ -173,6 +173,11 @@ func (s *Store) initialize(ctx context.Context, capacity int) error {
  ALTER TABLE jobs ADD COLUMN recovering INTEGER NOT NULL DEFAULT 0 CHECK(recovering IN (0,1));
  UPDATE jobs SET phase=CASE WHEN workflow IS NULL THEN 'legacy' ELSE 'admitted' END WHERE state IN ('running','interrupted');
  PRAGMA user_version=3;`); err != nil {
+			return err
+		}
+	}
+	if version < 4 {
+		if _, err = tx.ExecContext(ctx, `ALTER TABLE repositories ADD COLUMN installation TEXT NOT NULL DEFAULT ''; PRAGMA user_version=4;`); err != nil {
 			return err
 		}
 	}

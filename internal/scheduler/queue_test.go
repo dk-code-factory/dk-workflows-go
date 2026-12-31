@@ -386,3 +386,28 @@ func TestRecoverReservations(t *testing.T) {
 	}
 	claim(t, s, later.ID)
 }
+
+func TestInstallationPin(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	loc := storage.Locations{Home: t.TempDir()}
+	s := open(t, loc)
+	repo, dir := "github.com/o/r", t.TempDir()
+	if err := s.Register(ctx, repo, dir); err != nil {
+		t.Fatal(err)
+	}
+	pin := value.Hash([]byte("identity"))
+	if err := s.PinInstallation(ctx, repo, dir, pin); err != nil {
+		t.Fatal(err)
+	}
+	other := open(t, loc)
+	if err := other.PinInstallation(ctx, repo, dir, value.Hash([]byte("different"))); err == nil {
+		t.Fatal("pin changed")
+	}
+	if err := other.PinInstallation(ctx, repo, t.TempDir(), pin); err == nil {
+		t.Fatal("directory changed")
+	}
+	if got, err := other.Installation(ctx, repo); err != nil || got != pin {
+		t.Fatal(got, err)
+	}
+}

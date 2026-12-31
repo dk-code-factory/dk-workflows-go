@@ -23,6 +23,7 @@ import (
 )
 
 type Server struct {
+	App       *github.App
 	Locations storage.Locations
 	Queue     *scheduler.Store
 	Policy    servicepolicy.Source
@@ -100,6 +101,18 @@ func (s *Server) resolve(ctx context.Context, sub submission) (scheduler.Spec, p
 	if err != nil {
 		return spec, in, gate, err
 	}
+	pin, err := s.Queue.Installation(ctx, repo)
+	if err != nil {
+		return spec, in, gate, err
+	}
+	if s.App != nil {
+		gate, err = s.App.Attach(ctx, repo, gate, pin)
+		if err != nil {
+			return spec, in, gate, err
+		}
+	} else if pin != "" {
+		return spec, in, gate, errors.New("original GitHub App required")
+	}
 	if err = gate.CheckIntake(); err != nil {
 		return spec, in, gate, err
 	}
@@ -111,7 +124,7 @@ func (s *Server) resolve(ctx context.Context, sub submission) (scheduler.Spec, p
 		if _, err = tasks.Identity(repo, in.PR); err != nil {
 			return spec, in, gate, err
 		}
-		pull, err := github.FetchLifecyclePull(ctx, s.GitHub(repo, dir), repo, in.PR)
+		pull, err := github.FetchLifecyclePull(gate.Bind(ctx), s.GitHub(repo, dir), repo, in.PR)
 		if err != nil {
 			return spec, in, gate, err
 		}
@@ -158,6 +171,15 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 			return nil, err
 		}
 		return value.Map{"job": job}, nil
+	case "discover":
+		if len(args) != 0 || s.App == nil {
+			return nil, errors.New("discovery requires a configured GitHub App")
+		}
+		repos, err := s.App.Discover(ctx, s.Policy)
+		if err != nil {
+			return nil, err
+		}
+		return value.Map{"repositories": repos}, nil
 	case "onboard":
 		repo, dir := value.String(args["repository"]), value.String(args["directory"])
 		if len(args) != 2 {
@@ -166,6 +188,20 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 		gate, err := s.verify(ctx, repo, dir)
 		if err != nil {
 			return nil, err
+		}
+		if s.App != nil {
+			identity, err := s.App.Verify(ctx, repo, dir, gate)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.Queue.PinInstallation(ctx, repo, dir, value.MustDigest(identity)); err != nil {
+				return nil, err
+			}
+			return value.Map{"repository": repo, "policy": gate.Digest(), "registered": true, "identity": identity}, nil
+		}
+		pin, err := s.Queue.Installation(ctx, repo)
+		if err == nil && pin != "" {
+			return nil, errors.New("original GitHub App required")
 		}
 		if err := s.Queue.Register(ctx, repo, dir); err != nil {
 			return nil, err
@@ -255,11 +291,11 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 	if err != nil {
 		return "interrupted"
 	}
-	if _, err := manager.RunReserved(ctx, id, in, c.Admitted, func() error { return s.Queue.Bind(ctx, c, id) }); err != nil {
+	if _, err := manager.RunReserved(runCtx, id, in, c.Admitted, func() error { return s.Queue.Bind(ctx, c, id) }); err != nil {
 		return "interrupted"
 	}
 	for ctx.Err() == nil {
-		status, err := manager.Wait(ctx, id, 10*time.Second)
+		status, err := manager.Wait(runCtx, id, 10*time.Second)
 		if err != nil {
 			return "interrupted"
 		}
