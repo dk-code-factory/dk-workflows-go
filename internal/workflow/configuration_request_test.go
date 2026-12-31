@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -173,5 +176,115 @@ func TestConfigurationInspectionRetainsNativeReceipt(t *testing.T) {
 	out, err = run()
 	if err != nil || !out.Complete || calls != 1 {
 		t.Fatal(out, err, calls)
+	}
+}
+
+func TestConfigurationApprovalAcrossRestart(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"approved", "stale", "interrupted"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newNativeContinuationFixture(t)
+			calls := 0
+			runner := func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
+				control, err := tasks.OpenWorkflow(f.loc, id, in.Directory)
+				if err != nil {
+					return nil, err
+				}
+				w := f.worker()
+				w.Repository = ""
+				if mode == "interrupted" && calls > 0 {
+					// Model a stop after the settings write but before the root result.
+					if err = control.Transition(ctx, "running"); err != nil {
+						return nil, err
+					}
+					state, err := storage.Read(filepath.Join(control.Root, "control.json"))
+					if err != nil {
+						return nil, err
+					}
+					root := value.Obj(value.Obj(state["tasks"])[id])
+					if _, err = control.BeginObservation(ctx, id, value.String(root["identity"]), value.Obj(root["consumed"])); err != nil {
+						return nil, err
+					}
+					permit, err := plugin.ApprovedConfiguration(ctx, control, id, in.Request, "", "")
+					if err != nil || permit == nil {
+						return nil, errors.Join(err, errors.New("missing permit"))
+					}
+					if _, err = f.loader.AdmitProposal(ctx, permit.Admission, permit.Revisions); err != nil {
+						return nil, err
+					}
+					if err = control.Resume(ctx); err != nil {
+						return nil, err
+					}
+				}
+				w.Backend = leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
+					calls++
+					report := completionFixtureReport(value.Map{"complete": true, "kind": "propose", "summary": "Change timeout", "scope": "user", "options": value.Map{"timeout_seconds": 77}, "findings": []any{}, "evidence": []any{"current"}})
+					b, err := value.Canonical(report)
+					return agents.Response{Text: string(b)}, err
+				})
+				e := &Engine{Config: f.loader, Lifecycle: control, Worker: w, Freshness: func(ctx context.Context, r Request) (tasks.Capture, error) {
+					return w.ContinuationCapture(ctx, r, "fixture-external-runtime-contract")
+				}}
+				runtime := Runtime{Engine: e, Locations: f.loc, Directory: f.directory}
+				runtime.Bind()
+				out, err := e.Execute(ctx, Request{ID: id, Invocation: config.Invocation{Skill: in.Skill, Instructions: in.Request, Options: in.Options}, Inputs: in.Inputs})
+				return value.Obj(value.Clone(out)), err
+			}
+			m := finalManager(t, f.loc, runner)
+			ctx := t.Context()
+			accepted, err := m.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-config", Request: "Set my CI timeout to 77 seconds", Directory: f.directory, Inputs: value.Map{"skill": "dk-workflows:dk-ci"}, ReuseContract: "fixture-external-runtime-contract"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(accepted["id"])
+			row := finalWait(t, m, id)
+			finalClose(t, m)
+			q := value.Obj(value.Obj(value.Obj(row["result"])["report"])["configuration_question"])
+			if row["state"] != "blocked" || q == nil {
+				t.Fatal(row)
+			}
+			m = finalManager(t, f.loc, runner)
+			answer := policies.Answer{Question: value.String(q["question"]), Statement: "Yes, set that timeout", Interpretation: "set that timeout", Permit: true}
+			if _, err = m.Answer(ctx, id, answer); err == nil {
+				t.Fatal("missing governing digest accepted")
+			}
+			answer.Governing = value.String(q["governing"])
+			for range 2 {
+				if _, err = m.Answer(ctx, id, answer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			answer.Statement = "Please set that timeout"
+			if _, err = m.Answer(ctx, id, answer); err == nil {
+				t.Fatal("changed permit accepted")
+			}
+			finalClose(t, m)
+			path, _ := f.loader.ScopePath("")
+			raw, err := storage.Read(path)
+			if err != nil || value.Obj(raw["skill_defaults"])["dk-workflows:dk-ci"] != nil {
+				t.Fatal(raw, err)
+			}
+			if mode == "stale" {
+				f.settings(t, 85, "new", false)
+			}
+			before, _ := storage.Read(path)
+			m = finalManager(t, f.loc, runner)
+			if _, err = m.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
+				t.Fatal(err)
+			}
+			row = finalWait(t, m, id)
+			finalClose(t, m)
+			after, err := storage.Read(path)
+			if err != nil || calls != 1 {
+				t.Fatal(calls, err, row)
+			}
+			if mode == "stale" {
+				if row["state"] == "succeeded" || !value.Equal(before, after) {
+					t.Fatal(row, after)
+				}
+			} else if row["state"] != "succeeded" || !value.Equal(value.Obj(value.Obj(value.Obj(after["skill_defaults"])["dk-workflows:dk-ci"])["options"])["timeout_seconds"], 77) {
+				t.Fatal(row, after)
+			}
+		})
 	}
 }

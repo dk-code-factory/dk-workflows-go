@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -18,6 +19,25 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		return Outcome{}, errors.New("configuration request requires the original ask")
 	}
 	skill := request.Invocation.Skill
+	if store == nil {
+		permit, err := plugin.ApprovedConfiguration(ctx, r.Engine.Lifecycle, request.ID, ask, r.Repository, r.Engine.Upstream)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if permit != nil {
+			if err = r.Engine.Lifecycle.ValidateLocalOriginals(ctx, r.Engine.Config.Locations); err != nil {
+				return Outcome{}, err
+			}
+			if err = r.Engine.checkDecisionPolicies(ctx, request); err != nil {
+				return Outcome{}, err
+			}
+			receipt, err := r.Engine.Config.AdmitProposal(ctx, permit.Admission, permit.Revisions)
+			if err != nil {
+				return Outcome{}, err
+			}
+			return complete(request, value.Map{"configuration": receipt, "applied": true}), nil
+		}
+	}
 	behavior, err := r.Engine.Config.Behavior(skill, "default", r.Repository, r.Engine.Upstream, request.Invocation.Behavior, request.Invocation.Options)
 	if err != nil {
 		return Outcome{}, err
@@ -30,7 +50,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 			return Outcome{ID: request.ID, State: "blocked"}, err
 		}
 		if !out.Complete || !value.Text(out.Report["summary"]) {
-			return Outcome{ID: request.ID, State: "blocked", Report: value.Map{"complete": false, "reason": "configuration assessment incomplete", "assessment": out.Report}}, nil
+			return Outcome{ID: request.ID, State: "blocked", Report: value.Map{"complete": false, "workflow_state": "blocked", "reason": "configuration assessment incomplete", "assessment": out.Report}}, nil
 		}
 		return out, nil
 	}
@@ -83,6 +103,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		return result, nil
 	case "clarify", "propose":
 		result.Complete, result.State, result.Report["complete"] = false, "blocked", false
+		result.Report["workflow_state"] = "blocked"
 	default:
 		return Outcome{}, errors.New("unknown configuration assessment kind")
 	}
@@ -112,5 +133,17 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		return Outcome{}, errors.New("configuration target changed before proposal")
 	}
 	result.Report["admission"] = a
+	if r.Engine.Lifecycle != nil {
+		err = r.Engine.Lifecycle.InspectPolicies(ctx, func(state value.Map) error {
+			admission := value.Obj(state["go_plugin_admission"])
+			if admission["id"] == request.ID && admission["skill"] == skill {
+				result.Report["configuration_question"] = plugin.ConfigurationQuestion(request.ID, r.Repository, r.Engine.Upstream, a, value.Obj(before["revisions"]))
+			}
+			return nil
+		})
+		if err != nil {
+			return Outcome{}, err
+		}
+	}
 	return result, nil
 }

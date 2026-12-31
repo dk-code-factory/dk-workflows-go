@@ -404,6 +404,12 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 	liveKind := ""
 	if controller {
 		switch skill {
+		case "dk-workflows:dk-config":
+			// Only the request controller can reconcile a retained settings permit.
+			// Its native children still require their original recovery evidence.
+			if request.Inputs["action"] == "request" {
+				liveKind = "configuration"
+			}
 		case "dk-workflows:dk-ci":
 			liveKind = "ci"
 		case "dk-workflows:dk-pr-feedback-read":
