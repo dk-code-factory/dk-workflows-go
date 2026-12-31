@@ -177,6 +177,9 @@ func resolve(raw []byte, repo string) (Policy, error) {
 	if !ok || !valid(key) {
 		return Policy{}, errors.New("canonical github.com/owner/repository required")
 	}
+	return selectPolicy(raw, key)
+}
+func selectPolicy(raw []byte, key string) (Policy, error) {
 	repos, err := parse(raw)
 	if err != nil {
 		return Policy{}, err
@@ -201,7 +204,7 @@ func resolve(raw []byte, repo string) (Policy, error) {
 			best = len(prefix)
 		}
 	}
-	if best < 0 {
+	if best < 0 && key != "" {
 		return Policy{}, errors.New("repository is not enrolled")
 	}
 	return selected, nil
@@ -209,22 +212,37 @@ func resolve(raw []byte, repo string) (Policy, error) {
 
 type Source struct{ Path string }
 
+func (s Source) Validate() error {
+	raw, err := s.read()
+	if err != nil {
+		return err
+	}
+	_, err = selectPolicy(raw, "")
+	return err
+}
 func (s Source) Load(repo string) (Policy, error) {
-	if !filepath.IsAbs(s.Path) || filepath.Clean(s.Path) != s.Path {
-		return Policy{}, errors.New("absolute operator policy path required")
-	}
-	parent := filepath.Dir(s.Path)
-	if real, err := filepath.EvalSymlinks(parent); err != nil || real != parent {
-		return Policy{}, errors.New("operator policy directory must be canonical")
-	}
-	raw, mode, err := storage.ReadRegular(s.Path, 1<<20)
+	raw, err := s.read()
 	if err != nil {
 		return Policy{}, err
 	}
-	if mode&0022 != 0 {
-		return Policy{}, errors.New("operator policy must not be group or world writable")
-	}
 	return resolve(raw, repo)
+}
+func (s Source) read() ([]byte, error) {
+	if !filepath.IsAbs(s.Path) || filepath.Clean(s.Path) != s.Path {
+		return nil, errors.New("absolute operator policy path required")
+	}
+	parent := filepath.Dir(s.Path)
+	if real, err := filepath.EvalSymlinks(parent); err != nil || real != parent {
+		return nil, errors.New("operator policy directory must be canonical")
+	}
+	raw, mode, err := storage.ReadRegular(s.Path, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	if mode&0022 != 0 {
+		return nil, errors.New("operator policy must not be group or world writable")
+	}
+	return raw, nil
 }
 
 // Gate is reconstituted from a trusted queue record. Any effective change

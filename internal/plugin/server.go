@@ -59,6 +59,10 @@ func tools() []tool {
 // loop remains available while tools wait or native workflows execute. Stdout
 // contains JSON-RPC only. EOF and parent cancellation cooperatively close jobs.
 func Serve(parent context.Context, input io.Reader, output io.Writer, manager *Manager) (serveErr error) {
+	return serveTools(parent, input, output, manager, tools(), dispatch)
+}
+
+func serveTools(parent context.Context, input io.Reader, output io.Writer, manager *Manager, catalog []tool, call func(context.Context, *Manager, string, json.RawMessage) (value.Map, error)) (serveErr error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	// A disconnected host may stop reading while a response fills its pipe.
@@ -72,7 +76,9 @@ func Serve(parent context.Context, input io.Reader, output io.Writer, manager *M
 	defer func() {
 		grace, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
-		serveErr = errors.Join(serveErr, manager.Close(grace))
+		if manager != nil {
+			serveErr = errors.Join(serveErr, manager.Close(grace))
+		}
 	}()
 	var writeMu sync.Mutex
 	var transportErr error
@@ -95,7 +101,7 @@ func Serve(parent context.Context, input io.Reader, output io.Writer, manager *M
 	}
 	succeed := func(id json.RawMessage, result any) { write(value.Map{"jsonrpc": "2.0", "id": id, "result": result}) }
 	schemas := map[string]*jsonschema.Schema{}
-	for _, t := range tools() {
+	for _, t := range catalog {
 		raw, _ := json.Marshal(t.InputSchema)
 		var schema any
 		_ = json.Unmarshal(raw, &schema)
@@ -232,7 +238,7 @@ func Serve(parent context.Context, input io.Reader, output io.Writer, manager *M
 				fail(message.ID, -32002, "initialize the MCP session first")
 				continue
 			}
-			succeed(message.ID, value.Map{"tools": tools()})
+			succeed(message.ID, value.Map{"tools": catalog})
 		case "tools/call":
 			if !ready {
 				fail(message.ID, -32002, "initialize the MCP session first")
@@ -268,7 +274,7 @@ func Serve(parent context.Context, input io.Reader, output io.Writer, manager *M
 				defer workers.Done()
 				defer stop()
 				defer func() { callsMu.Lock(); delete(calls, idKey(id)); callsMu.Unlock() }()
-				result, err := dispatch(callCtx, manager, name, args)
+				result, err := call(callCtx, manager, name, args)
 				text := ""
 				if err != nil {
 					text = err.Error()

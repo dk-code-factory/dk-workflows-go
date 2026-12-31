@@ -1,0 +1,46 @@
+package scheduler
+
+import (
+	"context"
+	"errors"
+)
+
+type Status struct {
+	Mode        string `json:"mode"`
+	Capacity    int    `json:"capacity"`
+	Running     int    `json:"running"`
+	Queued      int    `json:"queued"`
+	Interrupted int    `json:"interrupted"`
+	Drained     bool   `json:"drained"`
+}
+
+func (s *Store) Status(ctx context.Context) (Status, error) {
+	var v Status
+	err := s.db.QueryRowContext(ctx, `SELECT mode,capacity,
+ (SELECT count(*) FROM jobs WHERE state='running'),
+ (SELECT count(*) FROM jobs WHERE state='queued'),
+ (SELECT count(*) FROM jobs WHERE state='interrupted')
+ FROM settings WHERE singleton=1`).Scan(&v.Mode, &v.Capacity, &v.Running, &v.Queued, &v.Interrupted)
+	v.Drained = v.Mode == "draining" && v.Running == 0
+	return v, err
+}
+func (s *Store) Mode(ctx context.Context, mode string) error {
+	switch mode {
+	case "active", "paused", "draining":
+	default:
+		return errors.New("unknown dispatch mode")
+	}
+	return owned(s.db.ExecContext(ctx, "UPDATE settings SET mode=? WHERE singleton=1", mode))
+}
+func (s *Store) Register(ctx context.Context, repo, dir string) error {
+	if !canonical(repo) || dir == "" {
+		return errors.New("invalid registration")
+	}
+	return owned(s.db.ExecContext(ctx, `INSERT INTO repositories(repo,directory) VALUES(?,?)
+ ON CONFLICT(repo) DO UPDATE SET directory=excluded.directory WHERE directory=excluded.directory`, repo, dir))
+}
+func (s *Store) Checkout(ctx context.Context, repo string) (string, error) {
+	var dir string
+	err := s.db.QueryRowContext(ctx, "SELECT directory FROM repositories WHERE repo=?", repo).Scan(&dir)
+	return dir, err
+}

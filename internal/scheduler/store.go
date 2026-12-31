@@ -151,7 +151,7 @@ func (s *Store) initialize(ctx context.Context, capacity int) error {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO settings(singleton,capacity) VALUES(1,?)", capacity); err != nil {
 			return err
 		}
-	case 1:
+	case 1, 2:
 		var stored int
 		if err = tx.QueryRowContext(ctx, "SELECT capacity FROM settings WHERE singleton=1").Scan(&stored); err != nil {
 			return err
@@ -161,6 +161,11 @@ func (s *Store) initialize(ctx context.Context, capacity int) error {
 		}
 	default:
 		return errors.New("unsupported scheduler schema")
+	}
+	if version < 2 {
+		if _, err = tx.ExecContext(ctx, `CREATE TABLE repositories(repo TEXT PRIMARY KEY,directory TEXT NOT NULL UNIQUE) STRICT; PRAGMA user_version=2;`); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

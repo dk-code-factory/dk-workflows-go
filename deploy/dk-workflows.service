@@ -1,0 +1,29 @@
+[Unit]
+Description=Private dk-workflows developer service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=dk-workflows
+Group=dk-workflows
+RuntimeDirectory=dk-workflows
+RuntimeDirectoryMode=0700
+StateDirectory=dk-workflows
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/dk-workflows
+Environment=DK_WORKFLOWS_SOCKET=/run/dk-workflows/service.sock
+ExecStart=/usr/local/bin/dk-workflows serve --policy /etc/dk-workflows/policy.json
+ExecStartPost=/usr/local/bin/dk-workflows service health --wait 20s
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=60s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/dk-workflows
+
+[Install]
+WantedBy=multi-user.target

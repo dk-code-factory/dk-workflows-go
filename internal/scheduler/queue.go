@@ -132,6 +132,13 @@ func (s *Store) Submit(ctx context.Context, spec Spec) (Job, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Job{}, err
 	}
+	var mode string
+	if err = tx.QueryRowContext(ctx, "SELECT mode FROM settings WHERE singleton=1").Scan(&mode); err != nil {
+		return Job{}, err
+	}
+	if mode == "draining" {
+		return Job{}, errors.New("scheduler is draining")
+	}
 	now := s.now().UnixMilli()
 	id := tasks.ID()
 	err = tx.QueryRowContext(ctx, `INSERT INTO jobs(id,repo,admission,digest,spec,priority,created,updated,state)

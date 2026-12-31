@@ -135,6 +135,10 @@ var policyDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var runID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 var prURL = regexp.MustCompile(`https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*`)
 
+// Normalize resolves the same bundled assignments and inferred PR targets
+// before service queue admission as the interactive plugin.
+func Normalize(in Input) (Input, error) { return normalize(in) }
+
 func normalize(in Input) (Input, error) {
 	if err := in.Validation.Validate(); err != nil {
 		return in, err
