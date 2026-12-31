@@ -25,13 +25,13 @@ var legacyDirectory = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // Read holds a shared lock across the complete resolution. Never create
 // history on inspection or wait indefinitely for an upstream writer.
-func Read(loc storage.Locations) (func(), error) {
-	return acquire(context.Background(), loc, false)
+func Read(loc storage.Locations, scopes ...string) (func(), error) {
+	return acquire(context.Background(), loc, false, Revision, scopes)
 }
 
 // Write takes the history lock before any domain lock, as upstream does.
-func Write(ctx context.Context, loc storage.Locations) (func(), error) {
-	return acquire(ctx, loc, true)
+func Write(ctx context.Context, loc storage.Locations, scopes ...string) (func(), error) {
+	return acquire(ctx, loc, true, Revision, scopes)
 }
 
 // History exposes validated requests only within a locked upgrade transaction.
@@ -53,10 +53,6 @@ func Upgrade(ctx context.Context, loc storage.Locations, target int, write bool,
 	}
 	defer release()
 	return fn(h)
-}
-
-func acquire(ctx context.Context, loc storage.Locations, write bool) (func(), error) {
-	return lockHistory(ctx, loc, write, Revision, nil)
 }
 
 func lockHistory(ctx context.Context, loc storage.Locations, write bool, target int, history *History) (func(), error) {

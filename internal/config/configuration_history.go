@@ -15,6 +15,7 @@ import (
 // A user decision can apply in many checkouts. Repository exceptions never
 // supersede a user decision or retire its unrelated sibling fields.
 type configurationHistory struct {
+	loader                   Loader
 	repository, upstream, pr string
 	active                   map[string]value.Map
 	retired                  map[string]bool
@@ -100,13 +101,24 @@ func (h configurationHistory) upstreamRecord(row value.Map) error {
 		if domain == "pr-partition" {
 			owner = value.String(value.Obj(row["context"])["pr"])
 		} else if scope == "repo" {
-			owner = value.String(d["repository"])
-			if owner == "" {
-				context := value.Obj(row["context"])
-				owner = domainOwner(domain, value.String(context["repository"]), value.String(context["pr"]))
-			}
-			if owner == "" {
-				return errors.New("missing repository decision owner")
+			if row["go_upgrade"] == nil && domain != "workflow" && slices.Contains(settingsDomains, domain) {
+				var err error
+				owner, err = h.receiptOwner(row, d, domain, index)
+				if err != nil {
+					return err
+				}
+				if owner == "" {
+					continue
+				}
+			} else {
+				owner = value.String(d["repository"])
+				if owner == "" {
+					context := value.Obj(row["context"])
+					owner = domainOwner(domain, value.String(context["repository"]), value.String(context["pr"]))
+				}
+				if owner == "" {
+					return errors.New("missing repository decision owner")
+				}
 			}
 		} else if scope != "user" {
 			return errors.New("unsupported configuration decision scope")
@@ -192,7 +204,7 @@ func (l Loader) readConfigurationCandidates(repository, upstream, pr string, sou
 		return nil, err
 	}
 	dir := filepath.Join(root, "configuration-history")
-	h := configurationHistory{repository, upstream, pr, map[string]value.Map{}, map[string]bool{}, sources}
+	h := configurationHistory{l, repository, upstream, pr, map[string]value.Map{}, map[string]bool{}, sources}
 	records, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err

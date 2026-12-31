@@ -189,7 +189,7 @@ func (l Loader) DomainSnapshot(domains []string, repository, upstream string) (v
 	return l.DomainSnapshotForPR(domains, repository, upstream, "")
 }
 func (l Loader) DomainSnapshotForPR(domains []string, repository, upstream, pr string) (value.Map, error) {
-	release, err := configlayout.Read(l.Locations)
+	release, err := configlayout.Read(l.Locations, configlayout.Scopes(repository, pr, domains...)...)
 	if err != nil {
 		return nil, err
 	}

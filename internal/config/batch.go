@@ -102,7 +102,11 @@ func (l Loader) PrepareBatch(id, ask, repository, upstream string, operations []
 	return l.PrepareBatchForPR(id, ask, repository, upstream, "", operations, reads...)
 }
 func (l Loader) PrepareBatchForPR(id, ask, repository, upstream, pr string, operations []any, reads ...string) (Admission, error) {
-	release, err := configlayout.Read(l.Locations)
+	domains := slices.Clone(reads)
+	for _, item := range operations {
+		domains = append(domains, value.String(value.Obj(item)["domain"]))
+	}
+	release, err := configlayout.Read(l.Locations, configlayout.Scopes(repository, pr, domains...)...)
 	if err != nil {
 		return Admission{}, err
 	}
@@ -475,4 +479,15 @@ func (l Loader) checkBatchContext(a Admission, repository, upstream, checkout, p
 		}
 	}
 	return nil
+}
+
+func (b *DomainBatch) receiptScopes(repository string) []string {
+	if b == nil {
+		return configlayout.Scopes(repository, "")
+	}
+	domains := slices.Clone(b.Reads)
+	for _, op := range b.Operations {
+		domains = append(domains, value.String(op["domain"]))
+	}
+	return configlayout.Scopes(repository, b.PR, domains...)
 }

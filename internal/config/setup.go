@@ -200,7 +200,7 @@ func WithSetupWorkObserver(ctx context.Context, observe func(SetupWork)) context
 }
 
 func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstream string, invocation *ValidationOptions, full, guidance bool) (SetupInventory, error) {
-	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	releaseHistory, layoutErr := configlayout.Read(l.Locations, configlayout.Scopes(repository, "", "completion")...)
 	if layoutErr != nil {
 		return SetupInventory{}, layoutErr
 	}

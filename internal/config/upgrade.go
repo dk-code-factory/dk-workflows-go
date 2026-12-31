@@ -78,7 +78,7 @@ func (u upgradeSession) scopes() []string {
 func (u upgradeSession) check(ctx context.Context, h configlayout.History) (value.Map, error) {
 	for _, row := range h.Records {
 		if _, ok := row["go_upgrade"]; ok {
-			if err := verifyUpgrade(row); err != nil {
+			if err := configlayout.VerifyUpgrade(row); err != nil {
 				return nil, err
 			}
 		}
@@ -95,22 +95,9 @@ func (u upgradeSession) check(ctx context.Context, h configlayout.History) (valu
 			return nil, err
 		}
 	}
-	required := u.scopes()
-	for _, row := range h.Records {
-		if row["status"] != "applied" || !value.Equal(row["layout_revision"], u.target) {
-			continue
-		}
-		if row["go_upgrade"] != nil {
-			name := value.String(row["id"]) + ".json"
-			saved, err := privateGit(ctx, h.Directory, "show", "HEAD:"+name)
-			committed, decodeErr := value.Decode([]byte(saved))
-			if err != nil || decodeErr != nil || !value.Equal(committed, row) {
-				return nil, fmt.Errorf("retry upgrade-apply to commit completion receipt for %s", row["id"])
-			}
-		}
-		for _, v := range value.List(value.Obj(row["upgrade"])["scopes"]) {
-			required = slices.DeleteFunc(required, func(scope string) bool { return v == scope })
-		}
+	required, err := h.Missing(ctx, u.target, u.scopes())
+	if err != nil {
+		return nil, err
 	}
 	if len(required) == 0 {
 		return ready, nil
@@ -132,6 +119,9 @@ func (u upgradeSession) check(ctx context.Context, h configlayout.History) (valu
 		if strings.HasSuffix(entry.Name(), ".json") {
 			return nil, errors.New("reconcile pending configuration batch before upgrading")
 		}
+	}
+	if _, err = u.readConfigurationCandidates(u.Repository, u.Upstream, u.PR, nil); err != nil {
+		return nil, err
 	}
 	if err = u.upgradeInventory(nil); err != nil {
 		return nil, err
@@ -217,7 +207,7 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 		if id == "" || id != h.Active && !completed || !value.Equal(row["go_upgrade"], 1) || !value.Equal(row["context"], u.contextValue()) || !value.Equal(row["layout_revision"], u.target) {
 			return errors.New("active Go upgrade in its original context required")
 		}
-		if err := verifyUpgrade(row); err != nil {
+		if err := configlayout.VerifyUpgrade(row); err != nil {
 			return err
 		}
 		owner := value.Obj(row["upgrade"])

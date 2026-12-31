@@ -454,3 +454,14 @@ an operation with domain `preferences`, scope `catalog` and action `commit`.
 The assessment covers each changed preference by ID and owner. The journal
 retains changes without copying unrelated catalog entries. Ordinary edits
 still require the explicit preference commit command.
+
+For newer layouts, readers and writers check the receipts for the settings
+they consume under the shared history lock. A completed workflow upgrade
+alone does not cover a repository's PR size, commit policy, completion
+prompt or CI exceptions. Use the owning checkout to upgrade missing scopes.
+
+For historical repository settings, Go matches the final directory and
+filename in the original readback receipt against known store locations.
+It never opens the historical path. Moving the private data root preserves
+ownership. If a receipt is missing or malformed, restore the original
+history before starting an upgrade.

@@ -119,7 +119,7 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 	if i.Skill == "" {
 		return i, nil
 	}
-	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	releaseHistory, layoutErr := configlayout.Read(l.Locations, configlayout.Scopes(repository, "")...)
 	if layoutErr != nil {
 		return i, layoutErr
 	}

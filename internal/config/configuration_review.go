@@ -216,7 +216,7 @@ func (l Loader) reviewContext(a Admission, repo, upstream string) (value.Map, er
 }
 
 func (l Loader) ReviewContext(a Admission, repo, upstream string) (value.Map, error) {
-	release, err := configlayout.Read(l.Locations)
+	release, err := configlayout.Read(l.Locations, a.Batch.receiptScopes(repo)...)
 	if err != nil {
 		return nil, err
 	}
