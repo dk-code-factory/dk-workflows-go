@@ -117,7 +117,16 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	}
 	snapshot := func() (value.Map, error) {
 		if store != nil {
-			return store.List()
+			visible, err := store.List()
+			if err != nil {
+				return nil, err
+			}
+			rules, err := r.Engine.Config.PreferenceGuidance(ctx, r.Directory, r.Repository)
+			if err != nil {
+				return nil, err
+			}
+			visible["guidance"] = rules
+			return visible, nil
 		}
 		if len(domains) > 0 {
 			layers, err := r.Engine.Config.DomainSnapshotForPR(domains, r.Repository, r.Engine.Upstream, r.PR)
@@ -155,7 +164,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		guide = "Use current.domains to inspect saved values. Return kind=inspect for questions or kind=clarify with a question for ambiguous intent or conflicts. For a settled change return kind=propose and operations, one per selected domain and scope. Each operation contains domain, scope (user or repo), action (set or reset) and only for set a value. For instruction-sources use repo scope only. Set takes mode (all, human or custom) and include and exclude arrays of repository-relative paths. Reset restores all sources. For pr-partition use scope pr with reason, optional source and action enable, disable, instructions (with instructions text), clear-instructions or reset. To decline one specific partition proposal use action decline with the exact action_id, behavior, reason and source. Do not infer a whole-PR opt-out. For ci-exceptions use add with a value containing kind (test or pipeline), exact workflow path, job, test, signature and reason (use null for optional fields), remove with an existing id, or reset. Test exceptions require exact job and test. Pipeline exceptions forbid test and signature. Set replaces the complete selected file except pr-size, which updates only supplied keys. Preserve all unrelated settings. Completion takes literal prompt text. Never reset a file without explicit intent. Never claim changes were applied."
 	}
 	if store != nil {
-		guide = "Use only the supplied current preference catalog. Return kind=inspect for questions, kind=clarify with a question in summary for conflicts, or kind=propose with changes containing upsert and remove arrays following the preference contract. Never claim preferences were applied."
+		guide = "Use the supplied personal and repository preferences and current governing instructions, including new-file ancestors. Keep each instruction independently applicable. Preserve conditions, exceptions and strength. No source wins automatically. Ask about unresolved contradictions or ambiguous scope. Return kind=inspect for questions, kind=clarify with a question in summary for conflicts, or kind=propose with changes containing upsert and remove arrays following the preference contract. Never claim preferences were applied."
 	}
 	assessment, err := run("assessment", guide, value.Map{"current": before})
 	if err != nil || !assessment.Complete {
@@ -169,6 +178,9 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	result := complete(request, value.Map{"summary": report["summary"], "evidence": report["evidence"], "applied": false, "kind": report["kind"]})
 	switch report["kind"] {
 	case "inspect":
+		if store != nil {
+			delete(after, "guidance")
+		}
 		result.Report["current"] = after
 		return result, nil
 	case "clarify":
@@ -187,7 +199,39 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		if !value.Equal(proposal["revision"], before["revision"]) {
 			return Outcome{}, errors.New("preference revision changed during assessment")
 		}
-		result.Report["proposal"] = proposal
+		rules := value.Obj(before["guidance"])
+		review := report
+		var candidates []string
+		for _, item := range value.List(before["records"]) {
+			candidates = append(candidates, "preference:"+value.String(value.Obj(item)["id"]))
+		}
+		for _, item := range value.List(rules["sources"]) {
+			candidates = append(candidates, "source:"+value.String(value.Obj(item)["path"]))
+		}
+		if len(candidates) > 0 && len(value.List(value.Obj(proposal["changes"])["upsert"])) > 0 {
+			checked, err := run("preference-conflicts", "Compare the entire normalized proposal with each source and preference, including cross-owner overlaps, exclusions, conditions and new files. Do not assume precedence. For any contradiction or unclear resolution return kind=clarify with the conflicting sources and a specific question in summary. Otherwise return kind=review, summary, reviewed containing every candidate identifier, and unresolved as an empty list. A replacement or removal must follow the original ask or sourced clarification.", value.Map{"current": before, "proposal": proposal, "candidates": candidates})
+			if err != nil || !checked.Complete {
+				return checked, err
+			}
+			current, err := snapshot()
+			if err != nil || !value.Equal(current, before) {
+				return Outcome{}, errors.Join(err, errors.New("preferences or guidance changed during review"))
+			}
+			review = checked.Report
+			if review["kind"] == "clarify" {
+				return clarify(review), nil
+			}
+			var reviewed []string
+			for _, raw := range value.List(review["reviewed"]) {
+				reviewed = append(reviewed, value.String(raw))
+			}
+			slices.Sort(candidates)
+			slices.Sort(reviewed)
+			if review["kind"] != "review" || !value.Equal(review["unresolved"], []any{}) || !slices.Equal(candidates, reviewed) {
+				return Outcome{}, errors.New("incomplete preference contradiction assessment")
+			}
+		}
+		result.Report["proposal"] = config.ReviewedPreference(proposal, rules, ask, prior, review)
 		return result, nil
 	}
 	var a config.Admission

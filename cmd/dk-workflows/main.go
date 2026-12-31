@@ -83,12 +83,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|issue|pr|feedback|commit|ci|runtime|run|develop|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|instructions|preferences|decisions|publication|suggestion|issue|pr|feedback|commit|ci|runtime|run|develop|plugin")
 	}
 	op := args[0]
 	args = args[1:]
 	sub := ""
-	if op == "issue" || op == "pr" || op == "task" || op == "preferences" || op == "publication" || op == "commit" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
+	if op == "instructions" || op == "issue" || op == "pr" || op == "task" || op == "preferences" || op == "publication" || op == "commit" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
 		if len(args) == 0 {
 			return fmt.Errorf("%s subcommand required", op)
 		}
@@ -136,6 +136,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	originalPath := flags.String("original", "", "exact original result bytes")
 	evidencePath := flags.String("evidence", "", "native host observation JSON")
 	status := flags.String("status", "complete", "explicit task terminal status")
+	sourcePath := flags.String("source", "", "repository-relative instruction path")
+	discovery := flags.Bool("discovery", false, "inspect an unselected instruction source as evidence only")
+	preferenceID := flags.String("preference-id", "", "saved preference identity")
 	operation := flags.String("operation", "", "private publication operation path")
 	if e := flags.Parse(args); e != nil {
 		return e
@@ -184,7 +187,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 	}
 	switch op {
-	case "issue", "pr", "feedback", "setup", "config", "plan", "state", "preferences", "run", "decisions":
+	case "instructions", "issue", "pr", "feedback", "setup", "config", "plan", "state", "preferences", "run", "decisions":
 		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, contextDirectory, *repo, *pr, *upstream)
 		if e != nil {
 			return e
@@ -192,6 +195,15 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		*repo, *upstream = resolvedRepo, resolvedUpstream
 	}
 	switch op {
+	case "instructions":
+		if sub == "list" && (*sourcePath != "" || *discovery) || sub == "read" && *sourcePath == "" || sub != "read" && sub != "list" {
+			return errors.New("instructions list or read --source PATH [--discovery] required")
+		}
+		result, err := loader.Instructions(ctx, *directory, *repo, *sourcePath, *discovery)
+		if err != nil {
+			return err
+		}
+		return emit(out, result)
 	case "issue":
 		if *pr != "" {
 			return errors.New("issue commands require repository scope without PR authority")
@@ -872,6 +884,27 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		s.Defaults = value.List(settings.Options["default_applies_to"])
 		switch sub {
+		case "show", "render":
+			var result value.Map
+			if *preferenceID != "" {
+				result, e = s.Show(*preferenceID)
+			} else if sub == "render" {
+				result, e = s.List()
+			} else {
+				return errors.New("show requires --preference-id")
+			}
+			if e != nil {
+				return e
+			}
+			if sub == "show" {
+				return emit(out, result)
+			}
+			markdown, err := preferences.Render(result)
+			if err != nil {
+				return err
+			}
+			_, err = io.WriteString(out, markdown)
+			return err
 		case "list":
 			result, e := s.List()
 			if e != nil {
@@ -912,13 +945,13 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e != nil {
 				return e
 			}
-			result, e := s.Commit(ctx, input)
+			result, e := loader.CommitPreferences(ctx, *directory, *repo, s, input)
 			if e != nil {
 				return e
 			}
 			return emit(out, result)
 		default:
-			return errors.New("preferences subcommand: list|resolve|handoff|prepare|commit")
+			return errors.New("preferences subcommand: list|show|render|resolve|handoff|prepare|commit")
 		}
 	case "publication":
 		j, e := publication.New(loc, *directory)

@@ -14,6 +14,8 @@ For example, the 5.17.1 reply skill omits the heading for inline replies and ret
 
 ## Current implementation status
 
+[Repository guidance and preferences](docs/repository-guidance.md) covers discovery, source adoption and conflict review.
+
 [Issue management](docs/issue-management.md) covers drafting, approval and reconciliation.
 
 [Private reporting](docs/private-reporting.md) covers next actions, progress, spending and recovery.

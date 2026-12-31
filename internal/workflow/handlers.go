@@ -656,6 +656,21 @@ func (r *Runtime) preference(ctx context.Context, request Request) (Outcome, err
 		return r.configurationRequest(ctx, request, &s)
 	case "", "list":
 		result, e = s.List()
+	case "show":
+		result, e = s.Show(value.String(request.Inputs["id"]))
+	case "render":
+		if id := value.String(request.Inputs["id"]); id != "" {
+			result, e = s.Show(id)
+		} else {
+			result, e = s.List()
+		}
+		if e == nil {
+			markdown, err := preferences.Render(result)
+			if err != nil {
+				return Outcome{}, err
+			}
+			result = value.Map{"revision": result["revision"], "markdown": markdown}
+		}
 	case "resolve":
 		result, e = s.Resolve(value.String(request.Inputs["mode"]), value.List(request.Inputs["paths"]))
 	case "handoff":
