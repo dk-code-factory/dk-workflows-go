@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
@@ -19,7 +20,7 @@ func TestInjectedSimplifierResolvesSavedDefaultsBeforeExecution(t *testing.T) {
 		calls := 0
 		e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 			calls++
-			if r.Invocation.Instructions != "Saved simplification guidance" || r.Invocation.Agent["model"] != "saved-model" || config.ReasoningEffort(r.Invocation.Agent) != "high" || r.Invocation.Required {
+			if !strings.HasPrefix(r.Invocation.Instructions, "Governing simplification contract: priority=change-first.") || !strings.HasSuffix(r.Invocation.Instructions, "\n\nAdditional configured instructions:\nSaved simplification guidance") || r.Invocation.Agent["model"] != "saved-model" || config.ReasoningEffort(r.Invocation.Agent) != "high" || r.Invocation.Required {
 				t.Fatal("injected reviewer lost its saved defaults", r)
 			}
 			return Outcome{Complete: false}, nil // optional saved reviewer does not block the plan
