@@ -69,3 +69,19 @@ func TestDescriptionDraft(t *testing.T) {
 		t.Fatal(fresh, err)
 	}
 }
+
+func TestStandaloneDescriptionScope(t *testing.T) {
+	t.Parallel()
+	req := Request{ID: "run", policyRoot: "run", Invocation: config.Invocation{Skill: descriptionSkill}}
+	if !standaloneDescription(req) {
+		t.Fatal("standalone skill not selected")
+	}
+	req.ID = "run/finalizers/1/work"
+	if standaloneDescription(req) {
+		t.Fatal("nested description reclassified as standalone")
+	}
+	req.policyRoot = ""
+	if standaloneDescription(req) {
+		t.Fatal("historical description reclassified as standalone")
+	}
+}

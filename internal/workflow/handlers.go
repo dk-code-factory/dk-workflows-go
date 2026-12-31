@@ -369,8 +369,14 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	if err != nil {
 		return request, err
 	}
-	if r.PR != "" && standaloneDescription(request) {
-		return r.bindDescription(ctx, request)
+	// Historical finalizers have their own description_current evidence.
+	// Refresh only a standalone assignment that consumed this snapshot.
+	if r.PR != "" && request.Invocation.Skill == descriptionSkill && request.Inputs["pr_description"] != nil {
+		inputs, err := r.descriptionInputs(ctx, request.Invocation.Options)
+		if err != nil {
+			return request, err
+		}
+		request.Inputs["pr_description"] = inputs
 	}
 	return r.bindPublishedReview(ctx, request)
 }

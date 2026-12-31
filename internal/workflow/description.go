@@ -103,7 +103,7 @@ func validateDraft(inputs, report value.Map) error {
 }
 
 func standaloneDescription(request Request) bool {
-	return request.Invocation.Skill == descriptionSkill && request.commitController == nil && !request.retainedCompletionCheck
+	return request.Invocation.Skill == descriptionSkill && request.ID != "" && request.ID == request.policyRoot && request.commitController == nil && !request.retainedCompletionCheck
 }
 
 func (r *Runtime) bindDescription(ctx context.Context, request Request) (Request, error) {
