@@ -229,6 +229,9 @@ func (s *Store) SubmitChecklist(ctx context.Context, c Capture, claim, round str
 	var reply value.Map
 	err := s.transaction(ctx, func(m value.Map) error {
 		entry := value.Obj(value.Obj(m["entries"])[c.Key])
+		if err := s.checkGoverning(ctx, value.Obj(entry["managed"]), c); err != nil {
+			return err
+		}
 		saved, err := s.Saved(entry)
 		if err != nil {
 			return err

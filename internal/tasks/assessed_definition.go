@@ -13,6 +13,7 @@ import (
 // AssessedController supplies the semantic gate without coupling the task
 // store to the review workflow or to its GitHub client.
 type AssessedController interface {
+	Governing(context.Context, *Store, string) (value.Map, error)
 	Plan(context.Context, string, value.Map) (value.Map, error)
 	Validate(context.Context, value.Map, Capture, value.Map, value.Map) error
 }
@@ -123,16 +124,12 @@ func (s *Store) assessedDefinition(ctx context.Context, loader config.Loader, re
 	if err != nil {
 		return err
 	}
-	entries := value.Obj(m["entries"])
-	for name, key := range value.Obj(item["dependencies"]) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		record, err := s.historicalAlternative(value.Obj(entries[value.String(key)]))
-		if err != nil {
-			return err
-		}
-		inputs["assessed_"+name] = record["reference"]
+	paths, err := s.assessedPaths(ctx, item, value.Obj(m["entries"]))
+	if err != nil {
+		return err
+	}
+	for name, path := range paths {
+		inputs[name] = path
 	}
 	return nil
 }
@@ -207,14 +204,20 @@ func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture,
 }
 
 func (s *Store) assessedDependencies(ctx context.Context, entries value.Map, c Capture, item, reports value.Map) error {
+	paths, err := s.assessedPaths(ctx, item, entries)
+	if err != nil {
+		return err
+	}
+	for name, path := range paths {
+		resource, err := ResourceContext(ctx, value.String(path))
+		if err != nil || !value.Equal(resource, value.Obj(c.Components["inputs"])[name]) {
+			return errors.New("assessed prerequisite changed")
+		}
+	}
 	for name, key := range value.Obj(item["dependencies"]) {
 		record, err := s.historicalAlternative(value.Obj(entries[value.String(key)]))
 		if err != nil {
 			return err
-		}
-		resource, err := ResourceContext(ctx, value.String(record["reference"]))
-		if err != nil || !value.Equal(resource, value.Obj(c.Components["inputs"])["assessed_"+name]) {
-			return errors.New("assessed prerequisite changed")
 		}
 		if name != "assessment" && !value.Equal(assessmentRequest(value.Obj(value.Obj(entries[value.String(key)])["components"])), assessmentRequest(c.Components)) {
 			return errors.New("alternatives invocation changed across stages")
