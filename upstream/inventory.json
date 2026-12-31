@@ -83,18 +83,20 @@
     },
     {
       "acceptanceTests": [
+        "internal/alternatives.TestLegacyPlan",
         "internal/tasks.TestAlternativeHistoryAcrossRestart",
         "internal/tasks.TestAlternativeRoutes",
         "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence"
       ],
       "goImplementation": [
         "internal/workflow/develop.go",
-        "internal/tasks/alternatives_history.go"
+        "internal/tasks/alternatives_history.go",
+        "internal/alternatives/legacy.go"
       ],
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/alternatives_history.py",
-      "scope": "Managed issue alternatives retain scoped choices and proof across restart. Original PR reports and routes survive restart. Dependency-chain validation and handoffs remain open.",
+      "scope": "Managed issue alternatives retain scoped choices and proof across restart. Original PR reports and routes survive restart. Initial whole-problem chains check dependencies and independent verification. Impact refresh and assessed handoffs remain open.",
       "source_sha256": "f0c3a4c0c07d5d6bcb2a37e4c101fcfc4442e09e8ead3e7ee8b955277d755069",
       "status": "partial",
       "symbols": [
