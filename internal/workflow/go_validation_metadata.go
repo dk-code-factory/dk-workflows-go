@@ -446,8 +446,16 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 			return nil, errors.New("missing or replaced dependency module identity")
 		}
 		if p.Module.Dir != root {
-			if _, ok := servicepolicy.Bound(ctx); ok {
-				return nil, errors.New("unverified isolated module dependency")
+			if gate, ok := servicepolicy.Bound(ctx); ok {
+				// The immutable toolchain digest pins the offline proxy. Never
+				// interpret paths returned by the container as a host cache.
+				policy, err := gate.Current()
+				module, mErr := escapedGoModule(p.Module.Path)
+				version, vErr := escapedGoModule(p.Module.Version)
+				if err != nil || policy.Registry != "proxy.golang.org" || mErr != nil || vErr != nil || strings.Contains(version, "/") || !strings.HasPrefix(version, "v") || p.Module.Dir != "/work/modules/"+module+"@"+version || !strings.HasPrefix(p.Dir+"/", p.Module.Dir+"/") {
+					return nil, errors.New("unverified isolated module dependency")
+				}
+				continue
 			}
 			cache, err := goCacheDirectory(environment)
 			if err != nil {

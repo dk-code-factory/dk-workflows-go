@@ -17,7 +17,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-const runnerVersion = "docker-linux-v1"
+const runnerVersion = "docker-linux-v2"
 const isolatedRoot = "/work/src"
 
 type isolatedTree struct{}
@@ -45,7 +45,18 @@ func isolatedTool(g servicepolicy.Gate, recipe projectCommand) (value.Map, error
 	if err != nil {
 		return nil, err
 	}
-	return value.Map{"path": name, "image": image, "runner": runnerVersion}, nil
+	policy, err := g.Current()
+	if err != nil {
+		return nil, err
+	}
+	tool := value.Map{"path": name, "image": image, "runner": runnerVersion}
+	if policy.Registry != "" {
+		tool["cache_registry"] = policy.Registry
+	}
+	if policy.Scylla && recipe.usesScylla() {
+		tool["fixture"] = scyllaImage
+	}
+	return tool, nil
 }
 
 func isolatedEnvironment() []string {
@@ -112,14 +123,32 @@ test "$(cat /sys/fs/cgroup/memory.max)" = 2147483648
 test "$(cat /sys/fs/cgroup/pids.max)" = 256
 test "$(cat /sys/fs/cgroup/cpu.max)" = "200000 100000"
 mkdir /work/src /work/home /work/tmp
+if [ -n "${DK_CACHE_REGISTRY:-}" ]; then
+ test "$(cat /opt/dkw-cache/registry)" = "$DK_CACHE_REGISTRY"
+ test -d /opt/dkw-cache/data
+ cp -R /opt/dkw-cache/data /work/dependencies
+ chmod -R u+rwX /work/dependencies
+fi
 cd /work/src
 tar --no-same-owner -xf -
 exec "$@"
 `
 
-func containerArgs(name, image, tool string, args []string) []string {
+func containerArgs(name, image, tool string, args []string, registry, fixture string) []string {
 	options := []string{"run", "--name", name, "--rm", "--interactive", "--pull=never", "--read-only", "--network=none", "--no-healthcheck", "--log-driver=none", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--cgroupns=private", "--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256", "--shm-size=32m", "--ulimit=core=0", "--tmpfs=/work:rw,exec,nosuid,nodev,size=1g,mode=1777", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"}
-	for _, v := range isolatedEnvironment() {
+	environment := append(isolatedEnvironment(), "DK_CACHE_REGISTRY=")
+	if registry != "" {
+		environment = append(environment, cacheEnvironment(registry)...)
+	}
+	if fixture != "" {
+		for i, v := range options {
+			if v == "--network=none" {
+				options[i] = "--network=container:" + fixture
+			}
+		}
+		environment = append(environment, "ALTERNATOR_ENDPOINT=http://127.0.0.1:8000", "AWS_ENDPOINT_URL_DYNAMODB=http://127.0.0.1:8000", "AWS_EC2_METADATA_DISABLED=true", "AWS_ACCESS_KEY_ID=fixture", "AWS_SECRET_ACCESS_KEY=fixture", "AWS_DEFAULT_REGION=us-east-1")
+	}
+	for _, v := range environment {
 		options = append(options, "--env", v)
 	}
 	options = append(options, "--entrypoint=/usr/bin/timeout", image, "-k", "1s", "115s", "/bin/sh", "-ec", bootstrap, "runner", tool)
@@ -157,8 +186,19 @@ func isolatedProcess(parent context.Context, gate servicepolicy.Gate, dir string
 	if _, err = isolationImage(gate); err != nil {
 		return result, err
 	}
+	fixture := ""
+	if result.Tool["fixture"] == scyllaImage {
+		fixture = "dkw-scylla-" + tasks.ID()
+		defer func() { err = errors.Join(err, removeContainer(env, fixture)) }()
+		if err = startScylla(ctx, env, fixture); err != nil {
+			return result, err
+		}
+		if _, err = isolationImage(gate); err != nil {
+			return result, err
+		}
+	}
 	name := "dkw-validation-" + tasks.ID()
-	cmd := exec.CommandContext(ctx, "/usr/bin/docker", containerArgs(name, image, tool, args)...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/docker", containerArgs(name, image, tool, args, value.String(result.Tool["cache_registry"]), fixture)...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, stdout, stderr
 	cmd.WaitDelay = time.Second
@@ -174,13 +214,74 @@ func isolatedProcess(parent context.Context, gate servicepolicy.Gate, dir string
 		result.Exit = cmd.ProcessState.ExitCode()
 	}
 	if err != nil {
-		clean, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		defer stop()
-		remove := exec.CommandContext(clean, "/usr/bin/docker", "rm", "-f", name)
-		remove.Env = env
-		if output, e := remove.CombinedOutput(); e != nil && !strings.Contains(string(output), "No such container: "+name) {
-			err = errors.Join(err, errors.New("isolated cleanup unconfirmed"))
-		}
+		err = errors.Join(err, removeContainer(env, name))
 	}
 	return result, errors.Join(err, ctx.Err())
+}
+
+func removeContainer(env []string, name string) error {
+	clean, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	remove := exec.CommandContext(clean, "/usr/bin/docker", "rm", "-fv", name)
+	remove.Env = env
+	if output, e := remove.CombinedOutput(); e != nil && !strings.Contains(string(output), "No such container: "+name) {
+		return errors.New("isolated cleanup unconfirmed")
+	}
+	return nil
+}
+
+const scyllaImage = "scylladb/scylla@sha256:500bee6112c49bac6d5cd23b56bbd9edc6a9f389c3f41b8910563c8565876be5"
+
+func (p projectCommand) usesScylla() bool {
+	switch p.recipe {
+	case "go-test", "go-suite", "cargo-suite":
+		return true
+	}
+	return false
+}
+
+func startScylla(parent context.Context, env []string, name string) error {
+	ctx, cancel := context.WithTimeout(parent, 40*time.Second)
+	defer cancel()
+	run := exec.CommandContext(ctx, "/usr/bin/docker", "run", "--rm", "--detach", "--name", name, "--log-driver=none", "--no-healthcheck",
+		"--pull=never", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/var/lib/scylla:rw,nosuid,nodev,size=1g,uid=998,gid=1000", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m", "--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256", "--user", "998:1000", "--entrypoint", "/usr/bin/timeout", scyllaImage, "-k", "5s", "180s", "/usr/bin/scylla", "--developer-mode", "1", "--overprovisioned", "--smp=1", "--memory=384M", "--listen-address", "127.0.0.1", "--rpc-address", "127.0.0.1", "--alternator-address", "127.0.0.1", "--alternator-port", "8000", "--alternator-write-isolation", "always", "--unsafe-bypass-fsync=1", "--options-file=/etc/scylla/scylla.yaml")
+	run.Env = env
+	if err := run.Run(); err != nil {
+		return errors.Join(errors.New("unable to start private ScyllaDB fixture"), ctx.Err())
+	}
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+			probe := exec.CommandContext(ctx, "/usr/bin/docker", "exec", name, "/usr/bin/curl", "--noproxy", "*", "--fail", "--silent", "--max-time", "2", "http://127.0.0.1:8000/")
+			probe.Env = env
+			if out, err := probe.Output(); err == nil && strings.TrimSpace(string(out)) == "healthy: 127.0.0.1:8000" {
+				return nil
+			}
+		}
+	}
+}
+
+func cacheEnvironment(registry string) []string {
+	env := []string{"DK_CACHE_REGISTRY=" + registry}
+	switch registry {
+	case "proxy.golang.org":
+		return append(env, "GOPROXY=file:///work/dependencies")
+	case "repo.maven.apache.org":
+		return append(env, "MAVEN_OPTS=-Dmaven.repo.local=/work/dependencies")
+	case "registry.npmjs.org":
+		return append(env, "npm_config_cache=/work/dependencies", "npm_config_offline=true")
+	case "pypi.org":
+		return append(env, "UV_OFFLINE=1", "UV_CACHE_DIR=/work/dependencies", "PIP_NO_INDEX=1", "PIP_FIND_LINKS=/work/dependencies")
+	case "crates.io":
+		return append(env, "CARGO_HOME=/work/dependencies")
+	case "api.nuget.org":
+		return append(env, "NUGET_PACKAGES=/work/dependencies")
+	case "center2.conan.io":
+		return append(env, "CONAN_HOME=/work/dependencies")
+	}
+	return nil
 }

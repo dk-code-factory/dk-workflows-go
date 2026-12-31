@@ -19,6 +19,8 @@ import (
 )
 
 type Policy struct {
+	Registry                            string `json:",omitempty"`
+	Scylla                              bool   `json:",omitempty"`
 	Image                               string `json:",omitempty"`
 	Profile                             string
 	Intake                              map[string]bool
@@ -158,6 +160,10 @@ func decode(row value.Map) (Policy, error) {
 				p.Method = text
 			case group == "releases" && k == "mode" && slices.Contains([]string{"disabled", "prepare", "explicit", "automatic"}, text):
 				p.Releases = text
+			case group == "validation" && k == "scylla" && boolean:
+				p.Scylla = flag
+			case group == "validation" && k == "cache_registry" && slices.Contains([]string{"proxy.golang.org", "repo.maven.apache.org", "registry.npmjs.org", "pypi.org", "crates.io", "api.nuget.org", "center2.conan.io"}, text):
+				p.Registry = text
 			case group == "validation" && k == "image" && len(text) <= 512 && pinnedImage.MatchString(text):
 				p.Image = text
 			case group == "validation" && k == "mode" && text == "ci_only":
