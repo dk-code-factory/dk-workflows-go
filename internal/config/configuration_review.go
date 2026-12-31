@@ -82,7 +82,11 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 			for _, key := range path {
 				next, has = value.Obj(next)[value.String(key)]
 			}
-			add(0, "workflow", a.Scope, path, row["value"], row["present"] == true, next, has)
+			domain := "workflow"
+			if a.Domain == "instruction-sources" {
+				domain = a.Domain
+			}
+			add(0, domain, a.Scope, path, row["value"], row["present"] == true, next, has)
 		}
 		return decisions, nil
 	}
@@ -109,7 +113,7 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 		}
 		old := value.Obj(before[i])["value"]
 		var next any
-		if domain == "pr-partition" || domain == "pr-size" || domain == "ci-exceptions" {
+		if domain == "instruction-sources" || domain == "pr-partition" || domain == "pr-size" || domain == "ci-exceptions" {
 			var data []byte
 			if old != nil {
 				data, _ = value.Canonical(old)

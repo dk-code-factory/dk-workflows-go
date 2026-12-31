@@ -107,11 +107,3 @@ func projectExceptions(op value.Map, scope string, raw []byte) ([]byte, error) {
 	data, err := value.Canonical(value.Map{"schema_version": 1, "identity": domainIdentity(scope), "entries": entries})
 	return append(data, '\n'), err
 }
-
-// Only the checkout's own CI policy and the user fallback are in scope.
-func domainOwners(domain, repository, upstream string) []string {
-	if domain == "ci-exceptions" {
-		return unique([]string{"", repository})
-	}
-	return unique([]string{"", repository, upstream})
-}

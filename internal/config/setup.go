@@ -211,19 +211,9 @@ func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstrea
 	}
 	defer func() { observeSetupWork(ctx, work) }()
 	i := SetupInventory{Repository: repository, Upstream: upstream, Complete: true, Policy: SourcePolicy{"all", []string{}, []string{}}, Sources: []SetupSource{}, Ancestors: []SetupSource{}, Settings: []Effective{}, DomainSettings: []value.Map{}, Scopes: []value.Map{}, Recipes: []value.Map{}, Environment: []SetupRequirement{}, Integrations: []SetupRequirement{}, Unresolved: []value.Map{}, HostLimitations: "Host instructions cannot be unloaded; ancestor inventory covers AGENTS.md only. Source choice grants no permissions. Text retains its documented scope and conditions."}
-	root, err := filepath.Abs(directory)
+	root, err := guidanceRoot(ctx, directory)
 	if err != nil {
 		return i, err
-	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return i, err
-	}
-	// Repository-relative prerequisites and guidance share the actual Git root,
-	// including requirements-only inspection without ambient source discovery.
-	command := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-toplevel")
-	if b, e := command.Output(); e == nil {
-		root = strings.TrimSpace(string(b))
 	}
 	i.Directory = root
 	setup := value.Map{}
@@ -808,4 +798,22 @@ func (i *SetupInventory) discoverGuidance(ctx context.Context, root string, full
 		parent = next
 	}
 	return nil
+}
+
+func guidanceRoot(ctx context.Context, directory string) (string, error) {
+	root, err := filepath.Abs(directory)
+	if err != nil {
+		return "", err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	// Repository-relative prerequisites and guidance share the actual Git root,
+	// including requirements-only inspection without ambient source discovery.
+	command := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--show-toplevel")
+	if b, e := command.Output(); e == nil {
+		root = strings.TrimSpace(string(b))
+	}
+	return root, ctx.Err()
 }

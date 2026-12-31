@@ -248,7 +248,7 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 			if err != nil || identity != owner["checkout_identity"] {
 				return errors.New("checkout identity changed during upgrade")
 			}
-			sources, err := u.sources(ctx, h)
+			sources, err := u.sources(ctx, h, nil)
 			if err != nil {
 				return err
 			}

@@ -432,3 +432,10 @@ When a newer layout requires migration, the CLI verifies the head repository
 against GitHub and the checkout origin. Revision 1 checks remain offline.
 A completed fork upgrade leaves the head repository's own CI settings
 for a separate check without `--pr`.
+
+The `instruction-sources` domain accepts only repository scope. A set
+operation takes a policy with `mode` (`all`, `human` or `custom`), `include`
+and `exclude` path lists. Reset saves the explicit null policy used by the
+existing reader. A proposal checks the files selected by the new policy.
+Changes to selected files require a fresh review. Source selection cannot
+change instructions already loaded by the host.

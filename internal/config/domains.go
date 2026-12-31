@@ -15,6 +15,16 @@ import (
 
 var settingsDomains = []string{"workflow", "rules", "drafting", "completion", "commit-policy", "pr-size", "ci-exceptions"}
 
+func domainOwners(domain, repository, upstream string) []string {
+	if domain == "instruction-sources" {
+		return []string{repository}
+	}
+	if domain == "ci-exceptions" {
+		return unique([]string{"", repository})
+	}
+	return unique([]string{"", repository, upstream})
+}
+
 func domainIdentity(scope string) string {
 	if scope == "" {
 		return "user"
@@ -28,6 +38,9 @@ func domainIdentity(scope string) string {
 // domainPath is shared by inspection and mutation. No operation accepts a
 // filesystem path or an owner supplied by a native assessment.
 func (l Loader) domainPath(domain, scope string) (string, error) {
+	if domain == "instruction-sources" {
+		return l.admissionPath(scope, domain)
+	}
 	if domain == "pr-partition" {
 		_, relative, err := partitionIdentity(scope)
 		if err != nil {
@@ -103,6 +116,9 @@ func validateDomain(domain, scope string, v any) error {
 				}
 			}
 		}
+	case "instruction-sources":
+		_, err := decodeSourcePolicy(scope, m)
+		return err
 	case "pr-partition":
 		return validatePartition(m, scope)
 	case "ci-exceptions":
@@ -177,6 +193,12 @@ func (l Loader) DomainSnapshotForPR(domains []string, repository, upstream, pr s
 		}
 		layers := value.Map{}
 		owners := map[string]string{"user": "", "repo": repository, "upstream": upstream}
+		if domain == "instruction-sources" {
+			if repository == "" {
+				return nil, errors.New("instruction policy requires repository")
+			}
+			owners = map[string]string{"repo": repository}
+		}
 		if domain == "pr-partition" {
 			base, _, err := partitionIdentity(pr)
 			if err != nil || base != sourceIdentity(repository) {
@@ -244,7 +266,22 @@ func projectSettings(op value.Map, scope string, raw []byte, migrating bool) ([]
 	if _, ok := op["keys"]; ok && keys == nil {
 		return nil, errors.New("PR size reset keys must be a list")
 	}
-	if reset && len(keys) == 0 {
+	if domain == "instruction-sources" {
+		if scope == "" || has && v == nil {
+			return nil, errors.New("repository instruction policy required")
+		}
+		envelope := value.Map{"version": 1, "repository": sourceIdentity(scope), "policy": v}
+		policy, err := decodeSourcePolicy(scope, envelope)
+		if err != nil {
+			return nil, err
+		}
+		if !reset {
+			slices.Sort(policy.Include)
+			slices.Sort(policy.Exclude)
+			envelope["policy"] = value.Clone(policy)
+		}
+		v = envelope
+	} else if reset && len(keys) == 0 {
 		return nil, nil
 	}
 	if domain == "pr-size" {
