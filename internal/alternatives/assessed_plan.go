@@ -16,7 +16,13 @@ func AssessedPlan(ctx context.Context, store *tasks.Store, consumer string) (val
 	if err != nil {
 		return nil, err
 	}
-	return assessedPlan(ctx, value.String(snapshot["owner"]), consumer, value.Obj(snapshot["stages"]))
+	stages := value.Obj(snapshot["stages"])
+	inventory := value.Obj(stages["inventory"])
+	request := value.Obj(value.Obj(inventory["assigned"])["request"])
+	if request != nil {
+		return requestedPlan(ctx, store, value.String(snapshot["owner"]), consumer, value.String(request["path"]))
+	}
+	return assessedPlan(ctx, value.String(snapshot["owner"]), consumer, stages)
 }
 
 func assessedDependencies(step Step, refs value.Map) value.Map {
@@ -168,4 +174,41 @@ func (g *Gate) restore(ctx context.Context, step Step, row, deps, files value.Ma
 		}
 	}
 	return nil
+}
+
+// RequestedPlan resumes the dedicated user's invocation across restarts. A
+// new invocation keeps the shared purpose but cannot inherit prior answers.
+func RequestedPlan(ctx context.Context, store *tasks.Store, owner, path string) (value.Map, error) {
+	return requestedPlan(ctx, store, owner, owner, path)
+}
+func requestedPlan(ctx context.Context, store *tasks.Store, owner, consumer, path string) (value.Map, error) {
+	snapshot, err := store.RequestedStages(ctx, owner, path)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := assessedPlan(ctx, owner, consumer, value.Obj(snapshot["stages"]))
+	if err != nil || plan["outcome"] != "review_required" || plan["stage"] == "assessment" {
+		return plan, err
+	}
+	item := value.Obj(plan["next_task"])
+	label := value.String(item["stage"])
+	if value.Text(item["decision"]) {
+		label += ":" + value.String(item["decision"])
+	}
+	previous := value.Obj(value.Obj(snapshot["prior"])[label])
+	if previous != nil {
+		item = value.Merge(previous, item)
+		delete(item, "answer")
+		plan["next_task"] = item
+	}
+	definition := value.Obj(item["definition"])
+	inputs := value.Obj(definition["inputs"])
+	if inputs == nil {
+		inputs = value.Map{}
+		definition["inputs"] = inputs
+	}
+	delete(inputs, "user_choice")
+	delete(inputs, "alternatives_reassessment")
+	inputs["alternatives_request"] = value.Obj(snapshot["request"])["path"]
+	return plan, nil
 }

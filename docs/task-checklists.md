@@ -395,3 +395,23 @@ exact option ID, the user's original file and the comparison digest from
 The worker must report the supplied feasible choice in manual mode,
 cite the file and explain rejected options. This path cannot replace
 an already settled choice.
+
+### Explicitly requesting a new comparison
+
+For a direct user invocation of `dk-workflows:dk-pr-review-alternatives`,
+retain the original request as a private JSON file. Its fields are
+`id`, `source`, `instruction`, `origin` set to `user` and `skill` set to
+the fully qualified skill above. Preserve the exact instruction, stable
+message ID and source. Keep each request in a separate file.
+
+```sh
+dk-workflows task assessed-plan --repository "$repo" --pr "$pr" \
+  --input "$original_request"
+```
+
+The plan keeps the shared purpose assessment and starts a fresh inventory.
+Prepare the returned descriptor in a new cycle. Verify the supplied paths
+and Git revisions before starting it. The same request resumes its next
+missing stage across restarts. A new request cannot take over unfinished
+work or inherit an earlier user choice. Preserve the prior request files
+and results for validation.

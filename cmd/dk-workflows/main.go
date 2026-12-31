@@ -467,7 +467,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			case "result":
 				result, err = store.Result(*taskKey, *section)
 			case "assessed-plan":
-				result, err = alternatives.AssessedPlan(ctx, store, *skill)
+				if *inputPath != "" {
+					result, err = alternatives.RequestedPlan(ctx, store, *skill, *inputPath)
+				} else {
+					result, err = alternatives.AssessedPlan(ctx, store, *skill)
+				}
 			case "alternatives-impact":
 				options, errRead := read(*optionsPath)
 				if errRead != nil {
