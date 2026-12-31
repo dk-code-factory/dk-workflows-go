@@ -48,6 +48,9 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 			if err = r.Engine.checkDecisionPolicies(ctx, request); err != nil {
 				return Outcome{}, err
 			}
+			if err = r.Engine.Config.CheckBatchContext(permit.Admission, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
+				return Outcome{}, err
+			}
 			receipt, err := r.Engine.Config.AdmitProposal(ctx, permit.Admission, permit.Revisions)
 			if err != nil {
 				return Outcome{}, err
@@ -88,9 +91,10 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		}
 		return out, nil
 	}
+	var domains []string
 	target := value.String(request.Inputs["skill"])
 	if store == nil && target == "" {
-		selected, err := run("target", "Select the single relevant skill from catalog. Return its exact identifier in target_skill. If ambiguous, return complete=true, kind=clarify and a specific clarification question in summary.", value.Map{"catalog": config.Catalog()})
+		selected, err := run("target", "For skill settings select the relevant skill from catalog and return its exact identifier in target_skill. For saved domain settings return only the needed domains as a nonempty domains list from workflow, rules, drafting, completion, commit-policy and pr-size, instead of target_skill. If ambiguous, return complete=true, kind=clarify and a specific clarification question in summary.", value.Map{"catalog": config.Catalog()})
 		if err != nil || !selected.Complete {
 			return selected, err
 		}
@@ -98,13 +102,32 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 			return clarify(selected.Report), nil
 		}
 		target = value.String(selected.Report["target_skill"])
+		if raw, ok := selected.Report["domains"]; ok {
+			if target != "" || len(value.List(raw)) == 0 {
+				return Outcome{}, errors.New("ambiguous or empty domain selection")
+			}
+			for _, d := range value.List(raw) {
+				domains = append(domains, value.String(d))
+			}
+		}
 	}
-	if store == nil && !slices.Contains(config.Catalog(), target) {
+	if store == nil && len(domains) == 0 && !slices.Contains(config.Catalog(), target) {
 		return Outcome{}, errors.New("configuration target must be a bundled skill")
 	}
 	snapshot := func() (value.Map, error) {
 		if store != nil {
 			return store.List()
+		}
+		if len(domains) > 0 {
+			layers, err := r.Engine.Config.DomainSnapshot(domains, r.Repository, r.Engine.Upstream)
+			if err != nil {
+				return nil, err
+			}
+			revisions, err := r.Engine.Config.ScopeRevisions(r.Repository, r.Engine.Upstream)
+			if err != nil {
+				return nil, err
+			}
+			return value.Map{"domains": layers, "revisions": revisions}, nil
 		}
 		settings, err := r.Engine.Config.Effective(target, r.Repository, r.Engine.Upstream, nil)
 		if err != nil {
@@ -127,6 +150,9 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		return Outcome{}, err
 	}
 	guide := "Use current to explain effective settings and sources. Return kind=inspect for questions. For a requested change return kind=propose, scope (user or repository, never inherited upstream) and either options containing only changed options of the selected skill or behavior keyed by a single installed behavior_roles name with override or append text. To remove local settings and restore inheritance, return reset with target=options for all local skill options, or target=behavior and role for one local behavior role. Never combine options, behavior or reset. Preserve unrelated choices. Report conflicts or ambiguous scope as kind=clarify with a question in summary. Never claim settings were applied."
+	if len(domains) > 0 {
+		guide = "Use current.domains to inspect saved values. Return kind=inspect for questions or kind=clarify with a question for ambiguous intent or conflicts. For a settled change return kind=propose and operations, one per selected domain and scope. Each operation contains domain, scope (user or repo), action (set or reset) and only for set a value. Set replaces the complete selected file except pr-size, which updates only supplied keys. Preserve all unrelated settings. Completion takes literal prompt text. Never reset a file without explicit intent. Never claim changes were applied."
+	}
 	if store != nil {
 		guide = "Use only the supplied current preference catalog. Return kind=inspect for questions, kind=clarify with a question in summary for conflicts, or kind=propose with changes containing upsert and remove arrays following the preference contract. Never claim preferences were applied."
 	}
@@ -163,30 +189,63 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		result.Report["proposal"] = proposal
 		return result, nil
 	}
-	scope, ok := map[string]string{"user": "", "repository": r.Repository}[value.String(report["scope"])]
-	if !ok || scope == "" && report["scope"] != "user" {
-		return Outcome{}, errors.New("requested configuration scope unavailable")
-	}
 	var a config.Admission
-	if raw, ok := report["reset"]; ok {
-		_, options := report["options"]
-		_, behavior := report["behavior"]
-		if options || behavior {
-			return Outcome{}, errors.New("reset must be the only settings operation")
+	if len(domains) > 0 {
+		for _, key := range []string{"scope", "options", "behavior", "reset"} {
+			if _, ok := report[key]; ok {
+				return Outcome{}, errors.New("unexpected single-skill field on domain proposal")
+			}
 		}
-		a, err = r.Engine.Config.PrepareReset(request.ID, ask, scope, target, value.Obj(raw))
-	} else if raw, ok := report["behavior"]; ok {
-		if _, mixed := report["options"]; mixed {
-			return Outcome{}, errors.New("propose a single settings domain at a time")
+		ops := value.List(report["operations"])
+		for _, op := range ops {
+			if !slices.Contains(domains, value.String(value.Obj(op)["domain"])) {
+				return Outcome{}, errors.New("operation outside inspected domains")
+			}
 		}
-		a, err = r.Engine.Config.PrepareBehavior(request.ID, ask, scope, target, value.Obj(raw))
+		a, err = r.Engine.Config.PrepareBatch(request.ID, ask, r.Repository, r.Engine.Upstream, ops, domains...)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if err = r.Engine.Config.CheckBatchContext(a, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
+			return Outcome{}, err
+		}
+		for _, layers := range value.Obj(before["domains"]) {
+			for _, layer := range value.Obj(layers) {
+				row := value.Obj(layer)
+				if a.Batch.Inputs[value.String(row["address"])] != row["revision"] {
+					return Outcome{}, errors.New("domain changed before proposal")
+				}
+			}
+		}
 	} else {
-		a, err = r.Engine.Config.PrepareOptions(request.ID, ask, scope, target, value.Obj(report["options"]))
+		if _, ok := report["operations"]; ok {
+			return Outcome{}, errors.New("unexpected operations on single-skill proposal")
+		}
+		scope, ok := map[string]string{"user": "", "repository": r.Repository}[value.String(report["scope"])]
+		if !ok || scope == "" && report["scope"] != "user" {
+			return Outcome{}, errors.New("requested configuration scope unavailable")
+		}
+
+		if raw, ok := report["reset"]; ok {
+			_, options := report["options"]
+			_, behavior := report["behavior"]
+			if options || behavior {
+				return Outcome{}, errors.New("reset must be the only settings operation")
+			}
+			a, err = r.Engine.Config.PrepareReset(request.ID, ask, scope, target, value.Obj(raw))
+		} else if raw, ok := report["behavior"]; ok {
+			if _, mixed := report["options"]; mixed {
+				return Outcome{}, errors.New("propose a single settings domain at a time")
+			}
+			a, err = r.Engine.Config.PrepareBehavior(request.ID, ask, scope, target, value.Obj(raw))
+		} else {
+			a, err = r.Engine.Config.PrepareOptions(request.ID, ask, scope, target, value.Obj(report["options"]))
+		}
 	}
 	if err != nil {
 		return Outcome{}, err
 	}
-	if value.Obj(before["revisions"])[scope] != a.Expected {
+	if value.Obj(before["revisions"])[a.Scope] != a.Expected {
 		return Outcome{}, errors.New("configuration target changed before proposal")
 	}
 	result.Report["admission"] = a

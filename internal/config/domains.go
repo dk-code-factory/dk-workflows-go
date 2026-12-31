@@ -1,0 +1,246 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+var settingsDomains = []string{"workflow", "rules", "drafting", "completion", "commit-policy", "pr-size"}
+
+func domainIdentity(scope string) string {
+	if scope == "" {
+		return "user"
+	}
+	if strings.HasPrefix(scope, "path:") {
+		return scope
+	}
+	return "remote:" + sourceIdentity(scope)
+}
+
+// domainPath is shared by inspection and mutation. No operation accepts a
+// filesystem path or an owner supplied by a native assessment.
+func (l Loader) domainPath(domain, scope string) (string, error) {
+	if !slices.Contains(settingsDomains, domain) {
+		return "", errors.New("unsupported settings domain")
+	}
+	if domain == "workflow" {
+		return l.ScopePath(scope)
+	}
+	identity := domainIdentity(scope)
+	if domain == "completion" {
+		root, err := l.Locations.Path("completion")
+		if scope == "" {
+			return filepath.Join(root, "user.txt"), err
+		}
+		return filepath.Join(root, "repositories", value.Hash([]byte(identity))[:24]+".txt"), err
+	}
+	root, err := l.Locations.Path("policies")
+	if scope != "" {
+		root = filepath.Join(root, value.Hash([]byte(identity))[:24])
+	} else if domain == "rules" || domain == "pr-size" {
+		root = filepath.Join(root, "user")
+	}
+	return filepath.Join(root, domain+".json"), err
+}
+
+func validatePolicy(v any) error {
+	if m := value.Obj(v); m != nil {
+		if prompt, ok := m["prompt"]; ok {
+			if len(m) != 1 || !value.Text(prompt) {
+				return errors.New("literal commit policy requires only a nonempty prompt")
+			}
+			return nil
+		}
+	}
+	_, err := ParseInvocation(v)
+	return err
+}
+
+func validateDomain(domain, scope string, v any) error {
+	m := value.Obj(v)
+	switch domain {
+	case "completion":
+		if !value.Text(v) {
+			return errors.New("completion requires a nonempty prompt")
+		}
+	case "commit-policy":
+		return validatePolicy(v)
+	case "workflow":
+		if m == nil {
+			return errors.New("workflow requires a settings object")
+		}
+		return validateScope(m)
+	case "rules", "drafting":
+		if len(m) == 0 {
+			return errors.New("nonempty domain settings object required")
+		}
+		if domain == "drafting" {
+			for role, call := range m {
+				if role == "$schema" {
+					if !value.Text(call) {
+						return errors.New("invalid drafting schema reference")
+					}
+					continue
+				}
+				if _, err := ParseInvocation(call); err != nil {
+					return err
+				}
+			}
+		}
+	case "pr-size":
+		options := value.Obj(m["pr_size"])
+		if len(m) != 3 || !value.Equal(m["schema_version"], 1) || m["identity"] != domainIdentity(scope) || options == nil {
+			return errors.New("invalid PR size identity or schema")
+		}
+		if _, ok := options["$schema"]; ok {
+			return errors.New("unexpected PR size field")
+		}
+		return ValidateOptions("dk-workflows:dk-pr-split", options)
+	default:
+		return errors.New("unsupported settings domain")
+	}
+	return nil
+}
+
+func domainBytes(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("settings must be a regular file")
+	}
+	return os.ReadFile(path)
+}
+func domainValue(domain, scope string, raw []byte) (any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("settings require valid UTF-8")
+	}
+	var v any = string(raw)
+	if domain != "completion" {
+		var err error
+		v, err = value.Decode(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return v, validateDomain(domain, scope, v)
+}
+func domainRevision(raw []byte) string {
+	if raw == nil {
+		return "absent"
+	}
+	return value.Hash(raw)
+}
+
+// DomainSnapshot exposes only selected domains and records the exact raw
+// revisions, including inherited scopes shadowed by a more local setting.
+func (l Loader) DomainSnapshot(domains []string, repository, upstream string) (value.Map, error) {
+	release, err := configlayout.Read(l.Locations)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	result := value.Map{}
+	for _, domain := range domains {
+		if result[domain] != nil {
+			return nil, errors.New("duplicate requested domain")
+		}
+		layers := value.Map{}
+		for name, scope := range map[string]string{"user": "", "repo": repository, "upstream": upstream} {
+			if scope == "" && name != "user" {
+				continue
+			}
+			path, err := l.domainPath(domain, scope)
+			if err != nil {
+				return nil, err
+			}
+			raw, err := domainBytes(path)
+			if err != nil {
+				return nil, err
+			}
+			v, err := domainValue(domain, scope, raw)
+			if err != nil {
+				return nil, fmt.Errorf("%s %s settings: %w", name, domain, err)
+			}
+			layers[name] = value.Map{"revision": domainRevision(raw), "value": v, "address": value.MustDigest(path)}
+		}
+		result[domain] = layers
+	}
+	return result, nil
+}
+
+func projectDomain(op value.Map, scope string, raw []byte) ([]byte, error) {
+	domain := value.String(op["domain"])
+	for key := range op {
+		if key != "scope" && key != "domain" && key != "action" && key != "value" && !(key == "keys" && domain == "pr-size" && op["action"] == "reset") {
+			return nil, errors.New("unsupported configuration operation field")
+		}
+	}
+	v, has := op["value"]
+	reset := op["action"] == "reset"
+	if reset == has || !reset && op["action"] != "set" {
+		return nil, errors.New("set requires a value and reset forbids one")
+	}
+	old, err := domainValue(domain, scope, raw)
+	if err != nil {
+		return nil, err
+	}
+	keys := value.List(op["keys"])
+	if _, ok := op["keys"]; ok && keys == nil {
+		return nil, errors.New("PR size reset keys must be a list")
+	}
+	if reset && len(keys) == 0 {
+		return nil, nil
+	}
+	if domain == "pr-size" {
+		settings := value.Obj(value.Obj(old)["pr_size"])
+		if settings == nil {
+			settings = value.Map{}
+		}
+		if reset {
+			defaults, err := Defaults("dk-workflows:dk-pr-split")
+			if err != nil {
+				return nil, err
+			}
+			for _, key := range keys {
+				name := value.String(key)
+				if _, ok := defaults[name]; !ok {
+					return nil, errors.New("unknown PR size setting")
+				}
+				delete(settings, name)
+			}
+		} else {
+			if len(value.Obj(v)) == 0 {
+				return nil, errors.New("PR size set requires nonempty options")
+			}
+			settings = value.Merge(settings, value.Obj(v))
+		}
+		v = value.Map{"schema_version": 1, "identity": domainIdentity(scope), "pr_size": settings}
+	}
+	if err = validateDomain(domain, scope, v); err != nil {
+		return nil, err
+	}
+	if domain == "completion" {
+		return []byte(value.String(v)), nil
+	}
+	b, err := value.Canonical(v)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}

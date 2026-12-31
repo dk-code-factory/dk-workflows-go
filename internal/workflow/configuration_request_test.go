@@ -184,7 +184,7 @@ func TestConfigurationInspectionRetainsNativeReceipt(t *testing.T) {
 
 func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"approved", "stale", "interrupted", "reset", "clarify"} {
+	for _, mode := range []string{"approved", "stale", "interrupted", "reset", "clarify", "batch"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeContinuationFixture(t)
 			calls := 0
@@ -222,6 +222,19 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 				w.Backend = leafBackend(func(_ context.Context, native agents.Request) (agents.Response, error) {
 					calls++
 					report := completionFixtureReport(value.Map{"complete": true, "kind": "propose", "summary": "Change timeout", "scope": "user", "options": value.Map{"timeout_seconds": 77}, "findings": []any{}, "evidence": []any{"current"}})
+					if mode == "batch" {
+						delete(report, "scope")
+						delete(report, "options")
+						report["summary"] = "Set completion and PR size"
+						if calls == 1 {
+							report["domains"] = []any{"completion", "pr-size"}
+						} else {
+							report["operations"] = []any{
+								value.Map{"domain": "completion", "scope": "user", "action": "set", "value": "Check the final diff"},
+								value.Map{"domain": "pr-size", "scope": "user", "action": "set", "value": value.Map{"added_lines_threshold": 750}},
+							}
+						}
+					}
 					if mode == "clarify" {
 						if calls > 1 && !strings.Contains(native.Prompt, "personal scope") {
 							return agents.Response{}, errors.New("lost first answer")
@@ -260,7 +273,12 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			if mode == "reset" {
 				skill, ask = "dk-workflows:dk-commit-message", "Reset my commit message options"
 			}
-			accepted, err := m.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-config", Request: ask, Directory: f.directory, Inputs: value.Map{"skill": skill}, ReuseContract: "fixture-external-runtime-contract"})
+			inputs := value.Map{"skill": skill}
+			if mode == "batch" {
+				ask = "Set my PR threshold to 750 added lines and my completion prompt to Check the final diff"
+				inputs = value.Map{}
+			}
+			accepted, err := m.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-config", Request: ask, Directory: f.directory, Inputs: inputs, ReuseContract: "fixture-external-runtime-contract"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -328,6 +346,17 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			if mode == "stale" {
 				f.settings(t, 85, "new", false)
 			}
+			if mode == "batch" {
+				snapshot, err := f.loader.DomainSnapshot([]string{"completion", "pr-size"}, "", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, layers := range snapshot {
+					if value.Obj(value.Obj(layers)["user"])["revision"] != "absent" {
+						t.Fatal("batch applied before resume")
+					}
+				}
+			}
 			before, _ := storage.Read(path)
 			m = finalManager(t, f.loc, runner)
 			if _, err = m.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
@@ -337,6 +366,9 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			finalClose(t, m)
 			after, err := storage.Read(path)
 			wantCalls := 1
+			if mode == "batch" {
+				wantCalls = 2
+			}
 			if mode == "clarify" {
 				wantCalls = 3
 			}
@@ -346,6 +378,16 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			if mode == "stale" {
 				if row["state"] == "succeeded" || !value.Equal(before, after) {
 					t.Fatal(row, after)
+				}
+			} else if mode == "batch" {
+				snapshot, err := f.loader.DomainSnapshot([]string{"completion", "pr-size"}, "", "")
+				if err != nil || row["state"] != "succeeded" || !value.Equal(before, after) {
+					t.Fatal(row, err)
+				}
+				completion := value.Obj(value.Obj(snapshot["completion"])["user"])["value"]
+				size := value.Obj(value.Obj(value.Obj(snapshot["pr-size"])["user"])["value"])
+				if completion != "Check the final diff" || !value.Equal(value.Obj(size["pr_size"])["added_lines_threshold"], 750) {
+					t.Fatal(snapshot)
 				}
 			} else if mode == "reset" {
 				prior := value.Obj(value.Obj(before["skill_defaults"])[skill])

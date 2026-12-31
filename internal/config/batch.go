@@ -1,0 +1,389 @@
+package config
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// DomainBatch retains exact reviewed operations and raw revisions, never
+// caller-selected destinations. Scope in the parent admission is the checkout.
+type DomainBatch struct {
+	Reads      []string          `json:"reads,omitempty"`
+	Upstream   string            `json:"upstream,omitempty"`
+	Operations []value.Map       `json:"operations"`
+	Inputs     map[string]string `json:"inputs"`
+	Results    []string          `json:"results"`
+}
+
+type domainStep struct {
+	domain, scope, path string
+	op                  value.Map
+	next                []byte
+}
+
+func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []string, error) {
+	if len(b.Operations) == 0 {
+		return nil, nil, errors.New("no configuration operations")
+	}
+	var steps []domainStep
+	var paths []string
+	targets := map[string]bool{}
+	for _, op := range b.Operations {
+		domain := value.String(op["domain"])
+		scope := ""
+		switch op["scope"] {
+		case "user":
+		case "repo":
+			if repository == "" {
+				return nil, nil, errors.New("missing repository scope")
+			}
+			scope = repository
+		default:
+			return nil, nil, errors.New("configuration operations require explicit user or repo scope")
+		}
+		path, err := l.domainPath(domain, scope)
+		if err != nil {
+			return nil, nil, err
+		}
+		if targets[path] {
+			return nil, nil, errors.New("combine operations on the same configuration store")
+		}
+		targets[path] = true
+		steps = append(steps, domainStep{domain: domain, scope: scope, path: path, op: op})
+	}
+	names := append([]string{"workflow"}, b.Reads...)
+	for _, step := range steps {
+		names = append(names, step.domain)
+	}
+	for _, name := range names {
+		for _, owner := range []string{"", repository, b.Upstream} {
+			p, err := l.domainPath(name, owner)
+			if err != nil {
+				return nil, nil, err
+			}
+			paths = append(paths, p)
+		}
+	}
+	slices.Sort(paths)
+	return steps, slices.Compact(paths), nil
+}
+
+func (l Loader) PrepareBatch(id, ask, repository, upstream string, operations []any, reads ...string) (Admission, error) {
+	if !value.Text(ask) {
+		return Admission{}, errors.New("missing original configuration request")
+	}
+	b := &DomainBatch{Reads: slices.Clone(reads), Upstream: upstream, Inputs: map[string]string{}}
+	for _, op := range operations {
+		b.Operations = append(b.Operations, value.Obj(value.Clone(op)))
+	}
+	steps, paths, err := l.batchPaths(repository, b)
+	if err != nil {
+		return Admission{}, err
+	}
+	release, err := configlayout.Read(l.Locations)
+	if err != nil {
+		return Admission{}, err
+	}
+	defer release()
+	raw := map[string][]byte{}
+	for _, p := range paths {
+		data, err := domainBytes(p)
+		if err != nil {
+			return Admission{}, err
+		}
+		raw[p] = data
+		b.Inputs[value.MustDigest(p)] = domainRevision(data)
+	}
+	for _, step := range steps {
+		next, err := projectDomain(step.op, step.scope, raw[step.path])
+		if err != nil {
+			return Admission{}, err
+		}
+		if step.domain == "workflow" && step.op["action"] == "set" {
+			old, err := domainValue(step.domain, step.scope, raw[step.path])
+			if err != nil {
+				return Admission{}, err
+			}
+			step.op["changes"] = workflowChanges(value.Obj(old), value.Obj(step.op["value"]), nil)
+			delete(step.op, "value")
+		}
+		b.Results = append(b.Results, domainRevision(next))
+	}
+	path, err := l.ScopePath(repository)
+	if err != nil {
+		return Admission{}, err
+	}
+	settings, err := domainValue("workflow", repository, raw[path])
+	if err != nil {
+		return Admission{}, err
+	}
+	if settings == nil {
+		settings = value.Map{}
+	}
+	return Admission{ID: "cfg-" + value.MustDigest([]string{id, ask, repository, "domains"})[:32], Request: ask, Source: "user:workflow", Quote: ask, Scope: repository, Domain: "settings", Patch: value.Map{}, Batch: b, Expected: value.MustDigest(settings)}, nil
+}
+
+// Pending markers reserve the affected stores between process lifetimes.
+// The caller holds the shared configuration-history writer lock.
+func (l Loader) checkPending(paths []string, own string) (string, error) {
+	root, err := l.Locations.Path("tasks")
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(root, "configuration-history", "admissions", "pending")
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		marker, err := storage.Read(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return "", err
+		}
+		digest := marker["digest"]
+		delete(marker, "digest")
+		if digest != value.MustDigest(marker) || len(value.List(marker["paths"])) == 0 || !value.Text(marker["binding"]) || entry.Name() != value.String(marker["binding"])+".json" {
+			return "", errors.New("damaged pending configuration marker")
+		}
+		if marker["binding"] == own {
+			if !value.Equal(paths, marker["paths"]) {
+				return "", errors.New("pending configuration addresses changed")
+			}
+			continue
+		}
+		for _, p := range value.List(marker["paths"]) {
+			if slices.Contains(paths, value.String(p)) {
+				return "", fmt.Errorf("reconcile interrupted configuration request %s first", marker["id"])
+			}
+		}
+	}
+	return filepath.Join(dir, own+".json"), nil
+}
+
+func writeDomain(path string, next []byte) error {
+	if next == nil {
+		return storage.RemoveFile(path)
+	}
+	return storage.Atomic(path, next)
+}
+
+func (l Loader) admitBatch(ctx context.Context, a Admission, history string, revisions value.Map, replace func(string, []byte) error) (value.Map, error) {
+	b := a.Batch
+	if a.Domain != "settings" || len(a.Patch) != 0 || a.Reset != nil || len(b.Results) != len(b.Operations) {
+		return nil, errors.New("invalid configuration batch envelope")
+	}
+	steps, paths, err := l.batchPaths(a.Scope, b)
+	if err != nil {
+		return nil, err
+	}
+	if len(paths) != len(b.Inputs) {
+		return nil, errors.New("missing governing configuration inputs")
+	}
+	request := value.Clone(a)
+	binding := value.MustDigest(request)
+	marker, err := l.checkPending(paths, binding)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range paths {
+		unlock, err := storage.Lock(ctx, strings.TrimSuffix(p, filepath.Ext(p))+".lock")
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+	journal, err := storage.Read(history)
+	fresh := errors.Is(err, os.ErrNotExist)
+	if fresh {
+		journal = value.Map{"version": 1, "request": request, "binding": binding, "completed": 0, "intent": false}
+	} else if err != nil {
+		return nil, err
+	} else {
+		digest := journal["digest"]
+		delete(journal, "digest")
+		if digest != value.MustDigest(journal) || !value.Equal(journal["version"], 1) || journal["binding"] != binding || !value.Equal(journal["request"], request) || len(value.List(journal["preimages"])) != len(steps) {
+			return nil, errors.New("configuration batch changed or journal damaged")
+		}
+	}
+	active, ok := journal["intent"].(bool)
+	if !ok {
+		return nil, errors.New("missing batch write intent")
+	}
+	completed := value.Int(journal["completed"])
+	if completed < 0 || completed > len(steps) || !value.Equal(journal["completed"], completed) {
+		return nil, errors.New("invalid configuration batch progress")
+	}
+	// A durable journal authorizes only its next replacement. A matching
+	// after-image for any later operation is still an unreviewed external edit.
+	expected := map[string]string{}
+	for _, p := range paths {
+		expected[p] = b.Inputs[value.MustDigest(p)]
+	}
+	for i, step := range steps[:completed] {
+		expected[step.path] = b.Results[i]
+	}
+	raw := map[string][]byte{}
+	for _, p := range paths {
+		data, err := domainBytes(p)
+		if err != nil {
+			return nil, err
+		}
+		uncertain := active && completed < len(steps) && p == steps[completed].path && domainRevision(data) == b.Results[completed]
+		if domainRevision(data) != expected[p] && !uncertain {
+			return nil, errors.New("configuration changed before batch application or recovery")
+		}
+		raw[p] = data
+	}
+	if fresh {
+		for _, scope := range []string{"", a.Scope, b.Upstream} {
+			path, err := l.ScopePath(scope)
+			if err != nil {
+				return nil, err
+			}
+			settings, err := domainValue("workflow", scope, raw[path])
+			if err != nil {
+				return nil, err
+			}
+			if settings == nil {
+				settings = value.Map{}
+			}
+			digest := value.MustDigest(settings)
+			if scope == a.Scope && digest != a.Expected || revisions != nil && revisions[scope] != digest {
+				return nil, errors.New("configuration batch expected revision changed")
+			}
+		}
+	}
+	before := []any{}
+	for i, step := range steps {
+		current := raw[step.path]
+		old, err := domainValue(step.domain, step.scope, current)
+		if err != nil {
+			return nil, err
+		}
+		if fresh {
+			if step.domain == "workflow" && step.op["action"] == "set" {
+				// The retained changes already include all affected preimages.
+				before = append(before, value.Map{"present": current != nil})
+			} else {
+				before = append(before, value.Map{"present": current != nil, "value": old})
+			}
+		}
+		if i < completed || active && i == completed && domainRevision(current) == b.Results[i] {
+			continue
+		}
+		op := step.op
+		if step.domain == "workflow" && op["action"] == "set" {
+			op, err = expandWorkflow(op, current)
+			if err != nil {
+				return nil, err
+			}
+		}
+		next, err := projectDomain(op, step.scope, current)
+		if err != nil {
+			return nil, err
+		}
+		if domainRevision(next) != b.Results[i] {
+			return nil, errors.New("configuration projection changed")
+		}
+		steps[i].next = next
+	}
+	save := func() error {
+		delete(journal, "digest")
+		journal["digest"] = value.MustDigest(journal)
+		return storage.Write(history, journal)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if fresh {
+		reservation := value.Map{"id": a.ID, "binding": binding, "paths": paths}
+		reservation["digest"] = value.MustDigest(reservation)
+		if err = storage.Write(marker, reservation); err != nil {
+			return nil, err
+		}
+		journal["preimages"] = before
+		if err = save(); err != nil {
+			return nil, err
+		}
+	} else if completed < len(steps) {
+		if _, err = os.Stat(marker); err != nil {
+			return nil, errors.New("missing pending configuration marker")
+		}
+	}
+	for i := completed; i < len(steps); i++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		step := steps[i]
+		for _, p := range paths {
+			current, err := domainBytes(p)
+			if err != nil || domainRevision(current) != domainRevision(raw[p]) {
+				return nil, errors.New("configuration changed during application")
+			}
+		}
+		current := raw[step.path]
+		if domainRevision(current) != b.Results[i] {
+			if journal["intent"] != true {
+				journal["intent"] = true
+				if err = save(); err != nil {
+					return nil, err
+				}
+			}
+			if err = ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err = replace(step.path, step.next); err != nil {
+				return nil, err
+			}
+		}
+		observed, err := domainBytes(step.path)
+		if err != nil || domainRevision(observed) != b.Results[i] {
+			return nil, errors.New("configuration batch readback failed")
+		}
+		raw[step.path] = observed
+		journal["intent"] = false
+		journal["completed"] = i + 1
+		if err = save(); err != nil {
+			return nil, err
+		}
+	}
+	if err = storage.RemoveFile(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return value.Map{"id": a.ID, "history": history, "completed": len(steps), "binding": binding, "results": b.Results}, nil
+}
+
+// CheckBatchContext prevents an admission from using an inherited repository
+// as its local target or resolving private state inside the working tree.
+func (l Loader) CheckBatchContext(a Admission, repository, upstream, checkout string) error {
+	if a.Batch == nil {
+		return nil
+	}
+	if a.Scope != repository || a.Batch.Upstream != upstream {
+		return errors.New("batch repository context changed")
+	}
+	_, paths, err := l.batchPaths(repository, a.Batch)
+	if err != nil {
+		return err
+	}
+	if checkout != "" {
+		for _, p := range paths {
+			if err = storage.Outside(p, checkout); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

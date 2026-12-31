@@ -33,6 +33,9 @@ func (l Loader) ConfigureDecisionOptions(ctx context.Context, repository, expect
 		return nil, err
 	}
 	defer releaseHistory()
+	if _, err = l.checkPending([]string{path}, ""); err != nil {
+		return nil, err
+	}
 	unlock, err := storage.Lock(ctx, path+".lock")
 	if err != nil {
 		return nil, err

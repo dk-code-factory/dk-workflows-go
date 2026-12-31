@@ -423,3 +423,11 @@ func OpenLockedRegular(path string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// RemoveFile durably removes an existing private state file.
+func RemoveFile(path string) error {
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	return syncDirectory(filepath.Dir(path))
+}
