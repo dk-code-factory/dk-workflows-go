@@ -136,10 +136,17 @@ manifest reconciliation. The isolated runner fixture also checks race-profile
 argument handling without running the project suite under the race detector.
 
 ```sh
-go test -race -count=1 -parallel=8 ./...
+go test -race -count=1 -timeout=50m -parallel=8 ./...
 go vet ./...
 go mod verify
 ```
+
+On larger hosts the workflow race tests default to eight parallel tests, matching
+Linux race CI. An explicit `-parallel` still takes precedence. The full local
+inventory runs in one invocation, so its overall timeout allows for all the
+groups that CI distributes across separate jobs. Instrumented development
+fixtures wait for the workflow lock and reserve five seconds for cleanup.
+These test settings leave workflow and provider deadlines unchanged.
 
 For focused feedback development:
 

@@ -1,12 +1,22 @@
 package workflow
 
 import (
+	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"testing"
 )
 
 func TestMain(m *testing.M) {
+	// Race instrumentation makes concurrent Git and SDK fixtures expensive.
+	// Match Linux race CI on larger hosts. M.Run parses explicit -parallel
+	// arguments afterward, so callers can still choose another value.
+	if raceProfile && runtime.GOMAXPROCS(0) > 8 {
+		if err := flag.Set("test.parallel", "8"); err != nil {
+			panic(err)
+		}
+	}
 	os.Exit(runWithPrivateState(m))
 }
 
