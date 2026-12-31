@@ -14,10 +14,11 @@ import (
 // Client recipes belong to one exact service repository. A manifest can
 // invalidate an adapter but cannot register an executable or arguments.
 type clientRecipe struct {
-	id   string
-	kind ValidationKind
-	tool string
-	args []string
+	id              string
+	kind            ValidationKind
+	tool            string
+	args            []string
+	runtime, target string
 }
 type clientProfile struct {
 	repository string
@@ -32,14 +33,16 @@ const goClient = clients + "golang"
 func goWorkspaceProfile() clientProfile {
 	targets := []string{"./shared/...", "./sdkv1/...", "./sdkv2/..."}
 	return clientProfile{goClient, []string{"go.work", "shared/go.mod", "sdkv1/go.mod", "sdkv2/go.mod", "Makefile", ".github/workflows/tests.yml"}, []clientRecipe{
-		{"go-build", BroadBuild, "go", append([]string{"build", "-mod=readonly", "-p=1"}, targets...)},
-		{"go-suite", BroadSuite, "go", append([]string{"test", "-json", "-count=1", "-cover", "-race", "-mod=readonly", "-p=1"}, targets...)},
-		{"go-format", BroadFormatter, "gofmt", []string{"-l", "shared", "sdkv1", "sdkv2"}},
-		{"go-lint", BroadLinter, "golangci-lint", append([]string{"run", "--config", ".golangci.yml"}, targets...)},
+		{"go-build", BroadBuild, "go", append([]string{"build", "-mod=readonly", "-p=1"}, targets...), "", ""},
+		{"go-suite", BroadSuite, "go", append([]string{"test", "-json", "-count=1", "-cover", "-race", "-mod=readonly", "-p=1"}, targets...), "", ""},
+		{"go-format", BroadFormatter, "gofmt", []string{"-l", "shared", "sdkv1", "sdkv2"}, "", ""},
+		{"go-lint", BroadLinter, "golangci-lint", append([]string{"run", "--config", ".golangci.yml"}, targets...), "", ""},
 	}, []string{"tests.yml: make build", "tests.yml: make check", "tests.yml: make test-unit", "tests.yml: make test-integration", "tests.yml: make test-release-signing"}}
 }
 
-func clientProfiles() []clientProfile { return []clientProfile{goWorkspaceProfile()} }
+func clientProfiles() []clientProfile {
+	return []clientProfile{goWorkspaceProfile(), javaProfile(), javascriptProfile()}
+}
 
 func clientFor(ctx context.Context, dir string) (*clientProfile, error) {
 	gate, ok := servicepolicy.Bound(ctx)
@@ -71,6 +74,13 @@ func clientFor(ctx context.Context, dir string) (*clientProfile, error) {
 				return nil, errors.New("unexpected Go workspace layout")
 			}
 		}
+		p.recipes = slices.DeleteFunc(p.recipes, func(r clientRecipe) bool {
+			if r.target == "" {
+				return false
+			}
+			info, err := os.Lstat(filepath.Join(dir, r.target))
+			return err != nil || !info.Mode().IsRegular()
+		})
 		return &p, nil
 	}
 	return nil, nil
@@ -81,3 +91,23 @@ func isGoWorkspace(ctx context.Context) bool {
 }
 
 func goWorkspaceModule(s string) bool { return s == "shared" || s == "sdkv1" || s == "sdkv2" }
+
+func defaultSuites(ctx context.Context, dir string) ([]string, error) {
+	p, err := clientFor(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return []string{"go-suite"}, nil
+	}
+	var ids []string
+	for _, recipe := range p.recipes {
+		if recipe.kind == BroadSuite {
+			ids = append(ids, recipe.id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("no client suite registered")
+	}
+	return ids, nil
+}

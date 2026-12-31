@@ -87,6 +87,9 @@ func (r *Runtime) validationToolsForOperation(ctx context.Context, request Reque
 		projects[id] = true
 		counts[id]++
 		effects[id] = ValidationReadOnly
+		if kind, _ := projectOperationKind(id); kind == TargetedTest {
+			effects[id] = ValidationTestEffect
+		}
 	}
 	native := map[string]config.GoTestSelection{}
 	for _, test := range profile.TargetedTests {

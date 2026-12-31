@@ -84,7 +84,7 @@ func (r *Runtime) localValidationOutcomes(ctx context.Context, request Request, 
 		return nil, errors.New("local candidate lacks original validation evidence")
 	}
 	refs := value.Obj(proof["checkpoints"])
-	calls, err := r.localFixValidationRequests(request)
+	calls, err := r.localFixValidationRequests(ctx, request)
 	if err != nil {
 		return nil, err
 	}

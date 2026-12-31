@@ -50,6 +50,9 @@ func isolatedTool(g servicepolicy.Gate, recipe projectCommand) (value.Map, error
 		return nil, err
 	}
 	tool := value.Map{"path": name, "image": image, "runner": runnerVersion}
+	if recipe.client != nil {
+		tool["runtime"] = recipe.client.runtime
+	}
 	if g.Repository() == goClient {
 		tool["workspace"] = true
 	}
@@ -134,12 +137,27 @@ if [ -n "${DK_CACHE_REGISTRY:-}" ]; then
 fi
 cd /work/src
 tar --no-same-owner -xf -
+case "$DK_RUNTIME" in
+ jdk-11|jdk-17|jdk-25)
+  export JAVA_HOME=/opt/dkw/$DK_RUNTIME
+  export PATH=$JAVA_HOME/bin:$PATH
+  grep -q "^JAVA_VERSION=\"${DK_RUNTIME#jdk-}\.[0-9]" "$JAVA_HOME/release"
+  ;;
+ node-22|node-24)
+  export PATH=/opt/dkw/$DK_RUNTIME/bin:$PATH
+  test "$(node -p 'process.versions.node.split(".")[0]')" = "${DK_RUNTIME#node-}"
+  test "$(npm --version)" = "11.19.1"
+  npm ci --offline --no-audit --no-fund
+  ;;
+ "") ;;
+ *) exit 1 ;;
+esac
 exec "$@"
 `
 
-func containerArgs(name, image, tool string, args []string, registry, fixture string, workspace bool) []string {
+func containerArgs(name, image, tool string, args []string, registry, fixture string, workspace bool, runtime string) []string {
 	options := []string{"run", "--name", name, "--rm", "--interactive", "--pull=never", "--read-only", "--network=none", "--no-healthcheck", "--log-driver=none", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--cgroupns=private", "--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256", "--shm-size=32m", "--ulimit=core=0", "--tmpfs=/work:rw,exec,nosuid,nodev,size=1g,mode=1777", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"}
-	environment := append(isolatedEnvironment(), "DK_CACHE_REGISTRY=")
+	environment := append(isolatedEnvironment(), "DK_CACHE_REGISTRY=", "DK_RUNTIME="+runtime)
 	if workspace {
 		environment = append(environment, "GOWORK=/work/src/go.work", "CGO_ENABLED=1")
 	}
@@ -204,7 +222,7 @@ func isolatedProcess(parent context.Context, gate servicepolicy.Gate, dir string
 		}
 	}
 	name := "dkw-validation-" + tasks.ID()
-	cmd := exec.CommandContext(ctx, "/usr/bin/docker", containerArgs(name, image, tool, args, value.String(result.Tool["cache_registry"]), fixture, isGoWorkspace(ctx))...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/docker", containerArgs(name, image, tool, args, value.String(result.Tool["cache_registry"]), fixture, isGoWorkspace(ctx), value.String(result.Tool["runtime"]))...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, stdout, stderr
 	cmd.WaitDelay = time.Second

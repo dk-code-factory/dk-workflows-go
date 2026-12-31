@@ -64,7 +64,7 @@ func (r *Runtime) readinessProjection(ctx context.Context, request Request, pin 
 	}
 	var local any
 	if !ciMode {
-		calls, err := r.localFixValidationRequests(request)
+		calls, err := r.localFixValidationRequests(ctx, request)
 		if err != nil {
 			return nil, err
 		}

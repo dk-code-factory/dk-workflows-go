@@ -33,7 +33,7 @@ func TestDependencyAccess(t *testing.T) {
 			t.Fatal(tool, err)
 		}
 	}
-	args := containerArgs("fixture", isolationFixtureImage, "go", nil, "proxy.golang.org", "db", false)
+	args := containerArgs("fixture", isolationFixtureImage, "go", nil, "proxy.golang.org", "db", false, "")
 	if !slices.Contains(args, "--network=container:db") || !slices.Contains(args, "GOPROXY=file:///work/dependencies") || slices.Contains(args, "--network=none") {
 		t.Fatal(args)
 	}
