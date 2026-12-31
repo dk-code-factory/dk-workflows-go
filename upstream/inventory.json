@@ -566,12 +566,19 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/github.TestReviewRevisions",
+        "internal/github.TestReviewPushHistory"
+      ],
+      "goImplementation": [
+        "internal/github/review_revisions.go"
+      ],
       "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_anchors.py",
-      "scope": "Verify finding anchors and follow-up history across edits and commits.",
+      "scope": "Stable paginated comment revisions and force-push history. Finding identity and source resolution remain open.",
       "source_sha256": "37c94e87ef258361e340dfbc917713a378190267e71eab48626e943a880386b4",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "timestamp",
         "canonical",
@@ -589,12 +596,19 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/github.TestReviewCommitAncestry",
+        "internal/github.TestLocalReviewHistory"
+      ],
+      "goImplementation": [
+        "internal/github/review_history.go"
+      ],
       "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_followups.py",
-      "scope": "Verify finding anchors and follow-up history across edits and commits.",
+      "scope": "Stable PR ancestry with target-pinned local fallback. Follow-up planning and workflow handoff remain open.",
       "source_sha256": "b47dccb76141983975c1b82e7e16c6cc1cc57fad431e8203e81c77a08121a73a",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "local_history",
         "github_history",
