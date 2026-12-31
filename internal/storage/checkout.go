@@ -1,0 +1,60 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// OutsideCheckout protects the full worktree and common Git directory even
+// for a nested working directory, linked worktree or bare repository.
+func OutsideCheckout(path, dir string) error {
+	if err := Outside(path, dir); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	resolve := func(flag string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--path-format=absolute", flag)
+		cmd.Env = []string{"LC_ALL=C"}
+		for _, v := range os.Environ() {
+			if !strings.HasPrefix(v, "GIT_") && !strings.HasPrefix(v, "LC_ALL=") {
+				cmd.Env = append(cmd.Env, v)
+			}
+		}
+		var diagnostic bytes.Buffer
+		cmd.Stderr = &diagnostic
+		data, err := cmd.Output()
+		if err != nil {
+			if strings.HasPrefix(diagnostic.String(), "fatal: not a git repository") {
+				return "", nil
+			}
+			return "", errors.New("cannot determine checkout boundaries")
+		}
+		return strings.TrimSuffix(string(data), "\n"), nil
+	}
+	common, err := resolve("--git-common-dir")
+	if err != nil || common == "" {
+		return err
+	}
+	if !filepath.IsAbs(common) {
+		return errors.New("absolute common Git directory required")
+	}
+	if err := Outside(path, common); err != nil {
+		return err
+	}
+	bare, err := resolve("--is-bare-repository")
+	if err != nil || bare == "true" {
+		return err
+	}
+	root, err := resolve("--show-toplevel")
+	if err != nil || bare != "false" || !filepath.IsAbs(root) {
+		return errors.New("checkout root unavailable")
+	}
+	return Outside(path, root)
+}

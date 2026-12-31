@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
-	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -26,31 +24,15 @@ func (l Loader) TaskGuidance(ctx context.Context, directory, repository string) 
 		return result, err
 	}
 	defer release()
-	root, err := guidanceRoot(ctx, directory)
+	inventory, err := l.instructionInventory(ctx, directory, repository)
 	if err != nil {
 		return result, err
 	}
-	path, err := l.admissionPath(repository, "instruction-sources")
-	if err != nil {
-		return result, err
-	}
-	inventory := SetupInventory{Policy: SourcePolicy{"all", []string{}, []string{}}, Complete: true}
-	raw, err := storage.Read(path)
-	if err == nil {
-		inventory.Policy, err = decodeSourcePolicy(repository, raw)
-		if err != nil {
-			return result, err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return result, err
-	}
-	if err = inventory.discoverGuidance(ctx, root, false, &SetupWork{}); err != nil {
-		return result, err
-	}
+	root := inventory.Directory
 	if len(inventory.Unresolved) > 0 {
 		return result, errors.New("repository instruction sources unavailable")
 	}
-	if len(inventory.Sources) == 0 && raw["policy"] == nil {
+	if len(inventory.Sources) == 0 && !inventory.PolicySaved {
 		return result, nil
 	}
 	selected := value.Map{}

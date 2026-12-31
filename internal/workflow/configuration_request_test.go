@@ -83,6 +83,7 @@ func TestNativeConfigurationProposals(t *testing.T) {
 				r.Engine.Upstream = "github.com/up/r"
 			}
 			if mode == "preference" {
+				r.Directory = t.TempDir()
 				req.Invocation.Skill = "dk-workflows:dk-preferences"
 				req.Invocation.Instructions = "Use explicit errors"
 				delete(req.Inputs, "skill")

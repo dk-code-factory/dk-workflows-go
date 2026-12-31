@@ -707,16 +707,18 @@
         "internal/config.TestSetupPrivateSourceSelectionAndSelectiveBlockers",
         "internal/config.TestInstructionSourceBatch",
         "internal/config.TestUpgradeInstructionPolicyRecovery",
-        "internal/config.TestInstructionProposalFreshness"
+        "internal/config.TestInstructionProposalFreshness",
+        "internal/config.TestInstructionInspection"
       ],
       "goImplementation": [
         "internal/config/setup.go",
-        "internal/config/instruction_batch.go"
+        "internal/config/instruction_batch.go",
+        "internal/config/instruction_inspection.go"
       ],
       "issue": 266,
       "kind": "runtime",
       "path": "runtime/instruction_sources.py",
-      "scope": "Private source selection, setup blockers and proposal freshness for selected files. Full inspection interface remains open.",
+      "scope": "Repository guidance inspection and policy-selected reads with separate evidence-only discovery, private source selection, proposal freshness and setup blockers.",
       "source_sha256": "4047d8abbf6b6e07410fc29e4a7de7251ef0e6dab9e82c150997d707b3cf499c",
       "status": "partial",
       "symbols": [
@@ -851,16 +853,21 @@
         "internal/preferences.TestPreferenceScopesAndRenames",
         "internal/preferences.TestPreferenceDeepGlob",
         "internal/config.TestUpgradeScopedPreferences",
-        "internal/config.TestPreferenceBatchScopeAndRevision"
+        "internal/config.TestPreferenceBatchScopeAndRevision",
+        "internal/preferences.TestPreferenceInspection",
+        "internal/workflow.TestPreferenceConflictReview"
       ],
       "goImplementation": [
         "internal/preferences/preferences.go",
-        "internal/config/preference_batch.go"
+        "internal/config/preference_batch.go",
+        "internal/preferences/inspection.go",
+        "internal/workflow/configuration_request.go",
+        "internal/config/instruction_inspection.go"
       ],
       "issue": 266,
       "kind": "runtime",
       "path": "runtime/preferences.py",
-      "scope": "Existing catalog reads, ownership, selector/glob matching, conditional handoffs, proposals and revision-guarded commits. Semantic contradiction admission/rendering remains.",
+      "scope": "Owner-scoped list, show and rendering, selectors, conditions, exact duplicate reuse, revision guards and conflict review against selected repository instructions and personal records. The explicit CLI owns admission.",
       "source_sha256": "c60b21879dee840961fd6bb7d6113f37c09ecd1b8ffd7ae5e6e432399c49a816",
       "status": "partial",
       "symbols": [
@@ -1493,15 +1500,17 @@
     },
     {
       "acceptanceTests": [
-        "internal/github.TestRemoteIdentitiesAndPRContext"
+        "internal/github.TestRemoteIdentitiesAndPRContext",
+        "internal/storage.TestCheckoutBoundaries"
       ],
       "goImplementation": [
-        "internal/github/context.go"
+        "internal/github/context.go",
+        "internal/storage/checkout.go"
       ],
       "issue": 266,
       "kind": "runtime",
       "path": "runtime/shared/repository_scope.py",
-      "scope": "Remote repository and PR identity. Checkout scope compatibility remains open.",
+      "scope": "Canonical remote and PR identity, local path fallback, checkout, worktree and bare common directory protection for preference storage. No ambient network parent inference.",
       "source_sha256": "514abead2cfc730de8ebd186a591f88e54eb4a9bb6fd14336d6563682a5b1cbf",
       "status": "partial",
       "symbols": [
@@ -2336,15 +2345,17 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestSetupPrivateSourceSelectionAndSelectiveBlockers"
+        "internal/config.TestSetupPrivateSourceSelectionAndSelectiveBlockers",
+        "internal/config.TestInstructionInspection"
       ],
       "goImplementation": [
-        "internal/config/setup.go"
+        "internal/config/setup.go",
+        "internal/config/instruction_inspection.go"
       ],
       "issue": 266,
       "kind": "entrypoint",
       "path": "scripts/instruction_sources.py",
-      "scope": "Private source selection and setup blockers. Full inspection interface remains open.",
+      "scope": "Repository guidance inspection and policy-selected reads with separate evidence-only discovery, private source selection, proposal freshness and setup blockers.",
       "source_sha256": "c2094c25ad58cbefbf6ebc5f2c5900b08511549895d5f7d0d1e72eee9e9dae45",
       "status": "partial",
       "symbols": [
@@ -2423,15 +2434,20 @@
         "internal/preferences.TestCatalogRevisionsReuseAndConditions",
         "internal/preferences.TestPreferenceCommitRevalidatesMetadata",
         "internal/preferences.TestPreferenceScopesAndRenames",
-        "internal/preferences.TestPreferenceDeepGlob"
+        "internal/preferences.TestPreferenceDeepGlob",
+        "internal/preferences.TestPreferenceInspection",
+        "internal/workflow.TestPreferenceConflictReview"
       ],
       "goImplementation": [
-        "internal/preferences/preferences.go"
+        "internal/preferences/preferences.go",
+        "internal/preferences/inspection.go",
+        "internal/workflow/configuration_request.go",
+        "internal/config/instruction_inspection.go"
       ],
       "issue": 266,
       "kind": "entrypoint",
       "path": "scripts/preferences.py",
-      "scope": "Scoped catalog revisions, reuse and conditions. Semantic admission and rendering remain open.",
+      "scope": "Owner-scoped list, show and rendering, selectors, conditions, exact duplicate reuse, revision guards and conflict review against selected repository instructions and personal records. The explicit CLI owns admission.",
       "source_sha256": "401d85f0c4d468c9517046aaa49c279293c837b452cd1febf3ddad112a884157",
       "status": "partial",
       "symbols": [
@@ -2787,14 +2803,22 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestDecisionAssignmentOverflowUsesBoundedExactDelivery"
+        "internal/workflow.TestDecisionAssignmentOverflowUsesBoundedExactDelivery",
+        "internal/workflow.TestDecisionWorkflowResumesRetainedPinBeforeLiveTip",
+        "internal/decisions.TestDiscoveryBindsLocalQuestionReferenceToPersistedDecision",
+        "internal/decisions.TestVerifyAndReconcileRetainOneConflictWithoutSettlingIt",
+        "internal/decisions.TestUserResolutionInvalidatesOnGoverningEvidenceChange",
+        "internal/decisions.TestReconciliationReverifiesItsNewSupersession"
       ],
       "defaults": "codex/skills/dk-pr-decisions/config.json",
       "goImplementation": [
-        "internal/workflow/decision_delivery.go"
+        "internal/workflow/decision_delivery.go",
+        "internal/decisions/controller.go",
+        "internal/decisions/discovery.go",
+        "internal/workflow/repository_decisions.go"
       ],
       "issue": 266,
-      "scope": "Paged delivery of applicable decisions. Full discovery and reconciliation remain open.",
+      "scope": "Pinned discovery, question provenance, restart before advancing the live tip, durable conflicts, sourced resolution invalidation, reverified supersession and paged applicable decision delivery.",
       "skill": "dk-workflows:dk-pr-decisions",
       "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
       "status": "partial"
@@ -3005,15 +3029,19 @@
     {
       "acceptanceTests": [
         "internal/preferences.TestCatalogRevisionsReuseAndConditions",
-        "internal/workflow.TestNativeConfigurationProposals"
+        "internal/workflow.TestNativeConfigurationProposals",
+        "internal/preferences.TestPreferenceInspection",
+        "internal/workflow.TestPreferenceConflictReview"
       ],
       "defaults": "codex/skills/dk-preferences/config.json",
       "goImplementation": [
         "internal/preferences/preferences.go",
-        "internal/workflow/configuration_request.go"
+        "internal/workflow/configuration_request.go",
+        "internal/preferences/inspection.go",
+        "internal/config/instruction_inspection.go"
       ],
       "issue": 266,
-      "scope": "Deterministic catalog/selector/handoff/proposal/CAS commit operations. Semantic admission remains.",
+      "scope": "Owner-scoped list, show and rendering, selectors, conditions, exact duplicate reuse, revision guards and conflict review against selected repository instructions and personal records. The explicit CLI owns admission.",
       "skill": "dk-workflows:dk-preferences",
       "source_sha256": "ba74794a7124bc6c0cd2ea499a52b71eb9b6fa436ff9d3dde8b19e8d45be5830",
       "status": "partial"

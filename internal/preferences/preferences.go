@@ -34,7 +34,7 @@ func New(loc storage.Locations, checkout, repository string) (Store, error) {
 	}
 	path := filepath.Join(root, "preferences.json")
 	if checkout != "" {
-		if e = storage.Outside(path, checkout); e != nil {
+		if e = storage.OutsideCheckout(path, checkout); e != nil {
 			return Store{}, e
 		}
 	}
@@ -440,6 +440,12 @@ func (s Store) project(m, proposal value.Map) (value.Map, []any, bool, error) {
 }
 
 func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error) {
+	return s.CommitChecked(ctx, proposal, nil)
+}
+
+// CommitChecked holds both the configuration and catalog locks while checking
+// the current repository guidance. The callback must not acquire either lock.
+func (s Store) CommitChecked(ctx context.Context, proposal value.Map, check func() error) (value.Map, error) {
 	if err := s.validateProposal(proposal); err != nil {
 		return nil, err
 	}
@@ -456,6 +462,11 @@ func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error
 	m, e := s.read()
 	if e != nil {
 		return nil, e
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return nil, err
+		}
 	}
 	m, reused, changed, e := s.project(m, proposal)
 	if e != nil {

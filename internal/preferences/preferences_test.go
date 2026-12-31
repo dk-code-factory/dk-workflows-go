@@ -195,3 +195,45 @@ func TestPreferenceDeepGlob(t *testing.T) {
 		}
 	}
 }
+
+func TestPreferenceInspection(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	a, _ := New(loc, "", "remote:github.com/o/a")
+	b, _ := New(loc, "", "remote:github.com/o/b")
+	local := pref("local")
+	local["owner"] = value.Map{"type": "repo", "repository": a.Repository}
+	proposal, err := a.Prepare(value.Map{"upsert": []any{local}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Commit(t.Context(), proposal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.Show("local"); err == nil {
+		t.Fatal("cross-repository preference")
+	}
+	record, err := a.Show("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := Render(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"local", a.Repository, "implementation, review", "src/**/*.go", "src/generated", "Only public API changes", "Use explicit errors"} {
+		if !strings.Contains(text, part) {
+			t.Fatal(part, text)
+		}
+	}
+	removal, err := a.Prepare(value.Map{"remove": []any{"local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Commit(t.Context(), removal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Show("local"); err == nil {
+		t.Fatal("removed preference still shown")
+	}
+}
