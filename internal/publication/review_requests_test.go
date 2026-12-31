@@ -133,7 +133,7 @@ func TestReviewRequestJournalReconcilesAttributedTimelineEffects(t *testing.T) {
 					return nil, errors.New("lost response after GitHub accepted the request")
 				case method != "GET":
 					t.Fatalf("unexpected write %s %s", method, path)
-				case path == "repos/o/r/pulls/1/requested_reviewers":
+				case path == "repos/o/r/pulls/1/requested_reviewers?per_page=100&page=1":
 					return current, nil
 				case path == "user":
 					return value.Map{"id": 100, "login": "initiator"}, nil

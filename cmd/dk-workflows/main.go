@@ -77,12 +77,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|feedback|commit|ci|runtime|run|develop|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|pr|feedback|commit|ci|runtime|run|develop|plugin")
 	}
 	op := args[0]
 	args = args[1:]
 	sub := ""
-	if op == "task" || op == "preferences" || op == "publication" || op == "commit" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
+	if op == "pr" || op == "task" || op == "preferences" || op == "publication" || op == "commit" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
 		if len(args) == 0 {
 			return fmt.Errorf("%s subcommand required", op)
 		}
@@ -178,7 +178,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 	}
 	switch op {
-	case "feedback", "setup", "config", "plan", "state", "preferences", "run", "decisions":
+	case "pr", "feedback", "setup", "config", "plan", "state", "preferences", "run", "decisions":
 		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, contextDirectory, *repo, *pr, *upstream)
 		if e != nil {
 			return e
@@ -201,7 +201,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return err
 		}
 		return emit(out, result)
-	case "feedback":
+	case "pr", "feedback":
 		input, err := read(*inputPath)
 		if err != nil {
 			return err
@@ -211,6 +211,22 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return errors.New("canonical PR URL required")
 		}
 		r := workflow.Runtime{Engine: &workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream}, API: github.CLI{Host: u.Host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		if op == "pr" {
+			if sub != "approvers" {
+				return errors.New("pr requires approvers")
+			}
+			options, err := read(*optionsPath)
+			if err != nil {
+				return err
+			}
+			report, err := r.Approvers(ctx, *taskHead, options)
+			if report != nil {
+				if e := emit(out, report); e != nil {
+					return e
+				}
+			}
+			return err
+		}
 		result, err := r.Followups(ctx, sub, input)
 		if err != nil {
 			return err

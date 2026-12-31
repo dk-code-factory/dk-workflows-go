@@ -2314,12 +2314,22 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestApproverDiscovery",
+        "internal/workflow.TestApproverOverride",
+        "internal/github.TestRequestedReviewersPages"
+      ],
+      "goImplementation": [
+        "internal/workflow/approvers.go",
+        "internal/github/approvers.go",
+        "internal/workflow/general_publication.go"
+      ],
       "issue": 261,
       "kind": "entrypoint",
       "path": "scripts/pr_approvers.py",
-      "scope": "Verify approver discovery and selection.",
+      "scope": "Exact publisher overrides, paginated discovery, target ownership, path history and guarded review requests. Custom behavior requires a native handoff.",
       "source_sha256": "3f485e7a5fdd665a4141bc8c834f8b4f77e4dc53ec73697680890edcc1d19afc",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "selection",
         "main"
@@ -2707,12 +2717,22 @@
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestApproverDiscovery",
+        "internal/workflow.TestApproverOverride",
+        "internal/github.TestRequestedReviewersPages"
+      ],
       "defaults": "codex/skills/dk-pr-approvers/config.json",
+      "goImplementation": [
+        "internal/workflow/approvers.go",
+        "internal/github/approvers.go",
+        "internal/workflow/general_publication.go"
+      ],
       "issue": 261,
-      "scope": "Verify approver discovery and selection.",
+      "scope": "Exact publisher overrides, paginated discovery, target ownership, path history and guarded review requests. Custom behavior requires a native handoff.",
       "skill": "dk-workflows:dk-pr-approvers",
       "source_sha256": "14c4191a8384e1c5d8ccaa425a8f1e733ac9303039cdc3f092569d784843338e",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "acceptanceTests": [
