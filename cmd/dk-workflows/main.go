@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
@@ -119,6 +118,25 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return errors.New("unexpected positional arguments")
 	}
 	loader := config.Loader{Locations: loc}
+	var configInput value.Map
+	if op == "config" && *inputPath != "" {
+		raw, err := read(*inputPath)
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(value.String(raw["action"]), "upgrade-") {
+			owner, err := upgradeOwner(ctx, *directory, *repo, *upstream, *pr)
+			if err != nil {
+				return err
+			}
+			result, err := loader.Upgrade(ctx, owner, raw)
+			if err != nil {
+				return err
+			}
+			return emit(out, result)
+		}
+		configInput = raw
+	}
 	var runInput value.Map
 	var managedWorkspace *gitstate.Workspace
 	contextDirectory := *directory
@@ -329,25 +347,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return emit(out, inventory)
 	case "config":
 		if *inputPath != "" {
-			raw, err := read(*inputPath)
-			if err != nil {
-				return err
-			}
-			if strings.HasPrefix(value.String(raw["action"]), "upgrade-") {
-				checkout, err := filepath.Abs(*directory)
-				if err != nil {
-					return err
-				}
-				origin, _, err := github.RepositoryContext(ctx, checkout, "", "", "")
-				if err != nil {
-					return err
-				}
-				result, err := loader.Upgrade(ctx, config.UpgradeContext{Checkout: checkout, Repository: *repo, Upstream: *upstream, PR: *pr, Origin: origin}, raw)
-				if err != nil {
-					return err
-				}
-				return emit(out, result)
-			}
+			raw := configInput
 			admission, err := config.DecodeAdmission(raw["admission"])
 			if err != nil {
 				return err
@@ -357,7 +357,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			switch raw["action"] {
 			case "admit":
-				if err = loader.CheckAdmissionContext(admission, *repo, *upstream, *directory); err != nil {
+				if err = loader.CheckAdmissionForPR(admission, *repo, *upstream, *directory, *pr); err != nil {
 					return err
 				}
 				result, err := loader.Admit(ctx, admission)

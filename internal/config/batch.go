@@ -31,14 +31,14 @@ type domainStep struct {
 	next                []byte
 }
 
-func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []string, error) {
+func (l Loader) batchPaths(repository string, b *DomainBatch, migrating bool) ([]domainStep, []string, error) {
 
 	var steps []domainStep
 	var paths []string
 	targets := map[string]bool{}
 	if b.PR != "" {
 		base, _, err := partitionIdentity(b.PR)
-		if err != nil || base != sourceIdentity(repository) {
+		if err != nil || base != sourceIdentity(repository) && (!migrating || base != sourceIdentity(b.Upstream)) {
 			return nil, nil, errors.New("batch PR repository mismatch")
 		}
 	}
@@ -56,7 +56,7 @@ func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []s
 			if repository == "" {
 				return nil, nil, errors.New("missing repository scope")
 			}
-			scope = repository
+			scope = domainOwner(domain, repository, b.PR)
 		default:
 			return nil, nil, errors.New("configuration operations require explicit user or repo scope")
 		}
@@ -75,7 +75,7 @@ func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []s
 		names = append(names, step.domain)
 	}
 	for _, name := range names {
-		owners := domainOwners(name, repository, b.Upstream)
+		owners := domainOwners(name, domainOwner(name, repository, b.PR), b.Upstream)
 		if name == "pr-partition" {
 			owners = []string{b.PR}
 		}
@@ -114,7 +114,7 @@ func (l Loader) prepareBatchLocked(id, ask, repository, upstream, pr string, ope
 	for _, op := range operations {
 		b.Operations = append(b.Operations, value.Obj(value.Clone(op)))
 	}
-	steps, paths, err := l.batchPaths(repository, b)
+	steps, paths, err := l.batchPaths(repository, b, migrating)
 	if err != nil {
 		return Admission{}, err
 	}
@@ -218,7 +218,7 @@ func (l Loader) applyBatch(ctx context.Context, a Admission, history string, rev
 	if a.Domain != "settings" || len(a.Patch) != 0 || a.Reset != nil || len(b.Results) != len(b.Operations) {
 		return nil, errors.New("invalid configuration batch envelope")
 	}
-	steps, paths, err := l.batchPaths(a.Scope, b)
+	steps, paths, err := l.batchPaths(a.Scope, b, migrating)
 	if err != nil {
 		return nil, err
 	}
@@ -423,6 +423,9 @@ func (l Loader) CheckAdmissionContext(a Admission, repository, upstream, checkou
 	return l.CheckAdmissionForPR(a, repository, upstream, checkout, "")
 }
 func (l Loader) CheckAdmissionForPR(a Admission, repository, upstream, checkout, pr string) error {
+	return l.checkBatchContext(a, repository, upstream, checkout, pr, false)
+}
+func (l Loader) checkBatchContext(a Admission, repository, upstream, checkout, pr string, migrating bool) error {
 	if a.Batch != nil && a.Batch.PR != "" && a.Batch.PR != pr {
 		return errors.New("configuration PR changed")
 	}
@@ -435,7 +438,7 @@ func (l Loader) CheckAdmissionForPR(a Admission, repository, upstream, checkout,
 	if a.Scope != repository || a.Batch.Upstream != upstream {
 		return errors.New("batch repository context changed")
 	}
-	_, paths, err := l.batchPaths(repository, a.Batch)
+	_, paths, err := l.batchPaths(repository, a.Batch, migrating)
 	if err != nil {
 		return err
 	}

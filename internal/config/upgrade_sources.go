@@ -86,7 +86,7 @@ func (u upgradeSession) sources(ctx context.Context, h configlayout.History) (up
 		return evidence, err
 	}
 	for _, domain := range settingsDomains {
-		for _, scope := range []string{"", u.Repository} {
+		for _, scope := range []string{"", domainOwner(domain, u.Repository, u.PR)} {
 			path, err := u.domainPath(domain, scope)
 			if err != nil {
 				return evidence, err

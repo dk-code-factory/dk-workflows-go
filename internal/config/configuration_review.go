@@ -92,7 +92,7 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 	for i, op := range a.Batch.Operations {
 		owner := ""
 		if op["scope"] == "repo" {
-			owner = a.Scope
+			owner = domainOwner(value.String(op["domain"]), a.Scope, a.Batch.PR)
 		}
 		domain := value.String(op["domain"])
 		if domain == "pr-partition" {
@@ -154,7 +154,7 @@ func (l Loader) reviewContext(a Admission, repo, upstream string) (value.Map, er
 		}
 		before = a.preimages(raw)
 	} else {
-		steps, _, err := l.batchPaths(a.Scope, a.Batch)
+		steps, _, err := l.batchPaths(a.Scope, a.Batch, false)
 		if err != nil {
 			return nil, err
 		}

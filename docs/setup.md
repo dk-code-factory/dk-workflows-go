@@ -422,3 +422,13 @@ Use `upgrade-apply` once all questions are resolved. Inspect
 reassess with `operations` set to `"retained"` and the original lineage.
 Restore changed inputs before continuing. Retrying a completed application
 repairs missing Git history without replaying settings writes.
+
+For a fork upgrade, use the contributor checkout, the head repository as
+`--repository`, and the canonical base PR URL as `--pr`. The PR selects
+the base repository for CI exceptions and the PR's own partition history.
+Other repository settings stay with the head checkout. The base repository
+supplies inherited settings. An explicit `--upstream` must agree with it.
+When a newer layout requires migration, the CLI verifies the head repository
+against GitHub and the checkout origin. Revision 1 checks remain offline.
+A completed fork upgrade leaves the head repository's own CI settings
+for a separate check without `--pr`.
