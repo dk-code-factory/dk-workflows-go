@@ -814,6 +814,11 @@ func TestInitialPublicationRecoveryRevalidatesImplementationSelections(t *testin
 
 func newScopedDevelopmentReportFixture(t *testing.T) (*initialFixture, value.Map) {
 	t.Helper()
+	return scopedDevelopmentFixture(t, 12, 22)
+}
+
+func scopedDevelopmentFixture(t *testing.T, decisionsCount, repeats int) (*initialFixture, value.Map) {
+	t.Helper()
 	x := newInitialFixture(t)
 	scope := value.Map{"paths": []string{"first.go"}}
 	x.f.inputs = value.Map{"decision_scope": scope}
@@ -835,13 +840,13 @@ func newScopedDevelopmentReportFixture(t *testing.T) (*initialFixture, value.Map
 		if err != nil {
 			return err
 		}
-		ids := make([]string, 0, 12)
-		for i := range 12 {
+		ids := make([]string, 0, decisionsCount)
+		for i := range decisionsCount {
 			path := "first.go"
-			if i == 11 {
+			if i == decisionsCount-1 {
 				path = "unrelated.go"
 			}
-			d := decisions.Decision{ID: fmt.Sprintf("decision-%02d", i), Revision: 1, Status: "provisional", Constraint: strings.Repeat("Retain exact behavior of "+path+". ", 22),
+			d := decisions.Decision{ID: fmt.Sprintf("decision-%02d", i), Revision: 1, Status: "provisional", Constraint: strings.Repeat("Retain exact behavior of "+path+". ", repeats),
 				Rationale: "Preserves accepted output", UnsafeSimplification: "Drop normalization", Consequence: "Changes output",
 				Scope:   decisions.Scope{Statement: path, Clauses: []decisions.Clause{{Paths: []decisions.Selector{{Kind: "file", Path: path}}}}},
 				Sources: []string{source.ID}, DiscoveredAt: "2026-12-15T00:00:00Z"}
@@ -1489,7 +1494,9 @@ func TestManagedDevelopmentHandsOffExactDesignAcrossRubrics(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			x, _ := newScopedDevelopmentReportFixture(t)
+			// Keep paged delivery with fewer, longer decisions. The dedicated
+			// scope and oversized-report tests cover the large catalog.
+			x, _ := scopedDevelopmentFixture(t, 5, 65)
 			x.f.multiscope = true
 			const commentary = "Finished the independent review.\n"
 			criterion := "quality"
