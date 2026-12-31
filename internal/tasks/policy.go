@@ -181,7 +181,14 @@ func validateSkillSelection(loader config.Loader, spec value.Map, repo string) e
 			return errors.New("incomplete task skill selection")
 		}
 	}
-	if len(binding) != 8 || !strings.EqualFold(value.String(binding["repository"]), repo) || binding["upstream"] != nil && !value.Text(binding["upstream"]) || binding["options"] != nil && value.Obj(binding["options"]) == nil {
+	fields := 8
+	if _, ok := binding["workflow"]; ok {
+		if value.Obj(binding["workflow"]) == nil {
+			return errors.New("invalid reviewer workflow")
+		}
+		fields++
+	}
+	if len(binding) != fields || !strings.EqualFold(value.String(binding["repository"]), repo) || binding["upstream"] != nil && !value.Text(binding["upstream"]) || binding["options"] != nil && value.Obj(binding["options"]) == nil {
 		return errors.New("unsupported task skill selection")
 	}
 	kind := value.String(binding["kind"])
@@ -189,11 +196,12 @@ func validateSkillSelection(loader config.Loader, spec value.Map, repo string) e
 		return errors.New("unknown task skill plan")
 	}
 	upstream := value.String(binding["upstream"])
-	owner, err := loader.Effective(value.String(binding["skill"]), repo, upstream, value.Obj(binding["options"]))
+	skill := value.String(binding["skill"])
+	owner, err := resolveTaskPlan(loader, repo, upstream, skill, kind, value.Obj(binding["options"]), binding["workflow"])
 	if err != nil {
 		return err
 	}
-	rawCall, err := selectedOccurrence(owner.Options[kind], binding["index"])
+	rawCall, err := selectedOccurrence(owner.settings[kind], binding["index"])
 	if err != nil {
 		return err
 	}
@@ -218,11 +226,31 @@ func validateSkillSelection(loader config.Loader, spec value.Map, repo string) e
 		configured = resolved.Options
 	}
 	options := value.Obj(spec["options"])
+	if owner.parent != nil {
+		if options["workflow_assignment"] != value.MustDigest(owner.parent) {
+			return errors.New("reviewer workflow assignment changed")
+		}
+	} else if options["workflow_assignment"] != nil {
+		return errors.New("unexpected reviewer parent")
+	}
+	if composedRunner(skill, kind, value.String(call["skill"])) {
+		configured, err = composeReviewers(loader, repo, upstream, configured, value.Obj(owner.settings["simplification"]))
+		if err != nil {
+			return err
+		}
+		expected := value.Map{"skill": skill, "index": binding["index"], "options": binding["options"]}
+		if binding["options"] == nil {
+			expected["options"] = value.Map{}
+		}
+		if !value.Equal(options["workflow"], expected) {
+			return errors.New("reviewer workflow selection changed")
+		}
+	}
 	if !value.Equal(call, options["invocation"]) || !sameTaskOptions(configured, options["configured"]) {
 		return errors.New("selected skill assignment changed")
 	}
 	for _, field := range []string{"permissions", "limits"} {
-		current := value.Obj(owner.Options[field])
+		current := value.Obj(owner.settings[field])
 		if current == nil {
 			current = value.Map{}
 		}

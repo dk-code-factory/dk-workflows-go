@@ -62,12 +62,16 @@ func fixFindingID(out Outcome, finding any) string {
 
 func projectFixDispositions(ctx context.Context, outcomes []Outcome) []Outcome {
 	dispositions, _ := ctx.Value(fixDispositionsKey{}).(map[string]string)
+	return projectRejectedFindings(outcomes, dispositions)
+}
+
+func projectRejectedFindings(outcomes []Outcome, dispositions map[string]string) []Outcome {
 	projected := make([]Outcome, len(outcomes))
 	for i, out := range outcomes {
 		children, composite := out.Report["tasks"].([]Outcome)
 		out.Report = value.Merge(out.Report, value.Map{})
 		if composite {
-			children = projectFixDispositions(ctx, children)
+			children = projectRejectedFindings(children, dispositions)
 			// Finding projection must retain other controller-owned outputs,
 			// including verified per-item answer references.
 			for key, field := range aggregate(out.ID, children).Report {
@@ -83,7 +87,9 @@ func projectFixDispositions(ctx context.Context, outcomes []Outcome) []Outcome {
 					remaining = append(remaining, finding)
 				}
 			}
-			out.Report["findings"] = remaining
+			if _, ok := out.Report["findings"].([]any); ok {
+				out.Report["findings"] = remaining
+			}
 			if len(proofs) > 0 {
 				out.Report["verified_dispositions"] = proofs
 			}

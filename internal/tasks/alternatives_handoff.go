@@ -13,6 +13,9 @@ func governingOwner(item value.Map) string {
 	if taskKind(item) == "completion" {
 		return fixOwner
 	}
+	if item["skill"] == reviewerRunner && item["workflow"] != nil {
+		return value.String(value.Obj(item["workflow"])["skill"])
+	}
 	owner := value.String(item["skill"])
 	if taskKind(item) == "skill" && (owner == reviewOwner || owner == fixOwner) {
 		return owner
@@ -36,7 +39,11 @@ func (s *Store) governingPaths(ctx context.Context, item value.Map) (value.Map, 
 	if !ok {
 		return nil, errors.New("live task policy required for PR alternatives")
 	}
-	settings, err := p.loader.Effective(owner, value.String(s.Subject["repository"]), value.String(item["upstream"]), value.Obj(item["options"]))
+	options := value.Obj(item["options"])
+	if workflow := value.Obj(item["workflow"]); workflow != nil {
+		options = value.Obj(workflow["options"])
+	}
+	settings, err := p.loader.Effective(owner, value.String(s.Subject["repository"]), value.String(item["upstream"]), options)
 	if err != nil {
 		return nil, err
 	}

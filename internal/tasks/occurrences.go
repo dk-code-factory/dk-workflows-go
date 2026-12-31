@@ -57,7 +57,7 @@ func taskDescriptorFields(item value.Map) error {
 		"hook":                  {"run", "cycle", "phase", "index", "process", "upstream"},
 		"finalizer":             {"run", "process", "finalizer", "index", "upstream"},
 		"completion":            {"run", "options", "upstream"},
-		"skill":                 {"run", "skill", "selection", "index", "options", "upstream"},
+		"skill":                 {"run", "skill", "selection", "index", "options", "upstream", "workflow"},
 	}
 	allowed, ok := fields[taskKind(item)]
 	if !ok {
@@ -279,11 +279,11 @@ func skillDefinition(loader config.Loader, repo string, item, d value.Map) (valu
 	if selection != "tasks" && selection != "reviewers" && selection != "finalizers" {
 		return nil, errors.New("invalid skill selection")
 	}
-	effective, err := loader.Effective(owner, repo, upstream, supplied)
+	effective, err := resolveTaskPlan(loader, repo, upstream, owner, selection, supplied, item["workflow"])
 	if err != nil {
 		return nil, err
 	}
-	plan := effective.Options[selection]
+	plan := effective.settings[selection]
 	raw, err := selectedOccurrence(plan, item["index"])
 	if err != nil {
 		return nil, err
@@ -328,6 +328,12 @@ func skillDefinition(loader config.Loader, repo string, item, d value.Map) (valu
 			}
 		}
 		occurrence = value.Map{"call": identity, "repeat": repeat}
+		if effective.simplification && value.Int(item["index"]) == len(flat)-1 {
+			occurrence = value.Map{"simplification": true}
+		}
+		if rawRole, ok := call["role"]; ok && rawRole != "reviewer" {
+			return nil, errors.New("reviewer may not assume another role")
+		}
 		if responsibility == "" {
 			responsibility = "content-review"
 		}
@@ -345,8 +351,28 @@ func skillDefinition(loader config.Loader, repo string, item, d value.Map) (valu
 		return nil, err
 	}
 	binding := value.Map{"skill": owner, "kind": selection, "index": item["index"], "repository": repo, "upstream": item["upstream"], "options": item["options"]}
+	if effective.parent != nil {
+		native, err := NativeRequired(value.Map{"task": value.Map{"id": d["responsibility"]}, "skill": value.Map{"identity": runner}, "native_review": d["native_review"]})
+		if err != nil || !native {
+			return nil, errors.New("workflow reviewer requires native execution evidence")
+		}
+		binding["workflow"] = item["workflow"]
+		options["workflow_assignment"] = value.MustDigest(effective.parent)
+		mergeTaskInstructions(d, effective.parent)
+	}
+	if composedRunner(owner, selection, runner) {
+		options["configured"], err = composeReviewers(loader, repo, upstream, value.Obj(options["configured"]), value.Obj(effective.settings["simplification"]))
+		if err != nil {
+			return nil, err
+		}
+		workflow := value.Map{"skill": owner, "index": item["index"], "options": supplied}
+		if supplied == nil {
+			workflow["options"] = value.Map{}
+		}
+		options["workflow"] = workflow
+	}
 	for _, name := range []string{"limits", "permissions"} {
-		policy := value.Obj(effective.Options[name])
+		policy := value.Obj(effective.settings[name])
 		if policy == nil {
 			policy = value.Map{}
 		}
