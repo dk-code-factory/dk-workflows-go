@@ -51,7 +51,7 @@ suggestion dismissal and release publication require separate opt-in.
   `propose_improvements` and `initiate_improvements`. Set `issues` to
   `disabled`, `labeled` or `all`. The default exact `issue_label` is
   `bot:implement`. Controllers supply verified labels.
-* Permission switches are `create_issues`, `edit_issues`, `edit_code`,
+* Permission switches are `generate_draft`, `create_issues`, `edit_issues`, `edit_code`,
   `prepare_commits`, `push_commits`, `create_prs`, `edit_pr`, `mark_ready`,
   `respond_to_feedback`, `resolve_threads`, `dismiss_suggestions`,
   `request_reviews`, `post_review`, `approve_prs`, `approve_fork_ci`,

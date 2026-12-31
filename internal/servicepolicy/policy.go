@@ -35,7 +35,7 @@ var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-
 
 var intake = []string{"incoming_prs", "owned_prs", "propose_improvements", "initiate_improvements", "requested"}
 var actions = []string{
-	"create_issues", "edit_issues", "edit_code", "push_commits", "create_prs", "edit_pr", "mark_ready",
+	"generate_draft", "create_issues", "edit_issues", "edit_code", "push_commits", "create_prs", "edit_pr", "mark_ready",
 	"respond_to_feedback", "resolve_threads", "dismiss_suggestions", "request_reviews", "post_review",
 	"approve_prs", "approve_fork_ci", "rerun_ci", "repair_ci", "prepare_commits", "manage_backlog",
 	"monitor_merges", "validate", "resolve_conflicts",
@@ -55,7 +55,7 @@ func preset(profile string) (Policy, error) {
 		for _, key := range []string{"incoming_prs", "owned_prs", "propose_improvements"} {
 			p.Intake[key] = true
 		}
-		for _, key := range []string{"create_issues", "edit_issues", "edit_pr", "mark_ready", "respond_to_feedback", "resolve_threads", "request_reviews", "post_review", "rerun_ci", "repair_ci", "resolve_conflicts", "monitor_merges"} {
+		for _, key := range []string{"generate_draft", "create_issues", "edit_issues", "edit_pr", "mark_ready", "respond_to_feedback", "resolve_threads", "request_reviews", "post_review", "rerun_ci", "repair_ci", "resolve_conflicts", "monitor_merges"} {
 			p.Permissions[key] = true
 		}
 		fallthrough
