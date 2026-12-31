@@ -344,3 +344,14 @@ Material or uncertain impact calls for new analysis. A nonmaterial change
 can retain the comparison, with current alignment required for a selected
 design. Independent verification must use the same Git revisions. Even
 confirmed mismatches stop at `publication_blocked` in this command.
+
+### Inspecting a per-decision plan
+
+Use `dk-workflows task assessed-plan --repository "$repo" --pr "$pr"`
+to inspect a shared purpose assessment and its architectural decisions.
+The plan requests a comparison and selection for each questionable
+decision. It checks their interactions before alignment. A missing stage
+returns the next descriptor with dependency keys. A retained stage with
+damaged evidence requires recovery. Manual choices need their original
+cited file. This read-only plan provides design context and does not start
+workers, post feedback or establish alignment with the latest code.

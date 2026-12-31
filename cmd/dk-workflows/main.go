@@ -452,7 +452,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		switch sub {
-		case "original", "check-original", "progress", "result", "status", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact":
+		case "original", "check-original", "progress", "result", "status", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "assessed-plan":
 			store, err := taskStore(loc, *repo, *pr, *directory)
 			if err != nil {
 				return err
@@ -465,6 +465,8 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				result, err = store.Progress(*run, *after, *limit)
 			case "result":
 				result, err = store.Result(*taskKey, *section)
+			case "assessed-plan":
+				result, err = alternatives.AssessedPlan(ctx, store, *skill)
 			case "alternatives-impact":
 				options, errRead := read(*optionsPath)
 				if errRead != nil {
@@ -727,7 +729,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

@@ -117,19 +117,23 @@
     },
     {
       "acceptanceTests": [
+        "internal/alternatives.TestAssessedPlan",
+        "internal/tasks.TestAssessedIdentity",
         "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
         "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart"
       ],
       "goImplementation": [
         "internal/alternatives/assessment.go",
         "internal/alternatives/gate.go",
+        "internal/alternatives/assessed_plan.go",
+        "internal/tasks/assessed.go",
         "internal/workflow/develop.go",
         "internal/plugin/develop.go"
       ],
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/assessment_alternatives.py",
-      "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. The full PR alternatives and legacy history contracts remain partial.",
+      "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. Read-only PR decision plans check historical dependencies and pinned targets. New managed assignments and reassessment remain open.",
       "source_sha256": "fb2ad5b3bc18f1e6b52bb0a704258c9ec18b5ef275339c2071f8bb9eea064c0d",
       "status": "partial",
       "symbols": [

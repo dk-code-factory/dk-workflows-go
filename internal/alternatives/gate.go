@@ -19,7 +19,8 @@ type Gate struct {
 	HasPR, Fix bool
 	Records    map[string]Record
 	// UserChoices contains only explicit caller inputs, not model-generated text.
-	UserChoices map[string]value.Map
+	UserChoices       map[string]value.Map
+	selectionPolicies map[string]value.Map
 }
 type Step struct {
 	Outcome          string `json:"outcome"`
@@ -49,10 +50,14 @@ func (g Gate) report(key string) (value.Map, bool, error) {
 // Next is a deterministic gate: it requests one missing semantic responsibility
 // or returns a settled disposition. No model controls traversal or release.
 func (g Gate) Next() (Step, error) {
+	return g.next(g.report)
+}
+
+func (g *Gate) next(report func(string) (value.Map, bool, error)) (Step, error) {
 	missing := func(stage, decision string) Step {
 		return Step{Outcome: "review_required", Stage: stage, Decision: decision}
 	}
-	assessment, found, err := g.report("assessment")
+	assessment, found, err := report("assessment")
 	if err != nil {
 		return Step{}, err
 	}
@@ -62,7 +67,7 @@ func (g Gate) Next() (Step, error) {
 	if err = Assessment(assessment); err != nil {
 		return Step{}, err
 	}
-	inventory, found, err := g.report("inventory")
+	inventory, found, err := report("inventory")
 	if err != nil {
 		return Step{}, err
 	}
@@ -78,7 +83,7 @@ func (g Gate) Next() (Step, error) {
 			continue
 		}
 		id := value.String(d["id"])
-		comparison, found, err := g.report("comparison:" + id)
+		comparison, found, err := report("comparison:" + id)
 		if err != nil {
 			return Step{}, err
 		}
@@ -89,7 +94,7 @@ func (g Gate) Next() (Step, error) {
 		if err != nil {
 			return Step{}, err
 		}
-		selected, found, err := g.report("selection:" + id)
+		selected, found, err := report("selection:" + id)
 		if err != nil {
 			return Step{}, err
 		}
@@ -97,6 +102,9 @@ func (g Gate) Next() (Step, error) {
 			return missing("selection", id), nil
 		}
 		selectionPolicy := value.Obj(g.Policy["selection"])
+		if pinned, ok := g.selectionPolicies[id]; ok {
+			selectionPolicy = pinned
+		}
 		mode := value.String(selectionPolicy["mode"])
 		if selected["choice"] != nil && (mode == "automatic" || mode == "manual" || mode == "semi-manual") {
 			// Selection mode controls new choices. Settled original choices
@@ -131,7 +139,7 @@ func (g Gate) Next() (Step, error) {
 			}
 		}
 	}
-	interactions, found, err := g.report("interactions")
+	interactions, found, err := report("interactions")
 	if err != nil {
 		return Step{}, err
 	}
@@ -145,7 +153,7 @@ func (g Gate) Next() (Step, error) {
 	if !compatible {
 		return Step{Outcome: "interactions_blocked"}, nil
 	}
-	alignment, found, err := g.report("alignment")
+	alignment, found, err := report("alignment")
 	if err != nil {
 		return Step{}, err
 	}
@@ -164,7 +172,7 @@ func (g Gate) Next() (Step, error) {
 		if g.Fix {
 			return Step{Outcome: "planned", ReleaseReviewers: true, RequiredChanges: value.String(alignment["required_changes"])}, nil
 		}
-		verification, found, err := g.report("verification")
+		verification, found, err := report("verification")
 		if err != nil {
 			return Step{}, err
 		}
