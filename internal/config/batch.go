@@ -46,6 +46,12 @@ func (l Loader) batchPaths(repository string, b *DomainBatch, migrating bool) ([
 	for _, op := range b.Operations {
 		domain := value.String(op["domain"])
 		scope := ""
+		if domain == "preferences" && !migrating {
+			return nil, nil, errors.New("use the explicit preference commit command outside an upgrade")
+		}
+		if (domain == "preferences") != (op["scope"] == "catalog") {
+			return nil, nil, errors.New("preference operation requires catalog scope")
+		}
 		if (domain == "pr-partition") != (op["scope"] == "pr") {
 			return nil, nil, errors.New("partition operation needs PR scope")
 		}
@@ -53,7 +59,7 @@ func (l Loader) batchPaths(repository string, b *DomainBatch, migrating bool) ([
 		case "pr":
 			scope = b.PR
 		case "user":
-		case "repo":
+		case "repo", "catalog":
 			if repository == "" {
 				return nil, nil, errors.New("missing repository scope")
 			}
@@ -140,6 +146,9 @@ func (l Loader) prepareBatchLocked(id, ask, repository, upstream, pr string, ope
 			}
 			step.op["changes"] = workflowChanges(value.Obj(old), value.Obj(step.op["value"]), nil)
 			delete(step.op, "value")
+		}
+		if step.domain == "preferences" {
+			delete(value.Obj(step.op["proposal"]), "context")
 		}
 		b.Results = append(b.Results, domainRevision(next))
 	}
@@ -315,7 +324,13 @@ func (l Loader) applyBatch(ctx context.Context, a Admission, history string, rev
 			return nil, err
 		}
 		if fresh {
-			if step.domain == "workflow" && step.op["action"] == "set" {
+			if step.domain == "preferences" {
+				changes, err := preferenceChanges(step.op, step.scope, old)
+				if err != nil {
+					return nil, err
+				}
+				before = append(before, value.Map{"changes": changes})
+			} else if step.domain == "workflow" && step.op["action"] == "set" {
 				// The retained changes already include all affected preimages.
 				before = append(before, value.Map{"present": current != nil})
 			} else {

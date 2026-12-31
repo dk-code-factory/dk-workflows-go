@@ -11,7 +11,9 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-func upgradeDomains() []string { return append(slices.Clone(settingsDomains), "instruction-sources") }
+func upgradeDomains() []string {
+	return append(slices.Clone(settingsDomains), "instruction-sources", "preferences")
+}
 
 // upgradeInventory allows obsolete owned workflow keys during bootstrap.
 // Inherited stores must already satisfy the installed schema. Before admission
@@ -102,6 +104,9 @@ func (u upgradeSession) translate(row value.Map, operations []any) (Admission, [
 func (u upgradeSession) observed(candidate value.Map) (value.Map, error) {
 	domain := value.String(candidate["domain"])
 	scope := value.String(candidate["repository"])
+	if domain == "preferences" {
+		scope = u.Repository
+	}
 	path, err := u.domainPath(domain, scope)
 	if err != nil {
 		return nil, err
