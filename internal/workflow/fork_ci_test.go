@@ -191,6 +191,12 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				}
 				return
 			}
+			if mode == "analysis-only" {
+				if err != nil || !out.Complete || sends != 0 || reviewed != 1 {
+					t.Fatal(out, err, sends, reviewed)
+				}
+				return
+			}
 			if mode != "clean" {
 				if err == nil || out.Complete || sends != 0 {
 					t.Fatal("unsafe approval", mode, out, err, sends)

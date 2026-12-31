@@ -1,0 +1,95 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// Created only at the configured verification occurrence. Reports supplied
+// through task inputs or a different semantic leaf cannot create this proof.
+type incomingProof struct {
+	dispositions value.Map
+	receipt      string
+}
+
+func incomingAction(skill string) bool {
+	return skill == postReviewSkill || skill == publishSkill || skill == "dk-workflows:dk-ci-approve"
+}
+
+func incomingChild(owner config.Invocation, call config.Invocation) *config.Invocation {
+	if owner.Skill == incomingOwner && (call.Skill == incomingProvider || incomingAction(call.Skill)) {
+		return &owner
+	}
+	return nil
+}
+
+func (r *Runtime) incomingPublication(ctx context.Context, request Request) (Outcome, error) {
+	if err := ctx.Err(); err != nil {
+		return Outcome{}, err
+	}
+	if request.Inputs["publication"] != nil {
+		return Outcome{}, errors.New("incoming review cannot execute standalone publication payloads")
+	}
+	parent := request.incomingParent
+	settings, err := r.Engine.Config.Effective(parent.Skill, r.Repository, r.Engine.Upstream, parent.Options)
+	if err != nil {
+		return Outcome{}, err
+	}
+	permissions := value.Obj(settings.Options["permissions"])
+	if request.Invocation.Skill == publishSkill {
+		if request.Inputs["analysis_only"] == true {
+			return complete(request, value.Map{"publication": "analysis_only"}), nil
+		}
+		if permissions["approve_pr"] == true || value.Obj(permissions["merge_pr"])["enabled"] == true {
+			return Outcome{}, errors.New("approval and merge require separately bound publication authority and live prerequisites")
+		}
+		return complete(request, value.Map{"publication": "approval_and_merge_disabled"}), nil
+	}
+	var proof *incomingProof
+	covered := false
+	for _, o := range request.incomingResults {
+		if o.configuredReview && currentFixReview(o) {
+			covered = true
+		}
+		if o.incomingProof != nil {
+			proof = o.incomingProof
+		}
+		if !outcomeSatisfied(o) && !o.Optional {
+			return Outcome{}, errors.New("required discovery or verification incomplete")
+		}
+	}
+	if !covered || request.requiredReviewMissing {
+		return Outcome{}, errors.New("incoming publication requires current ordinary reviewer coverage")
+	}
+	candidates := fixFindings(aggregate(request.ID, request.incomingResults))
+	if len(candidates) == 0 {
+		if err := cleanIncomingReview(request.incomingResults); err != nil {
+			return Outcome{}, err
+		}
+		return complete(request, value.Map{"publication": "no_findings"}), nil
+	}
+	if proof == nil || proof.receipt == "" {
+		return Outcome{}, errors.New("unverified findings cannot be posted")
+	}
+	confirmed, uncertain := []any{}, []any{}
+	for _, raw := range candidates {
+		id := value.String(value.Obj(raw)["id"])
+		row := value.Obj(proof.dispositions[id])
+		switch row["status"] {
+		case "confirmed":
+			confirmed = append(confirmed, row)
+		case "uncertain":
+			uncertain = append(uncertain, id)
+		default:
+			return Outcome{}, errors.New("review changed since independent verification")
+		}
+	}
+	report := value.Map{"confirmed": confirmed, "uncertain": uncertain, "verification_receipt": proof.receipt, "publication": "withheld"}
+	if request.Inputs["analysis_only"] == true || permissions["post_review"] != true || len(confirmed) == 0 {
+		return complete(request, report), nil
+	}
+	return Outcome{ID: request.ID, Report: report}, errors.New("confirmed findings require current discussion and changed-line publication evidence")
+}

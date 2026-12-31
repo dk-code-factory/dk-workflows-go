@@ -113,6 +113,11 @@ func (e *Engine) verifyIncoming(ctx context.Context, parent, child Request, prio
 	if err != nil {
 		return out, nil, err
 	}
+	out.incomingProof = &incomingProof{receipt: value.MustDigest(out.NativeEvidence), dispositions: value.Map{}}
+	for _, raw := range value.List(out.Report["dispositions"]) {
+		row := value.Obj(raw)
+		out.incomingProof.dispositions[value.String(row["id"])] = row
+	}
 	proofs := map[string]string{}
 	for id := range rejected {
 		proofs[id] = value.MustDigest(out.NativeEvidence)

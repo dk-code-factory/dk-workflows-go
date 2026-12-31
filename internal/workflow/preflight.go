@@ -36,6 +36,17 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 			return errors.New("recursive workflow invocation")
 		}
 	}
+	for _, parent := range ancestors {
+		if parent != incomingOwner {
+			continue
+		}
+		if request.Role == "reviewer" && (isComposite(skill) || controlled[skill] || e.Handlers[skill] != nil) {
+			return errors.New("incoming reviewer must be a read-only semantic leaf")
+		}
+		if skill == config.ValidationSkill || skill == "dk-workflows:dk-config" || skill == "dk-workflows:dk-preferences" || skill == "dk-workflows:dk-repo-onboard" {
+			return errors.New("incoming review cannot select validation or configuration changes")
+		}
+	}
 	if e.isController(request) {
 		return nil
 	}
@@ -105,7 +116,25 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 				}
 				childID := fmt.Sprintf("%s/%d", graphRequest.ID, index)
 				index++
-				if err = e.preflight(Request{ID: childID, Invocation: call, Inputs: request.Inputs, Role: role, reviewerPlanOwned: kind == "tasks", Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: request.policyOrigins, development: request.development}, ancestors); err != nil {
+				if skill == incomingOwner {
+					if call.Skill == "dk-workflows:dk-pr-feedback-address" && request.Inputs["action"] == "suggestion-prepare" {
+						settings, err := e.Config.Effective(skill, e.Repository, e.Upstream, request.Invocation.Options)
+						if err != nil {
+							return err
+						}
+						if value.Obj(settings.Options["permissions"])["push_commits"] != true {
+							return errors.New("current workflow permission denies publication: push_commits")
+						}
+					}
+					resolved, err := ResolveRole(Request{Invocation: call})
+					if err != nil {
+						return err
+					}
+					if resolved.Role == "implementation" || resolved.Role == "coding" || call.Skill == "dk-workflows:dk-pr-iter" || call.Skill == "dk-workflows:dk-pr-fix" || call.Skill == "dk-workflows:dk-pr-feedback-address" {
+						return errors.New("incoming review cannot select implementation work")
+					}
+				}
+				if err = e.preflight(Request{incomingParent: incomingChild(request.Invocation, call), ID: childID, Invocation: call, Inputs: request.Inputs, Role: role, reviewerPlanOwned: kind == "tasks", Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: request.policyOrigins, development: request.development}, ancestors); err != nil {
 					return err
 				}
 			}
@@ -125,6 +154,9 @@ func (e *Engine) isController(request Request) bool {
 		return true
 	}
 	_, managed := e.Worker.(*ManagedWorker)
+	if request.incomingParent != nil && incomingAction(skill) {
+		return e.Handlers[skill] != nil
+	}
 	if skill == publishSkill && request.Inputs["publication"] == nil && (!managed || e.Workspace == nil || e.Lifecycle == nil) {
 		return false
 	}
