@@ -106,6 +106,13 @@ func (r *Runtime) reviewConfiguration(call config.Invocation, depth int) (any, e
 		for _, group := range groups {
 			for _, child := range group {
 				// Instruction-only tasks have no separately owned settings.
+				if verificationSlot(Request{Invocation: call}, child) {
+					selected, err := r.Engine.Config.Behavior(call.Skill, "finding-verification", r.Repository, r.Engine.Upstream, call.Behavior, call.Options)
+					if err != nil {
+						return nil, err
+					}
+					result["finding-verification"] = selected.Fingerprint
+				}
 				if child.Skill == "" {
 					children = append(children, child)
 					continue

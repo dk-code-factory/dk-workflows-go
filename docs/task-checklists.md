@@ -289,9 +289,17 @@ dk-workflows task finish --repository "$repo" --pr "$pr" --task-key "$key" \
   --claim "$claim" --round "$round" --input check.json --original check.txt --compact
 ```
 
-Standalone preparation supports ordinary and directly selected assignments.
-Specialized alternatives and nested reviewer workflows require their own
-controllers and cannot be submitted as ordinary occurrence selectors.
+For a nested reviewer, copy the selected runner assignment's
+`options.workflow` into the reviewer descriptor's `workflow` field.
+Set `kind` to `skill`, `skill` to `dk-workflows:dk-pr-reviewers-run`,
+`selection` to `reviewers`, and supply the flattened reviewer index and
+a native execution contract. Leave the runner options on the parent.
+
+Preparation resolves the parent instructions, limits, permissions and
+design evidence again. When enabled, simplification is the final reviewer.
+Its assignment follows the workflow's priority and scope even for a
+replacement reviewer. Changing the simplification scope refreshes that
+reviewer while unaffected siblings retain their evidence.
 
 If a hook's configuration changes during execution, the old spec may no
 longer pass live validation. After stopping the worker and inspecting its

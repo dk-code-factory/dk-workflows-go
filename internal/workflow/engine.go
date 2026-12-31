@@ -37,6 +37,7 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+	incomingStart                    []Outcome
 	configurationOnly                bool      // private restriction for native configuration assessments
 	ciFailureRound                   value.Map // Go-only consumed failure head/attempt fence
 	ciDiagnosisContract              string
@@ -987,6 +988,20 @@ func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.
 			prefix = append(prefix, []config.Invocation{{Skill: skill, Role: "reviewer", Options: value.Map{}, Required: true}})
 		}
 	}
+	for _, group := range tasks {
+		for n, call := range group {
+			if verificationSlot(request, call) {
+				if len(group) != 1 || !call.Required {
+					return nil, nil, errors.New("independent verification must be a required sequential stage")
+				}
+				reviewer, err := reviewerInvocation(call)
+				if err != nil {
+					return nil, nil, err
+				}
+				group[n] = reviewer
+			}
+		}
+	}
 	if simplification := value.Obj(settings.Options["simplification"]); value.Bool(simplification["enabled"]) {
 		i, err := e.Config.SimplificationReviewer(simplification, e.Repository, e.Upstream)
 		if err != nil {
@@ -1075,6 +1090,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 		return aggregate(request.ID, append(started.outcomes, started.missing...)), errors.Join(err, missingReviewerError(started.missing))
 	}
 	taskRequest := request
+	taskRequest.incomingStart = started.outcomes
 	taskRequest.reviewersInPlan, taskRequest.reviewerPlanOwned = true, true
 	taskRequest.omittedReviewStages = omittedStages
 	taskRequest.requiredReviewMissing = len(started.missing) != 0
@@ -1144,6 +1160,7 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 		if err := ctx.Err(); err != nil {
 			return all, err
 		}
+		var rejected map[string]string
 		prior := make([]Outcome, len(all))
 		copy(prior, all)
 		outcomes := make([]Outcome, len(group))
@@ -1210,7 +1227,10 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 				if pinErr := changed[id]; pinErr != nil {
 					o, err = blockedIntegration(id, pinErr), pinErr
 				}
-				if err == nil {
+				if err == nil && parent.reviewersInPlan && verificationSlot(parent, call) {
+					discovery := append(append([]Outcome{}, parent.incomingStart...), prior...)
+					o, rejected, err = e.verifyIncoming(integrateOutcomes(ctx, discovery), parent, child, discovery, ancestors)
+				} else if err == nil {
 					child = child.withControllerEvidence("previous", dependencyOutcomes(selected))
 					o, err = e.execute(integrateOutcomes(ctx, selected), child, ancestors)
 				}
@@ -1234,6 +1254,10 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 			}()
 		}
 		wg.Wait()
+		if len(rejected) > 0 {
+			all = projectRejectedFindings(all, rejected)
+			copy(parent.incomingStart, projectRejectedFindings(parent.incomingStart, rejected))
+		}
 		all = append(all, outcomes...)
 		for n, call := range group {
 			delete(changed, e.integrationChildID(parent, call, index+n))

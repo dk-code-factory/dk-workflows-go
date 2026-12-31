@@ -1819,12 +1819,14 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestWorkflowReviewerSelection",
         "internal/config.TestSimplificationCall",
         "internal/workflow.TestCustomSimplificationReviewerHasAControllerAssignedRole",
         "internal/workflow.TestMergeReviewRetainsCleanIndependentVerification",
         "internal/workflow.TestLifecyclePreflightUsesActualSimplificationGroupsBeforeBoundaryWork"
       ],
       "goImplementation": [
+        "internal/tasks/reviewer_plan.go",
         "internal/config/simplification.go",
         "internal/workflow/merge_publication_review.go",
         "internal/workflow/engine.go"
@@ -1832,7 +1834,7 @@
       "issue": 258,
       "kind": "runtime",
       "path": "runtime/simplification.py",
-      "scope": "Review and merge planning apply workflow priority and read-only scope to built-in and replacement providers. Nested task replay remains open.",
+      "scope": "Review and merge planning apply workflow priority and read-only scope to built-in and replacement providers. Nested reviewers re-resolve parent prompts, permissions, scope and stable occurrence identities.",
       "source_sha256": "917b5900c7d02962fa8d28de7f016915083af31031dfdc90b25dd2677d82d99f",
       "status": "partial",
       "symbols": [
@@ -2488,6 +2490,7 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestWorkflowReviewerSelection",
         "internal/config.TestSimplificationCall",
         "internal/workflow.TestCustomSimplificationReviewerHasAControllerAssignedRole",
         "internal/workflow.TestMergeReviewRetainsCleanIndependentVerification",
@@ -2495,12 +2498,13 @@
       ],
       "defaults": "codex/skills/dk-code-simplify/config.json",
       "goImplementation": [
+        "internal/tasks/reviewer_plan.go",
         "internal/config/simplification.go",
         "internal/workflow/merge_publication_review.go",
         "internal/workflow/engine.go"
       ],
       "issue": 258,
-      "scope": "Review and merge planning apply workflow priority and read-only scope to built-in and replacement providers. Nested task replay remains open.",
+      "scope": "Review and merge planning apply workflow priority and read-only scope to built-in and replacement providers. Nested reviewers re-resolve parent prompts, permissions, scope and stable occurrence identities.",
       "skill": "dk-workflows:dk-code-simplify",
       "source_sha256": "a4f50f59c1c3446880bff16afd128ff0639b9a94faa73133c07c3291cc3aa819",
       "status": "partial"
@@ -2738,14 +2742,18 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestParallelSiblingFailureStillWaitsAndStopsDependents"
+        "internal/workflow.TestParallelSiblingFailureStillWaitsAndStopsDependents",
+        "internal/workflow.TestIncomingVerification",
+        "internal/workflow.TestIncomingVerificationRole",
+        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview"
       ],
       "defaults": "codex/skills/dk-pr-review/config.json",
       "goImplementation": [
-        "internal/workflow/engine.go"
+        "internal/workflow/engine.go",
+        "internal/workflow/incoming_verification.go"
       ],
       "issue": 258,
-      "scope": "Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers.",
+      "scope": "Configured review stages and read-only independent verification of current candidates. Default alternatives and publication handoffs remain open.",
       "skill": "dk-workflows:dk-pr-review",
       "source_sha256": "434a05ff3cb62177db533abfebc769cbcf63101f592f50a25d1708eacf07df86",
       "status": "partial"
