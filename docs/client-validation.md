@@ -71,3 +71,39 @@ the targeted operation selects test/query-plan.test.ts. Packaging uses
 a dry run. The full npm verify pipeline, including package consumers,
 dependency audit and release policy tests, and CCM-based make test-all
 remain CI checks. Local repair defaults to both unit suites in each client.
+
+## Python and native extension
+
+The [Python tests](https://github.com/scylladb/alternator-client-python/blob/c56b4e79039825c91f5bb6faa8c399d7c558e5c1/.github/workflows/ci.yml)
+run on 3.10 through 3.14. Provide uv and each interpreter at
+`/opt/dkw/python-3.X/bin/python`. Set the cache registry to `pypi.org` and
+include all extras in the offline uv cache. Each operation checks the minor
+version and runs uv sync with all extras before invoking the selected tool.
+
+Use `python-3.X-compile`, `-unit` or `-query-plan` with the corresponding
+version prefix. The unit recipe keeps the client's 70 percent coverage
+threshold. Python 3.11 also runs Ruff lint and formatting checks and strict
+mypy. `python-package` builds distributions offline. Docker Compose
+integration, wheel testing and publication stay in CI.
+
+The [native workflow](https://github.com/scylladb/alternator-client-python/blob/c56b4e79039825c91f5bb6faa8c399d7c558e5c1/.github/workflows/native.yml)
+also needs Rust 1.94.1 and PyO3. In the same pinned image supply
+`/opt/dkw-cache/native/registry` containing `crates.io` and
+`/opt/dkw-cache/native/data` containing a credential-free Cargo home with
+the locked crates and Git revision. The native recipes use this separate
+cache and run inside native/. Use `native-extension`, `native-format`,
+`native-lint`, `native-unit`, `native-conversion-lint` and
+`native-conversion`. The conversion and lifecycle tests use embedded
+Python. Their feature set is separate from extension-module linking.
+The Linux runner does not attest Windows or macOS wheels.
+
+## Rust
+
+The [Rust checks](https://github.com/scylladb/alternator-client-rust/blob/26365b8dd977085ea20b2427217a24c9cc9520ea/.github/workflows/ci.yml)
+pin Rust 1.94.1 and rustdoc nightly-2026-06-23. Install both toolchains,
+Clippy and rustfmt, and provide the `crates.io` cache. Use `rust-format`,
+`rust-check`, `rust-clippy`, `rust-compile-tests`, `rust-release-build` and
+`rust-package` for local checks. `rust-discovery` selects the shutdown test
+binary. The default test matrix covers library tests, doctests, hermetic
+tests, DynamoDB compatibility and native certificate discovery. CI retains
+downstream builds, policy checks, release dry runs and CCM/server coverage.

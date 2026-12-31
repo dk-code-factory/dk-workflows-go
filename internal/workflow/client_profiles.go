@@ -41,7 +41,7 @@ func goWorkspaceProfile() clientProfile {
 }
 
 func clientProfiles() []clientProfile {
-	return []clientProfile{goWorkspaceProfile(), javaProfile(), javascriptProfile()}
+	return []clientProfile{goWorkspaceProfile(), javaProfile(), javascriptProfile(), pythonProfile(), rustProfile()}
 }
 
 func clientFor(ctx context.Context, dir string) (*clientProfile, error) {

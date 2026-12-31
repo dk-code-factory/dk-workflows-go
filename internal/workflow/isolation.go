@@ -17,7 +17,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-const runnerVersion = "docker-linux-v2"
+const runnerVersion = "docker-linux-v3"
 const isolatedRoot = "/work/src"
 
 type isolatedTree struct{}
@@ -58,6 +58,12 @@ func isolatedTool(g servicepolicy.Gate, recipe projectCommand) (value.Map, error
 	}
 	if policy.Registry != "" {
 		tool["cache_registry"] = policy.Registry
+		if tool["runtime"] == "rust-native" {
+			if policy.Registry != "pypi.org" {
+				return nil, errors.New("native extension requires the dual Python and Cargo cache")
+			}
+			tool["cache_registry"] = "crates.io"
+		}
 	}
 	if policy.Scylla && recipe.usesScylla() {
 		tool["fixture"] = scyllaImage
@@ -130,14 +136,29 @@ test "$(cat /sys/fs/cgroup/pids.max)" = 256
 test "$(cat /sys/fs/cgroup/cpu.max)" = "200000 100000"
 mkdir /work/src /work/home /work/tmp
 if [ -n "${DK_CACHE_REGISTRY:-}" ]; then
- test "$(cat /opt/dkw-cache/registry)" = "$DK_CACHE_REGISTRY"
- test -d /opt/dkw-cache/data
- cp -R /opt/dkw-cache/data /work/dependencies
+ cache=/opt/dkw-cache
+ if [ "$DK_RUNTIME" = rust-native ]; then cache=/opt/dkw-cache/native; fi
+ test "$(cat "$cache/registry")" = "$DK_CACHE_REGISTRY"
+ test -d "$cache/data"
+ cp -R "$cache/data" /work/dependencies
  chmod -R u+rwX /work/dependencies
 fi
 cd /work/src
 tar --no-same-owner -xf -
 case "$DK_RUNTIME" in
+ python-3.10|python-3.11|python-3.12|python-3.13|python-3.14)
+  export UV_PYTHON=/opt/dkw/$DK_RUNTIME/bin/python UV_PYTHON_DOWNLOADS=never UV_OFFLINE=1
+  test "$("$UV_PYTHON" -I -c 'import sys;print("%d.%d"%sys.version_info[:2])')" = "${DK_RUNTIME#python-}"
+  uv sync --offline --all-extras
+  ;;
+ rust-1.94.1|rust-native)
+  export RUSTUP_TOOLCHAIN=1.94.1 RUSTDOC_TOOLCHAIN=nightly-2026-06-23
+  rustc --version | grep -q '^rustc 1[.]94[.]1 '
+  if [ "$DK_RUNTIME" = rust-native ]; then
+   export PYO3_PYTHON=/opt/dkw/python-3.11/bin/python
+   cd native
+  fi
+  ;;
  jdk-11|jdk-17|jdk-25)
   export JAVA_HOME=/opt/dkw/$DK_RUNTIME
   export PATH=$JAVA_HOME/bin:$PATH
