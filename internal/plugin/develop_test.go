@@ -1262,3 +1262,34 @@ func TestPublicReadinessUnavailable(t *testing.T) {
 		t.Fatal("unavailable observation must preserve historical readiness", result, reads)
 	}
 }
+
+func TestCanceledDevelopmentDuplicateAfterRestart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	loc := storage.Locations{Home: t.TempDir()}
+	in := developmentInput(t)
+	in.Development.AdmissionKey = "cancel-and-retry"
+	m := developmentManager(t, loc)
+	accepted, err := m.Start(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(accepted["id"])
+	developmentReleased(t, m, id)
+	stopped, err := m.CancelContext(ctx, id)
+	if err != nil || stopped["state"] != "canceled" {
+		t.Fatal(stopped, err)
+	}
+	if err := m.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restarted := developmentManager(t, loc)
+	duplicate, err := restarted.Start(ctx, in)
+	if err != nil || !value.Equal(stopped, duplicate) {
+		t.Fatal("duplicate start revived or changed canceled request", duplicate, err)
+	}
+	rows, err := restarted.ListAdmissionContext(ctx, in.Directory, in.Development.AdmissionKey)
+	if err != nil || len(rows) != 1 || rows[0]["id"] != id || rows[0]["state"] != "canceled" {
+		t.Fatal("canceled admission lost after restart", rows, err)
+	}
+}

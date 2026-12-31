@@ -130,6 +130,28 @@ func TestInitialPublicationProcessDeathRecovery(t *testing.T) {
 			x := &initialFixture{f: f, remote: state.Remote, created: state.Created, creates: state.Creates}
 			bindInitialFixture(x, f.api())
 			calls := value.Clone(f.calls)
+			// A client that lost the original response may repeat Start before
+			// deciding to resume. Only explicit continuation may reconcile effects.
+			control, err := tasks.OpenWorkflow(f.loc, state.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			readControl := func() []byte {
+				t.Helper()
+				b, err := os.ReadFile(filepath.Join(control.Root, "control.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			before := readControl()
+			duplicate, err := f.run(nil)
+			if err != nil || duplicate["id"] != state.ID || duplicate["state"] != "interrupted" {
+				t.Fatal("duplicate request lost interrupted workflow", duplicate["id"], duplicate["state"], err)
+			}
+			if !bytes.Equal(before, readControl()) || !value.Equal(f.calls, calls) || x.creates != state.Creates {
+				t.Fatal("duplicate start changed task history or replayed work before resume")
+			}
 			for i := 0; i < 2; i++ {
 				status, err := f.run(&tasks.Continuation{})
 				if err != nil {
