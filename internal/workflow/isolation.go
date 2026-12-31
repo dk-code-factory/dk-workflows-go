@@ -50,6 +50,9 @@ func isolatedTool(g servicepolicy.Gate, recipe projectCommand) (value.Map, error
 		return nil, err
 	}
 	tool := value.Map{"path": name, "image": image, "runner": runnerVersion}
+	if g.Repository() == goClient {
+		tool["workspace"] = true
+	}
 	if policy.Registry != "" {
 		tool["cache_registry"] = policy.Registry
 	}
@@ -134,9 +137,12 @@ tar --no-same-owner -xf -
 exec "$@"
 `
 
-func containerArgs(name, image, tool string, args []string, registry, fixture string) []string {
+func containerArgs(name, image, tool string, args []string, registry, fixture string, workspace bool) []string {
 	options := []string{"run", "--name", name, "--rm", "--interactive", "--pull=never", "--read-only", "--network=none", "--no-healthcheck", "--log-driver=none", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--cgroupns=private", "--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256", "--shm-size=32m", "--ulimit=core=0", "--tmpfs=/work:rw,exec,nosuid,nodev,size=1g,mode=1777", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"}
 	environment := append(isolatedEnvironment(), "DK_CACHE_REGISTRY=")
+	if workspace {
+		environment = append(environment, "GOWORK=/work/src/go.work", "CGO_ENABLED=1")
+	}
 	if registry != "" {
 		environment = append(environment, cacheEnvironment(registry)...)
 	}
@@ -198,7 +204,7 @@ func isolatedProcess(parent context.Context, gate servicepolicy.Gate, dir string
 		}
 	}
 	name := "dkw-validation-" + tasks.ID()
-	cmd := exec.CommandContext(ctx, "/usr/bin/docker", containerArgs(name, image, tool, args, value.String(result.Tool["cache_registry"]), fixture)...)
+	cmd := exec.CommandContext(ctx, "/usr/bin/docker", containerArgs(name, image, tool, args, value.String(result.Tool["cache_registry"]), fixture, isGoWorkspace(ctx))...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, stdout, stderr
 	cmd.WaitDelay = time.Second

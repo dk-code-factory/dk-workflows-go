@@ -217,7 +217,15 @@ func readGoPackages(parent context.Context, directory string, test config.GoTest
 			return nil, errors.New("incomplete Go package metadata")
 		}
 		if _, ok := servicepolicy.Bound(ctx); ok && !p.Standard {
-			if p.Module != nil && p.Module.Dir == isolatedRoot {
+			if isGoWorkspace(ctx) && p.Module != nil && strings.HasPrefix(p.Module.Dir, isolatedRoot+"/") {
+				module := strings.TrimPrefix(p.Module.Dir, isolatedRoot+"/")
+				relative, err := filepath.Rel(p.Module.Dir, p.Dir)
+				if err != nil || !filepath.IsLocal(relative) || !goWorkspaceModule(module) {
+					return nil, errors.New("invalid workspace module")
+				}
+				p.Module.Dir = filepath.Join(directory, module)
+				p.Dir = filepath.Join(p.Module.Dir, relative)
+			} else if p.Module != nil && p.Module.Dir == isolatedRoot {
 				relative, err := filepath.Rel(isolatedRoot, p.Dir)
 				if err != nil || !filepath.IsLocal(relative) {
 					return nil, errors.New("package outside isolated workspace")
@@ -277,7 +285,20 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 	if err != nil {
 		return nil, err
 	}
-	mod, err := regularGoInput(root, "go.mod")
+	moduleRoot := root
+	within := test.Path
+	if isGoWorkspace(ctx) {
+		if _, err := clientFor(ctx, root); err != nil {
+			return nil, err
+		}
+		module, path, found := strings.Cut(test.Path, "/")
+		if !found || !goWorkspaceModule(module) {
+			return nil, errors.New("test outside Go workspace modules")
+		}
+		moduleRoot = filepath.Join(root, module)
+		within = path
+	}
+	mod, err := regularGoInput(moduleRoot, "go.mod")
 	if err != nil {
 		return nil, errors.New("targeted Go validation requires a module-root checkout with regular go.mod")
 	}
@@ -298,7 +319,7 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 		expected := ""
 		if p.Module != nil {
 			expected = p.Module.Path
-			if dir := filepath.ToSlash(filepath.Dir(test.Path)); dir != "." {
+			if dir := filepath.ToSlash(filepath.Dir(within)); dir != "." {
 				expected += "/" + dir
 			}
 		}
@@ -309,7 +330,7 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 			selected = p
 		}
 	}
-	if selected == nil || selected.Module.Dir != root || selected.Module.Path == "" || selected.Module.Replace != nil {
+	if selected == nil || selected.Module.Dir != moduleRoot || selected.Module.Path == "" || selected.Module.Replace != nil {
 		return nil, errors.New("selected Go package is outside the supported root module")
 	}
 	activeTests := append(append([]string{}, selected.TestGoFiles...), selected.XTestGoFiles...)
@@ -369,6 +390,19 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 	}
 	if matches != 1 || !recognized {
 		return nil, errors.New("selected Go test must uniquely identify one active file/function across internal and external test packages")
+	}
+	if isGoWorkspace(ctx) {
+		// All three modules may contribute to compilation. Pin the entire
+		// workspace, while admitting only the exact active function above.
+		tree, err := projectInputTree(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		tool, err := projectCommandIdentity(ctx, projectCommand{recipe: "go-test", test: test})
+		if err != nil {
+			return nil, err
+		}
+		return &goTestEvidence{Paths: tree.Files, Environment: environment, Tool: tool}, nil
 	}
 	paths := map[string]bool{}
 	var addResource func(string, string, string) error

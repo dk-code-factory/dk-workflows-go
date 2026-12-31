@@ -64,7 +64,7 @@ func goTestOperations(ctx context.Context, directory string, selected []config.G
 		}
 		selection := test
 		command := &projectCommand{recipe: "go-test", test: test}
-		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v5", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: evidence.Paths, goEvidence: evidence, command: command, environment: environment, tool: evidence.Tool, Execute: func(ctx context.Context) (value.Map, error) {
+		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v5", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: evidence.Paths, goEvidence: evidence, project: isGoWorkspace(ctx), command: command, environment: environment, tool: evidence.Tool, Execute: func(ctx context.Context) (value.Map, error) {
 			if _, ok := servicepolicy.Bound(ctx); !ok && evidence.Tool["runner"] == runnerVersion {
 				return nil, errors.New("missing service validation authority")
 			}

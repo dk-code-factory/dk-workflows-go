@@ -75,7 +75,7 @@ func TestIsolatedValidationBoundary(t *testing.T) {
 			t.Fatal("included private input")
 		}
 	}
-	args := containerArgs("fixture", isolationFixtureImage, "go", []string{"build"}, "", "")
+	args := containerArgs("fixture", isolationFixtureImage, "go", []string{"build"}, "", "", false)
 	for _, flag := range []string{"--read-only", "--network=none", "--cpus=2", "--memory=2g", "--pids-limit=256", "--cap-drop=ALL", "--pull=never", "--rm", "115s"} {
 		if !slices.Contains(args, flag) {
 			t.Fatal(flag)

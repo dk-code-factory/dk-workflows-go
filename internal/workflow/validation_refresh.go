@@ -79,7 +79,7 @@ func (r *Runtime) validationToolsForOperation(ctx context.Context, request Reque
 		original[op.ID] = op
 		counts[op.ID]++
 	}
-	projectIDs, projectErr := projectRecipeIDs(r.Directory)
+	projectIDs, projectErr := projectRecipeIDs(ctx, r.Directory)
 	if projectErr != nil {
 		return nil, nil, projectErr
 	}
@@ -239,7 +239,7 @@ func (r *Runtime) validationToolsForOperation(ctx context.Context, request Reque
 			available = append(available, id)
 		}
 		sort.Strings(available)
-		result := validationPolicyStatus(request, ids, true)
+		result := validationPolicyStatus(ctx, request, ids, true)
 		result["available"] = len(runs) > 0
 		result["available_operations"] = available
 		result["validation_unavailable"] = value.Clone(diagnostics)
