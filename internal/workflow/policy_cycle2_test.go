@@ -39,7 +39,7 @@ func TestDecisionPolicyFinalizersStayOutsideOriginalBodySlot(t *testing.T) {
 					p.Bindings[0].Policy.Scope.Tasks = []string{selector}
 					w := repairControl(t, loc, id, p)
 					request := repairPlan(id, []any{value.Map{"skill": "test:body", "role": "implementation", "required": true}})
-					request.Invocation.Options["finalizers"] = []any{value.Map{"skill": "dk-workflows:dk-pr-review", "required": true, "options": value.Map{"tasks": []any{value.Map{"skill": "test:final", "role": "implementation"}}, "finalizers": []any{}, "alternatives": value.Map{"enabled": false}, "simplification": value.Map{"enabled": false}}}}
+					request.Invocation.Options["finalizers"] = []any{value.Map{"skill": "test:finalizer", "role": "completion-reporter", "required": true}}
 					request.DecisionPolicies = p
 					actualRoot := id
 					if routed {
@@ -68,6 +68,12 @@ func TestDecisionPolicyFinalizersStayOutsideOriginalBodySlot(t *testing.T) {
 							}
 							return Outcome{Complete: true}, nil
 						})}
+						// Exercise nested write policy scopes through an implementation
+						// finalizer. Incoming PR review is read-only at every depth.
+						e.Handlers = map[string]Handler{"test:finalizer": func(ctx context.Context, parent Request) (Outcome, error) {
+							children, err := e.groups(ctx, parent, [][]config.Invocation{{{Skill: "test:final", Role: "implementation", Required: true}}}, []string{"test:finalizer"})
+							return aggregate(parent.ID, children), err
+						}}
 						if routed {
 							live := &externalFixture{}
 							r := Runtime{Engine: e, Repository: e.Repository, PR: "https://github.com/o/r/pull/1", Directory: dir, API: decisionAPI(func(ctx context.Context, method, path string, body value.Map) (any, error) {
@@ -76,7 +82,7 @@ func TestDecisionPolicyFinalizersStayOutsideOriginalBodySlot(t *testing.T) {
 								}
 								return live.api(ctx, method, path, body)
 							})}
-							e.Handlers = map[string]Handler{"dk-workflows:dk-pr-iter": r.route}
+							e.Handlers["dk-workflows:dk-pr-iter"] = r.route
 						}
 						return e.Execute(ctx, request)
 					}
