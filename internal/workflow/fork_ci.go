@@ -233,6 +233,9 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 }
 
 func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, error) {
+	if request.incomingParent != nil && request.Inputs["analysis_only"] == true {
+		return complete(request, value.Map{"fork_ci": "analysis_only"}), nil
+	}
 	e := request.forkReview
 	if e == nil || e.check == nil || e.evidence == "" {
 		return Outcome{}, errors.New("fork CI approval requires controller-owned complete incoming-review evidence")

@@ -65,6 +65,9 @@ func explicitPublicationPayload(pr string, raw value.Map) (string, error) {
 }
 
 func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, error) {
+	if request.incomingParent != nil {
+		return r.incomingPublication(ctx, request)
+	}
 	if request.Inputs["publication"] == nil && request.Invocation.Skill == publishSkill {
 		return r.publishFeedback(ctx, request)
 	}

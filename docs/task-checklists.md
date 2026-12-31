@@ -459,3 +459,23 @@ Automatic stages retain the original Git pins after the author's branch
 moves. Alignment and impact need a captured PR body and head. Review
 mismatches require independent verification. A fix workflow consumes
 the required changes without posting a review.
+
+### Incoming review
+
+Configure at least one ordinary reviewer in `dk-pr-reviewers-run`. The shipped
+list is empty. Simplification runs alongside the selected reviewer stage and
+cannot satisfy ordinary coverage on its own. An unavailable required reviewer
+blocks the handoff. A clean discovery records verification as inapplicable.
+
+When candidates exist, the bundled sequential verification task uses the
+owner's `finding-verification` behavior and the original candidate evidence.
+The private result retains confirmed findings and uncertain IDs separately.
+A rejected finding leaves the active list only after a distinct native receipt
+supports the disposition. Confirmed and uncertain findings still block a clean
+fork CI approval.
+
+Set `analysis_only` in the workflow inputs to retain private results without
+posting a review, approving fork CI, approving the PR or merging it. CI
+observation still follows the configured finalizers. Posting confirmed findings
+requires current discussion and changed-line evidence. The private handoff
+alone cannot authorize dispatch.

@@ -37,6 +37,7 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+	incomingResults                  []Outcome
 	assessedCheck                    func(context.Context) error
 	incomingParent                   *config.Invocation
 	assessedTask                     value.Map
@@ -130,6 +131,7 @@ type Request struct {
 	integrationOwn            []integrationUse
 }
 type Outcome struct {
+	incomingProof         *incomingProof
 	ID                    string           `json:"id"`
 	Complete              bool             `json:"complete"`
 	State                 string           `json:"state,omitempty"`
@@ -422,6 +424,10 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			}
 		case "dk-workflows:dk-ci":
 			liveKind = "ci"
+		case postReviewSkill, publishSkill:
+			if request.incomingParent != nil {
+				liveKind = "readiness"
+			}
 		case incomingProvider:
 			liveKind = "alternatives"
 		case "dk-workflows:dk-pr-feedback-read":
@@ -1055,7 +1061,7 @@ func (e *Engine) planRound(ctx context.Context, request Request, ancestors []str
 	if request.Invocation.Skill == "dk-workflows:dk-pr-review" && e.BeginIncomingReview != nil {
 		for _, group := range finals {
 			for _, call := range group {
-				if call.Skill == "dk-workflows:dk-ci-approve" {
+				if call.Skill == "dk-workflows:dk-ci-approve" && request.Inputs["analysis_only"] != true {
 					approval, err = e.BeginIncomingReview(ctx, request)
 					if err != nil {
 						return Outcome{ID: request.ID}, err
@@ -1190,8 +1196,9 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					return
 				}
 				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, development: parent.development, controllerEvidence: parent.controllerEvidence}
-				if parent.Invocation.Skill == incomingOwner && call.Skill == incomingProvider {
-					child.incomingParent = &parent.Invocation
+				child.incomingParent = incomingChild(parent.Invocation, call)
+				if child.incomingParent != nil && call.Skill == postReviewSkill {
+					child.incomingResults = append(append([]Outcome{}, parent.incomingStart...), prior...)
 				}
 				child.selectedFinalizer = parent.selectedFinalizer && (selectedFinalizerSkill(call.Skill) || e.Handlers[call.Skill] != nil)
 				child.forkReview = parent.forkReview
@@ -1239,6 +1246,9 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					discovery := append(append([]Outcome{}, parent.incomingStart...), prior...)
 					o, rejected, err = e.verifyIncoming(integrateOutcomes(ctx, discovery), parent, child, discovery, ancestors)
 				} else if err == nil {
+					if child.incomingResults != nil {
+						selected = child.incomingResults
+					}
 					child = child.withControllerEvidence("previous", dependencyOutcomes(selected))
 					o, err = e.execute(integrateOutcomes(ctx, selected), child, ancestors)
 				}

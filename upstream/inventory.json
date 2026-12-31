@@ -733,15 +733,18 @@
     },
     {
       "acceptanceTests": [
-        "internal/tasks.TestNativeProofBindingAndIndependence"
+        "internal/tasks.TestNativeProofBindingAndIndependence",
+        "internal/workflow.TestIncomingExternalConflict"
       ],
       "goImplementation": [
-        "internal/tasks/native.go"
+        "internal/tasks/native.go",
+        "internal/workflow/external_review.go",
+        "internal/workflow/incoming_verification.go"
       ],
       "issue": 258,
       "kind": "runtime",
       "path": "runtime/native_review.py",
-      "scope": "Native contracts and execution evidence validation. External driver integrations remain.",
+      "scope": "Native receipts and scoped HTTPS reviewers with independent conflict verification and unavailable-provider gates. Live provider qualification remains open.",
       "source_sha256": "50d9a3a71860ff92a66a87c1af05534c2e711eed947b4a750931e67b04c3760e",
       "status": "partial",
       "symbols": [
@@ -2749,17 +2752,21 @@
         "internal/workflow.TestIncomingVerification",
         "internal/workflow.TestIncomingVerificationRole",
         "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview",
-        "internal/workflow.TestIncomingAlternativesHistory"
+        "internal/workflow.TestIncomingAlternativesHistory",
+        "internal/workflow.TestIncomingExternalConflict",
+        "internal/workflow.TestIncomingHandoff",
+        "internal/workflow.TestIncomingDefaultPlan"
       ],
       "defaults": "codex/skills/dk-pr-review/config.json",
       "goImplementation": [
         "internal/workflow/engine.go",
         "internal/workflow/incoming_verification.go",
         "internal/workflow/incoming_alternatives.go",
-        "internal/tasks/assessed_sdk.go"
+        "internal/tasks/assessed_sdk.go",
+        "internal/workflow/incoming_handoff.go"
       ],
       "issue": 258,
-      "scope": "Configured review stages and read-only independent verification of current candidates. Managed SDK alternatives share initial PR history. Publication handoffs remain open.",
+      "scope": "Configured review stages and read-only independent verification of current candidates. Managed SDK alternatives share initial PR history. Private disposition handoff and analysis-only review. Current discussion anchors and public dispatch remain separate.",
       "skill": "dk-workflows:dk-pr-review",
       "source_sha256": "434a05ff3cb62177db533abfebc769cbcf63101f592f50a25d1708eacf07df86",
       "status": "partial"
@@ -2795,7 +2802,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestReviewerRunPhasesAndDependencies"
+        "internal/workflow.TestReviewerRunPhasesAndDependencies",
+        "internal/workflow.TestIncomingExternalConflict"
       ],
       "defaults": "codex/skills/dk-pr-reviewers-run/config.json",
       "goImplementation": [
