@@ -78,3 +78,28 @@ Go observes the run attempt without sending again. The new attempt and every
 required check must pass before CI supplies completion or readiness evidence.
 Missing, cancelled, skipped required and unavailable checks never pass via
 flake classification.
+
+## Configured exceptions and retries
+
+The repository CI exception file replaces the user file, including when the
+repository list is empty. Classification rechecks both files and the Actions
+attempt before returning a result. The dk-ci setting
+`classification_timeout_seconds` bounds this lookup.
+
+A pipeline exception names the exact workflow path and optionally a job.
+It needs current job metadata. A test exception also needs the job, the
+exact test name, a complete test report and any configured signature.
+Every failure must be covered. A standalone observation can finish with
+`accepted_exceptions`, `raw_result: failure` and `ready: false`. Inspect the
+reason, source and fingerprint in the exception receipts. Required checks
+still have to pass. Fork runs have separate [approval rules](fork-ci-approval.md).
+
+An infrastructure retry needs a diagnosis for each failed job with its log
+reference and a reason the failure is transient and unrelated to the PR.
+The controller supplies the Git diff and commit series, then checks the
+capture again before dispatch. A missing diff or a patch over 128 KiB
+blocks this retry path. A single round can rerun one workflow.
+The owning fix policy can lower `ci_reruns_per_head` or
+`ci_repairs_per_cycle` to zero. Resuming the request preserves consumed
+attempts and the lowest retained limits. The managed repair loop also
+retains its overall ceiling of three rounds or fewer across heads.

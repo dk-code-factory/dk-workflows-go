@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -106,4 +107,49 @@ func projectExceptions(op value.Map, scope string, raw []byte) ([]byte, error) {
 	}
 	data, err := value.Canonical(value.Map{"schema_version": 1, "identity": domainIdentity(scope), "entries": entries})
 	return append(data, '\n'), err
+}
+
+// CIExceptions selects the whole repository file, even if empty. An absent
+// repository file inherits the user file. Both revisions govern freshness.
+func (l Loader) CIExceptions(repository string) (value.Map, error) {
+	if repository == "" {
+		return nil, errors.New("repository required for CI exception selection")
+	}
+	release, err := configlayout.Read(l.Locations, configlayout.Scopes(repository, "", "ci-exceptions")...)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	result := value.Map{"entries": []any{}, "configured": false, "source": nil, "file": nil}
+	sources := []any{}
+	for _, scope := range []string{repository, ""} {
+		path, err := l.domainPath("ci-exceptions", scope)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := domainBytes(path)
+		if err != nil {
+			return nil, err
+		}
+		source := value.Map{"path": path, "sha256": nil}
+		sources = append(sources, source)
+		if raw == nil {
+			continue
+		}
+		source["sha256"] = value.Hash(raw)
+		if result["configured"] == true {
+			continue
+		}
+		saved, err := domainValue("ci-exceptions", scope, raw)
+		if err != nil {
+			return nil, err
+		}
+		level := "repo"
+		if scope == "" {
+			level = "user"
+		}
+		result = value.Map{"entries": value.Obj(saved)["entries"], "configured": true, "source": level, "file": path}
+	}
+	result["sources"], result["fingerprint"] = sources, value.MustDigest(sources)
+	return result, nil
 }

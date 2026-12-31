@@ -442,7 +442,7 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 	}
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
 	if decision["result"] == "failure" {
-		call, cancel := context.WithTimeout(ctx, 45*time.Second)
+		call, cancel := context.WithTimeout(ctx, waitOptions.ClassificationTimeout)
 		verified, verifyErr := r.observeRoundFlakes(call, request, pin, result)
 		cancel()
 		if verified != nil {
@@ -454,6 +454,11 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 	}
 	if decision["result"] == "timeout" {
 		return Outcome{ID: request.ID, Report: decision}, errors.New("CI observation timed out")
+	}
+	// A standalone observation can complete with explicit exceptions while
+	// retaining the raw failure. Development readiness requires actual success.
+	if decision["result"] == "accepted_exceptions" && request.development == nil && request.ID != "" && request.ID == request.policyRoot {
+		return complete(request, value.Map{"ci": decision, "ready": false}), nil
 	}
 	if decision["result"] != "success" {
 		out := Outcome{ID: request.ID, Report: value.Merge(decision, value.Map{"ci": decision})}

@@ -47,7 +47,7 @@ func (r *Runtime) openCIObservation(request Request, p github.Pull) (*ci.Observa
 		extension = 0
 	}
 	observation, err := ci.Open(r.Locations, r.Directory, p.URL, p.Head, ci.Options{Timeout: time.Duration(value.Int(settings.Options["timeout_seconds"])) * time.Second, Extension: time.Duration(extension) * time.Second, RetryDenied: value.Bool(request.Inputs["retry_denied"])})
-	return observation, ci.WaitOptions{Poll: time.Duration(value.Int(settings.Options["poll_interval_seconds"])) * time.Second, NoChecksGrace: time.Duration(value.Int(settings.Options["no_checks_grace_seconds"])) * time.Second}, err
+	return observation, ci.WaitOptions{ClassificationTimeout: time.Duration(value.Int(settings.Options["classification_timeout_seconds"])) * time.Second, Poll: time.Duration(value.Int(settings.Options["poll_interval_seconds"])) * time.Second, NoChecksGrace: time.Duration(value.Int(settings.Options["no_checks_grace_seconds"])) * time.Second}, err
 }
 
 // requireCIRound gates implementation admission and each owned source effect.

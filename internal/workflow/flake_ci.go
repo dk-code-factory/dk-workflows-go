@@ -18,13 +18,17 @@ const ciFlakesSkill = "dk-workflows:dk-ci-flakes"
 const flakeMaxJobReads = 24
 
 func (r *Runtime) observeRoundFlakes(ctx context.Context, request Request, pin github.LifecyclePin, snapshot value.Map) (value.Map, error) {
+	exceptions, err := r.Engine.Config.CIExceptions(r.Repository)
+	if err != nil {
+		return nil, err
+	}
 	if !value.Equal(snapshot["round_version"], 1) {
 		store, err := r.decisionStore()
 		if err != nil {
 			return nil, err
 		}
 		records, err := store.CurrentFlakes(r.PR)
-		if err != nil || !slices.ContainsFunc(records, supportedFlakeScope) {
+		if err != nil || len(value.List(exceptions["entries"])) == 0 && !slices.ContainsFunc(records, supportedFlakeScope) {
 			return nil, err
 		}
 		initial := snapshot
@@ -33,7 +37,7 @@ func (r *Runtime) observeRoundFlakes(ctx context.Context, request Request, pin g
 			return nil, errors.Join(err, errors.New("current exact failed workflow attempt unavailable"))
 		}
 	}
-	verified, err := r.verifyRoundFlakes(ctx, pin.Pull, snapshot)
+	verified, err := r.classifyRound(ctx, pin.Pull, snapshot, exceptions)
 	if err != nil || verified == nil {
 		return nil, err
 	}
@@ -43,6 +47,10 @@ func (r *Runtime) observeRoundFlakes(ctx context.Context, request Request, pin g
 	}
 	if err := r.CheckBoundary(ctx, "ci", pin, request); err != nil {
 		return nil, err
+	}
+	current, err := r.Engine.Config.CIExceptions(r.Repository)
+	if err != nil || current["fingerprint"] != exceptions["fingerprint"] {
+		return nil, errors.Join(err, errors.New("CI exceptions changed during classification"))
 	}
 	return verified, nil
 }
@@ -115,6 +123,15 @@ func loadFailedFlakeJob(ctx context.Context, c *flakeCollector, check value.Map,
 }
 
 func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot value.Map) (value.Map, error) {
+	exceptions, err := r.Engine.Config.CIExceptions(r.Repository)
+	if err != nil {
+		return nil, err
+	}
+	return r.classifyRound(ctx, p, snapshot, exceptions)
+}
+
+func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, exceptions value.Map) (value.Map, error) {
+	configured := len(value.List(exceptions["entries"])) > 0
 	store, err := r.decisionStore()
 	if err != nil {
 		return nil, err
@@ -124,7 +141,7 @@ func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot
 		return nil, err
 	}
 	records = slices.DeleteFunc(records, func(k decisions.Knowledge) bool { return !supportedFlakeScope(k) })
-	if len(records) == 0 {
+	if len(records) == 0 && !configured {
 		return nil, nil
 	}
 	jobs, err := flakeRoundJobs(snapshot)
@@ -138,7 +155,7 @@ func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot
 				(len(proof.Revisions) == 0 || slices.Contains(proof.Revisions, p.Head))
 		})
 	}
-	if !slices.ContainsFunc(jobs, matchingCheck) {
+	if !configured && !slices.ContainsFunc(jobs, matchingCheck) {
 		return nil, nil
 	}
 	c, err := newFlakeCollector(r.API, r.Repository, flakeMaxJobReads)
@@ -153,8 +170,27 @@ func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot
 	evidence, entries, receipts := []any{}, []any{}, []any{}
 	unresolved := []any{}
 	for _, check := range jobs {
-		if !matchingCheck(check) {
+		candidate := func(workflow string) bool {
+			return slices.ContainsFunc(value.List(exceptions["entries"]), func(raw any) bool {
+				m := value.Obj(raw)
+				return (m["job"] == nil || m["job"] == check["name"]) && (workflow == "" || m["workflow"] == workflow)
+			})
+		}
+		if !candidate("") && !matchingCheck(check) {
 			continue // The classifier will reject this uncovered job.
+		}
+		if candidate("") {
+			job, err := github.AttemptJob(ctx, c.api, c.repo, value.Int(check["run_id"]), value.Int(check["attempt"]), value.Int(check["job_id"]))
+			if err != nil || job.Head != p.Head || !strings.EqualFold(job.HeadRepository, p.HeadRepository) || job.Job != check["name"] || !value.Equal(job.WorkflowID, check["workflow"]) || job.Conclusion != "failure" {
+				return nil, errors.Join(err, errors.New("exception job differs from failed check"))
+			}
+			if !candidate(job.Workflow) && !matchingCheck(check) {
+				continue
+			}
+			if ci.Excepted(exceptions, "pipeline", value.Map{"workflow": job.Workflow, "job": job.Job}) {
+				evidence = append(evidence, value.Map{"link": check["link"], "run_id": job.Run, "attempt": job.Attempt, "job_id": job.JobID, "workflow": job.Workflow, "job": job.Job, "status": "completed", "conclusion": job.Conclusion})
+				continue
+			}
 		}
 		job, err := loadFailedFlakeJob(ctx, c, check, p)
 		if err != nil {
@@ -175,6 +211,9 @@ func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot
 					return nil, errors.New("current named failures exceed the flake proof limit")
 				}
 				tests = append(tests, value.Map{"test": test.Test, "outcome": test.Outcome, "signature": test.Signature})
+				if ci.Excepted(exceptions, "test", value.Map{"workflow": job.Workflow, "job": job.Job, "test": test.Test, "signature": test.Signature}) {
+					continue
+				}
 				found, err := c.currentProof(ctx, store, catalog, records, job, flakeRunProof(job, step, digest), test)
 				if err != nil {
 					unresolved = append(unresolved, value.Map{"test": test.Test, "reason": err.Error()})
@@ -191,8 +230,11 @@ func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot
 		evidence = append(evidence, value.Map{"link": check["link"], "run_id": job.Run, "attempt": job.Attempt, "job_id": job.JobID,
 			"workflow": job.Workflow, "job": job.Job, "status": "completed", "conclusion": job.Conclusion, "steps": steps})
 	}
+	if len(evidence) == 0 {
+		return nil, nil
+	}
 	decision := ci.Evaluate(snapshot, value.Map{"repo": r.Repository, "head": p.Head, "checks": evidence},
-		value.Map{"checked_at": checkedAt, "entries": entries}, r.Repository, nil)
+		value.Map{"checked_at": checkedAt, "entries": entries}, r.Repository, exceptions)
 	decision["flake_checks"] = value.Map{"verified_at": checkedAt, "reverified": receipts, "unresolved": unresolved}
 	if decision["result"] == "known_flakes" {
 		decision["summary"] = "CI failed; every failed named test has current flake evidence"

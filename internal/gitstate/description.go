@@ -9,9 +9,8 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-// DescriptionEvidence reads the target template and complete PR diff from
-// physical objects. An uncommitted template cannot influence the assignment.
-func DescriptionEvidence(ctx context.Context, dir, target, head, configured string) (value.Map, error) {
+// ReviewChanges reads the complete PR delta from immutable Git objects.
+func ReviewChanges(ctx context.Context, dir, target, head string) (value.Map, error) {
 	g, err := inspection(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -26,7 +25,21 @@ func DescriptionEvidence(ctx context.Context, dir, target, head, configured stri
 	if err != nil {
 		return nil, err
 	}
-	result := value.Map{"series": series, "diff": patch, "template": nil}
+	return value.Map{"series": series, "diff": patch}, nil
+}
+
+// DescriptionEvidence also reads the template from the target commit.
+func DescriptionEvidence(ctx context.Context, dir, target, head, configured string) (value.Map, error) {
+	result, err := ReviewChanges(ctx, dir, target, head)
+	if err != nil {
+		return nil, err
+	}
+	g, err := inspection(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	target = value.String(value.Obj(result["series"])["target"])
+	result["template"] = nil
 	paths := []string{configured}
 	if configured == "" {
 		paths = []string{}

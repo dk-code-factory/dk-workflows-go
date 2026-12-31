@@ -80,3 +80,39 @@ func TestCIExceptionValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCIExceptionPrecedence(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	const repo = "github.com/o/r"
+	original, err := l.CIExceptions(repo)
+	if err != nil || original["configured"] != false {
+		t.Fatal(original, err)
+	}
+	user, _ := l.domainPath("ci-exceptions", "")
+	local, _ := l.domainPath("ci-exceptions", repo)
+	entry, err := exceptionEntry(value.Map{"kind": "pipeline", "workflow": ".github/workflows/test.yml", "job": nil, "test": nil, "signature": nil, "reason": "Skip job"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(user, value.Map{"schema_version": 1, "identity": "user", "entries": []any{entry}}); err != nil {
+		t.Fatal(err)
+	}
+	inherited, err := l.CIExceptions(repo)
+	if err != nil || inherited["source"] != "user" || len(value.List(inherited["entries"])) != 1 || original["fingerprint"] == inherited["fingerprint"] {
+		t.Fatal(inherited, err)
+	}
+	if err := storage.Write(local, value.Map{"schema_version": 1, "identity": "remote:" + repo, "entries": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := l.CIExceptions(repo)
+	if err != nil || empty["source"] != "repo" || len(value.List(empty["entries"])) != 0 || empty["fingerprint"] == inherited["fingerprint"] {
+		t.Fatal(empty, err)
+	}
+	if err := storage.Atomic(local, []byte("damaged")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.CIExceptions(repo); err == nil {
+		t.Fatal("inherited user exception after repository damage")
+	}
+}
