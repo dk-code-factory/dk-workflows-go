@@ -37,6 +37,7 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+	configurationOnly                bool      // private restriction for native configuration assessments
 	ciFailureRound                   value.Map // Go-only consumed failure head/attempt fence
 	ciDiagnosisContract              string
 	ciDiagnosisCurrentBlockers       bool
