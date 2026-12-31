@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 )
 
 type Server struct {
+	Log          *slog.Logger
 	PollInterval time.Duration
 	App          *github.App
 	Locations    storage.Locations
@@ -158,6 +160,15 @@ func (s *Server) resolve(ctx context.Context, sub submission) (scheduler.Spec, p
 
 func (s *Server) Handle(ctx context.Context, action string, args value.Map) (value.Map, error) {
 	switch action {
+	case "report":
+		if len(args) != 0 {
+			return nil, errors.New("unexpected report options")
+		}
+		report, err := s.Queue.Report(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return value.Map{"report": report}, nil
 	case "submit":
 		var sub submission
 		if err := decode(args, &sub); err != nil {
@@ -266,6 +277,17 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 		failure = "interrupted"
 	}
 	var in plugin.Input
+	var id, linked string
+	reason := "admission"
+	defer func() {
+		if state == "succeeded" {
+			reason = ""
+		}
+		s.record(c, id, in, linked, reason)
+		if s.Log != nil {
+			s.Log.Info("workflow stopped", "job", c.ID, "repository", c.Repository, "workflow", id, "state", state, "reason", reason)
+		}
+	}()
 	if err := decode(c.Spec.Input, &in); err != nil {
 		return failure
 	}
@@ -273,10 +295,12 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 	if err != nil || !value.Equal(spec, c.Spec) {
 		return failure
 	}
-	id, err := s.Queue.Reserve(ctx, c)
+	reason = "reservation"
+	id, err = s.Queue.Reserve(ctx, c)
 	if err != nil {
 		return "interrupted"
 	}
+	reason = "manager"
 	var prior pending
 	runCtx := servicepolicy.WithEffectCheck(gate.Bind(ctx), func(call context.Context) error { return prior.check(call) })
 	manager, err := plugin.New(runCtx, s.Locations, s.Runner)
@@ -292,17 +316,22 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 			state = "interrupted"
 		}
 	}()
-	_, linked, err := manager.ServiceRecord(ctx, id, in)
+	reason = "retained_attempt"
+	_, linked, err = manager.ServiceRecord(ctx, id, in)
 	if err != nil || activeAttempt(s.Locations, c.Repository, id, in, linked) != nil {
 		return "interrupted"
 	}
+	reason = "publication"
 	prior, err = outstanding(s.Locations, c.Repository, id, in, linked)
 	if err != nil {
 		return "interrupted"
 	}
+	reason = "launch"
 	if _, err := manager.RunReserved(runCtx, id, in, c.Admitted, func() error { return s.Queue.Bind(ctx, c, id) }); err != nil {
 		return "interrupted"
 	}
+	nextSample := time.Now()
+	reason = "wait"
 	for ctx.Err() == nil {
 		status, err := manager.Wait(runCtx, id, 10*time.Second)
 		if err != nil {
@@ -310,16 +339,23 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 		}
 		switch state := value.String(status["state"]); state {
 		case "running", "queued":
+			if time.Now().After(nextSample) {
+				s.observe(ctx, c, id, in, linked, "")
+				nextSample = time.Now().Add(time.Minute)
+			}
 			continue
 		case "succeeded", "blocked", "failed", "canceled":
+			reason = "reconciliation"
 			_, linked, err = manager.ServiceRecord(ctx, id, in)
 			if err != nil || activeAttempt(s.Locations, c.Repository, id, in, linked) != nil || prior.check(ctx) != nil {
 				return "interrupted"
 			}
+			reason = "publication"
 			fresh, err := outstanding(s.Locations, c.Repository, id, in, linked)
 			if err != nil || len(fresh.operations) != 0 {
 				return "interrupted"
 			}
+			reason = "workflow_" + state
 			return state
 		default:
 			return "interrupted"
@@ -350,6 +386,9 @@ func (s *Server) dispatch(ctx context.Context) error {
 		c, err := s.Queue.Claim(ctx)
 		if err == nil {
 			workers.Go(func() {
+				if s.Log != nil {
+					s.Log.Info("workflow claimed", "job", c.ID, "repository", c.Repository, "recovery", c.Recovering, "policy", c.Spec.Policy)
+				}
 				state := s.run(ctx, c)
 				end, stop := context.WithTimeout(context.Background(), 10*time.Second)
 				defer stop()

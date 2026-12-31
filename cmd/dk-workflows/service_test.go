@@ -147,6 +147,9 @@ func TestServiceClients(t *testing.T) {
 	if got := tool(3, "queue", value.Map{}); !value.Equal(got, cli("queue")) {
 		t.Fatal("queue", got)
 	}
+	if got := tool(5, "report", value.Map{}); !value.Equal(got, cli("report")) || value.Int(value.Obj(value.Obj(got["report"])["total"])["jobs_queued"]) != 1 {
+		t.Fatal("report", got)
+	}
 	if calls.Load() != 0 {
 		t.Fatal("paused dispatch")
 	}
