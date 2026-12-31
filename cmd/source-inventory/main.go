@@ -51,6 +51,15 @@ func run() error {
 	if !*candidate && commit != report["commit"] {
 		return errors.New("source differs from supported commit; use --candidate for a compatibility report")
 	}
+	if !*candidate {
+		changes, err := tasks.Git(context.Background(), *source, "status", "--porcelain", "--untracked-files=all", "--", ".codex-plugin/plugin.json", "runtime", "scripts", "codex/skills")
+		if err != nil {
+			return err
+		}
+		if len(changes) > 0 {
+			return errors.New("pinned inventory requires a clean upstream checkout")
+		}
+	}
 	previous := map[string]value.Map{}
 	for _, kind := range []string{"runtimeModules", "scriptModules"} {
 		for _, raw := range value.List(report[kind]) {
@@ -98,7 +107,8 @@ func run() error {
 			if directory == "scripts" {
 				kind = "entrypoint"
 			}
-			if strings.Contains(relative, "/tests/") || strings.HasPrefix(filepath.Base(path), "test_") {
+			// runtime/shared/test_evidence.py is a production report reader.
+			if strings.Contains(relative, "/tests/") {
 				kind = "test"
 			}
 			m := value.Map{"path": relative, "symbols": names, "source_sha256": value.Hash(b), "kind": kind, "status": "pending"}
@@ -146,6 +156,16 @@ func run() error {
 		skills = append(skills, annotate(identity, m, oldSkills[identity], coverage, *candidate))
 	}
 	report["skills"] = skills
+	if !*candidate {
+		manifest, err := os.ReadFile(filepath.Join(*source, ".codex-plugin", "plugin.json"))
+		if err != nil {
+			return err
+		}
+		plugin, err := value.Object(manifest)
+		if err != nil || !value.Text(plugin["version"]) || plugin["version"] != report["version"] {
+			return errors.New("upstream plugin version differs from the pinned inventory")
+		}
+	}
 	if *candidate && commit != report["commit"] {
 		report["supported_commit"] = report["commit"]
 		report["commit"] = commit
@@ -153,7 +173,7 @@ func run() error {
 		report["candidate"] = true
 	}
 	report["inventory_method"] = "Go reads source bytes and top-level symbol names; status is reviewed separately and does not certify semantic parity"
-	report["statusDefinitions"] = value.Map{"pending": "not ported or not verified", "partial": "only the described Go scope is implemented", "reference": "upstream test source used as a reference"}
+	report["statusDefinitions"] = value.Map{"pending": "not ported or not verified", "partial": "only the described Go scope is implemented", "reference": "upstream test or distribution-only tooling excluded from the Go runtime"}
 	if *output != "" {
 		b, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
@@ -171,10 +191,10 @@ func annotate(key string, item, old, coverage value.Map, candidate bool) value.M
 	reuse := coverage == nil
 	if candidate {
 		// Candidate reports carry forward only unchanged, reviewed sources.
-		reuse = old["source_sha256"] == item["source_sha256"]
+		reuse = old["source_sha256"] == item["source_sha256"] && old["kind"] == item["kind"]
 	}
 	if reuse {
-		for _, field := range []string{"status", "goImplementation", "scope"} {
+		for _, field := range []string{"status", "goImplementation", "scope", "acceptanceTests", "issue"} {
 			if v, ok := old[field]; ok {
 				item[field] = v
 			}

@@ -1,0 +1,132 @@
+package main
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// CI runs the referenced tests as part of the ordinary Go inventory. Check the
+// links separately so that a renamed or deleted test cannot silently remove it.
+func TestReviewedInventory(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "..")
+	report, err := storage.Read(filepath.Join(root, "upstream", "inventory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage, err := storage.Read(filepath.Join(root, "upstream", "coverage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"README.md", "FEATURES.md"} {
+		b, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil || !strings.Contains(string(b), value.String(report["commit"])) || !strings.Contains(string(b), value.String(report["version"])) {
+			t.Errorf("%s differs from pinned source", file)
+		}
+	}
+	tests := map[string]bool{}
+	files, err := filepath.Glob(filepath.Join(root, "internal", "*", "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range parsed.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") && fn.Type.Params.NumFields() == 1 {
+				tests["internal/"+filepath.Base(filepath.Dir(file))+"."+fn.Name.Name] = true
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, group := range []string{"runtimeModules", "scriptModules", "skills"} {
+		for _, raw := range value.List(report[group]) {
+			item := value.Obj(raw)
+			key := value.String(item["path"])
+			if group == "skills" {
+				key = value.String(item["skill"])
+				dir := filepath.Join(root, "upstream", filepath.Dir(value.String(item["defaults"])))
+				resource, err := tasks.Resource(dir)
+				if err != nil || value.MustDigest(resource) != item["source_sha256"] {
+					t.Errorf("%s bundled skill differs from inventory: %v", key, err)
+				}
+			}
+			if key == "" || seen[key] {
+				t.Fatalf("missing or duplicate identity %q", key)
+			}
+			seen[key] = true
+			if item["kind"] == "test" {
+				if item["status"] != "reference" || !strings.Contains(key, "/tests/") {
+					t.Errorf("invalid reference test %s", key)
+				}
+				continue
+			}
+			annotation := value.Obj(coverage[key])
+			if !value.Text(annotation["scope"]) {
+				t.Errorf("%s missing reviewed scope", key)
+			}
+			for _, field := range []string{"scope", "status", "issue", "acceptanceTests", "goImplementation"} {
+				if !value.Equal(item[field], annotation[field]) {
+					t.Errorf("%s stale %s", key, field)
+				}
+			}
+			delete(coverage, key)
+			switch item["status"] {
+			case "reference":
+				if group != "scriptModules" {
+					t.Errorf("unexpected runtime exclusion %s", key)
+				}
+				continue
+			case "pending":
+				if item["acceptanceTests"] != nil || item["goImplementation"] != nil {
+					t.Errorf("pending item claims coverage %s", key)
+				}
+			case "partial":
+				impl, refs := value.List(item["goImplementation"]), value.List(item["acceptanceTests"])
+				if len(impl) == 0 || len(refs) == 0 {
+					t.Errorf("%s missing code or tests", key)
+				}
+				for _, path := range impl {
+					name := value.String(path)
+					if _, err := os.Stat(filepath.Join(root, name)); err != nil || !filepath.IsLocal(name) || !strings.HasPrefix(name, "internal/") || strings.HasSuffix(name, "_test.go") {
+						t.Errorf("%s invalid implementation %s", key, name)
+					}
+				}
+				for _, name := range refs {
+					if !tests[value.String(name)] {
+						t.Errorf("%s missing test %s", key, name)
+					}
+				}
+			default:
+				t.Errorf("%s unknown coverage status", key)
+			}
+			if value.Int(item["issue"]) <= 0 {
+				t.Errorf("%s missing follow-up issue", key)
+			}
+		}
+	}
+	if len(coverage) != 0 {
+		t.Errorf("orphan coverage rows %v", coverage)
+	}
+}
+
+func TestCandidateDropsReclassifiedCoverage(t *testing.T) {
+	t.Parallel()
+	old := value.Map{"source_sha256": "same", "kind": "test", "status": "reference"}
+	row := value.Map{"source_sha256": "same", "kind": "runtime", "status": "pending"}
+	if got := annotate("runtime/shared/test_evidence.py", row, old, nil, true); got["status"] != "pending" {
+		t.Fatal(got)
+	}
+}

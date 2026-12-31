@@ -1,8 +1,16 @@
 # Compatibility inventory
 
-Baseline: [dk-code-factory/dk-workflows](https://github.com/dk-code-factory/dk-workflows/tree/3d9a6e7b6fc837082be3bbd295d23116ff7f71fa), version 5.12.3. The upstream deterministic runtime is Python; this counterpart implements its responsibilities in Go. `upstream/inventory.json` lists every runtime module and bundled skill; pending entries are not implemented parity claims.
+The baseline is [dk-workflows 5.17.1](https://github.com/dk-code-factory/dk-workflows/tree/b03a82cf6972ae2789c52f18257cb0dc6d22c0d6). The Go inventory reads upstream Python as data. The [rollout tracker](https://github.com/dk-code-factory/dk-workflows-go/issues/249) lists the follow-up issues.
 
-The inventory covers 77 runtime source files (including upstream test sources), 20 script entry points and 29 skill configurations. `upstream/coverage.json` records reviewed partial scopes and Go implementation paths. Reading top-level Python symbol names does not run Python and does not establish semantic parity.
+| Source | Partial | Pending | Reference |
+|---|---:|---:|---:|
+| Runtime and upstream tests | 52 | 13 | 12 |
+| Script entry points | 12 | 3 | 5 |
+| Skill configurations | 21 | 8 | 0 |
+
+Each partial entry in [coverage.json](upstream/coverage.json) names a Go implementation and representative executable tests for the stated scope. Pending entries identify behavior still to verify. Each partial or pending entry has an `issue` number in this repository. Reference entries cover upstream tests and distribution maintenance. The Go test suite checks the links and runs the named tests. Full behavioral parity remains open.
+
+For example, the 5.17.1 reply skill omits the heading for inline replies and retains attribution for top-level replies. The existing payload test checks source identity. [Issue #259](https://github.com/dk-code-factory/dk-workflows-go/issues/259) tracks the remaining formatting and discussion behavior.
 
 ## Current implementation status
 

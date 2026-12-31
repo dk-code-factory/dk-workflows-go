@@ -216,3 +216,21 @@ func TestResolveExistingRejectsDanglingLinksButAllowsMissingSuffixes(t *testing.
 		}
 	}
 }
+
+func TestXDGTaskStateRoot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	loc := Locations{Home: t.TempDir(), Env: func(key string) string {
+		if key == "XDG_STATE_HOME" {
+			return root
+		}
+		return ""
+	}}
+	if got, err := loc.Path("tasks"); err != nil || got != filepath.Join(root, "dk-workflows", "v2") {
+		t.Fatal(got, err)
+	}
+	root = "relative"
+	if _, err := loc.Path("tasks"); err == nil {
+		t.Fatal("relative XDG path accepted")
+	}
+}

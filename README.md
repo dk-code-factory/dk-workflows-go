@@ -536,7 +536,7 @@ Regular CI tests on Ubuntu x86-64. The release workflow adds native Ubuntu ARM64
 
 Weekly compatibility reports read upstream source as data; they do not execute its scripts or automatically upgrade the supported contract.
 
-The reference is pinned to upstream `3d9a6e7b6fc837082be3bbd295d23116ff7f71fa` (5.12.3). Refresh the inventory using Go:
+The reference is pinned to upstream `b03a82cf6972ae2789c52f18257cb0dc6d22c0d6` (5.17.1). Refresh the inventory using Go:
 
 ```sh
 go run ./cmd/source-inventory --source /path/to/pinned/upstream \
