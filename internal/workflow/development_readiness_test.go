@@ -185,9 +185,13 @@ func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
 		return append(previousChecks, checks...), runs, append(previousJobs, jobs...)
 	}
 	m := x.f.manager()
-	status, err = m.StatusContext(context.Background(), x.f.id)
+	status, err = m.StatusContext(ctx, x.f.id)
+	replayed, replayErr := m.LinkDevelopmentPR(ctx, x.f.id, "https://github.com/o/r/pull/9")
 	closeIssueAlternativeManager(t, m)
 	projected := iterationReport(status)
+	if replayErr != nil || !value.Equal(iterationReport(replayed), projected) {
+		t.Fatal("link and status disagree on same-head readiness", replayErr)
+	}
 	if err != nil || projected["ready"] != nil || projected["ready_at_completion"] != true || projected["observed_pr_draft"] != false {
 		t.Fatal("status conflated prior readiness with the current same-head pending attempt", projected, err)
 	}

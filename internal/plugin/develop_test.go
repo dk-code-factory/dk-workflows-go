@@ -1235,3 +1235,30 @@ func TestManualLinkCannotReviveStoppedInitialPublication(t *testing.T) {
 		t.Fatal("stopped publication claimed an unrelated PR", manifest, err)
 	}
 }
+
+func TestPublicReadinessUnavailable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	reads := 0
+	m := &Manager{GitHub: func(string, string) github.API {
+		return developmentAPI(func(context.Context, string, string, value.Map) (any, error) {
+			reads++
+			return nil, errors.New("offline")
+		})
+	}}
+	r := record{
+		State:         "succeeded",
+		Input:         Input{Development: &DevelopmentOptions{ManageReadiness: true}},
+		DevelopmentPR: &DevelopmentPR{Repository: "github.com/o/r", URL: "https://github.com/o/r/pull/9"},
+		Result:        value.Map{"complete": true, "report": value.Map{"ready": true}},
+	}
+	if v := m.public(ctx, r, false); v["result"] != nil || reads != 0 {
+		t.Fatal("summary exposed or observed retained result", v, reads)
+	}
+	result := value.Obj(m.public(ctx, r, true)["result"])
+	report := value.Obj(result["report"])
+	if reads == 0 || report["readiness_observation"] != "unavailable" || report["ready"] != nil ||
+		report["ready_at_completion"] != true || value.Obj(r.Result["report"])["ready"] != true {
+		t.Fatal("unavailable observation must preserve historical readiness", result, reads)
+	}
+}

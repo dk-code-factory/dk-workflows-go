@@ -640,8 +640,7 @@ func TestReadinessDuringContinuationIsHistorical(t *testing.T) {
 			t.Parallel()
 			original := value.Map{"complete": true, "report": value.Map{"ready": true, "readiness": value.Map{"receipt": value.Map{"head": "old"}}}}
 			r := record{State: state, Input: Input{Development: &DevelopmentOptions{ManageReadiness: true}}, DevelopmentPR: &DevelopmentPR{}, Result: original}
-			view := public(r, true)
-			(&Manager{}).observeDevelopmentReadyStatus(context.Background(), r, view)
+			view := (&Manager{}).public(context.Background(), r, true)
 			result := value.Obj(view["result"])
 			report := value.Obj(result["report"])
 			if result["complete"] != false || report["ready"] != nil || report["ready_at_completion"] != true || value.Obj(value.Obj(report["readiness"])["receipt"])["head"] != "old" {
@@ -809,7 +808,7 @@ func TestInitialAssociationSaveFailureKeepsPreviousRecord(t *testing.T) {
 	if err := m.retainInitialAssociation(j, linked, result); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := public(j.r, true)
+	snapshot := m.public(context.Background(), j.r, true)
 	initial["initial_publication_complete"] = false
 	stored := value.Obj(value.Obj(value.Obj(snapshot["result"])["report"])["initial_publication"])
 	if stored["initial_publication_complete"] != true || j.r.DevelopmentPR != linked {

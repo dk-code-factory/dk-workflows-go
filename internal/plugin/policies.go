@@ -159,21 +159,9 @@ func validateRetainedPolicyProjection(r record, state *policies.State) (*policie
 }
 
 func (m *Manager) policyPublic(ctx context.Context, r record, result bool) (value.Map, error) {
-	view := public(r, result)
-	if r.PolicyVersion == 1 {
-		state, err := m.retainedPolicies(ctx, r)
-		if err != nil {
-			return nil, err
-		}
-		view["decision_policies"] = value.Clone(state)
-		control, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
-		if err != nil {
-			return nil, err
-		}
-		view["decision_reports"] = value.Clone(policies.InspectReports(control, state))
+	view, err := m.publicStatus(ctx, r, runReadOptions{includeResult: result})
+	if unavailable, ok := err.(*policyStatusUnavailable); ok {
+		return nil, unavailable.cause
 	}
-	if err := m.developmentStatus(ctx, r, view, false); err != nil {
-		return nil, err
-	}
-	return view, nil
+	return view, err
 }
