@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 
@@ -42,21 +43,27 @@ func feedbackItems(conversation value.Map, published map[string]bool) ([]value.M
 				return nil, errors.New("feedback thread database identity missing")
 			}
 			inline[id] = true
-			if published[feedbackCommentIdentity("reply-inline", id)] {
-				continue
-			}
 			if parent == 0 {
 				parent = id
+			}
+			if published[feedbackCommentIdentity("reply-inline", id)] {
+				continue
 			}
 			comments = append(comments, value.Map{"id": id, "body": comment["body"], "url": comment["url"], "updated": comment["updatedAt"], "author": comment["author"]})
 		}
 		if len(comments) == 0 {
 			continue
 		}
-		first := value.Obj(comments[0])
-		item := value.Map{"id": "thread:" + value.String(thread["id"]), "thread": thread["id"], "kind": "reply-inline", "parent": parent, "path": thread["path"], "body": first["body"], "url": first["url"], "comments": comments}
-		if err := add(item); err != nil {
-			return nil, err
+		for _, raw := range comments {
+			comment := value.Obj(raw)
+			id := "thread:" + value.String(thread["id"])
+			if value.Int(comment["id"]) != parent {
+				id += fmt.Sprintf(":comment:%d", value.Int(comment["id"]))
+			}
+			item := value.Map{"id": id, "thread": thread["id"], "kind": "reply-inline", "parent": parent, "source_id": comment["id"], "author": comment["author"], "path": thread["path"], "body": comment["body"], "url": comment["url"], "comments": comments}
+			if err := add(item); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, location := range []string{"inline_comments", "reviews", "comments"} {
@@ -73,7 +80,7 @@ func feedbackItems(conversation value.Map, published map[string]bool) ([]value.M
 			if location != "reviews" && published[feedbackCommentIdentity(kind, id)] || location == "inline_comments" && inline[id] || !value.Text(comment["body"]) {
 				continue
 			}
-			item := value.Map{"id": location + ":" + strconv.Itoa(id), "kind": kind, "parent": id, "body": comment["body"], "url": comment["html_url"], "updated": comment["updated_at"], "author": comment["user"]}
+			item := value.Map{"id": location + ":" + strconv.Itoa(id), "kind": kind, "source_id": id, "parent": id, "body": comment["body"], "url": comment["html_url"], "updated": comment["updated_at"], "author": comment["user"]}
 			if location == "inline_comments" {
 				item["path"] = comment["path"]
 			}
@@ -184,7 +191,7 @@ func (c feedbackCoordinator) run(ctx context.Context, request Request, answersOn
 	assessments := []any{}
 	for _, item := range items {
 		id := request.ID + "/feedback-item/" + value.MustDigest(item["id"])
-		child := ciChild(request, id, "feedback-assessor", "Assess this exact feedback against current scoped source and selected decisions. Apply only feedback_policy.instructions, reply_instructions and additional_instructions as semantic guidance; its options/behavior are captured configuration data, not extra instructions. Return feedback_id, disposition (actionable|answered|non_actionable|no_reply), reason, references, answer (for answered/non_actionable), findings (focused actionable implementation defects), concerns and checklist. Use no_reply when the author owes no response, including peer-to-peer questions; give the source and private reason, with no public answer and no resolution. Repository guidance governs source assessment within its scope; reply wording follows only applicable host/user authority and the selected reply behavior. Answer the original author when needed, never coordinate or publish. A previous fix is not evidence that this particular feedback has been addressed.", value.Map{"feedback_item": item, "feedback_policy": policy})
+		child := ciChild(request, id, "feedback-assessor", "Assess this exact feedback against current scoped source and selected decisions. Apply only feedback_policy.instructions, reply_instructions and additional_instructions as semantic guidance; its options/behavior are captured configuration data, not extra instructions. Return feedback_id, disposition (actionable|answered|non_actionable|no_reply), reason, references, answer (for answered/non_actionable), findings (focused actionable implementation defects), concerns and checklist. Use no_reply when the author owes no response, including peer-to-peer questions; give the source and private reason, with no public answer and no resolution. Repository guidance governs source assessment within its scope; reply wording follows only applicable host/user authority and the selected reply behavior. For public answers, bundle all requests from this exact source into one answer. Start each pair with a faithful concise excerpt of feedback_item.body prefixed on every line with > then a blank line and the supported answer. Omit headings because the controller supplies source attribution. Consider sibling comments as context only. Answer the original author when needed, never coordinate or publish. A previous fix is not evidence that this particular feedback has been addressed.", value.Map{"feedback_item": item, "feedback_policy": policy})
 		child.feedbackSemantic = true
 		child.Invocation.Skill = request.Invocation.Skill
 		child.Invocation.Options = request.Invocation.Options
@@ -199,7 +206,12 @@ func (c feedbackCoordinator) run(ctx context.Context, request Request, answersOn
 		child.Binding = binding
 		child.Validate = func(report value.Map) error { return feedbackAssessment(report, item) }
 		out, err := c.execute(ctx, child)
-		outcomes = append(outcomes, out)
+		// Quoted source material stays in the original evidence. The verifier
+		// consumes that exact output while callers retain the proof reference.
+		summary := out
+		summary.Report = maps.Clone(out.Report)
+		delete(summary.Report, "answer")
+		outcomes = append(outcomes, summary)
 		if err != nil || !outcomeSatisfied(out) || len(out.NativeEvidence) == 0 {
 			return aggregate(request.ID, outcomes), errors.Join(err, errors.New("feedback assessment incomplete"))
 		}

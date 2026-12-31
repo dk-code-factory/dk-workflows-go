@@ -12,6 +12,14 @@ additional invocation instructions and resolved behavior. Complete behavior
 replacement suppresses the replaced reply prompt; reply-scoped prerequisites
 still apply, while repository wording instructions do not govern replies.
 
+Each inline comment keeps its own database ID, source URL and author. The
+thread root remains the routing parent for replies to later comments.
+The assessor quotes the original wording before each supported answer and
+bundles all answers for a single source. Go validates those excerpts and
+adds an attribution heading only for review bodies and top-level comments.
+A thread with an omitted answer stays open. Resolution follows successful
+publication of the answers for every assessed comment in that thread.
+
 Selected description, prose and commit assessments have their own current native
 output and verification. Independent verifiers receive the producer's captured
 invocation, effective options and resolved behavior matched to the original
