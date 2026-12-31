@@ -119,6 +119,9 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 	if err != nil {
 		return request, err
 	}
+	if r.PR != "" && standaloneDescription(request) {
+		return r.bindDescription(ctx, request)
+	}
 	return r.bindPublishedReview(ctx, request)
 }
 
@@ -147,6 +150,16 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 		out.Complete = false
 		out.State = "blocked"
 		return out, errors.Join(err, errors.New("selected repository setup changed before acceptance; needs-refresh"))
+	}
+	if r.PR != "" && standaloneDescription(request) && out.Complete {
+		current, err := r.descriptionInputs(ctx, request.Invocation.Options)
+		if err != nil || !value.Equal(current, request.Inputs["pr_description"]) {
+			return needsRefresh(request.ID, errors.Join(err, errors.New("description inputs changed")))
+		}
+		if err := validateDraft(current, out.Report); err != nil {
+			return needsRefresh(request.ID, err)
+		}
+		out.Report = value.Merge(out.Report, value.Map{"description_context": current["context"]})
 	}
 	return r.afterDecisionLeaf(ctx, request, out)
 }
@@ -355,6 +368,9 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	request, err = r.RefreshDecisionContext(ctx, request)
 	if err != nil {
 		return request, err
+	}
+	if r.PR != "" && standaloneDescription(request) {
+		return r.bindDescription(ctx, request)
 	}
 	return r.bindPublishedReview(ctx, request)
 }

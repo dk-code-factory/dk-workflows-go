@@ -22,3 +22,21 @@ The publisher checks the selection again before dispatch. Explicitly chosen
 recipients can be supplied directly without a selection digest. Both routes
 require existing permission and identity checks. Pending operations reconcile
 against their retained recipients, even when a reviewer has already responded.
+
+## Standalone descriptions
+
+Run the `dk-workflows:dk-pr-description` skill with a canonical open PR and
+a checkout containing its current head and target. The native assignment
+includes the published metadata, full UTF-8 diff, commit series, template
+from the target and effective drafting options. Use `template` for a specific
+repository-relative path. Automatic discovery searches common Markdown
+filenames under `.github`, the root and `docs`. Symlinks and missing explicit
+templates block drafting.
+
+Review the returned `fields` privately. The workflow checks enabled fields
+and protects published Decisions and unrelated Markdown hash-heading
+sections. Use the decision workflow for revisions to settled decisions.
+For an authorized standalone `edit-pr`, include `description_context` from
+the draft alongside the exact reviewed fields and revision pins. This
+detects title or body edits made between drafting and dispatch. Existing
+manual edit requests can still supply exact fields directly.

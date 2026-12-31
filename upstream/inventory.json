@@ -2750,14 +2750,20 @@
     },
     {
       "acceptanceTests": [
+        "internal/gitstate.TestDescriptionEvidence",
+        "internal/workflow.TestDescriptionDraft",
+        "internal/workflow.TestStandalonePublicationRetainsLostEdit",
         "internal/workflow.TestFeedbackFinalizersPreserveExternalDescriptionSections"
       ],
       "defaults": "codex/skills/dk-pr-description/config.json",
       "goImplementation": [
-        "internal/workflow/feedback_finalizers.go"
+        "internal/workflow/feedback_finalizers.go",
+        "internal/workflow/description.go",
+        "internal/gitstate/description.go",
+        "internal/workflow/general_publication.go"
       ],
       "issue": 261,
-      "scope": "Preservation of external description sections during refresh. Standalone description management remains open.",
+      "scope": "Standalone draft inputs, target templates, protected sections, metadata guards and verified feedback finalization.",
       "skill": "dk-workflows:dk-pr-description",
       "source_sha256": "3a0dc30e1e831fdece7da5f00aa978de5af154a2110dc4250d2dfbe29ffb53d0",
       "status": "partial"

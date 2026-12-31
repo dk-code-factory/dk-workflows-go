@@ -25,7 +25,10 @@ func explicitPublicationPayload(pr string, raw value.Map) (string, error) {
 	var specific []string
 	switch kind {
 	case "edit-pr":
-		specific = []string{"fields"}
+		specific = []string{"fields", "description_context"}
+		if d, ok := raw["description_context"]; ok && !value.Text(d) {
+			return "", errors.New("description context required")
+		}
 	case "reply-comment":
 		specific = []string{"body"}
 	case "reply-inline":
@@ -182,6 +185,9 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 			pin, err := r.ObserveBoundary(call, "publication")
 			if err != nil {
 				return err
+			}
+			if kind == "edit-pr" && !verified && a["description_context"] != nil && a["description_context"] != descriptionContext(pin.Pull) {
+				return errors.New("PR metadata changed after drafting")
 			}
 			if pin.Pull.Head != a["head"] || pin.Pull.Base != a["base"] || pin.Pull.BaseTip != a["target"] {
 				return errors.New("reviewed PR head, base or target changed before publication")
