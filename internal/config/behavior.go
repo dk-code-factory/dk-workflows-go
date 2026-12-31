@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -64,6 +65,11 @@ func validateBehavior(skill string, m value.Map) error {
 }
 
 func (l Loader) Behavior(skill, role, repository, upstream string, local, options value.Map) (Behavior, error) {
+	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	if layoutErr != nil {
+		return Behavior{}, layoutErr
+	}
+	defer releaseHistory()
 	skill = CanonicalSkill(skill)
 	if role == "" {
 		role = "default"
@@ -88,7 +94,7 @@ func (l Loader) Behavior(skill, role, repository, upstream string, local, option
 		scopes = append(scopes, repository)
 	}
 	for _, scope := range scopes {
-		raw, path, err := l.ReadScope(scope)
+		raw, path, err := l.readScope(scope)
 		if err != nil {
 			return result, err
 		}

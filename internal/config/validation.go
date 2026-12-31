@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -209,7 +210,12 @@ func DecodeValidationProfile(raw any) (*ValidationProfile, error) {
 }
 
 func (l Loader) Validation(repository, upstream string, invocation *ValidationOptions) (ValidationProfile, error) {
-	return l.validation(repository, upstream, invocation, l.ReadScope)
+	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	if layoutErr != nil {
+		return ValidationProfile{}, layoutErr
+	}
+	defer releaseHistory()
+	return l.validation(repository, upstream, invocation, l.readScope)
 }
 
 // validation uses the caller's per-resolution scope snapshot, never a cross-call cache.

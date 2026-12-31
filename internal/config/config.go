@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -178,6 +179,14 @@ func normalizeConfiguration(m value.Map) (value.Map, error) {
 	return m, nil
 }
 func (l Loader) ReadScope(repository string) (value.Map, string, error) {
+	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	if layoutErr != nil {
+		return nil, "", layoutErr
+	}
+	defer releaseHistory()
+	return l.readScope(repository)
+}
+func (l Loader) readScope(repository string) (value.Map, string, error) {
 	p, e := l.ScopePath(repository)
 	if e != nil {
 		return nil, p, e
@@ -216,6 +225,11 @@ func mergeOptions(base, layer value.Map) value.Map {
 	return m
 }
 func (l Loader) Effective(skill, repository, upstream string, options value.Map) (Effective, error) {
+	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	if layoutErr != nil {
+		return Effective{}, layoutErr
+	}
+	defer releaseHistory()
 	// Resolve each validated scope once for this call. Options, routes and the
 	// validation profile consume the same snapshot; later calls read fresh bytes.
 	type scopeSnapshot struct {
@@ -227,7 +241,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 		if snapshot, ok := snapshots[scope]; ok {
 			return snapshot.raw, snapshot.path, nil
 		}
-		raw, path, err := l.ReadScope(scope)
+		raw, path, err := l.readScope(scope)
 		if err == nil {
 			snapshots[scope] = scopeSnapshot{raw, path}
 		}

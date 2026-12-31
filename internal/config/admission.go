@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -132,6 +133,11 @@ func (l Loader) admit(ctx context.Context, a Admission, write func(string, any) 
 	if err != nil {
 		return nil, err
 	}
+	releaseHistory, err := configlayout.Write(ctx, l.Locations)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseHistory()
 	unlock, err := storage.Lock(ctx, path+".lock")
 	if err != nil {
 		return nil, err

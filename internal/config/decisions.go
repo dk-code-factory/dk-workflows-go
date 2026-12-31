@@ -3,10 +3,12 @@ package config
 import (
 	"context"
 	"errors"
-	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
-	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"os"
 	"path/filepath"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // ConfigureDecisionOptions admits one exact structured change, preserving all
@@ -26,6 +28,11 @@ func (l Loader) ConfigureDecisionOptions(ctx context.Context, repository, expect
 	if err != nil {
 		return nil, err
 	}
+	releaseHistory, err := configlayout.Write(ctx, l.Locations)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseHistory()
 	unlock, err := storage.Lock(ctx, path+".lock")
 	if err != nil {
 		return nil, err

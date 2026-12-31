@@ -235,3 +235,17 @@ from the checkout or PR into that same prerequisite admission and capture. Only
 missing SDK scopes are filled; supplied scopes, the loaded authority policy and
 the shared native backend and capacity remain unchanged. Resolved upstream context
 is transient and does not become catalog or settings state.
+
+## Shared configuration history
+
+Go supports the upstream 5.17.1 layout revision 1. Inspecting a fresh
+installation creates no request history. The first settings write takes
+`configuration-history.lock` in the task state directory before locking the
+selected settings file. Existing Go admission and decision histories keep their
+paths. Readers share the history lock and report contention during a write.
+
+An active upstream upgrade blocks settings and preference operations. Reconcile
+the named original request in the upstream configuration session before
+resuming. A newer layout, conflicting upgrade owners, or missing lock for
+upstream history requires restoring compatible state. Keep the original
+requests and receipts. Go does not execute future layout migrations.

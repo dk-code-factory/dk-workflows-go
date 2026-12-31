@@ -13,12 +13,14 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 type Store struct {
+	locations        storage.Locations
 	Path, Repository string
 	Defaults         []any
 }
@@ -37,7 +39,7 @@ func New(loc storage.Locations, checkout, repository string) (Store, error) {
 	if !(strings.HasPrefix(repository, "remote:") || strings.HasPrefix(repository, "path:")) || len(strings.SplitN(repository, ":", 2)[1]) == 0 {
 		return Store{}, errors.New("repository identity required")
 	}
-	return Store{path, repository, []any{"implementation", "review"}}, nil
+	return Store{loc, path, repository, []any{"implementation", "review"}}, nil
 }
 func keys(m value.Map, required []string, optional ...string) bool {
 	allowed := map[string]bool{}
@@ -181,6 +183,14 @@ func signature(m value.Map) string {
 	return value.MustDigest(copy)
 }
 func (s Store) Read() (value.Map, error) {
+	releaseHistory, layoutErr := configlayout.Read(s.locations)
+	if layoutErr != nil {
+		return nil, layoutErr
+	}
+	defer releaseHistory()
+	return s.read()
+}
+func (s Store) read() (value.Map, error) {
 	m, e := storage.Read(s.Path)
 	if errors.Is(e, os.ErrNotExist) {
 		return value.Map{"version": 1, "revision": 0, "records": []any{}}, nil
@@ -355,12 +365,17 @@ func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error
 	if !keys(proposal, []string{"repository", "revision", "changes"}, "context", "reused") || proposal["repository"] != s.Repository {
 		return nil, errors.New("prepared current-repository proposal required")
 	}
+	releaseHistory, e := configlayout.Write(ctx, s.locations)
+	if e != nil {
+		return nil, e
+	}
+	defer releaseHistory()
 	unlock, e := storage.Lock(ctx, strings.TrimSuffix(s.Path, ".json")+".lock")
 	if e != nil {
 		return nil, e
 	}
 	defer unlock()
-	m, e := s.Read()
+	m, e := s.read()
 	if e != nil {
 		return nil, e
 	}
