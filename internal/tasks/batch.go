@@ -1,0 +1,96 @@
+package tasks
+
+import (
+	"context"
+	"errors"
+	"sort"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// StartBatch admits distinct assignments in one manifest replacement.
+// Missing recoveries leave the corresponding claims untouched. Incorrect
+// explicit recovery IDs or any denial abort the whole admission.
+func (s *Store) StartBatch(ctx context.Context, captures []Capture, o StartOptions, recoveries value.Map) (value.Map, error) {
+	if len(captures) == 0 || o.Recover != "" || o.OnceIdentity != "" || o.Refresh || o.RefreshAttempt != "" {
+		return nil, errors.New("batch requires tasks and per-key recovery without controller flags")
+	}
+	keys := map[string]bool{}
+	for _, c := range captures {
+		if !value.Equal(c.Subject, s.Subject) || keys[c.Key] || c.Key == "" || value.MustDigest(c.Components) != c.Fingerprint {
+			return nil, errors.New("batch requires distinct current tasks for one subject")
+		}
+		keys[c.Key] = true
+	}
+	for key, id := range recoveries {
+		if !keys[key] || !value.Text(id) {
+			return nil, errors.New("batch recovery requires a claim ID for a selected task")
+		}
+	}
+	var reply value.Map
+	err := s.transaction(ctx, func(m value.Map) error {
+		entries := value.Obj(m["entries"])
+		for key, id := range recoveries {
+			if value.Obj(value.Obj(entries[key])["claim"])["id"] != id {
+				return errors.New("batch recovery id is not active")
+			}
+		}
+		owner, id, err := s.developmentBudgetOwner(m)
+		if err != nil {
+			return err
+		}
+		stage := func(original value.Map) error {
+			pending := []Capture{}
+			retain := func(c Capture) (value.Map, error) {
+				pending = append(pending, c)
+				return captureRefFor(c), nil
+			}
+			tasks := []any{}
+			for _, c := range captures {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				options := o
+				options.Recover = value.String(recoveries[c.Key])
+				charge := func() error {
+					if owner != nil {
+						return s.stageDevelopmentBudget(m, original, id, c, options)
+					}
+					return reserve(m, c, options)
+				}
+				row, err := s.stageStart(m, c, options, charge, retain)
+				if err != nil {
+					return err
+				}
+				row["key"], row["task"] = c.Key, value.Obj(c.Components["task"])["id"]
+				tasks = append(tasks, row)
+			}
+			for _, c := range pending {
+				if _, err := s.retainCapture(c); err != nil {
+					return err
+				}
+			}
+			active := []string{}
+			for key, raw := range entries {
+				if value.Obj(raw)["claim"] != nil {
+					active = append(active, key)
+				}
+			}
+			sort.Strings(active)
+			unfinished := []any{}
+			for _, key := range active {
+				unfinished = append(unfinished, value.Obj(entries[key])["claim"])
+			}
+			reply = value.Map{"tasks": tasks, "unfinished": unfinished, "manifest": s.Manifest()}
+			return nil
+		}
+		if owner == nil {
+			return stage(nil)
+		}
+		return owner.transaction(ctx, stage)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return reply, nil
+}

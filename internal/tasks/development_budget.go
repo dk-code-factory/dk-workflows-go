@@ -111,41 +111,7 @@ func (s *Store) reserveBudget(ctx context.Context, m value.Map, c Capture, o Sta
 	if owner == nil {
 		return reserve(m, c, o)
 	}
-	if o.Run != id {
-		return errors.New("development work must retain original budget run")
-	}
-	entry := value.Obj(value.Obj(m["entries"])[c.Key])
-	slot := value.MustDigest(value.Map{"subject": s.Subject, "task": c.Key, "attempt": len(value.List(entry["attempts"]))})
-	request := value.Map{"subject": s.Subject, "task": c.Key, "attempt": len(value.List(entry["attempts"])), "fingerprint": c.Fingerprint, "options": value.Clone(o)}
-	apply := func(original value.Map) error {
-		origin, err := developmentOrigin(m)
-		if err != nil {
-			return err
-		}
-		if !value.Equal(value.Obj(original["go_development_budget_links"])[id], value.Map{"subject": s.Subject, "repository": origin["repository"]}) {
-			return errors.New("original development budget provenance unavailable")
-		}
-		receipts := value.Obj(original["go_development_reservations"])
-		if _, exists := original["go_development_reservations"]; exists && receipts == nil {
-			return errors.New("damaged original budget reservations")
-		}
-		if old, exists := receipts[slot]; exists {
-			if !value.Equal(old, request) {
-				return errors.New("unreconciled original budget reservation changed")
-			}
-			return nil
-		}
-		if err := reserve(original, c, o); err != nil {
-			return err
-		}
-		if receipts == nil {
-			receipts = value.Map{}
-			original["go_development_reservations"] = receipts
-		}
-		receipts[slot] = request
-		original["go_development_reservation_count"] = len(receipts)
-		return nil
-	}
+	apply := func(original value.Map) error { return s.stageDevelopmentBudget(m, original, id, c, o) }
 	if !persist {
 		original, err := s.readDevelopmentBudget(owner, id)
 		if err != nil {
@@ -208,4 +174,41 @@ func (s *Store) checkDevelopmentBudget(m value.Map) error {
 	}
 	_, err = s.readDevelopmentBudget(owner, id)
 	return err
+}
+
+func (s *Store) stageDevelopmentBudget(m, original value.Map, id string, c Capture, o StartOptions) error {
+	if o.Run != id {
+		return errors.New("development work must retain original budget run")
+	}
+	entry := value.Obj(value.Obj(m["entries"])[c.Key])
+	slot := value.MustDigest(value.Map{"subject": s.Subject, "task": c.Key, "attempt": len(value.List(entry["attempts"]))})
+	request := value.Map{"subject": s.Subject, "task": c.Key, "attempt": len(value.List(entry["attempts"])), "fingerprint": c.Fingerprint, "options": value.Clone(o)}
+
+	origin, err := developmentOrigin(m)
+	if err != nil {
+		return err
+	}
+	if !value.Equal(value.Obj(original["go_development_budget_links"])[id], value.Map{"subject": s.Subject, "repository": origin["repository"]}) {
+		return errors.New("original development budget provenance unavailable")
+	}
+	receipts := value.Obj(original["go_development_reservations"])
+	if _, exists := original["go_development_reservations"]; exists && receipts == nil {
+		return errors.New("damaged original budget reservations")
+	}
+	if old, exists := receipts[slot]; exists {
+		if !value.Equal(old, request) {
+			return errors.New("unreconciled original budget reservation changed")
+		}
+		return nil
+	}
+	if err := reserve(original, c, o); err != nil {
+		return err
+	}
+	if receipts == nil {
+		receipts = value.Map{}
+		original["go_development_reservations"] = receipts
+	}
+	receipts[slot] = request
+	original["go_development_reservation_count"] = len(receipts)
+	return nil
 }

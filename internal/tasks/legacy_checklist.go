@@ -251,6 +251,18 @@ func (s *Store) SubmitChecklist(ctx context.Context, c Capture, claim, round str
 		if saved["claim"] != claim || saved["fingerprint"] != c.Fingerprint || !value.Equal(entry["components"], c.Components) || !value.Equal(contract, c.TaskContract) {
 			return errors.New("checklist requires original claim, current inputs and exact contract")
 		}
+		reply, err = s.commitChecklist(entry, state, round, original, report)
+		return err
+	})
+	return reply, err
+}
+
+func (s *Store) commitChecklist(entry value.Map, state taskChecks, round string, original []byte, report value.Map) (value.Map, error) {
+	var reply value.Map
+	gate, saved := state.gate, state.primary
+	contract := value.Obj(gate["contract"])
+	err := func() error {
+		var err error
 		if err = taskReport(contract, report); err != nil {
 			return err
 		}
@@ -301,7 +313,7 @@ func (s *Store) SubmitChecklist(ctx context.Context, c Capture, claim, round str
 			return nil
 		}
 		return fmt.Errorf("unknown checklist round %q", round)
-	})
+	}()
 	return reply, err
 }
 

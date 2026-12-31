@@ -124,6 +124,9 @@ func hasDerivedComparisonSchema(components, snapshot value.Map) bool {
 		components["go_external_review"] == nil && validComparisonPartCapture(components)
 }
 
+func captureRefFor(c Capture) value.Map {
+	return value.Map{"file": "capture-" + c.Fingerprint + ".json", "hash": c.Fingerprint}
+}
 func (s *Store) retainCapture(c Capture) (value.Map, error) {
 	raw, err := value.Canonical(c.Components)
 	if err != nil {
@@ -132,7 +135,7 @@ func (s *Store) retainCapture(c Capture) (value.Map, error) {
 	if value.Hash(raw) != c.Fingerprint {
 		return nil, errors.New("capture fingerprint differs from immutable bytes")
 	}
-	ref := value.Map{"file": "capture-" + c.Fingerprint + ".json", "hash": c.Fingerprint}
+	ref := captureRefFor(c)
 	path := filepath.Join(s.Root, "inputs", value.String(ref["file"]))
 	if old, err := os.ReadFile(path); err == nil {
 		if value.Hash(old) != c.Fingerprint {
