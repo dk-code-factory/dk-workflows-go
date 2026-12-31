@@ -305,3 +305,19 @@ Saving a null field masks that field at the selected scope. A reset preserves
 other roles, skill options outside the target, and unrelated JSON. The
 admission journal retains the removed values and reconciles interrupted
 writes before recording completion.
+
+## Clarifying an ambiguous request
+
+When the target, scope or preference is ambiguous, a blocked MCP request
+can return `result.report.configuration_question` with
+`purpose: "clarification"`. Ask the user the question in `summary`.
+Call `answer_workflow` with the same run ID, exact `question` and
+`governing` values, the original `statement`, and the relevant verbatim
+excerpt in `interpretation`. Omit `permit`. A clarification cannot
+authorize changes.
+
+Resume the same ID with `retry: true`. Each answered question and excerpt
+accompanies the original request on reassessment. The controller verifies
+the saved outcomes and rechecks the current settings. Further questions
+use new identifiers. Review any resulting proposal separately before
+approving it.

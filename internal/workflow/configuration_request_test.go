@@ -184,7 +184,7 @@ func TestConfigurationInspectionRetainsNativeReceipt(t *testing.T) {
 
 func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"approved", "stale", "interrupted", "reset"} {
+	for _, mode := range []string{"approved", "stale", "interrupted", "reset", "clarify"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeContinuationFixture(t)
 			calls := 0
@@ -219,9 +219,22 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 						return nil, err
 					}
 				}
-				w.Backend = leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
+				w.Backend = leafBackend(func(_ context.Context, native agents.Request) (agents.Response, error) {
 					calls++
 					report := completionFixtureReport(value.Map{"complete": true, "kind": "propose", "summary": "Change timeout", "scope": "user", "options": value.Map{"timeout_seconds": 77}, "findings": []any{}, "evidence": []any{"current"}})
+					if mode == "clarify" {
+						if calls > 1 && !strings.Contains(native.Prompt, "personal scope") {
+							return agents.Response{}, errors.New("lost first answer")
+						}
+						if calls > 2 && !strings.Contains(native.Prompt, "77 seconds") {
+							return agents.Response{}, errors.New("lost second answer")
+						}
+						if calls <= 2 {
+							report["kind"] = "clarify"
+							report["summary"] = []string{"Which scope?", "Which timeout?"}[calls-1]
+							delete(report, "options")
+						}
+					}
 					if mode == "reset" {
 						delete(report, "options")
 						report["reset"] = value.Map{"target": "options"}
@@ -241,6 +254,9 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			m := finalManager(t, f.loc, runner)
 			ctx := t.Context()
 			skill, ask := "dk-workflows:dk-ci", "Set my CI timeout to 77 seconds"
+			if mode == "clarify" {
+				ask = "Change the CI timeout"
+			}
 			if mode == "reset" {
 				skill, ask = "dk-workflows:dk-commit-message", "Reset my commit message options"
 			}
@@ -256,6 +272,39 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 				t.Fatal(row)
 			}
 			m = finalManager(t, f.loc, runner)
+			if mode == "clarify" {
+				for _, excerpt := range []string{"personal scope", "77 seconds"} {
+					if q["purpose"] != "clarification" {
+						t.Fatal(row)
+					}
+					clarification := policies.Answer{Question: value.String(q["question"]), Governing: value.String(q["governing"]), Statement: "I want " + excerpt, Interpretation: excerpt, Permit: true}
+					if _, err = m.Answer(ctx, id, clarification); err == nil {
+						t.Fatal("clarification accepted a permit")
+					}
+					clarification.Permit = false
+					for range 2 {
+						if _, err = m.Answer(ctx, id, clarification); err != nil {
+							t.Fatal(err)
+						}
+					}
+					clarification.Statement = "Use " + excerpt
+					if _, err = m.Answer(ctx, id, clarification); err == nil {
+						t.Fatal("replaced clarification")
+					}
+					finalClose(t, m)
+					m = finalManager(t, f.loc, runner)
+					if _, err = m.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
+						t.Fatal(err)
+					}
+					row = finalWait(t, m, id)
+					finalClose(t, m)
+					q = value.Obj(value.Obj(value.Obj(row["result"])["report"])["configuration_question"])
+					if row["state"] != "blocked" || q == nil || q["question"] == clarification.Question {
+						t.Fatal(row)
+					}
+					m = finalManager(t, f.loc, runner)
+				}
+			}
 			answer := policies.Answer{Question: value.String(q["question"]), Statement: "Yes, apply the proposed operation", Interpretation: "apply the proposed operation", Permit: true}
 			if _, err = m.Answer(ctx, id, answer); err == nil {
 				t.Fatal("missing governing digest accepted")
@@ -287,7 +336,11 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			row = finalWait(t, m, id)
 			finalClose(t, m)
 			after, err := storage.Read(path)
-			if err != nil || calls != 1 {
+			wantCalls := 1
+			if mode == "clarify" {
+				wantCalls = 3
+			}
+			if err != nil || calls != wantCalls {
 				t.Fatal(calls, err, row)
 			}
 			if mode == "stale" {
@@ -357,6 +410,71 @@ func TestConfigurationBehaviorProposal(t *testing.T) {
 			got, err := r.Engine.Config.Behavior("dk-workflows:dk-ci", "failure-diagnosis", r.Repository, "", nil, nil)
 			if err != nil || !strings.HasSuffix(got.Prompt, "\n\nCheck each log") {
 				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+func TestConfigurationTargetAndPreferenceClarifications(t *testing.T) {
+	t.Parallel()
+	for _, skill := range []string{"dk-workflows:dk-config", "dk-workflows:dk-preferences"} {
+		t.Run(skill, func(t *testing.T) {
+			f := newNativeContinuationFixture(t)
+			calls := 0
+			runner := func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
+				w, err := tasks.OpenWorkflow(f.loc, id, in.Directory)
+				if err != nil {
+					return nil, err
+				}
+				worker := workerFunc(func(_ context.Context, child Request) (Outcome, error) {
+					calls++
+					if calls == 1 {
+						return complete(child, value.Map{"kind": "clarify", "summary": "Which task?"}), nil
+					}
+					prior := value.List(child.Inputs["clarifications"])
+					if len(prior) != 1 || value.Obj(prior[0])["excerpt"] != "CI checks" || child.Inputs["original_ask"] != in.Request {
+						return Outcome{}, errors.New("missing clarification")
+					}
+					if child.Inputs["catalog"] != nil {
+						return complete(child, value.Map{"target_skill": "dk-workflows:dk-ci", "summary": "CI checks"}), nil
+					}
+					return complete(child, value.Map{"kind": "inspect", "summary": "Current settings"}), nil
+				})
+				e := &Engine{Config: f.loader, Lifecycle: w, Worker: worker, Repository: "github.com/o/r"}
+				runtime := Runtime{Engine: e, Locations: f.loc, Directory: f.directory, Repository: e.Repository}
+				runtime.Bind()
+				out, err := e.Execute(ctx, Request{ID: id, Invocation: config.Invocation{Skill: skill, Instructions: in.Request}, Inputs: in.Inputs})
+				return value.Obj(value.Clone(out)), err
+			}
+			ctx := t.Context()
+			m := finalManager(t, f.loc, runner)
+			row, err := m.Start(ctx, plugin.Input{Skill: skill, Request: "Explain my defaults", Directory: f.directory, PR: "https://github.com/o/r/pull/1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := value.String(row["id"])
+			row = finalWait(t, m, id)
+			finalClose(t, m)
+			q := value.Obj(value.Obj(value.Obj(row["result"])["report"])["configuration_question"])
+			if q["purpose"] != "clarification" {
+				t.Fatal(row)
+			}
+			m = finalManager(t, f.loc, runner)
+			answer := policies.Answer{Question: value.String(q["question"]), Governing: value.String(q["governing"]), Statement: "I meant CI checks", Interpretation: "CI checks"}
+			if _, err = m.Answer(ctx, id, answer); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = m.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
+				t.Fatal(err)
+			}
+			row = finalWait(t, m, id)
+			finalClose(t, m)
+			expected := 2
+			if skill == "dk-workflows:dk-config" {
+				expected = 3
+			}
+			if row["state"] != "succeeded" || calls != expected {
+				t.Fatal(row, calls)
 			}
 		})
 	}
