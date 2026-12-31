@@ -441,7 +441,40 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e != nil {
 				return e
 			}
-			return emit(out, s.Describe(c, value.Obj(value.Obj(m["entries"])[c.Key])))
+			description := s.Describe(c, value.Obj(value.Obj(m["entries"])[c.Key]))
+			if c.HookPhase != nil {
+				key := value.MustDigest(c.HookPhase["occurrence"])
+				if phase := value.Obj(value.Obj(m["hook_phases"])[key]); phase != nil {
+					description["hook_snapshot"] = value.MustDigest(phase)
+					if !value.Equal(phase, c.HookPhase) {
+						description["reusable"], description["reason"] = false, "hook_phase_changed"
+					}
+				}
+			}
+			return emit(out, description)
+		case "reconcile-hooks":
+			request, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			phase := value.Obj(request["phase"])
+			if phase == nil {
+				phase = c.HookPhase
+			}
+			reply, err := s.ReconcileHooks(ctx, phase, value.String(request["expected"]), value.String(request["reason"]))
+			if err != nil {
+				return err
+			}
+			return emit(out, reply)
+		case "invalidate":
+			request, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			if err = s.Invalidate(ctx, []string{c.Key}, value.String(request["reason"]), *recoverID); err != nil {
+				return err
+			}
+			return emit(out, value.Map{"invalidated": []any{c.Key}})
 		case "continue":
 			request, err := read(*inputPath)
 			if err != nil {
@@ -490,7 +523,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: capture|inspect|start|record|check|continue")
+			return errors.New("task subcommand: capture|inspect|start|record|check|continue|reconcile-hooks|invalidate")
 		}
 	case "preferences":
 		preferenceRepo := *repo

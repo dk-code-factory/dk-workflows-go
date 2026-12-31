@@ -101,6 +101,9 @@ func (s *Store) Read() (value.Map, error) {
 	if !value.Equal(m["contract"], Contract) || !value.Equal(m["subject"], s.Subject) || value.Obj(m["entries"]) == nil || value.Obj(m["runs"]) == nil {
 		return nil, errors.New("unsupported or damaged manifest; do not reset retained budgets")
 	}
+	if err := validateHooks(m); err != nil {
+		return nil, err
+	}
 	for _, raw := range value.Obj(m["runs"]) {
 		run := value.Obj(raw)
 		if run == nil || value.List(run["cycles"]) == nil {
@@ -150,6 +153,13 @@ func (s *Store) Read() (value.Map, error) {
 		if len(attempts) > 0 {
 			last := value.Obj(attempts[len(attempts)-1])
 			claim := value.Obj(entry["claim"])
+			if claim != nil {
+				for _, field := range []string{"hook_phase", "hook_snapshot", "go_checklist"} {
+					if !value.Equal(last[field], claim[field]) {
+						return nil, errors.New("active task obligation changed")
+					}
+				}
+			}
 			if last["status"] == "started" && claim == nil {
 				return nil, errors.New("unfinished native attempt lost its claim; preserve uncertain effects")
 			}
@@ -409,6 +419,17 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			entry = value.Map{"key": c.Key, "attempts": []any{}}
 			entries[c.Key] = entry
 		}
+		if err := bindHook(m, c, o); err != nil {
+			return err
+		}
+		if entry["claim"] != nil {
+			if err := verifyHook(m, entry, c); err != nil {
+				return err
+			}
+			if digest := value.Obj(entry["claim"])["go_checklist"]; digest != nil && digest != value.MustDigest(c.Checklist) {
+				return errors.New("active task requires its original managed checklist")
+			}
+		}
 		// New completion-only admission cannot bypass existing recovery gates.
 		if entry["invalidated"] != nil && (c.Checklist != nil || entry["go_completion"] != nil) {
 			return errors.New("invalidated task needs explicit reassessment; preserve original work")
@@ -546,7 +567,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			result = value.Merge(described, value.Map{"action": "reuse"})
 			return nil
 		}
-		if entry["claim"] == nil && entry["result"] != nil {
+		if entry["claim"] == nil && entry["result"] != nil && entry["invalidated"] == nil {
 			if err := s.retainAcceptance(entry); err != nil {
 				return err
 			}
@@ -573,7 +594,8 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			if len(attempts) == 0 {
 				return errors.New("damaged attempt history")
 			}
-			value.Obj(attempts[len(attempts)-1])["status"] = "interrupted"
+			last := value.Obj(attempts[len(attempts)-1])
+			last["status"], last["recovery"], last["finished"] = "interrupted", "explicit recovery by coordinating agent", float64(time.Now().UnixNano())/1e9
 			delete(entry, "claim")
 		} else if o.Recover != "" {
 			return errors.New("recovery id is not active")
@@ -593,6 +615,13 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			return err
 		}
 		claim := value.Map{"capture": captureRef, "id": ID(), "key": c.Key, "fingerprint": c.Fingerprint, "cacheable": c.Cacheable, "started": float64(time.Now().UnixNano()) / 1e9, "run": run, "cycle": cycle, "provenance": c.Provenance}
+		if c.HookPhase != nil {
+			claim["hook_phase"] = value.MustDigest(c.HookPhase["occurrence"])
+			claim["hook_snapshot"] = value.MustDigest(c.HookPhase)
+		}
+		if c.Checklist != nil {
+			claim["go_checklist"] = value.MustDigest(c.Checklist)
+		}
 		if o.OnceIdentity != "" {
 			entry["go_reviewer_phase"] = value.Map{"run": o.Run, "identity": o.OnceIdentity}
 		}
@@ -837,6 +866,12 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 	e := s.transaction(ctx, func(m value.Map) error {
 		entry := value.Obj(value.Obj(m["entries"])[c.Key])
 		claim := value.Obj(entry["claim"])
+		if err := verifyHook(m, entry, c); err != nil {
+			return err
+		}
+		if digest := claim["go_checklist"]; digest != nil && digest != value.MustDigest(c.Checklist) {
+			return errors.New("original managed checklist required to finish claim")
+		}
 		if err := bindManagedChecklist(entry, &c); err != nil {
 			return err
 		}

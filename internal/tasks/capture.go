@@ -272,6 +272,7 @@ type Capture struct {
 	Provenance   value.Map
 	Subject      value.Map
 	Cacheable    bool
+	HookPhase    value.Map `json:"HookPhase,omitempty"`
 	TaskContract value.Map `json:"TaskContract,omitempty"`
 	Checklist    value.Map // Completion contract; excluded from the primary fingerprint.
 }
@@ -365,6 +366,12 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	if _, err := processLimits(options["process_limits"]); err != nil {
 		return c, err
 	}
+	phase := value.Obj(options["hook_phase"])
+	if options["hook_phase"] != nil || options["cycle_hook"] != nil {
+		if _, err := hookKey(phase); err != nil {
+			return c, err
+		}
+	}
 	delete(options, "hook_phase")
 	components := value.Merge(subject, value.Map{"contract": Contract, "task": task, "skill": value.Map{"identity": skill["identity"], "resources": resources}, "instructions": instructions, "inputs": inputs, "options": options})
 	if policy := value.Obj(spec["instruction_policy"]); policy != nil {
@@ -376,7 +383,7 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	if review := value.Obj(spec["go_external_review"]); review != nil {
 		components["go_external_review"] = review
 	}
-	c = Capture{Key: Key(subject, value.String(task["id"]), value.String(skill["identity"]), options), Fingerprint: value.MustDigest(components), Components: components, Provenance: provenance, Subject: subject, Cacheable: cacheable}
+	c = Capture{HookPhase: phase, Key: Key(subject, value.String(task["id"]), value.String(skill["identity"]), options), Fingerprint: value.MustDigest(components), Components: components, Provenance: provenance, Subject: subject, Cacheable: cacheable}
 	_, custom := spec["checklist"]
 	_, required := spec["required"]
 	if custom || required {

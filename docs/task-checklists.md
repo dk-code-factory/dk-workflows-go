@@ -74,3 +74,36 @@ Use the original request ID for retries. The same grant can be replayed
 without adding cycles twice. A grant adds one to five cycles (default five)
 and leaves claims, completed results and CI and retry spending unchanged.
 A linked development PR shares the original repository's allowance.
+
+## Interrupted hooks
+
+A hook task carries its position in `options.cycle_hook` and the selected
+list in `options.hook_phase`. Start it with the original `--run`. The
+occurrence already identifies the cycle. The hook consumes no review or
+CI allowance.
+
+If a worker stops, verify its effects before using `task start --recover ID`
+with the original assignment. To retire an ordinary claim without starting
+another worker, use `task invalidate --spec task.json --recover ID --input reason.json`.
+The reason file needs a nonempty `reason` string. Omit the recovery ID for
+a settled task. Managed work and checklists keep their own recovery paths.
+
+Changing a hook list requires reconciliation. Inspect the existing phase with
+`task inspect --spec task.json` and resolve any active claims. Then run
+`task reconcile-hooks --spec task.json --input change.json`. Supply the
+observed `hook_snapshot` as `expected`, the reason for the change, and the
+replacement phase. For example, removing all hooks uses an empty list.
+
+```json
+{
+  "expected": "<observed snapshot digest>",
+  "reason": "Checked prior effects and removed the remaining hooks.",
+  "phase": {
+    "occurrence": {"process": "pr-fix", "run": "run", "cycle": "one", "phase": "before_cycle"},
+    "hooks": []
+  }
+}
+```
+
+A changed snapshot or active hook blocks the update. Unchanged completed
+positions can still be reused after reconciliation.

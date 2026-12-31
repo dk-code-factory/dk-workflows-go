@@ -58,7 +58,7 @@ func TestTaskStartFreshFlagReachesRetainedStore(t *testing.T) {
 	}
 }
 
-func taskCLI(t *testing.T, options value.Map) func(string, ...string) value.Map {
+func taskCLI(t *testing.T, options value.Map, checks bool) func(string, ...string) value.Map {
 	t.Helper()
 	loc := storage.Locations{Home: t.TempDir()}
 	dir := t.TempDir()
@@ -66,7 +66,10 @@ func taskCLI(t *testing.T, options value.Map) func(string, ...string) value.Map 
 	if err := storage.Atomic(resource, []byte("Inspect pinned input")); err != nil {
 		t.Fatal(err)
 	}
-	spec := value.Map{"repository": "github.com/o/r", "pr": "https://github.com/o/r/pull/1", "task": value.Map{"id": "inspect-input", "instructions": "Inspect supplied input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": options, "cacheable": true, "governing_inputs_complete": true, "checklist": value.Map{}}
+	spec := value.Map{"repository": "github.com/o/r", "pr": "https://github.com/o/r/pull/1", "task": value.Map{"id": "inspect-input", "instructions": "Inspect supplied input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": options, "cacheable": true, "governing_inputs_complete": true}
+	if checks {
+		spec["checklist"] = value.Map{}
+	}
 	path := filepath.Join(dir, "spec.json")
 	if err := storage.Write(path, spec); err != nil {
 		t.Fatal(err)
@@ -89,7 +92,7 @@ func taskCLI(t *testing.T, options value.Map) func(string, ...string) value.Map 
 
 func TestTaskChecklistCLI(t *testing.T) {
 	t.Parallel()
-	call := taskCLI(t, value.Map{})
+	call := taskCLI(t, value.Map{}, true)
 	started := call("start")
 	claim := value.String(value.Obj(started["claim"])["id"])
 	input := filepath.Join(t.TempDir(), "input.json")
@@ -115,7 +118,7 @@ func TestTaskChecklistCLI(t *testing.T) {
 
 func TestTaskBudgetCLI(t *testing.T) {
 	t.Parallel()
-	call := taskCLI(t, value.Map{"process_limits": value.Map{"review_cycles": 1}})
+	call := taskCLI(t, value.Map{"process_limits": value.Map{"review_cycles": 1}}, false)
 	start := call("start", "--run", "review", "--cycle", "one")
 	input := filepath.Join(t.TempDir(), "continuation.json")
 	if err := storage.Write(input, value.Map{"authorization": "Allow one additional cycle", "request_id": "msg-101", "source": "chat", "cycles": 1}); err != nil {
@@ -130,5 +133,32 @@ func TestTaskBudgetCLI(t *testing.T) {
 	current := call("start", "--run", "review", "--cycle", "one")
 	if current["action"] != "recover_required" || !value.Equal(start["claim"], current["unfinished"]) {
 		t.Fatal(current)
+	}
+}
+
+func TestTaskHookCLI(t *testing.T) {
+	t.Parallel()
+	occurrence := value.Map{"run": "run", "phase": "before_cycle", "cycle": "one", "process": "pr-fix"}
+	phase := value.Map{"occurrence": occurrence, "hooks": []any{"audit"}}
+	call := taskCLI(t, value.Map{"hook_phase": phase, "cycle_hook": value.Merge(occurrence, value.Map{"index": 0})}, false)
+	start := call("start", "--run", "run")
+	claim := value.String(value.Obj(start["claim"])["id"])
+	snapshot := value.String(call("inspect")["hook_snapshot"])
+	if snapshot != value.MustDigest(phase) {
+		t.Fatal(snapshot)
+	}
+	request := filepath.Join(t.TempDir(), "recovery.json")
+	if err := storage.Write(request, value.Map{"reason": "Confirmed stopped hook and reconciled output"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := call("invalidate", "--recover", claim, "--input", request); len(value.List(got["invalidated"])) != 1 {
+		t.Fatal(got)
+	}
+	empty := value.Merge(phase, value.Map{"hooks": []any{}})
+	if err := storage.Write(request, value.Map{"phase": empty, "expected": snapshot, "reason": "Removed hook"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := call("reconcile-hooks", "--input", request); got["snapshot"] != value.MustDigest(empty) {
+		t.Fatal(got)
 	}
 }
