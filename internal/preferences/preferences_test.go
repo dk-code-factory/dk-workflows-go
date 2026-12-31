@@ -2,6 +2,9 @@ package preferences
 
 import (
 	"context"
+	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -100,6 +103,95 @@ func TestGlobLeadingCaretIsLiteral(t *testing.T) {
 	for name, want := range map[string]bool{"^.go": true, "a.go": true, "b.go": false, `\.go`: false} {
 		if got := Matches(selector, name); got != want {
 			t.Errorf("glob matched %q = %t, want %t", name, got, want)
+		}
+	}
+}
+
+// Port the admission and selection cases from the pinned tests/test_preferences.py.
+func TestPreferenceCommitRevalidatesMetadata(t *testing.T) {
+	t.Parallel()
+	s, err := New(storage.Locations{Home: t.TempDir()}, "", "remote:github.com/o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := s.Prepare(value.Map{"upsert": []any{pref("one")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []any{nil, false, "one", []any{nil}, []any{value.Map{"id": "one"}}, []any{value.Map{"proposed_id": "two", "id": false}}, []any{value.Map{"proposed_id": "", "id": "one"}}, []any{value.Map{"proposed_id": "two", "id": "one", "extra": "ignored"}}} {
+		proposal["reused"] = bad
+		if _, err = s.Commit(t.Context(), proposal); err == nil {
+			t.Fatalf("accepted malformed reuse metadata %#v", bad)
+		}
+		if _, err = os.Stat(s.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("invalid proposal touched catalog: %v", err)
+		}
+	}
+	delete(proposal, "reused")
+	if _, err = s.Commit(t.Context(), proposal); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreferenceScopesAndRenames(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	s, err := New(loc, "", "remote:github.com/owner/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := New(loc, "", "remote:github.com/owner/other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Defaults = []any{"review"}
+	personal := pref("personal")
+	personal["scope"] = value.Map{"include": []any{value.Map{"type": "directory", "path": "tests"}}, "exclude": []any{value.Map{"type": "directory", "path": "tests/generated"}}}
+	repo := pref("repo")
+	repo["owner"] = value.Map{"type": "repo", "repository": s.Repository}
+	repo["scope"] = value.Map{"include": []any{value.Map{"type": "file", "path": "old/name.py"}}}
+	proposal, err := s.Prepare(value.Map{"upsert": []any{personal, repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Commit(t.Context(), proposal); err != nil {
+		t.Fatal(err)
+	}
+	s.Defaults = []any{"implementation"}
+	repo["prompt"] = "Check old API compatibility."
+	proposal, err = s.Prepare(value.Map{"upsert": []any{repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Commit(t.Context(), proposal); err != nil {
+		t.Fatal(err)
+	}
+	paths := []any{"tests/a.py", "tests/generated/a.py", "Tests/b.py", value.Map{"old_path": "old/name.py", "new_path": "new/name.py"}}
+	for _, tc := range []struct {
+		store    Store
+		mode     string
+		expected []any
+	}{{s, "review", []any{"tests/a.py", "old/name.py"}}, {other, "review", []any{"tests/a.py"}}, {s, "implementation", []any{}}} {
+		result, err := tc.store.Resolve(tc.mode, paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected := []any{}
+		for _, r := range value.List(result["records"]) {
+			selected = append(selected, value.List(value.Obj(r)["paths"])...)
+		}
+		if !value.Equal(selected, tc.expected) {
+			t.Fatal(tc.mode, result)
+		}
+	}
+}
+
+func TestPreferenceDeepGlob(t *testing.T) {
+	t.Parallel()
+	path := strings.Repeat("a/", 1100) + "file.py"
+	for pattern, want := range map[string]bool{"**/file.py": true, "**/missing.py": false, "**/a/**/file.py": true, "**/**/FILE.py": false} {
+		if Matches(value.Map{"type": "glob", "path": pattern}, path) != want {
+			t.Error(pattern)
 		}
 	}
 }
