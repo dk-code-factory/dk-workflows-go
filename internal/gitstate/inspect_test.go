@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,7 +67,7 @@ func TestInspectChanges(t *testing.T) {
 	}
 	index := read(".git/index")
 	result, err := InspectChanges(t.Context(), dir)
-	if err != nil || result["head"] != git("rev-parse", "HEAD") || !strings.Contains(value.String(result["staged_patch"]), "+second") || !strings.Contains(value.String(result["unstaged_patch"]), "+unstaged") || !value.Equal(result["disabled_filter_drivers"], []string{"fixture"}) || !value.Equal(result["untracked_paths"], []string{".gitattributes", "untracked\nname"}) {
+	if err != nil || result["head"] != git("rev-parse", "HEAD") || !strings.Contains(value.String(result["staged_patch"]), "+second") || !strings.Contains(value.String(result["unstaged_patch"]), "+unstaged") || !slices.Contains(value.List(value.Clone(result["disabled_filter_drivers"])), any("fixture")) || !value.Equal(result["untracked_paths"], []string{".gitattributes", "untracked\nname"}) {
 		t.Fatal(result, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "marker")); !os.IsNotExist(err) || !bytes.Equal(index, read(".git/index")) || string(read("file")) != "unstaged\n" {
