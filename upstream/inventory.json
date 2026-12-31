@@ -1,12 +1,16 @@
 {
-  "commit": "3d9a6e7b6fc837082be3bbd295d23116ff7f71fa",
+  "commit": "b03a82cf6972ae2789c52f18257cb0dc6d22c0d6",
   "inventory_method": "Go reads source bytes and top-level symbol names; status is reviewed separately and does not certify semantic parity",
   "repository": "https://github.com/dk-code-factory/dk-workflows",
   "runtimeModules": [
     {
+      "acceptanceTests": [
+        "internal/alternatives.TestHardSelectionRulesCannotBeOverriddenByConfidence"
+      ],
       "goImplementation": [
         "internal/alternatives/scoring.go"
       ],
+      "issue": 257,
       "kind": "runtime",
       "path": "runtime/alternatives.py",
       "scope": "Rubrics, evidence, comparison arithmetic, selection and stage report validation. Publication, document rendering and legacy history gates remain.",
@@ -51,9 +55,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestLegacyAlternativeOptionsAndConflicts"
+      ],
       "goImplementation": [
         "internal/config/compat.go"
       ],
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/alternatives_compat.py",
       "scope": "Read aliases, conflicting legacy settings and options. Historical definition migration remains.",
@@ -72,10 +80,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence"
+      ],
+      "goImplementation": [
+        "internal/workflow/develop.go"
+      ],
+      "issue": 257,
       "kind": "runtime",
       "path": "runtime/alternatives_history.py",
+      "scope": "Managed issue alternatives retain scoped choices and proof across restart. Legacy history and general handoffs remain open.",
       "source_sha256": "f0c3a4c0c07d5d6bcb2a37e4c101fcfc4442e09e8ead3e7ee8b955277d755069",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "definition_valid",
         "request",
@@ -91,12 +107,17 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
+        "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart"
+      ],
       "goImplementation": [
         "internal/alternatives/assessment.go",
         "internal/alternatives/gate.go",
         "internal/workflow/develop.go",
         "internal/plugin/develop.go"
       ],
+      "issue": 257,
       "kind": "runtime",
       "path": "runtime/assessment_alternatives.py",
       "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. The full PR alternatives and legacy history contracts remain partial.",
@@ -124,10 +145,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestScopedBehaviorReplacementAppendAndNullReset"
+      ],
       "goImplementation": [
         "internal/config/behavior.go",
         "internal/workflow/assets.go"
       ],
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/behavior.py",
       "scope": "Read scoped role overrides/appends and native filesystem assignment assets. Behavior editing/admission remains.",
@@ -148,10 +173,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestCompletionMissingItemBlocksDependentsAndOnlyChecksPrimaryOnResume"
+      ],
+      "goImplementation": [
+        "internal/workflow/completion.go"
+      ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/checklists.py",
+      "scope": "Managed completion checks block missing items and reuse primary work. Legacy formats remain open.",
       "source_sha256": "d06db1c85e5f05862fc14a670336e2b376b72290346e2991b765caeee4e40dcf",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "contract",
         "attach",
@@ -167,10 +200,19 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestCommitPolicyRules"
+      ],
+      "goImplementation": [
+        "internal/gitstate/commit_policy.go",
+        "internal/workflow/commit_preparation.go"
+      ],
+      "issue": 260,
       "kind": "runtime",
       "path": "runtime/commit_policy.py",
+      "scope": "Commit policy rules. Full provider handoff remains open.",
       "source_sha256": "3bc18bcc5b1f3483d92f44b03a857d83bd9bb23d3b1b41d6cf5b83d3bee459d6",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "validate",
         "provider",
@@ -183,10 +225,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
+      ],
+      "goImplementation": [
+        "internal/config/config.go"
+      ],
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/config.py",
+      "scope": "Scoped reads and precedence for configured plans. Full upstream settings edits remain open.",
       "source_sha256": "cafd5745c595955dfbd31a37576419ae8efb9667c988e8016e156789247151d7",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "finalizer_groups",
         "validate",
@@ -206,8 +256,10 @@
       ]
     },
     {
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_adapters.py",
+      "scope": "Verify adapter normalization, domain migrations and upgrade compatibility.",
       "source_sha256": "cdef68f802b3bfa38e28edb59bb6c119eb8f8938d33fe8cefbfe68f3b3bdd612",
       "status": "pending",
       "symbols": [
@@ -230,10 +282,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart"
+      ],
+      "goImplementation": [
+        "internal/config/admission.go"
+      ],
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_requests.py",
+      "scope": "Structured configuration admission and history. Natural language intake remains open.",
       "source_sha256": "3092387b611d92ca5f2eb8776d889bb54ccc2df548b0f9d96cf290b3090ad442",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "fingerprint",
         "digest",
@@ -248,8 +308,10 @@
       ]
     },
     {
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_upgrades.py",
+      "scope": "Verify adapter normalization, domain migrations and upgrade compatibility.",
       "source_sha256": "d771154ab0c18b8558fe033315e7d8e4cbd605c13bd326b814201dea71a9e7e1",
       "status": "pending",
       "symbols": [
@@ -274,15 +336,26 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing"
+      ],
+      "goImplementation": [
+        "internal/workflow/ci_repair.go"
+      ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/ci_retry.py",
+      "scope": "Managed rerun observes actual attempts without editing. Remaining retry policies need verification.",
       "source_sha256": "fed6800788e9efc906554bfe5acde3579f29686f09c987b609d801ac8240fef1",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/ci.TestWaitUsesRetainedTimeAndOnlyOneExtension"
+      ],
       "goImplementation": [
         "internal/ci/wait.go",
         "internal/workflow/handlers.go",
@@ -293,6 +366,7 @@
         "internal/github/rounds.go",
         "internal/github/required_checks.go"
       ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/ci_wait.py",
       "scope": "Single-owner exact-head and latest-attempt polling with retained deadlines, protected checks and no-check grace. Managed development diagnoses terminal failures and dispatches bounded repairs or reruns, then observes the resulting published head and attempt. Revalidates registered issue-backed Go flake evidence before authorized reruns.",
@@ -307,9 +381,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFlakeDiscoveryRestoresSupportedScope"
+      ],
       "goImplementation": [
         "internal/workflow/flake_entry.go"
       ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/flaky_tests.py",
       "scope": "Bounded issue-linked collection, exact PR failure inspection, and offline saved status through the Go controller. The CLI and legacy registry layout differ.",
@@ -320,10 +398,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFeedbackRejectsLifecycleChangesDuringPagination"
+      ],
       "goImplementation": [
         "internal/github/client.go",
         "internal/workflow/handlers.go"
       ],
+      "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/fetch_pr_conversation.py",
       "scope": "Full REST comments/reviews/inline collection with pinned PR snapshots. Finding/edit histories remain.",
@@ -339,9 +421,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/github.TestThreadsReadEveryCommentPageAndRejectChangedHead"
+      ],
       "goImplementation": [
         "internal/github/threads.go"
       ],
+      "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/fetch_unresolved_review_threads.py",
       "scope": "Complete nested thread/comment pagination and resolution/outdated state. Native CLI output shape differs.",
@@ -376,8 +462,10 @@
       ]
     },
     {
+      "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_anchors.py",
+      "scope": "Verify finding anchors and follow-up history across edits and commits.",
       "source_sha256": "37c94e87ef258361e340dfbc917713a378190267e71eab48626e943a880386b4",
       "status": "pending",
       "symbols": [
@@ -397,8 +485,10 @@
       ]
     },
     {
+      "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_followups.py",
+      "scope": "Verify finding anchors and follow-up history across edits and commits.",
       "source_sha256": "b47dccb76141983975c1b82e7e16c6cc1cc57fad431e8203e81c77a08121a73a",
       "status": "pending",
       "symbols": [
@@ -415,10 +505,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFeedbackItemsKeepCompleteLocationsAndStableIdentities"
+      ],
+      "goImplementation": [
+        "internal/workflow/feedback_finalizers.go"
+      ],
+      "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/pr_evidence.py",
+      "scope": "Stable feedback identities and locations. Full historical discussion coverage remains unverified.",
       "source_sha256": "b3a8a7a4ca10ad10000a6f66632e8d7514e1554600f2988d1e21c95911d8417e",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "encoded",
         "digest",
@@ -436,8 +534,10 @@
       ]
     },
     {
+      "issue": 257,
       "kind": "runtime",
       "path": "runtime/fix_alternatives.py",
+      "scope": "Verify PR-specific comparison, selection and historical reassessment gates.",
       "source_sha256": "0f15bed6f2e84a351ac33add48138fa51d6b45c6dc0f412a8f4bb1226601e7a1",
       "status": "pending",
       "symbols": [
@@ -455,10 +555,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestSetupPrivateSourceSelectionAndSelectiveBlockers"
+      ],
+      "goImplementation": [
+        "internal/config/setup.go"
+      ],
+      "issue": 266,
       "kind": "runtime",
       "path": "runtime/instruction_sources.py",
+      "scope": "Private source selection and setup blockers. Full inspection interface remains open.",
       "source_sha256": "4047d8abbf6b6e07410fc29e4a7de7251ef0e6dab9e82c150997d707b3cf499c",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "key",
         "policy_path",
@@ -480,9 +588,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestInvocationRolesUseConfigurationPrecedence"
+      ],
       "goImplementation": [
         "internal/config/invocation.go"
       ],
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/invocation.py",
       "scope": "Validation, configured invocation defaults, ordered and parallel groups.",
@@ -502,9 +614,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestNativeProofBindingAndIndependence"
+      ],
       "goImplementation": [
         "internal/tasks/native.go"
       ],
+      "issue": 258,
       "kind": "runtime",
       "path": "runtime/native_review.py",
       "scope": "Native contracts and execution evidence validation. External driver integrations remain.",
@@ -521,8 +637,10 @@
       ]
     },
     {
+      "issue": 264,
       "kind": "runtime",
       "path": "runtime/next_actions.py",
+      "scope": "Verify diagnostic evidence, private progress and next-action reporting.",
       "source_sha256": "7c0e895474381daf3056c70607e615be4919a4daef8e249a0941800ebf7f859a",
       "status": "pending",
       "symbols": [
@@ -539,9 +657,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/alternatives.TestFeatureRubricExcludesChangeVolumeAndRequiresAnchors"
+      ],
       "goImplementation": [
         "internal/alternatives/assessment.go"
       ],
+      "issue": 257,
       "kind": "runtime",
       "path": "runtime/pr_assessment.py",
       "scope": "Purpose and scoped rubric validation; pinned comparison and selection contracts.",
@@ -556,9 +678,13 @@
       ]
     },
     {
-      "goImplementation": [
-        "internal/preferences"
+      "acceptanceTests": [
+        "internal/preferences.TestCatalogRevisionsReuseAndConditions"
       ],
+      "goImplementation": [
+        "internal/preferences/preferences.go"
+      ],
+      "issue": 266,
       "kind": "runtime",
       "path": "runtime/preferences.py",
       "scope": "Existing catalog reads, ownership, selector/glob matching, conditional handoffs, proposals and revision-guarded commits. Semantic contradiction admission/rendering remains.",
@@ -587,8 +713,10 @@
       ]
     },
     {
+      "issue": 260,
       "kind": "runtime",
       "path": "runtime/prose.py",
+      "scope": "Verify native prose handoffs and full and incremental text checks.",
       "source_sha256": "54362484c04771c9e5c4861a55f18c484f75608656e9a89b69df7c23a9f999b2",
       "status": "pending",
       "symbols": [
@@ -605,8 +733,10 @@
       ]
     },
     {
+      "issue": 257,
       "kind": "runtime",
       "path": "runtime/review_alternatives.py",
+      "scope": "Verify PR-specific comparison, selection and historical reassessment gates.",
       "source_sha256": "0035aeb1958cf34799cbd88b1ca583a63ef89a4691141bbaa39ba1f0152141a1",
       "status": "pending",
       "symbols": [
@@ -617,10 +747,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
+      ],
+      "goImplementation": [
+        "internal/config/config.go"
+      ],
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/settings.py",
+      "scope": "Scoped reads and precedence for configured plans. Full upstream settings edits remain open.",
       "source_sha256": "c8f648b904e27a8a9a0182aa739ab7ceca770687afb67af843c439fb9d11f26b",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "domain_path",
         "domain_load",
@@ -628,10 +766,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview"
+      ],
+      "goImplementation": [
+        "internal/workflow/fork_ci.go"
+      ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/ci_approval.py",
+      "scope": "Fork approval after a clean review. Standalone upstream option parity remains unverified.",
       "source_sha256": "7515fb600d22fcd107ae0090466efcb3229c30641ab49dc1fdd0ffd29f81bd1f",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "_retained",
         "ApprovalFailure",
@@ -640,9 +786,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/ci.TestRetainedDeadlineAndSinglePendingExtension"
+      ],
       "goImplementation": [
         "internal/ci/observation.go"
       ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/ci_deadline.py",
       "scope": "Retained timeout budget with a single pending extension.",
@@ -656,8 +806,10 @@
       ]
     },
     {
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/ci_exceptions.py",
+      "scope": "Verify exception scope, retention and expiry.",
       "source_sha256": "c0201f3bcdc4a23f906358817605f4fdabb0def515a286f65d71ee2813764b95",
       "status": "pending",
       "symbols": [
@@ -673,10 +825,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/ci.TestRoundWaitsForAllChecksAndRetainsAttemptsAcrossRestart"
+      ],
       "goImplementation": [
         "internal/ci/observation.go",
         "internal/ci/round.go"
       ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/ci_observation.py",
       "scope": "Existing observation paths, history, exclusive observer ownership, verified rerun allowance and monotonic development round/check/attempt ownership.",
@@ -693,10 +849,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/ci.TestEveryFailureRequiresFreshExactIssueProof"
+      ],
       "goImplementation": [
         "internal/ci/policy.go",
         "internal/workflow/flake_ci.go"
       ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/ci_policy.py",
       "scope": "Pure exact-head and all-failures-covered classification with fresh issue-backed named Go failure and revision/version proof. Known flakes can support bounded managed reruns; required checks still need actual success.",
@@ -713,10 +873,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing"
+      ],
+      "goImplementation": [
+        "internal/workflow/ci_repair.go"
+      ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/ci_retry.py",
+      "scope": "Managed rerun observes actual attempts without editing. Remaining retry policies need verification.",
       "source_sha256": "b092e276d7406a89d999064be92795e45c45bd8a6da93be1ac49bcb6e53c4554",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "retained",
         "changes",
@@ -730,9 +898,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/gitstate.TestMessageLengthUsesCodepointsAndOriginalLineNumbers"
+      ],
       "goImplementation": [
         "internal/gitstate/series.go"
       ],
+      "issue": 260,
       "kind": "runtime",
       "path": "runtime/shared/commit_message_lines.py",
       "scope": "Unicode line limits and full-series commit capture; source CLI flags are different.",
@@ -747,8 +919,10 @@
       ]
     },
     {
+      "issue": 264,
       "kind": "runtime",
       "path": "runtime/shared/diagnostics.py",
+      "scope": "Verify diagnostic evidence, private progress and next-action reporting.",
       "source_sha256": "310632258f549eca2da39413b8619912ae6752d06528af6e3e9fb027b35e75e6",
       "status": "pending",
       "symbols": [
@@ -761,12 +935,16 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFlakeShardEvidenceBindsExactArtifactAndFailure"
+      ],
       "goImplementation": [
         "internal/github/flake_logs.go",
         "internal/github/flake_artifact.go",
         "internal/ci/flake_report.go",
         "internal/workflow/flake_shards.go"
       ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/flaky_actions.py",
       "scope": "Bounded exact-attempt Go named-test evidence from direct JSON step output and matching sharded command artifacts. Other test report formats and scanning unlinked run history remain.",
@@ -784,10 +962,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt"
+      ],
       "goImplementation": [
         "internal/decisions/knowledge.go",
         "internal/workflow/flake_evidence.go"
       ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/flaky_tests.py",
       "scope": "Append-only typed records for same-repository open issue declarations, exact workflow/job/named test/signature, Git revision or sourced version, and reverified supporting Actions outcome references. Legacy registry and unstructured issue inference remain.",
@@ -806,6 +988,10 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/publication.TestEditPublicationRechecksInputsAndNeverResends",
+        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse"
+      ],
       "goImplementation": [
         "internal/publication/github.go",
         "internal/publication/access.go",
@@ -814,6 +1000,7 @@
         "internal/workflow/general_publication.go",
         "internal/workflow/development_readiness.go"
       ],
+      "issue": 262,
       "kind": "runtime",
       "path": "runtime/shared/github_publications.py",
       "scope": "Standalone metadata, reply, review, review-request, verified thread resolution and explicitly authorized merge dispatch with current prerequisite checks and retained receipts. Separately authorized managed development journals ready and re-draft transitions. Automatic recipient discovery remains.",
@@ -827,9 +1014,13 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/github.TestPaginationRejectsChangingCountAndTruncation"
+      ],
       "goImplementation": [
         "internal/github"
       ],
+      "issue": 259,
       "kind": "runtime",
       "path": "runtime/shared/github_reads.py",
       "scope": "Structured native gh API reads and complete bounded REST/GraphQL pagination.",
@@ -843,10 +1034,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt"
+      ],
+      "goImplementation": [
+        "internal/workflow/flake_ci.go"
+      ],
+      "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/pr_flakes.py",
+      "scope": "Known flake reruns require current success. Broader discovery remains open.",
       "source_sha256": "51d761ff4f0a0a1d77675db449fea042f40a29d02a236f596a3cf3284dea74a6",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "GitHub",
         "investigate",
@@ -857,10 +1056,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/github.TestRemoteIdentitiesAndPRContext"
+      ],
       "goImplementation": [
         "internal/tasks/capture.go",
         "internal/github/context.go"
       ],
+      "issue": 261,
       "kind": "runtime",
       "path": "runtime/shared/pr_identity.py",
       "scope": "Canonical PR subjects and repository/remote identity resolution.",
@@ -871,19 +1074,31 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse"
+      ],
+      "goImplementation": [
+        "internal/publication/merge.go"
+      ],
+      "issue": 262,
       "kind": "runtime",
       "path": "runtime/shared/pr_merge.py",
+      "scope": "Explicit merge with current checks and uncertain response recovery. Full upstream modes remain open.",
       "source_sha256": "ef190cf8ea7bdc7df9867822caf794b125c443fe61bc76d2c7bb2807bd8febec",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "Merge"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestNumericOwnership"
+      ],
       "goImplementation": [
         "internal/workflow/engine.go",
         "internal/workflow/handlers.go"
       ],
+      "issue": 258,
       "kind": "runtime",
       "path": "runtime/shared/pr_ownership.py",
       "scope": "Numeric GitHub ownership routing with saved personal accounts and configured routes.",
@@ -894,8 +1109,10 @@
       ]
     },
     {
+      "issue": 261,
       "kind": "runtime",
       "path": "runtime/shared/pr_partition_policy.py",
+      "scope": "Verify PR partition plans, thresholds and retained identities.",
       "source_sha256": "81f467be71d8fcaf573bff1ab5275c42d93606f2d846150e7151f2b047b9dc3c",
       "status": "pending",
       "symbols": [
@@ -915,10 +1132,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/gitstate.TestSeriesAndFinalDiffIgnoreCommitChurn"
+      ],
       "goImplementation": [
         "internal/gitstate/series.go",
         "internal/config/config.go"
       ],
+      "issue": 261,
       "kind": "runtime",
       "path": "runtime/shared/pr_size.py",
       "scope": "Final-diff added-line counting and saved policy reads. Configuration writes and partition execution remain.",
@@ -934,9 +1155,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/storage.TestAtomicWritesPrivateAndCorruptionIsNeverReset",
+        "internal/storage.TestContendedLockHonorsCancellation"
+      ],
       "goImplementation": [
         "internal/storage"
       ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/shared/private_state.py",
       "scope": "Private atomic fsync writes, locking, cancellation and damaged-state retention.",
@@ -953,11 +1179,15 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/publication.TestUncertainPublicationNeverResends"
+      ],
       "goImplementation": [
         "internal/publication/journal.go",
         "internal/workflow/initial_publication.go",
         "internal/workflow/development_readiness.go"
       ],
+      "issue": 262,
       "kind": "runtime",
       "path": "runtime/shared/publication.py",
       "scope": "Retained intent and one dispatch, read-only reconciliation after uncertainty, and original receipts for managed pushes and draft creation. Scoped readiness retains iteration proof and observes draft and ready transitions. Confirmed changed integration evidence can invalidate readiness on the same head. Separate push, readiness and merge authority apply.",
@@ -976,8 +1206,10 @@
       ]
     },
     {
+      "issue": 264,
       "kind": "runtime",
       "path": "runtime/shared/recovery_diagnostics.py",
+      "scope": "Verify diagnostic evidence, private progress and next-action reporting.",
       "source_sha256": "9a6edcf7a623e4a2cdd90a98841f986ac41d1801223040dda7cfe3f2c612de76",
       "status": "pending",
       "symbols": [
@@ -995,10 +1227,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFeedbackFinalizersRecoverLostReplyWithoutResend"
+      ],
+      "goImplementation": [
+        "internal/workflow/feedback_publication.go"
+      ],
+      "issue": 262,
       "kind": "runtime",
       "path": "runtime/shared/reply_recovery.py",
+      "scope": "Managed feedback recovers lost replies without resending. Other reply histories remain open.",
       "source_sha256": "1212b0b47b284f7e7c7c70cf81ef0ff3c4ae845ab32bb5fbe06a8996d19ccbc0",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "same_comment_url",
         "positive_id",
@@ -1008,10 +1248,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/github.TestRemoteIdentitiesAndPRContext"
+      ],
+      "goImplementation": [
+        "internal/github/context.go"
+      ],
+      "issue": 266,
       "kind": "runtime",
       "path": "runtime/shared/repository_scope.py",
+      "scope": "Remote repository and PR identity. Checkout scope compatibility remains open.",
       "source_sha256": "514abead2cfc730de8ebd186a591f88e54eb4a9bb6fd14336d6563682a5b1cbf",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "scope_keys",
         "checkout_roots",
@@ -1024,18 +1272,30 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/publication.TestReviewRequestJournalReconcilesAttributedTimelineEffects"
+      ],
+      "goImplementation": [
+        "internal/publication/review_requests.go"
+      ],
+      "issue": 262,
       "kind": "runtime",
       "path": "runtime/shared/review_request_recovery.py",
+      "scope": "Timeline attribution for journaled review requests. Full recovery compatibility remains open.",
       "source_sha256": "5127de2f904a05789858f41e2457db33e62f113936b228d153ee06338b8e7c4c",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "Recovery"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/storage.TestXDGTaskStateRoot"
+      ],
       "goImplementation": [
         "internal/storage"
       ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/shared/storage_paths.py",
       "scope": "Existing XDG roots and relative-XDG rejection.",
@@ -1046,10 +1306,18 @@
       ]
     },
     {
-      "kind": "test",
+      "acceptanceTests": [
+        "internal/ci.TestFlakeStepTestsRefusesIncompleteOrNonTestFailures"
+      ],
+      "goImplementation": [
+        "internal/ci/flake_report.go"
+      ],
+      "issue": 263,
+      "kind": "runtime",
       "path": "runtime/shared/test_evidence.py",
+      "scope": "Go test report parsing rejects incomplete evidence. Other report formats need verification.",
       "source_sha256": "b1fb0030187954e2d343040f8e6bf58bb843dfc1f7ec04eadab67cf57451b786",
-      "status": "reference",
+      "status": "partial",
       "symbols": [
         "clean",
         "result",
@@ -1368,10 +1636,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
+      ],
+      "goImplementation": [
+        "internal/tasks/workflow.go"
+      ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/shared/workflow_storage.py",
+      "scope": "Durable workflow control, reopen and retry limits. Upstream command coverage remains incomplete.",
       "source_sha256": "1e718f7f45dc8a7d87a1d3a4ba9dd72784ffb43c1cf961be370a1f850326c1e7",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "operations_root",
         "allocate",
@@ -1379,10 +1655,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestLifecyclePreflightUsesActualSimplificationGroupsBeforeBoundaryWork"
+      ],
+      "goImplementation": [
+        "internal/workflow/engine.go"
+      ],
+      "issue": 258,
       "kind": "runtime",
       "path": "runtime/simplification.py",
+      "scope": "Preflight for configured simplification groups. Full simplification orchestration remains unverified.",
       "source_sha256": "917b5900c7d02962fa8d28de7f016915083af31031dfdc90b25dd2677d82d99f",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "validate_policy",
         "governing",
@@ -1392,9 +1676,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestAllBundledSchemasAndDefaults",
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
+      ],
       "goImplementation": [
         "internal/config"
       ],
+      "issue": 255,
       "kind": "runtime",
       "path": "runtime/skill_config.py",
       "scope": "Bundled schemas/defaults and scoped read precedence, domains and compatibility. Full managed definitions/admission remain.",
@@ -1426,18 +1715,30 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse"
+      ],
+      "goImplementation": [
+        "internal/tasks/store.go"
+      ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/state.py",
+      "scope": "Go claim and reuse lifecycle. Legacy interface compatibility remains unverified.",
       "source_sha256": "63c958f796e77ef6cf6a0d2f3698bc527f0ef78388ea7dc48cecb3765ddb9477",
-      "status": "pending",
+      "status": "partial",
       "symbols": []
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestFrozenPythonCaptureAndUnestablishedReviewEvidence"
+      ],
       "goImplementation": [
         "internal/tasks/capture.go",
         "internal/integrations/documentation.go",
         "internal/decisions/documentation.go"
       ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_capture.py",
       "scope": "Resources, assigned input bytes, canonical hashes and Git pins. The Go scoped integration broker also binds original versioned documentation content and retains bounded historical proof. Policy-specific bindings remain.",
@@ -1454,8 +1755,10 @@
       ]
     },
     {
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_policy.py",
+      "scope": "Verify task specification capture and policy revalidation.",
       "source_sha256": "cc369914fdf1138ed3aef0bdca97c65c44dc754993e248638dae37c22f5f8476",
       "status": "pending",
       "symbols": [
@@ -1465,10 +1768,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/value.TestPythonCanonicalIdentities"
+      ],
       "goImplementation": [
         "internal/value",
         "internal/tasks/capture.go"
       ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_primitives.py",
       "scope": "Canonical JSON, resource and subject fingerprints.",
@@ -1485,10 +1792,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse"
+      ],
+      "goImplementation": [
+        "internal/tasks/store.go"
+      ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_runtime.py",
+      "scope": "Go claim and reuse lifecycle. Legacy interface compatibility remains unverified.",
       "source_sha256": "11f39602f3bccf11ff99ec1a09878d9f27a4ed321d19734b07e721c6a88f9c04",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "_pointer",
         "_component_changes",
@@ -1496,9 +1811,14 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse",
+        "internal/tasks.TestChangedInputsKeepClaimAndBudget"
+      ],
       "goImplementation": [
         "internal/tasks/store.go"
       ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_storage.py",
       "scope": "Contract-v2 manifest, immutable original reports, claims, terminal outcomes and spending evidence. Required generated checklist evidence, bounded completion-only managed recovery and explicit targeted semantic reassessment with retained allowances. Full legacy checklist formats and full workflow reassessment remain.",
@@ -1509,10 +1829,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
+      ],
+      "goImplementation": [
+        "internal/tasks/workflow.go"
+      ],
+      "issue": 256,
       "kind": "runtime",
       "path": "runtime/tasks.py",
+      "scope": "Durable workflow control, reopen and retry limits. Upstream command coverage remains incomplete.",
       "source_sha256": "fc123bb565bd57ee1004424582b26e4c4b149fdeedbf4fc20ada731b1fb674e0",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "Tasks"
       ]
@@ -1520,10 +1848,18 @@
   ],
   "scriptModules": [
     {
+      "acceptanceTests": [
+        "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence"
+      ],
+      "goImplementation": [
+        "internal/workflow/develop.go"
+      ],
+      "issue": 257,
       "kind": "entrypoint",
       "path": "scripts/alternatives.py",
+      "scope": "Managed issue alternatives retain scoped choices and proof across restart. Legacy history and general handoffs remain open.",
       "source_sha256": "a71284d536739ac6bbe408fc3e5cfd53c1e3b0de29f2a919b7ebb0501b7a0a3e",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "body_text",
         "main"
@@ -1532,8 +1868,9 @@
     {
       "kind": "entrypoint",
       "path": "scripts/check.py",
+      "scope": "Validate independent distributions, links, Python syntax and version identity. This maintains the upstream distribution and is outside the Go workflow runtime.",
       "source_sha256": "2481d3176cdf1063a0000f9225c4b120b5194ed4faf3d1955d5028889ac0d20c",
-      "status": "pending",
+      "status": "reference",
       "symbols": [
         "version",
         "package",
@@ -1541,10 +1878,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview"
+      ],
+      "goImplementation": [
+        "internal/workflow/fork_ci.go"
+      ],
+      "issue": 263,
       "kind": "entrypoint",
       "path": "scripts/ci_approve.py",
+      "scope": "Fork approval after a clean review. Standalone upstream option parity remains unverified.",
       "source_sha256": "b006a0c10a1bf061bc3b0851e64384bba55d1c288029ba706c18679c02fe9dfe",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "request",
         "snapshot",
@@ -1554,8 +1899,10 @@
       ]
     },
     {
+      "issue": 260,
       "kind": "entrypoint",
       "path": "scripts/commit_changes.py",
+      "scope": "Verify candidate capture preserves the index and worktree.",
       "source_sha256": "bc17a8c03df26e7e77606eac17907ec52f1ee3cdbc36da43824846659f698c5c",
       "status": "pending",
       "symbols": [
@@ -1564,64 +1911,115 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestCommitPolicyRules"
+      ],
+      "goImplementation": [
+        "internal/gitstate/commit_policy.go",
+        "internal/workflow/commit_preparation.go"
+      ],
+      "issue": 260,
       "kind": "entrypoint",
       "path": "scripts/commit_policy.py",
+      "scope": "Commit policy rules. Full provider handoff remains open.",
       "source_sha256": "b77698328c62d54883a5e46c71ec866ba70e6f38a92890d6e42eef26e3484418",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/gitstate.TestSeriesPinsUTF8DespiteLogOutputEncoding"
+      ],
+      "goImplementation": [
+        "internal/gitstate/series.go"
+      ],
+      "issue": 260,
       "kind": "entrypoint",
       "path": "scripts/commit_series.py",
+      "scope": "Pinned series metadata and encoding. Legacy command parity remains open.",
       "source_sha256": "109a60b3d9a946572cae85828c2f3bdb84b52a9bcb010d4cdb5a39f0b9fc5497",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "inspect_series",
         "main"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
+      ],
+      "goImplementation": [
+        "internal/config/config.go"
+      ],
+      "issue": 255,
       "kind": "entrypoint",
       "path": "scripts/config.py",
+      "scope": "Scoped reads and precedence for configured plans. Full upstream settings edits remain open.",
       "source_sha256": "64fc911a1075363cdedd2769b076c9764071b98e8196ab3dacbb8e2de1e6f8aa",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main",
         "dispatch"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart"
+      ],
+      "goImplementation": [
+        "internal/config/admission.go"
+      ],
+      "issue": 255,
       "kind": "entrypoint",
       "path": "scripts/config_requests.py",
+      "scope": "Structured configuration admission and history. Natural language intake remains open.",
       "source_sha256": "eea81c579a6bb7f3c2c706c127cbaefd3ecce544a0db1e945060b281ed48be9b",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
+      ],
+      "goImplementation": [
+        "internal/tasks/workflow.go"
+      ],
+      "issue": 256,
       "kind": "entrypoint",
       "path": "scripts/dk.py",
+      "scope": "Durable workflow control, reopen and retry limits. Upstream command coverage remains incomplete.",
       "source_sha256": "90fdac2bc060b4c1678714bbe2e4114621d957f3f4494e966d3cb1c6f9dff716",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestSetupPrivateSourceSelectionAndSelectiveBlockers"
+      ],
+      "goImplementation": [
+        "internal/config/setup.go"
+      ],
+      "issue": 266,
       "kind": "entrypoint",
       "path": "scripts/instruction_sources.py",
+      "scope": "Private source selection and setup blockers. Full inspection interface remains open.",
       "source_sha256": "c2094c25ad58cbefbf6ebc5f2c5900b08511549895d5f7d0d1e72eee9e9dae45",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main"
       ]
     },
     {
+      "issue": 261,
       "kind": "entrypoint",
       "path": "scripts/pr_approvers.py",
+      "scope": "Verify approver discovery and selection.",
       "source_sha256": "3f485e7a5fdd665a4141bc8c834f8b4f77e4dc53ec73697680890edcc1d19afc",
       "status": "pending",
       "symbols": [
@@ -1630,38 +2028,64 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
+      ],
+      "goImplementation": [
+        "internal/config/config.go"
+      ],
+      "issue": 255,
       "kind": "entrypoint",
       "path": "scripts/pr_config.py",
+      "scope": "Scoped reads and precedence for configured plans. Full upstream settings edits remain open.",
       "source_sha256": "05d1228439a5df34ef0297d2d584ea91c227cffc658003b3128fb9bbfac60c5c",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main",
         "dispatch"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestOwnershipRoutingPreservesWorkflowAncestors"
+      ],
+      "goImplementation": [
+        "internal/workflow/handlers.go"
+      ],
+      "issue": 258,
       "kind": "entrypoint",
       "path": "scripts/pr_route.py",
+      "scope": "Ownership routing preserves ancestors. Complete route compatibility remains open.",
       "source_sha256": "06e56a6af40879f8958eb2edc4b41efc0dc2ede94f03d14efe42911698f59b94",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "route",
         "main"
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/preferences.TestCatalogRevisionsReuseAndConditions"
+      ],
+      "goImplementation": [
+        "internal/preferences/preferences.go"
+      ],
+      "issue": 266,
       "kind": "entrypoint",
       "path": "scripts/preferences.py",
+      "scope": "Scoped catalog revisions, reuse and conditions. Semantic admission and rendering remain open.",
       "source_sha256": "401d85f0c4d468c9517046aaa49c279293c837b452cd1febf3ddad112a884157",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "load",
         "main"
       ]
     },
     {
+      "issue": 260,
       "kind": "entrypoint",
       "path": "scripts/prose.py",
+      "scope": "Verify native prose handoffs and full and incremental text checks.",
       "source_sha256": "d9db48992258c9321cdfca5ce14383149583ee1d8cfb6e292e14a1026a37d1a9",
       "status": "pending",
       "symbols": [
@@ -1669,10 +2093,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestStandalonePublicationRetainsLostEdit"
+      ],
+      "goImplementation": [
+        "internal/workflow/general_publication.go"
+      ],
+      "issue": 262,
       "kind": "entrypoint",
       "path": "scripts/publish.py",
+      "scope": "Standalone description edit and recovery. Complete publication command parity remains open.",
       "source_sha256": "13c7fcbae7be44ce19451eaf42a43f6c99c36df351e85260c1f91e0521229742",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "run",
         "endpoint",
@@ -1696,8 +2128,9 @@
     {
       "kind": "entrypoint",
       "path": "scripts/release_validation.py",
+      "scope": "Reuse successful main validation only for the exact tagged commit. This maintains the upstream distribution and is outside the Go workflow runtime.",
       "source_sha256": "15e26ccc4a6fbff27821842b5793e0ce427050f42fd4ea256787b44f88218914",
-      "status": "pending",
+      "status": "reference",
       "symbols": [
         "validated_run",
         "main"
@@ -1706,8 +2139,9 @@
     {
       "kind": "entrypoint",
       "path": "scripts/sync_skills.py",
+      "scope": "Copy maintained skill prompts, defaults and schemas into Claude's distribution. This maintains the upstream distribution and is outside the Go workflow runtime.",
       "source_sha256": "780acb84fd65e349af88337813dd606f19111497e781ef0e8ea1efc0c0236ff9",
-      "status": "pending",
+      "status": "reference",
       "symbols": [
         "main"
       ]
@@ -1715,8 +2149,9 @@
     {
       "kind": "entrypoint",
       "path": "scripts/test.py",
+      "scope": "Run the bundled workflow, PR-domain and full-recipe suites offline. This maintains the upstream distribution and is outside the Go workflow runtime.",
       "source_sha256": "5acc1b961913d5490d4a4b814c7dfa254efe2c1640b6c3d2363c0b571cfb5c1c",
-      "status": "pending",
+      "status": "reference",
       "symbols": [
         "main"
       ]
@@ -1724,67 +2159,122 @@
     {
       "kind": "entrypoint",
       "path": "scripts/version.py",
+      "scope": "Set synchronized host versions before a release; does not publish. This maintains the upstream distribution and is outside the Go workflow runtime.",
       "source_sha256": "da502bf0d6bf195099190c0674c554b946fc1a0164645fe71f2864ac82eebd16",
-      "status": "pending",
+      "status": "reference",
       "symbols": []
     }
   ],
   "skills": [
     {
       "defaults": "codex/skills/dk-alternatives-review/config.json",
+      "issue": 257,
+      "scope": "Verify PR-specific comparison, selection and historical reassessment gates.",
       "skill": "dk-workflows:dk-alternatives-review",
       "source_sha256": "e76257c5ebd78acd6b34d196dab107dcecce5bef7b4cbc12bd114484f19b7b5d",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-asd-ste100/config.json",
+      "issue": 260,
+      "scope": "Verify native prose handoffs and full and incremental text checks.",
       "skill": "dk-workflows:dk-asd-ste100",
       "source_sha256": "b811d3d5deb925c92ab71409a12a15e29f2045c9043df9d3d76fd9fddfa59f0b",
       "status": "pending"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestCIRepairCodexUsesExactLogTailAndRetainsRawDiagnosis"
+      ],
       "defaults": "codex/skills/dk-ci/config.json",
+      "goImplementation": [
+        "internal/workflow/ci_repair.go"
+      ],
+      "issue": 263,
       "scope": "Go CI polling and proof-based classification, with bounded managed diagnosis, repair and rerun dispatch. Scoped named Go flake evidence supports authorized reruns without waiving failed checks.",
       "skill": "dk-workflows:dk-ci",
       "source_sha256": "ab1b6bbafa66c8d47c67f575a112de8b6d43c267e59162ba1d1385c35a9d6ad9",
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview"
+      ],
       "defaults": "codex/skills/dk-ci-approve/config.json",
+      "goImplementation": [
+        "internal/workflow/fork_ci.go"
+      ],
+      "issue": 263,
+      "scope": "Fork approval after a clean review. Standalone upstream option parity remains unverified.",
       "skill": "dk-workflows:dk-ci-approve",
       "source_sha256": "a983686a07a79037b12fe19c0806889cdd953321aeb3ac9797fdb207f89499c4",
-      "status": "pending"
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt"
+      ],
       "defaults": "codex/skills/dk-ci-flakes/config.json",
+      "goImplementation": [
+        "internal/workflow/flake_ci.go"
+      ],
+      "issue": 263,
       "scope": "Private saved status, exact current PR failure inspection, and explicit bounded discovery or refresh of issue-linked Go flakes. Unlinked Actions history and non-Go reports remain.",
       "skill": "dk-workflows:dk-ci-flakes",
       "source_sha256": "114b012be17715b64ae918412d80e583cacda05c6be8619084991c084bded159",
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestLifecyclePreflightUsesActualSimplificationGroupsBeforeBoundaryWork"
+      ],
       "defaults": "codex/skills/dk-code-simplify/config.json",
+      "goImplementation": [
+        "internal/workflow/engine.go"
+      ],
+      "issue": 258,
+      "scope": "Preflight for configured simplification groups. Full simplification orchestration remains unverified.",
       "skill": "dk-workflows:dk-code-simplify",
       "source_sha256": "a4f50f59c1c3446880bff16afd128ff0639b9a94faa73133c07c3291cc3aa819",
-      "status": "pending"
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/gitstate.TestMessageLengthUsesCodepointsAndOriginalLineNumbers"
+      ],
       "defaults": "codex/skills/dk-commit-message/config.json",
+      "goImplementation": [
+        "internal/gitstate/series.go"
+      ],
+      "issue": 260,
+      "scope": "Message line counting. Drafting and full policy validation remain open.",
       "skill": "dk-workflows:dk-commit-message",
       "source_sha256": "4d69460b2c24d0f5116058075a460f625ebf38903aa061316c56322105a18cbd",
-      "status": "pending"
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestCommitControllerConfiguredGroupsAndAllOwnedKinds"
+      ],
       "defaults": "codex/skills/dk-commit-split/config.json",
+      "goImplementation": [
+        "internal/workflow/commit_preparation.go"
+      ],
+      "issue": 260,
+      "scope": "Managed commit grouping. Full series split workflow remains open.",
       "skill": "dk-workflows:dk-commit-split",
       "source_sha256": "fec3f944e12bf747dbe854adc7b08987c0f844ebb4fdcbb8e994cbabd708af58",
-      "status": "pending"
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart"
+      ],
       "defaults": "codex/skills/dk-config/config.json",
       "goImplementation": [
-        "internal/config"
+        "internal/config/admission.go"
       ],
+      "issue": 255,
       "scope": "Configuration inspection, native prompt resolution, and structured source-bound settings admission with history and recovery. Natural-language extraction and automatic legacy migration remain unavailable.",
       "skill": "dk-workflows:dk-config",
       "source_sha256": "991654042ce3091fc019e5925874e5090a39c88631ccc6da094720bda44aabb8",
@@ -1792,17 +2282,24 @@
     },
     {
       "defaults": "codex/skills/dk-issue/config.json",
+      "issue": 265,
+      "scope": "Verify issue drafting, creation, updates and development intake.",
       "skill": "dk-workflows:dk-issue",
       "source_sha256": "31a2930d1498f11f7222e5cd901b8f44e9b6f95adc01b2cee589b0ba1fda5436",
       "status": "pending"
     },
     {
+      "acceptanceTests": [
+        "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
+        "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart"
+      ],
       "defaults": "codex/skills/dk-issue-alternatives/config.json",
       "goImplementation": [
         "internal/alternatives",
         "internal/plugin/develop.go",
         "internal/workflow/develop.go"
       ],
+      "issue": 257,
       "scope": "Pre-PR managed purpose assessment, alternatives comparison, scoring and sourced selection; original native results and scoped answers survive restart. The wider PR architecture and legacy history contracts remain partial.",
       "skill": "dk-workflows:dk-issue-alternatives",
       "source_sha256": "133bb0f539444ae4254f23dc87b509d35fadf7ab4f4207860ecfd867a0d083ee",
@@ -1810,90 +2307,152 @@
     },
     {
       "defaults": "codex/skills/dk-plain-english/config.json",
+      "issue": 260,
+      "scope": "Verify native prose handoffs and full and incremental text checks.",
       "skill": "dk-workflows:dk-plain-english",
       "source_sha256": "5123a5179f547aca1a922affcc1e46a1ced6ca3d3fd83cfdbaddd97484ca8869",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-alternatives/config.json",
+      "issue": 257,
+      "scope": "Verify PR-specific comparison, selection and historical reassessment gates.",
       "skill": "dk-workflows:dk-pr-alternatives",
       "source_sha256": "a1ab9a8f8f9d16e1ed246576b083c10e6c3f483615d191cab98e9389c93a1a8f",
       "status": "pending"
     },
     {
       "defaults": "codex/skills/dk-pr-approvers/config.json",
+      "issue": 261,
+      "scope": "Verify approver discovery and selection.",
       "skill": "dk-workflows:dk-pr-approvers",
       "source_sha256": "14c4191a8384e1c5d8ccaa425a8f1e733ac9303039cdc3f092569d784843338e",
       "status": "pending"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestDecisionAssignmentOverflowUsesBoundedExactDelivery"
+      ],
       "defaults": "codex/skills/dk-pr-decisions/config.json",
+      "goImplementation": [
+        "internal/workflow/decision_delivery.go"
+      ],
+      "issue": 266,
+      "scope": "Paged delivery of applicable decisions. Full discovery and reconciliation remain open.",
       "skill": "dk-workflows:dk-pr-decisions",
       "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
-      "status": "pending"
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFeedbackFinalizersPreserveExternalDescriptionSections"
+      ],
       "defaults": "codex/skills/dk-pr-description/config.json",
+      "goImplementation": [
+        "internal/workflow/feedback_finalizers.go"
+      ],
+      "issue": 261,
+      "scope": "Preservation of external description sections during refresh. Standalone description management remains open.",
       "skill": "dk-workflows:dk-pr-description",
       "source_sha256": "3a0dc30e1e831fdece7da5f00aa978de5af154a2110dc4250d2dfbe29ffb53d0",
-      "status": "pending"
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFeedbackCoordinatorRetainsActionableFindingsForRepair"
+      ],
       "defaults": "codex/skills/dk-pr-feedback-address/config.json",
+      "goImplementation": [
+        "internal/workflow/feedback_finalizers.go"
+      ],
+      "issue": 259,
+      "scope": "Managed actionable findings and repair. Full follow-up history remains open.",
       "skill": "dk-workflows:dk-pr-feedback-address",
       "source_sha256": "cf2fa74d0529174a879eb2f71a875f80fc3b45ce2f4d96f1e1fdc66687ddbd0c",
-      "status": "pending"
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFeedbackRejectsLifecycleChangesDuringPagination"
+      ],
       "defaults": "codex/skills/dk-pr-feedback-read/config.json",
+      "goImplementation": [
+        "internal/workflow/handlers.go"
+      ],
+      "issue": 259,
       "scope": "Complete conversation/thread collection; finding-specific history extraction remains.",
       "skill": "dk-workflows:dk-pr-feedback-read",
       "source_sha256": "b13920dfff7920c2eafaf397c9cd9d5f9357179882b0a05a1cb494ff29a41b2c",
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFeedbackPayloadBoundToVerifiedSource"
+      ],
       "defaults": "codex/skills/dk-pr-feedback-reply/config.json",
+      "goImplementation": [
+        "internal/workflow/feedback_publication.go"
+      ],
+      "issue": 259,
+      "scope": "Reply payload source binding. Verify 5.17.1 inline and top-level heading rules separately.",
       "skill": "dk-workflows:dk-pr-feedback-reply",
-      "source_sha256": "eb73a4e92159dd03bdee9df5ae34d5eaefff9a2ef020c3dc38b95c6fa154c1ea",
-      "status": "pending"
+      "source_sha256": "3e4138bfced92fb80ae2078b9b59b06f7047a569fdf4d0726d2b62c67a18e179",
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestFixCyclesHistoricalFindingsRepairAndResume"
+      ],
       "defaults": "codex/skills/dk-pr-fix/config.json",
       "goImplementation": [
         "internal/workflow/fix_cycles.go",
         "internal/workflow/feedback_finalizers.go",
         "internal/workflow/ci_repair.go"
       ],
+      "issue": 267,
       "scope": "Configured managed fix cycles, scoped feedback, selected finalizers, local validation before repair publication and exact-head CI push–wait–repair. Complete selected iterations require current review and validation. Unported default-plan stages remain.",
       "skill": "dk-workflows:dk-pr-fix",
       "source_sha256": "15104046c0261479fdb3f967d77b88c800081a8fec87d81306736625c95fb15d",
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration"
+      ],
       "defaults": "codex/skills/dk-pr-iter/config.json",
       "goImplementation": [
         "internal/workflow/development_iteration.go",
         "internal/workflow/development_readiness.go"
       ],
+      "issue": 267,
       "scope": "Ownership and configured fix/review routing. Managed development associates the first-code draft with the original request, runs the complete selected iteration, and can verify exact-head readiness. Unported default-plan controllers remain visible at preflight.",
       "skill": "dk-workflows:dk-pr-iter",
       "source_sha256": "1dab4ee85b77969c519bad4eaa4d948e8ecb71ed496a4d683fce9d8ece194530",
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestStandalonePublicationRetainsLostEdit"
+      ],
       "defaults": "codex/skills/dk-pr-publish/config.json",
       "goImplementation": [
-        "internal/workflow/general_publication.go",
-        "internal/workflow/feedback_publication.go",
-        "internal/publication"
+        "internal/workflow/general_publication.go"
       ],
+      "issue": 262,
       "scope": "Explicit metadata, reply, review, review-request, verified thread resolution and separately authorized merge dispatch; managed feedback retains its own proofs. Current prerequisite checks and read-only recovery use the common journal.",
       "skill": "dk-workflows:dk-pr-publish",
       "source_sha256": "517f4060a89d613655c25df6f01ac0c1aaae406bb0f4f1b284b9b9df972c2c7c",
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestParallelSiblingFailureStillWaitsAndStopsDependents"
+      ],
       "defaults": "codex/skills/dk-pr-review/config.json",
+      "goImplementation": [
+        "internal/workflow/engine.go"
+      ],
+      "issue": 258,
       "scope": "Go ordered/parallel task/finalizer execution, preflight and managed read-only leaves. Default full workflow is blocked by unported controllers.",
       "skill": "dk-workflows:dk-pr-review",
       "source_sha256": "434a05ff3cb62177db533abfebc769cbcf63101f592f50a25d1708eacf07df86",
@@ -1901,18 +2460,35 @@
     },
     {
       "defaults": "codex/skills/dk-pr-review-alternatives/config.json",
+      "issue": 257,
+      "scope": "Verify PR-specific comparison, selection and historical reassessment gates.",
       "skill": "dk-workflows:dk-pr-review-alternatives",
       "source_sha256": "f778383e6afb3172ec109b950ddc00f073f276a721d2ad6836161cb82d6b152a",
       "status": "pending"
     },
     {
+      "acceptanceTests": [
+        "internal/publication.TestReviewReconciliationKeepsVerifiedReceiptIdentity"
+      ],
       "defaults": "codex/skills/dk-pr-review-post/config.json",
+      "goImplementation": [
+        "internal/publication/github.go"
+      ],
+      "issue": 262,
+      "scope": "Journaled review reconciliation. Standalone review posting orchestration remains unverified.",
       "skill": "dk-workflows:dk-pr-review-post",
       "source_sha256": "12c7ba40c40de08f0ae36781ca71f7ce46fa0c7b004984addcf219fd33cd0f07",
-      "status": "pending"
+      "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestReviewerRunPhasesAndDependencies"
+      ],
       "defaults": "codex/skills/dk-pr-reviewers-run/config.json",
+      "goImplementation": [
+        "internal/workflow/reviewers.go"
+      ],
+      "issue": 258,
       "scope": "Configured sequential/parallel native and scoped HTTPS external reviewers, historical boundary schedules, current-head terminal evidence and retained claim recovery. Default publication orchestration and live external service verification remain.",
       "skill": "dk-workflows:dk-pr-reviewers-run",
       "source_sha256": "992f61e160c54e1aef9757bbc1fb0914ec130edd4009be6922a84a975930a12c",
@@ -1920,23 +2496,36 @@
     },
     {
       "defaults": "codex/skills/dk-pr-split/config.json",
+      "issue": 261,
+      "scope": "Verify PR partition plans, thresholds and retained identities.",
       "skill": "dk-workflows:dk-pr-split",
       "source_sha256": "0ea680f3feddc51b70e022c0fbfb4f28a6844c23cabf0c653c9e54546eb3a0ba",
       "status": "pending"
     },
     {
+      "acceptanceTests": [
+        "internal/preferences.TestCatalogRevisionsReuseAndConditions"
+      ],
       "defaults": "codex/skills/dk-preferences/config.json",
+      "goImplementation": [
+        "internal/preferences/preferences.go"
+      ],
+      "issue": 266,
       "scope": "Deterministic catalog/selector/handoff/proposal/CAS commit operations. Semantic admission remains.",
       "skill": "dk-workflows:dk-preferences",
       "source_sha256": "ba74794a7124bc6c0cd2ea499a52b71eb9b6fa436ff9d3dde8b19e8d45be5830",
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestSetupNativeDeliveryAndAcceptanceFreshness"
+      ],
       "defaults": "codex/skills/dk-repo-onboard/config.json",
       "goImplementation": [
         "internal/config/setup.go",
         "internal/workflow/setup_context.go"
       ],
+      "issue": 266,
       "scope": "Read-only setup inventory with scoped settings, guidance, validation recipes and observed requirement states. Configured dependent work consumes selected requirements; generalized setup migration remains unavailable.",
       "skill": "dk-workflows:dk-repo-onboard",
       "source_sha256": "6b77ba4105db7f437b5b8d688370b817d11d02ca9bc59b84541a0e2e5145dcab",
@@ -1946,7 +2535,7 @@
   "statusDefinitions": {
     "partial": "only the described Go scope is implemented",
     "pending": "not ported or not verified",
-    "reference": "upstream test source used as a reference"
+    "reference": "upstream test or distribution-only tooling excluded from the Go runtime"
   },
-  "version": "5.12.3"
+  "version": "5.17.1"
 }

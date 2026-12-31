@@ -216,3 +216,16 @@ func TestConfiguredAliasResolvesCanonicalMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyAlternativeOptionsAndConflicts(t *testing.T) {
+	t.Parallel()
+	old := value.Map{"architecture": value.Map{"enabled": true}, "permissions": value.Map{"edit_architecture_decisions": true}}
+	got, err := normalizedOptions("dk-workflows:dk-pr-review", old)
+	if err != nil || value.Obj(got["alternatives"])["enabled"] != true || value.Obj(got["permissions"])["edit_alternatives_decisions"] != true || got["architecture"] != nil {
+		t.Fatal(got, err)
+	}
+	old["alternatives"] = value.Map{"enabled": false}
+	if _, err := normalizedOptions("dk-workflows:dk-pr-review", old); err == nil {
+		t.Fatal("conflicting legacy settings accepted")
+	}
+}
