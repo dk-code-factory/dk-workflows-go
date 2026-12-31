@@ -12,6 +12,9 @@ import (
 // Missing recoveries leave the corresponding claims untouched. Incorrect
 // explicit recovery IDs or any denial abort the whole admission.
 func (s *Store) StartBatch(ctx context.Context, captures []Capture, o StartOptions, recoveries value.Map) (value.Map, error) {
+	return s.startBatch(ctx, captures, o, recoveries, nil)
+}
+func (s *Store) startBatch(ctx context.Context, captures []Capture, o StartOptions, recoveries value.Map, prepared map[string]preparedTask) (value.Map, error) {
 	if len(captures) == 0 || o.Recover != "" || o.OnceIdentity != "" || o.Refresh || o.RefreshAttempt != "" {
 		return nil, errors.New("batch requires tasks and per-key recovery without controller flags")
 	}
@@ -58,11 +61,38 @@ func (s *Store) StartBatch(ctx context.Context, captures []Capture, o StartOptio
 					}
 					return reserve(m, c, options)
 				}
+				setup, managed := prepared[c.Key]
+				entry := value.Obj(entries[c.Key])
+				if managed {
+					if err := s.prepareDefinition(entry, setup); err != nil {
+						return err
+					}
+				}
 				row, err := s.stageStart(m, c, options, charge, retain)
 				if err != nil {
 					return err
 				}
 				row["key"], row["task"] = c.Key, value.Obj(c.Components["task"])["id"]
+				if managed {
+					if row["action"] != "recover_required" {
+						value.Obj(entries[c.Key])["managed"] = setup.descriptor
+						row["assignment"] = setup.assignment
+						row["checklist"] = c.TaskContract
+					}
+					if row["action"] == "invoke" {
+						required, err := NativeRequired(c.Components)
+						if err != nil {
+							return err
+						}
+						if required {
+							binding, err := NativeBinding(c.Components, value.Obj(row["claim"]))
+							if err != nil {
+								return err
+							}
+							row["native"] = value.Map{"binding": binding, "requirements": c.Components["native_review"]}
+						}
+					}
+				}
 				tasks = append(tasks, row)
 			}
 			for _, c := range pending {

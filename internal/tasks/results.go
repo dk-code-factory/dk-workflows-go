@@ -170,6 +170,9 @@ func (s *Store) Status(run string) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.statusFromManifest(m, run)
+}
+func (s *Store) statusFromManifest(m value.Map, run string) (value.Map, error) {
 	runs, err := s.budgetRuns(m)
 	if err != nil {
 		return nil, err

@@ -189,7 +189,7 @@
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/checklists.py",
-      "scope": "Managed completion and explicit task checklist contracts preserve primary work, verify rounds and retain omissions. Automatic managed selection remains open.",
+      "scope": "Managed completion and explicit task checklist contracts preserve primary work, verify rounds and retain omissions. Ordinary managed tasks select checklists automatically. Specialized selections remain open.",
       "source_sha256": "d06db1c85e5f05862fc14a670336e2b376b72290346e2991b765caeee4e40dcf",
       "status": "partial",
       "symbols": [
@@ -1867,7 +1867,7 @@
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/state.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Legacy managed descriptor import remains open.",
+      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Ordinary managed definitions reopen by key. Specialized task descriptors remain open.",
       "source_sha256": "63c958f796e77ef6cf6a0d2f3698bc527f0ef78388ea7dc48cecb3765ddb9477",
       "status": "partial",
       "symbols": []
@@ -1969,7 +1969,7 @@
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_runtime.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Legacy managed descriptor import remains open.",
+      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Ordinary managed definitions reopen by key. Specialized task descriptors remain open.",
       "source_sha256": "11f39602f3bccf11ff99ec1a09878d9f27a4ed321d19734b07e721c6a88f9c04",
       "status": "partial",
       "symbols": [
@@ -1998,18 +1998,23 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestManagedV2Fixture",
+        "internal/tasks.TestSavedTaskResume",
+        "internal/tasks.TestManagedChecklistOnlyRefresh",
         "internal/tasks.TestTaskProgressAndResult",
         "internal/tasks.TestTaskLinkedProgressStatus",
         "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
       ],
       "goImplementation": [
         "internal/tasks/workflow.go",
-        "internal/tasks/results.go"
+        "internal/tasks/results.go",
+        "internal/tasks/definitions.go",
+        "internal/tasks/explain.go"
       ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/tasks.py",
-      "scope": "Retained task status, results, active native bindings, progress pagination and workflow retries. Managed descriptor preparation and resume remain open.",
+      "scope": "Retained task status, results, active native bindings, progress pagination and workflow retries. Ordinary task definition preparation, resume, hashed changes and pinned v2 fixture reuse. Specialized workflow descriptors remain open.",
       "source_sha256": "fc123bb565bd57ee1004424582b26e4c4b149fdeedbf4fc20ada731b1fb674e0",
       "status": "partial",
       "symbols": [

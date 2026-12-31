@@ -1,0 +1,169 @@
+{
+  "manifest": {
+    "contract": 2,
+    "entries": {
+      "50492cbf36a26f5de2125ed1cdcc4961f99ef2fdf06327df3e320c419e118225": {
+        "attempts": [
+          {
+            "cacheable": true,
+            "cycle": "cycle-5",
+            "fingerprint": "e9bfb3032f006855fe551456bc8fa7d7c0910d3320431a601594b49c32e1d094",
+            "finished": 1000.0,
+            "id": "00000000000000000000000000000008",
+            "key": "50492cbf36a26f5de2125ed1cdcc4961f99ef2fdf06327df3e320c419e118225",
+            "provenance": {},
+            "result": "bd59b6cc0c5c87f1c7b70f1a97bc0ed239922fbf6e40e3d9c5ce46e64f0f11c6.json",
+            "run": "retained",
+            "started": 1000.0,
+            "status": "complete"
+          }
+        ],
+        "checklist": {
+          "contract": {
+            "items": [
+              {
+                "id": "scope",
+                "text": "Cover the entire assigned scope under current governing instructions and permissions."
+              },
+              {
+                "id": "evidence",
+                "text": "Support conclusions with retained source or execution evidence; preserve disagreements and blockers."
+              },
+              {
+                "id": "validation",
+                "text": "Perform the validation required by the assignment and report its results or limitations."
+              },
+              {
+                "id": "deliverables",
+                "text": "Supply every assigned deliverable and an explicit complete primary report."
+              }
+            ],
+            "max_checks": 3,
+            "required": true
+          },
+          "fingerprint": "e9bfb3032f006855fe551456bc8fa7d7c0910d3320431a601594b49c32e1d094",
+          "initial_submission": "40d2deeb4d4bd73714284e3a6cc74a45ac3a65a1ad9bbab9de07ec9078b1fa11",
+          "outcome": "complete",
+          "result": "bd59b6cc0c5c87f1c7b70f1a97bc0ed239922fbf6e40e3d9c5ce46e64f0f11c6",
+          "rounds": []
+        },
+        "components": {
+          "contract": 2,
+          "inputs": {
+            "context": {
+              "executable": false,
+              "kind": "file",
+              "link": null,
+              "sha256": "ae87e9d1b8ed0ec685e214bb58001597d99530d589e3339514eaf34d56708754"
+            }
+          },
+          "instructions": {
+            "user": {
+              "executable": false,
+              "kind": "file",
+              "link": null,
+              "sha256": "99f8bb3ad5c2c44282824cf595f6148b3e9b47ea5667a8b90f14917b826a44c4"
+            }
+          },
+          "native_review": {
+            "required": false,
+            "schema": 2
+          },
+          "options": {},
+          "pr": "https://github.com/acme/project/pull/7",
+          "repository": "github.com/acme/project",
+          "skill": {
+            "identity": "fixture:worker",
+            "resources": {
+              "skill": {
+                "executable": false,
+                "kind": "file",
+                "link": null,
+                "sha256": "7f43c82acd1fc899900dbbdc5ee5dcdbab70ca77b4af89a0874e6b16be1ff569"
+              }
+            }
+          },
+          "task": {
+            "id": "managed",
+            "instructions": "Inspect the supplied fixture and return original evidence."
+          }
+        },
+        "key": "50492cbf36a26f5de2125ed1cdcc4961f99ef2fdf06327df3e320c419e118225",
+        "managed": {
+          "definition": {
+            "assigned_instructions": "Inspect the supplied fixture and return original evidence.",
+            "governing_inputs_complete": true,
+            "inputs": {
+              "context": "context.txt"
+            },
+            "instructions": {
+              "user": "user.txt"
+            },
+            "native_review": {
+              "required": false,
+              "schema": 2
+            },
+            "options": {},
+            "resources": {
+              "skill": "skill.md"
+            },
+            "responsibility": "managed",
+            "skill_identity": "fixture:worker"
+          },
+          "kind": "task"
+        },
+        "result": {
+          "file": "bd59b6cc0c5c87f1c7b70f1a97bc0ed239922fbf6e40e3d9c5ce46e64f0f11c6.json",
+          "fingerprint": "e9bfb3032f006855fe551456bc8fa7d7c0910d3320431a601594b49c32e1d094",
+          "hash": "bd59b6cc0c5c87f1c7b70f1a97bc0ed239922fbf6e40e3d9c5ce46e64f0f11c6"
+        }
+      }
+    },
+    "runs": {
+      "retained": {
+        "ci_repairs": {},
+        "ci_reruns": {},
+        "cycles": [
+          "cycle-1",
+          "cycle-2",
+          "cycle-3",
+          "cycle-4",
+          "cycle-5"
+        ],
+        "limits": {
+          "ci_repairs_per_cycle": 5,
+          "ci_reruns_per_head": 3,
+          "retries_per_task": 1,
+          "review_cycles": 5
+        },
+        "progress": [],
+        "retries": {},
+        "review_tasks": {
+          "cycle-1": {
+            "27f12c53d0d34496e8c42d3df6b4c08d2d3469f4da746fbff99f3e4b316a91ff": "5d557f226d71b2f67ed5df95071b34c469dc8c14116f3beadee885dca68e2b4d",
+            "98294f75b0c8fe31f7cb556b227a1d3f8a80166f497370d71c52ed3defc7c53d": "852975f1086b9c9fc9d52888c63af8df0e1a5f8c04eaa37aee3c673243f23e9e"
+          },
+          "cycle-2": {
+            "17c46fb6c1b47e0cc4cf81f9a744f0f97aaf42cd61a34e1b3fdb5939fb76bbab": "97c0de48aa0216ecbb627009613c9afc8c90193ef94991ccfbc55b85cfb8a4f2",
+            "577b2229871f322ea8b183740f42c282f14b76f64a2f164fd6f444d17d2b5288": "7119b44ce2bfa5bd542b35da5fe5b3a00283692dbaaa4e4fad121bb13215e71a"
+          },
+          "cycle-3": {
+            "09359017f38d3d1fc3afbb255b5ecb4087d5d3b866f5b11844a7c33b6fe02dfa": "030f5071f7bf99454b8fa3b0b505a1553ad1518a418f3a9fcac698b8cb24ee7c",
+            "8fdbb376f2782219bf730c892572fe016ed252d1ba4e8da0b444105aeb8d7b63": "17d05225ba88abca238ce6e3694ed676080cfa71e8e873a8eccf12667299f4cf"
+          },
+          "cycle-4": {
+            "dc71d9060d195e01394357e00523dfaacfe5331b5212c3e626ec6f613706da91": "358704d45a1f291eee77dcf5e7527b878e4a0837a0076173c30bc6450a4df79e"
+          },
+          "cycle-5": {
+            "50492cbf36a26f5de2125ed1cdcc4961f99ef2fdf06327df3e320c419e118225": "e9bfb3032f006855fe551456bc8fa7d7c0910d3320431a601594b49c32e1d094"
+          }
+        }
+      }
+    },
+    "subject": {
+      "pr": "https://github.com/acme/project/pull/7",
+      "repository": "github.com/acme/project"
+    }
+  },
+  "original": "{\n  \"cacheable\": true,\n  \"claim\": \"00000000000000000000000000000008\",\n  \"contract\": 2,\n  \"fingerprint\": \"e9bfb3032f006855fe551456bc8fa7d7c0910d3320431a601594b49c32e1d094\",\n  \"key\": \"50492cbf36a26f5de2125ed1cdcc4961f99ef2fdf06327df3e320c419e118225\",\n  \"normalized\": {\n    \"checklist\": [\n      {\n        \"evidence\": [\n          \"Original fixture evidence\"\n        ],\n        \"id\": \"scope\",\n        \"status\": \"completed\"\n      },\n      {\n        \"evidence\": [\n          \"Original fixture evidence\"\n        ],\n        \"id\": \"evidence\",\n        \"status\": \"completed\"\n      },\n      {\n        \"evidence\": [\n          \"Original fixture evidence\"\n        ],\n        \"id\": \"validation\",\n        \"status\": \"completed\"\n      },\n      {\n        \"evidence\": [\n          \"Original fixture evidence\"\n        ],\n        \"id\": \"deliverables\",\n        \"status\": \"completed\"\n      }\n    ],\n    \"complete\": true,\n    \"findings\": []\n  },\n  \"original\": \"T3JpZ2luYWwgbWFuYWdlZCBldmlkZW5jZQ==\",\n  \"original_sha256\": \"1b831e368030ec4d109b982df73f3c10d369028273339f1d0914890449c36e5f\",\n  \"provenance\": {},\n  \"status\": \"complete\"\n}\n"
+}
