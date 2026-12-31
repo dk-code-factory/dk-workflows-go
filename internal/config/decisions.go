@@ -28,7 +28,7 @@ func (l Loader) ConfigureDecisionOptions(ctx context.Context, repository, expect
 	if err != nil {
 		return nil, err
 	}
-	releaseHistory, err := configlayout.Write(ctx, l.Locations)
+	releaseHistory, err := configlayout.Write(ctx, l.Locations, configlayout.Scopes(repository, "")...)
 	if err != nil {
 		return nil, err
 	}

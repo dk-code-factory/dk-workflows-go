@@ -185,7 +185,7 @@ func signature(m value.Map) string {
 	return value.MustDigest(copy)
 }
 func (s Store) Read() (value.Map, error) {
-	releaseHistory, layoutErr := configlayout.Read(s.locations)
+	releaseHistory, layoutErr := configlayout.Read(s.locations, configlayout.Scopes(s.Repository, "")...)
 	if layoutErr != nil {
 		return nil, layoutErr
 	}
@@ -443,7 +443,7 @@ func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error
 	if err := s.validateProposal(proposal); err != nil {
 		return nil, err
 	}
-	releaseHistory, e := configlayout.Write(ctx, s.locations)
+	releaseHistory, e := configlayout.Write(ctx, s.locations, configlayout.Scopes(s.Repository, "")...)
 	if e != nil {
 		return nil, e
 	}

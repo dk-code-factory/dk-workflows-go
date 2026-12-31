@@ -210,7 +210,7 @@ func DecodeValidationProfile(raw any) (*ValidationProfile, error) {
 }
 
 func (l Loader) Validation(repository, upstream string, invocation *ValidationOptions) (ValidationProfile, error) {
-	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	releaseHistory, layoutErr := configlayout.Read(l.Locations, configlayout.Scopes(repository, "")...)
 	if layoutErr != nil {
 		return ValidationProfile{}, layoutErr
 	}

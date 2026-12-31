@@ -299,7 +299,7 @@ func TestUpgradeCompletionCommitRecovery(t *testing.T) {
 	upgradeCall(t, u, "upgrade-apply", claim)
 	root, _ := u.Locations.Path("tasks")
 	dir := filepath.Join(root, "configuration-history")
-	if _, err := privateGit(t.Context(), dir, "reset", "--soft", "HEAD^"); err != nil {
+	if _, err := configlayout.PrivateGit(t.Context(), dir, "reset", "--soft", "HEAD^"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := u.run(t.Context(), value.Map{"action": "upgrade-check"}); err == nil || !strings.Contains(err.Error(), "retry upgrade-apply") {

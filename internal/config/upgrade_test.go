@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -129,10 +130,10 @@ func TestUpgradeBootstrapAndPrivateHistory(t *testing.T) {
 	}
 	root, _ := u.Locations.Path("tasks")
 	dir := filepath.Join(root, "configuration-history")
-	if _, err := privateGit(t.Context(), dir, "show", "HEAD:"+value.String(started["id"])+".json"); err != nil {
+	if _, err := configlayout.PrivateGit(t.Context(), dir, "show", "HEAD:"+value.String(started["id"])+".json"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := privateGit(t.Context(), dir, "remote", "add", "origin", "https://example.invalid/forbidden"); err != nil {
+	if _, err := configlayout.PrivateGit(t.Context(), dir, "remote", "add", "origin", "https://example.invalid/forbidden"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := u.run(t.Context(), value.Map{"action": "upgrade-bind", "id": started["id"], "claim_token": started["claim_token"], "binding": "native"}); err == nil {

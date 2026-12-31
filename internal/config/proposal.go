@@ -39,7 +39,7 @@ func (l Loader) PrepareBehavior(id, ask, scope, skill string, behavior value.Map
 }
 
 func (l Loader) prepareSkillEdit(id, ask, scope, skill string, edit value.Map, reset *SkillReset) (Admission, error) {
-	release, err := configlayout.Read(l.Locations)
+	release, err := configlayout.Read(l.Locations, configlayout.Scopes(scope, "")...)
 	if err != nil {
 		return Admission{}, err
 	}
@@ -86,7 +86,7 @@ func skillPatch(raw value.Map, skill string, edit value.Map) value.Map {
 // ScopeRevisions binds proposals to raw settings, including values shadowed by
 // higher-precedence scopes, without handing the entire settings files to a model.
 func (l Loader) ScopeRevisions(repository, upstream string) (value.Map, error) {
-	release, err := configlayout.Read(l.Locations)
+	release, err := configlayout.Read(l.Locations, configlayout.Scopes(repository, "")...)
 	if err != nil {
 		return nil, err
 	}

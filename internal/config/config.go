@@ -179,7 +179,7 @@ func normalizeConfiguration(m value.Map) (value.Map, error) {
 	return m, nil
 }
 func (l Loader) ReadScope(repository string) (value.Map, string, error) {
-	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	releaseHistory, layoutErr := configlayout.Read(l.Locations, configlayout.Scopes(repository, "")...)
 	if layoutErr != nil {
 		return nil, "", layoutErr
 	}
@@ -225,7 +225,7 @@ func mergeOptions(base, layer value.Map) value.Map {
 	return m
 }
 func (l Loader) Effective(skill, repository, upstream string, options value.Map) (Effective, error) {
-	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	releaseHistory, layoutErr := configlayout.Read(l.Locations, configlayout.Scopes(repository, "", skillDomain(CanonicalSkill(skill)))...)
 	if layoutErr != nil {
 		return Effective{}, layoutErr
 	}
@@ -383,15 +383,8 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 	return result, nil
 }
 func (l Loader) domain(skill, repository string) (value.Map, []string, error) {
-	var domain string
-	switch skill {
-	case "dk-workflows:dk-pr-split":
-		domain = "pr-size"
-	case "dk-workflows:dk-commit-split":
-		domain = "commit-policy"
-	case "dk-workflows:dk-pr-fix":
-		domain = "completion"
-	default:
+	domain := skillDomain(skill)
+	if domain == "" {
 		return value.Map{}, nil, nil
 	}
 	path, e := l.domainPath(domain, repository)
@@ -416,5 +409,18 @@ func (l Loader) domain(skill, repository string) (value.Map, []string, error) {
 		return value.Map{"policy": v}, []string{path}, nil
 	default:
 		return value.Obj(value.Obj(v)["pr_size"]), []string{path}, nil
+	}
+}
+
+func skillDomain(skill string) string {
+	switch skill {
+	case "dk-workflows:dk-pr-split":
+		return "pr-size"
+	case "dk-workflows:dk-commit-split":
+		return "commit-policy"
+	case "dk-workflows:dk-pr-fix":
+		return "completion"
+	default:
+		return ""
 	}
 }

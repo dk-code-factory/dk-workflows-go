@@ -157,7 +157,7 @@ func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string,
 	if err != nil {
 		return nil, err
 	}
-	releaseHistory, err := configlayout.Write(ctx, l.Locations)
+	releaseHistory, err := configlayout.Write(ctx, l.Locations, a.Batch.receiptScopes(a.Scope)...)
 	if err != nil {
 		return nil, err
 	}

@@ -65,7 +65,7 @@ func validateBehavior(skill string, m value.Map) error {
 }
 
 func (l Loader) Behavior(skill, role, repository, upstream string, local, options value.Map) (Behavior, error) {
-	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	releaseHistory, layoutErr := configlayout.Read(l.Locations, configlayout.Scopes(repository, "")...)
 	if layoutErr != nil {
 		return Behavior{}, layoutErr
 	}

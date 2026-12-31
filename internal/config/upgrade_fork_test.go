@@ -100,6 +100,7 @@ func TestForkUpgradeLegacyHistory(t *testing.T) {
 	original["checkout"] = filepath.Join(t.TempDir(), "removed")
 	decision := value.Map{"id": "original", "operation": 0, "path": []any{entry["id"]}, "after": value.Map{"present": true, "value": entry}}
 	row := value.Map{"id": id, "context": original, "status": "applied", "ask": "Retain base exception", "assessment": value.Map{"summary": "Keep this exception"}, "operations": []any{value.Map{"scope": "repo", "domain": "ci-exceptions", "action": "add", "value": fields}}, "decisions": []any{decision}}
+	row["progress"] = []any{value.Map{"receipt": value.Map{"path": baseCI}}}
 	if err := storage.Write(file, row); err != nil {
 		t.Fatal(err)
 	}
