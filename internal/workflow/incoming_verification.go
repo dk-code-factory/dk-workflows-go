@@ -102,7 +102,7 @@ func (e *Engine) verifyIncoming(ctx context.Context, parent, child Request, prio
 	}
 	if inspection != nil {
 		reviewContext["followups"] = inspection
-		child.Invocation.Instructions += followupInstructions
+		child.Invocation.Instructions += followupInstructions + " For every confirmed finding supply a boolean blocking. For new confirmed findings supply publicComment with a concrete user-facing explanation, evidence and correction. Keep internal verification notes, private sources, costs, limitations and coverage out of public text. Supply publicSummary with substantive repository findings when applicable."
 	}
 	child.Checklist = tasks.CompletionChecklist()
 	child = child.withControllerEvidence("previous", dependencyOutcomes(prior)).withControllerEvidence("review_context", reviewContext)
@@ -126,7 +126,7 @@ func (e *Engine) verifyIncoming(ctx context.Context, parent, child Request, prio
 	if err != nil {
 		return out, nil, err
 	}
-	out.incomingProof = &incomingProof{followups: followups, receipt: value.MustDigest(out.NativeEvidence), dispositions: value.Map{}}
+	out.incomingProof = &incomingProof{inspection: inspection, verifier: child, followups: followups, receipt: value.MustDigest(out.NativeEvidence), dispositions: value.Map{}}
 	for _, raw := range value.List(out.Report["dispositions"]) {
 		row := value.Obj(raw)
 		out.incomingProof.dispositions[value.String(row["id"])] = row
