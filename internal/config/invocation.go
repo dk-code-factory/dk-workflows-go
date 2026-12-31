@@ -116,14 +116,14 @@ func Groups(raw any) ([][]Invocation, error) {
 	return groups, nil
 }
 func (l Loader) Configured(i Invocation, repository, upstream string) (Invocation, error) {
+	if i.Skill == "" {
+		return i, nil
+	}
 	releaseHistory, layoutErr := configlayout.Read(l.Locations)
 	if layoutErr != nil {
 		return i, layoutErr
 	}
 	defer releaseHistory()
-	if i.Skill == "" {
-		return i, nil
-	}
 	i.Skill = CanonicalSkill(i.Skill)
 	m := value.Map{}
 	scopes := []string{""}
