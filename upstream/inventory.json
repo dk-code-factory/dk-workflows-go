@@ -568,15 +568,20 @@
     {
       "acceptanceTests": [
         "internal/github.TestReviewRevisions",
-        "internal/github.TestReviewPushHistory"
+        "internal/github.TestReviewPushHistory",
+        "internal/github.TestFindingMarkup",
+        "internal/github.TestFindingIntroduction",
+        "internal/github.TestReviewAnchors"
       ],
       "goImplementation": [
-        "internal/github/review_revisions.go"
+        "internal/github/review_revisions.go",
+        "internal/github/review_markup.go",
+        "internal/github/review_anchors.go"
       ],
       "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_anchors.py",
-      "scope": "Stable paginated comment revisions and force-push history. Finding identity and source resolution remain open.",
+      "scope": "Stable paginated revisions, force pushes, original review bindings and per-finding introduction with conservative handling of ambiguous markup. Follow-up routing remains open.",
       "source_sha256": "37c94e87ef258361e340dfbc917713a378190267e71eab48626e943a880386b4",
       "status": "partial",
       "symbols": [
