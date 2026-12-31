@@ -26,6 +26,16 @@ func VerifyCommitAssessment(ctx context.Context, loc storage.Locations, p Commit
 	if e != nil {
 		return e
 	}
+	if proof := p.PolicyProof; proof != nil {
+		if proof.Configuration != p.Governing || report["policy_digest"] != value.MustDigest(proof) {
+			return errors.New("commit policy differs from verified assessment")
+		}
+		if err := proof.Verify(ctx, loc, p.Task); err != nil {
+			return err
+		}
+	} else if report["policy_digest"] != nil {
+		return errors.New("commit assessment lost its policy evidence")
+	}
 	if p.AssessmentCompletion == nil {
 		if e = tasks.ValidateChecklistReport(tasks.CompletionChecklist(), report); e != nil {
 			return e

@@ -24,6 +24,22 @@ staging. A separate copy of the original checkout index updates only owned
 entries, retaining foreign blobs and flags. Working files, ignored/untracked
 files and the source checkout are not cleaned, reset or stashed.
 
+## Inspect the checkout
+
+```sh
+dk-workflows commit changes --directory .
+dk-workflows commit series --directory . --target origin/main --head HEAD
+```
+
+The first command captures status, staged and unstaged patches, untracked
+paths and disabled clean filters twice. It rejects conflicts and moving
+inputs. It supports an unborn branch. The second command resolves both
+revisions locally and lists the commits after their unique merge base in
+topological order. Each entry includes author and committer identities,
+parents, message and changed paths. Both commands leave the checkout and
+index untouched. Missing history and text that cannot be represented
+losslessly in UTF-8 require correction before inspection.
+
 ## Rules and scope
 
 The existing `dk-commit-split` and `dk-commit-message` scoped configuration readers
@@ -45,9 +61,8 @@ stored in the existing commit policy's `prompt` as this JSON object:
 Zero size limits mean no configured size ceiling. `grouping` accepts `semantic`,
 `one-per-path` or `single`. The controller checks the entire resulting series,
 including inherited commits and each merge parent, rather than only the latest
-commit or final diff. Unknown fields, malformed values, unsupported prose/provider
-policies and contradictory requirements remain explicit blockers. They do not
-silently select defaults. Required trailer keys use canonical `Key: value` syntax.
+commit or final diff. Unknown JSON fields, malformed values and contradictory requirements block
+preparation. Required trailer keys use canonical `Key: value` syntax.
 
 Semantic plans cover each accepted owned path once for ordinary commits. A
 bounded rewrite proposal can instead supply intermediate full-file versions to
@@ -140,3 +155,36 @@ push and draft creation. Without that authority, development stops at the
 selected iteration. The separate [readiness controller](development-readiness.md)
 requires original opt-in and a complete current-head result.
 Later explicit PR actions use the [standalone publisher](pr-publication.md).
+
+
+## Native policy guidance
+
+A policy can also supply a literal prose prompt or a configured native
+provider invocation. The provider runs as a read-only reviewer before
+grouping and must return a complete report with a nonempty `policy_prompt`,
+findings, no blockers and accepted completion evidence. The grouping task
+receives the policy and returns its digest. Recovery checks that digest
+against the original provider receipt and the retained commit plan.
+Deterministic constraints and separate rewrite permissions still apply.
+
+## Prose candidates
+
+Use `dk-workflows task prose --repository HOST/OWNER/REPO --pr URL --input descriptor.json`
+with one ordinary managed descriptor or configured finalizer. Pin the
+checkout, target, original base and current head in the definition's Git
+inputs. Use complete commit IDs. To resume, replace the input file argument
+with `--task-key KEY --head SHA`.
+
+The command returns a candidate patch and a request for the standard managed
+task commands. A pending claim requires recovery. A changed checklist can
+require completion checks on the existing analysis. The first pass uses
+the original base. An accepted output with unchanged guidance becomes the
+next baseline. Equal trees allow reuse. Changed guidance requires a full pass.
+The helper never claims a task or edits the branch.
+
+A complete report supplies `changed_locations`, `validation`,
+`unresolved_ambiguities` and `reference_verification_limits` arrays.
+Include at least one validation result or limitation. Return `prose_cleanup`
+with the assigned `baseline` and `head`, plus an existing `output` commit
+whose tree matches the current committed tree. Preserve protected examples,
+links and identifiers. Report unavailable ASD-STE100 references explicitly.
