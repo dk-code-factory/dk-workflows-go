@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -69,6 +70,7 @@ func (b *ValidationBroker) executeProject(ctx context.Context, request Request, 
 	if err != nil {
 		return nil, err
 	}
+	ctx = context.WithValue(ctx, isolatedTree{}, value.MustDigest(tree))
 	result, executeErr := op.Execute(ctx)
 	if result == nil {
 		result = value.Map{"command": name, "arguments": arguments, "exit_status": -1, "process_started": false, "process_joined": false, "canceled": errors.Is(ctx.Err(), context.Canceled), "deadline_exceeded": errors.Is(ctx.Err(), context.DeadlineExceeded), "output": "", "stderr": "", "output_truncated": false, "stderr_truncated": false}
@@ -214,7 +216,9 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 			}
 		}
 		environment := goValidationEnvironment()
-		if strings.HasPrefix(definition.id, "cargo-") {
+		if _, bound := servicepolicy.Bound(ctx); bound {
+			environment = isolatedEnvironment()
+		} else if strings.HasPrefix(definition.id, "cargo-") {
 			// No ambient RUSTC/RUSTC_WRAPPER or Cargo aliases are forwarded.
 			// Project/user tool overrides require a future verified adapter.
 			if err := checkCargoOverrides(directory, environment); err != nil {

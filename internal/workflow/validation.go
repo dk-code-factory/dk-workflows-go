@@ -315,18 +315,6 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		return tools, nil
 	}
 	tools = append(tools, agents.Tool{Name: "run_validation", Description: "Run one controller-registered validation recipe. Targeted recipes include necessary compilation. No command or classification may be supplied.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": ids}}, "required": []string{"operation"}, "additionalProperties": false}, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
-		if gate, ok := servicepolicy.Bound(ctx); ok {
-			p, err := gate.Current()
-			if err != nil {
-				return nil, err
-			}
-			if !p.Permissions["validate"] || p.Validation == "ci" {
-				return nil, errors.New("service local validation denied")
-			}
-			// Service validation requires an isolated executor. Host callbacks
-			// remain available only to the existing interactive workflows.
-			return nil, errors.New("service validation requires an isolated executor")
-		}
 		args, err := value.Object(raw)
 		if err != nil {
 			return nil, err
@@ -340,6 +328,16 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 			return nil, errors.New("unknown validation operation")
 		}
 		op := selected.operation
+		if gate, ok := servicepolicy.Bound(ctx); ok {
+			if _, err := isolationImage(gate); err != nil {
+				return nil, err
+			}
+			if op.command == nil || op.Effect == ValidationSourceWrite || op.tool["runner"] != runnerVersion {
+				return nil, errors.New("service validation requires an isolated executor")
+			}
+		} else if op.tool["runner"] == runnerVersion {
+			return nil, errors.New("missing service validation authority")
+		}
 		found := false
 		for _, current := range b.Operations {
 			if current.ID != op.ID {

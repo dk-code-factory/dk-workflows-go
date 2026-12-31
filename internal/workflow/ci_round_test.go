@@ -135,6 +135,12 @@ func TestDevelopmentCIRoundKeepsResolvedLocalModeLocal(t *testing.T) {
 	}
 	r := Runtime{PR: "https://github.com/o/r/pull/1", Engine: &Engine{Config: loader}, Repository: "github.com/o/r"}
 	request := Request{ID: "local-repair", ValidationProfile: &local, development: &developmentAuthority{Original: plugin.Input{SelectedValidation: &local}}}
+	for _, mode := range []string{"isolated", "isolated_and_ci", "ci_only"} {
+		ctx, _ := isolatedFixture(t, mode, isolationFixtureImage)
+		if selected, err := r.developmentCIRound(ctx, request); err != nil || selected != (mode != "isolated") {
+			t.Fatal(mode, selected, err)
+		}
+	}
 	// There is deliberately no API adapter: local admission must not poll CI.
 	if err = r.requireCIRound(context.Background(), request); err != nil {
 		t.Fatal(err)

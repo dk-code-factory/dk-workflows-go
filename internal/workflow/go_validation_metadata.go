@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -214,6 +215,18 @@ func readGoPackages(parent context.Context, directory string, test config.GoTest
 
 		if p.Dir == "" || p.ImportPath == "" {
 			return nil, errors.New("incomplete Go package metadata")
+		}
+		if _, ok := servicepolicy.Bound(ctx); ok && !p.Standard {
+			if p.Module != nil && p.Module.Dir == isolatedRoot {
+				relative, err := filepath.Rel(isolatedRoot, p.Dir)
+				if err != nil || !filepath.IsLocal(relative) {
+					return nil, errors.New("package outside isolated workspace")
+				}
+				p.Dir = filepath.Join(directory, relative)
+				p.Module.Dir = directory
+			} else if p.Module != nil && p.Module.Dir == directory {
+				return nil, errors.New("invalid isolated module path")
+			}
 		}
 		packages = append(packages, p)
 		if len(packages) > 1024 {
@@ -433,6 +446,9 @@ func inspectGoTestEvidence(ctx context.Context, directory string, test config.Go
 			return nil, errors.New("missing or replaced dependency module identity")
 		}
 		if p.Module.Dir != root {
+			if _, ok := servicepolicy.Bound(ctx); ok {
+				return nil, errors.New("unverified isolated module dependency")
+			}
 			cache, err := goCacheDirectory(environment)
 			if err != nil {
 				return nil, err

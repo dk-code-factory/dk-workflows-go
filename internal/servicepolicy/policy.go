@@ -19,12 +19,15 @@ import (
 )
 
 type Policy struct {
+	Image                               string `json:",omitempty"`
 	Profile                             string
 	Intake                              map[string]bool
 	Issues, IssueLabel                  string
 	Permissions                         map[string]bool
 	Merge, Method, Releases, Validation string
 }
+
+var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-9][a-z0-9._-]*)+(?::[a-zA-Z0-9._-]+)?@sha256:[0-9a-f]{64}$`)
 
 var intake = []string{"incoming_prs", "owned_prs", "propose_improvements", "initiate_improvements", "requested"}
 var actions = []string{
@@ -155,6 +158,10 @@ func decode(row value.Map) (Policy, error) {
 				p.Method = text
 			case group == "releases" && k == "mode" && slices.Contains([]string{"disabled", "prepare", "explicit", "automatic"}, text):
 				p.Releases = text
+			case group == "validation" && k == "image" && len(text) <= 512 && pinnedImage.MatchString(text):
+				p.Image = text
+			case group == "validation" && k == "mode" && text == "ci_only":
+				p.Validation = "ci"
 			case group == "validation" && k == "mode" && slices.Contains([]string{"isolated", "isolated_and_ci", "ci"}, text):
 				p.Validation = text
 			default:
