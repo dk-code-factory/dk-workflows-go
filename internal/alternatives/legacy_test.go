@@ -29,8 +29,8 @@ func legacyComparison() value.Map {
 	return value.Map{"profile": "quality", "profile_rationale": "API change", "anchors": anchors, "alternative_coverage": "both feasible designs", "solutions": []any{solution("pr", 90), solution("smallest", 60)}}
 }
 
-func TestLegacyPlan(t *testing.T) {
-	t.Parallel()
+func legacyFixture(t *testing.T) (value.Map, string, func(string, value.Map) value.Map) {
+	t.Helper()
 	stages := value.Map{}
 	dir := t.TempDir()
 	add := func(stage string, report value.Map) value.Map {
@@ -58,6 +58,12 @@ func TestLegacyPlan(t *testing.T) {
 		stages[stage] = entry
 		return entry
 	}
+	return stages, dir, add
+}
+
+func TestLegacyPlan(t *testing.T) {
+	t.Parallel()
+	stages, dir, add := legacyFixture(t)
 	expect := func(consumer, outcome string) value.Map {
 		t.Helper()
 		got, err := legacyPlan(t.Context(), reviewOwner, consumer, stages)

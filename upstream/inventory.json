@@ -6,15 +6,17 @@
   "runtimeModules": [
     {
       "acceptanceTests": [
+        "internal/alternatives.TestImpactPlan",
         "internal/alternatives.TestHardSelectionRulesCannotBeOverriddenByConfidence"
       ],
       "goImplementation": [
-        "internal/alternatives/scoring.go"
+        "internal/alternatives/scoring.go",
+        "internal/alternatives/impact.go"
       ],
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/alternatives.py",
-      "scope": "Rubrics, evidence, comparison arithmetic, selection and stage report validation. Publication, document rendering and legacy history gates remain.",
+      "scope": "Rubrics, evidence, comparison arithmetic, selection and stage report validation. Legacy impact checks bind exact selections, scoring, PR metadata and alignment. Publication and document rendering remain.",
       "source_sha256": "0e81ce54be15af58c7308a4887f51141d6976215ef5c9100cf9455d49e74dfed",
       "status": "partial",
       "symbols": [

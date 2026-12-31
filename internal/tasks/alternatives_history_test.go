@@ -91,6 +91,17 @@ func TestAlternativeHistoryAcrossRestart(t *testing.T) {
 	if err != nil || value.Obj(got["report"])["choice"] != "keep" || got["current_alignment_required"] != true || got["native_handle"] != "original-worker" || value.Obj(got["commits"])["head"] != nil {
 		t.Fatal(got, err)
 	}
+	expected, err := Resource(value.String(got["reference"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := checkEntry(t, s, c)
+	if path, err := s.impactSelection(original, expected); err != nil || path != got["reference"] {
+		t.Fatal(path, err)
+	}
+	if _, err := s.impactSelection(original, value.Map{"sha256": "changed"}); err == nil {
+		t.Fatal("accepted different selection")
+	}
 	snapshot, err := s.LegacyAlternativeStages(fixOwner)
 	if err != nil || snapshot["owner"] != reviewOwner || !value.Equal(value.Obj(value.Obj(snapshot["stages"])["selection"])["record"], got) {
 		t.Fatal(snapshot, err)

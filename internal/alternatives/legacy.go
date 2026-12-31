@@ -29,8 +29,14 @@ func LegacyPlan(ctx context.Context, store *tasks.Store, consumer string) (value
 }
 
 func legacyPlan(ctx context.Context, owner, consumer string, stages value.Map) (value.Map, error) {
+	return legacyTraversal(ctx, owner, consumer, stages, nil)
+}
+func legacyTraversal(ctx context.Context, owner, consumer string, stages, impact value.Map) (value.Map, error) {
 	refs, records := value.Map{}, value.Map{}
 	reply := value.Map{"references": refs, "release_reviewers": false, "current_alignment_required": true, "design_context": true, "initial_review": true}
+	if impact != nil {
+		refs["impact"], records["impact"] = impact["key"], impact["record"]
+	}
 	var chain legacyComparisonState
 	for _, stage := range []string{"assessment", "comparison", "selection", "alignment", "verification"} {
 		if err := ctx.Err(); err != nil {
@@ -41,6 +47,9 @@ func legacyPlan(ctx context.Context, owner, consumer string, stages value.Map) (
 			dependencies[name] = refs[name]
 		}
 		entry := value.Obj(stages[stage])
+		if impact != nil && (stage == "alignment" || stage == "selection" && value.Obj(legacyAssignment(entry)["dependencies"])["impact"] != nil) {
+			dependencies["impact"] = impact["key"]
+		}
 		if entry == nil {
 			reply["outcome"], reply["stage"] = "review_required", stage
 			reply["next_task"] = value.Map{"kind": "alternatives", "skill": owner, "stage": stage, "dependencies": dependencies}
@@ -107,11 +116,7 @@ func (chain *legacyComparisonState) validate(ctx context.Context, owner, stage s
 		return errors.New("original native invocation required")
 	}
 	components := value.Obj(entry["components"])
-	options := value.Obj(components["options"])
-	assigned := value.Obj(options["alternatives"])
-	if assigned == nil {
-		assigned = value.Obj(options["architecture"])
-	}
+	assigned := legacyAssignment(entry)
 	if assigned["stage"] != stage {
 		return errors.New("original stage changed")
 	}
@@ -127,7 +132,11 @@ func (chain *legacyComparisonState) validate(ctx context.Context, owner, stage s
 		if retained[name] != key || value.Obj(assigned["dependencies"])[name] != key {
 			return errors.New("original dependency key changed")
 		}
-		expected, err := tasks.ResourceContext(ctx, value.String(value.Obj(records[name])["reference"]))
+		path := value.String(value.Obj(records[name])["reference"])
+		if path == "" {
+			return fmt.Errorf("missing original %s file", name)
+		}
+		expected, err := tasks.ResourceContext(ctx, path)
 		if err != nil {
 			return err
 		}
