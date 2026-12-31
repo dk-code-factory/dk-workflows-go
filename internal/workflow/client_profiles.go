@@ -41,7 +41,7 @@ func goWorkspaceProfile() clientProfile {
 }
 
 func clientProfiles() []clientProfile {
-	return []clientProfile{goWorkspaceProfile(), javaProfile(), javascriptProfile(), pythonProfile(), rustProfile()}
+	return []clientProfile{goWorkspaceProfile(), javaProfile(), javascriptProfile(), pythonProfile(), rustProfile(), cppProfile(), dotnetProfile()}
 }
 
 func clientFor(ctx context.Context, dir string) (*clientProfile, error) {
@@ -53,7 +53,8 @@ func clientFor(ctx context.Context, dir string) (*clientProfile, error) {
 		if p.repository != gate.Repository() {
 			continue
 		}
-		if _, err := gate.Current(); err != nil {
+		policy, err := gate.Current()
+		if err != nil {
 			return nil, err
 		}
 		for _, rel := range p.required {
@@ -74,7 +75,15 @@ func clientFor(ctx context.Context, dir string) (*clientProfile, error) {
 				return nil, errors.New("unexpected Go workspace layout")
 			}
 		}
+		if p.repository == clients+"csharp" {
+			if err := selectFrameworks(dir, &p); err != nil {
+				return nil, err
+			}
+		}
 		p.recipes = slices.DeleteFunc(p.recipes, func(r clientRecipe) bool {
+			if r.runtime == "cpp-integration" && !policy.Scylla {
+				return true
+			}
 			if r.target == "" {
 				return false
 			}

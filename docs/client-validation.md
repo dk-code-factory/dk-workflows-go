@@ -107,3 +107,47 @@ Clippy and rustfmt, and provide the `crates.io` cache. Use `rust-format`,
 binary. The default test matrix covers library tests, doctests, hermetic
 tests, DynamoDB compatibility and native certificate discovery. CI retains
 downstream builds, policy checks, release dry runs and CCM/server coverage.
+
+## C++
+
+The [C++ workflow](https://github.com/scylladb/alternator-client-cpp/blob/e0c71662d8f1da239d1a5e2b7b37e881131ff64e/.github/workflows/tests.yml)
+uses CMake and CTest. Provide the compiler, CMake, GTest, project libraries
+and AWS DynamoDB SDK in the toolchain image. `cpp-build` builds the project,
+`cpp-check` treats warnings as errors with AWS disabled and `cpp-install`
+checks installation into disposable storage. `cpp-unit` excludes integration
+tests and `cpp-query-plan` selects the QueryPlan tests. An empty CTest
+selection fails.
+
+Enable the ScyllaDB fixture to include `cpp-integration`. This operation
+requires the AWS adapter at configure time and runs
+`AwsDynamoDBIntegration.DynamoDBOperationsHttp` against the private HTTP
+endpoint. CI owns the full suite including TLS and authorization tests.
+
+## C#
+
+The [C# workflow](https://github.com/scylladb/alternator-client-csharp/blob/f01a790db8782da62c6f234c3e5254eb18bae03d/.github/workflows/continuous-integration.yml)
+uses SDK 10.0.x. The library, unit and integration projects currently target
+net10.0. The runner selects only declared common frameworks from net8.0,
+net9.0 and net10.0. Conditional, inconsistent or unknown declarations block
+admission. Install matching reference packs and runtimes and supply the
+`api.nuget.org` global packages cache. Restore uses a local empty source
+and the preloaded packages.
+
+Use `dotnet-net10.0-build`, `-unit`, `-infrastructure` and `-routing`
+with the corresponding framework prefix. `dotnet-format` verifies formatting.
+`dotnet-pack` creates an ephemeral release package. CI retains consumer
+installation, license checks, CCM provisioning and integration tests.
+Packages are never published by validation.
+
+## Container fixture checks
+
+Preload the ScyllaDB image in the isolation guide and the following two
+images. The CMake smoke fixture builds a small C++ binary and checks
+Alternator health through CTest. The .NET fixture packs a minimal library.
+Neither substitutes for client CI.
+
+```sh
+docker pull scylladb/scylla-toolchain@sha256:14a537cf3815cfa5147ee780356d31b2dc0c3298a3a20089b88d746d4b66d299
+docker pull mcr.microsoft.com/dotnet/sdk@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60
+DK_TEST_CPP=1 DK_TEST_DOTNET=1 go test -count=1 ./internal/workflow -run '^TestDocker(CMakeAlternator|DotnetPack)$'
+```

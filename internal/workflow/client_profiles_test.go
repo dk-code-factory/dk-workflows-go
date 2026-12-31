@@ -17,6 +17,10 @@ import (
 
 func clientFixture(t *testing.T, p clientProfile, files map[string]string) (context.Context, string) {
 	t.Helper()
+	return profileFixture(t, p, files, isolationFixtureImage, false)
+}
+func profileFixture(t *testing.T, p clientProfile, files map[string]string, image string, scylla bool) (context.Context, string) {
+	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +47,7 @@ func clientFixture(t *testing.T, p clientProfile, files map[string]string) (cont
 		t.Fatal(err)
 	}
 	source := servicepolicy.Source{Path: policyDir + "/policy"}
-	policy := fmt.Sprintf(`{"version":1,"repositories":{%q:{"profile":"developer","validation":{"image":%q}}}}`, strings.TrimPrefix(p.repository, "github.com/"), isolationFixtureImage)
+	policy := fmt.Sprintf(`{"version":1,"repositories":{%q:{"profile":"developer","validation":{"image":%q,"scylla":%t}}}}`, strings.TrimPrefix(p.repository, "github.com/"), image, scylla)
 	if err = os.WriteFile(source.Path, []byte(policy), 0600); err != nil {
 		t.Fatal(err)
 	}

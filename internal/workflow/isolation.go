@@ -146,6 +146,26 @@ fi
 cd /work/src
 tar --no-same-owner -xf -
 case "$DK_RUNTIME" in
+ cpp|cpp-tests|cpp-warnings|cpp-integration)
+  case "$DK_RUNTIME" in
+   cpp-warnings) cmake -S . -B build "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Werror" -DALTERNATOR_CLIENT_CPP_ENABLE_AWS=OFF ;;
+   cpp-integration)
+    test "$ALTERNATOR_ENDPOINT" = http://127.0.0.1:8000
+    export ALTERNATOR_CLIENT_CPP_NODE=127.0.0.1 ALTERNATOR_CLIENT_CPP_HTTP_PORT=8000 ALTERNATOR_CLIENT_CPP_RUN_INTEGRATION=1
+    cmake -S . -B build -DALTERNATOR_CLIENT_CPP_ENABLE_AWS=ON -DALTERNATOR_CLIENT_CPP_REQUIRE_AWS=ON ;;
+   *) cmake -S . -B build -DALTERNATOR_CLIENT_CPP_REQUIRE_AWS=OFF ;;
+  esac
+  case "$DK_RUNTIME" in cpp-tests|cpp-integration) cmake --build build --parallel 2 ;; esac
+  ;;
+ dotnet)
+  export DOTNET_CLI_HOME=/work/home DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+  dotnet --version | grep -q '^10[.]0[.]'
+  mkdir /work/empty
+  for project in ScyllaDB.Alternator.csproj UnitTests/ScyllaDB.Alternator.Test.csproj IntegrationTests/ScyllaDB.Alternator.Test.csproj; do
+   dotnet restore "$project" --source /work/empty -p:NuGetAudit=false
+  done
+  ;;
+
  python-3.10|python-3.11|python-3.12|python-3.13|python-3.14)
   export UV_PYTHON=/opt/dkw/$DK_RUNTIME/bin/python UV_PYTHON_DOWNLOADS=never UV_OFFLINE=1
   test "$("$UV_PYTHON" -I -c 'import sys;print("%d.%d"%sys.version_info[:2])')" = "${DK_RUNTIME#python-}"
@@ -177,7 +197,7 @@ exec "$@"
 `
 
 func containerArgs(name, image, tool string, args []string, registry, fixture string, workspace bool, runtime string) []string {
-	options := []string{"run", "--name", name, "--rm", "--interactive", "--pull=never", "--read-only", "--network=none", "--no-healthcheck", "--log-driver=none", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--cgroupns=private", "--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256", "--shm-size=32m", "--ulimit=core=0", "--tmpfs=/work:rw,exec,nosuid,nodev,size=1g,mode=1777", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"}
+	options := []string{"run", "--name", name, "--rm", "--init", "--interactive", "--pull=never", "--read-only", "--network=none", "--no-healthcheck", "--log-driver=none", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--cgroupns=private", "--cpus=2", "--memory=2g", "--memory-swap=2g", "--pids-limit=256", "--shm-size=32m", "--ulimit=core=0", "--tmpfs=/work:rw,exec,nosuid,nodev,size=1g,mode=1777", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"}
 	environment := append(isolatedEnvironment(), "DK_CACHE_REGISTRY=", "DK_RUNTIME="+runtime)
 	if workspace {
 		environment = append(environment, "GOWORK=/work/src/go.work", "CGO_ENABLED=1")
@@ -279,7 +299,7 @@ const scyllaImage = "scylladb/scylla@sha256:500bee6112c49bac6d5cd23b56bbd9edc6a9
 
 func (p projectCommand) usesScylla() bool {
 	switch p.recipe {
-	case "go-test", "go-suite", "cargo-suite":
+	case "go-test", "go-suite", "cargo-suite", "cpp-integration":
 		return true
 	}
 	return false
