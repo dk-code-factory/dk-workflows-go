@@ -331,6 +331,9 @@ func bindManagedChecklist(entry value.Map, c *Capture) error {
 		return nil
 	}
 	if c.Checklist != nil {
+		if c.assessed != nil && entry["checklist"] == nil && value.Equal(entry["managed"], c.assessed.descriptor) && value.Equal(c.Checklist, CompletionChecklist()) && value.Equal(c.Components, entry["components"]) {
+			return nil
+		}
 		return errors.New("managed task cannot switch checklist protocols")
 	}
 	if c.TaskContract == nil {

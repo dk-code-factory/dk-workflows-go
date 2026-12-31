@@ -141,7 +141,7 @@ func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture,
 		return errors.New("assessed alternatives controller required")
 	}
 	native, err := NativeRequired(c.Components)
-	if err != nil || !native || !c.Cacheable || c.TaskContract["required"] != true {
+	if err != nil || !native || !c.Cacheable || (c.TaskContract["required"] != true && c.assessed == nil) {
 		return errors.New("assessed stage requires native execution and mandatory checklist")
 	}
 	entry := value.Obj(entries[c.Key])

@@ -114,11 +114,21 @@ func (s *Store) historicalAlternative(entry value.Map) (value.Map, error) {
 	}
 	original := value.Clone(entry).(value.Map)
 	delete(original, "managed")
-	checks, err := s.taskChecks(original, saved)
-	if err != nil {
-		return nil, err
+	var accepted bool
+	if entry["go_completion"] != nil {
+		checks, err := s.completion(original)
+		if err != nil {
+			return nil, err
+		}
+		accepted = entry["checklist"] == nil && entry["claim"] == nil && entry["invalidated"] == nil && saved["status"] == "complete" && checks["outcome"] == "complete" && value.Equal(checks["contract"], CompletionChecklist())
+	} else {
+		checks, err := s.taskChecks(original, saved)
+		if err != nil {
+			return nil, err
+		}
+		accepted = checks.gate["outcome"] == "complete"
 	}
-	if checks.gate["outcome"] != "complete" || saved["cacheable"] != true {
+	if !accepted || saved["cacheable"] != true {
 		return nil, errors.New("historical alternatives require a complete capture and checklist")
 	}
 	components := value.Obj(entry["components"])
@@ -147,6 +157,9 @@ func (s *Store) historicalAlternative(entry value.Map) (value.Map, error) {
 		receipt, err := value.Object(raw)
 		if err != nil {
 			return nil, err
+		}
+		if entry["go_completion"] != nil && (!value.Equal(receipt["sdk_result"], 1) || value.Obj(value.Obj(receipt["invocation"])["native_result"]) == nil) {
+			return nil, errors.New("assessed SDK history requires original terminal native evidence")
 		}
 		handle = value.Obj(receipt["invocation"])["handle"]
 		if !value.Text(handle) {
