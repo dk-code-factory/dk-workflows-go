@@ -988,11 +988,7 @@ func (e *Engine) planGroups(request Request) ([][]config.Invocation, [][]config.
 		}
 	}
 	if simplification := value.Obj(settings.Options["simplification"]); value.Bool(simplification["enabled"]) {
-		i, err := config.ParseInvocation(simplification["reviewer"])
-		if err != nil {
-			return nil, nil, err
-		}
-		i, err = e.Config.Configured(i, e.Repository, e.Upstream)
+		i, err := e.Config.SimplificationReviewer(simplification, e.Repository, e.Upstream)
 		if err != nil {
 			return nil, nil, err
 		}
