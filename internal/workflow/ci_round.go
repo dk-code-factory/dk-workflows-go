@@ -8,6 +8,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -29,6 +30,15 @@ func (r *Runtime) developmentCIRound(ctx context.Context, request Request) (bool
 	original := request.development.Original.SelectedValidation
 	if err := original.Validate(); err != nil {
 		return false, err
+	}
+	if gate, ok := servicepolicy.Bound(ctx); ok {
+		policy, err := gate.Current()
+		if err != nil {
+			return false, err
+		}
+		if policy.Validation != "isolated" {
+			return true, nil
+		}
 	}
 	return profile.BroadLocation == "ci" || original.BroadLocation == "ci", nil
 }

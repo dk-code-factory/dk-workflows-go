@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -54,6 +55,9 @@ func goTestOperations(ctx context.Context, directory string, selected []config.G
 			return nil, err
 		}
 		environment := goValidationEnvironment()
+		if _, ok := servicepolicy.Bound(ctx); ok {
+			environment = isolatedEnvironment()
+		}
 		evidence, err := inspectGoTestEvidence(ctx, directory, test, environment)
 		if err != nil {
 			return nil, err
@@ -61,6 +65,9 @@ func goTestOperations(ctx context.Context, directory string, selected []config.G
 		selection := test
 		command := &projectCommand{recipe: "go-test", test: test}
 		result = append(result, ValidationOperation{ID: GoTestOperationID(test), Revision: "go-exact-test-v5", Kind: TargetedTest, Effect: ValidationTestEffect, Tests: []SelectedTest{{Path: test.Path, Name: test.Name}}, Paths: evidence.Paths, goEvidence: evidence, command: command, environment: environment, tool: evidence.Tool, Execute: func(ctx context.Context) (value.Map, error) {
+			if _, ok := servicepolicy.Bound(ctx); !ok && evidence.Tool["runner"] == runnerVersion {
+				return nil, errors.New("missing service validation authority")
+			}
 			// Reparse current AST/import scope immediately before the native dispatch.
 			fresh, err := inspectGoTestEvidence(ctx, directory, selection, environment)
 			if err != nil {

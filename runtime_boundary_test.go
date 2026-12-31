@@ -12,8 +12,8 @@ import (
 )
 
 // Workflow logic must stay in Go. Native model processes belong to the SDK;
-// this module may invoke git/gh and the closed project-tool recipe constructor,
-// with argument arrays and no shell. Setup may inspect PATH with LookPath,
+// this module may invoke git/gh, the isolated Docker runner and the closed project-tool recipe constructor,
+// with argument arrays and no host shell. Setup may inspect PATH with LookPath,
 // which does not start a subprocess. All process constructors keep the same gate.
 func TestProductionProcessBoundary(t *testing.T) {
 	t.Parallel()
@@ -191,6 +191,9 @@ func productionProcessViolations(fset *token.FileSet, path string, file *ast.Fil
 		}
 		name, _ := strconv.Unquote(literal.Value)
 		if (name == "go" || name == "gofmt" || name == "cargo") && allowedProject[call.Pos()] {
+			return true
+		}
+		if name == "/usr/bin/docker" && filepath.ToSlash(path) == "internal/workflow/isolation.go" {
 			return true
 		}
 		if name != "git" && name != "gh" {

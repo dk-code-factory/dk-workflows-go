@@ -57,8 +57,8 @@ suggestion dismissal and release publication require separate opt-in.
   `request_reviews`, `post_review`, `approve_prs`, `approve_fork_ci`,
   `rerun_ci`, `repair_ci`, `resolve_conflicts`, `manage_backlog`,
   `monitor_merges` and `validate`.
-* Validation modes are `ci`, `isolated` and `isolated_and_ci` (default).
-  Local service validation requires the isolated executor tracked in #274.
+* Validation modes are `ci_only` (also accepted as `ci`), `isolated` and `isolated_and_ci` (default).
+  Local service validation requires the [isolated executor](isolation.md).
 * Merge modes are `disabled`, `explicit`, `owner_approval` and
   `repository_rules`. Methods are `repository_default`, `merge`, `squash`
   and `rebase`. Only the explicit route with a supported method can use the

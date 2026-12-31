@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -159,6 +160,12 @@ func runProjectProcess(ctx context.Context, directory string, recipe projectComm
 	if err = ctx.Err(); err != nil {
 		return result, err
 	}
+	if gate, ok := servicepolicy.Bound(ctx); ok {
+		return isolatedProcess(ctx, gate, directory, recipe, expected, stdout, stderr)
+	}
+	if expected["runner"] == runnerVersion {
+		return result, errors.New("missing service validation authority")
+	}
 	if strings.HasPrefix(recipe.recipe, "cargo-") {
 		if err = checkCargoOverrides(directory, environment); err != nil {
 			return result, err
@@ -246,6 +253,9 @@ func checkCargoOverrides(directory string, environment []string) error {
 // Lookup uses the same literal constructor without starting a process. Pinning
 // the resulting native file before admission also detects PATH/tool movement.
 func projectCommandIdentity(ctx context.Context, recipe projectCommand) (value.Map, error) {
+	if gate, ok := servicepolicy.Bound(ctx); ok {
+		return isolatedTool(gate, recipe)
+	}
 	command, err := projectProcessCommand(ctx, recipe)
 	if err != nil {
 		return nil, err
