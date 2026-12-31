@@ -39,3 +39,30 @@ func TestCandidateReusesOnlyUnchangedAnnotations(t *testing.T) {
 		t.Fatal("changed source inherited annotations", got)
 	}
 }
+
+func TestConfigurationLayoutDeclaration(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{`{}`, `{"revision":0}`, `{"revision":true}`, `{"revision":1.0}`, `{"revision":1,"ignored":true}`} {
+		layout, err := value.Object([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recordLayout(value.Map{}, layout, true) == nil {
+			t.Fatal(raw)
+		}
+	}
+	future, err := value.Object([]byte(`{"revision":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := value.Map{}
+	if recordLayout(report, future, false) == nil {
+		t.Fatal("pinned source accepted an unsupported layout")
+	}
+	if err = recordLayout(report, future, true); err != nil || report["candidate"] != true || report["configuration_layout"] != 2 || report["supported_configuration_layout"] != 1 {
+		t.Fatal(report, err)
+	}
+	if !layoutChanged(report, value.Map{"goImplementation": []any{"internal/config/behavior.go"}}) || layoutChanged(report, value.Map{"goImplementation": []any{"internal/tasks/workflow.go"}}) {
+		t.Fatal("candidate inherited incompatible coverage or lost unrelated coverage")
+	}
+}

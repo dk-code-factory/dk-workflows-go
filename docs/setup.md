@@ -238,7 +238,12 @@ is transient and does not become catalog or settings state.
 
 ## Shared configuration history
 
-Go supports the upstream 5.17.1 layout revision 1. Inspecting a fresh
+Go supports the upstream 5.17.1 layout revision 1. The source inventory
+checks the declared revision in `runtime/config_layout.json`. Candidate
+reports flag a different layout and mark affected configuration and
+preference entries pending until they are reviewed again.
+
+Inspecting a fresh
 installation creates no request history. The first settings write takes
 `configuration-history.lock` in the task state directory before locking the
 selected settings file. Existing Go admission and decision histories keep their
@@ -259,6 +264,9 @@ such as `inputs.skill = "dk-workflows:dk-ci"` skips target selection.
 Otherwise a native worker selects a bundled skill from the catalog. Go resolves
 the effective settings and sources, or the visible preference catalog, before
 the read-only native assessment. The assessment has no execution tools.
+The settings controller uses the scoped `configuration-agent` prompt.
+Saved instructions provide additional guidance. An explicit original user
+request is required even when saved guidance is present.
 
 An inspection returns the scoped evidence and summary. A clarification or
 proposed change remains incomplete with `applied: false`. Go prepares a
