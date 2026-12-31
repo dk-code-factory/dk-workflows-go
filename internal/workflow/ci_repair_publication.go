@@ -78,6 +78,19 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 				return errors.Join(err, errors.New("flake rerun attempt changed while checking proof"))
 			}
 		}
+		if !after && a["flake_rerun_proof"] == nil {
+			proof := value.Obj(a["infrastructure"])
+			call, cancel := context.WithTimeout(ctx, 60*time.Second)
+			defer cancel()
+			snapshot, err := github.RoundSnapshot(call, r.API, pin.Pull)
+			if err != nil {
+				return err
+			}
+			evidence, err := r.diagnosisEvidence(call, pin.Pull, snapshot, value.Bool(proof["tails"]))
+			if err != nil || !value.Text(proof["diagnosis"]) || evidence["changes"] == nil || proof["capture"] != value.MustDigest(evidence) {
+				return errors.Join(err, errors.New("infrastructure rerun evidence changed or unavailable"))
+			}
+		}
 		if err := requireCIRerunAttempt(ctx, r.API, pin.Pull, a, after); err != nil {
 			return err
 		}
@@ -323,11 +336,16 @@ func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.Lifec
 	if err != nil {
 		return err
 	}
+	if err = reserveCIAction(ctx, request, record, "rerun"); err != nil {
+		return err
+	}
 	for run, attempt := range runs {
 		var operation value.Map
 		approved := value.Map{"task": record["task"], "head": pin.Pull.Head, "run_id": run, "attempt": attempt}
 		if snapshot["flake_rerun_proof"] != nil {
 			approved["flake_rerun_proof"] = snapshot["flake_rerun_proof"]
+		} else {
+			approved["infrastructure"] = record["infrastructure"]
 		}
 		if path := value.String(record["operation"]); path != "" {
 			operation, err = journal.Load(path)

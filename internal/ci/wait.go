@@ -10,10 +10,11 @@ import (
 
 type Snapshot func(context.Context) (value.Map, error)
 type WaitOptions struct {
-	Poll          time.Duration
-	NoChecksGrace time.Duration
-	Progress      func(value.Map)
-	Pause         func(context.Context, time.Duration) error
+	ClassificationTimeout time.Duration
+	Poll                  time.Duration
+	NoChecksGrace         time.Duration
+	Progress              func(value.Map)
+	Pause                 func(context.Context, time.Duration) error
 }
 
 func pause(ctx context.Context, d time.Duration) error {

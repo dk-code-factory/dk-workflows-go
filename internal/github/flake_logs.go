@@ -35,9 +35,19 @@ type FlakeStep struct {
 // current jobs, which can change when someone reruns it. Only one uniquely
 // identified job's bounded step logs are opened.
 func FlakeAttempt(ctx context.Context, api API, repo string, run, attempt, jobID int) (FlakeJob, error) {
+	return flakeAttempt(ctx, api, repo, run, attempt, jobID, true)
+}
+
+// AttemptJob reads the same attempt identity without fetching logs. Only
+// job-wide policy can be evaluated without per-step evidence.
+func AttemptJob(ctx context.Context, api API, repo string, run, attempt, jobID int) (FlakeJob, error) {
+	return flakeAttempt(ctx, api, repo, run, attempt, jobID, false)
+}
+
+func flakeAttempt(ctx context.Context, api API, repo string, run, attempt, jobID int, logs bool) (FlakeJob, error) {
 	var result FlakeJob
 	resources, ok := api.(CIResourceAPI)
-	if !ok || run <= 0 || attempt <= 0 || jobID <= 0 {
+	if logs && !ok || run <= 0 || attempt <= 0 || jobID <= 0 {
 		return result, errors.New("exact flake job and bounded attempt logs required")
 	}
 	base := fmt.Sprintf("repos/%s/actions/runs/%d/attempts/%d", repo, run, attempt)
@@ -82,6 +92,9 @@ func FlakeAttempt(ctx context.Context, api API, repo string, run, attempt, jobID
 	if job["status"] != "completed" || !value.Text(job["completed_at"]) ||
 		(result.Conclusion != "success" && result.Conclusion != "failure") {
 		return FlakeJob{}, errors.New("attempt job has no supported terminal conclusion")
+	}
+	if !logs {
+		return result, nil
 	}
 	dir := actionLogDirectory(result.Job)
 	for _, row := range rows {

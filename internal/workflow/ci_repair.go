@@ -161,6 +161,16 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 		if limit < value.Int(state["limit"]) {
 			state["limit"] = limit
 		}
+		for _, field := range []string{"ci_reruns_per_head", "ci_repairs_per_cycle"} {
+			ceiling := value.Int(value.Obj(settings.Options["limits"])[field])
+			if old, present := state[field]; present {
+				if !value.Equal(old, value.Int(old)) || value.Int(old) < 0 {
+					return errors.New("damaged CI action budget")
+				}
+				ceiling = min(ceiling, value.Int(old))
+			}
+			state[field] = ceiling
+		}
 		record = value.Obj(rows[key])
 		if request.resumeCIRepair != "" {
 			resumable, err := r.resumableCIRepair(record)
@@ -219,6 +229,61 @@ func (r *Runtime) ciRepairRecord(ctx context.Context, request Request, snapshot 
 	})
 	return record, err
 }
+
+// Reserve once per failed observation, including across process restarts.
+// One managed repair loop shares its cycle across published heads.
+func reserveCIAction(ctx context.Context, request Request, record value.Map, action string) error {
+	return request.development.Control.PolicyControl(ctx, func(m value.Map) error {
+		return claimCIAction(value.Obj(m["go_ci_repairs"]), record, action)
+	})
+}
+
+func claimCIAction(state, record value.Map, action string) error {
+	rows := value.Obj(state["rounds"])
+	row := value.Obj(rows[value.String(record["key"])])
+	if row == nil || !value.Text(row["task"]) || row["task"] != record["task"] || row["head"] != record["head"] {
+		return errors.New("CI action reservation lost")
+	}
+	field := "ci_repairs_per_cycle"
+	if action == "rerun" {
+		field = "ci_reruns_per_head"
+	} else if action != "repair" {
+		return errors.New("invalid CI action")
+	}
+	used := 0
+	for key, raw := range rows {
+		prior := value.Obj(raw)
+		kind := prior["action"]
+		if kind == nil { // Pre-policy rounds retain their original charges.
+			switch prior["phase"] {
+			case "rerunning":
+				kind = "rerun"
+			case "reserved":
+				continue
+			default:
+				kind = "repair"
+			}
+		}
+		if kind != "repair" && kind != "rerun" {
+			return errors.New("damaged CI action reservation")
+		}
+		if key == record["key"] {
+			if kind != action {
+				return errors.New("CI action changed for retained attempt")
+			}
+			continue
+		}
+		if kind == action && (action == "repair" || prior["head"] == row["head"]) {
+			used++
+		}
+	}
+	if used >= value.Int(state[field]) {
+		return fmt.Errorf("CI budget exhausted for %s", field)
+	}
+	row["action"] = action
+	return nil
+}
+
 func updateCIRepair(ctx context.Context, request Request, record, fields value.Map) error {
 	return request.development.Control.PolicyControl(ctx, func(m value.Map) error {
 		rows := value.Obj(value.Obj(m["go_ci_repairs"])["rounds"])
@@ -233,9 +298,28 @@ func updateCIRepair(ctx context.Context, request Request, record, fields value.M
 func ciChild(parent Request, id, role, instructions string, inputs value.Map) Request {
 	return Request{ID: id, Role: role, Invocation: config.Invocation{Instructions: instructions, Agent: parent.Invocation.Agent, Required: true}, Inputs: inputs, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, Checklist: tasks.CompletionChecklist(), policyRoot: parent.policyRoot, policyOrigins: appendPolicyOrigins(parent.policyOrigins, parent.ID, id)}
 }
+func (r *Runtime) diagnosisEvidence(ctx context.Context, pull github.Pull, snapshot value.Map, tails bool) (value.Map, error) {
+	capture := github.FailureEvidence
+	if tails {
+		capture = github.FailureEvidenceWithLogTails
+	}
+	evidence, err := capture(ctx, r.API, pull, snapshot)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := gitstate.ReviewChanges(ctx, r.Directory, pull.Base, pull.Head)
+	if err != nil || len(value.String(changes["diff"])) > 128<<10 {
+		// Missing or large diffs can still be inspected locally for source repairs.
+		evidence["changes_unavailable"] = true
+	} else {
+		evidence["changes"] = changes
+	}
+	return evidence, nil
+}
+
 func diagnosisKinds(report, evidence value.Map) (bool, error) {
 	rows, ok := report["diagnoses"].([]any)
-	if !ok || len(rows) != len(value.List(evidence["failures"])) || fixConcerns(Outcome{Report: report}) {
+	if !ok || len(rows) == 0 || len(rows) != len(value.List(evidence["failures"])) || fixConcerns(Outcome{Report: report}) {
 		return false, errors.New("CI diagnosis lacks complete named failure coverage")
 	}
 	seen := map[string]bool{}
@@ -244,11 +328,21 @@ func diagnosisKinds(report, evidence value.Map) (bool, error) {
 		d := value.Obj(raw)
 		name := value.String(d["name"])
 		matched := ""
+		var check value.Map
+		if !value.Text(name) {
+			return false, errors.New("CI diagnosis lacks a check name")
+		}
+		for _, item := range value.List(d["named_failures"]) {
+			if !value.Text(item) {
+				return false, errors.New("CI diagnosis requires named failures")
+			}
+		}
 		for _, f := range value.List(evidence["failures"]) {
 			failure := value.Obj(f)
 			if failure["name"] == name {
 				for _, ref := range value.List(d["references"]) {
-					if ref == failure["log_ref"] {
+					if value.Text(ref) && ref == failure["log_ref"] {
+						check = value.Obj(failure["check"])
 						identity := value.String(failure["log_ref"])
 						if matched != "" && matched != identity {
 							return false, errors.New("CI diagnosis ambiguously covers multiple jobs")
@@ -260,6 +354,21 @@ func diagnosisKinds(report, evidence value.Map) (bool, error) {
 		}
 		if matched == "" || seen[matched] || !value.Text(d["reason"]) || len(value.List(d["named_failures"])) == 0 {
 			return false, errors.New("CI diagnosis has unsupported failure or log reference")
+		}
+		for _, ref := range value.List(d["references"]) {
+			if ref == matched {
+				continue
+			}
+			valid := false
+			for _, raw := range value.List(evidence["artifacts"]) {
+				a := value.Obj(raw)
+				if value.Text(ref) && a["ref"] == ref && a["expired"] == false && value.Int(check["run_id"]) > 0 && value.Equal(a["run_id"], check["run_id"]) && value.Equal(a["attempt"], check["attempt"]) && a["head"] == evidence["head"] {
+					valid = true
+				}
+			}
+			if !valid {
+				return false, errors.New("CI diagnosis has unsupported failure or log reference")
+			}
 		}
 		seen[matched] = true
 		switch d["kind"] {
@@ -404,13 +513,9 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		}
 		request.commitImplementation = native
 	} else {
-		captureEvidence := github.FailureEvidence
 		diagnosisContract := value.String(record["diagnosis_output"])
-		if diagnosisContract != "" {
-			captureEvidence = github.FailureEvidenceWithLogTails
-		}
 		call, cancel := context.WithTimeout(ctx, 60*time.Second)
-		evidence, e := captureEvidence(call, r.API, pin.Pull, snapshot)
+		evidence, e := r.diagnosisEvidence(call, pin.Pull, snapshot, diagnosisContract != "")
 		cancel()
 		if e != nil {
 			return e
@@ -422,7 +527,7 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		if err = r.inspectCIRound(ctx, request); err != nil {
 			return err
 		}
-		diagnose := ciChild(request, task+"/diagnosis", "reviewer", "Classify EVERY supplied failed check as code, format, rerun (concrete transient infrastructure evidence only), or unknown. Return diagnoses [{name,kind,reason,named_failures:[exact test/step/failure names],references:[supplied log_ref/artifact ref]}], concerns, evidence and checklist. Missing/truncated decisive evidence and unknown failures remain incomplete. A flake claim never waives a check. Do not edit or coordinate.", value.Map{"ci_failure_evidence": evidence})
+		diagnose := ciChild(request, task+"/diagnosis", "reviewer", "Classify EVERY supplied failed check as code, format, rerun (explain concrete transient infrastructure evidence and why it is unrelated to the supplied PR changes, never rerun if changes_unavailable), or unknown. Return diagnoses [{name,kind,reason,named_failures:[exact test/step/failure names],references:[supplied log_ref/artifact ref]}], concerns, evidence and checklist. Missing/truncated decisive evidence and unknown failures remain incomplete. A flake claim never waives a check. Do not edit or coordinate.", value.Map{"ci_failure_evidence": evidence})
 		if diagnosisContract != "" {
 			diagnose, e = r.bindCIDiagnosis(ctx, diagnose, request, evidence, diagnosisContract, record["diagnosis_guidance"] == ciDiagnosisCurrentBlockersVersion)
 			if e != nil {
@@ -450,7 +555,14 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 			if value.Obj(snapshot["flake_checks"]) != nil || snapshot["flake_evidence_blocker"] != nil {
 				return errors.New("unverified named-test failures cannot use an infrastructure rerun")
 			}
+			if evidence["changes"] == nil {
+				return errors.New("infrastructure rerun requires complete PR changes")
+			}
+			record["infrastructure"] = value.Map{"capture": value.MustDigest(evidence), "tails": diagnosisContract != "", "diagnosis": value.MustDigest(diagnosis.Report)}
 			return r.rerunCI(ctx, request, pin, snapshot, record)
+		}
+		if err = reserveCIAction(ctx, request, record, "repair"); err != nil {
+			return err
 		}
 		var patch *remoteFormatPatch
 		for _, raw := range value.List(diagnosis.Report["diagnoses"]) {

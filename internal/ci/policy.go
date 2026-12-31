@@ -20,6 +20,11 @@ func matches(entries []any, kind string, context value.Map) []value.Map {
 	}
 	return found
 }
+
+// Excepted reports whether the configured policy covers this exact job or test.
+func Excepted(config value.Map, kind string, context value.Map) bool {
+	return len(matches(value.List(config["entries"]), kind, context)) > 0
+}
 func exceptionReceipts(config value.Map, entries []value.Map) []any {
 	result := []any{}
 	for _, m := range entries {
@@ -177,7 +182,7 @@ func Evaluate(snapshot, evidence, verification value.Map, repository string, exc
 				continue
 			}
 			for _, test := range failed {
-				tc := value.Merge(value.Map{"workflow": item["workflow"], "job": item["job"]}, test)
+				tc := value.Map{"workflow": item["workflow"], "job": item["job"], "test": test["test"], "signature": test["signature"], "outcome": test["outcome"]}
 				var related []value.Map
 				issues := map[string]bool{}
 				for _, entry := range entries {

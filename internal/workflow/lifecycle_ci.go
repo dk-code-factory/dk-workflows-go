@@ -31,6 +31,9 @@ func (e *Engine) priorCIChecks(row value.Map) (map[string]bool, error) {
 			return nil, errors.New("damaged successful CI observation")
 		}
 		for _, raw := range checks {
+			if value.Obj(out.Report["ci"])["result"] == "accepted_exceptions" && value.Obj(raw)["bucket"] == "fail" {
+				continue
+			}
 			identity, err := ci.CheckIdentity(value.Obj(raw))
 			if err != nil {
 				return nil, err

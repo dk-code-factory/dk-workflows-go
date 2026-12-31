@@ -82,6 +82,11 @@ func newCIRepairFixture(t *testing.T, kind string) *initialFixture {
 			evidence := value.Obj(value.Obj(x.f.observed[id]["inputs"])["ci_failure_evidence"])
 			failure := value.Obj(value.List(evidence["failures"])[0])
 			report["diagnoses"] = []any{value.Map{"name": failure["name"], "kind": kind, "reason": "TestRegression fails with wrong result in the supplied log.", "named_failures": []any{"TestRegression"}, "references": []any{failure["log_ref"]}}}
+			if kind == "rerun" {
+				row := value.Obj(value.List(report["diagnoses"])[0])
+				row["reason"] = "The runner disconnected before fetching any PR changes."
+				row["named_failures"] = []any{"checkout"}
+			}
 		}
 		return report
 	}
@@ -892,6 +897,16 @@ func TestCIRepairRetainedUnpinnedCodexDiagnosisStaysLegacy(t *testing.T) {
 
 func TestCIRerunUsesActualAttemptAndWaitsWithoutEditing(t *testing.T) {
 	t.Parallel()
+	testCIRerun(t, false)
+}
+
+func TestCIRerunRejectsChangedEvidence(t *testing.T) {
+	t.Parallel()
+	testCIRerun(t, true)
+}
+
+func testCIRerun(t *testing.T, drift bool) {
+	reads := 0
 	x := newCIRepairFixture(t, "rerun")
 	attempt, sends := 1, 0
 	x.ci = func(head string) ([]any, []any, []any) {
@@ -909,6 +924,13 @@ func TestCIRerunUsesActualAttemptAndWaitsWithoutEditing(t *testing.T) {
 			return err
 		}
 		a := r.API.(repairEvidenceAPI)
+		a.read = func(_ context.Context, path string, limit int) ([]byte, bool, error) {
+			reads++
+			if drift && reads > 1 {
+				return []byte("TestRegression failed"), false, nil
+			}
+			return []byte("Runner disconnected before checkout"), false, nil
+		}
 		base := a.call
 		a.call = func(ctx context.Context, method, path string, body value.Map) (any, error) {
 			if path == "repos/o/r/actions/runs/11/rerun-failed-jobs" && method == "POST" {
@@ -926,6 +948,12 @@ func TestCIRerunUsesActualAttemptAndWaitsWithoutEditing(t *testing.T) {
 		return nil
 	}
 	status, err := x.f.run(nil)
+	if drift {
+		if reads < 2 || sends != 0 || !strings.Contains(fmt.Sprint(status, err), "infrastructure rerun evidence changed") {
+			t.Fatal(reads, sends, status, err)
+		}
+		return
+	}
 	if err != nil || iterationReport(status)["iteration_complete"] != true || attempt != 2 || sends != 1 {
 		t.Fatal(status, err, attempt, sends)
 	}
