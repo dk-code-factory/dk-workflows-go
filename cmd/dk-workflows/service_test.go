@@ -45,8 +45,23 @@ func TestServiceClients(t *testing.T) {
 	}
 	defer queue.Close()
 	var calls atomic.Int32
+	active, stopped := make(chan struct{}), make(chan struct{})
 	server := service.Server{Locations: loc, Queue: queue, Policy: source, Runner: func(ctx context.Context, id string, input plugin.Input) (value.Map, error) {
 		calls.Add(1)
+		if input.Request == "waiting" {
+			settle, err := servicepolicy.BeginProvider(ctx, "codex")
+			if err != nil {
+				t.Error(err)
+				return nil, err
+			}
+			close(active)
+			<-ctx.Done()
+			if err = settle(false); err != nil {
+				t.Error(err)
+			}
+			close(stopped)
+			return nil, ctx.Err()
+		}
 		if input.Request != "review" || servicepolicy.Local(ctx, "apply") == nil {
 			t.Error("lost admission")
 		}
@@ -160,6 +175,15 @@ func TestServiceClients(t *testing.T) {
 	if _, err := service.Call(ctx, path, "submit", payload); err == nil {
 		t.Fatal("drain admitted new work")
 	}
+	if value.Obj(tool(6, "maintenance", value.Map{})["status"])["stop"] != "maintenance" {
+		t.Fatal("maintenance")
+	}
+	if value.Obj(cli("emergency")["status"])["stop"] != "emergency" {
+		t.Fatal("emergency")
+	}
+	if value.Obj(tool(7, "reset-stop", value.Map{})["status"])["mode"] != "paused" {
+		t.Fatal("reset")
+	}
 	tool(4, "resume", value.Map{})
 	for {
 		status := value.Obj(cli("status", "--id", id)["job"])
@@ -173,6 +197,19 @@ func TestServiceClients(t *testing.T) {
 			t.Fatal(status)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	value.Obj(payload["workflow"])["request"] = "waiting"
+	tool(8, "submit", payload)
+	select {
+	case <-active:
+	case <-ctx.Done():
+		t.Fatal("workflow never started")
+	}
+	cli("emergency")
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("active provider not canceled")
 	}
 	write.Close()
 	if err := <-result; err != nil {

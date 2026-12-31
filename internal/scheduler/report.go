@@ -95,6 +95,29 @@ func (s *Store) Report(ctx context.Context) (Report, error) {
 	if err = rows.Err(); err != nil {
 		return r, err
 	}
+	calls, err := s.db.QueryContext(ctx, `SELECT repo,provider,outcome,count(*) FROM provider_calls WHERE day=? GROUP BY repo,provider,outcome`, s.now().UTC().Format(time.DateOnly))
+	if err != nil {
+		return r, err
+	}
+	defer calls.Close()
+	for calls.Next() {
+		var repo, provider, outcome string
+		var count int
+		if err = calls.Scan(&repo, &provider, &outcome, &count); err != nil {
+			return r, err
+		}
+		key := provider + "_today_" + outcome
+		if !metricName.MatchString(key) {
+			return r, errors.New("invalid provider observation")
+		}
+		if r.Repositories[repo] == nil {
+			r.Repositories[repo] = Metrics{}
+		}
+		r.Repositories[repo][key] = float64(count)
+	}
+	if err = calls.Err(); err != nil {
+		return r, err
+	}
 	for _, m := range r.Repositories {
 		for k, v := range m {
 			r.Total[k] += v

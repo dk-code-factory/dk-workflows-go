@@ -19,9 +19,10 @@ import (
 )
 
 type Policy struct {
-	Registry                            string `json:",omitempty"`
-	Scylla                              bool   `json:",omitempty"`
-	Image                               string `json:",omitempty"`
+	Limits                              *Limits `json:",omitempty"`
+	Registry                            string  `json:",omitempty"`
+	Scylla                              bool    `json:",omitempty"`
+	Image                               string  `json:",omitempty"`
 	Profile                             string
 	Intake                              map[string]bool
 	Issues, IssueLabel                  string
@@ -123,10 +124,17 @@ func parse(raw []byte) (value.Map, error) {
 		return nil, err
 	}
 	repos := value.Obj(doc["repositories"])
-	if len(doc) != 2 || doc["version"] != json.Number("1") || len(repos) == 0 {
+	if _, ok := doc["limits"]; ok {
+		if len(doc) != 3 {
+			return nil, errors.New("unexpected service policy field")
+		}
+	} else if len(doc) != 2 {
+		return nil, errors.New("unexpected service policy field")
+	}
+	if doc["version"] != json.Number("1") || len(repos) == 0 {
 		return nil, errors.New("expected version 1 and repository policies")
 	}
-	return repos, nil
+	return doc, nil
 }
 
 func decode(row value.Map) (Policy, error) {
@@ -193,9 +201,17 @@ func resolve(raw []byte, repo string) (Policy, error) {
 	return selectPolicy(raw, key)
 }
 func selectPolicy(raw []byte, key string) (Policy, error) {
-	repos, err := parse(raw)
+	doc, err := parse(raw)
 	if err != nil {
 		return Policy{}, err
+	}
+	repos := value.Obj(doc["repositories"])
+	var global Limits
+	_, hasGlobal := doc["limits"]
+	if hasGlobal {
+		if err = global.parse(value.Obj(doc["limits"]), true); err != nil {
+			return Policy{}, err
+		}
 	}
 	var selected Policy
 	best := -1
@@ -204,7 +220,19 @@ func selectPolicy(raw []byte, key string) (Policy, error) {
 		if !valid(prefix) {
 			return Policy{}, errors.New("invalid operator repository selector")
 		}
-		p, err := decode(value.Obj(entry))
+		row := value.Obj(entry)
+		limits := global
+		_, hasLocal := row["limits"]
+		if hasLocal {
+			if err = limits.parse(value.Obj(row["limits"]), false); err != nil {
+				return Policy{}, err
+			}
+			delete(row, "limits")
+		}
+		p, err := decode(row)
+		if hasGlobal || hasLocal {
+			p.Limits = &limits
+		}
 		if err != nil {
 			return Policy{}, fmt.Errorf("%s: %w", pattern, err)
 		}
@@ -261,6 +289,7 @@ func (s Source) read() ([]byte, error) {
 // Gate is reconstituted from a trusted queue record. Any effective change
 // requires fresh admission, so a later grant cannot expand an existing job.
 type Gate struct {
+	controls     Controls
 	installation Installation
 	source       Source
 	repo, digest string

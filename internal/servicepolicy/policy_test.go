@@ -185,3 +185,27 @@ func TestIndependentIntake(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLimitsAreOperatorBound(t *testing.T) {
+	t.Parallel()
+	old, s := fixture(t, `"profile":"developer"`)
+	save := func(global string) {
+		if err := os.WriteFile(s.Path, []byte(`{"version":1,"limits":`+global+`,"repositories":{"o/client-*":{"profile":"developer","limits":{"daily_attempts":9,"workflow_attempts":0}}}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []string{`{}`, `{"daily_attempts":-1}`, `{"consecutive_failures":2}`, `{"provider_concurrency":0}`, `{"daily_attempts":1.5}`, `{"workflow_attempts":1}`} {
+		save(bad)
+		if s.Validate() == nil {
+			t.Fatal(bad)
+		}
+	}
+	save(`{"daily_attempts":20,"provider_concurrency":2,"consecutive_failures":3,"cooldown_seconds":90}`)
+	if _, err := old.Current(); err == nil {
+		t.Fatal("stale policy")
+	}
+	p, err := s.Load(repo)
+	if err != nil || p.Limits == nil || *p.Limits.Daily != 20 || *p.Limits.Repository != 9 || *p.Limits.Workflow != 0 || p.Limits.Concurrent != 2 || p.Limits.Failures != 3 || p.Limits.Cooldown != 90 {
+		t.Fatal(p, err)
+	}
+}

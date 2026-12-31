@@ -6,6 +6,7 @@ import (
 )
 
 type Status struct {
+	Stop        string `json:"stop,omitempty"`
 	Mode        string `json:"mode"`
 	Capacity    int    `json:"capacity"`
 	Running     int    `json:"running"`
@@ -16,11 +17,11 @@ type Status struct {
 
 func (s *Store) Status(ctx context.Context) (Status, error) {
 	var v Status
-	err := s.db.QueryRowContext(ctx, `SELECT mode,capacity,
+	err := s.db.QueryRowContext(ctx, `SELECT stop,mode,capacity,
  (SELECT count(*) FROM jobs WHERE state='running'),
  (SELECT count(*) FROM jobs WHERE state='queued'),
  (SELECT count(*) FROM jobs WHERE state='interrupted')
- FROM settings WHERE singleton=1`).Scan(&v.Mode, &v.Capacity, &v.Running, &v.Queued, &v.Interrupted)
+ FROM settings WHERE singleton=1`).Scan(&v.Stop, &v.Mode, &v.Capacity, &v.Running, &v.Queued, &v.Interrupted)
 	v.Drained = v.Mode == "draining" && v.Running == 0
 	return v, err
 }
@@ -30,7 +31,7 @@ func (s *Store) Mode(ctx context.Context, mode string) error {
 	default:
 		return errors.New("unknown dispatch mode")
 	}
-	return owned(s.db.ExecContext(ctx, "UPDATE settings SET mode=? WHERE singleton=1", mode))
+	return owned(s.db.ExecContext(ctx, "UPDATE settings SET mode=? WHERE singleton=1 AND stop=''", mode))
 }
 func (s *Store) Register(ctx context.Context, repo, dir string) error {
 	if !canonical(repo) || dir == "" {

@@ -14,7 +14,7 @@ import (
 // to local execution if the service is stopped or refuses a request.
 func ServeService(ctx context.Context, input io.Reader, out io.Writer, invoke func(context.Context, string, value.Map) (value.Map, error)) error {
 	var catalog []tool
-	for _, action := range []string{"status", "health", "report", "discover", "queue", "pause", "resume", "drain", "onboard", "submit"} {
+	for _, action := range []string{"status", "health", "report", "discover", "queue", "maintenance", "emergency", "reset-stop", "pause", "resume", "drain", "onboard", "submit"} {
 		fields := value.Map{}
 		required := []string{}
 		switch action {

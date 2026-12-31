@@ -127,6 +127,11 @@ func WithEffectCheck(ctx context.Context, check func(context.Context) error) con
 	return context.WithValue(ctx, effectKey{}, check)
 }
 func BeforeEffect(ctx context.Context) error {
+	if gate, bound := Bound(ctx); bound && gate.controls != nil {
+		if err := gate.controls.Check(ctx); err != nil {
+			return err
+		}
+	}
 	if check, ok := ctx.Value(effectKey{}).(func(context.Context) error); ok {
 		return check(ctx)
 	}

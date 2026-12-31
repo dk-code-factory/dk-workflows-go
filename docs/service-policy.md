@@ -72,3 +72,56 @@ SDK callback, guarded source action and new journal dispatch rechecks the
 policy. Changes in either direction block stale work until readmission.
 Reconcile uncertain effects before starting replacement work. Readback can
 still recover an existing publication receipt after revocation.
+
+## Attempt budgets and provider controls
+
+The optional top-level `limits` applies across repositories. Each repository
+can add a daily allowance and a lifetime allowance per workflow. For example
+
+```json
+{
+  "version": 1,
+  "limits": {
+    "daily_attempts": 120,
+    "provider_concurrency": 2,
+    "consecutive_failures": 3,
+    "cooldown_seconds": 300
+  },
+  "repositories": {
+    "o/client-*": {
+      "profile": "developer",
+      "limits": {"daily_attempts": 40, "workflow_attempts": 12}
+    }
+  }
+}
+```
+
+These are example values. Choose operational limits using measured cost and
+duration. A missing allowance leaves that scope uncapped. Zero attempts
+denies new calls. The first two daily counters reset at UTC midnight.
+A workflow's allowance never resets on restart or date rollover. One attempt
+means one SDK worker invocation, including failed setup after reservation,
+cancellation or missing terminal evidence. An invocation can contain multiple
+turns. Attempt limits do not bound token use or the provider invoice.
+
+The scheduler reserves each attempt transactionally before starting the SDK.
+Provider capacity is independent for Codex and Claude. Busy workers wait for
+a slot and can be canceled. A sequence of failed provider calls opens the
+provider circuit for the configured duration. Configure both failure count
+and cooldown or neither. New attempts during cooldown are denied. Each
+provider's UTC-day outcomes appear in `service report`. Restart changes
+unfinished reservations to unknown and retains the spend. Existing workflow
+claims and unresolved publications still require reconciliation. Changing
+limits changes the admission digest.
+
+## Operator stops
+
+Run `service maintenance` to prevent new jobs, claims and scans while active
+work drains. Run `service emergency` to additionally cancel ongoing workflows
+and deny further provider starts and guarded mutations. An already dispatched
+effect can still complete. Reconcile it before continuing. Both stop modes
+survive daemon restart. Inspect `service status` and `service report`. Once
+there are no running jobs, `service reset-stop` returns to paused mode.
+Use `service resume` only when ready for dispatch. The corresponding private
+MCP operations are `service_maintenance`, `service_emergency`,
+`service_reset-stop` and `service_resume`.

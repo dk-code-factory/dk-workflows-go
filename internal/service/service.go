@@ -239,12 +239,20 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 			}
 			return value.Map{"job": job}, nil
 		}
-	case "health", "pause", "drain", "resume":
+	case "maintenance", "emergency", "reset-stop", "health", "pause", "drain", "resume":
 	default:
 		return nil, errors.New("unknown service operation")
 	}
 	if len(args) != 0 {
 		return nil, errors.New("unexpected service arguments")
+	}
+	if action == "maintenance" || action == "emergency" || action == "reset-stop" {
+		if err := s.Queue.Stop(ctx, action); err != nil {
+			return nil, err
+		}
+		if s.Log != nil {
+			s.Log.Warn("operator control", "action", action)
+		}
 	}
 	if mode := map[string]string{"pause": "paused", "drain": "draining", "resume": "active"}[action]; mode != "" {
 		if err := s.Queue.Mode(ctx, mode); err != nil {
@@ -301,6 +309,7 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 		return "interrupted"
 	}
 	reason = "manager"
+	gate = gate.WithControls(s.Queue.Controls(c))
 	var prior pending
 	runCtx := servicepolicy.WithEffectCheck(gate.Bind(ctx), func(call context.Context) error { return prior.check(call) })
 	manager, err := plugin.New(runCtx, s.Locations, s.Runner)
@@ -389,7 +398,27 @@ func (s *Server) dispatch(ctx context.Context) error {
 				if s.Log != nil {
 					s.Log.Info("workflow claimed", "job", c.ID, "repository", c.Repository, "recovery", c.Recovering, "policy", c.Spec.Policy)
 				}
-				state := s.run(ctx, c)
+				jobCtx, stop := context.WithCancel(ctx)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					ticker := time.NewTicker(250 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-jobCtx.Done():
+							return
+						case <-ticker.C:
+							if err := s.Queue.Controls(c).Check(jobCtx); err != nil {
+								stop()
+								return
+							}
+						}
+					}
+				}()
+				state := s.run(jobCtx, c)
+				stop()
+				<-done
 				end, stop := context.WithTimeout(context.Background(), 10*time.Second)
 				defer stop()
 				if err := s.Queue.Finish(end, c, state); err != nil {
