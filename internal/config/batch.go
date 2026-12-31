@@ -63,7 +63,7 @@ func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []s
 		names = append(names, step.domain)
 	}
 	for _, name := range names {
-		for _, owner := range []string{"", repository, b.Upstream} {
+		for _, owner := range domainOwners(name, repository, b.Upstream) {
 			p, err := l.domainPath(name, owner)
 			if err != nil {
 				return nil, nil, err
@@ -213,7 +213,11 @@ func (l Loader) applyBatch(ctx context.Context, a Admission, history string, rev
 		return nil, err
 	}
 	for _, p := range paths {
-		unlock, err := storage.Lock(ctx, strings.TrimSuffix(p, filepath.Ext(p))+".lock")
+		lock := strings.TrimSuffix(p, filepath.Ext(p)) + ".lock"
+		if filepath.Base(p) == "ci-exceptions.json" {
+			lock = p + ".lock"
+		}
+		unlock, err := storage.Lock(ctx, lock)
 		if err != nil {
 			return nil, err
 		}

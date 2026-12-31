@@ -13,7 +13,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-var settingsDomains = []string{"workflow", "rules", "drafting", "completion", "commit-policy", "pr-size"}
+var settingsDomains = []string{"workflow", "rules", "drafting", "completion", "commit-policy", "pr-size", "ci-exceptions"}
 
 func domainIdentity(scope string) string {
 	if scope == "" {
@@ -45,7 +45,7 @@ func (l Loader) domainPath(domain, scope string) (string, error) {
 	root, err := l.Locations.Path("policies")
 	if scope != "" {
 		root = filepath.Join(root, value.Hash([]byte(identity))[:24])
-	} else if domain == "rules" || domain == "pr-size" {
+	} else if domain == "rules" || domain == "pr-size" || domain == "ci-exceptions" {
 		root = filepath.Join(root, "user")
 	}
 	return filepath.Join(root, domain+".json"), err
@@ -95,6 +95,8 @@ func validateDomain(domain, scope string, v any) error {
 				}
 			}
 		}
+	case "ci-exceptions":
+		return validateExceptions(m, scope)
 	case "pr-size":
 		options := value.Obj(m["pr_size"])
 		if len(m) != 3 || !value.Equal(m["schema_version"], 1) || m["identity"] != domainIdentity(scope) || options == nil {
@@ -162,7 +164,7 @@ func (l Loader) DomainSnapshot(domains []string, repository, upstream string) (v
 		}
 		layers := value.Map{}
 		for name, scope := range map[string]string{"user": "", "repo": repository, "upstream": upstream} {
-			if scope == "" && name != "user" {
+			if scope == "" && name != "user" || domain == "ci-exceptions" && name == "upstream" {
 				continue
 			}
 			path, err := l.domainPath(domain, scope)
@@ -197,6 +199,9 @@ func projectDomain(op value.Map, scope string, raw []byte) ([]byte, error) {
 
 func projectSettings(op value.Map, scope string, raw []byte, migrating bool) ([]byte, error) {
 	domain := value.String(op["domain"])
+	if domain == "ci-exceptions" {
+		return projectExceptions(op, scope, raw)
+	}
 	for key := range op {
 		if key != "scope" && key != "domain" && key != "action" && key != "value" && !(key == "keys" && domain == "pr-size" && op["action"] == "reset") {
 			return nil, errors.New("unsupported configuration operation field")
