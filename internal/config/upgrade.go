@@ -155,6 +155,8 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 	case "upgrade-check", "upgrade-start":
 	case "upgrade-ownership", "upgrade-resume", "upgrade-sources":
 		keys = append(keys, "id")
+	case "upgrade-preferences":
+		keys = append(keys, "id", "claim_token", "changes")
 	case "upgrade-prepare":
 		keys = append(keys, "id", "claim_token", "operations", "assessment", "lineage")
 	case "upgrade-apply":
@@ -175,7 +177,7 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 			return nil, fmt.Errorf("unexpected upgrade field %q", k)
 		}
 	}
-	write := !slices.Contains([]string{"upgrade-check", "upgrade-ownership", "upgrade-sources", "upgrade-resume"}, action) && (action != "upgrade-start" || u.target > configlayout.Baseline)
+	write := !slices.Contains([]string{"upgrade-check", "upgrade-ownership", "upgrade-sources", "upgrade-resume", "upgrade-preferences"}, action) && (action != "upgrade-start" || u.target > configlayout.Baseline)
 	if write {
 		root, err := u.Locations.Path("tasks")
 		if err != nil {
@@ -269,12 +271,14 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 			}
 		}
 		switch action {
-		case "upgrade-prepare", "upgrade-apply":
+		case "upgrade-prepare", "upgrade-apply", "upgrade-preferences":
 			if !value.Text(owner["binding"]) {
 				return errors.New("bind the reserved native agent before assessment or application")
 			}
 			var err error
-			if action == "upgrade-prepare" {
+			if action == "upgrade-preferences" {
+				result, err = u.preferenceProposal(input)
+			} else if action == "upgrade-prepare" {
 				result, err = u.prepare(ctx, h, row, input)
 			} else {
 				result, err = u.apply(ctx, h, row, writeDomain)

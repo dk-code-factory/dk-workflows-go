@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +25,7 @@ type pilotStage struct{ id, parent, reply string }
 
 // Each participant has one read-only assignment. The backend cannot invoke
 // native providers, repository tools or publication paths.
-func runStagePilot(t *testing.T, root string, stages []pilotStage, held, release string, inspect func(agents.Request)) map[string]string {
+func runStagePilot(t *testing.T, root string, stages []pilotStage, held, release, forceStale string, inspect func(agents.Request)) map[string]string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -55,10 +56,17 @@ func runStagePilot(t *testing.T, root string, stages []pilotStage, held, release
 	}
 	var mu sync.Mutex
 	outputs := map[string]string{}
+	calls := map[string]int{}
+	injected := false
+	recovered := false
 	policy := func(_ context.Context, r agents.PipelineWorkReport, s agents.PipelineWorkSnapshot) (agents.PipelineStatusDecision, error) {
 		d := agents.PipelineStatusDecision{Revision: s.Revision}
 		if a := r.Stage; a != nil {
 			mu.Lock()
+			if !injected && a.StageID == forceStale {
+				injected = true
+				d.Revision++
+			}
 			outputs[a.StageID] = a.Value.Text
 			mu.Unlock()
 			d.Stage = &agents.PipelineStageDecision{StageID: a.StageID, AssignmentID: a.AssignmentID, OutputID: a.OutputID, Epoch: a.Epoch, Accept: true, State: agents.PipelineSucceeded}
@@ -85,6 +93,9 @@ func runStagePilot(t *testing.T, root string, stages []pilotStage, held, release
 	// completions can invalidate a pending SDK status revision.
 	started, committed := make(chan struct{}), make(chan struct{})
 	backend := stageBackend(func(ctx context.Context, r agents.Request) (agents.Response, error) {
+		mu.Lock()
+		calls[r.Participant]++
+		mu.Unlock()
 		inspect(r)
 		wait := started
 		if r.Participant == held {
@@ -132,6 +143,33 @@ waiting:
 				results = nil
 				continue
 			}
+			if errors.Is(r.Err, agents.ErrWorkStatusStale) && r.State == "rejected" && r.Stage != nil {
+				// A sibling can change the SDK room revision while the policy runs.
+				// Reassess the exact saved output under the SDK's stage attempt limit.
+				snapshots := p.PipelineSnapshot()
+				if len(snapshots) != 1 || snapshots[0].WorkID != r.WorkID || r.Stage.OutputID == "" {
+					t.Fatal("missing rejected work", r)
+				}
+				snapshot := snapshots[0]
+				matched := false
+				for _, report := range snapshot.StageReports {
+					if report.ID == r.ReportID && report.Stage != nil && report.Stage.OutputID == r.Stage.OutputID && report.Stage.StageID == r.Stage.StageID && report.Stage.AssignmentID == r.Stage.AssignmentID && report.Stage.Epoch == r.Stage.Epoch {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					t.Fatal("missing rejected output", r)
+				}
+				_, err := p.Core().ProposePipelineStage(agents.PipelineStageProposal{WorkID: r.WorkID, OutputID: r.Stage.OutputID, Revision: snapshot.Revision, Key: "reassess-" + r.ReportID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r.Stage.StageID == forceStale {
+					recovered = true
+				}
+				continue
+			}
 			if r.Err != nil {
 				t.Fatal(r.Err)
 			}
@@ -149,6 +187,14 @@ waiting:
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if forceStale != "" && (!injected || !recovered) {
+		t.Fatal("did not exercise stale status recovery")
+	}
+	for _, stage := range stages {
+		if calls[stage.id] != 1 || outputs[stage.id] != stage.reply {
+			t.Fatal(stage.id, calls, outputs)
+		}
+	}
 	if len(outputs) != len(stages) {
 		t.Fatal(outputs)
 	}
@@ -159,7 +205,7 @@ func TestSDKReviewStages(t *testing.T) {
 	t.Parallel()
 
 	stages := []pilotStage{{"review", "", "finding-17"}, {"slow", "", "other-42"}, {"verify", "review", "verified-17"}, {"draft", "verify", "draft-17"}}
-	runStagePilot(t, "source-7", stages, "slow", "draft", func(r agents.Request) {
+	runStagePilot(t, "source-7", stages, "slow", "draft", "", func(r agents.Request) {
 		want := map[string]string{"review": "source-7", "slow": "source-7", "verify": "finding-17", "draft": "verified-17"}
 		if !strings.Contains(r.Prompt, want[r.Participant]) || strings.Contains(r.Prompt, "other-42") {
 			t.Errorf("unexpected %s handoff %q", r.Participant, r.Prompt)
@@ -186,7 +232,7 @@ func TestSDKRubricBranches(t *testing.T) {
 		}
 		stages = append(stages, pilotStage{id, "", string(raw)})
 	}
-	outputs := runStagePilot(t, string(rubric), stages, "alternative", "smallest", func(r agents.Request) {
+	outputs := runStagePilot(t, string(rubric), stages, "alternative", "smallest", "", func(r agents.Request) {
 		if !strings.Contains(r.Prompt, "API quality") {
 			t.Error("missing rubric")
 		}
@@ -212,4 +258,14 @@ func TestSDKRubricBranches(t *testing.T) {
 	if _, err = alternatives.Comparison(report, scoring, false); err == nil {
 		t.Fatal("accepted fabricated total")
 	}
+}
+
+func TestSDKStageReassessesRejectedOutput(t *testing.T) {
+	t.Parallel()
+	stages := []pilotStage{{"review", "", "reviewed"}, {"slow", "", "unrelated"}, {"verify", "review", "verified"}}
+	runStagePilot(t, "input", stages, "slow", "verify", "review", func(r agents.Request) {
+		if r.Participant == "verify" && !strings.Contains(r.Prompt, "reviewed") {
+			t.Error("reassessment lost original output")
+		}
+	})
 }

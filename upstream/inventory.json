@@ -273,7 +273,9 @@
         "internal/config.TestPartitionUpgrade",
         "internal/config.TestInstructionSourceBatch",
         "internal/config.TestUpgradeInstructionPolicyRecovery",
-        "internal/config.TestInstructionProposalFreshness"
+        "internal/config.TestInstructionProposalFreshness",
+        "internal/config.TestUpgradeScopedPreferences",
+        "internal/config.TestPreferenceBatchScopeAndRevision"
       ],
       "goImplementation": [
         "internal/config/proposal.go",
@@ -282,12 +284,13 @@
         "internal/config/batch.go",
         "internal/config/ci_exceptions.go",
         "internal/config/partition.go",
-        "internal/config/instruction_batch.go"
+        "internal/config/instruction_batch.go",
+        "internal/config/preference_batch.go"
       ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_adapters.py",
-      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy, PR size and CI exceptions with checked recovery. PR-scoped partition decisions preserve prior declines. Repository instruction selections support set and reset.",
+      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy, PR size and CI exceptions with checked recovery. PR-scoped partition decisions preserve prior declines. Repository instruction selections support set and reset. Upgrade proposals support scoped preference commits.",
       "source_sha256": "cdef68f802b3bfa38e28edb59bb6c119eb8f8938d33fe8cefbfe68f3b3bdd612",
       "status": "partial",
       "symbols": [
@@ -322,18 +325,21 @@
         "internal/config.TestConfigurationDecisionSupersession",
         "internal/config.TestConfigurationReviewNewCandidateStalesAdmission",
         "internal/config.TestConfigurationUpstreamDecisionVisibility",
-        "internal/workflow.TestConfigurationConflictReview"
+        "internal/workflow.TestConfigurationConflictReview",
+        "internal/config.TestUpgradeScopedPreferences",
+        "internal/config.TestPreferenceBatchScopeAndRevision"
       ],
       "goImplementation": [
         "internal/config/admission.go",
         "internal/workflow/configuration_request.go",
         "internal/config/configuration_history.go",
-        "internal/config/configuration_review.go"
+        "internal/config/configuration_review.go",
+        "internal/config/preference_batch.go"
       ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_requests.py",
-      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade lineage and remaining domain adapters are open.",
+      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade history tracks source lineage and scoped preference decisions.",
       "source_sha256": "3092387b611d92ca5f2eb8776d889bb54ccc2df548b0f9d96cf290b3090ad442",
       "status": "partial",
       "symbols": [
@@ -370,7 +376,9 @@
         "internal/config.TestForkUpgradeLegacyHistory",
         "internal/config.TestInstructionSourceBatch",
         "internal/config.TestUpgradeInstructionPolicyRecovery",
-        "internal/config.TestInstructionProposalFreshness"
+        "internal/config.TestInstructionProposalFreshness",
+        "internal/config.TestUpgradeScopedPreferences",
+        "internal/config.TestPreferenceBatchScopeAndRevision"
       ],
       "goImplementation": [
         "internal/configlayout/layout.go",
@@ -378,12 +386,13 @@
         "internal/config/upgrade_sources.go",
         "internal/config/upgrade_translation.go",
         "internal/config/partition.go",
-        "internal/config/instruction_batch.go"
+        "internal/config/instruction_batch.go",
+        "internal/config/preference_batch.go"
       ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_upgrades.py",
-      "scope": "Baseline checks, shared reservations, binding and recovery, source lineage, clarification, assessment and interrupted application for workflow, text, CI exceptions and PR partition settings. Fork upgrades verify head ownership and select base CI. Instruction source selection survives partial application. Preference catalog support remains.",
+      "scope": "Baseline checks, shared reservations, binding and recovery, source lineage, clarification, assessment and interrupted application for workflow, text, CI exceptions and PR partition settings. Fork upgrades verify head ownership and select base CI. Instruction source selection survives partial application. Scoped preference commits retain per-record decisions.",
       "source_sha256": "d771154ab0c18b8558fe033315e7d8e4cbd605c13bd326b814201dea71a9e7e1",
       "status": "partial",
       "symbols": [
@@ -758,10 +767,13 @@
         "internal/preferences.TestCatalogRevisionsReuseAndConditions",
         "internal/preferences.TestPreferenceCommitRevalidatesMetadata",
         "internal/preferences.TestPreferenceScopesAndRenames",
-        "internal/preferences.TestPreferenceDeepGlob"
+        "internal/preferences.TestPreferenceDeepGlob",
+        "internal/config.TestUpgradeScopedPreferences",
+        "internal/config.TestPreferenceBatchScopeAndRevision"
       ],
       "goImplementation": [
-        "internal/preferences/preferences.go"
+        "internal/preferences/preferences.go",
+        "internal/config/preference_batch.go"
       ],
       "issue": 266,
       "kind": "runtime",
@@ -2083,18 +2095,21 @@
         "internal/config.TestConfigurationDecisionSupersession",
         "internal/config.TestConfigurationReviewNewCandidateStalesAdmission",
         "internal/config.TestConfigurationUpstreamDecisionVisibility",
-        "internal/workflow.TestConfigurationConflictReview"
+        "internal/workflow.TestConfigurationConflictReview",
+        "internal/config.TestUpgradeScopedPreferences",
+        "internal/config.TestPreferenceBatchScopeAndRevision"
       ],
       "goImplementation": [
         "internal/config/admission.go",
         "internal/workflow/configuration_request.go",
         "internal/config/configuration_history.go",
-        "internal/config/configuration_review.go"
+        "internal/config/configuration_review.go",
+        "internal/config/preference_batch.go"
       ],
       "issue": 255,
       "kind": "entrypoint",
       "path": "scripts/config_requests.py",
-      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade lineage and remaining domain adapters are open.",
+      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade history tracks source lineage and scoped preference decisions.",
       "source_sha256": "eea81c579a6bb7f3c2c706c127cbaefd3ecce544a0db1e945060b281ed48be9b",
       "status": "partial",
       "symbols": [
@@ -2407,17 +2422,20 @@
         "internal/config.TestConfigurationDecisionSupersession",
         "internal/config.TestConfigurationReviewNewCandidateStalesAdmission",
         "internal/config.TestConfigurationUpstreamDecisionVisibility",
-        "internal/workflow.TestConfigurationConflictReview"
+        "internal/workflow.TestConfigurationConflictReview",
+        "internal/config.TestUpgradeScopedPreferences",
+        "internal/config.TestPreferenceBatchScopeAndRevision"
       ],
       "defaults": "codex/skills/dk-config/config.json",
       "goImplementation": [
         "internal/config/admission.go",
         "internal/workflow/configuration_request.go",
         "internal/config/configuration_history.go",
-        "internal/config/configuration_review.go"
+        "internal/config/configuration_review.go",
+        "internal/config/preference_batch.go"
       ],
       "issue": 255,
-      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade lineage and remaining domain adapters are open.",
+      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade history tracks source lineage and scoped preference decisions.",
       "skill": "dk-workflows:dk-config",
       "source_sha256": "991654042ce3091fc019e5925874e5090a39c88631ccc6da094720bda44aabb8",
       "status": "partial"

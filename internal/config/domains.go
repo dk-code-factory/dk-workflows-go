@@ -10,13 +10,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
+	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 var settingsDomains = []string{"workflow", "rules", "drafting", "completion", "commit-policy", "pr-size", "ci-exceptions"}
 
 func domainOwners(domain, repository, upstream string) []string {
-	if domain == "instruction-sources" {
+	if domain == "preferences" || domain == "instruction-sources" {
 		return []string{repository}
 	}
 	if domain == "ci-exceptions" {
@@ -38,6 +39,10 @@ func domainIdentity(scope string) string {
 // domainPath is shared by inspection and mutation. No operation accepts a
 // filesystem path or an owner supplied by a native assessment.
 func (l Loader) domainPath(domain, scope string) (string, error) {
+	if domain == "preferences" {
+		store, err := preferences.New(l.Locations, "", domainIdentity(scope))
+		return store.Path, err
+	}
 	if domain == "instruction-sources" {
 		return l.admissionPath(scope, domain)
 	}
@@ -166,6 +171,9 @@ func domainValue(domain, scope string, raw []byte) (any, error) {
 			return nil, err
 		}
 	}
+	if domain == "preferences" {
+		return preferences.ValidateCatalog(value.Obj(v))
+	}
 	return v, validateDomain(domain, scope, v)
 }
 func domainRevision(raw []byte) string {
@@ -193,6 +201,9 @@ func (l Loader) DomainSnapshotForPR(domains []string, repository, upstream, pr s
 		}
 		layers := value.Map{}
 		owners := map[string]string{"user": "", "repo": repository, "upstream": upstream}
+		if domain == "preferences" {
+			return nil, errors.New("use scoped preference inspection")
+		}
 		if domain == "instruction-sources" {
 			if repository == "" {
 				return nil, errors.New("instruction policy requires repository")
@@ -244,6 +255,9 @@ func projectSettings(op value.Map, scope string, raw []byte, migrating bool) ([]
 	domain := value.String(op["domain"])
 	if domain == "pr-partition" {
 		return projectPartition(op, scope, raw)
+	}
+	if domain == "preferences" {
+		return projectPreferences(op, scope, raw)
 	}
 	if domain == "ci-exceptions" {
 		return projectExceptions(op, scope, raw)

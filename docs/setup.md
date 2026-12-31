@@ -339,7 +339,7 @@ and repository values for the selected domains. A proposal lists each
 operation under `admission.batch.operations`. Review the entire list before
 using the same explicit approval and resume flow as for a single skill.
 
-| Domain | What a set operation changes |
+| Domain | Supported changes |
 | --- | --- |
 | `workflow` | Replaces the selected workflow configuration. Review the recorded changes, including removals. |
 | `rules` | Replaces the saved rules object. |
@@ -347,8 +347,12 @@ using the same explicit approval and resume flow as for a single skill.
 | `completion` | Saves the exact prompt text. |
 | `commit-policy` | Saves a literal prompt or provider invocation. |
 | `pr-size` | Updates the supplied size settings, preserving other keys. |
+| `ci-exceptions` | Adds a test or pipeline exception, removes an ID or resets a scope. |
+| `pr-partition` | Enables or disables splitting, sets or clears instructions, or resets the policy while preserving the PR's decision history. |
+| `instruction-sources` | Sets repository guidance selection or restores the default with a null policy. |
 
-Each destination accepts one operation. A reset removes that scope's file.
+Each destination accepts one operation. Except for partition history and
+instruction selection, a full reset removes that scope's file.
 A PR size reset with a nonempty `keys` list removes only those keys.
 Repository and user settings are writable. Upstream settings supply context.
 
@@ -439,3 +443,14 @@ and `exclude` path lists. Reset saves the explicit null policy used by the
 existing reader. A proposal checks the files selected by the new policy.
 Changes to selected files require a fresh review. Source selection cannot
 change instructions already loaded by the host.
+
+### Reviewing preferences during an upgrade
+
+A bound owner can request `upgrade-preferences` with the upgrade `id` and
+`claim_token` to inspect the visible user and repository records. Include
+`changes` with `upsert` and `remove` arrays to prepare a proposal against
+that catalog revision. Pass the returned proposal to `upgrade-prepare` in
+an operation with domain `preferences`, scope `catalog` and action `commit`.
+The assessment covers each changed preference by ID and owner. The journal
+retains changes without copying unrelated catalog entries. Ordinary edits
+still require the explicit preference commit command.

@@ -31,6 +31,8 @@ func (h configurationHistory) add(request, domain, owner, summary string, d valu
 		if h.pr == "" || owner != h.pr {
 			return nil
 		}
+	} else if domain == "preferences" && owner != "" && sourceIdentity(owner) != sourceIdentity(h.repository) {
+		return nil
 	} else if domain == "instruction-sources" && sourceIdentity(owner) != sourceIdentity(h.repository) {
 		return nil
 	} else if !h.eligible(owner) || domain == "ci-exceptions" && owner != "" && sourceIdentity(owner) != sourceIdentity(domainOwner(domain, h.repository, h.pr)) {
@@ -87,7 +89,7 @@ func (h configurationHistory) upstreamRecord(row value.Map) error {
 		if domain == "skill" || domain == "behavior" {
 			domain = "workflow"
 		}
-		if domain != "pr-partition" && domain != "instruction-sources" && !slices.Contains(settingsDomains, domain) {
+		if domain != "preferences" && domain != "pr-partition" && domain != "instruction-sources" && !slices.Contains(settingsDomains, domain) {
 			continue
 		}
 		scope := value.String(d["scope"])

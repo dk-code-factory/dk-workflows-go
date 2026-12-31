@@ -22,6 +22,8 @@ func logicalSettings(domain string, v any) value.Map {
 		return value.Map{}
 	}
 	switch domain {
+	case "preferences":
+		return preferenceRecords(v)
 	case "completion":
 		return value.Map{"prompt": v}
 	case "pr-partition":
@@ -51,7 +53,7 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 		if had == has && value.Equal(left, right) {
 			return
 		}
-		if (left == nil || value.Obj(left) != nil) && (right == nil || value.Obj(right) != nil) && len(value.Obj(left))+len(value.Obj(right)) > 0 {
+		if domain != "preferences" && (left == nil || value.Obj(left) != nil) && (right == nil || value.Obj(right) != nil) && len(value.Obj(left))+len(value.Obj(right)) > 0 {
 			for _, item := range workflowChanges(value.Obj(left), value.Obj(right), path) {
 				change := value.Obj(item)
 				old, exists := change["before"]
@@ -65,6 +67,12 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 			after["value"] = right
 		}
 		d := value.Map{"id": "d-" + value.MustDigest([]any{index, path})[:16], "domain": domain, "repository": owner, "path": path, "after": after}
+		if domain == "preferences" {
+			d["scope"] = "repo"
+			if owner == "" {
+				d["scope"] = "user"
+			}
+		}
 		if includeOperation {
 			d["operation"] = index
 		}
@@ -112,6 +120,28 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 			continue
 		}
 		old := value.Obj(before[i])["value"]
+		if domain == "preferences" {
+			changes := value.List(value.Obj(before[i])["changes"])
+			if changes == nil {
+				var err error
+				changes, err = preferenceChanges(op, a.Scope, old)
+				if err != nil {
+					return nil, err
+				}
+			}
+			for _, raw := range changes {
+				change := value.Obj(raw)
+				left, had := change["before"]
+				right, has := change["after"]
+				record := right
+				if !has {
+					record = left
+				}
+				owner := sourceIdentity(value.String(value.Obj(value.Obj(record)["owner"])["repository"]))
+				add(i, domain, owner, []any{change["id"]}, left, had, right, has)
+			}
+			continue
+		}
 		var next any
 		if domain == "instruction-sources" || domain == "pr-partition" || domain == "pr-size" || domain == "ci-exceptions" {
 			var data []byte

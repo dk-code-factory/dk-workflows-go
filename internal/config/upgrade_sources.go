@@ -103,6 +103,9 @@ func (u upgradeSession) sources(ctx context.Context, h configlayout.History, ope
 			if scope != "" {
 				name = "repo"
 			}
+			if domain == "preferences" {
+				name = "catalog"
+			}
 			evidence.Stores = append(evidence.Stores, value.Map{"domain": domain, "scope": name, "path": path})
 		}
 	}

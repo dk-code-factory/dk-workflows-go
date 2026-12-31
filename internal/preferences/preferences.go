@@ -4,6 +4,8 @@ package preferences
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -15,7 +17,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
-	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -198,6 +200,12 @@ func (s Store) read() (value.Map, error) {
 	if e != nil {
 		return nil, e
 	}
+	return ValidateCatalog(m)
+}
+
+// ValidateCatalog checks a decoded catalog without acquiring any storage locks.
+func ValidateCatalog(m value.Map) (value.Map, error) {
+	m = value.Merge(m, value.Map{})
 	if !keys(m, []string{"version", "revision", "records"}) || !value.Equal(m["version"], 1) || value.Int(m["revision"]) < 0 || !value.Equal(m["revision"], value.Int(m["revision"])) || value.List(m["records"]) == nil {
 		return nil, errors.New("malformed or unsupported preference catalog")
 	}
@@ -311,6 +319,23 @@ func (s Store) Prepare(changes value.Map) (value.Map, error) {
 	if e != nil {
 		return nil, e
 	}
+	return s.prepare(m, changes)
+}
+
+// PrepareCatalog prepares a scoped proposal from a caller-supplied snapshot.
+// It never reads live settings or bypasses the configuration history barrier.
+func (s Store) PrepareCatalog(catalog, changes value.Map) (value.Map, error) {
+	if changes == nil {
+		return nil, errors.New("changes must be an object")
+	}
+	m, err := ValidateCatalog(catalog)
+	if err != nil {
+		return nil, err
+	}
+	return s.prepare(m, changes)
+}
+
+func (s Store) prepare(m, changes value.Map) (value.Map, error) {
 	changes = value.Clone(changes).(value.Map)
 	before := map[string]value.Map{}
 	for _, r := range value.List(m["records"]) {
@@ -323,7 +348,9 @@ func (s Store) Prepare(changes value.Map) (value.Map, error) {
 			continue
 		}
 		if _, ok := item["id"]; !ok {
-			item["id"] = "pref-" + strings.ReplaceAll(tasks.ID(), "-", "")
+			var id [16]byte
+			rand.Read(id[:])
+			item["id"] = "pref-" + hex.EncodeToString(id[:])
 		}
 		if _, ok := item["applies_to"]; !ok {
 			modes := before[value.String(item["id"])]["applies_to"]
@@ -361,20 +388,60 @@ func (s Store) Prepare(changes value.Map) (value.Map, error) {
 	}
 	return value.Map{"repository": s.Repository, "revision": m["revision"], "context": value.Map{"records": sortedRecords(context)}, "changes": value.Map{"upsert": upserts, "remove": remove}, "reused": reused}, nil
 }
-func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error) {
+func (s Store) validateProposal(proposal value.Map) error {
 	if !keys(proposal, []string{"repository", "revision", "changes"}, "context", "reused") || proposal["repository"] != s.Repository {
-		return nil, errors.New("prepared current-repository proposal required")
+		return errors.New("prepared current-repository proposal required")
 	}
 	if raw, ok := proposal["reused"]; ok {
 		if value.List(raw) == nil {
-			return nil, errors.New("malformed duplicate reuse metadata")
+			return errors.New("malformed duplicate reuse metadata")
 		}
 		for _, entry := range value.List(raw) {
 			row := value.Obj(entry)
 			if !keys(row, []string{"proposed_id", "id"}) || value.String(row["id"]) == "" || value.String(row["proposed_id"]) == "" {
-				return nil, errors.New("malformed duplicate reuse metadata")
+				return errors.New("malformed duplicate reuse metadata")
 			}
 		}
+	}
+	return nil
+}
+
+// Project applies the same checks as Commit to supplied data. Batch callers
+// already hold the shared history lock and own catalog persistence.
+func (s Store) Project(catalog, proposal value.Map) (value.Map, bool, error) {
+	if err := s.validateProposal(proposal); err != nil {
+		return nil, false, err
+	}
+	m, err := ValidateCatalog(catalog)
+	if err != nil {
+		return nil, false, err
+	}
+	next, _, changed, err := s.project(m, proposal)
+	return next, changed, err
+}
+
+func (s Store) project(m, proposal value.Map) (value.Map, []any, bool, error) {
+	if !value.Equal(m["revision"], proposal["revision"]) {
+		return nil, nil, false, errors.New("stale catalog revision; repeat admission against fresh context")
+	}
+	records, reused, err := s.apply(m, value.Obj(proposal["changes"]))
+	if err != nil {
+		return nil, nil, false, err
+	}
+	changed := !value.Equal(records, sortedRecords(value.List(m["records"])))
+	if changed {
+		if value.Int(m["revision"]) == int(^uint(0)>>1) {
+			return nil, nil, false, errors.New("catalog revision exhausted")
+		}
+		m["revision"] = value.Int(m["revision"]) + 1
+	}
+	m["records"] = records
+	return m, reused, changed, nil
+}
+
+func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error) {
+	if err := s.validateProposal(proposal); err != nil {
+		return nil, err
 	}
 	releaseHistory, e := configlayout.Write(ctx, s.locations)
 	if e != nil {
@@ -390,21 +457,17 @@ func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error
 	if e != nil {
 		return nil, e
 	}
-	if !value.Equal(m["revision"], proposal["revision"]) {
-		return nil, errors.New("stale catalog revision; repeat admission against fresh context")
-	}
-	records, reused, e := s.apply(m, value.Obj(proposal["changes"]))
+	m, reused, changed, e := s.project(m, proposal)
 	if e != nil {
 		return nil, e
 	}
-	if !value.Equal(records, sortedRecords(value.List(m["records"]))) {
-		m["records"], m["revision"] = records, value.Int(m["revision"])+1
+	if changed {
 		if e = storage.Write(s.Path, m); e != nil {
 			return nil, e
 		}
 	}
 	visible := []any{}
-	for _, r := range records {
+	for _, r := range value.List(m["records"]) {
 		if s.owned(value.Obj(r)) {
 			visible = append(visible, r)
 		}
