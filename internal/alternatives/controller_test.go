@@ -192,4 +192,68 @@ func managedAssessedStages(t *testing.T, manual bool) {
 	if err != nil || plan["outcome"] != "planned" || plan["current_alignment_required"] != true {
 		t.Fatal(plan, err)
 	}
+
+	if manual {
+		return
+	}
+	direct := filepath.Join(dir, "request.json")
+	artifact := value.Map{"skill": "dk-workflows:dk-pr-review-alternatives", "origin": "worker", "id": "request-one", "source": "message-1", "instruction": "Review the design again"}
+	write := func(path string) {
+		t.Helper()
+		if err := storage.Write(path, artifact); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(direct)
+	if _, err := RequestedPlan(ctx, s, reviewOwner, direct); err == nil {
+		t.Fatal("worker started a new comparison")
+	}
+	artifact["origin"] = "user"
+	write(direct)
+	requested := func(path, stage string) value.Map {
+		t.Helper()
+		r, err := RequestedPlan(ctx, s, reviewOwner, path)
+		if err != nil || r["stage"] != stage || r["outcome"] != "review_required" {
+			t.Fatal(r, err)
+		}
+		return value.Obj(r["next_task"])
+	}
+	cycle = "reconsider"
+	revised := requested(direct, "inventory")
+	finish(revised, value.Map{"complete": true, "coverage": "all", "decisions": []any{decision}, "evidence": []any{"tree"}})
+	again, err := AssessedPlan(ctx, s, reviewOwner)
+	if err != nil || again["stage"] != "comparison" {
+		t.Fatal(again, err)
+	}
+	follow := requested(direct, "comparison")
+	finish(follow, comparison)
+	requested(direct, "selection")
+	artifact["instruction"] = "changed"
+	write(direct)
+	if _, err := RequestedPlan(ctx, s, reviewOwner, direct); err == nil {
+		t.Fatal("mutated request accepted")
+	}
+	artifact["instruction"] = "Review the design again"
+	write(direct)
+	second := filepath.Join(dir, "second.json")
+	write(second)
+	if _, err := RequestedPlan(ctx, s, reviewOwner, second); err == nil {
+		t.Fatal("duplicate request ID accepted")
+	}
+	artifact["id"] = "request-two"
+	write(second)
+	cycle = "new-request"
+	finish(requested(second, "inventory"), value.Map{"complete": true, "coverage": "all", "decisions": []any{}, "evidence": []any{"tree"}})
+	if _, err := RequestedPlan(ctx, s, reviewOwner, direct); err == nil {
+		t.Fatal("superseded request replayed")
+	}
+	requested(second, "interactions")
+	m, err := s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := value.String(value.Obj(plan["references"])["assessment"])
+	if len(value.List(value.Obj(value.Obj(m["entries"])[key])["attempts"])) != 1 {
+		t.Fatal("purpose assessment repeated")
+	}
 }

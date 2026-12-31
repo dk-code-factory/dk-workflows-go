@@ -102,7 +102,17 @@ func (s *Store) assessedDefinition(ctx context.Context, loader config.Loader, re
 		if strings.HasPrefix(name, "assessed_") {
 			return errors.New("assessed dependencies are controller-owned")
 		}
-		if name == "alternatives_request" || name == "alternatives_reassessment" || name == "architecture_request" {
+		if name == assessedRequest {
+			if stage == "assessment" {
+				return errors.New("direct comparison must reuse the shared assessment")
+			}
+			request, err := requestArtifact(ctx, value.String(inputs[name]))
+			if err != nil {
+				return err
+			}
+			value.Obj(execution["assessed_alternatives"])["request"] = request
+		}
+		if name == "alternatives_reassessment" || name == "architecture_request" {
 			return errors.New("explicit requests require dedicated reassessment")
 		}
 	}
@@ -137,17 +147,30 @@ func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture,
 		return errors.New("assessed stage requires native execution and mandatory checklist")
 	}
 	entry := value.Obj(entries[c.Key])
-	if entry != nil {
-		if !value.Equal(entry["managed"], item) || !value.Equal(entry["components"], c.Components) {
+	owner := value.String(item["skill"])
+	request := assessmentRequest(c.Components)
+	var snapshot value.Map
+	if request != nil {
+		live, liveErr := requestArtifact(ctx, value.String(request["path"]))
+		if liveErr != nil || !value.Equal(live, request) || !value.Equal(request["resource"], value.Obj(c.Components["inputs"])[assessedRequest]) {
+			return errors.New("direct alternatives request changed before admission")
+		}
+		snapshot, err = s.requestedStages(ctx, owner, entries, request)
+	} else {
+		snapshot, err = s.assessedStages(owner, entries)
+	}
+	if err != nil {
+		return err
+	}
+	if entry != nil && (!value.Equal(entry["managed"], item) || !value.Equal(entry["components"], c.Components)) {
+		previous := assessmentRequest(value.Obj(entry["components"]))
+		if request == nil || previous["id"] == request["id"] {
 			if err := s.pendingChoice(entry, item, c); err != nil {
 				return err
 			}
+		} else if alternativeKind(value.Obj(entry["managed"])) != "assessed-alternatives" || entry["claim"] != nil || entry["invalidated"] != nil {
+			return errors.New("recover original assessed stage before reassessment")
 		}
-	}
-	owner := value.String(item["skill"])
-	snapshot, err := s.assessedStages(owner, entries)
-	if err != nil {
-		return err
 	}
 	stages := value.Obj(snapshot["stages"])
 	label := value.String(item["stage"])
@@ -193,6 +216,9 @@ func (s *Store) assessedDependencies(ctx context.Context, entries value.Map, c C
 		if err != nil || !value.Equal(resource, value.Obj(c.Components["inputs"])["assessed_"+name]) {
 			return errors.New("assessed prerequisite changed")
 		}
+		if name != "assessment" && !value.Equal(assessmentRequest(value.Obj(value.Obj(entries[value.String(key)])["components"])), assessmentRequest(c.Components)) {
+			return errors.New("alternatives invocation changed across stages")
+		}
 		if name != "assessment" && value.Obj(record["commits"])["target"] != value.Obj(c.Provenance["commits"])["target"] {
 			return errors.New("assessed prerequisite target changed")
 		}
@@ -209,6 +235,12 @@ func (s *Store) validateAssessed(ctx context.Context, entries, entry value.Map, 
 		return errors.New("assessed alternatives controller required")
 	}
 	item := value.Obj(entry["managed"])
+	if request := assessmentRequest(c.Components); request != nil {
+		live, err := requestArtifact(ctx, value.String(request["path"]))
+		if err != nil || !value.Equal(request, live) {
+			return errors.New("direct request changed during execution")
+		}
+	}
 	reports := value.Map{}
 	if err := s.assessedDependencies(ctx, entries, c, item, reports); err != nil {
 		return err
