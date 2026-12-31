@@ -13,6 +13,7 @@ import (
 // AssessedController supplies the semantic gate without coupling the task
 // store to the review workflow or to its GitHub client.
 type AssessedController interface {
+	AdmitLegacy(context.Context, *Store, value.Map, Capture) error
 	Governing(context.Context, *Store, string) (value.Map, error)
 	Plan(context.Context, string, value.Map) (value.Map, error)
 	Validate(context.Context, value.Map, Capture, value.Map, value.Map) error
@@ -249,7 +250,13 @@ func (s *Store) validateAssessed(ctx context.Context, entries, entry value.Map, 
 		}
 	}
 	reports := value.Map{}
-	if err := s.assessedDependencies(ctx, entries, c, item, reports); err != nil {
+	if legacyDescriptor(item) {
+		var err error
+		reports, err = s.legacyReports(ctx, entries, item, c)
+		if err != nil {
+			return err
+		}
+	} else if err := s.assessedDependencies(ctx, entries, c, item, reports); err != nil {
 		return err
 	}
 	if item["stage"] == "verification" {

@@ -3,6 +3,7 @@ package alternatives
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -17,6 +18,9 @@ func (Controller) Plan(ctx context.Context, owner string, stages value.Map) (val
 }
 
 func (Controller) Validate(ctx context.Context, item value.Map, c tasks.Capture, prior, report value.Map) error {
+	if item["kind"] == "alternatives" || item["kind"] == "architecture" {
+		return validateLegacy(ctx, item, c, prior, report)
+	}
 	if err := Evidence(report); err != nil {
 		return err
 	}
@@ -101,4 +105,94 @@ func (Controller) Governing(ctx context.Context, store *tasks.Store, consumer st
 		return LegacyPlan(ctx, store, consumer)
 	}
 	return AssessedPlan(ctx, store, consumer)
+}
+
+func (Controller) AdmitLegacy(ctx context.Context, s *tasks.Store, item value.Map, c tasks.Capture) error {
+	owner := value.String(item["skill"])
+	if owner == "" {
+		owner = reviewOwner
+	}
+	stage := value.String(item["stage"])
+	deps := value.Obj(item["dependencies"])
+	if stage == "assessment" && len(deps) == 0 {
+		return nil
+	}
+	snapshot, err := s.LegacyAlternativeStages(owner)
+	if err != nil {
+		return err
+	}
+	stages := value.Obj(snapshot["stages"])
+	if prior := value.Obj(stages[stage]); prior != nil && prior["key"] != c.Key {
+		return errors.New("conflicting initial task identity")
+	}
+	if stage == "alignment" || stage == "impact" {
+		path := value.String(value.Obj(value.Obj(item["definition"])["inputs"])["alternatives_current_pr"])
+		data, err := os.ReadFile(path)
+		if err != nil || value.Hash(data) != value.Obj(value.Obj(c.Components["inputs"])["alternatives_current_pr"])["sha256"] {
+			return errors.New("current PR metadata required")
+		}
+		metadata, err := value.Object(data)
+		if _, ok := metadata["body"].(string); err != nil || !ok || metadata["headRefOid"] != value.Obj(c.Provenance["commits"])["head"] {
+			return errors.New("PR metadata does not match assignment")
+		}
+	}
+	if stage == "impact" {
+		if deps["assessment"] == nil && deps["comparison"] == nil {
+			return errors.New("impact requires original applicability or comparison")
+		}
+		for name := range deps {
+			if name != "assessment" && name != "comparison" && name != "selection" {
+				return errors.New("unexpected impact prerequisite")
+			}
+		}
+		return nil
+	}
+	delete(stages, stage)
+	var impact value.Map
+	if deps["impact"] != nil {
+		impact = value.Obj(stages["impact"])
+		record := value.Obj(impact["record"])
+		if stage != "selection" && stage != "alignment" || impact["key"] != deps["impact"] || value.Obj(record["report"])["impact"] != "nonmaterial" || !value.Equal(record["commits"], c.Provenance["commits"]) {
+			return errors.New("current nonmaterial impact required")
+		}
+	}
+	plan, err := legacyTraversal(ctx, owner, owner, stages, impact)
+	if err != nil {
+		return err
+	}
+	expected := value.Obj(value.Obj(plan["next_task"])["dependencies"])
+	if stage == "selection" && impact != nil && expected != nil {
+		expected["impact"] = deps["impact"]
+	}
+	if plan["stage"] != stage || plan["outcome"] != "review_required" || !value.Equal(deps, expected) {
+		return errors.New("whole-problem assignment differs from required next stage")
+	}
+	return nil
+}
+
+func validateLegacy(ctx context.Context, item value.Map, c tasks.Capture, prior, report value.Map) error {
+	assigned := value.Obj(value.Obj(c.Components["options"])["alternatives"])
+	stage := value.String(item["stage"])
+	if assigned["stage"] != stage {
+		return errors.New("legacy assignment changed")
+	}
+	var compared value.Map
+	if stage == "selection" {
+		var err error
+		compared, err = Comparison(value.Obj(prior["comparison"]), value.Obj(assigned["comparison_scoring"]), true)
+		if err != nil {
+			return err
+		}
+		if report["mode"] == "manual" {
+			path := value.String(value.Obj(value.Obj(item["definition"])["inputs"])["user_choice"])
+			if path == "" || report["user_source"] != path || !contains(value.List(report["evidence"]), path) {
+				return errors.New("manual choice requires original source")
+			}
+			resource, err := tasks.ResourceContext(ctx, path)
+			if err != nil || resource["kind"] != "file" || !value.Equal(resource, value.Obj(c.Components["inputs"])["user_choice"]) {
+				return errors.New("original choice source changed")
+			}
+		}
+	}
+	return ValidateStage(stage, report, value.Obj(assigned["policy"]), compared, false)
 }

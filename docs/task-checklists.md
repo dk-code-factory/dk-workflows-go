@@ -436,3 +436,18 @@ can be verified, the full decision is unchanged, and the target revision
 matches. The plan evaluates new or changed decisions and rechecks
 interactions and alignment. Omit the scope when the user asks for a fresh
 comparison of every decision.
+
+### Resuming whole-problem assignments
+
+To continue a legacy chain, use the descriptor from
+`task legacy-alternatives-plan` with the original definition and a single
+`task prepare` assignment. The initial descriptor uses kind `alternatives`,
+stage `assessment`, the review or fix workflow as `skill`, and an empty
+`dependencies` object. Assessment and comparison use the configured
+whole-problem reviewer. Later stages use the workflow owner. All require
+a native contract, complete inputs and a mandatory checklist.
+
+Automatic stages retain the original Git pins after the author's branch
+moves. Alignment and impact need a captured PR body and head. Review
+mismatches require independent verification. A fix workflow consumes
+the required changes without posting a review.

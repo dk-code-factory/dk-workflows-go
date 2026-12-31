@@ -70,14 +70,21 @@ func (s *Store) startBatch(ctx context.Context, captures []Capture, o StartOptio
 				if err := s.checkGoverning(ctx, descriptor, c); err != nil {
 					return err
 				}
-				if taskKind(setup.descriptor) == "assessed-alternatives" {
+				if legacyDescriptor(setup.descriptor) {
+					if len(captures) != 1 {
+						return errors.New("prepare one whole-problem stage at a time")
+					}
+					if err := s.admitLegacy(ctx, entries, setup.descriptor, c); err != nil {
+						return err
+					}
+				} else if taskKind(setup.descriptor) == "assessed-alternatives" {
 					if len(captures) != 1 {
 						return errors.New("prepare one assessed stage at a time")
 					}
 					if err := s.admitAssessed(ctx, entries, c, setup.descriptor); err != nil {
 						return err
 					}
-				} else if alternativeKind(value.Obj(entry["managed"])) == "assessed-alternatives" {
+				} else if alternativeKind(value.Obj(entry["managed"])) != "" {
 					return errors.New("use managed preparation for assessed tasks")
 				}
 				if managed {
