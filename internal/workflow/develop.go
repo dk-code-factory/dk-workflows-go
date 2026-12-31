@@ -1013,10 +1013,7 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 			return developmentBlocked(request, "implementation", nil), err
 		}
 	}
-	if err := r.retireSupersededCommitPreparation(ctx, child); err != nil {
-		return developmentBlocked(request, "commit-preparation", nil), err
-	}
-	out, err := r.Engine.execute(ctx, child, []string{config.DevelopSkill})
+	out, err := r.executeIssueImplementation(ctx, request, child, current, target)
 	if err != nil || !outcomeSatisfied(out) {
 		return developmentBlocked(request, "implementation", value.Map{"implementation": out}), err
 	}

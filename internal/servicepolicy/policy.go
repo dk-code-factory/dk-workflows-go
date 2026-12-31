@@ -19,6 +19,7 @@ import (
 )
 
 type Policy struct {
+	IssueRepairs                        *int    `json:",omitempty"`
 	Limits                              *Limits `json:",omitempty"`
 	Registry                            string  `json:",omitempty"`
 	Scylla                              bool    `json:",omitempty"`
@@ -154,6 +155,12 @@ func decode(row value.Map) (Policy, error) {
 			text, _ := v.(string)
 			flag, boolean := v.(bool)
 			switch {
+			case group == "validation" && k == "issue_repairs":
+				n := value.Int(v)
+				if n < 0 || n > 5 || v != json.Number(fmt.Sprint(n)) {
+					return Policy{}, errors.New("issue_repairs must be an integer from zero to five")
+				}
+				p.IssueRepairs = &n
 			case group == "intake" && slices.Contains(intake, k) && boolean:
 				p.Intake[k] = flag
 			case group == "permissions" && slices.Contains(actions, k) && boolean:

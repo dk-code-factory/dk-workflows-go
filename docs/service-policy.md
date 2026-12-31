@@ -125,3 +125,24 @@ there are no running jobs, `service reset-stop` returns to paused mode.
 Use `service resume` only when ready for dispatch. The corresponding private
 MCP operations are `service_maintenance`, `service_emergency`,
 `service_reset-stop` and `service_resume`.
+
+### Prepublication issue review
+
+For polled issues the service checks `edit_code` and `validate` before
+implementation. Each candidate needs owned changes and an independent
+read-only review against the investigation criteria. The reviewer must
+identify regression tests among the changed paths. The controller checks
+path membership and the independent receipt. The reviewer judges whether
+the tests cover the defect.
+
+The controller runs selected local tests or the registered suite when the
+accepted profile permits local execution. CI-only work carries pending CI
+through draft preparation. It still requires validation on the published
+revision. A verified failing process or actionable review findings allow
+another implementation attempt. Infrastructure errors stop the round.
+
+Set `validation.issue_repairs` to an integer from 0 through 5 per repository.
+The default is two repairs after the initial implementation. Zero requires
+the first candidate to pass. Provider limits apply throughout. The service
+retains rounds across restarts and checks the reviewed workspace snapshot
+and native results again before publication.

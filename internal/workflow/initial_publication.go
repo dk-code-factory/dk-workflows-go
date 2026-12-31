@@ -814,15 +814,23 @@ func (r *Runtime) verifyInitialImplementationContext(ctx context.Context, reques
 	if r.Effects == nil {
 		return nil, errors.New("original implementation task store unavailable")
 	}
+	id := request.ID + "/implementation"
 	var err error
-	if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, request.ID+"/implementation", plan.Implementation); err != nil {
+	if serviceIssue(ctx) {
+		id, err = r.acceptedIssueImplementation(ctx, request.ID, plan.Implementation, plan.Before)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if _, err = tasks.ValidateNativeReceipt(ctx, r.Locations, id, plan.Implementation); err != nil {
 		return nil, err
 	}
 	manifest, err := r.Effects.Read()
 	if err != nil {
 		return nil, err
 	}
-	key := tasks.Key(r.Effects.Subject, request.ID+"/implementation", "dk-workflows-go:leaf", nil)
+	key := tasks.Key(r.Effects.Subject, id, "dk-workflows-go:leaf", nil)
 	entry := value.Obj(value.Obj(manifest["entries"])[key])
 	if err = r.Effects.ValidateOriginal(key, value.Obj(entry["result"])); err != nil {
 		return nil, err
@@ -831,7 +839,7 @@ func (r *Runtime) verifyInitialImplementationContext(ctx context.Context, reques
 	if err != nil {
 		return nil, err
 	}
-	terminal, err := restoredTerminal(saved, request.ID+"/implementation")
+	terminal, err := restoredTerminal(saved, id)
 	if err != nil || !terminal.Complete || !value.Equal(terminal.NativeEvidence, plan.Implementation) {
 		return nil, errors.Join(err, errors.New("commit plan no longer names the original managed implementation result"))
 	}
@@ -856,7 +864,7 @@ func (r *Runtime) verifyInitialImplementationContext(ctx context.Context, reques
 	if err = policies.Decode(assignment["request"], &implementation); err != nil {
 		return nil, err
 	}
-	if implementation.ID != request.ID+"/implementation" || implementation.Role != "implementation" {
+	if implementation.ID != id || implementation.Role != "implementation" {
 		return nil, errors.New("original publication implementation assignment identity changed")
 	}
 	implementation.Validation, implementation.ValidationProfile = request.Validation, request.ValidationProfile
