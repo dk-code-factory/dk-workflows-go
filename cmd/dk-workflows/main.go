@@ -425,6 +425,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return emit(out, m)
 	case "task":
 		ctx = tasks.WithTaskPolicy(ctx, loader, *directory)
+		ctx = tasks.WithAssessedController(ctx, alternatives.Controller{})
 		var spec value.Map
 		var e error
 		if *specPath == "" && (sub == "continue" || sub == "invalidate" || sub == "reconcile-hooks") {

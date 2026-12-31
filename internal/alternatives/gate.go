@@ -128,15 +128,8 @@ func (g *Gate) next(report func(string) (value.Map, bool, error)) (Step, error) 
 		if choice == nil {
 			return Step{Outcome: "choice_pending", Stage: "selection", Decision: id}, nil
 		}
-		reasons := value.Obj(selected["rejection_reasons"])
-		if !text(selected["reason"]) || len(reasons) != len(value.List(compared["solutions"]))-1 {
-			return Step{}, errors.New("settled choice requires reason and all rejection rationales")
-		}
-		for _, raw := range value.List(compared["solutions"]) {
-			s := value.Obj(raw)
-			if s["id"] != choice && !text(reasons[value.String(s["id"])]) {
-				return Step{}, errors.New("missing rejected alternative rationale")
-			}
+		if err := selectionReasons(selected, compared, choice); err != nil {
+			return Step{}, err
 		}
 	}
 	interactions, found, err := report("interactions")
@@ -146,10 +139,10 @@ func (g *Gate) next(report func(string) (value.Map, bool, error)) (Step, error) 
 	if !found {
 		return missing("interactions", ""), nil
 	}
-	compatible, ok := interactions["compatible"].(bool)
-	if !ok || !text(interactions["reason"]) || !compatible && !text(interactions["required_changes"]) {
-		return Step{}, errors.New("interactions require compatible boolean and supported resolution")
+	if err := interactionReport(interactions); err != nil {
+		return Step{}, err
 	}
+	compatible := value.Bool(interactions["compatible"])
 	if !compatible {
 		return Step{Outcome: "interactions_blocked"}, nil
 	}
@@ -199,4 +192,26 @@ func contains(items []any, wanted any) bool {
 		}
 	}
 	return false
+}
+
+func selectionReasons(selected, compared value.Map, choice any) error {
+	reasons := value.Obj(selected["rejection_reasons"])
+	if !text(selected["reason"]) || len(reasons) != len(value.List(compared["solutions"]))-1 {
+		return errors.New("settled choice requires reason and all rejection rationales")
+	}
+	for _, raw := range value.List(compared["solutions"]) {
+		s := value.Obj(raw)
+		if s["id"] != choice && !text(reasons[value.String(s["id"])]) {
+			return errors.New("missing rejected alternative rationale")
+		}
+	}
+	return nil
+}
+func interactionReport(interactions value.Map) error {
+	compatible, ok := interactions["compatible"].(bool)
+	if !ok || !text(interactions["reason"]) || !compatible && !text(interactions["required_changes"]) {
+		return errors.New("interactions require compatible boolean and supported resolution")
+	}
+
+	return nil
 }

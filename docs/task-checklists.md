@@ -355,3 +355,18 @@ returns the next descriptor with dependency keys. A retained stage with
 damaged evidence requires recovery. Manual choices need their original
 cited file. This read-only plan provides design context and does not start
 workers, post feedback or establish alignment with the latest code.
+
+To run the initial assessment, use the returned `next_task` as the only
+entry in a `task prepare` request. Supply the run and cycle. Complete its
+definition with the original resources, instructions, inputs, options,
+Git checkout and pins, native execution contract and
+`governing_inputs_complete`. Keep the selected provider and dependency
+keys. The controller derives the role, instructions, limits and result
+paths. For alignment, supply `alternatives_current_pr` containing the
+PR body and matching `headRefOid`. A manual selection needs a
+`user_choice` file cited by its exact path.
+
+Use `task finish` with the worker's native evidence and checklist, then
+inspect `task assessed-plan` again. Recover interrupted work using the
+saved key and exact active claim. Initial assignments reject changes to
+settled inputs. They cannot authorize a new comparison or publication.
