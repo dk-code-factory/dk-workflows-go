@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -97,6 +98,9 @@ func (r *Runtime) bindActionGate(request Request, contexts ...context.Context) R
 	return request
 }
 func checkDecisionAction(ctx context.Context, request Request, paths []string, action policies.Action) error {
+	if err := servicepolicy.Local(ctx, action.Boundary); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

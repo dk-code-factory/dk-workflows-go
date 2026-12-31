@@ -17,6 +17,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -283,6 +284,18 @@ func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) 
 	return out, errors.Join(err, finishErr)
 }
 func (e *Engine) execute(ctx context.Context, request Request, ancestors []string) (out Outcome, err error) {
+	if _, bound := servicepolicy.Bound(ctx); bound {
+		var permissions []string
+		switch config.CanonicalSkill(request.Invocation.Skill) {
+		case "dk-workflows:dk-config", "dk-workflows:dk-preferences", "dk-workflows:dk-repo-onboard":
+			return Outcome{ID: request.ID, State: "blocked"}, fmt.Errorf("service jobs cannot configure operator or workflow authority")
+		case "dk-workflows:dk-commit-split":
+			permissions = []string{"prepare_commits"}
+		}
+		if err := servicepolicy.Check(ctx, e.Repository, permissions...); err != nil {
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+	}
 	if request.originalComparison {
 		if managed, ok := e.Worker.(*ManagedWorker); ok && managed.Store != nil && managed.Store.Subject["pr"] != nil {
 			original := managed.OriginalComparisons

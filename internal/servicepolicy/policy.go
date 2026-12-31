@@ -1,0 +1,318 @@
+// Package servicepolicy restricts service work in addition to workflow authority.
+// Policy files are supplied by the operator, never by a submitted job.
+package servicepolicy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/jsonunicode"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+type Policy struct {
+	Profile                             string
+	Intake                              map[string]bool
+	Issues, IssueLabel                  string
+	Permissions                         map[string]bool
+	Merge, Method, Releases, Validation string
+}
+
+var intake = []string{"incoming_prs", "owned_prs", "propose_improvements", "initiate_improvements", "requested"}
+var actions = []string{
+	"create_issues", "edit_issues", "edit_code", "push_commits", "create_prs", "edit_pr", "mark_ready",
+	"respond_to_feedback", "resolve_threads", "dismiss_suggestions", "request_reviews", "post_review",
+	"approve_prs", "approve_fork_ci", "rerun_ci", "repair_ci", "prepare_commits", "manage_backlog",
+	"monitor_merges", "validate", "resolve_conflicts",
+}
+
+func preset(profile string) (Policy, error) {
+	p := Policy{Profile: profile, Intake: map[string]bool{"requested": true}, Issues: "disabled", IssueLabel: "bot:implement", Permissions: map[string]bool{}, Merge: "disabled", Method: "repository_default", Releases: "disabled", Validation: "isolated_and_ci"}
+	switch profile {
+	case "autonomous":
+		p.Intake["initiate_improvements"] = true
+		p.Permissions["manage_backlog"] = true
+		fallthrough
+	case "developer":
+		p.Issues = "labeled"
+		p.Merge = "owner_approval"
+		p.Releases = "prepare"
+		for _, key := range []string{"incoming_prs", "owned_prs", "propose_improvements"} {
+			p.Intake[key] = true
+		}
+		for _, key := range []string{"create_issues", "edit_issues", "edit_pr", "mark_ready", "respond_to_feedback", "resolve_threads", "request_reviews", "post_review", "rerun_ci", "repair_ci", "resolve_conflicts", "monitor_merges"} {
+			p.Permissions[key] = true
+		}
+		fallthrough
+	case "assisted":
+		for _, key := range []string{"edit_code", "push_commits", "create_prs", "prepare_commits", "validate"} {
+			p.Permissions[key] = true
+		}
+	case "observe":
+		p.Intake["incoming_prs"], p.Intake["owned_prs"] = true, true
+	default:
+		return Policy{}, errors.New("unknown service profile")
+	}
+	return p, nil
+}
+
+// Only objects and scalar fields are supported. Reject duplicate decoded keys,
+// including escaped equivalents, before interpreting overrides.
+func object(d *json.Decoder, depth int) (value.Map, error) {
+	if depth > 5 {
+		return nil, errors.New("service policy too deep")
+	}
+	m := value.Map{}
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return nil, err
+		}
+		k, ok := key.(string)
+		if !ok || k == "" {
+			return nil, errors.New("invalid policy key")
+		}
+		if _, exists := m[k]; exists {
+			return nil, errors.New("duplicate policy key")
+		}
+		v, err := d.Token()
+		if err != nil {
+			return nil, err
+		}
+		if v == json.Delim('{') {
+			v, err = object(d, depth+1)
+			if err != nil {
+				return nil, err
+			}
+		} else if v == nil || v == json.Delim('[') {
+			return nil, errors.New("invalid policy field")
+		}
+		m[k] = v
+	}
+	end, err := d.Token()
+	if err != nil || end != json.Delim('}') {
+		return nil, errors.New("invalid service policy object")
+	}
+	return m, nil
+}
+
+func parse(raw []byte) (value.Map, error) {
+	if err := jsonunicode.Validate(raw); err != nil {
+		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if first, e := d.Token(); e != nil || first != json.Delim('{') {
+		return nil, errors.New("service policy must be an object")
+	}
+	doc, err := object(d, 0)
+	if err != nil {
+		return nil, err
+	}
+	repos := value.Obj(doc["repositories"])
+	if len(doc) != 2 || doc["version"] != json.Number("1") || len(repos) == 0 {
+		return nil, errors.New("expected version 1 and repository policies")
+	}
+	return repos, nil
+}
+
+func decode(row value.Map) (Policy, error) {
+	p, err := preset(value.String(row["profile"]))
+	if err != nil {
+		return Policy{}, err
+	}
+	for group, v := range row {
+		if group == "profile" {
+			continue
+		}
+		opts := value.Obj(v)
+		if opts == nil || !slices.Contains([]string{"intake", "permissions", "merge", "releases", "validation"}, group) {
+			return Policy{}, fmt.Errorf("invalid service policy group %q", group)
+		}
+		for k, v := range opts {
+			text, _ := v.(string)
+			flag, boolean := v.(bool)
+			switch {
+			case group == "intake" && slices.Contains(intake, k) && boolean:
+				p.Intake[k] = flag
+			case group == "permissions" && slices.Contains(actions, k) && boolean:
+				p.Permissions[k] = flag
+			case group == "intake" && k == "issues" && slices.Contains([]string{"disabled", "labeled", "all"}, text):
+				p.Issues = text
+			case group == "intake" && k == "issue_label" && strings.TrimSpace(text) != "" && text == strings.TrimSpace(text):
+				p.IssueLabel = text
+			case group == "merge" && k == "mode" && slices.Contains([]string{"disabled", "explicit", "owner_approval", "repository_rules"}, text):
+				p.Merge = text
+			case group == "merge" && k == "method" && slices.Contains([]string{"repository_default", "merge", "rebase", "squash"}, text):
+				p.Method = text
+			case group == "releases" && k == "mode" && slices.Contains([]string{"disabled", "prepare", "explicit", "automatic"}, text):
+				p.Releases = text
+			case group == "validation" && k == "mode" && slices.Contains([]string{"isolated", "isolated_and_ci", "ci"}, text):
+				p.Validation = text
+			default:
+				return Policy{}, fmt.Errorf("invalid service setting %s.%s", group, k)
+			}
+		}
+	}
+	return p, nil
+}
+
+var name = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/[a-z0-9_.-]+$`)
+
+func valid(repo string) bool {
+	_, base, _ := strings.Cut(repo, "/")
+	return name.MatchString(repo) && base != "." && base != ".." && !strings.HasSuffix(base, ".git")
+}
+
+func resolve(raw []byte, repo string) (Policy, error) {
+	key, ok := strings.CutPrefix(repo, "github.com/")
+	if !ok || !valid(key) {
+		return Policy{}, errors.New("canonical github.com/owner/repository required")
+	}
+	repos, err := parse(raw)
+	if err != nil {
+		return Policy{}, err
+	}
+	var selected Policy
+	best := -1
+	for pattern, entry := range repos {
+		prefix, wild := strings.CutSuffix(pattern, "*")
+		if !valid(prefix) {
+			return Policy{}, errors.New("invalid operator repository selector")
+		}
+		p, err := decode(value.Obj(entry))
+		if err != nil {
+			return Policy{}, fmt.Errorf("%s: %w", pattern, err)
+		}
+		if !wild && key == prefix {
+			selected = p
+			best = len(key) + 1
+		}
+		if wild && strings.HasPrefix(key, prefix) && len(prefix) > best {
+			selected = p
+			best = len(prefix)
+		}
+	}
+	if best < 0 {
+		return Policy{}, errors.New("repository is not enrolled")
+	}
+	return selected, nil
+}
+
+type Source struct{ Path string }
+
+func (s Source) Load(repo string) (Policy, error) {
+	if !filepath.IsAbs(s.Path) || filepath.Clean(s.Path) != s.Path {
+		return Policy{}, errors.New("absolute operator policy path required")
+	}
+	parent := filepath.Dir(s.Path)
+	if real, err := filepath.EvalSymlinks(parent); err != nil || real != parent {
+		return Policy{}, errors.New("operator policy directory must be canonical")
+	}
+	raw, mode, err := storage.ReadRegular(s.Path, 1<<20)
+	if err != nil {
+		return Policy{}, err
+	}
+	if mode&0022 != 0 {
+		return Policy{}, errors.New("operator policy must not be group or world writable")
+	}
+	return resolve(raw, repo)
+}
+
+// Gate is reconstituted from a trusted queue record. Any effective change
+// requires fresh admission, so a later grant cannot expand an existing job.
+type Gate struct {
+	source       Source
+	repo, digest string
+	event        string
+	labels       []string
+}
+
+func (s Source) Admit(repo, checkout string) (Gate, error) {
+	if checkout != "" {
+		if err := storage.OutsideCheckout(s.Path, checkout); err != nil {
+			return Gate{}, err
+		}
+	}
+	p, err := s.Load(repo)
+	if err != nil {
+		return Gate{}, err
+	}
+	return Gate{source: s, repo: repo, digest: identity(repo, p), event: "requested"}, nil
+}
+func identity(repo string, p Policy) string {
+	return value.MustDigest(value.Map{"version": 1, "repository": repo, "policy": p})
+}
+func (g Gate) Digest() string { return g.digest }
+func (g Gate) Current() (Policy, error) {
+	p, err := g.source.Load(g.repo)
+	if err != nil {
+		return Policy{}, err
+	}
+	if identity(g.repo, p) != g.digest {
+		return Policy{}, errors.New("service policy changed, fresh admission required")
+	}
+	return p, nil
+}
+
+// Intake uses only the event kind and labels verified by the controller.
+func (g Gate) Intake(kind string, labels []string) error {
+	p, err := g.Current()
+	if err != nil {
+		return err
+	}
+	if p.Intake[kind] || kind == "issue" && (p.Issues == "all" || p.Issues == "labeled" && slices.Contains(labels, p.IssueLabel)) {
+		return nil
+	}
+	return errors.New("service intake denied")
+}
+
+// ForEvent binds controller-verified intake to a service manager. Untrusted
+// request fields cannot select an event, label, or repository.
+func (g Gate) ForEvent(kind string, labels []string) (Gate, error) {
+	if err := g.Intake(kind, labels); err != nil {
+		return Gate{}, err
+	}
+	g.event = kind
+	g.labels = slices.Clone(labels)
+	return g, nil
+}
+func (g Gate) CheckIntake() error { return g.Intake(g.event, g.labels) }
+
+type gateKey struct{}
+
+func (g Gate) Bind(ctx context.Context) context.Context { return context.WithValue(ctx, gateKey{}, g) }
+func Bound(ctx context.Context) (Gate, bool)            { g, ok := ctx.Value(gateKey{}).(Gate); return g, ok }
+
+// Check never grants workflow authority. Interactive callers without a service
+// binding retain their existing checks.
+func Check(ctx context.Context, repo string, permissions ...string) error {
+	g, ok := Bound(ctx)
+	if !ok {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if repo != g.repo {
+		return errors.New("service policy repository mismatch")
+	}
+	p, err := g.Current()
+	if err != nil {
+		return err
+	}
+	for _, key := range permissions {
+		if !p.Permissions[key] {
+			return fmt.Errorf("service policy denies %s", key)
+		}
+	}
+	return nil
+}

@@ -1,0 +1,115 @@
+package servicepolicy
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// Merge and Release compare a controller-selected route to the policy ceiling.
+// The controller remains responsible for live approvals and repository rules.
+func (g Gate) Merge(route, method string) error {
+	p, err := g.Current()
+	if err != nil {
+		return err
+	}
+	if p.Merge == "disabled" || route != p.Merge || method != "merge" && method != "squash" && method != "rebase" || p.Method != "repository_default" && p.Method != method {
+		return errors.New("service merge route denied")
+	}
+	return nil
+}
+func (g Gate) Release(route string) error {
+	p, err := g.Current()
+	if err != nil {
+		return err
+	}
+	if p.Releases == "disabled" || route != "prepare" && route != p.Releases {
+		return errors.New("service release route denied")
+	}
+	return nil
+}
+
+func Local(ctx context.Context, boundary string) error {
+	g, ok := Bound(ctx)
+	if !ok {
+		return nil
+	}
+	switch boundary {
+	case "apply":
+		return Check(ctx, g.repo, "edit_code")
+	case "stage", "commit":
+		return Check(ctx, g.repo, "prepare_commits")
+	case "push":
+		return Check(ctx, g.repo, "push_commits")
+	case "ready":
+		return Check(ctx, g.repo, "mark_ready")
+	case "publication":
+		return Check(ctx, g.repo) // Exact effect is checked at journal dispatch.
+	default:
+		return errors.New("unknown service action")
+	}
+}
+
+var pullNumber = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+// Dispatch is used only for a new send. Reading an existing uncertain receipt
+// must remain possible after revocation.
+func Dispatch(ctx context.Context, request value.Map) error {
+	g, ok := Bound(ctx)
+	if !ok {
+		return nil
+	}
+	kind, target := value.String(request["kind"]), value.String(request["target"])
+	approved := value.Obj(request["approved"])
+	switch kind {
+	case "initial-push", "initial-draft":
+		id, ok := strings.CutPrefix(target, "initial:"+g.repo+":")
+		if !ok || id == "" {
+			return errors.New("initial publication outside service repository")
+		}
+	case "create-issue", "update-issue":
+		if target != g.repo {
+			return errors.New("issue publication outside service repository")
+		}
+	default:
+		number, ok := strings.CutPrefix(target, "https://"+g.repo+"/pull/")
+		if !ok || !pullNumber.MatchString(number) {
+			return errors.New("PR publication outside service repository")
+		}
+	}
+	if other := approved["kind"]; other != nil && other != kind {
+		return errors.New("service action kind changed")
+	}
+	if other := approved["pr"]; other != nil && other != target {
+		return errors.New("service PR target changed")
+	}
+	switch kind {
+	case "post-review":
+		if approved["event"] == "APPROVE" {
+			return Check(ctx, g.repo, "post_review", "approve_prs")
+		}
+		return Check(ctx, g.repo, "post_review")
+	case "merge-pr":
+		// The current journal supports explicit merge only. Never accept a
+		// claimed owner approval or rules decision from a submitted payload.
+		return g.Merge("explicit", value.String(approved["method"]))
+	case "ci-repair-push":
+		return Check(ctx, g.repo, "repair_ci", "push_commits")
+	case "commit-suggestion":
+		return Check(ctx, g.repo, "edit_code", "push_commits")
+	}
+	permission := map[string]string{
+		"initial-push": "push_commits", "integration-push": "push_commits", "fix-repair-push": "push_commits", "partition-push": "push_commits",
+		"initial-draft": "create_prs", "partition-draft": "create_prs", "mark-ready": "mark_ready", "convert-to-draft": "edit_pr",
+		"ci-approve": "approve_fork_ci", "ci-rerun": "rerun_ci", "dismiss-suggestion": "dismiss_suggestions",
+		"reply-inline": "respond_to_feedback", "reply-comment": "respond_to_feedback", "resolve-thread": "resolve_threads",
+		"edit-pr": "edit_pr", "request-review": "request_reviews", "create-issue": "create_issues", "update-issue": "edit_issues",
+	}[kind]
+	if permission == "" {
+		return errors.New("unsupported service publication")
+	}
+	return Check(ctx, g.repo, permission)
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -58,6 +59,7 @@ type Input struct {
 
 type Runner func(context.Context, string, Input) (value.Map, error)
 type record struct {
+	ServicePolicy         string                    `json:"service_policy,omitempty"`
 	Development           *DevelopmentAdmission     `json:"development,omitempty"`
 	DevelopmentPR         *DevelopmentPR            `json:"development_pr,omitempty"`
 	JSONNumbers           int                       `json:"json_numbers,omitempty"`
@@ -214,7 +216,45 @@ func normalize(in Input) (Input, error) {
 	return in, nil
 }
 
+// Service jobs inherit authority from their manager, never from submitted
+// inputs. Persist its identity so interactive resume cannot shed that limit.
+func (m *Manager) serviceIdentity(ctx context.Context) (string, error) {
+	gate, bound := servicepolicy.Bound(m.ctx)
+	if caller, ok := servicepolicy.Bound(ctx); ok && (!bound || caller.Digest() != gate.Digest()) {
+		return "", errors.New("service manager policy mismatch")
+	}
+	if !bound {
+		return "", nil
+	}
+	if err := gate.CheckIntake(); err != nil {
+		return "", err
+	}
+	return gate.Digest(), nil
+}
+
+func (m *Manager) checkServiceRecord(ctx context.Context, r record) error {
+	digest, err := m.serviceIdentity(ctx)
+	if err != nil {
+		return err
+	}
+	if digest != r.ServicePolicy {
+		return errors.New("original service policy required")
+	}
+	if digest == "" {
+		return nil
+	}
+	repo, _, err := github.RepositoryContext(ctx, r.Input.Directory, "", r.Input.PR, "")
+	if err != nil {
+		return err
+	}
+	return servicepolicy.Check(m.ctx, repo)
+}
+
 func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
+	serviceID, err := m.serviceIdentity(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if in.Options == nil {
 		in.Options = value.Map{}
 	}
@@ -261,6 +301,9 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	}
 	repository, upstream, err := github.RepositoryContext(ctx, in.Directory, "", in.PR, "")
 	if err != nil {
+		return nil, err
+	}
+	if err := servicepolicy.Check(m.ctx, repository); err != nil {
 		return nil, err
 	}
 	var development *DevelopmentAdmission
@@ -327,7 +370,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 		}
 	}
 	jobCtx, cancel := context.WithCancel(m.ctx)
-	j := &job{r: record{Development: development, Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: scope.Created, Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
+	j := &job{r: record{ServicePolicy: serviceID, Development: development, Schema: 1, JSONNumbers: 1, Lifecycle: 1, ValidationVersion: 1, ValidationProfile: &profile, ID: id, Input: in, State: "queued", Created: scope.Created, Updated: time.Now().UTC()}, ctx: jobCtx, cancel: cancel, unlock: unlock}
 	if policyProfile != nil {
 		j.r.PolicyVersion = 1
 		j.r.PolicyDecisionVersion = 1
@@ -454,7 +497,8 @@ func (m *Manager) loop() {
 		var result value.Map
 		var err error
 		if canRun {
-			if j.r.PolicyVersion == 1 {
+			err = m.checkServiceRecord(j.ctx, j.r)
+			if err == nil && j.r.PolicyVersion == 1 {
 				var state *policies.State
 				state, err = m.retainedPolicies(j.ctx, j.r)
 				if err == nil {
@@ -928,6 +972,9 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	if j := m.active[id]; j != nil {
 		j.mu.Lock()
 		defer j.mu.Unlock()
+		if err := m.checkServiceRecord(ctx, j.r); err != nil {
+			return nil, err
+		}
 		if j.r.PolicyVersion == 1 {
 			if _, err := m.retainedPolicies(ctx, j.r); err != nil {
 				return nil, err
@@ -974,6 +1021,9 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	var r record
 	if decodeRecord(data, &r) != nil || r.Schema != 1 || r.ID != id || !validState(r.State) {
 		return nil, errors.New("damaged workflow run; retain state for recovery")
+	}
+	if err := m.checkServiceRecord(ctx, r); err != nil {
+		return nil, err
 	}
 	if r.Lifecycle != 1 {
 		if r.State == "succeeded" {

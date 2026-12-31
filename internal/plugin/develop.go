@@ -382,6 +382,9 @@ func (m *Manager) findDevelopment(ctx context.Context, in Input) (value.Map, err
 				return nil, errors.New("development admission_key already binds different instructions or permissions; inspect the original request")
 			}
 			if r.Development.InputDigest == value.MustDigest(in) {
+				if err := m.checkServiceRecord(ctx, r); err != nil {
+					return nil, err
+				}
 				return m.StatusContext(ctx, r.ID)
 			}
 		}
@@ -582,6 +585,9 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 	var r record
 	if err = decodeRecord(b, &r); err != nil || r.ID != id || r.Schema != 1 || !validState(r.State) {
 		return nil, errors.New("damaged retained workflow")
+	}
+	if err := m.checkServiceRecord(ctx, r); err != nil {
+		return nil, err
 	}
 	if r.Development == nil || !r.Input.Development.LinkPR {
 		return nil, errors.New("original development request did not authorize PR association")

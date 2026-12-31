@@ -10,6 +10,8 @@ pinned read-only tools. Inline delivery remains the default.
 
 Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus closed Go-owned project recipes using `go`, `gofmt` and `cargo`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
 
+The [operator policy](docs/service-policy.md) describes service presets, per-repository limits and revocation.
+
 ## Codex and Claude Code plugin
 
 The repository is also a `dk-workflows-go` plugin for Codex and Claude Code, with the 29 upstream entry names plus `dk-repo-decisions`, `dk-validation` and `dk-develop`. Each skill only submits the original request to the local Go MCP server and waits for its result. The host agent does not route PRs, run stages, spawn reviewers, read workflow configuration, repair state or publish changes. Go performs those operations where implemented and reports unsupported controllers as blockers. Installing the plugin does not turn the partial port into full upstream parity.

@@ -12,6 +12,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -366,6 +367,9 @@ func validateConflictResolution(report value.Map) error {
 }
 
 func (r *Runtime) repairExternalConflict(ctx context.Context, parent Request, plan gitstate.IntegrationPlan) error {
+	if err := servicepolicy.Check(ctx, r.Repository, "resolve_conflicts"); err != nil {
+		return err
+	}
 	attached, err := r.attachDevelopment(ctx, parent)
 	if err != nil {
 		return err
