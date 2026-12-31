@@ -10,35 +10,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
-
-func awaitRetainedDevelopmentStop(ctx context.Context, control *tasks.Workflow) (value.Map, error) {
-	tick := time.NewTicker(5 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		var stop value.Map
-		if err := control.InspectPolicies(ctx, func(m value.Map) error {
-			stop = value.Obj(value.Clone(m["go_initial_publication_stop"]))
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-		if stop != nil {
-			return stop, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-tick.C:
-		}
-	}
-}
 
 func TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration(t *testing.T) {
 	t.Parallel()
@@ -79,6 +56,7 @@ func TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration(t *testing.T) {
 					return nil
 				}
 				held := make(chan struct{})
+				boundaryDone := make(chan struct{})
 				type observation struct {
 					stop      value.Map
 					effect    any
@@ -99,6 +77,7 @@ func TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration(t *testing.T) {
 						}
 						closed.Store(true)
 						_, err := x.f.last.ObserveBoundary(ctx, "semantic")
+						close(boundaryDone)
 						var lifecycle *github.LifecycleError
 						if !errors.As(err, &lifecycle) || lifecycle.Code != "pr_closed" {
 							return errors.Join(err, errors.New("actual closed PR was not observed"))
@@ -118,12 +97,21 @@ func TestDevelopmentHeldCapabilityStopsAfterTerminalRestoration(t *testing.T) {
 						return errors.New("sibling never received actual implementation capability")
 					}
 					close(held)
-					// Persistence is the success observation. The independent deadline
-					// bounds failure even when the live iteration has been canceled.
-					wait, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					// ObserveBoundary persists a terminal stop before returning.
+					// Avoid competing for its policy lock while the reviewer starts.
+					// The sibling context is canceled by that very stop.
+					wait, cancel := context.WithTimeout(t.Context(), x.f.observationTimeout)
 					defer cancel()
-					stop, err := awaitRetainedDevelopmentStop(wait, x.f.last.Engine.Lifecycle)
-					if err != nil {
+					select {
+					case <-boundaryDone:
+					case <-wait.Done():
+						return wait.Err()
+					}
+					var stop value.Map
+					if err := x.f.last.Engine.Lifecycle.InspectPolicies(wait, func(m value.Map) error {
+						stop = value.Obj(value.Clone(m["go_initial_publication_stop"]))
+						return nil
+					}); err != nil {
 						return err
 					}
 					closed.Store(false)

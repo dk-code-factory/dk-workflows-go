@@ -276,7 +276,10 @@ func TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration(t *testing.T
 	}
 	x.f.iterationOptions = developmentIterationOptions([]any{value.Map{"instructions": "Inspect published code through the selected route.", "role": "reviewer"}}, []any{value.Map{"instructions": "Check final evidence.", "role": "verifier"}})
 	m := x.f.manager()
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	// This server spans two complete generations. Give each the same
+	// observation allowance as the direct manager fixture. Individual MCP
+	// waits retain the production limit.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*x.f.observationTimeout)
 	defer cancel()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
@@ -328,29 +331,34 @@ func TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration(t *testing.T
 	}
 	status := call("start_workflow", plugin.Input{Skill: config.DevelopSkill, Directory: x.f.dir, Request: "Implement https://github.com/o/r/issues/7.", ManagedWorkspace: true, Development: &plugin.DevelopmentOptions{Issue: "https://github.com/o/r/issues/7", LinkPR: true, InitialPublication: x.f.publication}, Validation: &config.ValidationOptions{BroadLocation: "ci"}})
 	id := value.String(status["id"])
-	for status["state"] == "queued" || status["state"] == "running" {
-		status = call("wait_workflow", value.Map{"id": id, "wait_seconds": 20})
+	waitForRetirement := func(status value.Map) value.Map {
+		t.Helper()
+		for status["state"] == "queued" || status["state"] == "running" {
+			status = call("wait_workflow", value.Map{"id": id, "wait_seconds": 20})
+		}
+		// A terminal response can precede release of the workflow lock.
+		// Wait before inspecting fixture effects or starting another generation.
+		control, err := tasks.OpenWorkflow(x.f.loc, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := storage.Lock(ctx, filepath.Join(control.Root, ".lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+		return status
 	}
+	status = waitForRetirement(status)
 	if iterationReport(status)["iteration_complete"] != true || x.creates != 1 || value.Obj(status["development_pr"])["url"] != "https://github.com/o/r/pull/9" || status["pr"] != "" {
 		t.Fatal("exposed develop transport stopped before actual iteration", status, x.f.calls)
 	}
-	control, err := tasks.OpenWorkflow(x.f.loc, id, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock, err := storage.Lock(ctx, filepath.Join(control.Root, ".lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock()
 	if entries.Load() != 1 {
 		t.Fatal("first linked transport entry missing", entries.Load())
 	}
 	before := value.Clone(x.f.calls)
 	status = call("resume_workflow", value.Map{"id": id})
-	for status["state"] == "queued" || status["state"] == "running" {
-		status = call("wait_workflow", value.Map{"id": id, "wait_seconds": 20})
-	}
+	status = waitForRetirement(status)
 	if entries.Load() != 2 || iterationReport(status)["iteration_complete"] != true || !value.Equal(before, x.f.calls) || x.creates != 1 || status["id"] != id {
 		t.Fatal("exposed resume replaced original work", status, before, x.f.calls)
 	}

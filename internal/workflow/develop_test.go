@@ -599,7 +599,14 @@ func (f *issueAlternativeFixture) runWithManager(m *plugin.Manager, c *tasks.Con
 	if observationTimeout == 0 {
 		observationTimeout = 45 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), observationTimeout)
+	if raceProfile {
+		// Match the instrumented feedback fixture and leave time for shutdown.
+		observationTimeout = max(observationTimeout, feedbackObservationLimit)
+		if deadline, ok := f.t.Deadline(); ok {
+			observationTimeout = min(observationTimeout, time.Until(deadline)-5*time.Second)
+		}
+	}
+	ctx, cancel := context.WithTimeout(f.t.Context(), observationTimeout)
 	defer cancel()
 	// Wait for the accepted generation to save its result and release ownership
 	// before status validation can compete with its decision-policy transaction.
