@@ -184,7 +184,7 @@ func TestConfigurationInspectionRetainsNativeReceipt(t *testing.T) {
 
 func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"approved", "stale", "interrupted"} {
+	for _, mode := range []string{"approved", "stale", "interrupted", "reset"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeContinuationFixture(t)
 			calls := 0
@@ -222,6 +222,11 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 				w.Backend = leafBackend(func(context.Context, agents.Request) (agents.Response, error) {
 					calls++
 					report := completionFixtureReport(value.Map{"complete": true, "kind": "propose", "summary": "Change timeout", "scope": "user", "options": value.Map{"timeout_seconds": 77}, "findings": []any{}, "evidence": []any{"current"}})
+					if mode == "reset" {
+						delete(report, "options")
+						report["reset"] = value.Map{"target": "options"}
+						report["summary"] = "Restore default commit message options"
+					}
 					b, err := value.Canonical(report)
 					return agents.Response{Text: string(b)}, err
 				})
@@ -235,7 +240,11 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			}
 			m := finalManager(t, f.loc, runner)
 			ctx := t.Context()
-			accepted, err := m.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-config", Request: "Set my CI timeout to 77 seconds", Directory: f.directory, Inputs: value.Map{"skill": "dk-workflows:dk-ci"}, ReuseContract: "fixture-external-runtime-contract"})
+			skill, ask := "dk-workflows:dk-ci", "Set my CI timeout to 77 seconds"
+			if mode == "reset" {
+				skill, ask = "dk-workflows:dk-commit-message", "Reset my commit message options"
+			}
+			accepted, err := m.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-config", Request: ask, Directory: f.directory, Inputs: value.Map{"skill": skill}, ReuseContract: "fixture-external-runtime-contract"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,7 +256,7 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 				t.Fatal(row)
 			}
 			m = finalManager(t, f.loc, runner)
-			answer := policies.Answer{Question: value.String(q["question"]), Statement: "Yes, set that timeout", Interpretation: "set that timeout", Permit: true}
+			answer := policies.Answer{Question: value.String(q["question"]), Statement: "Yes, apply the proposed operation", Interpretation: "apply the proposed operation", Permit: true}
 			if _, err = m.Answer(ctx, id, answer); err == nil {
 				t.Fatal("missing governing digest accepted")
 			}
@@ -257,7 +266,7 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			answer.Statement = "Please set that timeout"
+			answer.Statement = "Please apply the proposed operation"
 			if _, err = m.Answer(ctx, id, answer); err == nil {
 				t.Fatal("changed permit accepted")
 			}
@@ -283,6 +292,15 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			}
 			if mode == "stale" {
 				if row["state"] == "succeeded" || !value.Equal(before, after) {
+					t.Fatal(row, after)
+				}
+			} else if mode == "reset" {
+				prior := value.Obj(value.Obj(before["skill_defaults"])[skill])
+				if prior["options"] == nil {
+					t.Fatal("reset applied before resume")
+				}
+				delete(prior, "options")
+				if row["state"] != "succeeded" || !value.Equal(before, after) {
 					t.Fatal(row, after)
 				}
 			} else if row["state"] != "succeeded" || !value.Equal(value.Obj(value.Obj(value.Obj(after["skill_defaults"])["dk-workflows:dk-ci"])["options"])["timeout_seconds"], 77) {

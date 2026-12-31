@@ -21,14 +21,15 @@ import (
 // Admission is an exact, sourced operation. Request is the original instruction,
 // not an interpretation supplied by an executing model. ID is stable on retry.
 type Admission struct {
-	ID       string    `json:"id"`
-	Scope    string    `json:"scope"`
-	Domain   string    `json:"domain"`
-	Expected string    `json:"expected"`
-	Patch    value.Map `json:"patch"`
-	Request  string    `json:"request"`
-	Source   string    `json:"source"`
-	Quote    string    `json:"quote"`
+	ID       string      `json:"id"`
+	Scope    string      `json:"scope"`
+	Domain   string      `json:"domain"`
+	Expected string      `json:"expected"`
+	Patch    value.Map   `json:"patch"`
+	Reset    *SkillReset `json:"reset,omitempty"`
+	Request  string      `json:"request"`
+	Source   string      `json:"source"`
+	Quote    string      `json:"quote"`
 }
 
 // DecodeAdmission rejects ignored fields at CLI and workflow boundaries.
@@ -128,6 +129,14 @@ func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string,
 	if !admissionID.MatchString(a.ID) || !validationDigest.MatchString(a.Expected) || a.Patch == nil || !value.Text(a.Source) || !value.Text(a.Quote) || !strings.Contains(a.Request, a.Quote) {
 		return nil, errors.New("admission requires stable id, expected raw digest, patch and original sourced request/quote")
 	}
+	if a.Reset != nil {
+		if a.Domain != "settings" || len(a.Patch) != 0 {
+			return nil, errors.New("reset cannot be combined with a patch or another domain")
+		}
+		if err := a.Reset.validate(); err != nil {
+			return nil, err
+		}
+	}
 	if a.Domain == "instruction-sources" {
 		if _, err := decodeSourcePolicy(a.Scope, a.Patch); err != nil {
 			return nil, err
@@ -202,7 +211,7 @@ func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string,
 		if err = l.validateAdmission(a.Scope, a.Domain, next); err != nil {
 			return nil, err
 		}
-		intent = value.Map{"version": 1, "request": requestRaw, "request_digest": requestDigest, "previous": a.Expected, "current": value.MustDigest(next), "preimages": admissionPreimages(raw, a.Patch, nil), "path": path}
+		intent = value.Map{"version": 1, "request": requestRaw, "request_digest": requestDigest, "previous": a.Expected, "current": value.MustDigest(next), "preimages": a.preimages(raw), "path": path}
 		intent["intent_digest"] = value.MustDigest(intent)
 		if err = write(history, intent); err != nil {
 			return nil, err
@@ -234,7 +243,7 @@ func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string,
 		if current != intent["previous"] {
 			return nil, errors.New("current configuration diverged from retained admission; reconcile without overwriting")
 		}
-		if !value.Equal(intent["preimages"], admissionPreimages(raw, a.Patch, nil)) {
+		if !value.Equal(intent["preimages"], a.preimages(raw)) {
 			return nil, errors.New("retained configuration history no longer matches its preimage")
 		}
 		next := admissionNext(a, raw)
@@ -290,7 +299,19 @@ func (l Loader) AdmissionHistory(scope, domain, id string) (value.Map, error) {
 	return storage.Read(filepath.Join(root, "configuration-history", "admissions", value.MustDigest(path), id+".json"))
 }
 
+func (a Admission) preimages(raw value.Map) []any {
+	if a.Reset != nil {
+		_, before := a.Reset.project(raw)
+		return before
+	}
+	return admissionPreimages(raw, a.Patch, nil)
+}
+
 func admissionNext(a Admission, raw value.Map) value.Map {
+	if a.Reset != nil {
+		next, _ := a.Reset.project(raw)
+		return next
+	}
 	if a.Domain == "instruction-sources" {
 		return value.Clone(a.Patch).(value.Map)
 	}

@@ -89,7 +89,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	if err != nil {
 		return Outcome{}, err
 	}
-	guide := "Use current to explain effective settings and sources. Return kind=inspect for questions. For a requested change return kind=propose, scope (user or repository, never inherited upstream) and either options containing only changed options of the selected skill or behavior keyed by a single installed behavior_roles name with override or append text. Never combine the two. Preserve unrelated choices. Report conflicts or ambiguous scope as kind=clarify with a question in summary. Never claim settings were applied."
+	guide := "Use current to explain effective settings and sources. Return kind=inspect for questions. For a requested change return kind=propose, scope (user or repository, never inherited upstream) and either options containing only changed options of the selected skill or behavior keyed by a single installed behavior_roles name with override or append text. To remove local settings and restore inheritance, return reset with target=options for all local skill options, or target=behavior and role for one local behavior role. Never combine options, behavior or reset. Preserve unrelated choices. Report conflicts or ambiguous scope as kind=clarify with a question in summary. Never claim settings were applied."
 	if store != nil {
 		guide = "Use only the supplied current preference catalog. Return kind=inspect for questions, kind=clarify with a question in summary for conflicts, or kind=propose with changes containing upsert and remove arrays following the preference contract. Never claim preferences were applied."
 	}
@@ -132,7 +132,14 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		return Outcome{}, errors.New("requested configuration scope unavailable")
 	}
 	var a config.Admission
-	if raw, ok := report["behavior"]; ok {
+	if raw, ok := report["reset"]; ok {
+		_, options := report["options"]
+		_, behavior := report["behavior"]
+		if options || behavior {
+			return Outcome{}, errors.New("reset must be the only settings operation")
+		}
+		a, err = r.Engine.Config.PrepareReset(request.ID, ask, scope, target, value.Obj(raw))
+	} else if raw, ok := report["behavior"]; ok {
 		if _, mixed := report["options"]; mixed {
 			return Outcome{}, errors.New("propose a single settings domain at a time")
 		}
