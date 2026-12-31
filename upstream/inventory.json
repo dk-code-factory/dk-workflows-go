@@ -1201,7 +1201,7 @@
       "issue": 262,
       "kind": "runtime",
       "path": "runtime/shared/github_publications.py",
-      "scope": "Standalone metadata, reply, review, review-request, verified thread resolution and explicitly authorized merge dispatch with current prerequisite checks and retained receipts. Separately authorized managed development journals ready and re-draft transitions. Automatic recipient discovery remains.",
+      "scope": "Standalone metadata, reply, review, review-request, verified thread resolution and explicitly authorized merge dispatch with current prerequisite checks and retained receipts. Separately authorized managed development journals ready and re-draft transitions. Approvals require clean review and numeric attribution.",
       "source_sha256": "859a33685290cb77bd140122a47a2b3d77ebf74d0015c7bdae8194ad8b568f1d",
       "status": "partial",
       "symbols": [
@@ -1273,7 +1273,9 @@
     },
     {
       "acceptanceTests": [
-        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse"
+        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse",
+        "internal/publication.TestMergeCommitRecovery",
+        "internal/publication.TestMergeProofSourceDrift"
       ],
       "goImplementation": [
         "internal/publication/merge.go"
@@ -1281,7 +1283,7 @@
       "issue": 262,
       "kind": "runtime",
       "path": "runtime/shared/pr_merge.py",
-      "scope": "Explicit merge with current checks and uncertain response recovery. Full upstream modes remain open.",
+      "scope": "Explicit merge and squash with current checks, stable source, actor, target ancestry and uncertain response recovery.",
       "source_sha256": "ef190cf8ea7bdc7df9867822caf794b125c443fe61bc76d2c7bb2807bd8febec",
       "status": "partial",
       "symbols": [
@@ -2904,7 +2906,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/publication.TestReviewReconciliationKeepsVerifiedReceiptIdentity"
+        "internal/publication.TestReviewReconciliationKeepsVerifiedReceiptIdentity",
+        "internal/publication.TestApprovalLostResponse"
       ],
       "defaults": "codex/skills/dk-pr-review-post/config.json",
       "goImplementation": [

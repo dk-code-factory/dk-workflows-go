@@ -177,3 +177,77 @@ func TestExplicitThreadObservationRequiresOriginalNumericResolver(t *testing.T) 
 		t.Fatal(observed, err)
 	}
 }
+
+func TestMergeCommitRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newPublicationMergeFixture()
+	f.lost = true
+	request := f.request()
+	request["method"] = "merge"
+	parents := []any{value.Map{"sha": f.base}}
+	tip := strings.Repeat("d", 40)
+	onTarget := false
+	p := GitHubPublisher{Authorize: func(context.Context, string, value.Map) error { return nil }, API: gitHubAPI(func(ctx context.Context, m, route string, args value.Map) (any, error) {
+		if f.merged {
+			switch route {
+			case "repos/o/r/git/commits/" + f.commit:
+				return value.Map{"sha": f.commit, "parents": parents}, nil
+			case "repos/o/r/git/ref/heads/main":
+				return value.Map{"object": value.Map{"sha": tip}}, nil
+			case "repos/o/r/compare/" + f.commit + "..." + tip:
+				if onTarget {
+					return value.Map{"status": "ahead", "merge_base_commit": value.Map{"sha": f.commit}}, nil
+				}
+				return value.Map{"status": "diverged"}, nil
+			}
+		}
+		return f.call(ctx, m, route, args)
+	})}
+	expected, approved, err := p.Prepare(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := journal(t)
+	op, err := j.Prepare(ctx, "merge-pr", value.String(approved["pr"]), expected, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := value.String(op["operation"])
+	if _, err := j.Execute(ctx, path, p, false); err == nil || f.sends != 1 || f.body["merge_method"] != "merge" {
+		t.Fatal(err, f.sends)
+	}
+	if _, err := j.Execute(ctx, path, p, false); err == nil {
+		t.Fatal("accepted squash in place of merge")
+	}
+	parents = append(parents, value.Map{"sha": f.head})
+	if _, err := j.Execute(ctx, path, p, true); err == nil {
+		t.Fatal("accepted commit absent from target")
+	}
+	onTarget = true
+	for range 2 {
+		result, err := j.Execute(ctx, path, p, false)
+		if err != nil || result["status"] != "verified" || f.sends != 1 {
+			t.Fatal(result, err, f.sends)
+		}
+	}
+}
+
+func TestMergeProofSourceDrift(t *testing.T) {
+	t.Parallel()
+	f := newPublicationMergeFixture()
+	drift := false
+	p := GitHubPublisher{Authorize: func(context.Context, string, value.Map) error { return nil }, API: gitHubAPI(func(ctx context.Context, m, route string, args value.Map) (any, error) {
+		raw, err := f.call(ctx, m, route, args)
+		if strings.Contains(route, "/check-runs?") {
+			drift = true
+		}
+		if drift && route == "repos/o/r/pulls/1" {
+			value.Obj(raw)["title"] = "Changed during CI observation"
+		}
+		return raw, err
+	})}
+	if _, _, err := p.Prepare(t.Context(), f.request()); err == nil || !drift || f.sends != 0 {
+		t.Fatal(err, drift, f.sends)
+	}
+}

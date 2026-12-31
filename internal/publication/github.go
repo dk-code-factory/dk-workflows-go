@@ -288,9 +288,16 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		}
 		request["actor"] = actor["login"]
 		if event == "APPROVE" {
+			if request["actor_id"] != nil && !value.Equal(request["actor_id"], actor["id"]) {
+				return nil, nil, errors.New("approval actor changed")
+			}
+			request["actor_id"] = actor["id"]
 			pull, e := p.API.Call(ctx, "GET", root+"/pulls/"+n, nil)
 			if e != nil {
 				return nil, nil, e
+			}
+			if value.Obj(pull)["draft"] != false || value.Obj(value.Obj(pull)["head"])["sha"] != request["head"] {
+				return nil, nil, errors.New("approval requires the current non-draft head")
 			}
 			author := value.Obj(value.Obj(pull)["user"])
 			if !positive(author["id"]) || value.Equal(author["id"], actor["id"]) {
@@ -303,7 +310,7 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 			return nil, nil, e
 		}
 		expected["review_ids"] = ids(reviews)
-		if request["publication_authority"] != nil {
+		if request["publication_authority"] != nil || event == "APPROVE" {
 			delete(request, "existing_review")
 			for _, raw := range reviews {
 				review := value.Obj(raw)
@@ -451,6 +458,10 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 		captured, approved, e := p.Prepare(ctx, request)
 		if e != nil {
 			return e
+		}
+		// The workflow guard independently checks its native clean-review proof.
+		if request["event"] == "APPROVE" && p.Guard != nil && expected["clean_review"] != nil {
+			captured["clean_review"] = expected["clean_review"]
 		}
 		if !value.Equal(captured, expected) || !value.Equal(approved, request) {
 			return errors.New("review payload, actor or existing reviews changed")
@@ -619,6 +630,15 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 			if operation["status"] == "verified" {
 				candidate = positive(value.Obj(operation["receipt"])["id"]) && value.Equal(m["id"], value.Obj(operation["receipt"])["id"])
 			}
+			if id := value.Obj(operation["response"])["id"]; id != nil && !value.Equal(m["id"], id) {
+				continue
+			}
+			if request["event"] == "APPROVE" {
+				identity := value.Obj(expected["approval_identity"])
+				if !positive(identity["actor_id"]) || !positive(identity["author_id"]) || value.Equal(identity["actor_id"], identity["author_id"]) || !value.Equal(value.Obj(m["user"])["id"], identity["actor_id"]) {
+					continue
+				}
+			}
 			if candidate && matchesReview(request, m) {
 				matches = append(matches, m)
 			}
@@ -630,7 +650,11 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 		if e != nil {
 			return nil, e
 		}
-		return value.Map{"id": matches[0]["id"], "url": matches[0]["html_url"], "head": request["head"], "comments": comments}, nil
+		receipt := value.Map{"id": matches[0]["id"], "url": matches[0]["html_url"], "head": request["head"], "comments": comments}
+		if operation["status"] == "verified" && !value.Equal(receipt, operation["receipt"]) {
+			return nil, errors.New("published review or inline identities changed")
+		}
+		return receipt, nil
 	case "merge-pr":
 		return p.mergedEffect(ctx, request, expected)
 	default:

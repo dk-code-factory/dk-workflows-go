@@ -90,3 +90,19 @@ To decline only this proposal, use the configuration workflow's
 `pr-partition` domain at scope `pr` with action `decline`, the returned
 `action_id`, its `behavior`, the decision `reason` and the exact `source`.
 Repeating the same decision preserves one record.
+
+## Approvals and merges
+
+Explicit approval requires the saved incoming-review permissions for posting
+and approval. The standalone publisher checks the same current clean review
+and independent native verification as a merge. Configure at least one
+reviewer in the reviewer stage. The default simplification overlay alone
+cannot establish coverage. Use a clean checkout of the published non-draft
+head. A PR author cannot approve their own change.
+
+After an uncertain response, resume the original request. Approval recovery
+checks the exact account, event, head, body and inline identities. A dismissed
+review cannot be replaced by a later approval. Merge recovery requires the
+original actor's merge on the target branch and the expected parents for
+the selected method. Current target advancement is accepted only with a
+verified ancestry comparison. Neither operation resends a pending write.

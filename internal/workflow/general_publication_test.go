@@ -271,3 +271,11 @@ func TestPublicationPayloadDefaultsForNullFields(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeReviewRequiresConfiguredCoverage(t *testing.T) {
+	t.Parallel()
+	r := Runtime{Engine: &Engine{Config: config.Loader{Locations: storage.Locations{Home: t.TempDir()}}}, Repository: "github.com/o/r"}
+	if _, err := r.mergeReviewers(); err == nil {
+		t.Fatal("implicit simplification alone established clean review coverage")
+	}
+}

@@ -95,7 +95,14 @@ func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull
 	if err != nil {
 		return nil, err
 	}
-	return value.Map{"actor_id": actor["id"], "review_decision": decision, "checks": mergeChecksDigest(checks, workflows, value.List(snapshot["required_checks"]))}, nil
+	fresh, err := p.currentPull(ctx, pull.URL)
+	if err != nil {
+		return nil, err
+	}
+	if err := (github.LifecyclePin{Pull: pull}).Check(github.LifecyclePin{Pull: fresh}, true, true, true); err != nil || pull.AuthorID <= 0 || fresh.AuthorID != pull.AuthorID || fresh.Title != pull.Title || fresh.Body != pull.Body {
+		return nil, errors.Join(err, errors.New("PR changed while checking merge readiness"))
+	}
+	return value.Map{"actor_id": actor["id"], "author_id": pull.AuthorID, "review_decision": decision, "checks": mergeChecksDigest(checks, workflows, value.List(snapshot["required_checks"]))}, nil
 }
 
 func mergeChecksDigest(checks, workflows, required []any) string {
@@ -125,7 +132,7 @@ func (p GitHubPublisher) mergedEffect(ctx context.Context, request, expected val
 	pin := value.Obj(value.Obj(expected["metadata"])["lifecycle"])
 	proof := value.Obj(expected["merge"])
 	commit := value.String(m["merge_commit_sha"])
-	if !strings.EqualFold(value.String(m["html_url"]), value.String(request["pr"])) || m["merged"] != true || m["state"] != "closed" || !value.Text(m["merged_at"]) ||
+	if proof["author_id"] != nil && !value.Equal(value.Obj(m["user"])["id"], proof["author_id"]) || !strings.EqualFold(value.String(m["html_url"]), value.String(request["pr"])) || m["merged"] != true || m["state"] != "closed" || !value.Text(m["merged_at"]) ||
 		!value.Equal(value.Obj(m["merged_by"])["id"], proof["actor_id"]) || !positive(proof["actor_id"]) || value.Obj(m["head"])["sha"] != request["head"] ||
 		base["ref"] != pin["base_ref"] || !strings.EqualFold("repos/"+value.String(value.Obj(base["repo"])["full_name"]), root) || !sha.MatchString(commit) {
 		return nil, errors.New("original PR merge absent or attribution is incomplete; do not resend")
