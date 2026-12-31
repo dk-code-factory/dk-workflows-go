@@ -34,7 +34,7 @@ runs with a separate empty configuration. Keep credentials outside all
 project directories, including untracked files.
 
 Each invocation runs as UID 65534 on a read-only root filesystem without
-network access, Linux capabilities, host mounts or Docker socket. It checks
+external network access, Linux capabilities, host mounts or Docker socket. It checks
 for two CPUs, 2 GiB of memory and 256 processes before unpacking a bounded
 source archive. Writable space consists of a 1 GiB workspace, 64 MiB temporary
 directory and 32 MiB shared memory. The controller enforces a two-minute
@@ -57,3 +57,49 @@ DK_TEST_DOCKER=1 go test -count=1 ./internal/workflow -run '^TestDockerValidatio
 
 The offline boundary tests run without Docker. The opt-in test performs
 metadata discovery and runs a selected Go test in disposable containers.
+
+## Dependency access
+
+Use a trusted image build to fetch dependencies from the approved registry
+and verify the project lockfile. Strip build credentials and publish the
+toolchain with the verified cache at `/opt/dkw-cache/data` and its registry
+hostname in `/opt/dkw-cache/registry`. Audit the image before approving its
+digest. The operator attests the cache provenance by choosing that digest.
+The runner checks the registry marker and copies the cache to job-local
+temporary storage. Cache misses cannot trigger outbound downloads. Neither
+project writes nor a failed build can update the approved image.
+
+Set `validation.cache_registry` to one of the following values. Omit the
+field to skip cache import. The pinned image must contain only trusted,
+public build inputs because the project can read its filesystem.
+
+| Registry | Cache format |
+| --- | --- |
+| proxy.golang.org | Go file proxy tree |
+| repo.maven.apache.org | Maven local repository |
+| registry.npmjs.org | npm cache |
+| pypi.org | uv cache or offline wheel directory |
+| crates.io | Cargo home |
+| api.nuget.org | NuGet global packages |
+| center2.conan.io | Conan home |
+
+## Private Alternator fixture
+
+Set `validation.scylla` to true for selected Go tests and registered Go or
+Cargo suites requiring Alternator. The runner starts a new single-node
+ScyllaDB 2026.4.2 instance for each test operation and waits for its HTTP
+health check. The test joins the fixture's private loopback namespace.
+No ports are published. Use `ALTERNATOR_ENDPOINT` or
+`AWS_ENDPOINT_URL_DYNAMODB` inside the test. AWS variables hold synthetic
+fixture values. The database uses developer mode, disposable 1 GiB tmpfs
+storage and disabled fsync. Never use it for durable data.
+
+The runner removes the database on completion, startup failure and
+cancellation. An independent 180-second lifetime and automatic removal
+bound orphaned fixtures after coordinator failure. Preload both the Go
+image above and this fixture on a dedicated test daemon for verification.
+
+```sh
+docker pull scylladb/scylla@sha256:500bee6112c49bac6d5cd23b56bbd9edc6a9f389c3f41b8910563c8565876be5
+DK_TEST_SCYLLA=1 go test -count=1 ./internal/workflow -run '^TestScyllaIsolation$'
+```

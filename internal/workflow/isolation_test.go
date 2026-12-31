@@ -17,7 +17,7 @@ import (
 
 const isolationFixtureImage = "docker.io/library/golang@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0"
 
-func isolatedFixture(t *testing.T, mode, image string) (context.Context, string) {
+func isolatedFixture(t *testing.T, mode, image string, extra ...string) (context.Context, string) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -31,7 +31,7 @@ func isolatedFixture(t *testing.T, mode, image string) (context.Context, string)
 	if image != "" {
 		field = fmt.Sprintf(`,"image":%q`, image)
 	}
-	if err := os.WriteFile(source.Path, []byte(fmt.Sprintf(`{"version":1,"repositories":{"o/r":{"profile":"developer","validation":{"mode":%q%s}}}}`, mode, field)), 0600); err != nil {
+	if err := os.WriteFile(source.Path, []byte(fmt.Sprintf(`{"version":1,"repositories":{"o/r":{"profile":"developer","validation":{"mode":%q%s}}}}`, mode, field+strings.Join(extra, ""))), 0600); err != nil {
 		t.Fatal(err)
 	}
 	gate, err := source.Admit("github.com/o/r", dir)
@@ -75,7 +75,7 @@ func TestIsolatedValidationBoundary(t *testing.T) {
 			t.Fatal("included private input")
 		}
 	}
-	args := containerArgs("fixture", isolationFixtureImage, "go", []string{"build"})
+	args := containerArgs("fixture", isolationFixtureImage, "go", []string{"build"}, "", "")
 	for _, flag := range []string{"--read-only", "--network=none", "--cpus=2", "--memory=2g", "--pids-limit=256", "--cap-drop=ALL", "--pull=never", "--rm", "115s"} {
 		if !slices.Contains(args, flag) {
 			t.Fatal(flag)
