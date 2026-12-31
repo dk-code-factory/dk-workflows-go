@@ -720,7 +720,7 @@ func reserve(m value.Map, c Capture, o StartOptions) error {
 				return e
 			}
 			if value.Int(budget["remaining"]) == 0 {
-				return errors.New("review cycle budget exhausted; explicit continuation required")
+				return &budgetError{"review cycle budget exhausted; explicit continuation required"}
 			}
 			state["cycles"] = append(value.List(state["cycles"]), o.Cycle)
 		}
@@ -732,7 +732,7 @@ func reserve(m value.Map, c Capture, o StartOptions) error {
 		}
 		used := value.Int(items[key])
 		if used >= value.Int(ceilings[limit]) {
-			return fmt.Errorf("%s allowance exhausted", field)
+			return &budgetError{field + " allowance exhausted"}
 		}
 		items[key] = used + 1
 		return nil
