@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -20,7 +21,7 @@ import (
 func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	for _, scenario := range []string{"recover", "moved-target", "permission-lost", "unrelated-pending"} {
+	for _, scenario := range []string{"recover", "metadata-changed", "moved-target", "permission-lost", "unrelated-pending"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			const pr = "https://github.com/o/r/pull/1"
@@ -32,6 +33,10 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 			}
 			var sends, repoReads atomic.Int32
 			title := "original"
+			captured := descriptionContext(github.Pull{URL: pr, Head: head, Base: base, BaseTip: base, Title: title, Body: "original body"})
+			if scenario == "metadata-changed" {
+				title = "edited while drafting"
+			}
 			api := decisionAPI(func(ctx context.Context, method, route string, payload value.Map) (any, error) {
 				switch route {
 				case "user":
@@ -100,7 +105,7 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = manager.Close(context.Background()) })
 			accepted, err := manager.Start(ctx, plugin.Input{Skill: publishSkill, PR: pr, Directory: dir, Request: "Publish the supplied exact PR title", Inputs: value.Map{"publication": value.Map{
-				"pr": pr, "kind": "edit-pr", "head": head, "base": base, "target": base, "fields": value.Map{"title": "accepted"},
+				"pr": pr, "kind": "edit-pr", "description_context": captured, "head": head, "base": base, "target": base, "fields": value.Map{"title": "accepted"},
 			}}})
 			if err != nil {
 				t.Fatal(err)
