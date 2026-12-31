@@ -554,3 +554,71 @@ func TestConfigurationAgentRoleAndAsk(t *testing.T) {
 		t.Fatal("saved guidance supplied a missing user ask", err, calls)
 	}
 }
+
+func TestConfigurationConflictReview(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"replace", "clarify", "invented", "unresolved", "omitted"} {
+		t.Run(mode, func(t *testing.T) {
+			r, req := configRequestFixture(t)
+			req.Inputs["skill"] = "dk-workflows:dk-ci"
+			req.Invocation.Instructions = "Replace the old timeout with 52 seconds"
+			l := r.Engine.Config
+			first, err := l.PrepareOptions("first", "Set timeout to 41", r.Repository, "dk-workflows:dk-ci", value.Map{"timeout_seconds": 41})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = l.Admit(t.Context(), first); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			r.Engine.Worker = workerFunc(func(_ context.Context, child Request) (Outcome, error) {
+				calls++
+				if calls == 1 {
+					return complete(child, value.Map{"kind": "propose", "summary": "Change timeout", "scope": "repository", "options": value.Map{"timeout_seconds": 52}}), nil
+				}
+				preview := value.Obj(child.Inputs["review"])
+				if !child.configurationOnly || len(value.List(preview["candidates"])) != 1 || len(value.List(preview["decisions"])) != 1 {
+					return Outcome{}, errors.New("missing conflict context")
+				}
+				old := value.Obj(value.List(preview["candidates"])[0])
+				next := value.Obj(value.List(preview["decisions"])[0])
+				if mode == "clarify" {
+					return complete(child, value.Map{"kind": "clarify", "summary": "Replace or retain the timeout?"}), nil
+				}
+				rel := value.Map{"request": old["request"], "decision": old["id"], "new_decision": next["id"], "choice": "replace", "evidence": req.Invocation.Instructions}
+				report := value.Map{"kind": "review", "summary": "Reviewed timeout replacement", "relations": []any{rel}, "reviewed": []any{value.String(old["request"]) + "/" + value.String(old["id"])}}
+				switch mode {
+				case "invented":
+					rel["evidence"] = "A statement the user never made"
+				case "unresolved":
+					report["unresolved"] = []any{"Which setting?"}
+				case "omitted":
+					report["reviewed"] = []any{}
+				}
+				return complete(child, report), nil
+			})
+			out, err := r.Engine.Execute(t.Context(), req)
+			if calls != 2 || out.Complete {
+				t.Fatal(out, calls)
+			}
+			if mode == "clarify" {
+				if err != nil || out.Report["kind"] != "clarify" || out.Report["admission"] != nil {
+					t.Fatal(out, err)
+				}
+			} else if mode == "replace" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				a, err := config.DecodeAdmission(out.Report["admission"])
+				if err != nil || a.Review == nil || len(a.Review.Relations) != 1 {
+					t.Fatal(a, err)
+				}
+				if _, err = l.Admit(t.Context(), a); err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil {
+				t.Fatal("invalid conflict resolution accepted", out)
+			}
+		})
+	}
+}

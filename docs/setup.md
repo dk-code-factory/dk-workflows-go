@@ -273,7 +273,7 @@ proposed change remains incomplete with `applied: false`. Go prepares a
 schema-checked, revision-bound `admission` for skill options or one installed behavior role, or a preference
 `proposal`. Use the original request and exact operation for structured
 admission or preference commit. These proposals do not authorize changes.
-Automatic application and multi-domain conflict resolution remain open.
+Application requires a separate explicit approval and resume.
 
 ## Applying a reviewed settings proposal over MCP
 
@@ -359,3 +359,23 @@ If the next file already contains the recorded result of an interrupted
 write, Go records its completion without writing it again. Overlapping Go
 settings changes wait for reconciliation. If a file has diverged, preserve
 the history and inspect the conflicting change before proceeding.
+
+## Earlier configuration decisions
+
+When a natural-language proposal affects saved settings, Go reads relevant
+applied upstream requests and completed Go admissions. It compares individual
+fields, so replacing the CI timeout leaves a previously selected polling
+interval in force. Personal decisions follow the user across repositories.
+Repository decisions apply in that repository and when it is the selected
+upstream.
+
+If earlier choices exist, a read-only assessment must account for each one.
+Conflicts require a sourced resolution or a clarification question. Review
+the proposed relations in `admission.review` along with the changes.
+Replacing or narrowing a decision retires it only in the same scope. A
+repository exception keeps the broader personal choice in force.
+
+A new relevant decision between review and application invalidates the
+assessment even when the target file is unchanged. Start a fresh assessment
+in that case. A write already in progress retains its original journal for
+recovery.

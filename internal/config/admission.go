@@ -21,16 +21,17 @@ import (
 // Admission is an exact, sourced operation. Request is the original instruction,
 // not an interpretation supplied by an executing model. ID is stable on retry.
 type Admission struct {
-	ID       string       `json:"id"`
-	Scope    string       `json:"scope"`
-	Domain   string       `json:"domain"`
-	Expected string       `json:"expected"`
-	Patch    value.Map    `json:"patch"`
-	Reset    *SkillReset  `json:"reset,omitempty"`
-	Batch    *DomainBatch `json:"batch,omitempty"`
-	Request  string       `json:"request"`
-	Source   string       `json:"source"`
-	Quote    string       `json:"quote"`
+	Review   *ConfigurationReview `json:"review,omitempty"`
+	ID       string               `json:"id"`
+	Scope    string               `json:"scope"`
+	Domain   string               `json:"domain"`
+	Expected string               `json:"expected"`
+	Patch    value.Map            `json:"patch"`
+	Reset    *SkillReset          `json:"reset,omitempty"`
+	Batch    *DomainBatch         `json:"batch,omitempty"`
+	Request  string               `json:"request"`
+	Source   string               `json:"source"`
+	Quote    string               `json:"quote"`
 }
 
 // DecodeAdmission rejects ignored fields at CLI and workflow boundaries.
@@ -205,6 +206,9 @@ func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string,
 			return nil, errors.New("admission identity changed or history damaged; retain original intent")
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
+		if err = l.verifyReview(a); err != nil {
+			return nil, err
+		}
 		if value.MustDigest(raw) != a.Expected {
 			return nil, errors.New("configuration changed since admission was prepared")
 		}

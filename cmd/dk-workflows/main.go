@@ -341,7 +341,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			switch raw["action"] {
 			case "admit":
-				if err = loader.CheckBatchContext(admission, *repo, *upstream, *directory); err != nil {
+				if err = loader.CheckAdmissionContext(admission, *repo, *upstream, *directory); err != nil {
 					return err
 				}
 				result, err := loader.Admit(ctx, admission)
