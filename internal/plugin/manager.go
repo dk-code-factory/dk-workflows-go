@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -333,7 +334,7 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 		return nil, incomplete(err)
 	}
 	m.active[id] = j
-	accepted := public(j.r, false)
+	accepted := m.public(ctx, j.r, false)
 	m.queue = append(m.queue, j)
 	m.available.Signal()
 	return accepted, nil
@@ -368,7 +369,10 @@ func (m *Manager) retainInitialAssociation(j *job, linked *DevelopmentPR, result
 	return nil
 }
 func terminal(s string) bool { return s != "queued" && s != "running" }
-func public(r record, result bool) value.Map {
+
+// public projects retained results at the boundary shared by status, link and replay.
+// Omitted results must never trigger remote observations.
+func (m *Manager) public(ctx context.Context, r record, result bool) value.Map {
 	v := value.Map{"id": r.ID, "skill": r.Input.Skill, "directory": r.Input.Directory, "pr": r.Input.PR, "state": r.State, "created": r.Created, "updated": r.Updated}
 	if r.Development != nil {
 		v["development"] = value.Clone(r.Development)
@@ -390,6 +394,7 @@ func public(r record, result bool) value.Map {
 	}
 	if result && r.Result != nil {
 		v["result"] = r.Result
+		m.observeDevelopmentReadyStatus(ctx, r, v)
 	}
 	return v
 }
@@ -618,19 +623,26 @@ func (m *Manager) readRun(ctx context.Context, id string, opts runReadOptions) (
 			return nil, err
 		}
 	}
-	result := public(r, opts.includeResult)
+	return m.publicStatus(ctx, r, opts)
+}
+
+func (m *Manager) publicStatus(ctx context.Context, r record, opts runReadOptions) (value.Map, error) {
+	// Validate retained policies before any remote readiness observation.
+	policy := value.Map{}
 	if r.PolicyVersion == 1 {
 		state, err := m.readRetainedPolicies(ctx, r, opts.immediate)
 		if err != nil {
 			return nil, &policyStatusUnavailable{cause: err}
 		}
-		result["decision_policies"] = value.Clone(state)
+		policy["decision_policies"] = value.Clone(state)
 		control, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
 		if err != nil {
 			return nil, err
 		}
-		result["decision_reports"] = value.Clone(policies.InspectReports(control, state))
+		policy["decision_reports"] = value.Clone(policies.InspectReports(control, state))
 	}
+	result := m.public(ctx, r, opts.includeResult)
+	maps.Copy(result, policy)
 	if err := m.developmentStatus(ctx, r, result, opts.immediate); err != nil {
 		return nil, err
 	}
@@ -638,7 +650,6 @@ func (m *Manager) readRun(ctx context.Context, id string, opts runReadOptions) (
 }
 func (m *Manager) developmentStatus(ctx context.Context, r record, result value.Map, immediate bool) error {
 	if r.Development != nil {
-		m.observeDevelopmentReadyStatus(ctx, r, result)
 		w, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
 		if err != nil {
 			return err
