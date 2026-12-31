@@ -24,6 +24,9 @@ func (s *Server) scan(ctx context.Context, p scheduler.Poll, since int64) ([]sch
 	}
 	out := make([]scheduler.Observation, 0, len(changes))
 	for _, v := range changes {
+		if err := s.intakeIssue(ctx, p, gate, v); err != nil {
+			return nil, err
+		}
 		out = append(out, scheduler.Observation{Number: v.Number, Pull: v.Pull != nil, Closed: v.State == "closed", Updated: v.Updated.Unix()})
 	}
 	_, err = gate.Current()
