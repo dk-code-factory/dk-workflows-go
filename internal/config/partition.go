@@ -135,3 +135,19 @@ func projectPartition(op value.Map, pr string, raw []byte) ([]byte, error) {
 	data, err := value.Canonical(saved)
 	return append(data, '\n'), err
 }
+
+// Partition returns the validated policy, source history and declines for this
+// PR only. Omitted settings use the shipped opt-in default.
+func (l Loader) Partition(repository, upstream, pr string) (value.Map, error) {
+	snapshot, err := l.DomainSnapshotForPR([]string{"pr-partition"}, repository, upstream, pr)
+	if err != nil {
+		return nil, err
+	}
+	layer := value.Obj(value.Obj(snapshot["pr-partition"])["pr"])
+	saved := value.Obj(layer["value"])
+	declines := value.List(saved["declines"])
+	if declines == nil {
+		declines = []any{}
+	}
+	return value.Map{"policy": partitionPolicy(saved), "declines": declines, "revision": layer["revision"], "history": saved["history"]}, nil
+}

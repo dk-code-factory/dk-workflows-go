@@ -95,3 +95,39 @@ func TestPartitionUpgrade(t *testing.T) {
 	upgradeCall(t, u, "upgrade-prepare", proposal)
 	upgradeCall(t, u, "upgrade-apply", claim)
 }
+
+func TestPartitionRead(t *testing.T) {
+	t.Parallel()
+	const pr = "https://github.com/o/r/pull/1"
+	l := loader(t)
+	initial, err := l.Partition("github.com/o/r", "", pr)
+	if err != nil || value.Obj(initial["policy"])["enabled"] != true {
+		t.Fatal(initial, err)
+	}
+	if _, err := l.Partition("github.com/o/x", "", pr); err == nil {
+		t.Fatal("unrelated PR")
+	}
+	file, err := l.domainPath("pr-partition", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err := partitionDecision(nil, "disable", "same feature", "user", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := value.Map{"schema_version": 1, "pr_url": pr, "history": []any{decision}, "declines": []any{}}
+	if err := storage.Write(file, saved); err != nil {
+		t.Fatal(err)
+	}
+	current, err := l.Partition("github.com/o/r", "", pr)
+	if err != nil || value.Obj(current["policy"])["enabled"] != false || current["revision"] == initial["revision"] {
+		t.Fatal(current, err)
+	}
+	decision["reason"] = "changed"
+	if err := storage.Write(file, saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Partition("github.com/o/r", "", pr); err == nil {
+		t.Fatal("changed history")
+	}
+}
