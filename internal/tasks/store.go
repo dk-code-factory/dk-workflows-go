@@ -869,6 +869,15 @@ func (s *Store) validateStale(claim value.Map) error {
 	return nil
 }
 func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, original []byte, report value.Map, status string, evidence []byte) (value.Map, error) {
+	return s.FinishWithProgress(ctx, c, claimID, original, report, status, evidence, nil)
+}
+
+// FinishWithProgress records an optional progress value in the same manifest
+// commit as the terminal result. Replaying a primary never appends it twice.
+func (s *Store) FinishWithProgress(ctx context.Context, c Capture, claimID string, original []byte, report value.Map, status string, evidence []byte, progress any) (value.Map, error) {
+	if _, err := value.Canonical(progress); err != nil {
+		return nil, err
+	}
 	if status != "complete" && status != "failed" && status != "incomplete" {
 		return nil, errors.New("unsupported completion status")
 	}
@@ -915,7 +924,7 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 					return err
 				}
 			}
-			submission = taskSubmission(original, report, status, evidence)
+			submission = taskSubmission(original, report, status, evidence, progress)
 			if claim == nil && gate["initial_submission"] == submission {
 				saved, err := s.Saved(entry)
 				if err != nil || saved["claim"] != claimID {
@@ -934,6 +943,11 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 		}
 		if claim["fingerprint"] != c.Fingerprint {
 			return errors.New("inputs changed during execution; preserve claim and explicitly recover")
+		}
+		if progress != nil {
+			if err := s.appendProgress(m, claim, progress); err != nil {
+				return err
+			}
 		}
 		var native any
 		required, e := NativeRequired(c.Components)

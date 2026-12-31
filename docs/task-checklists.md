@@ -185,3 +185,30 @@ Omit `--pr` for a repository task. The task must have a cacheable completed
 primary, valid original evidence and an existing task checklist. If another
 submission changes the entry, inspect the original again. Historical
 completion never establishes coverage of changed inputs.
+
+## Inspecting retained work
+
+Use the original repository and PR to look up results, even after the working
+tree changes. Omit `--pr` for repository tasks.
+
+```sh
+dk-workflows task status --repository "$repo" --pr "$pr" --run "$run"
+dk-workflows task progress --repository "$repo" --pr "$pr" --run "$run" --after 0 --limit 20
+dk-workflows task result --repository "$repo" --pr "$pr" --task-key "$key" --section findings
+```
+
+Status shows retained attempts, active claims, hook snapshots and review
+allowances. Use `task inspect --spec task.json` to check current reuse.
+The result sections are `findings`, `normalized`, `original` and `checklist`.
+The first two include source paths. The original section returns the primary
+text without supplemental findings.
+
+Pass `--progress progress.json` to `task record` to save a non-null JSON
+value with the terminal result in a retained run. Progress pages contain
+up to 100 records. Use the returned `next` offset until it is null.
+Linked development PRs keep their own progress and share the original
+repository's review counters.
+
+Use `task native-binding --spec task.json --claim ID` to inspect the expected
+native host binding for an unchanged active claim. The response describes
+the required observations. Only the native host can supply execution evidence.
