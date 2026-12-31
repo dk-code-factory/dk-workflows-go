@@ -26,6 +26,7 @@ func TestSpendingOriginalReceipts(t *testing.T) {
 		report["chargedUsd"] = 100000
 		raw, _ := value.Canonical(report)
 		receipt := completionNativeFixture(t, s, c, round, raw)
+		value.Obj(receipt["cost"])["models"] = []any{value.Map{"input": 42, "cacheRead": 8, "output": 10}}
 		value.Obj(receipt["cost"])["estimatedUsd"] = []float64{0.1, 0.2}[i]
 		path = filepath.Join(filepath.Dir(s.Root), "native-results", value.String(receipt["taskId"])+".json")
 		if err = storage.Write(path, value.Map{"assignment": CompletionAssignment(c.Key, round), "result": receipt}); err != nil {
@@ -38,6 +39,10 @@ func TestSpendingOriginalReceipts(t *testing.T) {
 	result, err := s.Spending(t.Context(), "run")
 	if err != nil {
 		t.Fatal(err)
+	}
+	provider := value.Obj(value.Obj(result["providers"])["codex"])
+	if provider["input_tokens"] != 84 || provider["output_tokens"] != 20 || provider["cache_read_tokens"] != 16 {
+		t.Fatal(provider)
 	}
 	cost := value.Obj(result["cost"])
 	estimate := value.Obj(cost["estimatedUsd"])

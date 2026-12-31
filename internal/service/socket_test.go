@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,6 +87,21 @@ func TestPrivateSocketRecovery(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+	if _, err = store.Submit(ctx, scheduler.Spec{Repository: "github.com/o/r", Key: "private-request", Policy: value.Hash(nil), Input: value.Map{"request": "private-text"}}); err != nil {
+		t.Fatal(err)
+	}
+	scrape, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scrape.Close()
+	if _, err = io.WriteString(scrape, "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := io.ReadAll(scrape)
+	if err != nil || !strings.Contains(string(response), `dk_workflows_jobs{repository="github.com/o/r"} 1`) || strings.Contains(string(response), "private-") {
+		t.Fatal(string(response), err)
 	}
 	slow, err := net.Dial("unix", path)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func socketDirectory(path string, create bool) error {
 	}
 	return nil
 }
-func readFrame(conn net.Conn) (value.Map, error) {
+func readFrame(conn io.Reader) (value.Map, error) {
 	r := bufio.NewScanner(conn)
 	r.Buffer(make([]byte, 4096), maxFrame)
 	if !r.Scan() {
@@ -92,7 +93,12 @@ func (s *Server) serveOne(parent context.Context, conn net.Conn) {
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	m, err := readFrame(conn)
+	reader := bufio.NewReader(io.LimitReader(conn, maxFrame+1))
+	if first, err := reader.Peek(1); err == nil && first[0] == 'G' {
+		s.metrics(ctx, reader, conn)
+		return
+	}
+	m, err := readFrame(reader)
 	var reply value.Map
 	if err == nil {
 		if len(m) != 2 || value.Obj(m["args"]) == nil {

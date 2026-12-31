@@ -47,6 +47,7 @@ func activeAttempt(loc storage.Locations, repo, id string, in plugin.Input, link
 
 type obligation struct{ path, id, hash string }
 type pending struct {
+	failures   int
 	journal    publication.Journal
 	operations []obligation
 }
@@ -57,6 +58,7 @@ func outstanding(loc storage.Locations, repo, id string, in plugin.Input, linked
 		return pending{}, err
 	}
 	p := pending{journal: j}
+	seen := map[string]bool{}
 	for _, target := range []string{repo, "initial:" + repo + ":" + id, in.PR, linked} {
 		if target == "" {
 			continue
@@ -66,6 +68,14 @@ func outstanding(loc storage.Locations, repo, id string, in plugin.Input, linked
 			return pending{}, err
 		}
 		for _, op := range ops {
+			key := value.String(op["operation_id"])
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if op["status"] == "not_applied" && (target == "initial:"+repo+":"+id || value.Obj(value.Obj(op["request"])["approved"])["workflow"] == id) {
+				p.failures++
+			}
 			if op["status"] == "pending" {
 				p.operations = append(p.operations, obligation{value.String(op["operation"]), value.String(op["operation_id"]), value.String(op["request_hash"])})
 			}

@@ -14,10 +14,12 @@ import (
 )
 
 type costs struct {
-	seen    map[string]bool
-	missing int
-	sums    map[string]*big.Rat
-	counts  map[string]int
+	providers value.Map
+	findings  int
+	seen      map[string]bool
+	missing   int
+	sums      map[string]*big.Rat
+	counts    map[string]int
 }
 
 // Sum the receipt decimals before rounding. No price table, report field
@@ -32,6 +34,33 @@ func (c *costs) add(native value.Map) error {
 		return nil
 	}
 	c.seen[id] = true
+	provider := value.String(native["provider"])
+	if provider != "codex" && provider != "claude" {
+		provider = "other"
+	}
+	if c.providers == nil {
+		c.providers = value.Map{}
+	}
+	usage := value.Obj(c.providers[provider])
+	if usage == nil {
+		usage = value.Map{}
+		c.providers[provider] = usage
+	}
+	usage["receipts"] = value.Int(usage["receipts"]) + 1
+	for _, row := range value.List(cost["models"]) {
+		for key, label := range map[string]string{"input": "input_tokens", "output": "output_tokens", "cacheRead": "cache_read_tokens", "cacheWrite": "cache_write_tokens"} {
+			raw := value.Obj(row)[key]
+			if raw == nil {
+				continue
+			}
+			count := value.Int(raw)
+			total := value.Int(usage[label])
+			if count < 0 || !value.Equal(count, raw) || count+total < total {
+				return errors.New("invalid provider usage")
+			}
+			usage[label] = total + count
+		}
+	}
 	for field, total := range c.sums {
 		raw := cost[field]
 		if raw == nil {
@@ -66,6 +95,7 @@ func (s *Store) attemptCosts(ctx context.Context, entry, attempt value.Map, c *c
 	if err != nil || saved["claim"] != attempt["id"] {
 		return errors.Join(err, errors.New("attempt result unavailable"))
 	}
+	c.findings += len(value.List(value.Obj(saved["normalized"])["findings"]))
 	encoded := value.String(value.Obj(saved["native_execution"])["evidence"])
 	if encoded == "" || attempt["capture"] == nil {
 		c.missing++
@@ -188,5 +218,5 @@ func (s *Store) Spending(ctx context.Context, run string) (value.Map, error) {
 		}
 		totals[field] = value.Map{"observed_usd": amount, "receipts": count, "complete": field != "knownEstimatedUsd" && count > 0 && count == len(c.seen) && c.missing == 0}
 	}
-	return value.Map{"run": run, "attempts": attempts, "progress_count": len(value.List(progress["progress"])), "review_budget": review, "consumed": consumed, "sdk_receipts": len(c.seen), "unverified": c.missing, "cost": totals}, nil
+	return value.Map{"providers": c.providers, "findings": c.findings, "run": run, "attempts": attempts, "progress_count": len(value.List(progress["progress"])), "review_budget": review, "consumed": consumed, "sdk_receipts": len(c.seen), "unverified": c.missing, "cost": totals}, nil
 }

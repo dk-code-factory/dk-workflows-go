@@ -73,3 +73,45 @@ at `/etc/dk-workflows/policy.json`. Keep checkouts and runtime files under
 Set that path for clients. Startup checks the policy and SQLite connection.
 The health response concerns the local service only. Verify App permissions,
 model availability and isolated validation separately before production.
+
+## Reports and metrics
+
+Use `dk-workflows service report` or MCP `service_report` to get cumulative
+job counts and usage snapshots, both by repository and across all jobs.
+The private service socket also accepts a Prometheus text scrape.
+
+```sh
+curl --unix-socket /run/dk-workflows/service.sock http://localhost/metrics
+```
+
+Use a trusted local collector. Access to this socket also grants operator
+commands. Never proxy it directly to the network. Metrics have the
+`dk_workflows_` prefix and a repository label. No task text, labels, model
+responses, submission keys or checkout paths enter metric labels. The daemon
+writes JSON claim and stop events to stderr. Correlate job and workflow IDs
+with status, the original run and publication journal for detailed evidence.
+
+* `jobs_queued`, `jobs_running`, `recovery_backlog` and `needs_intervention`
+  give queue and operator workload. The latter counts blocked or interrupted
+  jobs. `long_wait_or_run` flags queued or running jobs after one hour since
+  the last scheduler transition. Check workflow progress before intervening.
+* `completion_fraction` counts terminal jobs over admissions. `success_fraction`
+  counts successes over completed jobs. Duration covers the first claim
+  through terminal transition including recovery downtime. Use
+  `duration_seconds_sum` and `duration_count` for the mean. Older jobs
+  without start timestamps do not contribute to duration.
+* `stop_*` identifies stop stages. `pending_publications` counts unresolved
+  effects observed on a job's targets. Multiple jobs can see the same
+  outstanding obligation. `publication_failures` counts journal operations
+  marked not applied with explicit workflow attribution.
+* Verified SDK receipts supply provider input, output and cache read/write
+  tokens. `reported_usd`, `estimated_usd` and `charged_usd` have separate
+  receipt counts. Missing amounts remain absent. `attempts`, `retries`,
+  `ci_repairs`, `ci_reruns`, `review_cycles` and `findings` describe repeated
+  work and primary report findings. Linked development subjects share
+  allowance counters.
+
+Observations are replaced periodically during execution and on exit.
+Treat these as gauges. Missing samples, unavailable usage and unverified
+attempts are counted separately. A report is an operational snapshot and
+cannot authorize spending or prove an external effect.
