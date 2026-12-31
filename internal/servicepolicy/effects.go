@@ -93,6 +93,10 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		return errors.New("service PR target changed")
 	}
 	switch kind {
+	case "initial-push", "initial-draft":
+		if g.Issue() != "" {
+			return Check(ctx, g.repo, "generate_draft", "create_prs", "push_commits")
+		}
 	case "post-review":
 		if approved["event"] == "APPROVE" {
 			return Check(ctx, g.repo, "post_review", "approve_prs")

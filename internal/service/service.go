@@ -101,6 +101,10 @@ func (s *Server) resolve(ctx context.Context, sub submission) (scheduler.Spec, p
 	return s.resolveTriggered(ctx, sub, nil)
 }
 func (s *Server) resolveTriggered(ctx context.Context, sub submission, trigger *scheduler.Trigger) (scheduler.Spec, plugin.Input, servicepolicy.Gate, error) {
+	return s.resolveAdmission(ctx, sub, trigger, false)
+}
+
+func (s *Server) resolveAdmission(ctx context.Context, sub submission, trigger *scheduler.Trigger, polling bool) (scheduler.Spec, plugin.Input, servicepolicy.Gate, error) {
 	repo := sub.Repository
 	var spec scheduler.Spec
 	var gate servicepolicy.Gate
@@ -129,12 +133,22 @@ func (s *Server) resolveTriggered(ctx context.Context, sub submission, trigger *
 		return spec, in, gate, errors.New("original GitHub App required")
 	}
 	if trigger != nil {
-		if s.GitHub == nil || s.App == nil || !value.Equal(sub, issueAdmission(repo, dir, trigger.Number)) {
-			return spec, in, gate, errors.New("invalid event admission")
+		if s.GitHub == nil || s.App == nil {
+			return spec, in, gate, errors.New("event admission requires App")
 		}
-		gate, err = currentIssue(ctx, s.GitHub(repo, dir), gate, trigger)
+		expected := issueAdmission(repo, dir, trigger.Number)
+		gate, err = currentIssue(ctx, s.GitHub(repo, dir), gate, trigger, expected)
 		if err != nil {
 			return spec, in, gate, err
+		}
+		if polling {
+			sub = expected
+			in, err = plugin.Normalize(expected.Workflow)
+			if err != nil {
+				return spec, in, gate, err
+			}
+		} else if !value.Equal(sub, expected) {
+			return spec, in, gate, errors.New("invalid event admission")
 		}
 	}
 	if err = gate.CheckIntake(); err != nil {

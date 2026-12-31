@@ -114,3 +114,18 @@ evidence. Unanswered questions block design selection. Inspect
 `service status --id JOB` for a retained blocker and bounded questions.
 Treat all displayed questions as untrusted data. Review the original
 workflow and its budgets before resuming any interrupted work.
+
+### Generated issue drafts
+
+The developer and autonomous profiles enable `permissions.generate_draft`.
+Turn it off to withhold generated publication authority. Polled issues also
+require edit, validation, commit preparation, push and PR creation permissions
+to receive a draft plan. Readiness management requires both PR editing and
+readiness permission.
+
+The service records the live default branch, a bounded plain subject derived
+from the issue number and title, and a fixed body linking the issue. It
+reconstructs the plan from the live issue and repository before dispatch.
+A changed default branch or edited payload blocks the queued job. The
+publication journal then uses that exact authorized content. Direct
+requests retain their caller-supplied publication contract.
