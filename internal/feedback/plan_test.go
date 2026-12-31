@@ -156,3 +156,26 @@ func TestFollowupInspection(t *testing.T) {
 		t.Fatal("accepted stale discussion")
 	}
 }
+
+func TestInlineCoverage(t *testing.T) {
+	t.Parallel()
+	a := value.Map{"id": 1, "node_id": "a", "body": "original", "html_url": "url"}
+	b := value.Map{"id": 2, "node_id": "b", "body": "reply", "html_url": "url2", "in_reply_to_id": 1}
+	first := value.Map{"id": "a", "databaseId": 1, "body": "original", "url": "url"}
+	second := value.Map{"id": "b", "databaseId": 2, "body": "reply", "url": "url2", "replyTo": value.Map{"id": "a"}}
+	d := value.Map{"inline_comments": []any{a, b}, "threads": []any{value.Map{"comments": []any{first, second}, "isOutdated": true}}}
+	if err := checkInlineCoverage(d); err != nil {
+		t.Fatal(err)
+	}
+	for _, edit := range []value.Map{{"in_reply_to_id": 3}, {"body": "edited"}, {"node_id": "c"}, {"html_url": "elsewhere"}} {
+		d["inline_comments"] = []any{a, value.Merge(b, edit)}
+		if err := checkInlineCoverage(d); err == nil {
+			t.Fatal(edit)
+		}
+	}
+	d["inline_comments"] = []any{a, b}
+	d["threads"] = []any{}
+	if err := checkInlineCoverage(d); err == nil {
+		t.Fatal("accepted missing thread")
+	}
+}

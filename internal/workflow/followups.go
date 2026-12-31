@@ -16,6 +16,13 @@ func (r *Runtime) Followups(ctx context.Context, action string, input value.Map)
 	if action != "inspect" && action != "plan" {
 		return nil, errors.New("feedback requires inspect or plan")
 	}
+	return r.followups(ctx, action, input, nil)
+}
+
+func (r *Runtime) followups(ctx context.Context, action string, input, options value.Map) (value.Map, error) {
+	if action != "inspect" && action != "plan" && action != "verify-discussion" {
+		return nil, errors.New("feedback requires inspect or plan")
+	}
 	p, err := r.pull(ctx)
 	if err != nil {
 		return nil, err
@@ -33,8 +40,28 @@ func (r *Runtime) Followups(ctx context.Context, action string, input value.Map)
 		return nil, err
 	}
 	report := inspection.Report(input["full_commits"] == true)
+	if action == "verify-discussion" {
+		// Pass only public-facing text from relevant original intents. The
+		// operation digest already binds it to this exact inspection.
+		for _, raw := range value.List(report["operations"]) {
+			op := value.Obj(raw)
+			switch op["kind"] {
+			case "post-review", "reply-inline", "reply-comment":
+				record, err := journal.Load(value.String(op["path"]))
+				if err != nil {
+					return nil, err
+				}
+				if value.MustDigest(record) != op["sha256"] {
+					return nil, errors.New("original operation changed")
+				}
+				approved := value.Obj(value.Obj(record["request"])["approved"])
+				op["body"] = approved["body"]
+				op["comments"] = approved["comments"]
+			}
+		}
+	}
 	if action == "plan" {
-		settings, err := r.Engine.Config.Effective(incomingOwner, r.Repository, r.Engine.Upstream, nil)
+		settings, err := r.Engine.Config.Effective(incomingOwner, r.Repository, r.Engine.Upstream, options)
 		if err != nil {
 			return nil, err
 		}

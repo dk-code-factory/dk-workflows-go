@@ -11,6 +11,7 @@ import (
 // Created only at the configured verification occurrence. Reports supplied
 // through task inputs or a different semantic leaf cannot create this proof.
 type incomingProof struct {
+	followups    value.Map
 	dispositions value.Map
 	receipt      string
 }
@@ -88,6 +89,9 @@ func (r *Runtime) incomingPublication(ctx context.Context, request Request) (Out
 		}
 	}
 	report := value.Map{"confirmed": confirmed, "uncertain": uncertain, "verification_receipt": proof.receipt, "publication": "withheld"}
+	if proof.followups != nil {
+		report["followups"] = followupSummary(proof.followups)
+	}
 	if request.Inputs["analysis_only"] == true || permissions["post_review"] != true || len(confirmed) == 0 {
 		return complete(request, report), nil
 	}

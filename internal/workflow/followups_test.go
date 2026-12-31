@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -47,9 +48,31 @@ func TestFollowupRuntime(t *testing.T) {
 		return nil, fmt.Errorf("unexpected endpoint %s", path)
 	})
 	r := Runtime{Locations: loc, Directory: t.TempDir(), Engine: &Engine{Config: config.Loader{Locations: loc}}, Repository: "github.com/o/r", PR: pr, API: api}
+	journal, err := publication.New(loc, r.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comments := []any{value.Map{"path": "a.go", "line": 1, "side": "RIGHT", "body": "prior correction"}}
+	if _, err := journal.Prepare(t.Context(), "post-review", pr, value.Map{}, value.Map{"head": head, "comments": comments, "internal": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Followups(t.Context(), "verify-discussion", nil); err == nil {
+		t.Fatal("exposed internal verification inputs")
+	}
+	private, err := r.followups(t.Context(), "verify-discussion", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := value.Obj(value.List(private["operations"])[0])
+	if !value.Equal(op["comments"], comments) || op["internal"] != nil {
+		t.Fatal(op)
+	}
 	inspected, err := r.Followups(t.Context(), "inspect", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if inspected["context"] != private["context"] || value.Obj(value.List(inspected["operations"])[0])["comments"] != nil {
+		t.Fatal(inspected)
 	}
 	locn := value.Map{"path": "a.go", "line": 1, "side": "RIGHT"}
 	ref := "issuecomment-3"

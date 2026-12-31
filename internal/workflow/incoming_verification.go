@@ -95,8 +95,17 @@ func (e *Engine) verifyIncoming(ctx context.Context, parent, child Request, prio
 		return Outcome{}, nil, err
 	}
 	child.Invocation.Instructions = behavior.Prompt + "\n\n" + child.Invocation.Instructions + " Return complete, findings: [], and dispositions for every review_context candidate with id, status (confirmed, rejected or uncertain), reason, severity, references (nonempty source strings), and for confirmed findings path and positive integer line. Preserve disagreements in reasons."
+	reviewContext := value.Map{"candidates": candidates, "behavior": behavior.Fingerprint}
+	inspection, err := e.incomingInspection(ctx, parent, prior)
+	if err != nil {
+		return Outcome{}, nil, err
+	}
+	if inspection != nil {
+		reviewContext["followups"] = inspection
+		child.Invocation.Instructions += followupInstructions
+	}
 	child.Checklist = tasks.CompletionChecklist()
-	child = child.withControllerEvidence("previous", dependencyOutcomes(prior)).withControllerEvidence("review_context", value.Map{"candidates": candidates, "behavior": behavior.Fingerprint})
+	child = child.withControllerEvidence("previous", dependencyOutcomes(prior)).withControllerEvidence("review_context", reviewContext)
 	child.Validate = func(report value.Map) error { _, err := incomingDispositions(report, candidates); return err }
 	out, err := e.execute(ctx, child, ancestors)
 	out.currentReview = false
@@ -113,7 +122,11 @@ func (e *Engine) verifyIncoming(ctx context.Context, parent, child Request, prio
 	if err != nil {
 		return out, nil, err
 	}
-	out.incomingProof = &incomingProof{receipt: value.MustDigest(out.NativeEvidence), dispositions: value.Map{}}
+	followups, err := e.assessFollowups(ctx, parent, inspection, out.Report)
+	if err != nil {
+		return out, nil, err
+	}
+	out.incomingProof = &incomingProof{followups: followups, receipt: value.MustDigest(out.NativeEvidence), dispositions: value.Map{}}
 	for _, raw := range value.List(out.Report["dispositions"]) {
 		row := value.Obj(raw)
 		out.incomingProof.dispositions[value.String(row["id"])] = row

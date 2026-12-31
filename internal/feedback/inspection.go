@@ -49,6 +49,9 @@ func Inspect(ctx context.Context, api github.API, p github.Pull, dir string, dis
 	if discussion["pr"] != p.URL || discussion["head"] != p.Head || discussion["base"] != p.Base || discussion["target"] != p.BaseTip {
 		return Inspection{}, errors.New("discussion and review subject disagree")
 	}
+	if err := checkInlineCoverage(discussion); err != nil {
+		return Inspection{}, err
+	}
 	findings, err := github.ReviewAnchors(ctx, api, p, discussion)
 	if err != nil {
 		return Inspection{}, err
@@ -112,6 +115,41 @@ func (i Inspection) CheckJournal(journal publication.Journal) error {
 	}
 	if !value.Equal(i.Operations, current) {
 		return errors.New("publication history changed during inspection")
+	}
+	return nil
+}
+
+// A missing GraphQL thread can hide an equivalent open request. Reject a
+// partial discussion even if both individual APIs returned successful pages.
+func checkInlineCoverage(discussion value.Map) error {
+	inline := map[int]value.Map{}
+	for _, raw := range value.List(discussion["inline_comments"]) {
+		row := value.Obj(raw)
+		id := value.Int(row["id"])
+		if id <= 0 || inline[id] != nil {
+			return errors.New("missing or duplicate inline comment")
+		}
+		inline[id] = row
+	}
+	for _, raw := range value.List(discussion["threads"]) {
+		thread := value.Obj(raw)
+		comments := value.List(thread["comments"])
+		if len(comments) == 0 {
+			return errors.New("review thread has no visible root")
+		}
+		root := value.Int(value.Obj(comments[0])["databaseId"])
+		for n, item := range comments {
+			comment := value.Obj(item)
+			id := value.Int(comment["databaseId"])
+			row := inline[id]
+			if row == nil || !value.Text(row["node_id"]) || row["node_id"] != comment["id"] || !value.Equal(row["body"], comment["body"]) || !value.Text(row["html_url"]) || row["html_url"] != comment["url"] || n == 0 && (row["in_reply_to_id"] != nil || comment["replyTo"] != nil) || n > 0 && value.Int(row["in_reply_to_id"]) != root {
+				return errors.New("inline discussion changed or thread membership incomplete")
+			}
+			delete(inline, id)
+		}
+	}
+	if len(inline) > 0 {
+		return errors.New("inline comment absent from thread history")
 	}
 	return nil
 }
