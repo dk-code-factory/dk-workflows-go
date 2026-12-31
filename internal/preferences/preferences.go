@@ -365,6 +365,17 @@ func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error
 	if !keys(proposal, []string{"repository", "revision", "changes"}, "context", "reused") || proposal["repository"] != s.Repository {
 		return nil, errors.New("prepared current-repository proposal required")
 	}
+	if raw, ok := proposal["reused"]; ok {
+		if value.List(raw) == nil {
+			return nil, errors.New("malformed duplicate reuse metadata")
+		}
+		for _, entry := range value.List(raw) {
+			row := value.Obj(entry)
+			if !keys(row, []string{"proposed_id", "id"}) || value.String(row["id"]) == "" || value.String(row["proposed_id"]) == "" {
+				return nil, errors.New("malformed duplicate reuse metadata")
+			}
+		}
+	}
 	releaseHistory, e := configlayout.Write(ctx, s.locations)
 	if e != nil {
 		return nil, e
@@ -455,13 +466,20 @@ func Matches(selector value.Map, path string) bool {
 	positions := map[int]bool{0: true}
 	for _, component := range strings.Split(pattern, "/") {
 		next := map[int]bool{}
-		for index := range positions {
-			if component == "**" {
-				for n := index; n <= len(parts); n++ {
-					next[n] = true
+		if component == "**" {
+			// Every reachable suffix is contained in the earliest one.
+			first := len(parts)
+			for index := range positions {
+				first = min(first, index)
+			}
+			for n := first; n <= len(parts); n++ {
+				next[n] = true
+			}
+		} else {
+			for index := range positions {
+				if index < len(parts) && componentMatch(component, parts[index]) {
+					next[index+1] = true
 				}
-			} else if index < len(parts) && componentMatch(component, parts[index]) {
-				next[index+1] = true
 			}
 		}
 		positions = next
