@@ -290,3 +290,18 @@ both role instructions and skill options. When a selected setting still
 uses a legacy alternatives name, the proposal preserves its stored spelling.
 If both names hold the same value, the edit keeps them synchronized.
 Conflicting names require clarification before any change.
+
+## Restoring inherited settings
+
+Ask to reset all options of one skill or the instructions for one role in
+the user or repository scope. Check the proposed admission before approval.
+A reset has an empty `patch` and a `reset` object such as
+`{"skill":"dk-workflows:dk-ci","target":"behavior","role":"failure-diagnosis"}`.
+To remove that skill's local options, the object instead has
+`"target":"options"` and omits `role`.
+
+Removing a role restores inheritance for its override and append fields.
+Saving a null field masks that field at the selected scope. A reset preserves
+other roles, skill options outside the target, and unrelated JSON. The
+admission journal retains the removed values and reconciles interrupted
+writes before recording completion.

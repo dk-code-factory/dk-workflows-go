@@ -18,7 +18,7 @@ func (l Loader) PrepareOptions(id, ask, scope, skill string, options value.Map) 
 	if err != nil {
 		return Admission{}, err
 	}
-	return l.prepareSkillEdit(id, ask, scope, skill, value.Map{"options": normalized})
+	return l.prepareSkillEdit(id, ask, scope, skill, value.Map{"options": normalized}, nil)
 }
 
 // PrepareBehavior targets one installed role. The original request and exact
@@ -35,10 +35,10 @@ func (l Loader) PrepareBehavior(id, ask, scope, skill string, behavior value.Map
 			return Admission{}, errors.New("behavior edit requires override or append")
 		}
 	}
-	return l.prepareSkillEdit(id, ask, scope, skill, value.Map{"behavior": value.Clone(behavior)})
+	return l.prepareSkillEdit(id, ask, scope, skill, value.Map{"behavior": value.Clone(behavior)}, nil)
 }
 
-func (l Loader) prepareSkillEdit(id, ask, scope, skill string, edit value.Map) (Admission, error) {
+func (l Loader) prepareSkillEdit(id, ask, scope, skill string, edit value.Map, reset *SkillReset) (Admission, error) {
 	release, err := configlayout.Read(l.Locations)
 	if err != nil {
 		return Admission{}, err
@@ -55,6 +55,18 @@ func (l Loader) prepareSkillEdit(id, ask, scope, skill string, edit value.Map) (
 	if err = validateScope(raw); err != nil {
 		return Admission{}, err
 	}
+	patch := value.Map{}
+	if reset == nil {
+		patch = skillPatch(raw, skill, edit)
+	}
+	a := Admission{ID: "cfg-" + value.MustDigest([]string{id, ask, scope, skill})[:32], Request: ask, Quote: ask, Source: "user:workflow", Scope: scope, Expected: value.MustDigest(raw), Domain: "settings", Patch: patch, Reset: reset}
+	if err := validateScope(admissionNext(a, raw)); err != nil {
+		return Admission{}, err
+	}
+	return a, nil
+}
+
+func skillPatch(raw value.Map, skill string, edit value.Map) value.Map {
 	defaults := value.Obj(raw["skill_defaults"])
 	normalized := value.Obj(edit["options"])
 	if skill == "dk-workflows:dk-pr-fix" || skill == "dk-workflows:dk-pr-review" {
@@ -68,12 +80,7 @@ func (l Loader) prepareSkillEdit(id, ask, scope, skill string, edit value.Map) (
 			retainAlias(defaults, entries, old, current)
 		}
 	}
-	patch := value.Map{"skill_defaults": entries}
-	a := Admission{ID: "cfg-" + value.MustDigest([]string{id, ask, scope, skill})[:32], Request: ask, Quote: ask, Source: "user:workflow", Scope: scope, Expected: value.MustDigest(raw), Domain: "settings", Patch: patch}
-	if err := validateScope(admissionNext(a, raw)); err != nil {
-		return Admission{}, err
-	}
-	return a, nil
+	return value.Map{"skill_defaults": entries}
 }
 
 // ScopeRevisions binds proposals to raw settings, including values shadowed by

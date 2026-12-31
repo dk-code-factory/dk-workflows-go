@@ -157,7 +157,7 @@
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/behavior.py",
-      "scope": "Read scoped role overrides/appends and native filesystem assignment assets. Single-role changes support scoped approval. Full role reset remains.",
+      "scope": "Read scoped role overrides/appends and native filesystem assignment assets. Single-role edits and resets support scoped approval. Cross-domain operations remain.",
       "source_sha256": "49f6a788e8a6695ebed0d1a1c90023dcf5b391ecdba73da38c90225b9386050d",
       "status": "partial",
       "symbols": [
@@ -258,12 +258,21 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestConfigurationResetRecovery",
+        "internal/config.TestConfigurationResetBoundaries",
+        "internal/workflow.TestConfigurationApprovalAcrossRestart"
+      ],
+      "goImplementation": [
+        "internal/config/proposal.go",
+        "internal/config/reset.go"
+      ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_adapters.py",
-      "scope": "Verify adapter normalization, domain migrations and upgrade compatibility.",
+      "scope": "Typed skill options and behavior edits and resets retain sibling settings and reconcile interrupted writes. Other domain projections and migrations remain.",
       "source_sha256": "cdef68f802b3bfa38e28edb59bb6c119eb8f8938d33fe8cefbfe68f3b3bdd612",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "normalize",
         "chain",
