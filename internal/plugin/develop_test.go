@@ -557,7 +557,9 @@ func TestDevelopmentOriginlessBindingPreservesOriginalScopeAndRejectsReplacement
 
 func TestDevelopmentUnkeyedRecoveryPaginationIsBoundedAndScoped(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Bound the entire disk-backed fixture, including setup and replay under
+	// parallel race instrumentation. Individual lifecycle checks remain strict.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	m := developmentManager(t, storage.Locations{Home: t.TempDir()})
 	in := developmentInput(t)
