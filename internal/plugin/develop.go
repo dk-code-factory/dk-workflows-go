@@ -658,7 +658,9 @@ func (m *Manager) LinkDevelopmentPRToRepository(ctx context.Context, id, pr, exp
 			return nil, err
 		}
 	}
-	return public(r, true), nil
+	result := public(r, true)
+	m.observeDevelopmentReadyStatus(ctx, r, result)
+	return result, nil
 }
 
 func DevelopmentSchema() value.Map {

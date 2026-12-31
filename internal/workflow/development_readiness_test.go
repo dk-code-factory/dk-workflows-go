@@ -151,6 +151,15 @@ func TestDevelopmentReadinessRecoversAndRedraftsOnExternalPush(t *testing.T) {
 	if _, err := tasks.Git(ctx, x.remote, "update-ref", ref, newHead, oldHead); err != nil {
 		t.Fatal(err)
 	}
+	linkManager := x.f.manager()
+	linked, linkErr := linkManager.LinkDevelopmentPR(ctx, x.f.id, "https://github.com/o/r/pull/9")
+	closeIssueAlternativeManager(t, linkManager)
+	report := iterationReport(linked)
+	if linkErr != nil || report["ready_at_completion"] != true || report["ready"] != false ||
+		report["readiness_observation"] != "stale" || value.Obj(linked["result"])["complete"] != false ||
+		value.Obj(value.Obj(report["readiness"])["receipt"])["head"] != oldHead || draft.draft != 0 {
+		t.Fatal("relink after external push must preserve only historical readiness", linkErr, report["ready"], report["readiness_observation"])
+	}
 	status, err = x.f.run(&tasks.Continuation{})
 	if err != nil || draft.draft != 1 || x.created["draft"] != true || x.f.lastDevelop.Report["ready"] == true {
 		t.Fatal("external head did not invalidate and redraft before a new cycle", status, err, draft)
