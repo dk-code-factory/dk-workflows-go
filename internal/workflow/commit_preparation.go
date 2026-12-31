@@ -204,6 +204,11 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 	if e != nil {
 		return plan, e
 	}
+	if serviceIssue(ctx) && request.Invocation.Skill == config.DevelopSkill && r.PR == "" {
+		if _, err := r.acceptedIssueImplementation(ctx, request.ID, request.commitImplementation, before); err != nil {
+			return plan, err
+		}
+	}
 	if len(paths) == 0 && base == before.Head {
 		return plan, nil
 	}
