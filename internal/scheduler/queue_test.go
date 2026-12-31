@@ -338,3 +338,51 @@ func TestPrivateQueuePreservesEvidence(t *testing.T) {
 		t.Fatal(info, err)
 	}
 }
+
+func TestRecoverReservations(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := open(t, storage.Locations{Home: t.TempDir()})
+	a := spec("original")
+	a.PR = 4
+	active := claim(t, s, submit(t, s, a).ID)
+	id, err := s.Reserve(ctx, active)
+	if err != nil || id != active.ID {
+		t.Fatal(id, err)
+	}
+	if err := s.Bind(ctx, active, id); err != nil {
+		t.Fatal(err)
+	}
+	a.Key, a.Priority = "later", 9
+	later := submit(t, s, a)
+	if err := s.Mode(ctx, "paused"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	idle(t, s)
+	if !errors.Is(s.Finish(ctx, active, "succeeded"), ErrOwner) {
+		t.Fatal("prior process retained claim")
+	}
+	if err := s.Mode(ctx, "active"); err != nil {
+		t.Fatal(err)
+	}
+	restored := claim(t, s, id)
+	if !restored.Recovering || !restored.Admitted || restored.Workflow != id {
+		t.Fatal("admission not retained")
+	}
+	idle(t, s)
+	if err := s.Finish(ctx, restored, "interrupted"); err != nil {
+		t.Fatal(err)
+	}
+	idle(t, s)
+	if err := s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restored = claim(t, s, id)
+	if err := s.Finish(ctx, restored, "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	claim(t, s, later.ID)
+}

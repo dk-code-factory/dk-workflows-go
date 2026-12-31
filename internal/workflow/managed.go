@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -58,6 +59,9 @@ func recoveryState(state **RecoveryState) *RecoveryState {
 }
 
 func (r *RecoveryState) start(ctx context.Context, store *tasks.Store, captured tasks.Capture, options tasks.StartOptions) (value.Map, error) {
+	if err := servicepolicy.BeforeEffect(ctx); err != nil {
+		return nil, err
+	}
 	r.once.Do(func() { r.slot = make(chan struct{}, 1) })
 	select {
 	case r.slot <- struct{}{}:

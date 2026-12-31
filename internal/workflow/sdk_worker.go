@@ -231,6 +231,9 @@ func (w *SDKWorker) Execute(ctx context.Context, request Request) (Outcome, erro
 }
 
 func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outcome Outcome, err error) {
+	if err := servicepolicy.BeforeEffect(ctx); err != nil {
+		return Outcome{ID: request.ID}, err
+	}
 	outcome = Outcome{ID: request.ID}
 	request, err = ResolveRole(request)
 	if err != nil {

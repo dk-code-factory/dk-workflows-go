@@ -45,6 +45,8 @@ type Job struct {
 	Workflow   string `json:"workflow,omitempty"`
 }
 type Claim struct {
+	Recovering bool `json:"-"`
+	Admitted   bool `json:"-"`
 	Job
 	Spec  Spec `json:"-"`
 	token string
@@ -166,13 +168,13 @@ func (s *Store) Submit(ctx context.Context, spec Spec) (Job, error) {
 
 // A minute of waiting offsets one priority level. Once an old job reaches the
 // highest priority, later arrivals cannot displace it. Skip ineligible rows.
-const next = `SELECT ` + columns + `,spec,digest FROM jobs j
+const next = `SELECT ` + columns + `,spec,digest,recovering,phase='admitted' FROM jobs j
  WHERE state='queued'
  AND (SELECT mode='active' AND capacity>(SELECT count(*) FROM jobs WHERE state='running') FROM settings WHERE singleton=1)
  AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN jobs p ON p.id=d.predecessor WHERE d.job=j.id AND p.state!='succeeded')
  AND NOT EXISTS(SELECT 1 FROM resources r JOIN resources other USING(resource)
- JOIN jobs active ON active.id=other.job WHERE r.job=j.id AND active.state IN ('running','interrupted'))
- ORDER BY min(9,priority+max(0,?-created)/60000) DESC,seq LIMIT 1`
+ JOIN jobs active ON active.id=other.job WHERE r.job=j.id AND active.id!=j.id AND (active.state IN ('running','interrupted') OR (active.state='queued' AND active.recovering=1)))
+ ORDER BY recovering DESC,min(9,priority+max(0,?-created)/60000) DESC,seq LIMIT 1`
 
 func (s *Store) Claim(ctx context.Context) (Claim, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -184,7 +186,7 @@ func (s *Store) Claim(ctx context.Context) (Claim, error) {
 	var raw []byte
 	var hash string
 	now := s.now().UnixMilli()
-	err = tx.QueryRowContext(ctx, next, now).Scan(append(c.fields(), &raw, &hash)...)
+	err = tx.QueryRowContext(ctx, next, now).Scan(append(c.fields(), &raw, &hash, &c.Recovering, &c.Admitted)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Claim{}, ErrIdle
 	}
@@ -225,7 +227,7 @@ func (s *Store) Bind(ctx context.Context, c Claim, workflow string) error {
 	if !identifier.MatchString(workflow) {
 		return errors.New("invalid workflow ID")
 	}
-	return owned(s.db.ExecContext(ctx, "UPDATE jobs SET workflow=?,updated=? WHERE id=? AND claim=? AND (workflow IS NULL OR workflow=?)", workflow, s.now().UnixMilli(), c.ID, c.token, workflow))
+	return owned(s.db.ExecContext(ctx, "UPDATE jobs SET workflow=?,phase='admitted',updated=? WHERE id=? AND claim=? AND (workflow IS NULL OR workflow=?)", workflow, s.now().UnixMilli(), c.ID, c.token, workflow))
 }
 func (s *Store) Finish(ctx context.Context, c Claim, state string) error {
 	switch state {

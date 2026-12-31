@@ -25,3 +25,25 @@ Queue listings contain scheduling metadata. Only the worker receives the
 private input and claim token. A stale claim cannot finish the job again or
 replace its workflow. Opening the queue never replays running work.
 Interrupted jobs retain ownership of their targets until reconciliation.
+
+## Process recovery
+
+At startup the daemon takes the exclusive dispatcher lock before recovering
+running or interrupted jobs. It invalidates prior claim tokens, preserves
+reservations and respects pause and drain. Other jobs can run on independent
+targets. A legacy running job with no known workflow ID stays interrupted
+because there is no safe way to identify its work.
+
+New jobs reserve their plugin ID before creating any plugin state. The
+manager saves the workflow and confirms its queue binding before invoking
+the runner. A restarted job rechecks the original policy, checkout, branch,
+workflow inputs and admission scope. It uses the existing ID and supplies
+no retry or recovery override. Missing admitted workflows and incomplete
+preparations with retained history stay interrupted.
+
+Active paid claims and unresolved completion rounds require reconciliation.
+The next daemon startup rechecks them. Pending publications can use the
+original controller's readback path. Until the original intent is verified
+or proven unapplied, the service blocks new native work, source changes and
+publication dispatch. Inspect the original task and operation records before
+authorizing recovery. Never discard a claim to free a slot.
