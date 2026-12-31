@@ -383,14 +383,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 	return result, nil
 }
 func (l Loader) domain(skill, repository string) (value.Map, []string, error) {
-	identity := "user"
-	if repository != "" {
-		identity = repository
-		if !strings.HasPrefix(repository, "path:") {
-			identity = "remote:" + sourceIdentity(repository)
-		}
-	}
-	var path, domain string
+	var domain string
 	switch skill {
 	case "dk-workflows:dk-pr-split":
 		domain = "pr-size"
@@ -401,48 +394,27 @@ func (l Loader) domain(skill, repository string) (value.Map, []string, error) {
 	default:
 		return value.Map{}, nil, nil
 	}
-	var e error
-	if domain == "completion" {
-		path, e = l.Locations.Path("completion")
-		if identity == "user" {
-			path = filepath.Join(path, "user.txt")
-		} else {
-			path = filepath.Join(path, "repositories", value.Hash([]byte(identity))[:24]+".txt")
-		}
-	} else {
-		path, e = l.Locations.Path("policies")
-		if identity != "user" {
-			path = filepath.Join(path, value.Hash([]byte(identity))[:24])
-		} else if domain == "pr-size" {
-			path = filepath.Join(path, "user")
-		}
-		path = filepath.Join(path, domain+".json")
-	}
+	path, e := l.domainPath(domain, repository)
 	if e != nil {
 		return nil, nil, e
 	}
-	b, e := os.ReadFile(path)
-	if errors.Is(e, os.ErrNotExist) {
+	raw, err := domainBytes(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if raw == nil {
 		return value.Map{}, []string{path}, nil
 	}
-	if e != nil {
-		return nil, nil, e
+	v, err := domainValue(domain, repository, raw)
+	if err != nil {
+		return nil, nil, fmt.Errorf("damaged %s settings at %s: %w", domain, path, err)
 	}
-	if domain == "completion" {
-		if !value.Text(string(b)) {
-			return nil, nil, fmt.Errorf("damaged completion instructions: %s", path)
-		}
-		return value.Map{"completion_instructions": string(b)}, []string{path}, nil
+	switch domain {
+	case "completion":
+		return value.Map{"completion_instructions": v}, []string{path}, nil
+	case "commit-policy":
+		return value.Map{"policy": v}, []string{path}, nil
+	default:
+		return value.Obj(value.Obj(v)["pr_size"]), []string{path}, nil
 	}
-	m, e := value.Object(b)
-	if e != nil {
-		return nil, nil, e
-	}
-	if domain == "commit-policy" {
-		return value.Map{"policy": m}, []string{path}, nil
-	}
-	if len(m) != 3 || !value.Equal(m["schema_version"], 1) || m["identity"] != identity || value.Obj(m["pr_size"]) == nil {
-		return nil, nil, errors.New("damaged saved PR size policy")
-	}
-	return value.Obj(m["pr_size"]), []string{path}, nil
 }

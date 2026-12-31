@@ -329,3 +329,33 @@ accompanies the original request on reassessment. The controller verifies
 the saved outcomes and rechecks the current settings. Further questions
 use new identifiers. Review any resulting proposal separately before
 approving it.
+
+## Applying changes across settings files
+
+For example, ask `dk-config` to set a personal completion prompt and the
+repository's PR size threshold together. Leave `inputs.skill` unset so the
+controller can select the relevant settings. It inspects user, inherited
+and repository values for the selected domains. A proposal lists each
+operation under `admission.batch.operations`. Review the entire list before
+using the same explicit approval and resume flow as for a single skill.
+
+| Domain | What a set operation changes |
+| --- | --- |
+| `workflow` | Replaces the selected workflow configuration. Review the recorded changes, including removals. |
+| `rules` | Replaces the saved rules object. |
+| `drafting` | Replaces drafting roles and their validated invocations. |
+| `completion` | Saves the exact prompt text. |
+| `commit-policy` | Saves a literal prompt or provider invocation. |
+| `pr-size` | Updates the supplied size settings, preserving other keys. |
+
+Each destination accepts one operation. A reset removes that scope's file.
+A PR size reset with a nonempty `keys` list removes only those keys.
+Repository and user settings are writable. Upstream settings supply context.
+
+Each file is replaced atomically. An interruption can leave some files
+updated. Resume the same reviewed request to reconcile the journal.
+Go checks every completed file and remaining input before continuing.
+If the next file already contains the recorded result of an interrupted
+write, Go records its completion without writing it again. Overlapping Go
+settings changes wait for reconciliation. If a file has diverged, preserve
+the history and inspect the conflicting change before proceeding.

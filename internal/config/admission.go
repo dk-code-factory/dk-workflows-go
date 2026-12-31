@@ -21,15 +21,16 @@ import (
 // Admission is an exact, sourced operation. Request is the original instruction,
 // not an interpretation supplied by an executing model. ID is stable on retry.
 type Admission struct {
-	ID       string      `json:"id"`
-	Scope    string      `json:"scope"`
-	Domain   string      `json:"domain"`
-	Expected string      `json:"expected"`
-	Patch    value.Map   `json:"patch"`
-	Reset    *SkillReset `json:"reset,omitempty"`
-	Request  string      `json:"request"`
-	Source   string      `json:"source"`
-	Quote    string      `json:"quote"`
+	ID       string       `json:"id"`
+	Scope    string       `json:"scope"`
+	Domain   string       `json:"domain"`
+	Expected string       `json:"expected"`
+	Patch    value.Map    `json:"patch"`
+	Reset    *SkillReset  `json:"reset,omitempty"`
+	Batch    *DomainBatch `json:"batch,omitempty"`
+	Request  string       `json:"request"`
+	Source   string       `json:"source"`
+	Quote    string       `json:"quote"`
 }
 
 // DecodeAdmission rejects ignored fields at CLI and workflow boundaries.
@@ -160,6 +161,17 @@ func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string,
 		return nil, err
 	}
 	defer releaseHistory()
+	root, err := l.Locations.Path("tasks")
+	if err != nil {
+		return nil, err
+	}
+	history := filepath.Join(root, "configuration-history", "admissions", value.MustDigest(path), a.ID+".json")
+	if a.Batch != nil {
+		return l.admitBatch(ctx, a, history, revisions, writeDomain)
+	}
+	if _, err = l.checkPending([]string{path}, ""); err != nil {
+		return nil, err
+	}
 	for scope, expected := range revisions {
 		other, err := l.ScopePath(scope)
 		if err != nil {
@@ -181,11 +193,6 @@ func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string,
 		return nil, err
 	}
 	defer unlock()
-	root, err := l.Locations.Path("tasks")
-	if err != nil {
-		return nil, err
-	}
-	history := filepath.Join(root, "configuration-history", "admissions", value.MustDigest(path), a.ID+".json")
 	raw, err := rawScope(path)
 	if err != nil {
 		return nil, err

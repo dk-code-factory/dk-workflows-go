@@ -536,6 +536,9 @@ func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, 
 		if err := r.Engine.checkDecisionPolicies(ctx, request); err != nil {
 			return Outcome{}, err
 		}
+		if err = r.Engine.Config.CheckBatchContext(a, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
+			return Outcome{}, err
+		}
 		result, err := r.Engine.Config.Admit(ctx, a)
 		return finish(value.Map{"configuration": result}, err)
 	}
