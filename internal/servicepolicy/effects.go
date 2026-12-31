@@ -33,6 +33,9 @@ func (g Gate) Release(route string) error {
 }
 
 func Local(ctx context.Context, boundary string) error {
+	if err := BeforeEffect(ctx); err != nil {
+		return err
+	}
 	g, ok := Bound(ctx)
 	if !ok {
 		return nil
@@ -58,6 +61,9 @@ var pullNumber = regexp.MustCompile(`^[1-9][0-9]*$`)
 // Dispatch is used only for a new send. Reading an existing uncertain receipt
 // must remain possible after revocation.
 func Dispatch(ctx context.Context, request value.Map) error {
+	if err := BeforeEffect(ctx); err != nil {
+		return err
+	}
 	g, ok := Bound(ctx)
 	if !ok {
 		return nil
@@ -112,4 +118,17 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		return errors.New("unsupported service publication")
 	}
 	return Check(ctx, g.repo, permission)
+}
+
+type effectKey struct{}
+
+// WithEffectCheck permits readback while unresolved effects prevent new work.
+func WithEffectCheck(ctx context.Context, check func(context.Context) error) context.Context {
+	return context.WithValue(ctx, effectKey{}, check)
+}
+func BeforeEffect(ctx context.Context) error {
+	if check, ok := ctx.Value(effectKey{}).(func(context.Context) error); ok {
+		return check(ctx)
+	}
+	return nil
 }

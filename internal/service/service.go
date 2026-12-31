@@ -216,17 +216,27 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 }
 
 func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
+	failure := "blocked"
+	if c.Recovering {
+		failure = "interrupted"
+	}
 	var in plugin.Input
 	if err := decode(c.Spec.Input, &in); err != nil {
-		return "blocked"
+		return failure
 	}
 	spec, in, gate, err := s.resolve(ctx, submission{c.Spec.Key, c.Repository, in, c.Priority, c.Spec.Depends})
 	if err != nil || !value.Equal(spec, c.Spec) {
-		return "blocked"
+		return failure
 	}
-	manager, err := plugin.New(gate.Bind(ctx), s.Locations, s.Runner)
+	id, err := s.Queue.Reserve(ctx, c)
 	if err != nil {
-		return "blocked"
+		return "interrupted"
+	}
+	var prior pending
+	runCtx := servicepolicy.WithEffectCheck(gate.Bind(ctx), func(call context.Context) error { return prior.check(call) })
+	manager, err := plugin.New(runCtx, s.Locations, s.Runner)
+	if err != nil {
+		return "interrupted"
 	}
 	manager.DevelopmentRunner = s.Runner
 	manager.GitHub = s.GitHub
@@ -237,12 +247,15 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 			state = "interrupted"
 		}
 	}()
-	started, err := manager.Start(ctx, in)
+	_, linked, err := manager.ServiceRecord(ctx, id, in)
+	if err != nil || activeAttempt(s.Locations, c.Repository, id, in, linked) != nil {
+		return "interrupted"
+	}
+	prior, err = outstanding(s.Locations, c.Repository, id, in, linked)
 	if err != nil {
 		return "interrupted"
 	}
-	id := value.String(started["id"])
-	if err = s.Queue.Bind(ctx, c, id); err != nil {
+	if _, err := manager.RunReserved(ctx, id, in, c.Admitted, func() error { return s.Queue.Bind(ctx, c, id) }); err != nil {
 		return "interrupted"
 	}
 	for ctx.Err() == nil {
@@ -254,6 +267,14 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 		case "running", "queued":
 			continue
 		case "succeeded", "blocked", "failed", "canceled":
+			_, linked, err = manager.ServiceRecord(ctx, id, in)
+			if err != nil || activeAttempt(s.Locations, c.Repository, id, in, linked) != nil || prior.check(ctx) != nil {
+				return "interrupted"
+			}
+			fresh, err := outstanding(s.Locations, c.Repository, id, in, linked)
+			if err != nil || len(fresh.operations) != 0 {
+				return "interrupted"
+			}
 			return state
 		default:
 			return "interrupted"

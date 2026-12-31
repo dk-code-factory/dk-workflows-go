@@ -255,6 +255,9 @@ func (m *Manager) checkServiceRecord(ctx context.Context, r record) error {
 }
 
 func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
+	return m.start(ctx, in, "", nil)
+}
+func (m *Manager) start(ctx context.Context, in Input, reserved string, admit func() error) (value.Map, error) {
 	serviceID, err := m.serviceIdentity(ctx)
 	if err != nil {
 		return nil, err
@@ -343,7 +346,10 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 	if err := storage.Outside(m.root, in.Directory); err != nil {
 		return nil, err
 	}
-	id := tasks.ID()
+	id := reserved
+	if id == "" {
+		id = tasks.ID()
+	}
 	dir := filepath.Join(m.root, id)
 	unlock, err := storage.TryLock(filepath.Join(dir, ".lock"))
 	if err != nil {
@@ -384,6 +390,13 @@ func (m *Manager) Start(ctx context.Context, in Input) (value.Map, error) {
 		cancel()
 		unlock()
 		return nil, incomplete(err)
+	}
+	if admit != nil {
+		if err := admit(); err != nil {
+			cancel()
+			unlock()
+			return nil, err
+		}
 	}
 	m.active[id] = j
 	accepted := m.public(ctx, j.r, false)

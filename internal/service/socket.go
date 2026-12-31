@@ -158,6 +158,9 @@ func (s *Server) Serve(parent context.Context, path string) error {
 	if err := os.Chmod(path, 0600); err != nil {
 		return err
 	}
+	if err := s.Queue.Recover(parent); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
