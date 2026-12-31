@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -22,6 +23,9 @@ func TestReviewedInventory(t *testing.T) {
 	report, err := storage.Read(filepath.Join(root, "upstream", "inventory.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !value.Equal(report["configuration_layout"], configlayout.Revision) || report["candidate"] != nil {
+		t.Fatal("reviewed inventory requires the supported configuration layout")
 	}
 	coverage, err := storage.Read(filepath.Join(root, "upstream", "coverage.json"))
 	if err != nil {

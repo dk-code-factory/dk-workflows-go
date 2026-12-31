@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -60,10 +62,20 @@ func run() error {
 			return errors.New("pinned inventory requires a clean upstream checkout")
 		}
 	}
+	layout, err := storage.Read(filepath.Join(*source, "runtime", "config_layout.json"))
+	if err != nil {
+		return err
+	}
+	if err = recordLayout(report, layout, *candidate); err != nil {
+		return err
+	}
 	previous := map[string]value.Map{}
 	for _, kind := range []string{"runtimeModules", "scriptModules"} {
 		for _, raw := range value.List(report[kind]) {
 			m := value.Obj(raw)
+			if layoutChanged(report, m) {
+				continue
+			}
 			previous[value.String(m["path"])] = m
 		}
 	}
@@ -130,6 +142,9 @@ func run() error {
 	oldSkills := map[string]value.Map{}
 	for _, raw := range value.List(report["skills"]) {
 		m := value.Obj(raw)
+		if layoutChanged(report, m) {
+			continue
+		}
 		oldSkills[value.String(m["skill"])] = m
 	}
 	entries, err := os.ReadDir(filepath.Join(*source, "codex", "skills"))
@@ -209,4 +224,36 @@ func annotate(key string, item, old, coverage value.Map, candidate bool) value.M
 		}
 	}
 	return item
+}
+
+// Layout versions move independently of release numbers. A changed declaration
+// must not silently carry forward the reviewed configuration coverage.
+func recordLayout(report, layout value.Map, candidate bool) error {
+	n, ok := layout["revision"].(json.Number)
+	revision, err := strconv.Atoi(string(n))
+	if !ok || err != nil || len(layout) != 1 || revision < 1 {
+		return errors.New("invalid declared configuration layout")
+	}
+	if revision != configlayout.Revision {
+		if !candidate {
+			return errors.New("upstream configuration layout requires a reviewed migration")
+		}
+		report["supported_configuration_layout"] = configlayout.Revision
+		report["candidate"] = true
+	}
+	report["configuration_layout"] = revision
+	return nil
+}
+
+func layoutChanged(report, entry value.Map) bool {
+	if report["supported_configuration_layout"] == nil {
+		return false
+	}
+	for _, raw := range value.List(entry["goImplementation"]) {
+		path := value.String(raw)
+		if strings.HasPrefix(path, "internal/config/") || path == "internal/config" || strings.HasPrefix(path, "internal/configlayout/") || strings.HasPrefix(path, "internal/preferences/") {
+			return true
+		}
+	}
+	return false
 }

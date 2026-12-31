@@ -479,3 +479,36 @@ func TestConfigurationTargetAndPreferenceClarifications(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigurationAgentRoleAndAsk(t *testing.T) {
+	t.Parallel()
+	r, req := configRequestFixture(t)
+	req.Inputs["skill"] = "dk-workflows:dk-ci"
+	path, err := r.Engine.Config.ScopePath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := value.Map{"instructions": "Supplementary guidance", "behavior": value.Map{
+		"default":             value.Map{"override": "Wrong role"},
+		"configuration-agent": value.Map{"override": "Scoped role text", "append": "Appended guidance"},
+	}}
+	if err = storage.Write(path, value.Map{"skill_defaults": value.Map{req.Invocation.Skill: entry}}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	r.Engine.Worker = workerFunc(func(_ context.Context, child Request) (Outcome, error) {
+		calls++
+		if !child.configurationOnly || child.Role != "configuration-agent" || child.Inputs["original_ask"] != req.Invocation.Instructions || !strings.Contains(child.Invocation.Instructions, "Scoped role text\n\nAppended guidance") || strings.Contains(child.Invocation.Instructions, "Wrong role") || !strings.Contains(child.Invocation.Instructions, "Supplementary guidance") {
+			return Outcome{}, errors.New("configuration assignment lost its role or source")
+		}
+		return complete(child, value.Map{"kind": "inspect", "summary": "Resolved CI defaults"}), nil
+	})
+	out, err := r.Engine.Execute(t.Context(), req)
+	if err != nil || !out.Complete || calls != 1 {
+		t.Fatal(out, err, calls)
+	}
+	req.Invocation.Instructions = ""
+	if _, err = r.Engine.Execute(t.Context(), req); err == nil || calls != 1 {
+		t.Fatal("saved guidance supplied a missing user ask", err, calls)
+	}
+}

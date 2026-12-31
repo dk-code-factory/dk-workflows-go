@@ -1,5 +1,6 @@
 {
   "commit": "b03a82cf6972ae2789c52f18257cb0dc6d22c0d6",
+  "configuration_layout": 1,
   "inventory_method": "Go reads source bytes and top-level symbol names; status is reviewed separately and does not certify semantic parity",
   "repository": "https://github.com/dk-code-factory/dk-workflows",
   "runtimeModules": [
@@ -300,7 +301,8 @@
         "internal/workflow.TestConfigurationApprovalAcrossRestart",
         "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
         "internal/workflow.TestConfigurationBehaviorProposal",
-        "internal/workflow.TestConfigurationTargetAndPreferenceClarifications"
+        "internal/workflow.TestConfigurationTargetAndPreferenceClarifications",
+        "internal/workflow.TestConfigurationAgentRoleAndAsk"
       ],
       "goImplementation": [
         "internal/config/admission.go",
@@ -2001,7 +2003,8 @@
         "internal/workflow.TestConfigurationApprovalAcrossRestart",
         "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
         "internal/workflow.TestConfigurationBehaviorProposal",
-        "internal/workflow.TestConfigurationTargetAndPreferenceClarifications"
+        "internal/workflow.TestConfigurationTargetAndPreferenceClarifications",
+        "internal/workflow.TestConfigurationAgentRoleAndAsk"
       ],
       "goImplementation": [
         "internal/config/admission.go",
@@ -2313,7 +2316,8 @@
         "internal/workflow.TestConfigurationApprovalAcrossRestart",
         "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
         "internal/workflow.TestConfigurationBehaviorProposal",
-        "internal/workflow.TestConfigurationTargetAndPreferenceClarifications"
+        "internal/workflow.TestConfigurationTargetAndPreferenceClarifications",
+        "internal/workflow.TestConfigurationAgentRoleAndAsk"
       ],
       "defaults": "codex/skills/dk-config/config.json",
       "goImplementation": [

@@ -190,6 +190,12 @@ type Engine struct {
 }
 
 func (e *Engine) Execute(ctx context.Context, request Request) (Outcome, error) {
+	// Saved skill instructions may guide interpretation but cannot originate
+	// the user request that a configuration operation will cite.
+	if (request.Invocation.Skill == "dk-workflows:dk-config" || request.Invocation.Skill == "dk-workflows:dk-preferences") &&
+		(request.Inputs["action"] == "request" || request.Inputs["action"] == "admit") && !value.Text(request.Invocation.Instructions) {
+		return Outcome{ID: request.ID}, errors.New("configuration operation requires the original ask")
+	}
 	configured, err := e.Config.Configured(request.Invocation, e.Repository, e.Upstream)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
