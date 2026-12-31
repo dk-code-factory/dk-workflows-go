@@ -206,7 +206,7 @@ func (b *ValidationBroker) checkProfile(request Request, broad bool) error {
 }
 
 // The original development request can restrict the PR's local validation route.
-func validationPolicyStatus(request Request, ids []string, project bool) value.Map {
+func validationPolicyStatus(ctx context.Context, request Request, ids []string, project bool) value.Map {
 	route := request.ValidationProfile.BroadLocation
 	if request.development != nil {
 		original := request.development.Original.SelectedValidation
@@ -214,7 +214,23 @@ func validationPolicyStatus(request Request, ids []string, project bool) value.M
 			route = "ci"
 		}
 	}
-	return value.Map{"profile": request.ValidationProfile, "development_authority": request.development.payload(), "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": route, "operations": ids, "project_subprocess_execution": project}
+	result := value.Map{"profile": request.ValidationProfile, "development_authority": request.development.payload(), "implementation": "local", "repair": "local", "targeted_test": "local", "broad_validation": route, "operations": ids, "project_subprocess_execution": project}
+	if gate, ok := servicepolicy.Bound(ctx); ok {
+		for _, profile := range clientProfiles() {
+			if gate.Repository() == profile.repository {
+				result["repository_ci"] = profile.ci
+			}
+		}
+		p, err := gate.Current()
+		if err != nil || !p.Permissions["validate"] || p.Validation == "ci" || p.Image == "" {
+			result["project_subprocess_execution"] = false
+			result["targeted_test"] = "unavailable"
+			if p.Validation == "ci" {
+				result["broad_validation"] = "ci"
+			}
+		}
+	}
+	return result
 }
 
 // Tools snapshots controller recipes and their scoped evidence before delivery.
@@ -309,7 +325,7 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		if err := b.checkProfile(request, true); err != nil {
 			return nil, err
 		}
-		return validationPolicyStatus(request, ids, b.GoTests), ctx.Err()
+		return validationPolicyStatus(ctx, request, ids, b.GoTests), ctx.Err()
 	}}}
 	if len(operations) == 0 {
 		return tools, nil

@@ -26,12 +26,16 @@ import (
 // executable and argv together; neither configuration nor a model can supply
 // command bytes, classify a command, or select an interpreter/wrapper fallback.
 type projectCommand struct {
+	client *clientRecipe
 	recipe string
 	test   config.GoTestSelection
 	files  []string
 }
 
 func (p projectCommand) arguments() (string, []string, error) {
+	if p.client != nil {
+		return p.client.tool, append([]string{}, p.client.args...), nil
+	}
 	pkg := "./" + filepath.ToSlash(filepath.Dir(p.test.Path))
 	if pkg == "./." {
 		pkg = "."
@@ -163,7 +167,7 @@ func runProjectProcess(ctx context.Context, directory string, recipe projectComm
 	if gate, ok := servicepolicy.Bound(ctx); ok {
 		return isolatedProcess(ctx, gate, directory, recipe, expected, stdout, stderr)
 	}
-	if expected["runner"] == runnerVersion {
+	if recipe.client != nil || expected["runner"] == runnerVersion {
 		return result, errors.New("missing service validation authority")
 	}
 	if strings.HasPrefix(recipe.recipe, "cargo-") {
@@ -264,6 +268,9 @@ func projectCommandIdentity(ctx context.Context, recipe projectCommand) (value.M
 }
 
 func projectProcessCommand(ctx context.Context, recipe projectCommand) (*exec.Cmd, error) {
+	if recipe.client != nil {
+		return nil, errors.New("client operations require service isolation")
+	}
 	name, args, err := recipe.arguments()
 	if err != nil {
 		return nil, err

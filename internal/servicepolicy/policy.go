@@ -382,3 +382,6 @@ func Check(ctx context.Context, repo string, permissions ...string) error {
 	}
 	return nil
 }
+
+// Repository identifies the operator-selected target for typed adapters.
+func (g Gate) Repository() string { return g.repo }

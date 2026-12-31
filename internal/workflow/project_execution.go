@@ -118,6 +118,13 @@ func (b *ValidationBroker) executeProject(ctx context.Context, request Request, 
 // Only manifest-established adapter names are registered. All project commands
 // have controller-owned classification; arbitrary command recipes are not data.
 func projectOperationKind(id string) (ValidationKind, bool) {
+	for _, p := range clientProfiles() {
+		for _, recipe := range p.recipes {
+			if recipe.id == id {
+				return recipe.kind, true
+			}
+		}
+	}
 	switch id {
 	case "go-build", "cargo-build":
 		return BroadBuild, true
@@ -133,7 +140,18 @@ func projectOperationKind(id string) (ValidationKind, bool) {
 }
 
 // Cheap name discovery avoids tool hashing/tree traversal for denied broad work.
-func projectRecipeIDs(directory string) ([]string, error) {
+func projectRecipeIDs(ctx context.Context, directory string) ([]string, error) {
+	profile, err := clientFor(ctx, directory)
+	if err != nil {
+		return nil, err
+	}
+	if profile != nil {
+		var ids []string
+		for _, op := range profile.recipes {
+			ids = append(ids, op.id)
+		}
+		return ids, nil
+	}
 	ids := []string{}
 	for _, manifest := range []struct {
 		name string
@@ -162,38 +180,22 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 			return nil, errors.New("broad project adapters require regular source trees without symlinks")
 		}
 	}
-	goProject, cargoProject := false, false
-	for _, name := range files {
-		goProject = goProject || name == "go.mod"
-		cargoProject = cargoProject || name == "Cargo.toml"
+	profile, err := clientFor(ctx, directory)
+	if err != nil {
+		return nil, err
 	}
-	definitions := []struct {
-		id   string
-		kind ValidationKind
-	}{}
-	if goProject {
-		definitions = append(definitions, struct {
-			id   string
-			kind ValidationKind
-		}{"go-build", BroadBuild}, struct {
-			id   string
-			kind ValidationKind
-		}{"go-suite", BroadSuite}, struct {
-			id   string
-			kind ValidationKind
-		}{"go-format", BroadFormatter}, struct {
-			id   string
-			kind ValidationKind
-		}{"go-lint", BroadLinter})
-	}
-	if cargoProject {
-		definitions = append(definitions, struct {
-			id   string
-			kind ValidationKind
-		}{"cargo-build", BroadBuild}, struct {
-			id   string
-			kind ValidationKind
-		}{"cargo-suite", BroadSuite})
+	var definitions []clientRecipe
+	if profile != nil {
+		definitions = profile.recipes
+	} else {
+		ids, err := projectRecipeIDs(ctx, directory)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			kind, _ := projectOperationKind(id)
+			definitions = append(definitions, clientRecipe{id: id, kind: kind})
+		}
 	}
 	operations := []ValidationOperation{}
 	tools := map[string]value.Map{}
@@ -208,7 +210,9 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 			}
 		}
 		command := &projectCommand{recipe: definition.id}
-		if definition.id == "go-format" {
+		if profile != nil {
+			command.client = &definition
+		} else if definition.id == "go-format" {
 			for _, path := range files {
 				if strings.HasSuffix(path, ".go") {
 					command.files = append(command.files, path)
@@ -238,7 +242,7 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 			continue
 		}
 		tool := tools[name]
-		if tool == nil {
+		if tool == nil || profile != nil {
 			tool, err = projectCommandIdentity(ctx, *command)
 			if err == nil {
 				tools[name] = tool
