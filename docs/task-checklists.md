@@ -428,3 +428,11 @@ Review tasks receive `alternatives_governing_` inputs or the original
 applicability evidence for a skipped comparison. Fix tasks and completion
 receive `alternatives_fix_governing_` inputs. Leave those names to the
 controller. The saved design does not authorize publication.
+
+For a request limited to changing the decision inventory, include
+`"scope": "inventory"` in the original request file. This preserves a
+comparison and its settled selection only if the original inventory file
+can be verified, the full decision is unchanged, and the target revision
+matches. The plan evaluates new or changed decisions and rechecks
+interactions and alignment. Omit the scope when the user asks for a fresh
+comparison of every decision.

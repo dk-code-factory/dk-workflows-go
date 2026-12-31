@@ -57,7 +57,7 @@ func managedAssessedStages(t *testing.T, manual bool) {
 		}
 		item := value.Obj(plan["next_task"])
 		definition := value.Obj(item["definition"])
-		definition["resources"], definition["instructions"], definition["inputs"], definition["options"] = value.Map{"rules": file}, value.Map{}, value.Map{}, value.Map{}
+		definition["resources"], definition["instructions"], definition["inputs"], definition["options"] = value.Map{"rules": file}, value.Map{}, value.Merge(value.Map{}, value.Obj(definition["inputs"])), value.Map{}
 		definition["git"] = value.Map{"checkout": dir, "base": pin, "target": pin, "head": pin}
 		definition["governing_inputs_complete"] = true
 		definition["native_review"] = value.Map{"schema": 2, "skill_version": "1", "required": true, "passes": []any{}}
@@ -232,9 +232,6 @@ func managedAssessedStages(t *testing.T, manual bool) {
 		}
 		claimID = value.String(value.Obj(row["claim"])["id"])
 	}
-	if manual {
-		return
-	}
 	direct := filepath.Join(dir, "request.json")
 	artifact := value.Map{"skill": "dk-workflows:dk-pr-review-alternatives", "origin": "worker", "id": "request-one", "source": "message-1", "instruction": "Review the design again"}
 	write := func(path string) {
@@ -256,6 +253,46 @@ func managedAssessedStages(t *testing.T, manual bool) {
 			t.Fatal(r, err)
 		}
 		return value.Obj(r["next_task"])
+	}
+	if manual {
+		artifact["scope"] = "inventory"
+		artifact["instruction"] = "Add a storage decision"
+		write(direct)
+		cycle = "scope"
+		additional := value.Merge(decision, value.Map{"id": "storage", "decision": "retain storage"})
+		finish(requested(direct, "inventory"), value.Map{"complete": true, "coverage": "expanded", "decisions": []any{decision, additional}, "evidence": []any{"tree"}})
+		stage := next("comparison")
+		if stage["decision"] != "storage" {
+			t.Fatal(stage)
+		}
+		finish(stage, comparison)
+		finish(next("selection"), value.Map{"mode": "auto", "complete": true, "evidence": []any{"diff"}, "confident": true, "sensitivity": "stable", "choice": "pr", "reason": "quality", "rejection_reasons": value.Map{"smallest": "worse"}})
+		finish(requested(direct, "interactions"), value.Map{"complete": true, "reason": "no conflict", "compatible": true, "evidence": []any{"tree"}})
+		finish(requested(direct, "alignment"), value.Map{"complete": true, "reason": "same design", "alignment": "aligned", "evidence": []any{"tree"}})
+		refreshed, err := AssessedPlan(ctx, s, reviewOwner)
+		if err != nil || refreshed["outcome"] != "planned" || len(value.List(refreshed["governing_evidence"])) != 8 {
+			t.Fatal(refreshed, err)
+		}
+		m, err := s.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for label, want := range map[string]int{"comparison:api": 1, "selection:api": 2} {
+			key := value.String(value.Obj(plan["references"])[label])
+			if len(value.List(value.Obj(value.Obj(m["entries"])[key])["attempts"])) != want {
+				t.Fatal("repeated unchanged sibling", label)
+			}
+		}
+		changed := filepath.Join(dir, "changed.json")
+		artifact["id"] = "changed"
+		write(changed)
+		cycle = "scope-change"
+		update := value.Merge(decision, value.Map{"reason": "new requirements"})
+		finish(requested(changed, "inventory"), value.Map{"complete": true, "coverage": "revised", "decisions": []any{update, additional}, "evidence": []any{"tree"}})
+		if requested(changed, "comparison")["decision"] != "api" {
+			t.Fatal("reused changed scope")
+		}
+		return
 	}
 	cycle = "reconsider"
 	revised := requested(direct, "inventory")

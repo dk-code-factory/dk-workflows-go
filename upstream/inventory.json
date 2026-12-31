@@ -117,6 +117,7 @@
     },
     {
       "acceptanceTests": [
+        "internal/alternatives.TestPendingAssessedChoice",
         "internal/alternatives.TestManagedAssessedStages",
         "internal/alternatives.TestAssessedPlan",
         "internal/tasks.TestAssessedIdentity",
@@ -136,7 +137,7 @@
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/assessment_alternatives.py",
-      "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. Read-only PR decision plans check historical dependencies and pinned targets. Managed PR stages validate prerequisites, native reports and checklists. Direct comparison requests preserve shared purpose. Review and fix tasks consume initial governing evidence. Scoped refresh remains open.",
+      "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. Read-only PR decision plans check historical dependencies and pinned targets. Managed PR stages validate prerequisites, native reports and checklists. Direct comparison requests preserve shared purpose. Review and fix tasks consume initial governing evidence. Inventory-only refresh retains unchanged decisions and original comparisons.",
       "source_sha256": "fb2ad5b3bc18f1e6b52bb0a704258c9ec18b5ef275339c2071f8bb9eea064c0d",
       "status": "partial",
       "symbols": [
@@ -2591,7 +2592,7 @@
         "internal/tasks/assessed_definition.go"
       ],
       "issue": 257,
-      "scope": "Initial managed per-decision PR assessment, comparison, selection and alignment. Explicit reassessment and workflow handoff remain.",
+      "scope": "Initial managed per-decision PR assessment, comparison, selection and alignment. Explicit requests, scoped inventory refresh and workflow handoff.",
       "skill": "dk-workflows:dk-pr-alternatives",
       "source_sha256": "a1ab9a8f8f9d16e1ed246576b083c10e6c3f483615d191cab98e9389c93a1a8f",
       "status": "partial"
@@ -2743,7 +2744,7 @@
         "internal/alternatives/assessed_plan.go"
       ],
       "issue": 257,
-      "scope": "Direct user comparison requests, restart, replay guards and unchanged shared purpose. Scoped refresh and handoff remain.",
+      "scope": "Direct user comparison requests, restart, replay guards and unchanged shared purpose. Scoped refresh retains unchanged comparisons and checks changed siblings.",
       "skill": "dk-workflows:dk-pr-review-alternatives",
       "source_sha256": "f778383e6afb3172ec109b950ddc00f073f276a721d2ad6836161cb82d6b152a",
       "status": "partial"

@@ -174,6 +174,9 @@ func (s *Store) admitAssessed(ctx context.Context, entries value.Map, c Capture,
 	if value.Text(item["decision"]) {
 		label += ":" + value.String(item["decision"])
 	}
+	if request != nil && stages[label] != nil && !value.Equal(assessmentRequest(value.Obj(entry["components"])), request) {
+		return errors.New("inventory request cannot repeat an unchanged decision")
+	}
 	delete(stages, label)
 	if snapshot["owner"] != owner {
 		return errors.New("resume the retained alternatives owner")
@@ -219,7 +222,8 @@ func (s *Store) assessedDependencies(ctx context.Context, entries value.Map, c C
 		if err != nil {
 			return err
 		}
-		if name != "assessment" && !value.Equal(assessmentRequest(value.Obj(value.Obj(entries[value.String(key)])["components"])), assessmentRequest(c.Components)) {
+		inherited := assessmentRequest(c.Components)["scope"] == "inventory" && (strings.HasPrefix(name, "selection_") || name == "comparison" && item["stage"] == "selection")
+		if name != "assessment" && !inherited && !value.Equal(assessmentRequest(value.Obj(value.Obj(entries[value.String(key)])["components"])), assessmentRequest(c.Components)) {
 			return errors.New("alternatives invocation changed across stages")
 		}
 		if name != "assessment" && value.Obj(record["commits"])["target"] != value.Obj(c.Provenance["commits"])["target"] {

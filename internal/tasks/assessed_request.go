@@ -28,7 +28,14 @@ func requestArtifact(ctx context.Context, path string) (value.Map, error) {
 	if err != nil || resource["sha256"] != value.Hash(data) || artifact["origin"] != "user" || artifact["skill"] != "dk-workflows:dk-pr-review-alternatives" || !value.Text(artifact["source"]) || !value.Text(artifact["instruction"]) || !value.Text(artifact["id"]) {
 		return nil, errors.New("expected original user instruction, source and stable ID for dk-pr-review-alternatives")
 	}
-	return value.Map{"id": artifact["id"], "path": path, "resource": resource}, nil
+	request := value.Map{"id": artifact["id"], "path": path, "resource": resource}
+	if scope, ok := artifact["scope"]; ok {
+		if scope != "inventory" {
+			return nil, errors.New("unsupported direct alternatives scope")
+		}
+		request["scope"] = scope
+	}
+	return request, nil
 }
 
 func assessmentRequest(components value.Map) value.Map {
@@ -62,6 +69,7 @@ func (s *Store) requestedStages(ctx context.Context, owner string, entries, requ
 	}
 	stages := value.Obj(snapshot["stages"])
 	prior := value.Map{}
+	removed := value.Map{}
 	for label, raw := range stages {
 		if label == "assessment" {
 			continue
@@ -98,9 +106,61 @@ func (s *Store) requestedStages(ctx context.Context, owner string, entries, requ
 				return nil, errors.New("superseded alternatives request cannot be replayed")
 			}
 		}
+		removed[label] = row
 		prior[label] = row["managed"]
 		delete(stages, label)
 	}
+	if request["scope"] == "inventory" && stages["inventory"] != nil {
+		if err := s.restoreUnchangedDecisions(entries, stages, removed); err != nil {
+			return nil, err
+		}
+	}
 	snapshot["prior"], snapshot["request"] = prior, request
 	return snapshot, nil
+}
+
+// Restore a sibling only when its exact decision and execution target
+// survived the inventory edit. Reopen the original result file rather than
+// copying an old decision into the new manifest.
+func (s *Store) restoreUnchangedDecisions(entries, stages, removed value.Map) error {
+	inventory := value.Obj(stages["inventory"])
+	current := value.Obj(inventory["record"])
+	if current == nil {
+		return nil
+	}
+	original := value.Obj(entries[value.String(inventory["key"])])
+	for _, raw := range value.List(value.Obj(current["report"])["decisions"]) {
+		decision := value.Obj(raw)
+		if decision["questionable"] != true {
+			continue
+		}
+		id := value.String(decision["id"])
+		label := "comparison:" + id
+		comparison := value.Obj(removed[label])
+		if comparison == nil {
+			continue
+		}
+		record := value.Obj(comparison["record"])
+		if value.Obj(record["commits"])["target"] != value.Obj(current["commits"])["target"] {
+			continue
+		}
+		inputs := value.Obj(value.Obj(comparison["components"])["inputs"])
+		path, report, err := s.originalDependency(original, value.Obj(inputs["assessed_inventory"]))
+		if err != nil {
+			return err
+		}
+		for _, prior := range value.List(report["decisions"]) {
+			if !value.Equal(prior, decision) {
+				continue
+			}
+			comparison["original_inventory"] = path
+			stages[label] = comparison
+			selected := value.Obj(removed["selection:"+id])
+			if value.Text(value.Obj(value.Obj(selected["record"])["report"])["choice"]) {
+				stages["selection:"+id] = selected
+			}
+			break
+		}
+	}
+	return nil
 }

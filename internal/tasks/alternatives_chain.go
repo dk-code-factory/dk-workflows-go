@@ -72,6 +72,11 @@ func (s *Store) LegacyAlternativeStages(consumer string) (value.Map, error) {
 // impactSelection returns only the originally consumed immutable file. It
 // never promotes a superseded selection to current task coverage.
 func (s *Store) impactSelection(entry, expected value.Map) (string, error) {
+	path, _, err := s.originalDependency(entry, expected)
+	return path, err
+}
+
+func (s *Store) originalDependency(entry, expected value.Map) (string, value.Map, error) {
 	for _, raw := range value.List(entry["attempts"]) {
 		attempt := value.Obj(raw)
 		name := value.String(attempt["result"])
@@ -86,9 +91,9 @@ func (s *Store) impactSelection(entry, expected value.Map) (string, error) {
 		ref := value.Map{"file": name, "hash": strings.TrimSuffix(name, ".json"), "fingerprint": attempt["fingerprint"]}
 		saved, err := s.Saved(value.Map{"key": entry["key"], "result": ref})
 		if err != nil || saved["status"] != "complete" || saved["claim"] != attempt["id"] {
-			return "", errors.New("damaged impact selection result")
+			return "", nil, errors.New("damaged original dependency result")
 		}
-		return path, nil
+		return path, value.Obj(saved["normalized"]), nil
 	}
-	return "", errors.New("missing original impact selection")
+	return "", nil, errors.New("missing original dependency")
 }

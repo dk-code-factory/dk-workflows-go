@@ -137,6 +137,9 @@ func (g *Gate) restore(ctx context.Context, step Step, row, deps, files value.Ma
 	inputs := value.Obj(value.Obj(row["components"])["inputs"])
 	for label, key := range deps {
 		path := value.String(files[value.String(key)])
+		if label == "inventory" && step.Stage == "comparison" && value.Text(row["original_inventory"]) {
+			path = value.String(row["original_inventory"])
+		}
 		if path == "" || retained[label] != key {
 			return fmt.Errorf("original %s dependency changed", label)
 		}
