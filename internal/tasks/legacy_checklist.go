@@ -417,10 +417,10 @@ func (s *Store) prepareTaskChecks(entry value.Map, c Capture, o StartOptions) (v
 	return nil, nil
 }
 
-func taskSubmission(original []byte, report value.Map, status string, evidence []byte) string {
+func taskSubmission(original []byte, report value.Map, status string, evidence []byte, progress any) string {
 	var native any
 	if evidence != nil {
 		native = base64.StdEncoding.EncodeToString(evidence)
 	}
-	return value.MustDigest(value.Map{"original": base64.StdEncoding.EncodeToString(original), "report": report, "status": status, "native": native, "progress": nil})
+	return value.MustDigest(value.Map{"original": base64.StdEncoding.EncodeToString(original), "report": report, "status": status, "native": native, "progress": progress})
 }

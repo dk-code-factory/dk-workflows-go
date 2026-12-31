@@ -109,6 +109,10 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
 	reuseContract := flags.String("reuse-contract", "", "assert pinned external runtime/profile/plugins/backend/tools/callback inputs by version or digest; empty disables run reuse")
+	progressPath := flags.String("progress", "", "progress JSON file to retain with the primary report")
+	after := flags.Int("after", 0, "progress offset")
+	limit := flags.Int("limit", 20, "maximum progress records")
+	section := flags.String("section", "findings", "retained result section")
 	taskKey := flags.String("task-key", "", "retained task identity for historical completion")
 	expectedState := flags.String("expected", "", "observed historical task digest")
 	round := flags.String("round", "", "reserved task checklist round")
@@ -411,7 +415,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		return emit(out, m)
 	case "task":
-		if sub == "original" || sub == "check-original" {
+		if sub == "original" || sub == "check-original" || sub == "progress" || sub == "result" || sub == "status" {
 			var s *tasks.Store
 			var err error
 			if *pr == "" {
@@ -421,6 +425,20 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			if err != nil {
 				return err
+			}
+			if sub == "progress" || sub == "result" || sub == "status" {
+				var result value.Map
+				if sub == "status" {
+					result, err = s.Status(*run)
+				} else if sub == "progress" {
+					result, err = s.Progress(*run, *after, *limit)
+				} else {
+					result, err = s.Result(*taskKey, *section)
+				}
+				if err != nil {
+					return err
+				}
+				return emit(out, result)
 			}
 			request, err := read(*inputPath)
 			if err != nil {
@@ -503,6 +521,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return e
 		}
 		switch sub {
+		case "native-binding":
+			reply, err := s.ActiveBinding(c, *claim)
+			if err != nil {
+				return err
+			}
+			return emit(out, reply)
 		case "inspect":
 			m, e := s.Read()
 			if e != nil {
@@ -600,13 +624,27 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 					return e
 				}
 			}
-			finished, e := s.FinishNative(ctx, c, *claim, original, report, *status, evidence)
+			var progress any
+			if *progressPath != "" {
+				data, err := os.ReadFile(*progressPath)
+				if err != nil {
+					return err
+				}
+				progress, err = value.Decode(data)
+				if err != nil {
+					return err
+				}
+				if progress == nil {
+					return errors.New("non-null progress required")
+				}
+			}
+			finished, e := s.FinishWithProgress(ctx, c, *claim, original, report, *status, evidence, progress)
 			if e != nil {
 				return e
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: bind|capture|inspect|start|start-batch|record|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

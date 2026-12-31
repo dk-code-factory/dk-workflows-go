@@ -472,6 +472,9 @@ func (s *Store) Report(key string, reference value.Map) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.reportFromEntry(entry, saved)
+}
+func (s *Store) reportFromEntry(entry, saved value.Map) (value.Map, error) {
 	report := value.Clone(value.Obj(saved["normalized"])).(value.Map)
 	if entry["checklist"] != nil {
 		state, err := s.taskChecks(entry, saved)

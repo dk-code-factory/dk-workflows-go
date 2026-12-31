@@ -1998,15 +1998,18 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestTaskProgressAndResult",
+        "internal/tasks.TestTaskLinkedProgressStatus",
         "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
       ],
       "goImplementation": [
-        "internal/tasks/workflow.go"
+        "internal/tasks/workflow.go",
+        "internal/tasks/results.go"
       ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/tasks.py",
-      "scope": "Durable workflow control, reopen and retry limits. Upstream command coverage remains incomplete.",
+      "scope": "Retained task status, results, active native bindings, progress pagination and workflow retries. Managed descriptor preparation and resume remain open.",
       "source_sha256": "fc123bb565bd57ee1004424582b26e4c4b149fdeedbf4fc20ada731b1fb674e0",
       "status": "partial",
       "symbols": [

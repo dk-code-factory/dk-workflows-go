@@ -353,3 +353,44 @@ func TestTaskOriginalChecklistCLI(t *testing.T) {
 		t.Fatal(done)
 	}
 }
+
+func TestTaskProgressCLI(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	repo, pr := "github.com/o/r", "https://github.com/o/r/pull/1"
+	file := filepath.Join(dir, "input.json")
+	if err := storage.Write(file, value.Map{"complete": true, "findings": []any{"finding"}}); err != nil {
+		t.Fatal(err)
+	}
+	spec := value.Map{"repository": repo, "pr": pr, "task": value.Map{"id": "task", "instructions": "Inspect input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": file}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true}
+	path := filepath.Join(dir, "spec.json")
+	if err := storage.Write(path, spec); err != nil {
+		t.Fatal(err)
+	}
+	call := func(sub string, args ...string) value.Map {
+		t.Helper()
+		var out, diagnostics bytes.Buffer
+		flags := append([]string{"task", sub, "--repository", repo, "--pr", pr, "--directory", dir, "--run", "run"}, args...)
+		if err := command(t.Context(), flags, &out, &diagnostics, loc); err != nil {
+			t.Fatal(err, diagnostics.String())
+		}
+		r, err := value.Object(out.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	start := call("start", "--spec", path)
+	claim := value.Obj(start["claim"])
+	call("record", "--spec", path, "--claim", value.String(claim["id"]), "--progress", file, "--original", file, "--input", file)
+	if summary := call("status"); len(value.List(summary["tasks"])) != 1 || value.Int(value.Obj(value.Obj(summary["runs"])["run"])["progress_count"]) != 1 {
+		t.Fatal(summary)
+	}
+	if progress := call("progress"); len(value.List(progress["records"])) != 1 {
+		t.Fatal(progress)
+	}
+	if got := call("result", "--task-key", value.String(claim["key"])); !value.Equal(got["findings"], []any{"finding"}) {
+		t.Fatal(got)
+	}
+}
