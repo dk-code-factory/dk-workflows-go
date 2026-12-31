@@ -581,7 +581,7 @@
       "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_anchors.py",
-      "scope": "Stable paginated revisions, force pushes, original review bindings and per-finding introduction with conservative handling of ambiguous markup. Follow-up routing remains open.",
+      "scope": "Stable paginated revisions, force pushes, original review bindings and per-finding introduction with conservative handling of ambiguous markup. Ambiguous markup keeps age unknown.",
       "source_sha256": "37c94e87ef258361e340dfbc917713a378190267e71eab48626e943a880386b4",
       "status": "partial",
       "symbols": [
@@ -603,15 +603,21 @@
     {
       "acceptanceTests": [
         "internal/github.TestReviewCommitAncestry",
-        "internal/github.TestLocalReviewHistory"
+        "internal/github.TestLocalReviewHistory",
+        "internal/feedback.TestFollowupInspection",
+        "internal/feedback.TestFollowupPlan",
+        "internal/workflow.TestFollowupRuntime"
       ],
       "goImplementation": [
-        "internal/github/review_history.go"
+        "internal/github/review_history.go",
+        "internal/feedback/inspection.go",
+        "internal/feedback/plan.go",
+        "internal/workflow/followups.go"
       ],
       "issue": 259,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/finding_followups.py",
-      "scope": "Stable PR ancestry with target-pinned local fallback. Follow-up planning and workflow handoff remain open.",
+      "scope": "Stable PR ancestry, fresh discussion and journal inspection, private follow-up routes and changed-line checks. Managed verification handoff remains open.",
       "source_sha256": "b47dccb76141983975c1b82e7e16c6cc1cc57fad431e8203e81c77a08121a73a",
       "status": "partial",
       "symbols": [

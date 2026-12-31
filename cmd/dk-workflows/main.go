@@ -77,12 +77,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|ci|runtime|run|develop|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|feedback|ci|runtime|run|develop|plugin")
 	}
 	op := args[0]
 	args = args[1:]
 	sub := ""
-	if op == "task" || op == "preferences" || op == "publication" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
+	if op == "task" || op == "preferences" || op == "publication" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
 		if len(args) == 0 {
 			return fmt.Errorf("%s subcommand required", op)
 		}
@@ -177,7 +177,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 	}
 	switch op {
-	case "setup", "config", "plan", "state", "preferences", "run", "decisions":
+	case "feedback", "setup", "config", "plan", "state", "preferences", "run", "decisions":
 		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, contextDirectory, *repo, *pr, *upstream)
 		if e != nil {
 			return e
@@ -185,6 +185,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		*repo, *upstream = resolvedRepo, resolvedUpstream
 	}
 	switch op {
+	case "feedback":
+		input, err := read(*inputPath)
+		if err != nil {
+			return err
+		}
+		u, err := url.Parse(*pr)
+		if err != nil || u.Host == "" || u.Scheme != "https" {
+			return errors.New("canonical PR URL required")
+		}
+		r := workflow.Runtime{Engine: &workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream}, API: github.CLI{Host: u.Host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
+		result, err := r.Followups(ctx, sub, input)
+		if err != nil {
+			return err
+		}
+		return emit(out, result)
 	case "suggestion":
 		input, e := read(*inputPath)
 		if e != nil {

@@ -276,7 +276,7 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 		if _, ok := request["body"].(string); !ok {
 			return nil, nil, errors.New("review body must be text")
 		}
-		if e = p.validateComments(ctx, request); e != nil {
+		if e = p.ValidateComments(ctx, request); e != nil {
 			return nil, nil, e
 		}
 		if event != "APPROVE" && !value.Text(request["body"]) && len(value.List(request["comments"])) == 0 {
@@ -647,7 +647,8 @@ func matchesReview(request, review value.Map) bool {
 var hunk = regexp.MustCompile(`^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)(?:,[0-9]+)? @@`)
 var errDifferentReviewComments = errors.New("published comments differ from the reviewed payload")
 
-func (p GitHubPublisher) validateComments(ctx context.Context, request value.Map) error {
+// ValidateComments verifies changed lines using the same read-only checks as review preparation.
+func (p GitHubPublisher) ValidateComments(ctx context.Context, request value.Map) error {
 	comments := value.List(request["comments"])
 	if _, ok := request["comments"]; ok && comments == nil {
 		return errors.New("review comments must be a list")
