@@ -347,7 +347,7 @@ func checkManagedDefinition(entry, components, contract value.Map) error {
 }
 
 func (s *Store) prepareTaskChecks(entry value.Map, c Capture, o StartOptions) (value.Map, error) {
-	if c.Checklist != nil || entry["go_completion"] != nil || entry["invalidated"] != nil || entry["go_reviewer_phase"] != nil || o.OnceIdentity != "" || o.Refresh {
+	if c.Checklist != nil || entry["go_completion"] != nil || entry["go_reviewer_phase"] != nil || o.OnceIdentity != "" || o.Refresh {
 		return nil, errors.New("task checklist cannot replace managed acceptance or recovery")
 	}
 	if c.TaskContract == nil {
@@ -361,6 +361,16 @@ func (s *Store) prepareTaskChecks(entry value.Map, c Capture, o StartOptions) (v
 		return nil, errors.New("invalid retained task checklist")
 	}
 
+	if entry["invalidated"] != nil {
+		attempts := value.List(entry["attempts"])
+		if len(attempts) > 0 && gate == nil && c.HookPhase != nil && taskKind(value.Obj(entry["managed"])) == "hook" {
+			last := value.Obj(attempts[len(attempts)-1])
+			if last["status"] == "interrupted" && last["hook_phase"] == value.MustDigest(c.HookPhase["occurrence"]) && last["checklist"] != nil && value.Text(last["recovery"]) {
+				return nil, nil
+			}
+		}
+		return nil, errors.New("invalidated task checklist requires explicit recovery")
+	}
 	if entry["claim"] != nil {
 		if gate == nil || !value.Equal(gate["contract"], c.TaskContract) {
 			return nil, errors.New("active task requires original checklist")

@@ -431,6 +431,9 @@ func (s *Store) stageStart(m value.Map, c Capture, o StartOptions, charge func()
 			entry = value.Map{"key": c.Key, "attempts": []any{}}
 			entries[c.Key] = entry
 		}
+		if managed := value.Obj(entry["managed"]); occurrenceTask(managed) && (managed["run"] != o.Run || o.Cycle != "" || o.Retry || o.CIRepair || o.CIRerun) {
+			return errors.New("retained occurrence requires its original run without review or CI budget flags")
+		}
 		if err := s.guardReassessment(entry, c, o); err != nil {
 			return err
 		}
