@@ -22,6 +22,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
+	"github.com/dk-code-factory/dk-workflows-go/internal/issues"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
@@ -82,12 +83,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|pr|feedback|commit|ci|runtime|run|develop|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|issue|pr|feedback|commit|ci|runtime|run|develop|plugin")
 	}
 	op := args[0]
 	args = args[1:]
 	sub := ""
-	if op == "pr" || op == "task" || op == "preferences" || op == "publication" || op == "commit" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
+	if op == "issue" || op == "pr" || op == "task" || op == "preferences" || op == "publication" || op == "commit" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
 		if len(args) == 0 {
 			return fmt.Errorf("%s subcommand required", op)
 		}
@@ -183,7 +184,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 	}
 	switch op {
-	case "pr", "feedback", "setup", "config", "plan", "state", "preferences", "run", "decisions":
+	case "issue", "pr", "feedback", "setup", "config", "plan", "state", "preferences", "run", "decisions":
 		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, contextDirectory, *repo, *pr, *upstream)
 		if e != nil {
 			return e
@@ -191,6 +192,45 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		*repo, *upstream = resolvedRepo, resolvedUpstream
 	}
 	switch op {
+	case "issue":
+		if *pr != "" {
+			return errors.New("issue commands require repository scope without PR authority")
+		}
+		identity, err := tasks.RepositoryIdentity(*repo)
+		if err != nil {
+			return err
+		}
+		repository := value.String(identity["repository"])
+		host, _, _ := strings.Cut(repository, "/")
+		controller := issues.Controller{Loader: loader, API: github.CLI{Host: host, Directory: *directory}, Repository: repository, Upstream: *upstream, Directory: *directory}
+		input, err := read(*inputPath)
+		if err != nil {
+			return err
+		}
+		var result value.Map
+		switch sub {
+		case "context", "prepare":
+			options, e := read(*optionsPath)
+			if e != nil {
+				return e
+			}
+			if sub == "context" {
+				result, err = controller.Context(ctx, input, options)
+			} else {
+				result, err = controller.Prepare(ctx, input, options)
+			}
+		case "publish", "reconcile":
+			if *optionsPath != "" || sub == "reconcile" && *inputPath != "" {
+				return errors.New("issue operation uses retained options and read-only reconciliation")
+			}
+			result, err = controller.Execute(ctx, *operation, input, sub == "reconcile")
+		default:
+			return errors.New("issue context|prepare|publish|reconcile")
+		}
+		if err != nil {
+			return err
+		}
+		return emit(out, result)
 	case "commit":
 		var result value.Map
 		var err error
@@ -968,6 +1008,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return e
 		}
 		request := workflow.Request{ID: value.String(input["id"]), Invocation: invocation, Inputs: value.Obj(input["inputs"]), Role: value.String(input["role"]), BehaviorRole: value.String(input["behavior_role"])}
+		if invocation.Skill == issues.Skill && (*write || request.Role != "" && request.Role != "issue-author") {
+			return errors.New("issue drafting requires a read-only issue author")
+		}
 		if raw, ok := input["decision_policy_profile"]; ok {
 			if input["retained_workflow"] != true {
 				return errors.New("decision-policy profiles are controller-owned; supply decision_policies for admission")
@@ -1069,7 +1112,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 		}
-		if effectivePR != "" || request.Invocation.Skill == config.DevelopSkill {
+		if effectivePR != "" || request.Invocation.Skill == config.DevelopSkill || request.Invocation.Skill == issues.Skill {
 			var store *tasks.Store
 			var e error
 			if effectivePR != "" {
