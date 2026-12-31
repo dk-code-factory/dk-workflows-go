@@ -800,7 +800,7 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 		child.Invocation.Skill = "dk-workflows:dk-ci"
 		return r.Engine.execute(ctx, child, nil)
 	}
-	calls, err := r.localFixValidationRequests(request)
+	calls, err := r.localFixValidationRequests(ctx, request)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -815,7 +815,7 @@ func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outco
 	return aggregate(child.ID, all), nil
 }
 
-func (r *Runtime) localFixValidationRequests(request Request) ([]Request, error) {
+func (r *Runtime) localFixValidationRequests(ctx context.Context, request Request) ([]Request, error) {
 	if request.ValidationProfile == nil {
 		return nil, errors.New("local repair validation requires the accepted validation profile")
 	}
@@ -825,7 +825,11 @@ func (r *Runtime) localFixValidationRequests(request Request) ([]Request, error)
 		operations = append(operations, GoTestOperationID(test))
 	}
 	if len(operations) == 0 {
-		operations = append(operations, "go-suite")
+		var err error
+		operations, err = defaultSuites(ctx, r.Directory)
+		if err != nil {
+			return nil, err
+		}
 	}
 	selected, err := r.selectedLocalFixOperation(request)
 	if err != nil {

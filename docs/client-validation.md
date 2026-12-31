@@ -39,3 +39,35 @@ the Go image described in the runner guide.
 go test ./internal/workflow -run '^TestGoWorkspaceCatalog$'
 DK_TEST_DOCKER=1 go test -count=1 ./internal/workflow -run '^TestDockerGoWorkspace$'
 ```
+
+## Java
+
+The [Java workflow](https://github.com/scylladb/alternator-client-java/blob/b0647f526b769e616be33f84445f5827ea446659/.github/workflows/continuous-integration.yml)
+uses Temurin 11 and 17 for builds and tests and 25 for lint. Install the
+three JDKs under `/opt/dkw/jdk-11`, `/opt/dkw/jdk-17` and
+`/opt/dkw/jdk-25`. Include Maven on PATH and configure the
+`repo.maven.apache.org` cache with dependencies and plugins. The runner
+checks the JDK release file and uses offline batch mode.
+
+For each test JDK, `java-11-compile` or `java-17-compile` covers the
+Makefile compile, compile-test and compile-demo targets. The corresponding
+`-unit` recipes run Surefire, `-query-plan` selects LazyQueryPlanTest and
+`-package` builds without running the test suite. `java-25-lint` checks
+the license, formatting and Checkstyle and compiles production and test
+sources. `java-25-format` runs only the formatting check. CI owns the
+additional documentation, specification and CCM integration stages.
+
+## JavaScript
+
+The [JavaScript workflow](https://github.com/scylladb/alternator-client-javascript/blob/f7416b59585a85ecad77f47a323f7ca78ac8f470/.github/workflows/ci.yml)
+uses Node 22 and 24. Install those toolchains under `/opt/dkw/node-22`
+and `/opt/dkw/node-24` with npm 11.19.1 and provide the
+`registry.npmjs.org` cache. The runner checks both versions before a clean
+offline lockfile installation in each disposable container.
+
+Use the `node-22-` and `node-24-` prefixes with `typecheck`, `build`,
+`lint`, `unit`, `query-plan` or `package`. Unit tests run Vitest and
+the targeted operation selects test/query-plan.test.ts. Packaging uses
+a dry run. The full npm verify pipeline, including package consumers,
+dependency audit and release policy tests, and CCM-based make test-all
+remain CI checks. Local repair defaults to both unit suites in each client.

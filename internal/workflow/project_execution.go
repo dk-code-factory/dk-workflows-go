@@ -253,6 +253,10 @@ func projectOperations(ctx context.Context, directory string, locations storage.
 			continue
 		}
 		operation := ValidationOperation{ID: definition.id, Revision: "project-native-v1", Kind: definition.kind, Effect: ValidationReadOnly, Paths: files, command: command, environment: environment, tool: tool, project: true}
+		if definition.target != "" {
+			operation.Tests = []SelectedTest{{Path: definition.target, Name: filepath.Base(definition.target)}}
+			operation.Effect = ValidationTestEffect
+		}
 		operation.Execute = func(parent context.Context) (value.Map, error) {
 			ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 			defer cancel()
