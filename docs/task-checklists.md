@@ -317,3 +317,16 @@ saved capture, original checklist and applicable native evidence without
 requiring the installed resources to match. The result is design context.
 It grants no authority to publish and still requires a current alignment
 check. Individual reports do not establish a complete decision chain.
+
+Use `dk-workflows task legacy-alternatives-plan --repository "$repo" --pr "$pr"`
+to inspect a retained whole-problem chain. Specify
+`--skill dk-workflows:dk-pr-fix` to see how a fix workflow would consume
+the same evidence. Each stage must have its original native proof and
+dependencies. The plan verifies comparison arithmetic and manual sources
+before interpreting alignment. Missing work returns the next assignment.
+Damaged work returns its recovery key.
+
+A review mismatch requires independent verification. A fix workflow can
+use the required changes directly. Both still require current alignment.
+The command cannot post a review or approve a change. It leaves chains
+that require impact reassessment for the impact controller.
