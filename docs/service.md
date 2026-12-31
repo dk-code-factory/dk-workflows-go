@@ -47,11 +47,10 @@ recover from a lost response. Record the returned job ID. The job's
 Onboarding checks the Git root, origin, policy and private storage boundaries.
 The service repeats these checks at dispatch. The repository must be listed
 in the operator policy. Local registration alone does not authorize GitHub
-operations. Remote development and PR assignments require the App integration
-tracked in #272. Use managed workspaces for development.
+operations. Remote development and PR assignments require [GitHub App onboarding](github-app.md). Use managed workspaces for development.
 
 Run `dk-workflows service mcp` as a stdio client for the same socket.
-It advertises `service_submit`, `service_onboard`, `service_queue`,
+It advertises `service_discover`, `service_submit`, `service_onboard`, `service_queue`,
 `service_status`, `service_health`, `service_pause`, `service_resume` and
 `service_drain`. The submission object above is also the MCP tool argument.
 Disconnecting a client leaves accepted work in the queue.

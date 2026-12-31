@@ -28,6 +28,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -1130,6 +1131,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		host := strings.Split(strings.TrimPrefix(runtimeRepository, "remote:"), "/")[0]
 		controller := workflow.Runtime{Engine: &engine, Web: github.WebSessionFromEnvironment(), API: github.CLI{Host: host, Directory: *directory}, Locations: loc, Repository: runtimeRepository, DevelopmentRepository: developmentRepository, PR: effectivePR, Directory: *directory}
+		if _, bound := servicepolicy.Bound(ctx); bound {
+			controller.Web = nil
+		}
 		controller.Workspace = managedWorkspace
 		engine.Integrations = &integrations.Broker{GitHub: controller.API, Repository: runtimeRepository, Checkout: contextDirectory, Locations: loc, PR: effectivePR}
 		controller.Validation = &workflow.ValidationBroker{Config: loader, Repository: *repo, Upstream: *upstream, Directory: *directory, GoTests: true, ReuseContract: *reuseContract}

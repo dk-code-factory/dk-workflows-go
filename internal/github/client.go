@@ -43,6 +43,16 @@ func (c CLI) call(ctx context.Context, method, path string, body value.Map, reta
 	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.ContainsAny(path, "\x00\r\n") {
 		return nil, errors.New("invalid GitHub host or API path")
 	}
+	env, bot, err := c.appEnvironment(ctx, method, path)
+	if err != nil {
+		return nil, err
+	}
+	if bot != nil {
+		if retain != nil {
+			return nil, errors.New("App identity is not a native mutation receipt")
+		}
+		return bot, nil
+	}
 	args := []string{"api", "--hostname", c.Host, "--method", method, path, "-H", "Accept: application/vnd.github+json"}
 	var input []byte
 	var e error
@@ -55,6 +65,7 @@ func (c CLI) call(ctx context.Context, method, path string, body value.Map, reta
 	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = c.Directory
+	cmd.Env = env
 	cmd.Stdin = bytes.NewReader(input)
 	start := time.Now().UTC().Format(time.RFC3339Nano)
 	var output []byte

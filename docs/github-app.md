@@ -1,0 +1,68 @@
+# GitHub App onboarding
+
+Use a dedicated GitHub.com App installation for one organization per service.
+Keep the [operator policy](service-policy.md) in observation mode during
+onboarding. Install the App on the target repositories. Record the numeric
+App ID, installation ID, client ID, App slug and the numeric user ID of
+`<slug>[bot]`. Treat these as operator configuration.
+
+Store the unencrypted RSA PEM key in a private, service-readable file outside
+all checkouts. Use mode 0600 or 0400. Keep its parent directory and the
+configuration under operator control. Never put a key or token in a
+submission, repository, command line, MCP argument or issue. The following
+example contains placeholder identifiers.
+
+```json
+{
+  "app_id": 123,
+  "client_id": "replace-with-client-id",
+  "slug": "example-developer",
+  "bot_id": 456,
+  "owner": "scylladb",
+  "installation_id": 789,
+  "key_file": "/etc/dk-workflows/app.pem"
+}
+```
+
+Supply the configuration file with `serve --app /etc/dk-workflows/app.json`
+alongside `--policy`. For systemd, add the flag to the service's `ExecStart`.
+Restart after changing App settings. Use the same private socket for the
+following commands.
+
+```sh
+dk-workflows service discover
+dk-workflows service onboard --repository github.com/scylladb/alternator-client-golang --directory /var/lib/dk-workflows/repos/alternator-client-golang
+```
+
+Discovery pages through the [installation repository list](https://docs.github.com/en/rest/apps/installations#list-repositories-accessible-to-the-app-installation)
+with metadata-only access and filters it by the operator policy. It can
+report future matching clients. Each client still needs a matching checkout
+and explicit onboarding. Onboarding verifies the App, active installation,
+bot account, requested permissions and single-repository grant. The database
+pins an identity digest. A different checkout, installation, bot or repository
+ID cannot silently replace the original.
+
+## Permissions and operations
+
+Grant read access for metadata, contents, issues, pull requests, checks,
+commit statuses and Actions. The resolver requests write access only in the
+following cases.
+
+| Permission | Enabled capabilities |
+| --- | --- |
+| Contents | Push, merge or release publication |
+| Issues | Issue creation or editing |
+| Pull requests | PR creation, editing, readiness, replies, resolution, review requests, reviews or approvals |
+| Actions | Fork CI approval or reruns |
+
+The service signs [App JWTs](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/obtaining-a-json-web-token-jwt-for-a-github-app)
+and renews [installation tokens](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app)
+on demand two minutes before expiry. Credentials stay in process memory and
+the environment of the selected Git or gh child. The service disables
+personal web sessions. Network Git operations require explicit HTTPS targets.
+Checkouts with transport overrides or custom credential helpers are refused.
+Cross-repository fork reads outside the installation scope remain blocked.
+
+Verify branch rules, target-specific permissions and provider budgets during
+live onboarding. A successful local health check does not establish them.
+On a rejected mutation, inspect the original journal before any retry.
