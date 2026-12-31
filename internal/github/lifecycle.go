@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -80,9 +82,18 @@ func FetchLifecyclePull(ctx context.Context, api API, repository, pr string) (Pu
 	if err != nil {
 		return p, err
 	}
+	if g, ok := servicepolicy.Bound(ctx); ok && g.Pull().Number > 0 {
+		pin := g.Pull()
+		if g.PullURL() != p.URL || p.AuthorID != pin.Author || !strings.EqualFold(p.HeadRepository, pin.Repository) || p.HeadRef != pin.Branch || p.BaseRef != pin.BaseBranch || g.Incoming() && (p.Head != pin.Head || p.Base != pin.Base) {
+			return p, errors.New("PR event identity or review revision changed")
+		}
+	}
 	p, err = enrichPullTarget(ctx, api, p)
 	if err != nil {
 		return p, lifecycleError("lifecycle_unavailable", "restore live target access", err)
+	}
+	if g, ok := servicepolicy.Bound(ctx); ok && g.Incoming() && g.Pull().Target != p.BaseTip {
+		return p, errors.New("incoming PR target changed")
 	}
 	return p, nil
 }
@@ -124,7 +135,11 @@ func ObserveSelectedLifecycle(ctx context.Context, api API, repository, pr strin
 	if p.HeadRepository == "" || p.HeadRef == "" {
 		return pin, lifecycleError("branch_deleted", "block dependent work; branch recreation requires a new authorized action", nil)
 	}
-	raw, err := api.Call(ctx, "GET", "repos/"+p.HeadRepository+"/git/ref/heads/"+url.PathEscape(p.HeadRef), nil)
+	ref := "repos/" + p.HeadRepository + "/git/ref/heads/" + url.PathEscape(p.HeadRef)
+	if g, ok := servicepolicy.Bound(ctx); ok && g.Incoming() && p.HeadRepository != p.Repository {
+		ref = fmt.Sprintf("repos/%s/git/ref/pull/%d/head", p.Repository, p.Number)
+	}
+	raw, err := api.Call(ctx, "GET", ref, nil)
 	if err != nil {
 		return pin, lifecycleError("branch_unavailable", "restore branch/access and reobserve; never recreate implicitly", err)
 	}

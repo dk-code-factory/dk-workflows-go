@@ -137,7 +137,19 @@ func (s *Server) resolveAdmission(ctx context.Context, sub submission, trigger *
 			return spec, in, gate, errors.New("event admission requires App")
 		}
 		expected := issueAdmission(repo, dir, trigger.Number)
-		gate, err = currentIssue(ctx, s.GitHub(repo, dir), gate, trigger, expected)
+		if trigger.Kind == "pull" {
+			gate, err = currentPull(ctx, s.GitHub(repo, dir), gate, trigger.Number)
+			if err != nil {
+				return spec, in, gate, err
+			}
+			var observed *scheduler.Trigger
+			expected, observed = pullAdmission(gate, dir, trigger.Updated)
+			if !value.Equal(observed, trigger) {
+				return spec, in, gate, errors.New("PR event changed")
+			}
+		} else {
+			gate, err = currentIssue(ctx, s.GitHub(repo, dir), gate, trigger, expected)
+		}
 		if err != nil {
 			return spec, in, gate, err
 		}

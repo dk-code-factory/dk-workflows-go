@@ -265,9 +265,10 @@ func (s *Store) List(ctx context.Context, after int64, limit int) ([]Job, error)
 
 // Trigger is supplied only by a trusted event controller, never by submit.
 type Trigger struct {
-	Kind   string `json:"kind"`
-	Number int    `json:"number"`
-	Source string `json:"source"`
+	Updated int64  `json:"updated,omitempty"`
+	Kind    string `json:"kind"`
+	Number  int    `json:"number"`
+	Source  string `json:"source"`
 }
 
 func (s *Store) Submitted(ctx context.Context, repo, key string) (bool, error) {
