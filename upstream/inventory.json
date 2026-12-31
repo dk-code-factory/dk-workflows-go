@@ -1846,18 +1846,21 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestHookPhaseRecovery",
+        "internal/tasks.TestInvalidatePreservesOriginalAttempts",
         "internal/tasks.TestReviewBudgetContinuation",
         "internal/tasks.TestDevelopmentBudgetContinuationOwner",
         "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse"
       ],
       "goImplementation": [
         "internal/tasks/store.go",
-        "internal/tasks/allowance.go"
+        "internal/tasks/allowance.go",
+        "internal/tasks/hooks.go"
       ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/state.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook and reassessment compatibility remains open.",
+      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Reassessment compatibility remains open.",
       "source_sha256": "63c958f796e77ef6cf6a0d2f3698bc527f0ef78388ea7dc48cecb3765ddb9477",
       "status": "partial",
       "symbols": []
@@ -1926,18 +1929,21 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestHookPhaseRecovery",
+        "internal/tasks.TestInvalidatePreservesOriginalAttempts",
         "internal/tasks.TestReviewBudgetContinuation",
         "internal/tasks.TestDevelopmentBudgetContinuationOwner",
         "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse"
       ],
       "goImplementation": [
         "internal/tasks/store.go",
-        "internal/tasks/allowance.go"
+        "internal/tasks/allowance.go",
+        "internal/tasks/hooks.go"
       ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_runtime.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook and reassessment compatibility remains open.",
+      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Reassessment compatibility remains open.",
       "source_sha256": "11f39602f3bccf11ff99ec1a09878d9f27a4ed321d19734b07e721c6a88f9c04",
       "status": "partial",
       "symbols": [
