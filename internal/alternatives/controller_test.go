@@ -14,6 +14,14 @@ import (
 
 func TestManagedAssessedStages(t *testing.T) {
 	t.Parallel()
+	managedAssessedStages(t, false)
+}
+func TestPendingAssessedChoice(t *testing.T) {
+	t.Parallel()
+	managedAssessedStages(t, true)
+}
+func managedAssessedStages(t *testing.T, manual bool) {
+	t.Helper()
 	loc := storage.Locations{Home: t.TempDir()}
 	dir := t.TempDir()
 	ctx := tasks.WithAssessedController(tasks.WithTaskPolicy(t.Context(), config.Loader{Locations: loc}, dir), Controller{})
@@ -55,8 +63,9 @@ func TestManagedAssessedStages(t *testing.T) {
 		definition["native_review"] = value.Map{"schema": 2, "skill_version": "1", "required": true, "passes": []any{}}
 		return item
 	}
+	cycle := "first"
 	prepare := func(item value.Map) (value.Map, error) {
-		response, err := s.PrepareTasks(ctx, value.Map{"tasks": []any{item}, "run": "review", "cycle": "first"})
+		response, err := s.PrepareTasks(ctx, value.Map{"tasks": []any{item}, "run": "review", "cycle": cycle})
 		if err != nil {
 			return nil, err
 		}
@@ -96,6 +105,13 @@ func TestManagedAssessedStages(t *testing.T) {
 		if _, err = s.FinishNative(ctx, c, id, original, bad, "complete", raw); err == nil {
 			t.Fatal("invalid stage accepted")
 		}
+		if report["mode"] == "manual" {
+			wrong := value.Merge(report, value.Map{"choice": "pr"})
+			wrong["rejection_reasons"] = value.Map{"smallest": "other"}
+			if _, err = s.FinishNative(ctx, c, id, original, wrong, "complete", raw); err == nil {
+				t.Fatal("worker overrode explicit choice")
+			}
+		}
 		checks := []any{}
 		for _, raw := range value.List(c.TaskContract["items"]) {
 			checks = append(checks, value.Map{"id": value.Obj(raw)["id"], "status": "completed", "evidence": []any{"tree"}})
@@ -125,7 +141,42 @@ func TestManagedAssessedStages(t *testing.T) {
 		solution["ratings"], solution["rating_evidence"] = value.Map{"quality": 90 - 30*i}, value.Map{"quality": "diff"}
 	}
 	finish(next("comparison"), comparison)
-	finish(next("selection"), value.Map{"mode": "auto", "complete": true, "evidence": []any{"diff"}, "confident": true, "sensitivity": "stable", "choice": "pr", "reason": "quality", "rejection_reasons": value.Map{"smallest": "worse"}})
+	if manual {
+		item := next("selection")
+		item["alternatives_options"] = value.Map{"selection": value.Map{"mode": "manual"}}
+		finish(item, value.Map{"mode": "auto", "complete": true, "choice": nil, "evidence": []any{"diff"}})
+		plan, err := AssessedPlan(ctx, s, reviewOwner)
+		if err != nil || plan["outcome"] != "choice_pending" || plan["can_prompt"] != true || len(value.List(plan["scores"])) != 2 || value.Obj(value.List(plan["scores"])[0])["total"] != 90.0 {
+			t.Fatal(plan, err)
+		}
+		pending := value.Obj(plan["next_task"])
+
+		source := filepath.Join(dir, "choice")
+		if err := os.WriteFile(source, []byte("Choose smallest for API"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		answer := value.Map{"choice": "smallest", "path": source, "comparison_sha256": "old"}
+		request := value.Map{"key": pending["key"], "user_choice": answer}
+		if _, err := prepare(request); err == nil {
+			t.Fatal("stale choice accepted")
+		}
+		answer["comparison_sha256"] = pending["comparison_sha256"]
+		answer["choice"] = "unknown"
+		if _, err := prepare(request); err == nil {
+			t.Fatal("unknown option accepted")
+		}
+		answer["choice"] = "smallest"
+		if _, err := prepare(request); err == nil {
+			t.Fatal("answer bypassed cycle accounting")
+		}
+		cycle = "answer"
+		finish(request, value.Map{"mode": "manual", "complete": true, "choice": "smallest", "user_source": source, "evidence": []any{source}, "reason": "requested", "rejection_reasons": value.Map{"pr": "user selected smaller implementation"}})
+		if _, err := prepare(request); err == nil {
+			t.Fatal("replaced settled choice")
+		}
+	} else {
+		finish(next("selection"), value.Map{"mode": "auto", "complete": true, "evidence": []any{"diff"}, "confident": true, "sensitivity": "stable", "choice": "pr", "reason": "quality", "rejection_reasons": value.Map{"smallest": "worse"}})
+	}
 	finish(next("interactions"), value.Map{"complete": true, "reason": "no conflict", "compatible": true, "evidence": []any{"tree"}})
 	alignment := next("alignment")
 	if _, err := prepare(alignment); err == nil {

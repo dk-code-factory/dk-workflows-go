@@ -91,7 +91,21 @@ func assessedPlan(ctx context.Context, owner, consumer string, stages value.Map)
 		}
 		reply["stage"], reply["next_task"] = step.Stage, next
 	case "choice_pending":
-		reply["next_task"] = value.Map{"key": key}
+		row := value.Obj(stages["selection:"+step.Decision])
+		inputs := value.Obj(value.Obj(row["components"])["inputs"])
+		reply["next_task"] = value.Map{"key": key, "comparison_sha256": value.Obj(inputs["assessed_comparison"])["sha256"]}
+		reply["can_prompt"] = gate.selectionPolicies[step.Decision]["mode"] != "automatic"
+		comparison := gate.Records["comparison:"+step.Decision].Report
+		result, err := AssessedComparison(comparison, gate.Records["assessment"].Report, value.String(comparison["rubric"]), gate.Target, true)
+		if err != nil {
+			return nil, err
+		}
+		scores := []any{}
+		for _, raw := range value.List(result["solutions"]) {
+			option := value.Obj(raw)
+			scores = append(scores, value.Map{"id": option["id"], "total": option["total"], "feasible": option["feasible"], "material_doubts": option["material_doubts"]})
+		}
+		reply["weights"], reply["scores"] = result["weights"], scores
 	}
 	if step.ReleaseReviewers {
 		reply["governing_evidence"] = evidence
@@ -136,6 +150,11 @@ func (g *Gate) restore(ctx context.Context, step Step, row, deps, files value.Ma
 		policy := value.Obj(value.Obj(row["assigned"])["policy"])
 		g.selectionPolicies[step.Decision] = value.Obj(policy["selection"])
 		report := value.Obj(record["report"])
+		if answer := value.Obj(value.Obj(row["assigned"])["answer"]); answer != nil {
+			if report["mode"] != "manual" || answer["choice"] != report["choice"] || answer["comparison_sha256"] != value.Obj(inputs["assessed_comparison"])["sha256"] {
+				return errors.New("original user choice changed")
+			}
+		}
 		if report["mode"] == "manual" {
 			path := value.String(value.Obj(value.Obj(managed["definition"])["inputs"])["user_choice"])
 			if path == "" {
