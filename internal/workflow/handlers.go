@@ -77,6 +77,7 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers[ciFlakesSkill] = r.flakeEvidence
 	r.Engine.Handlers["dk-workflows:dk-ci-approve"] = r.approveForkCI
 	r.Engine.BeginIncomingReview = r.beginIncomingReview
+	r.Engine.IncomingFollowups = r.followups
 	r.Engine.Handlers[config.ValidationSkill] = r.runValidation
 	r.Engine.Handlers[config.RepoDecisions] = r.decisions
 	r.Engine.Handlers["dk-workflows:dk-pr-decisions"] = r.decisions
@@ -507,7 +508,9 @@ func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error
 		return Outcome{}, e
 	}
 	conversation["suggestions"] = value.Clone(suggestions)
-	return complete(request, value.Map{"conversation": conversation, "evidence": []any{p.URL}, "fingerprint": value.MustDigest(conversation)}), nil
+	out := complete(request, value.Map{"conversation": conversation, "evidence": []any{p.URL}, "fingerprint": value.MustDigest(conversation)})
+	out.LiveCheck = "feedback"
+	return out, nil
 }
 func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, error) {
 	finish := func(report value.Map, err error) (Outcome, error) {

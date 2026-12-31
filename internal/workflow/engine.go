@@ -187,6 +187,7 @@ type Engine struct {
 	Concurrency          int
 	BeforeLeaf           func(context.Context, Request) (Request, error)
 	AfterLeaf            func(context.Context, Request, Outcome) (Outcome, error)
+	IncomingFollowups    func(context.Context, string, value.Map, value.Map) (value.Map, error)
 	BeginIncomingReview  func(context.Context, Request) (*forkReviewEvidence, error)
 	// Dependencies optionally selects the completed predecessors delivered to a
 	// child. The default delivers every earlier group, preserving custom task

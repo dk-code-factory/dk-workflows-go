@@ -132,3 +132,11 @@ candidate requires coverage evidence and a changed right-side line. If age
 is unknown, an open thread or current request suppresses that fallback.
 A change to the discussion, PR or journal invalidates the assessment.
 The result grants no permission to publish.
+
+Incoming review plans that collect the discussion before independent
+verification use the same inspection and planning checks. The verifier
+indicates whether each confirmed finding was reported previously and cites
+its discussion evidence. Go binds the proposed follow-up to the verified
+finding and location, rechecks the original discussion digest and applies
+the parent review permissions. A missing inline comment in either API view
+requires a fresh read. The resulting follow-ups remain private proposals.
