@@ -114,18 +114,21 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 	if !ok {
 		return nil, errors.New("managed preparation requires live task policy")
 	}
-	for k := range descriptor {
-		if k != "kind" && k != "definition" {
-			return nil, errors.New("unexpected task descriptor field")
-		}
+	if err := taskDescriptorFields(descriptor); err != nil {
+		return nil, err
 	}
-	if kind, ok := descriptor["kind"]; ok && kind != "task" {
-		return nil, errors.New("specialized descriptor requires its workflow controller")
-	}
-	d := value.Obj(descriptor["definition"])
-	if d == nil || !value.Text(d["assigned_instructions"]) || !value.Text(d["responsibility"]) || value.Obj(d["options"]) == nil {
+	original := value.Obj(descriptor["definition"])
+	if original == nil || value.Obj(original["options"]) == nil {
 		return nil, errors.New("explicit task definition required")
 	}
+	base := ""
+	if reopen {
+		base = p.directory
+	}
+	if err := absoluteTaskPaths(original, base); err != nil {
+		return nil, err
+	}
+	d := value.Clone(original).(value.Map)
 	for k := range d {
 		switch k {
 		case "skill_identity", "resources", "responsibility", "assigned_instructions", "instructions", "inputs", "options", "git", "governing_inputs_complete", "cacheable", "native_review", "instruction_policy", "behavior", "required", "checklist":
@@ -133,12 +136,20 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 			return nil, errors.New("unsupported task definition field: " + k)
 		}
 	}
-	base := ""
-	if reopen {
-		base = p.directory
+	var fields value.Map
+	var err error
+	repo := value.String(s.Subject["repository"])
+	switch taskKind(descriptor) {
+	case "hook", "finalizer":
+		fields, err = processDefinition(p.loader, repo, descriptor, d)
+	case "skill", "completion":
+		fields, err = skillDefinition(p.loader, repo, descriptor, d)
 	}
-	if err := absoluteTaskPaths(d, base); err != nil {
+	if err != nil {
 		return nil, err
+	}
+	if !value.Text(d["assigned_instructions"]) || !value.Text(d["responsibility"]) {
+		return nil, errors.New("task responsibility and assigned instructions required")
 	}
 	complete := false
 	if v, exists := d["governing_inputs_complete"]; exists {
@@ -158,6 +169,9 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 			spec[key] = raw
 		}
 	}
+	for field, v := range fields {
+		spec[field] = v
+	}
 	if err := bindTaskBehavior(p.loader, spec, d); err != nil {
 		return nil, err
 	}
@@ -168,7 +182,7 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 		}
 		if guidance.Binding != nil {
 			spec["instruction_policy"] = guidance.Binding
-			d["instruction_policy"] = guidance.Binding
+			original["instruction_policy"] = guidance.Binding
 		}
 	}
 	return spec, nil
@@ -202,6 +216,7 @@ func (s *Store) PrepareTasks(ctx context.Context, request value.Map) (value.Map,
 	entries := value.Obj(m["entries"])
 	prepared := map[string]preparedTask{}
 	var captures []Capture
+	var group string
 	for _, raw := range value.List(request["tasks"]) {
 		item := value.Obj(raw)
 		if item == nil {
@@ -231,6 +246,17 @@ func (s *Store) PrepareTasks(ctx context.Context, request value.Map) (value.Map,
 					git[pin] = ref
 				}
 			}
+		}
+		kind := taskKind(descriptor)
+		if kind == "skill" {
+			kind += "/" + value.String(descriptor["selection"])
+		}
+		if len(captures) > 0 && group != kind {
+			return nil, errors.New("prepare one task kind and selection at a time")
+		}
+		group = kind
+		if err := occurrenceOptions(descriptor, request, &o); err != nil {
+			return nil, err
 		}
 		spec, err := s.taskDefinition(ctx, descriptor, reopen)
 		if err != nil {
@@ -355,7 +381,7 @@ func (s *Store) prepareDefinition(entry value.Map, setup preparedTask) error {
 	if previous == nil {
 		return nil
 	}
-	if kind, ok := value.Obj(previous)["kind"]; ok && kind != "task" {
+	if taskKind(value.Obj(previous)) != taskKind(setup.descriptor) {
 		return errors.New("cannot replace a specialized workflow assignment")
 	}
 	if entry["claim"] != nil {

@@ -189,7 +189,7 @@
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/checklists.py",
-      "scope": "Managed completion and explicit task checklist contracts preserve primary work, verify rounds and retain omissions. Ordinary managed tasks select checklists automatically. Specialized selections remain open.",
+      "scope": "Managed completion and explicit task checklist contracts preserve primary work, verify rounds and retain omissions. Saved definitions select checklists for ordinary, hook, finalizer, completion and skill assignments.",
       "source_sha256": "d06db1c85e5f05862fc14a670336e2b376b72290346e2991b765caeee4e40dcf",
       "status": "partial",
       "symbols": [
@@ -1867,7 +1867,7 @@
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/state.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Ordinary managed definitions reopen by key. Specialized task descriptors remain open.",
+      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Saved task, skill, hook, completion and finalizer definitions reopen by key.",
       "source_sha256": "63c958f796e77ef6cf6a0d2f3698bc527f0ef78388ea7dc48cecb3765ddb9477",
       "status": "partial",
       "symbols": []
@@ -1884,7 +1884,7 @@
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_capture.py",
-      "scope": "Resources, assigned input bytes, canonical hashes and Git pins. The Go scoped integration broker also binds original versioned documentation content and retains bounded historical proof. Policy-specific bindings remain.",
+      "scope": "Resources, assigned input bytes, canonical hashes and Git pins. The Go scoped integration broker also binds original versioned documentation content and retains bounded historical proof. Standalone assignments revalidate live policy, resources and selected behavior.",
       "source_sha256": "87e7178f21cf1713250ddc47484f3206c9c893a20b2eea3ca42c7de807403512",
       "status": "partial",
       "symbols": [
@@ -1969,7 +1969,7 @@
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_runtime.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Ordinary managed definitions reopen by key. Specialized task descriptors remain open.",
+      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Saved task, skill, hook, completion and finalizer definitions reopen by key.",
       "source_sha256": "11f39602f3bccf11ff99ec1a09878d9f27a4ed321d19734b07e721c6a88f9c04",
       "status": "partial",
       "symbols": [
@@ -1989,7 +1989,7 @@
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_storage.py",
-      "scope": "Contract-v2 manifest, immutable original reports, claims, terminal outcomes and spending evidence. Required generated checklist evidence, bounded completion-only managed recovery and explicit targeted semantic reassessment with retained allowances. Full legacy checklist formats and full workflow reassessment remain.",
+      "scope": "Contract-v2 manifest, immutable original reports, claims, terminal outcomes and spending evidence. Required generated checklist evidence, bounded completion-only managed recovery and explicit targeted semantic reassessment with retained allowances. Historical task checklists retain exact primary and supplemental response references.",
       "source_sha256": "4d7fc60f20c5d7bbafef7bf31f3a92eae1a060cef7019e195531702f2812ed7e",
       "status": "partial",
       "symbols": [
@@ -1998,6 +1998,9 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestTaskOccurrenceRecovery",
+        "internal/tasks.TestTaskSkillOccurrenceDefaultsAndBudget",
+        "internal/tasks.TestTaskRepeatedReviewerClaims",
         "internal/tasks.TestManagedV2Fixture",
         "internal/tasks.TestSavedTaskResume",
         "internal/tasks.TestManagedChecklistOnlyRefresh",
@@ -2009,12 +2012,13 @@
         "internal/tasks/workflow.go",
         "internal/tasks/results.go",
         "internal/tasks/definitions.go",
-        "internal/tasks/explain.go"
+        "internal/tasks/explain.go",
+        "internal/tasks/occurrences.go"
       ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/tasks.py",
-      "scope": "Retained task status, results, active native bindings, progress pagination and workflow retries. Ordinary task definition preparation, resume, hashed changes and pinned v2 fixture reuse. Specialized workflow descriptors remain open.",
+      "scope": "Retained task status, results, active native bindings, progress pagination and workflow retries. Ordinary task definition preparation, resume, hashed changes and pinned v2 fixture reuse. Occurrence-specific recovery for hooks, finalizers, completion and configured skill tasks. Alternatives and nested reviewer composition have separate controllers.",
       "source_sha256": "fc123bb565bd57ee1004424582b26e4c4b149fdeedbf4fc20ada731b1fb674e0",
       "status": "partial",
       "symbols": [
@@ -2176,15 +2180,18 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestSavedTaskResume",
         "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
       ],
       "goImplementation": [
-        "internal/tasks/workflow.go"
+        "internal/tasks/definitions.go",
+        "internal/tasks/results.go",
+        "internal/tasks/allowance.go"
       ],
       "issue": 256,
       "kind": "entrypoint",
       "path": "scripts/dk.py",
-      "scope": "Durable workflow control, reopen and retry limits. Upstream command coverage remains incomplete.",
+      "scope": "Task preparation, finish, recovery, continuation, reassessment, inspection and progress via Go CLI. Other command families tracked separately.",
       "source_sha256": "90fdac2bc060b4c1678714bbe2e4114621d957f3f4494e966d3cb1c6f9dff716",
       "status": "partial",
       "symbols": [

@@ -422,22 +422,27 @@ func TestTaskPrepareAndResumeCLI(t *testing.T) {
 		return result
 	}
 	definition := value.Map{"skill_identity": "example:inspect", "resources": value.Map{"input": resource}, "responsibility": "inspect", "assigned_instructions": "Read input", "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "governing_inputs_complete": true}
-	prepared := call("prepare", value.Map{"tasks": []any{value.Map{"definition": definition}}, "run": "run", "cycle": "one"})
+	request := value.Map{"tasks": []any{value.Map{"definition": definition}}, "run": "run", "cycle": "one"}
+	prepared := call("prepare", request, "--compact")
 	row := value.Obj(value.List(prepared["tasks"])[0])
 	key := value.String(row["key"])
 	id := value.String(value.Obj(row["claim"])["id"])
 	if got := call("saved-spec", value.Map{}, "--task-key", key); !value.Equal(got, row["assignment"]) {
 		t.Fatal(got)
 	}
-	pending := call("record", value.Map{"complete": true}, "--task-key", key, "--claim", id, "--original", input)
-	if pending["action"] != "recheck" {
+	pending := call("finish", value.Map{"complete": true}, "--task-key", key, "--claim", id, "--original", input)
+	if pending["action"] != "recheck" || !value.Equal(pending["assignment"], row["assignment"]) {
 		t.Fatal(pending)
 	}
 	items := []any{}
 	for _, raw := range value.List(value.Obj(pending["checklist"])["items"]) {
 		items = append(items, value.Map{"id": value.Obj(raw)["id"], "status": "completed", "evidence": []any{resource}})
 	}
-	call("check", value.Map{"complete": true, "checklist": items}, "--task-key", key, "--claim", id, "--round", value.String(pending["round"]), "--original", input)
+	compact := call("prepare", request, "--compact")
+	if current := value.Obj(value.List(compact["tasks"])[0]); current["assignment"] != nil || current["round"] != pending["round"] {
+		t.Fatal(current)
+	}
+	call("finish", value.Map{"complete": true, "checklist": items}, "--task-key", key, "--claim", id, "--round", value.String(pending["round"]), "--original", input)
 	resumed := call("resume", value.Map{"keys": []any{key}}, "--run", "run")
 	if got := value.Obj(value.List(resumed["tasks"])[0]); got["reusable"] != true {
 		t.Fatal(got)

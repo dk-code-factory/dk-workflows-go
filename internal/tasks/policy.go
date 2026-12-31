@@ -159,27 +159,15 @@ func validateSkillOptions(loader config.Loader, spec value.Map, repo string) err
 }
 
 func selectedOccurrence(plan any, index any) (any, error) {
-	n := value.Int(index)
-	if !value.Equal(n, index) || n < 0 {
-		return nil, errors.New("nonnegative selection index required")
-	}
-	if _, err := config.Groups(plan); err != nil {
+	calls, err := flatCalls(plan)
+	if err != nil {
 		return nil, err
 	}
-	for _, raw := range value.List(plan) {
-		group := value.List(raw)
-		if group == nil {
-			group = value.List(value.Obj(raw)["parallel"])
-		}
-		if group == nil {
-			group = []any{raw}
-		}
-		if n < len(group) {
-			return group[n], nil
-		}
-		n -= len(group)
+	n := value.Int(index)
+	if !value.Equal(n, index) || n < 0 || n >= len(calls) {
+		return nil, errors.New("invalid task position in selected plan")
 	}
-	return nil, errors.New("selected task position no longer exists")
+	return calls[n], nil
 }
 
 func validateSkillSelection(loader config.Loader, spec value.Map, repo string) error {
@@ -237,6 +225,9 @@ func validateSkillSelection(loader config.Loader, spec value.Map, repo string) e
 		current := value.Obj(owner.Options[field])
 		if current == nil {
 			current = value.Map{}
+		}
+		if !value.Equal(binding["owner_"+field], options["process_"+field]) {
+			return errors.New("execution policy differs from selected skill owner")
 		}
 		if field == "permissions" && sameTaskPermissions(current, binding["owner_permissions"]) {
 			continue

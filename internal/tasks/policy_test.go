@@ -135,12 +135,21 @@ func TestTaskSkillSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec["options"] = value.Map{"configured": actual.Options, "invocation": call}
+	spec["options"] = value.Map{"configured": actual.Options, "invocation": call, "process_limits": configured.Options["limits"], "process_permissions": configured.Options["permissions"]}
 	spec["skill_options_configuration"] = value.Map{"skill": skill, "repository": repo, "upstream": nil, "options": call["options"], "call": raw}
 	selection := value.Map{"skill": owner, "repository": repo, "upstream": nil, "kind": "tasks", "options": value.Map{}, "index": 0, "owner_limits": configured.Options["limits"], "owner_permissions": configured.Options["permissions"]}
 	spec["skill_configuration"] = selection
 	if _, err = CaptureSpec(ctx, spec); err != nil {
 		t.Fatal(err)
+	}
+	for _, field := range []string{"process_limits", "process_permissions"} {
+		options := value.Obj(spec["options"])
+		old := options[field]
+		delete(options, field)
+		if _, err = CaptureSpec(ctx, spec); err == nil {
+			t.Fatal("allowed execution to drop", field)
+		}
+		options[field] = old
 	}
 	for _, change := range []value.Map{{"index": -1}, {"index": 1}, {"owner_permissions": value.Map{}}, {"owner_limits": value.Map{}}, {"repository": "github.com/other/r"}} {
 		changed := value.Clone(selection).(value.Map)

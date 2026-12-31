@@ -138,12 +138,13 @@ func (s *Store) Invalidate(ctx context.Context, keys []string, reason, recoverID
 			seen[key] = true
 			components := value.Obj(entry["components"])
 			resources := value.Obj(value.Obj(components["skill"])["resources"])
-			managed := resources["go_runtime"] != nil || components["go_external_review"] != nil || entry["managed"] != nil
-			checks := entry["checklist"] != nil || value.Obj(entry["claim"])["go_checklist"] != nil || entry["go_completion"] != nil
+			claim := value.Obj(entry["claim"])
+			activeHook := claim != nil && claim["hook_phase"] != nil && taskKind(value.Obj(entry["managed"])) == "hook"
+			managed := resources["go_runtime"] != nil || components["go_external_review"] != nil || entry["managed"] != nil && !activeHook
+			checks := entry["checklist"] != nil && !activeHook || claim["go_checklist"] != nil || entry["go_completion"] != nil
 			if managed || checks || fixStage(Capture{Components: components}) != "" || entry["go_source_edits"] != nil || entry["go_reviewer_phase"] != nil {
 				return errors.New("controller-owned task requires managed recovery")
 			}
-			claim := value.Obj(entry["claim"])
 			if claim != nil && claim["id"] != recoverID || claim == nil && recoverID != "" {
 				return errors.New("recovery id must match the active claim")
 			}
@@ -158,6 +159,14 @@ func (s *Store) Invalidate(ctx context.Context, keys []string, reason, recoverID
 				}
 				attempts := value.List(entry["attempts"])
 				last := value.Obj(attempts[len(attempts)-1])
+				if activeHook {
+					gate := value.Obj(entry["checklist"])
+					if gate == nil || gate["fingerprint"] != claim["fingerprint"] || gate["outcome"] != nil || len(value.List(gate["rounds"])) > 0 {
+						return errors.New("hook primary checklist changed")
+					}
+					last["checklist"] = gate
+					delete(entry, "checklist")
+				}
 				last["status"], last["finished"], last["recovery"] = "interrupted", now, reason
 				delete(entry, "claim")
 			}

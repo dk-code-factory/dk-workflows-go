@@ -261,3 +261,46 @@ inputs. An active claim retains its original definition.
 Resume is read-only. A missing input blocks only the corresponding row.
 Use `--explain` on resume or inspect to see reuse blockers and a comparison
 of content identities without the original instruction text.
+
+### Configured assignments
+
+Prepare one kind of assignment per request. A `skill` descriptor selects a
+fully qualified owner in `skill`, one of `tasks`, `reviewers` or `finalizers`
+in `selection`, and a zero-based `index` in the flattened plan. The
+definition's skill identity must match the selected runner. Identical
+reviewers at different positions receive independent claims.
+
+A `hook` descriptor selects its phase and index. Prepare one hook at a time
+with its original run and cycle. A `finalizer` descriptor selects an index
+or a unique skill name in `finalizer`. A `completion` descriptor selects the
+fix coordinator's completion plan, including an explicitly empty list.
+Hooks, finalizers and completion tasks keep the original run without
+spending another review cycle. These operations prepare assignments only.
+They grant no permission to publish or change a repository.
+
+Use `--compact` on prepare to return the full assignment only for new
+invocations. For a saved task, `task finish` records either the primary
+response or a reserved follow-up when `--round` is supplied.
+
+```sh
+dk-workflows task finish --repository "$repo" --pr "$pr" --task-key "$key" \
+  --claim "$claim" --input report.json --original original.txt
+dk-workflows task finish --repository "$repo" --pr "$pr" --task-key "$key" \
+  --claim "$claim" --round "$round" --input check.json --original check.txt --compact
+```
+
+Standalone preparation supports ordinary and directly selected assignments.
+Specialized alternatives and nested reviewer workflows require their own
+controllers and cannot be submitted as ordinary occurrence selectors.
+
+If a hook's configuration changes during execution, the old spec may no
+longer pass live validation. After stopping the worker and inspecting its
+effects, use the subject and task key to retire the exact active claim.
+Then reconcile the observed snapshot with the new phase before preparing
+the hook again. A completed checklist cannot be reset through this path.
+
+```sh
+dk-workflows task invalidate --repository "$repo" --pr "$pr" --task-key "$key" \
+  --recover "$claim" --input reason.json
+dk-workflows task reconcile-hooks --repository "$repo" --pr "$pr" --input change.json
+```

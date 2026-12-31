@@ -115,6 +115,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
 	reuseContract := flags.String("reuse-contract", "", "assert pinned external runtime/profile/plugins/backend/tools/callback inputs by version or digest; empty disables run reuse")
+	compact := flags.Bool("compact", false, "omit repeated task assignments and expanded findings")
 	explain := flags.Bool("explain", false, "explain task reuse blockers with hashed input changes")
 	progressPath := flags.String("progress", "", "progress JSON file to retain with the primary report")
 	after := flags.Int("after", 0, "progress offset")
@@ -425,6 +426,30 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		ctx = tasks.WithTaskPolicy(ctx, loader, *directory)
 		var spec value.Map
 		var e error
+		if *specPath == "" && (sub == "continue" || sub == "invalidate" || sub == "reconcile-hooks") {
+			store, err := taskStore(loc, *repo, *pr, *directory)
+			if err != nil {
+				return err
+			}
+			request, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			var result value.Map
+			switch sub {
+			case "continue":
+				result, err = store.ContinueRun(ctx, *run, request)
+			case "invalidate":
+				err = store.Invalidate(ctx, []string{*taskKey}, value.String(request["reason"]), *recoverID)
+				result = value.Map{"invalidated": []any{*taskKey}}
+			case "reconcile-hooks":
+				result, err = store.ReconcileHooks(ctx, value.Obj(request["phase"]), value.String(request["expected"]), value.String(request["reason"]))
+			}
+			if err != nil {
+				return err
+			}
+			return emit(out, result)
+		}
 		switch sub {
 		case "original", "check-original", "progress", "result", "status", "prepare", "resume", "saved-spec":
 			store, err := taskStore(loc, *repo, *pr, *directory)
@@ -449,6 +474,18 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				switch sub {
 				case "prepare":
 					result, err = store.PrepareTasks(ctx, request)
+					if err == nil && *compact {
+						for _, raw := range value.List(result["tasks"]) {
+							row := value.Obj(raw)
+							if row["action"] != "invoke" {
+								delete(row, "assignment")
+							}
+							if findings := value.List(row["findings"]); findings != nil {
+								row["finding_count"] = len(findings)
+								delete(row, "findings")
+							}
+						}
+					}
 				case "resume":
 					if raw, exists := request["keys"]; exists && value.List(raw) == nil {
 						return errors.New("task keys array required")
@@ -610,7 +647,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 			return emit(out, started)
-		case "record", "check":
+		case "record", "check", "finish":
 			report, e := read(*inputPath)
 			if e != nil {
 				return e
@@ -619,13 +656,25 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e != nil {
 				return e
 			}
-			if sub == "check" {
-				if *evidencePath != "" {
-					return errors.New("checklist responses cannot replace primary native evidence")
+			if sub == "finish" && (*taskKey == "" || *specPath != "") {
+				return errors.New("finish requires a saved task key")
+			}
+			explicitStatus := false
+			flags.Visit(func(f *flag.Flag) {
+				if f.Name == "status" {
+					explicitStatus = true
+				}
+			})
+			if sub == "check" || sub == "finish" && *round != "" {
+				if *progressPath != "" || *evidencePath != "" || explicitStatus {
+					return errors.New("checklist responses cannot change primary status, progress or evidence")
 				}
 				reply, err := s.SubmitChecklist(ctx, c, *claim, *round, original, report)
 				if err != nil {
 					return err
+				}
+				if sub == "finish" && !*compact && reply["action"] == "recheck" {
+					reply["assignment"] = spec
 				}
 				return emit(out, reply)
 			}
@@ -650,13 +699,20 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 					return errors.New("non-null progress required")
 				}
 			}
-			finished, e := s.FinishWithProgress(ctx, c, *claim, original, report, *status, evidence, progress)
+			terminal := *status
+			if sub == "finish" && report["complete"] == false && !explicitStatus {
+				terminal = "incomplete"
+			}
+			finished, e := s.FinishWithProgress(ctx, c, *claim, original, report, terminal, evidence, progress)
 			if e != nil {
 				return e
 			}
+			if sub == "finish" && !*compact && finished["action"] == "recheck" {
+				finished["assignment"] = spec
+			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: prepare|resume|saved-spec|bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: prepare|finish|resume|saved-spec|bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo
