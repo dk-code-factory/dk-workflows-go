@@ -30,7 +30,11 @@ func TestDomainBatchAdapters(t *testing.T) {
 			}
 			var set, reset []any
 			for _, domain := range settingsDomains {
-				set = append(set, value.Map{"domain": domain, "action": "set", "scope": scope, "value": fixture[domain]})
+				if domain == "ci-exceptions" {
+					set = append(set, value.Map{"domain": domain, "scope": scope, "action": "add", "value": value.Map{"kind": "pipeline", "workflow": ".github/workflows/test.yml", "job": nil, "test": nil, "signature": nil, "reason": "Explicit exception."}})
+				} else {
+					set = append(set, value.Map{"domain": domain, "action": "set", "scope": scope, "value": fixture[domain]})
+				}
 				reset = append(reset, value.Map{"domain": domain, "action": "reset", "scope": scope})
 			}
 			apply := func(id string, ops []any) {

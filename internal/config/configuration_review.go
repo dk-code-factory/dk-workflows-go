@@ -24,6 +24,12 @@ func logicalSettings(domain string, v any) value.Map {
 	switch domain {
 	case "completion":
 		return value.Map{"prompt": v}
+	case "ci-exceptions":
+		entries := value.Map{}
+		for _, raw := range value.List(value.Obj(v)["entries"]) {
+			entries[value.String(value.Obj(raw)["id"])] = raw
+		}
+		return entries
 	case "pr-size":
 		return value.Obj(value.Obj(v)["pr_size"])
 	}
@@ -98,7 +104,7 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 		}
 		old := value.Obj(before[i])["value"]
 		var next any
-		if domain == "pr-size" {
+		if domain == "pr-size" || domain == "ci-exceptions" {
 			var data []byte
 			if old != nil {
 				data, _ = value.Canonical(old)

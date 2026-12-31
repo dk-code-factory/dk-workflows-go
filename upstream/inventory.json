@@ -265,18 +265,21 @@
         "internal/workflow.TestConfigurationApprovalAcrossRestart",
         "internal/config.TestDomainBatchAdapters",
         "internal/config.TestDomainBatchInterruptedRecovery",
-        "internal/config.TestDomainBatchSparseWorkflowHistory"
+        "internal/config.TestDomainBatchSparseWorkflowHistory",
+        "internal/config.TestCIExceptionSettings",
+        "internal/config.TestCIExceptionValidation"
       ],
       "goImplementation": [
         "internal/config/proposal.go",
         "internal/config/reset.go",
         "internal/config/domains.go",
-        "internal/config/batch.go"
+        "internal/config/batch.go",
+        "internal/config/ci_exceptions.go"
       ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_adapters.py",
-      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy and PR size with checked recovery. CI and partition adapters remain.",
+      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy, PR size and CI exceptions with checked recovery. PR partition and fork contexts remain.",
       "source_sha256": "cdef68f802b3bfa38e28edb59bb6c119eb8f8938d33fe8cefbfe68f3b3bdd612",
       "status": "partial",
       "symbols": [
@@ -805,17 +808,20 @@
         "internal/config.TestExistingScopesPrecedenceAndEmptyPlan",
         "internal/config.TestDomainBatchAdapters",
         "internal/config.TestDomainBatchInterruptedRecovery",
-        "internal/config.TestDomainBatchSparseWorkflowHistory"
+        "internal/config.TestDomainBatchSparseWorkflowHistory",
+        "internal/config.TestCIExceptionSettings",
+        "internal/config.TestCIExceptionValidation"
       ],
       "goImplementation": [
         "internal/config/config.go",
         "internal/config/domains.go",
-        "internal/config/batch.go"
+        "internal/config/batch.go",
+        "internal/config/ci_exceptions.go"
       ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/settings.py",
-      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy and PR size with checked recovery. CI and partition adapters remain.",
+      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy, PR size and CI exceptions with checked recovery. PR partition and fork contexts remain.",
       "source_sha256": "c8f648b904e27a8a9a0182aa739ab7ceca770687afb67af843c439fb9d11f26b",
       "status": "partial",
       "symbols": [
@@ -865,12 +871,19 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/config.TestCIExceptionSettings",
+        "internal/config.TestCIExceptionValidation"
+      ],
+      "goImplementation": [
+        "internal/config/ci_exceptions.go"
+      ],
       "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/ci_exceptions.py",
-      "scope": "Verify exception scope, retention and expiry.",
+      "scope": "User and repository settings for CI exceptions. Live selection, matching and evidence remain.",
       "source_sha256": "c0201f3bcdc4a23f906358817605f4fdabb0def515a286f65d71ee2813764b95",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "data_root",
         "config_path",

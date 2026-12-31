@@ -16,7 +16,7 @@ import (
 // every owned store must be valid in the projected layout, including untouched ones.
 func (u upgradeSession) upgradeInventory(projected map[string][]byte) error {
 	for _, domain := range settingsDomains {
-		for _, owner := range unique([]string{"", u.Repository, u.Upstream}) {
+		for _, owner := range domainOwners(domain, u.Repository, u.Upstream) {
 			path, err := u.domainPath(domain, owner)
 			if err != nil {
 				return err
