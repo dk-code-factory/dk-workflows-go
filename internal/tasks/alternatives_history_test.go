@@ -1,0 +1,119 @@
+package tasks
+
+import (
+	"os"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func TestAlternativeRoutes(t *testing.T) {
+	t.Parallel()
+	binding := value.Map{"sha256": "request"}
+	entry := func(owner, kind, stage string, request value.Map) value.Map {
+		return value.Map{"managed": value.Map{"kind": kind, "stage": stage, "skill": owner}, "claim": value.Map{"id": "active"}, "components": value.Map{"inputs": value.Map{"architecture_request": request}}}
+	}
+	entries := value.Map{"a": entry("review", "architecture", "assessment", binding), "b": entry("fix", "assessed-alternatives", "assessment", nil)}
+	check := func(owner string, request value.Map, include bool, want string) {
+		t.Helper()
+		got := alternativeRoute(entries, owner, request, include)
+		if value.String(got["owner"]) != want || want == "review" && got["kind"] != "alternatives" {
+			t.Fatal(got)
+		}
+	}
+	check("fix", nil, true, "review")
+	check("fix", nil, false, "")
+	entries["c"] = entry("review", "alternatives", "selection", binding)
+	check("fix", nil, false, "review")
+	entries["d"] = entry("fix", "assessed-alternatives", "inventory", nil)
+	check("review", nil, true, "fix")
+	check("fix", binding, true, "review")
+	check("review", value.Map{"sha256": "other"}, true, "")
+	entries["e"] = entry("manual", "assessed-alternatives", "comparison", nil)
+	check("manual", nil, true, "manual")
+}
+
+func TestAlternativeHistoryAcrossRestart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, spec, _ := testStore(t)
+	value.Obj(spec["task"])["id"] = "architecture-selection-review"
+	spec["native_review"] = value.Map{"schema": 2, "required": true, "skill_version": "1", "passes": []any{}}
+	spec["checklist"] = value.Map{"required": true}
+	spec["options"] = value.Map{"architecture": value.Map{"stage": "selection"}}
+	c, err := CaptureSpec(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := s.Start(ctx, c, StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := checklistReport(true)
+	items := []any{}
+	for _, raw := range value.List(c.TaskContract["items"]) {
+		items = append(items, value.Map{"id": value.Obj(raw)["id"], "status": "completed", "evidence": []any{"original"}})
+	}
+	report["checklist"] = items
+	report["choice"] = "keep"
+	claim := value.Obj(start["claim"])
+	observed, err := NativeBinding(c.Components, claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed["availability"], observed["inventory_complete"], observed["passes"] = "available", true, []any{}
+	observed["invocation"] = value.Map{"handle": "original-worker", "state": "completed", "output_sha256": value.Hash([]byte("original")), "receipt": "terminal"}
+	proof, err := value.Canonical(observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.FinishNative(ctx, c, value.String(claim["id"]), []byte("original"), report, "complete", proof); err != nil {
+		t.Fatal(err)
+	}
+	mutate := func(fn func(value.Map)) {
+		t.Helper()
+		if err := s.transaction(ctx, func(m value.Map) error { fn(value.Obj(value.Obj(m["entries"])[c.Key])); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mutate(func(e value.Map) {
+		e["managed"] = value.Map{"kind": "architecture", "stage": "selection", "definition": value.Map{"git": value.Map{"head": "untrusted"}, "checklist": value.Map{"max_checks": 8}}}
+	})
+	if err = os.Remove(value.String(value.Obj(value.Obj(spec["skill"])["resources"])["resource"])); err != nil {
+		t.Fatal(err)
+	}
+	s = &Store{s.Root, s.Subject}
+	prior, err := os.ReadFile(s.Manifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AlternativeHistory(c.Key, "")
+	if err != nil || value.Obj(got["report"])["choice"] != "keep" || got["current_alignment_required"] != true || got["native_handle"] != "original-worker" || value.Obj(got["commits"])["head"] != nil {
+		t.Fatal(got, err)
+	}
+	route, err := s.AlternativeHistory("", "")
+	if err != nil || value.Obj(route["route"])["kind"] != "alternatives" {
+		t.Fatal(route, err)
+	}
+	after, err := os.ReadFile(s.Manifest())
+	if err != nil || string(prior) != string(after) {
+		t.Fatal("history mutated state", err)
+	}
+	reject := func() {
+		t.Helper()
+		if _, err := s.AlternativeHistory(c.Key, ""); err == nil {
+			t.Fatal("accepted damaged history")
+		}
+	}
+	mutate(func(e value.Map) { value.Obj(e["managed"])["stage"] = "alignment" })
+	reject()
+	mutate(func(e value.Map) { value.Obj(e["managed"])["stage"] = "selection"; e["invalidated"] = "stale" })
+	reject()
+	mutate(func(e value.Map) { delete(e, "invalidated"); value.Obj(e["checklist"])["outcome"] = "best_effort" })
+	reject()
+	mutate(func(e value.Map) { value.Obj(e["checklist"])["outcome"] = "complete" })
+	if err = os.Remove(value.String(got["reference"])); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+}
