@@ -53,7 +53,7 @@ func (r *Runtime) partitionContext(ctx context.Context, opts value.Map) (value.M
 	if err := pin.Check(github.LifecyclePin{Pull: fresh}, true, true, true); err != nil || p.Title != fresh.Title || p.Body != fresh.Body || p.AuthorID != fresh.AuthorID {
 		return nil, errors.Join(err, errors.New("partition source changed"))
 	}
-	result := value.Map{"pr": r.PR, "head": p.Head, "target": p.BaseTip, "base": p.BaseRef, "branch": p.HeadRef, "repository": p.HeadRepository, "author": p.AuthorID, "title": p.Title, "body": p.Body, "default": def, "series": series, "discussion": discussion, "added_lines": added, "threshold_reached": added >= value.Int(settings.Options["added_lines_threshold"]), "options": settings.Options, "saved": saved}
+	result := value.Map{"pr": r.PR, "head": p.Head, "target": p.BaseTip, "base": p.BaseRef, "base_sha": p.Base, "draft": p.Draft, "branch": p.HeadRef, "repository": p.HeadRepository, "author": p.AuthorID, "title": p.Title, "body": p.Body, "default": def, "series": series, "discussion": discussion, "added_lines": added, "threshold_reached": added >= value.Int(settings.Options["added_lines_threshold"]), "options": settings.Options, "saved": saved}
 	result["context"] = value.MustDigest(result)
 	return result, nil
 }
@@ -114,7 +114,20 @@ func (r *Runtime) Partition(ctx context.Context, opts, proposal value.Map) (valu
 	if err != nil {
 		return nil, err
 	}
+	rules, policy, err := r.commitSettings()
+	if err != nil {
+		return nil, err
+	}
+	report["commit_policy"] = policy
 	for i, item := range parts {
+		boundary := value.Obj(value.List(proof["boundaries"])[i])
+		from := value.String(boundary["target"])
+		if lease := value.String(boundary["lease"]); lease != "" {
+			from = lease
+		}
+		if _, err := gitstate.ValidateCommitSeries(ctx, r.Directory, from, value.String(boundary["head"]), rules); err != nil {
+			return nil, err
+		}
 		row := value.Obj(item)
 		if !value.Text(row["reason"]) || !value.Text(row["validation"]) || !value.Text(row["ownership"]) {
 			return nil, errors.New("each boundary needs a reason, ownership and validation evidence")
@@ -133,4 +146,47 @@ func (r *Runtime) Partition(ctx context.Context, opts, proposal value.Map) (valu
 	report["action_id"], report["proof"], report["parts"], report["behavior"] = action, proof, parts, proposal["behavior"]
 	report["digest"] = value.MustDigest(report)
 	return report, nil
+}
+
+func (r *Runtime) PreparePartition(ctx context.Context, opts, input value.Map) (value.Map, error) {
+	snapshot, err := r.partitionContext(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	mode, err := partitionMode(snapshot, input)
+	if err != nil || mode == "retain" {
+		return nil, errors.Join(err, errors.New("enabled split required"))
+	}
+	rules, _, err := r.commitSettings()
+	if err != nil {
+		return nil, err
+	}
+	parts, err := gitstate.PreparePartition(ctx, r.Directory, value.String(snapshot["target"]), value.String(snapshot["head"]), value.String(snapshot["branch"]), value.String(snapshot["base"]), value.List(input["parts"]), rules)
+	if err != nil {
+		return nil, err
+	}
+	return value.Merge(input, value.Map{"parts": parts}), nil
+}
+
+func bindPartition(request Request) Request {
+	snapshot := value.Obj(request.Inputs["pr_partition"])
+	request.Invocation.Instructions += " Read inputs.pr_partition and the current scope. Return partition with context, behavior (retain, split_related or evacuate_unrelated), reason and application of any saved instructions. For a split give ordered parts with branch, base, paths, message, reason, ownership and a validation plan for each. Include a draft title and body linking to the original PR on each new branch. End with retained work on the original branch. This is an assessment only. Never claim publication or test execution."
+	prior := request.Validate
+	request.Validate = func(report value.Map) error {
+		if prior != nil {
+			if err := prior(report); err != nil {
+				return err
+			}
+		}
+		proposal := value.Obj(report["partition"])
+		mode, err := partitionMode(snapshot, proposal)
+		if err != nil {
+			return err
+		}
+		if mode != "retain" && len(value.List(proposal["parts"])) < 2 {
+			return errors.New("partition recommendation needs independent boundaries")
+		}
+		return nil
+	}
+	return request
 }

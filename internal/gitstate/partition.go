@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -105,4 +108,89 @@ func VerifyPartition(ctx context.Context, dir, target, head, source, base string
 		return nil, errors.New("partition omits original changes")
 	}
 	return value.Map{"head": head, "target": target, "tree": original, "boundaries": boundaries}, nil
+}
+
+// PreparePartition writes only unreferenced objects. Keep the checkout HEAD,
+// worktree and index intact, including staged changes made by another writer.
+func PreparePartition(ctx context.Context, dir, target, head, source, base string, parts []any, rules CommitRules) ([]any, error) {
+	if len(parts) < 2 || !oid.MatchString(target) || !oid.MatchString(head) {
+		return nil, errors.New("exact partition heads and boundaries required")
+	}
+	if err := workspaceEnvironment(); err != nil {
+		return nil, err
+	}
+	series, err := InspectSeries(ctx, dir, target, head)
+	if err != nil {
+		return nil, err
+	}
+	var author value.Map
+	for _, raw := range value.List(series["commits"]) {
+		commit := value.Obj(raw)
+		who := value.Obj(commit["author"])
+		if author != nil && (who["name"] != author["name"] || who["email"] != author["email"]) || len(commitTrailers(value.String(commit["message"]))) > 0 {
+			return nil, errors.New("prepare attributed commits separately for multiple authors or original trailers")
+		}
+		author = who
+	}
+	files, err := integrationTree(ctx, dir, head)
+	if err != nil {
+		return nil, err
+	}
+	original, err := integrationTree(ctx, dir, target)
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "partition-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	tips := map[string]string{base: target}
+	result := []any{}
+	for i, raw := range parts {
+		row := value.Merge(value.Obj(raw), value.Map{})
+		branch, parent := value.String(row["branch"]), value.String(row["base"])
+		last := i == len(parts)-1
+		if branch == "" || tips[branch] != "" || tips[parent] == "" || last != (branch == source) || last && parent != base || row["head"] != nil {
+			return nil, errors.New("invalid partition order or preexisting commit")
+		}
+		msg := value.String(row["message"])
+		if err := rules.Message(msg); err != nil {
+			return nil, err
+		}
+		selected := map[string]IntegrationFile{}
+		for _, rawPath := range value.List(row["paths"]) {
+			path := value.String(rawPath)
+			if !safeWorkspacePath(path) || files[path] == original[path] {
+				return nil, errors.New("expected a changed path")
+			}
+			if _, dup := selected[path]; dup {
+				return nil, errors.New("duplicate partition path")
+			}
+			selected[path] = files[path]
+		}
+		if len(selected) == 0 {
+			return nil, errors.New("empty partition")
+		}
+		tree, err := integrationIndexTree(ctx, dir, filepath.Join(tmp, fmt.Sprintf("index-%d", i)), tips[parent], selected)
+		if err != nil {
+			return nil, err
+		}
+		from := tips[parent]
+		if last {
+			from = head
+		}
+		commit, err := tasks.ControllerCommitTree(ctx, dir, tree, from, msg, author)
+		if err != nil {
+			return nil, err
+		}
+		tips[branch], row["head"] = commit, commit
+		delete(row, "paths")
+		delete(row, "message")
+		result = append(result, row)
+	}
+	if _, err := VerifyPartition(ctx, dir, target, head, source, base, result); err != nil {
+		return nil, err
+	}
+	return result, nil
 }

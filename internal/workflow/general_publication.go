@@ -24,6 +24,11 @@ func explicitPublicationPayload(pr string, raw value.Map) (string, error) {
 	kind := value.String(raw["kind"])
 	var specific []string
 	switch kind {
+	case "partition-pr":
+		specific = []string{"proposal", "plan_digest", "authorize_partition"}
+		if raw["authorize_partition"] != true || value.Obj(raw["proposal"]) == nil || !value.Text(raw["plan_digest"]) {
+			return "", errors.New("partition requires explicit approval of a concrete plan")
+		}
 	case "edit-pr":
 		specific = []string{"fields", "description_context"}
 		if d, ok := raw["description_context"]; ok && !value.Text(d) {
@@ -108,6 +113,9 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 	journal, err := publication.New(r.Locations, r.Directory)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
+	}
+	if kind == "partition-pr" {
+		return r.publishPartition(ctx, request, raw, journal)
 	}
 	authority := value.Map{"run": request.ID, "intent": value.MustDigest(raw)}
 	adapter := publication.GitHubPublisher{API: r.API, ReplyJournal: &journal}
@@ -317,7 +325,7 @@ func (r *Runtime) checkPublicationAction(ctx context.Context, request Request, a
 	for _, raw := range value.List(approved["comments"]) {
 		action.Paths = append(action.Paths, value.String(value.Obj(raw)["path"]))
 	}
-	if approved["kind"] == "merge-pr" && (request.DecisionPolicies != nil || request.development != nil) {
+	if (approved["kind"] == "merge-pr" || approved["kind"] == "partition-pr") && (request.DecisionPolicies != nil || request.development != nil) {
 		changes, err := gitstate.MergePublicationChanges(ctx, r.Directory, value.String(approved["target"]), value.String(approved["head"]))
 		if err != nil {
 			return err

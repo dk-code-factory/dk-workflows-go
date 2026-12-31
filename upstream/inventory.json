@@ -1308,6 +1308,8 @@
     },
     {
       "acceptanceTests": [
+        "internal/config.TestPartitionDecline",
+        "internal/config.TestPartitionRead",
         "internal/config.TestPartitionScopeAndHistory",
         "internal/config.TestPartitionInvalidTargets",
         "internal/config.TestPartitionUpgrade"
@@ -1318,7 +1320,7 @@
       "issue": 261,
       "kind": "runtime",
       "path": "runtime/shared/pr_partition_policy.py",
-      "scope": "PR policy settings, history validation and retained declines. Live partition decisions remain.",
+      "scope": "Validated current PR opt-outs, instructions, history and proposal declines.",
       "source_sha256": "81f467be71d8fcaf573bff1ab5275c42d93606f2d846150e7151f2b047b9dc3c",
       "status": "partial",
       "symbols": [
@@ -1339,7 +1341,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/gitstate.TestSeriesAndFinalDiffIgnoreCommitChurn"
+        "internal/gitstate.TestSeriesAndFinalDiffIgnoreCommitChurn",
+        "internal/workflow.TestPartitionPolicy"
       ],
       "goImplementation": [
         "internal/gitstate/series.go",
@@ -1348,7 +1351,7 @@
       "issue": 261,
       "kind": "runtime",
       "path": "runtime/shared/pr_size.py",
-      "scope": "Final-diff added-line counting and saved policy reads. Configuration writes and partition execution remain.",
+      "scope": "Final-diff added-line counting, saved settings, threshold and independent modes.",
       "source_sha256": "01a9948343f044c531d25db7cd93e3e9fafac5c531f3726cbdcfa750f2b86922",
       "status": "partial",
       "symbols": [
@@ -2929,12 +2932,22 @@
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/gitstate.TestPartitionTree",
+        "internal/workflow.TestPartitionPolicy",
+        "internal/workflow.TestPartitionPublication"
+      ],
       "defaults": "codex/skills/dk-pr-split/config.json",
+      "goImplementation": [
+        "internal/gitstate/partition.go",
+        "internal/workflow/partition.go",
+        "internal/workflow/partition_publication.go"
+      ],
       "issue": 261,
-      "scope": "Verify PR partition plans, thresholds and retained identities.",
+      "scope": "Disjoint whole-path plans, dependency and tree verification, explicit same-repository draft publication, leased source cleanup and restart. Validation notes are caller supplied.",
       "skill": "dk-workflows:dk-pr-split",
       "source_sha256": "0ea680f3feddc51b70e022c0fbfb4f28a6844c23cabf0c653c9e54546eb3a0ba",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "acceptanceTests": [

@@ -40,3 +40,53 @@ For an authorized standalone `edit-pr`, include `description_context` from
 the draft alongside the exact reviewed fields and revision pins. This
 detects title or body edits made between drafting and dispatch. Existing
 manual edit requests can still supply exact fields directly.
+
+## Split an existing PR
+
+Use `dk-workflows pr partition --pr URL --directory CHECKOUT` to inspect the
+published source, target, full series, discussion and saved policies. Keep
+the output private. The default size threshold is 1,000 added lines in the
+final diff. Splitting related work and moving unrelated work have separate
+modes. Per-PR opt-outs and individual declines apply independently.
+
+Supply `--input FILE` for a proposal. Include the returned `context`,
+a `reason`, and `behavior` set to `retain`, `split_related` or
+`evacuate_unrelated`. For conditional instructions, include `application`
+explaining their effect. For a split, supply `parts` in dependency order.
+Each entry names a `branch`, `base` branch and full `head` commit in the
+local object database. Include the boundary's `reason`, `ownership` and
+`validation` evidence. These are caller-supplied review notes. Review the
+actual test results before approving the plan.
+
+The native `dk-pr-split` assessment receives this snapshot and proposes
+boundaries. To build candidate commits, use `pr prepare-partition` with
+the same arguments and supply each part's `paths` and commit `message` in
+place of its `head`. The command writes unreferenced objects using a private
+index. Multiple authors or existing trailers require separately prepared
+commits. Test the returned commits, add the results to the proposal and
+run `pr partition` again to verify it.
+
+Prepare each new draft as a single commit based on the current default
+target or a preceding draft head. Include its exact `title` and `body`
+linking to the original PR. The last entry is the original branch with a
+single cleanup commit on top of the exact published head. The planner
+requires a current default target, complete history, and disjoint changes
+by path. It checks every changed blob and file mode. Overlapping paths
+require a different boundary. The plan grants no write permission.
+
+For direct publication, run the standalone publisher with an explicitly
+approved `partition-pr` payload containing the original `pr`, `head`,
+`base` SHA (`base_sha` in the snapshot), `target`, exact `proposal`,
+`plan_digest` from the plan's `digest` and `authorize_partition: true`.
+Plan with saved settings for this route. Only the authenticated author's
+own same-repository PR is supported. The publisher checks push and draft
+permissions, stores a recovery ref, creates new branches with absent-ref
+leases and verifies each draft before pushing the source cleanup under
+its original lease. Use the original run for recovery. A missing original
+write receipt stops progress even if a similar branch or PR exists.
+Request reviews on each resulting PR at its own published head.
+
+To decline only this proposal, use the configuration workflow's
+`pr-partition` domain at scope `pr` with action `decline`, the returned
+`action_id`, its `behavior`, the decision `reason` and the exact `source`.
+Repeating the same decision preserves one record.

@@ -131,3 +131,28 @@ func TestPartitionRead(t *testing.T) {
 		t.Fatal("changed history")
 	}
 }
+
+func TestPartitionDecline(t *testing.T) {
+	t.Parallel()
+	const repo = "github.com/o/r"
+	const pr = "https://github.com/o/r/pull/2"
+	l := loader(t)
+	op := value.Map{"scope": "pr", "domain": "pr-partition", "action": "decline", "action_id": "concrete", "behavior": "split_related", "reason": "Keep these changes together", "source": "user"}
+	for _, key := range []string{"first", "second"} {
+		admission, err := l.PrepareBatchForPR(key, "Decline one proposal", repo, "", pr, []any{op})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.Admit(t.Context(), admission); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, err := l.Partition(repo, "", pr)
+	if err != nil || len(value.List(current["declines"])) != 1 || value.Obj(current["policy"])["enabled"] != true {
+		t.Fatal(current, err)
+	}
+	delete(op, "source")
+	if _, err := l.PrepareBatchForPR("missing", "Missing source", repo, "", pr, []any{op}); err == nil {
+		t.Fatal("unsourced decline accepted")
+	}
+}

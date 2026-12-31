@@ -212,14 +212,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		r := workflow.Runtime{Engine: &workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream}, API: github.CLI{Host: u.Host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
 		if op == "pr" {
-			if sub != "approvers" {
-				return errors.New("pr requires approvers")
+			if sub != "approvers" && sub != "partition" && sub != "prepare-partition" {
+				return errors.New("pr requires approvers, partition or prepare-partition")
 			}
 			options, err := read(*optionsPath)
 			if err != nil {
 				return err
 			}
-			report, err := r.Approvers(ctx, *taskHead, options)
+			var report value.Map
+			if sub == "prepare-partition" {
+				report, err = r.PreparePartition(ctx, options, input)
+			} else if sub == "partition" {
+				report, err = r.Partition(ctx, options, input)
+			} else {
+				report, err = r.Approvers(ctx, *taskHead, options)
+			}
 			if report != nil {
 				if e := emit(out, report); e != nil {
 					return e

@@ -97,7 +97,7 @@ func (j Journal) Load(path string) (value.Map, error) {
 			return nil, errors.New("publication pre-dispatch stop evidence missing or changed")
 		}
 	}
-	if kind := request["kind"]; kind == "initial-push" || kind == "initial-draft" {
+	if kind := request["kind"]; nativePublication(kind) {
 		if raw, present := m["response"]; present && raw != nil {
 			ref := value.Obj(raw)
 			if len(ref) != 2 || !value.Equal(ref["native_result_version"], 1) || !value.Text(ref["digest"]) {
@@ -292,7 +292,7 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 	}
 	status := value.String(m["status"])
 	var nativeResponse any
-	if kind := value.Obj(m["request"])["kind"]; (kind == "initial-push" || kind == "initial-draft") && status != "prepared" {
+	if kind := value.Obj(m["request"])["kind"]; nativePublication(kind) && status != "prepared" {
 		result, err := j.nativeResult(path, m)
 		if err != nil {
 			return nil, &Diagnostic{"publication_uncertain", path, err}
@@ -365,7 +365,7 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 			}
 			return fail("publication_uncertain", "reconcile", e)
 		}
-		if kind := value.Obj(m["request"])["kind"]; (kind == "initial-push" || kind == "initial-draft") && m["original_receipt"] == nil {
+		if kind := value.Obj(m["request"])["kind"]; nativePublication(kind) && m["original_receipt"] == nil {
 			m["original_receipt"] = value.Map{"version": 1, "digest": value.MustDigest(observed), "receipt": observed}
 		}
 		m["receipt"] = observed
@@ -398,7 +398,7 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		}
 		return nil, &Diagnostic{"publication_not_ready", path, e}
 	}
-	if kind := value.Obj(m["request"])["kind"]; kind == "initial-push" || kind == "initial-draft" {
+	if kind := value.Obj(m["request"])["kind"]; nativePublication(kind) {
 		native, readErr := j.nativeResult(path, m)
 		if readErr != nil {
 			return nil, &Diagnostic{"publication_uncertain", path, errors.Join(e, readErr)}
@@ -424,4 +424,12 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return nil, &Diagnostic{"publication_uncertain", path, e}
 	}
 	return receipt(false)
+}
+
+func nativePublication(kind any) bool {
+	switch kind {
+	case "initial-push", "initial-draft", "partition-push", "partition-draft":
+		return true
+	}
+	return false
 }

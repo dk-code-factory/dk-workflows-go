@@ -6,7 +6,7 @@ The baseline is [dk-workflows 5.17.1](https://github.com/dk-code-factory/dk-work
 |---|---:|---:|---:|
 | Runtime and upstream tests | 62 | 5 | 10 |
 | Script entry points | 15 | 0 | 5 |
-| Skill configurations | 27 | 2 | 0 |
+| Skill configurations | 28 | 1 | 0 |
 
 Each partial entry in [coverage.json](upstream/coverage.json) names a Go implementation and representative executable tests for the stated scope. Pending entries identify behavior still to verify. Each partial or pending entry has an `issue` number in this repository. Reference entries cover upstream tests and distribution maintenance. The Go test suite checks the links and runs the named tests. Full behavioral parity remains open.
 

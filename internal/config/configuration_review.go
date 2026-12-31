@@ -27,7 +27,11 @@ func logicalSettings(domain string, v any) value.Map {
 	case "completion":
 		return value.Map{"prompt": v}
 	case "pr-partition":
-		return partitionPolicy(value.Obj(v))
+		policy := value.Merge(partitionPolicy(value.Obj(v)), value.Map{})
+		for _, entry := range value.List(value.Obj(v)["declines"]) {
+			policy["decline-"+value.String(value.Obj(entry)["id"])] = entry
+		}
+		return policy
 	case "ci-exceptions":
 		entries := value.Map{}
 		for _, raw := range value.List(value.Obj(v)["entries"]) {
