@@ -24,6 +24,8 @@ func logicalSettings(domain string, v any) value.Map {
 	switch domain {
 	case "completion":
 		return value.Map{"prompt": v}
+	case "pr-partition":
+		return partitionPolicy(value.Obj(v))
 	case "ci-exceptions":
 		entries := value.Map{}
 		for _, raw := range value.List(value.Obj(v)["entries"]) {
@@ -93,6 +95,9 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 			owner = a.Scope
 		}
 		domain := value.String(op["domain"])
+		if domain == "pr-partition" {
+			owner = a.Batch.PR
+		}
 		if domain == "workflow" && op["action"] == "set" {
 			for _, raw := range value.List(op["changes"]) {
 				change := value.Obj(raw)
@@ -104,7 +109,7 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 		}
 		old := value.Obj(before[i])["value"]
 		var next any
-		if domain == "pr-size" || domain == "ci-exceptions" {
+		if domain == "pr-partition" || domain == "pr-size" || domain == "ci-exceptions" {
 			var data []byte
 			if old != nil {
 				data, _ = value.Canonical(old)
@@ -126,7 +131,11 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 }
 
 func (l Loader) reviewContext(a Admission, repo, upstream string) (value.Map, error) {
-	candidates, err := l.configurationCandidates(repo, upstream)
+	pr := ""
+	if a.Batch != nil {
+		pr = a.Batch.PR
+	}
+	candidates, err := l.readConfigurationCandidates(repo, upstream, pr, nil)
 	if err != nil {
 		return nil, err
 	}

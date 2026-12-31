@@ -76,7 +76,7 @@ func (u upgradeSession) sources(ctx context.Context, h configlayout.History) (up
 	for id, row := range h.Records {
 		records[id] = row
 	}
-	candidates, err := u.readConfigurationCandidates(u.Repository, u.Upstream, records)
+	candidates, err := u.readConfigurationCandidates(u.Repository, u.Upstream, u.PR, records)
 	if err != nil {
 		return evidence, err
 	}
@@ -100,6 +100,16 @@ func (u upgradeSession) sources(ctx context.Context, h configlayout.History) (up
 			}
 			evidence.Stores = append(evidence.Stores, value.Map{"domain": domain, "scope": name, "path": path})
 		}
+	}
+	if u.PR != "" {
+		path, err := u.domainPath("pr-partition", u.PR)
+		if err != nil {
+			return evidence, err
+		}
+		if err = storage.Outside(path, u.Checkout); err != nil {
+			return evidence, err
+		}
+		evidence.Stores = append(evidence.Stores, value.Map{"domain": "pr-partition", "scope": "pr", "path": path})
 	}
 	// Traverse original decisions, including those masked by later translations.
 	// Return references and fingerprints instead of copying historical asks.

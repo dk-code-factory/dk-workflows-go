@@ -15,6 +15,26 @@ import (
 // Inherited stores must already satisfy the installed schema. Before admission
 // every owned store must be valid in the projected layout, including untouched ones.
 func (u upgradeSession) upgradeInventory(projected map[string][]byte) error {
+	if u.PR != "" {
+		base, _, err := partitionIdentity(u.PR)
+		if err != nil || base != sourceIdentity(u.Repository) {
+			return errors.New("upgrade PR repository mismatch")
+		}
+		path, err := u.domainPath("pr-partition", u.PR)
+		if err != nil {
+			return err
+		}
+		data, ok := projected[path]
+		if !ok {
+			data, err = domainBytes(path)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err = domainValue("pr-partition", u.PR, data); err != nil {
+			return err
+		}
+	}
 	for _, domain := range settingsDomains {
 		for _, owner := range domainOwners(domain, u.Repository, u.Upstream) {
 			path, err := u.domainPath(domain, owner)
@@ -41,11 +61,15 @@ func (u upgradeSession) upgradeInventory(projected map[string][]byte) error {
 }
 
 func (u upgradeSession) translate(row value.Map, operations []any) (Admission, []any, error) {
-	a, err := u.prepareBatchLocked(value.String(row["id"]), "Layout upgrade "+value.String(row["id"]), u.Repository, u.Upstream, operations, settingsDomains, true)
+	reads := settingsDomains
+	if u.PR != "" {
+		reads = append(slices.Clone(reads), "pr-partition")
+	}
+	a, err := u.prepareBatchLocked(value.String(row["id"]), "Layout upgrade "+value.String(row["id"]), u.Repository, u.Upstream, u.PR, operations, reads, true)
 	if err != nil {
 		return Admission{}, nil, err
 	}
-	if err = u.CheckAdmissionContext(a, u.Repository, u.Upstream, u.Checkout); err != nil {
+	if err = u.CheckAdmissionForPR(a, u.Repository, u.Upstream, u.Checkout, u.PR); err != nil {
 		return Admission{}, nil, err
 	}
 	steps, _, err := u.batchPaths(a.Scope, a.Batch)
@@ -130,7 +154,7 @@ func (u upgradeSession) verifyLineage(row value.Map, e upgradeEvidence, decision
 		}
 		delete(remaining, key)
 		owner := value.String(candidate["repository"])
-		if owner != "" && sourceIdentity(owner) != sourceIdentity(u.Repository) && disposition != "preserved" {
+		if owner != "" && owner != u.PR && sourceIdentity(owner) != sourceIdentity(u.Repository) && disposition != "preserved" {
 			return errors.New("inherited settings require their own upgrade")
 		}
 		seen := map[string]bool{}
