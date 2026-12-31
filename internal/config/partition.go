@@ -104,6 +104,9 @@ func validatePartition(saved value.Map, pr string) error {
 
 func projectPartition(op value.Map, pr string, raw []byte) ([]byte, error) {
 	for k := range op {
+		if op["action"] == "decline" && (k == "behavior" || k == "action_id" || k == "proposal") {
+			continue
+		}
 		if k != "action" && k != "domain" && k != "scope" && k != "reason" && k != "source" && !(k == "instructions" && op["action"] == "instructions") {
 			return nil, errors.New("unexpected partition operation field")
 		}
@@ -115,6 +118,25 @@ func projectPartition(op value.Map, pr string, raw []byte) ([]byte, error) {
 			return nil, err
 		}
 		saved = value.Obj(prior)
+	}
+	if op["action"] == "decline" {
+		entry := value.Map{"behavior": op["behavior"], "action_id": op["action_id"], "reason": op["reason"], "source": op["source"]}
+		if ref, ok := op["proposal"]; ok {
+			entry["proposal"] = ref
+		}
+		entry["id"] = value.MustDigest(entry)
+		declines := value.List(saved["declines"])
+		for _, prior := range declines {
+			if value.Equal(prior, entry) {
+				return raw, nil
+			}
+		}
+		saved["declines"] = append(declines, entry)
+		if err := validatePartition(saved, pr); err != nil {
+			return nil, err
+		}
+		data, err := value.Canonical(saved)
+		return append(data, '\n'), err
 	}
 	history := value.List(saved["history"])
 	source, ok := op["source"]
@@ -134,4 +156,20 @@ func projectPartition(op value.Map, pr string, raw []byte) ([]byte, error) {
 	saved["history"] = append(history, entry)
 	data, err := value.Canonical(saved)
 	return append(data, '\n'), err
+}
+
+// Partition returns the validated policy, source history and declines for this
+// PR only. Omitted settings use the shipped opt-in default.
+func (l Loader) Partition(repository, upstream, pr string) (value.Map, error) {
+	snapshot, err := l.DomainSnapshotForPR([]string{"pr-partition"}, repository, upstream, pr)
+	if err != nil {
+		return nil, err
+	}
+	layer := value.Obj(value.Obj(snapshot["pr-partition"])["pr"])
+	saved := value.Obj(layer["value"])
+	declines := value.List(saved["declines"])
+	if declines == nil {
+		declines = []any{}
+	}
+	return value.Map{"policy": partitionPolicy(saved), "declines": declines, "revision": layer["revision"], "history": saved["history"]}, nil
 }

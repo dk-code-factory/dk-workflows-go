@@ -122,6 +122,9 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 	if r.PR != "" && standaloneDescription(request) {
 		return r.bindDescription(ctx, request)
 	}
+	if request.Invocation.Skill == partitionSkill && r.PR != "" {
+		return bindPartition(request), nil
+	}
 	return r.bindPublishedReview(ctx, request)
 }
 
@@ -140,7 +143,11 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 		out.Report = value.Merge(out.Report, value.Map{"complete": false, "freshness": "needs-refresh"})
 		return out, err
 	}
-	if _, err := r.RefreshStageContext(ctx, request); err != nil {
+	refreshed, refreshErr := r.RefreshStageContext(ctx, request)
+	if refreshErr == nil && request.Invocation.Skill == partitionSkill && !value.Equal(refreshed.Inputs["pr_partition"], request.Inputs["pr_partition"]) {
+		return needsRefresh(request.ID, errors.New("partition evidence changed"))
+	}
+	if err := refreshErr; err != nil {
 		out.Complete, out.State = false, "blocked"
 		out.Report = value.Merge(out.Report, value.Map{"complete": false, "freshness": "needs-refresh", "lifecycle": github.LifecycleDisposition(err)})
 		return out, err
@@ -229,6 +236,13 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 		return request, nil
 	}
 	inputs := value.Merge(request.Inputs, value.Map{})
+	if request.Invocation.Skill == partitionSkill {
+		snapshot, err := r.partitionContext(ctx, request.Invocation.Options)
+		if err != nil {
+			return request, err
+		}
+		inputs["pr_partition"] = snapshot
+	}
 	_, hadFeedback := inputs["feedback"]
 	feedbackSelected := hadFeedback || request.Binding != nil && request.Binding.Inputs != nil && inputSelected(request, "feedback")
 	if policy := value.Obj(inputs["feedback_policy"]); policy != nil {
