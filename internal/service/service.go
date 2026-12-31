@@ -1,0 +1,303 @@
+// Package service bridges private local clients to retained plugin workflows.
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/scheduler"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+type Server struct {
+	Locations storage.Locations
+	Queue     *scheduler.Store
+	Policy    servicepolicy.Source
+	Runner    plugin.Runner
+	GitHub    func(repository, directory string) github.API
+}
+
+func decode(m value.Map, dst any) error {
+	raw, err := value.Canonical(m)
+	if err != nil {
+		return err
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	d.DisallowUnknownFields()
+	return d.Decode(dst)
+}
+
+func (s *Server) verify(ctx context.Context, repo, dir string) (servicepolicy.Gate, error) {
+	if !filepath.IsAbs(dir) {
+		return servicepolicy.Gate{}, errors.New("absolute checkout required")
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil || root != dir {
+		return servicepolicy.Gate{}, errors.New("canonical checkout required")
+	}
+	gate, err := s.Policy.Admit(repo, dir)
+	if err != nil {
+		return servicepolicy.Gate{}, err
+	}
+	top, err := tasks.Git(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil || strings.TrimSuffix(string(top), "\n") != dir {
+		return servicepolicy.Gate{}, errors.New("checkout root required")
+	}
+	current, _, err := github.RepositoryContext(ctx, dir, "", "", "")
+	if err != nil || current != repo {
+		return servicepolicy.Gate{}, errors.New("checkout origin differs from enrolled repository")
+	}
+	for _, domain := range []string{"tasks", "config", "operations"} {
+		path, err := s.Locations.Path(domain)
+		if err != nil {
+			return servicepolicy.Gate{}, err
+		}
+		if err := storage.OutsideCheckout(path, dir); err != nil {
+			return servicepolicy.Gate{}, err
+		}
+		if err := storage.Outside(dir, path); err != nil {
+			return servicepolicy.Gate{}, err
+		}
+	}
+	return gate, nil
+}
+
+type submission struct {
+	Key        string       `json:"key"`
+	Repository string       `json:"repository"`
+	Workflow   plugin.Input `json:"workflow"`
+	Priority   int          `json:"priority"`
+	Depends    []string     `json:"depends"`
+}
+
+func (s *Server) resolve(ctx context.Context, sub submission) (scheduler.Spec, plugin.Input, servicepolicy.Gate, error) {
+	repo := sub.Repository
+	var spec scheduler.Spec
+	var gate servicepolicy.Gate
+	in, err := plugin.Normalize(sub.Workflow)
+	if err != nil {
+		return spec, in, gate, err
+	}
+	dir, err := s.Queue.Checkout(ctx, repo)
+	if err != nil || dir != in.Directory {
+		return spec, in, gate, errors.New("onboard the matching repository checkout first")
+	}
+	gate, err = s.verify(ctx, repo, dir)
+	if err != nil {
+		return spec, in, gate, err
+	}
+	if err = gate.CheckIntake(); err != nil {
+		return spec, in, gate, err
+	}
+	spec = scheduler.Spec{Repository: repo, Policy: gate.Digest(), Key: sub.Key, Priority: sub.Priority, Depends: sub.Depends}
+	if in.PR != "" {
+		if s.GitHub == nil {
+			return spec, in, gate, errors.New("PR jobs require a verified GitHub App installation")
+		}
+		if _, err = tasks.Identity(repo, in.PR); err != nil {
+			return spec, in, gate, err
+		}
+		pull, err := github.FetchLifecyclePull(ctx, s.GitHub(repo, dir), repo, in.PR)
+		if err != nil {
+			return spec, in, gate, err
+		}
+		spec.PR = pull.Number
+		spec.Branch = pull.HeadRef
+		spec.BranchRepository = "github.com/" + strings.ToLower(pull.HeadRepository)
+	} else {
+		ref, err := tasks.Git(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+		if err != nil {
+			return spec, in, gate, errors.New("local assignment requires a named checkout branch")
+		}
+		spec.BranchRepository = repo
+		spec.Branch = strings.TrimPrefix(strings.TrimSuffix(string(ref), "\n"), "refs/heads/")
+	}
+	if in.Skill == config.DevelopSkill {
+		if !in.ManagedWorkspace {
+			return spec, in, gate, errors.New("service development requires a managed workspace")
+		}
+		if s.GitHub == nil && (in.Development.Issue != "" || in.Development.InitialPublication != nil) {
+			return spec, in, gate, errors.New("remote development requires a verified GitHub App installation")
+		}
+	}
+	raw, err := value.Canonical(in)
+	if err != nil {
+		return spec, in, gate, err
+	}
+	spec.Input, err = value.Object(raw)
+	return spec, in, gate, err
+}
+
+func (s *Server) Handle(ctx context.Context, action string, args value.Map) (value.Map, error) {
+	switch action {
+	case "submit":
+		var sub submission
+		if err := decode(args, &sub); err != nil {
+			return nil, err
+		}
+		spec, _, _, err := s.resolve(ctx, sub)
+		if err != nil {
+			return nil, err
+		}
+		job, err := s.Queue.Submit(ctx, spec)
+		if err != nil {
+			return nil, err
+		}
+		return value.Map{"job": job}, nil
+	case "onboard":
+		repo, dir := value.String(args["repository"]), value.String(args["directory"])
+		if len(args) != 2 {
+			return nil, errors.New("repository and directory required")
+		}
+		gate, err := s.verify(ctx, repo, dir)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.Queue.Register(ctx, repo, dir); err != nil {
+			return nil, err
+		}
+		return value.Map{"repository": repo, "policy": gate.Digest(), "registered": true}, nil
+	case "queue":
+		var page struct {
+			After int64 `json:"after"`
+		}
+		if err := decode(args, &page); err != nil {
+			return nil, err
+		}
+		jobs, err := s.Queue.List(ctx, page.After, 100)
+		if err != nil {
+			return nil, err
+		}
+		return value.Map{"jobs": jobs}, nil
+	case "status":
+		if len(args) == 1 && value.Text(args["id"]) {
+			job, err := s.Queue.Get(ctx, value.String(args["id"]))
+			if err != nil {
+				return nil, err
+			}
+			return value.Map{"job": job}, nil
+		}
+	case "health", "pause", "drain", "resume":
+	default:
+		return nil, errors.New("unknown service operation")
+	}
+	if len(args) != 0 {
+		return nil, errors.New("unexpected service arguments")
+	}
+	if mode := map[string]string{"pause": "paused", "drain": "draining", "resume": "active"}[action]; mode != "" {
+		if err := s.Queue.Mode(ctx, mode); err != nil {
+			return nil, err
+		}
+	}
+	if action == "health" {
+		if err := s.Policy.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	status, err := s.Queue.Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return value.Map{"status": status, "healthy": true}, nil
+}
+
+func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
+	var in plugin.Input
+	if err := decode(c.Spec.Input, &in); err != nil {
+		return "blocked"
+	}
+	spec, in, gate, err := s.resolve(ctx, submission{c.Spec.Key, c.Repository, in, c.Priority, c.Spec.Depends})
+	if err != nil || !value.Equal(spec, c.Spec) {
+		return "blocked"
+	}
+	manager, err := plugin.New(gate.Bind(ctx), s.Locations, s.Runner)
+	if err != nil {
+		return "blocked"
+	}
+	manager.DevelopmentRunner = s.Runner
+	manager.GitHub = s.GitHub
+	defer func() {
+		end, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		if err := manager.Close(end); err != nil {
+			state = "interrupted"
+		}
+	}()
+	started, err := manager.Start(ctx, in)
+	if err != nil {
+		return "interrupted"
+	}
+	id := value.String(started["id"])
+	if err = s.Queue.Bind(ctx, c, id); err != nil {
+		return "interrupted"
+	}
+	for ctx.Err() == nil {
+		status, err := manager.Wait(ctx, id, 10*time.Second)
+		if err != nil {
+			return "interrupted"
+		}
+		switch state := value.String(status["state"]); state {
+		case "running", "queued":
+			continue
+		case "succeeded", "blocked", "failed", "canceled":
+			return state
+		default:
+			return "interrupted"
+		}
+	}
+	return "interrupted"
+}
+
+func (s *Server) dispatch(ctx context.Context) error {
+	var workers sync.WaitGroup
+	ctx, cancel := context.WithCancel(ctx)
+	defer workers.Wait()
+	defer cancel()
+	failed := make(chan error, 1)
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		c, err := s.Queue.Claim(ctx)
+		if err == nil {
+			workers.Go(func() {
+				state := s.run(ctx, c)
+				end, stop := context.WithTimeout(context.Background(), 10*time.Second)
+				defer stop()
+				if err := s.Queue.Finish(end, c, state); err != nil {
+					select {
+					case failed <- fmt.Errorf("retire service job: %w", err):
+					default:
+					}
+				}
+			})
+			continue
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if !errors.Is(err, scheduler.ErrIdle) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-failed:
+			return err
+		case <-tick.C:
+		}
+	}
+}

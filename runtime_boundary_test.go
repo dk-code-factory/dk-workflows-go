@@ -72,6 +72,12 @@ func productionProcessViolations(fset *token.FileSet, path string, file *ast.Fil
 			})
 		}
 	}
+	// Service code may inspect these constants and types only. Keep process
+	// creation and signaling out of both the transport and command entry point.
+	serviceSelectors := map[string]map[string]bool{
+		"cmd/dk-workflows/main.go":   {"SIGTERM": true},
+		"internal/service/socket.go": {"Stat_t": true, "ECONNREFUSED": true},
+	}[filepath.ToSlash(path)]
 	execAlias, syscallAlias, osAlias := "", "", ""
 	for _, i := range file.Imports {
 		p, _ := strconv.Unquote(i.Path.Value)
@@ -85,7 +91,7 @@ func productionProcessViolations(fset *token.FileSet, path string, file *ast.Fil
 			}
 			if p == "syscall" {
 				syscallAlias = alias
-				if filepath.ToSlash(path) != "internal/storage/storage.go" && filepath.ToSlash(path) != "internal/workflow/project_process.go" && !nativeFixture {
+				if filepath.ToSlash(path) != "internal/storage/storage.go" && filepath.ToSlash(path) != "internal/workflow/project_process.go" && !nativeFixture && serviceSelectors == nil {
 					report("%s: process syscalls must not bypass the command boundary", path)
 				}
 			} else {
@@ -113,6 +119,9 @@ func productionProcessViolations(fset *token.FileSet, path string, file *ast.Fil
 		}
 		if osAlias != "" && id.Name == osAlias && s.Sel.Name == "StartProcess" {
 			report("%s: os.StartProcess bypasses runtime boundary", fset.Position(s.Pos()))
+		}
+		if syscallAlias != "" && id.Name == syscallAlias && serviceSelectors != nil && !serviceSelectors[s.Sel.Name] {
+			report("%s: service syscall is outside allowed constants and types", fset.Position(s.Pos()))
 		}
 		if syscallAlias != "" && id.Name == syscallAlias && nativeFixture && s.Sel.Name != "ForkLock" {
 			report("%s: native fixture may only coordinate forks with ForkLock", fset.Position(s.Pos()))
@@ -228,6 +237,10 @@ func TestProductionProcessBoundaryResolvesSyscallAliases(t *testing.T) {
 		{"aliased exec", "internal/workflow/project_process.go", `package workflow;import sc "syscall";func escape(){_ = sc.Exec("/bin/sh",[]string{"sh"},nil)}`, false},
 		{"dot exec", "internal/workflow/project_process.go", `package workflow;import . "syscall";func escape(){_ = Exec("/bin/sh",[]string{"sh"},nil)}`, false},
 		{"blank syscall", "internal/workflow/project_process.go", `package workflow;import _ "syscall"`, false},
+		{"service stop signal", "cmd/dk-workflows/main.go", `package main;import sc "syscall";var _ = sc.SIGTERM`, true},
+		{"service process control", "cmd/dk-workflows/main.go", `package main;import sc "syscall";var _ = sc.Kill`, false},
+		{"socket metadata", "internal/service/socket.go", `package service;import sc "syscall";var _ sc.Stat_t;var _ = sc.ECONNREFUSED`, true},
+		{"socket process control", "internal/service/socket.go", `package service;import sc "syscall";var _ = sc.Kill`, false},
 		{"aliased lifecycle", "internal/workflow/project_process.go", `package workflow;import sc "syscall";func cleanup(){_ = sc.Kill(-123,sc.SIGKILL);_ = sc.ESRCH;_ = sc.SysProcAttr{Setpgid:true}}`, true},
 		{"aliased storage", "internal/storage/storage.go", `package storage;import sc "syscall";func lock(){_ = sc.Flock(123,sc.LOCK_EX|sc.LOCK_NB)}`, true},
 		{"dot storage", "internal/storage/storage.go", `package storage;import . "syscall";func lock(){_ = Flock(123,LOCK_EX)}`, false},

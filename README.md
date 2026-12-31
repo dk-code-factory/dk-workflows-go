@@ -10,7 +10,7 @@ pinned read-only tools. Inline delivery remains the default.
 
 Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus closed Go-owned project recipes using `go`, `gofmt` and `cargo`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
 
-The [operator policy](docs/service-policy.md) describes service presets, per-repository limits and revocation.
+The [local service](docs/service.md) provides a private CLI and MCP queue. The [operator policy](docs/service-policy.md) describes service presets, per-repository limits and revocation.
 
 ## Codex and Claude Code plugin
 

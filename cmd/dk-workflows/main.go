@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
 	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
@@ -46,7 +47,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if e := command(ctx, os.Args[1:], os.Stdout, os.Stderr, storage.Default()); e != nil {
 		if len(os.Args) > 2 && os.Args[1] == "task" && (os.Args[2] == "next-actions" || os.Args[2] == "spending") {
@@ -76,6 +77,9 @@ func taskStore(loc storage.Locations, repo, pr, dir string) (*tasks.Store, error
 	return tasks.New(loc, repo, pr, dir)
 }
 func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc storage.Locations) error {
+	if len(args) > 0 && (args[0] == "serve" || args[0] == "service") {
+		return serviceCommand(ctx, args, os.Stdin, out, diagnostics, loc)
+	}
 	if len(args) > 0 && args[0] == "develop" {
 		return developCommand(ctx, args[1:], out, diagnostics, loc)
 	}
@@ -83,7 +87,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|instructions|preferences|decisions|publication|suggestion|issue|pr|feedback|commit|ci|runtime|run|develop|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|instructions|preferences|decisions|publication|suggestion|issue|pr|feedback|commit|ci|runtime|run|develop|plugin|serve|service")
 	}
 	op := args[0]
 	args = args[1:]
