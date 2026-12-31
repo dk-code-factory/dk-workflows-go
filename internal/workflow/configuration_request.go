@@ -83,7 +83,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	if err != nil {
 		return Outcome{}, err
 	}
-	guide := "Use current to explain effective settings and sources. Return kind=inspect for questions. For a requested change return kind=propose, scope (user, repository or upstream) and options containing only changed options of the selected skill. Preserve unrelated choices. Report conflicts or ambiguous scope as kind=clarify with a question in summary. Never claim settings were applied."
+	guide := "Use current to explain effective settings and sources. Return kind=inspect for questions. For a requested change return kind=propose, scope (user or repository, never inherited upstream) and options containing only changed options of the selected skill. Preserve unrelated choices. Report conflicts or ambiguous scope as kind=clarify with a question in summary. Never claim settings were applied."
 	if store != nil {
 		guide = "Use only the supplied current preference catalog. Return kind=inspect for questions, kind=clarify with a question in summary for conflicts, or kind=propose with changes containing upsert and remove arrays following the preference contract. Never claim preferences were applied."
 	}
@@ -121,7 +121,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		result.Report["proposal"] = proposal
 		return result, nil
 	}
-	scope, ok := map[string]string{"user": "", "repository": r.Repository, "upstream": r.Engine.Upstream}[value.String(report["scope"])]
+	scope, ok := map[string]string{"user": "", "repository": r.Repository}[value.String(report["scope"])]
 	if !ok || scope == "" && report["scope"] != "user" {
 		return Outcome{}, errors.New("requested configuration scope unavailable")
 	}

@@ -270,7 +270,8 @@ Automatic application and multi-domain conflict resolution remain open.
 ## Applying a reviewed settings proposal over MCP
 
 For a blocked top-level `dk-config` request, review the full `admission` in
-`result.report`, including the target scope and exact options. Only after the
+`result.report`, including the target scope and exact options. Inherited upstream settings
+are read-only in this flow. Only after the
 user explicitly approves that operation, call `answer_workflow` with the run
 ID, the `question` and `governing` values from `configuration_question`,
 the user's original `statement`, a verbatim excerpt as `interpretation`,

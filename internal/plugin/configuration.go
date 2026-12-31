@@ -45,7 +45,7 @@ func readConfigurationProposal(w *tasks.Workflow, ref value.Map, id, ask, reposi
 	}
 	q := ConfigurationQuestion(id, repository, upstream, a, revisions)
 	if out["id"] != id || out["complete"] != false || report["kind"] != "propose" || report["applied"] != false || !value.Equal(q, report["configuration_question"]) ||
-		a.Request != ask || a.Domain != "settings" || a.Scope != "" && a.Scope != repository && a.Scope != upstream {
+		a.Request != ask || a.Domain != "settings" || a.Scope != "" && a.Scope != repository {
 		return a, nil, errors.New("configuration proposal or governing context changed")
 	}
 	return a, q, nil

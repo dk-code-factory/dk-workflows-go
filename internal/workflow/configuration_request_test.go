@@ -79,6 +79,9 @@ func TestNativeConfigurationProposals(t *testing.T) {
 			r, req := configRequestFixture(t)
 			req.Inputs["skill"] = "dk-workflows:dk-ci"
 			req.Invocation.Instructions = "Set this repository CI timeout to 77 seconds"
+			if mode == "outside" {
+				r.Engine.Upstream = "github.com/up/r"
+			}
 			if mode == "preference" {
 				req.Invocation.Skill = "dk-workflows:dk-preferences"
 				req.Invocation.Instructions = "Use explicit errors"
