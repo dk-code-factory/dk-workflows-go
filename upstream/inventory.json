@@ -1846,6 +1846,8 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestBatchRecoveryAndBudgetRollback",
+        "internal/tasks.TestOriginalChecklistDoesNotGrantCurrentCoverage",
         "internal/tasks.TestTaskReassessmentBudgetAndReplay",
         "internal/tasks.TestReassessmentSupersessionAndEvidence",
         "internal/tasks.TestHookPhaseRecovery",
@@ -1858,12 +1860,14 @@
         "internal/tasks/store.go",
         "internal/tasks/allowance.go",
         "internal/tasks/hooks.go",
-        "internal/tasks/reassessment.go"
+        "internal/tasks/reassessment.go",
+        "internal/tasks/batch.go",
+        "internal/tasks/original_checks.go"
       ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/state.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Legacy batch compatibility remains open.",
+      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Legacy managed descriptor import remains open.",
       "source_sha256": "63c958f796e77ef6cf6a0d2f3698bc527f0ef78388ea7dc48cecb3765ddb9477",
       "status": "partial",
       "symbols": []
@@ -1944,6 +1948,8 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestBatchRecoveryAndBudgetRollback",
+        "internal/tasks.TestOriginalChecklistDoesNotGrantCurrentCoverage",
         "internal/tasks.TestTaskReassessmentBudgetAndReplay",
         "internal/tasks.TestReassessmentSupersessionAndEvidence",
         "internal/tasks.TestHookPhaseRecovery",
@@ -1956,12 +1962,14 @@
         "internal/tasks/store.go",
         "internal/tasks/allowance.go",
         "internal/tasks/hooks.go",
-        "internal/tasks/reassessment.go"
+        "internal/tasks/reassessment.go",
+        "internal/tasks/batch.go",
+        "internal/tasks/original_checks.go"
       ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_runtime.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Legacy batch compatibility remains open.",
+      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Legacy managed descriptor import remains open.",
       "source_sha256": "11f39602f3bccf11ff99ec1a09878d9f27a4ed321d19734b07e721c6a88f9c04",
       "status": "partial",
       "symbols": [

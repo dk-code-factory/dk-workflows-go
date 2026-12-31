@@ -251,3 +251,105 @@ func TestTaskBindCLI(t *testing.T) {
 		t.Fatal("resumed stale task")
 	}
 }
+
+func TestTaskBatchCLI(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	ctx := t.Context()
+	resource := filepath.Join(dir, "resource")
+	if err := storage.Atomic(resource, []byte("input")); err != nil {
+		t.Fatal(err)
+	}
+	first := value.Map{"repository": "github.com/o/r", "pr": "https://github.com/o/r/pull/1", "task": value.Map{"id": "first", "instructions": "Inspect input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true}
+	second := value.Merge(first, value.Map{"task": value.Map{"id": "second"}})
+	path := filepath.Join(dir, "batch.json")
+	call := func() (value.Map, error) {
+		var out, diagnostics bytes.Buffer
+		if err := command(ctx, []string{"task", "start-batch", "--directory", dir, "--spec", path, "--run", "run", "--cycle", "cycle"}, &out, &diagnostics, loc); err != nil {
+			return nil, err
+		}
+		return value.Object(out.Bytes())
+	}
+	for _, bad := range []value.Map{first, value.Merge(second, value.Map{"go_external_review": value.Map{}}), value.Merge(second, value.Map{"inputs": value.Map{"r": filepath.Join(dir, "missing")}})} {
+		if err := storage.Write(path, value.Map{"specs": []any{first, bad}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := call(); err == nil {
+			t.Fatal("accepted invalid batch")
+		}
+	}
+	if err := storage.Write(path, value.Map{"specs": []any{first, second}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"invoke", "recover_required"} {
+		result, err := call()
+		if err != nil || len(value.List(result["tasks"])) != 2 || len(value.List(result["unfinished"])) != 2 {
+			t.Fatal(result, err)
+		}
+		for _, row := range value.List(result["tasks"]) {
+			if value.Obj(row)["action"] != action {
+				t.Fatal(row)
+			}
+		}
+	}
+}
+
+func TestTaskOriginalChecklistCLI(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	repo, pr := "github.com/o/r", "https://github.com/o/r/pull/1"
+	file := filepath.Join(dir, "resource")
+	if err := storage.Atomic(file, []byte("initial")); err != nil {
+		t.Fatal(err)
+	}
+	spec := value.Map{"repository": repo, "pr": pr, "task": value.Map{"id": "first", "instructions": "Inspect input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": file}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true, "checklist": value.Map{}}
+	store, err := tasks.New(loc, repo, pr, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := tasks.CaptureSpec(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := store.Start(ctx, c, tasks.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := value.String(value.Obj(start["claim"])["id"])
+	if _, err = store.Finish(ctx, c, claim, []byte("done"), value.Map{"complete": true}, "complete"); err != nil {
+		t.Fatal(err)
+	}
+	if err = storage.Atomic(file, []byte("changed")); err != nil {
+		t.Fatal(err)
+	}
+	input := filepath.Join(dir, "input.json")
+	call := func(sub string, request value.Map, flags ...string) value.Map {
+		t.Helper()
+		if err := storage.Write(input, request); err != nil {
+			t.Fatal(err)
+		}
+		var out, diagnostics bytes.Buffer
+		args := append([]string{"task", sub, "--repository", repo, "--pr", pr, "--directory", dir, "--input", input}, flags...)
+		if err := command(ctx, args, &out, &diagnostics, loc); err != nil {
+			t.Fatal(err, diagnostics.String())
+		}
+		r, err := value.Object(out.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	history := call("original", value.Map{"keys": []any{c.Key}})
+	row := value.Obj(value.List(history["tasks"])[0])
+	items := []any{}
+	for _, raw := range value.List(value.Obj(row["checklist"])["items"]) {
+		items = append(items, value.Map{"id": value.Obj(raw)["id"], "status": "completed", "evidence": []any{"original result"}})
+	}
+	done := call("check-original", value.Map{"complete": true, "checklist": items}, "--claim", claim, "--task-key", c.Key, "--expected", value.String(row["expected"]), "--round", value.String(row["round"]), "--original", input)
+	if done["historical"] != true || done["current_coverage"] != false || done["action"] != "complete" {
+		t.Fatal(done)
+	}
+}

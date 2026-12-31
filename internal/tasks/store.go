@@ -412,6 +412,18 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		return nil, errors.New("task belongs to another PR")
 	}
 	e := s.transaction(ctx, func(m value.Map) error {
+		var err error
+		result, err = s.stageStart(m, c, o, func() error { return s.reserveBudget(ctx, m, c, o, true) }, s.retainCapture)
+		return err
+	})
+	return result, e
+}
+
+// stageStart shares admission between single and atomic batch claims.
+// The caller owns the manifest lock, spending ledger and capture writes.
+func (s *Store) stageStart(m value.Map, c Capture, o StartOptions, charge func() error, retain func(Capture) (value.Map, error)) (value.Map, error) {
+	var result value.Map
+	e := func() error {
 		entries := value.Obj(m["entries"])
 		entry := value.Obj(entries[c.Key])
 
@@ -603,7 +615,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		} else if o.Recover != "" {
 			return errors.New("recovery id is not active")
 		}
-		if e := s.reserveBudget(ctx, m, c, o, true); e != nil {
+		if e := charge(); e != nil {
 			return e
 		}
 		var run, cycle any
@@ -613,7 +625,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		if o.Cycle != "" {
 			cycle = o.Cycle
 		}
-		captureRef, err := s.retainCapture(c)
+		captureRef, err := retain(c)
 		if err != nil {
 			return err
 		}
@@ -643,7 +655,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			result["checklist"] = c.TaskContract
 		}
 		return nil
-	})
+	}()
 	return result, e
 }
 func reserve(m value.Map, c Capture, o StartOptions) error {

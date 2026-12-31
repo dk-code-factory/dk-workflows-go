@@ -153,3 +153,35 @@ including through directory traversal or a symlink to an excluded file.
 Capture also checks retained behavior and skill option selections. Rebuild
 an assignment when the selected invocation, role prompt or governing limits
 change. Binding guidance alone does not rewrite those selections.
+
+## Batch claims
+
+Use `task start-batch --spec batch.json` with a nonempty `specs` array of
+task specs for the same PR or repository. An optional `recover` object maps
+task keys to their exact active claim IDs. Run, cycle and CI flags apply
+to the entire batch. The result lists tasks in request order and includes
+all unfinished claims on the subject.
+
+A task with an active claim and no recovery entry returns `recover_required`.
+Eligible siblings may start. A wrong explicit claim, a duplicate task key
+or a budget error rejects the batch before committing claims or spending.
+If a response is lost, repeat the request without recovery IDs to inspect
+the active claims before deciding which workers need recovery.
+
+## Historical checklist completion
+
+When the checkout has moved on, inspect the original retained assignments
+with a JSON file containing a `keys` array. Use the returned task key,
+observed digest, original claim and reserved round for a follow-up.
+
+```sh
+dk-workflows task original --repository "$repo" --pr "$pr" --input keys.json
+dk-workflows task check-original --repository "$repo" --pr "$pr" \
+  --task-key "$key" --expected "$expected" --claim "$claim" --round "$round" \
+  --original followup.txt --input followup.json
+```
+
+Omit `--pr` for a repository task. The task must have a cacheable completed
+primary, valid original evidence and an existing task checklist. If another
+submission changes the entry, inspect the original again. Historical
+completion never establishes coverage of changed inputs.

@@ -109,6 +109,8 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
 	reuseContract := flags.String("reuse-contract", "", "assert pinned external runtime/profile/plugins/backend/tools/callback inputs by version or digest; empty disables run reuse")
+	taskKey := flags.String("task-key", "", "retained task identity for historical completion")
+	expectedState := flags.String("expected", "", "observed historical task digest")
 	round := flags.String("round", "", "reserved task checklist round")
 	claim := flags.String("claim", "", "task claim identity")
 	originalPath := flags.String("original", "", "exact original result bytes")
@@ -409,6 +411,39 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		return emit(out, m)
 	case "task":
+		if sub == "original" || sub == "check-original" {
+			var s *tasks.Store
+			var err error
+			if *pr == "" {
+				s, err = tasks.NewRepository(loc, *repo, *directory)
+			} else {
+				s, err = tasks.New(loc, *repo, *pr, *directory)
+			}
+			if err != nil {
+				return err
+			}
+			request, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			var result value.Map
+			if sub == "original" {
+				result, err = s.OriginalChecks(value.List(request["keys"]))
+			} else {
+				if *evidencePath != "" {
+					return errors.New("historical completion cannot replace native evidence")
+				}
+				original, readErr := os.ReadFile(*originalPath)
+				if readErr != nil {
+					return readErr
+				}
+				result, err = s.SubmitOriginalCheck(ctx, *taskKey, *expectedState, *claim, *round, original, request)
+			}
+			if err != nil {
+				return err
+			}
+			return emit(out, result)
+		}
 		spec, e := read(*specPath)
 		if e != nil {
 			return e
@@ -427,10 +462,34 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, bound)
 		}
-		c, e := tasks.CaptureSpec(ctx, spec)
-		if e != nil {
-			return e
+		specs := []any{spec}
+		if sub == "start-batch" {
+			specs = value.List(spec["specs"])
+			if len(specs) == 0 || *recoverID != "" {
+				return errors.New("batch needs specs and per-key recovery in the batch file")
+			}
+			for k := range spec {
+				if k != "specs" && k != "recover" {
+					return errors.New("unexpected batch option")
+				}
+			}
+			if raw, ok := spec["recover"]; ok && value.Obj(raw) == nil {
+				return errors.New("batch recovery must be a map")
+			}
 		}
+		captures := make([]tasks.Capture, 0, len(specs))
+		for _, raw := range specs {
+			assignment := value.Obj(raw)
+			if _, external := assignment["go_external_review"]; external {
+				return errors.New("external review evidence requires the managed reviewer controller")
+			}
+			captured, err := tasks.CaptureSpec(ctx, assignment)
+			if err != nil {
+				return err
+			}
+			captures = append(captures, captured)
+		}
+		c := captures[0]
 		if sub == "capture" {
 			return emit(out, c)
 		}
@@ -503,8 +562,14 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return err
 			}
 			return emit(out, reply)
-		case "start":
-			started, e := s.Start(ctx, c, tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, CIRepair: *repairCI, CIRerun: *rerunCI, Head: *taskHead})
+		case "start", "start-batch":
+			options := tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, CIRepair: *repairCI, CIRerun: *rerunCI, Head: *taskHead}
+			var started value.Map
+			if sub == "start-batch" {
+				started, e = s.StartBatch(ctx, captures, options, value.Obj(spec["recover"]))
+			} else {
+				started, e = s.Start(ctx, c, options)
+			}
 			if e != nil {
 				return e
 			}
@@ -541,7 +606,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: bind|capture|inspect|start|record|check|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: bind|capture|inspect|start|start-batch|record|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo
