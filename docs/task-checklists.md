@@ -45,3 +45,32 @@ supplemental findings while requesting a new check.
 The SDK's `go_checklist` has separate execution evidence requirements.
 These contracts cannot be combined. A follow-up cannot replace native
 evidence, authorize publication or recover a different assignment.
+
+## Review budgets
+
+A retained run starts with up to five review cycles, one retry per task and
+cycle, five CI repairs per cycle and three CI reruns per head. Set
+`options.process_limits` in the spec to lower any of these ceilings.
+
+```json
+{"review_cycles":2,"retries_per_task":0,"ci_repairs_per_cycle":1,"ci_reruns_per_head":1}
+```
+
+Use `task start --run RUN --cycle CYCLE` with the task spec. Use `--retry`
+for a retry in the same cycle, `--ci-repair` for a repair or
+`--ci-rerun --head SHA` for a rerun reservation. CI work uses an existing
+cycle or cycle zero when omitted. These flags reserve allowance only.
+
+After all review cycles have been used, the coordinator may record an explicit
+user grant with `task continue --spec task.json --run RUN --input grant.json`.
+The coordinator must verify the authorization and its source. A locally
+recorded grant does not authenticate the user. A grant file looks like this.
+
+```json
+{"request_id":"msg-101","authorization":"Allow one additional review cycle","source":"conversation/101","cycles":1}
+```
+
+Use the original request ID for retries. The same grant can be replayed
+without adding cycles twice. A grant adds one to five cycles (default five)
+and leaves claims, completed results and CI and retry spending unchanged.
+A linked development PR shares the original repository's allowance.

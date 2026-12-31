@@ -58,15 +58,15 @@ func TestTaskStartFreshFlagReachesRetainedStore(t *testing.T) {
 	}
 }
 
-func TestTaskChecklistCLI(t *testing.T) {
-	t.Parallel()
+func taskCLI(t *testing.T, options value.Map) func(string, ...string) value.Map {
+	t.Helper()
 	loc := storage.Locations{Home: t.TempDir()}
 	dir := t.TempDir()
 	resource := filepath.Join(dir, "instructions")
 	if err := storage.Atomic(resource, []byte("Inspect pinned input")); err != nil {
 		t.Fatal(err)
 	}
-	spec := value.Map{"repository": "github.com/o/r", "pr": "https://github.com/o/r/pull/1", "task": value.Map{"id": "inspect-input", "instructions": "Inspect supplied input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true, "checklist": value.Map{}}
+	spec := value.Map{"repository": "github.com/o/r", "pr": "https://github.com/o/r/pull/1", "task": value.Map{"id": "inspect-input", "instructions": "Inspect supplied input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": options, "cacheable": true, "governing_inputs_complete": true, "checklist": value.Map{}}
 	path := filepath.Join(dir, "spec.json")
 	if err := storage.Write(path, spec); err != nil {
 		t.Fatal(err)
@@ -84,9 +84,15 @@ func TestTaskChecklistCLI(t *testing.T) {
 		}
 		return got
 	}
+	return call
+}
+
+func TestTaskChecklistCLI(t *testing.T) {
+	t.Parallel()
+	call := taskCLI(t, value.Map{})
 	started := call("start")
 	claim := value.String(value.Obj(started["claim"])["id"])
-	input := filepath.Join(dir, "input.json")
+	input := filepath.Join(t.TempDir(), "input.json")
 	if err := storage.Write(input, value.Map{"complete": true}); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +102,7 @@ func TestTaskChecklistCLI(t *testing.T) {
 	}
 	items := []any{}
 	for _, item := range value.List(value.Obj(pending["checklist"])["items"]) {
-		items = append(items, value.Map{"id": value.Obj(item)["id"], "status": "completed", "evidence": []any{resource}})
+		items = append(items, value.Map{"id": value.Obj(item)["id"], "status": "completed", "evidence": []any{"instructions"}})
 	}
 	if err := storage.Write(input, value.Map{"complete": true, "checklist": items}); err != nil {
 		t.Fatal(err)
@@ -104,5 +110,25 @@ func TestTaskChecklistCLI(t *testing.T) {
 	done := call("check", "--claim", claim, "--round", value.String(pending["round"]), "--input", input, "--original", input)
 	if done["action"] != "complete" || call("inspect")["checklist_complete"] != true || call("start")["action"] != "reuse" {
 		t.Fatal(done)
+	}
+}
+
+func TestTaskBudgetCLI(t *testing.T) {
+	t.Parallel()
+	call := taskCLI(t, value.Map{"process_limits": value.Map{"review_cycles": 1}})
+	start := call("start", "--run", "review", "--cycle", "one")
+	input := filepath.Join(t.TempDir(), "continuation.json")
+	if err := storage.Write(input, value.Map{"authorization": "Allow one additional cycle", "request_id": "msg-101", "source": "chat", "cycles": 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"continued", "reuse"} {
+		reply := call("continue", "--run", "review", "--input", input)
+		if reply["action"] != want || value.Int(value.Obj(reply["review_budget"])["limit"]) != 2 {
+			t.Fatal(reply)
+		}
+	}
+	current := call("start", "--run", "review", "--cycle", "one")
+	if current["action"] != "recover_required" || !value.Equal(start["claim"], current["unfinished"]) {
+		t.Fatal(current)
 	}
 }
