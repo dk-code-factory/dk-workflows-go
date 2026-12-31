@@ -4,7 +4,7 @@ The baseline is [dk-workflows 5.17.1](https://github.com/dk-code-factory/dk-work
 
 | Source | Partial | Pending | Reference |
 |---|---:|---:|---:|
-| Runtime and upstream tests | 59 | 6 | 12 |
+| Runtime and upstream tests | 61 | 6 | 10 |
 | Script entry points | 12 | 3 | 5 |
 | Skill configurations | 24 | 5 | 0 |
 
