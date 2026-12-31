@@ -106,6 +106,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
 	reuseContract := flags.String("reuse-contract", "", "assert pinned external runtime/profile/plugins/backend/tools/callback inputs by version or digest; empty disables run reuse")
+	round := flags.String("round", "", "reserved task checklist round")
 	claim := flags.String("claim", "", "task claim identity")
 	originalPath := flags.String("original", "", "exact original result bytes")
 	evidencePath := flags.String("evidence", "", "native host observation JSON")
@@ -444,7 +445,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 			return emit(out, started)
-		case "record":
+		case "record", "check":
 			report, e := read(*inputPath)
 			if e != nil {
 				return e
@@ -452,6 +453,16 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			original, e := os.ReadFile(*originalPath)
 			if e != nil {
 				return e
+			}
+			if sub == "check" {
+				if *evidencePath != "" {
+					return errors.New("checklist responses cannot replace primary native evidence")
+				}
+				reply, err := s.SubmitChecklist(ctx, c, *claim, *round, original, report)
+				if err != nil {
+					return err
+				}
+				return emit(out, reply)
 			}
 			var evidence []byte
 			if *evidencePath != "" {
@@ -466,7 +477,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: capture|inspect|start|record")
+			return errors.New("task subcommand: capture|inspect|start|record|check")
 		}
 	case "preferences":
 		preferenceRepo := *repo

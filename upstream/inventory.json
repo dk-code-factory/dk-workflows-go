@@ -177,15 +177,19 @@
     },
     {
       "acceptanceTests": [
+        "internal/tasks.TestTaskChecklistResumeAndRefresh",
+        "internal/tasks.TestTaskChecklistExhaustion",
         "internal/workflow.TestCompletionMissingItemBlocksDependentsAndOnlyChecksPrimaryOnResume"
       ],
       "goImplementation": [
-        "internal/workflow/completion.go"
+        "internal/workflow/completion.go",
+        "internal/tasks/legacy_checklist.go",
+        "internal/tasks/legacy_contract.go"
       ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/checklists.py",
-      "scope": "Managed completion checks block missing items and reuse primary work. Legacy formats remain open.",
+      "scope": "Managed completion and explicit task checklist contracts preserve primary work, verify rounds and retain omissions. Automatic managed selection remains open.",
       "source_sha256": "d06db1c85e5f05862fc14a670336e2b376b72290346e2991b765caeee4e40dcf",
       "status": "partial",
       "symbols": [

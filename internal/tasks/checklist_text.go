@@ -1,0 +1,40 @@
+// Checklist language and order pinned to dk-workflows 5.17.1, runtime/checklists.py and runtime/alternatives.py.
+package tasks
+
+var checklistText = map[string]string{
+	"scope":                     "Cover the entire assigned scope under current governing instructions and permissions.",
+	"evidence":                  "Support conclusions with retained source or execution evidence; preserve disagreements and blockers.",
+	"validation":                "Perform the validation required by the assignment and report its results or limitations.",
+	"deliverables":              "Supply every assigned deliverable and an explicit complete primary report.",
+	"decision-reconciliation0":  "Apply the effective reconciliation_prompt to sourced PR decisions and advised/selected alternatives. Interpret arbitrary user revisions, conditions and exceptions within scope; reuse applicable sourced answers before asking about unresolved user or maintainer/admin decision conflicts. Retain original resolution references and pass effective commitments to dependent work; unresolved conflicts remain unfinished.",
+	"dispositions":              "Account for every assigned finding with a sourced disposition and remaining blockers.",
+	"tests":                     "Run relevant tests for the fixes and retain results; finish missing required checks.",
+	"decision-reconciliation1":  "Consume sourced decision reconciliation and complete user instructions, including arbitrary revisions, exceptions and conditions. Reuse applicable user answers and do not restore superseded or excluded choices from historical PR Decisions. Leave unresolved governing conflicts unfinished and pass original resolution sources into subsequent handoffs.",
+	"assessment-rubric":         "Apply the shared purpose, scope, mandatory constraints and applicable persisted rubric consistently. Judge architectural recommendations by that rubric and evaluation guidance; do not add a predefined defect checklist.",
+	"target-estimates":          "Compare every option against the same pinned target revision, including implementation work already on the PR branch. Supply evidence for ratings, feasibility and estimate uncertainty.",
+	"alternatives-plan":         "Read the retained initial alternatives plan and reconcile its advice/selection with effective PR decisions and complete user instructions under decision reconciliation. Honor scoped revisions, conditions and exceptions; reuse applicable sourced resolutions, and leave unresolved governing conflicts unfinished. Pass original resolution sources to dependent work. Apply selected approaches and required changes only within the assigned implementation responsibility and permission; otherwise assess or hand them off. Supply current code and relevant validation evidence or a sourced already-satisfied disposition for assigned changes. Material scope changes require explicit reassessment. The original plan is not current-head code review, CI or publication evidence.",
+	"alternatives-initial-plan": "Read the retained alternatives assessment and any selected approach or required design changes. Review the current implementation against that context and verify current scope still fits its sourced requirements and constraints. If retained decisions are insufficient, report the need for a direct user invocation of dk-workflows:dk-pr-review-alternatives; never automatically repeat completed comparisons. The initial alternatives review does not supply current-head code review, CI or publication coverage.",
+	"verification":              "Challenge every candidate independently and return confirmed, rejected or uncertain with evidence and required locations.",
+	"native-evidence":           "Retain actual terminal native observations for every required role and driver; never synthesize missing evidence.",
+	"publication":               "Reconcile assigned authorized publications and verify current checks and operation receipts.",
+	"live-inputs":               "Refresh live scope, instructions, discussion, Decisions, head and target and affected coverage.",
+	"decision-reconciliation2":  "Verify effective PR commitments and arbitrary user revisions, conditions and exceptions against current evidence. Reuse applicable sourced resolutions; unresolved governing conflicts or unimplemented assigned alternative changes leave dependent work incomplete. This is a coordinator duty, not an invocation of omitted Decisions tasks or finalizers.",
+	"coverage":                  "Verify required reviews and stages, finding dispositions or explicit acceptances, and reconciled publication receipts.",
+	"report":                    "Report selected-plan completion separately from PR readiness, skipped duties, optional omissions and CI exceptions.",
+}
+var comparisonChecks = [][2]string{
+	{"alternatives-requirements", "Account for functional and nonfunctional requirements and mandatory feasibility gates. Explain irrelevance with evidence."},
+	{"alternatives-alternatives", "Cover materially distinct reasonable repository-supported approaches, including the PR and smallest viable alternative; explain omissions. Explain irrelevance with evidence."},
+	{"alternatives-compatibility", "Assess boundaries, interfaces, dependencies and backward compatibility. Explain irrelevance with evidence."},
+	{"alternatives-security", "Assess security and trust boundaries. Explain irrelevance with evidence."},
+	{"alternatives-concurrency", "Assess concurrency, races and state ownership. Explain irrelevance with evidence."},
+	{"alternatives-partial-failure", "Assess partial failure, durability and recovery. Explain irrelevance with evidence."},
+	{"alternatives-retries", "Assess retries, idempotence and duplicate effects. Explain irrelevance with evidence."},
+	{"alternatives-migration", "Assess migration and deployment order. Explain irrelevance with evidence."},
+	{"alternatives-rollback", "Assess rollback and recovery limits. Explain irrelevance with evidence."},
+	{"alternatives-operational-cost", "Assess runtime and whole-workflow operational/API dollar cost. Explain irrelevance with evidence."},
+	{"alternatives-estimates", "Estimate added plus deleted production LOC relative to the pinned diff base, excluding tests/docs/generated output and including executable infrastructure configuration; explain complexity/intrusiveness. Explain irrelevance with evidence."},
+	{"alternatives-scoring", "Use shared anchored evidence-backed ratings and rubric; helpers calculate weighted totals. Explain irrelevance with evidence."},
+	{"alternatives-uncertainties", "List material doubts, unhandled edge cases and consequences. Explain irrelevance with evidence."},
+	{"alternatives-recommendation", "Support recommendations and rejected alternatives with source evidence. Explain irrelevance with evidence."},
+}
