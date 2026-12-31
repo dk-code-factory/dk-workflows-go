@@ -140,6 +140,8 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 	var err error
 	repo := value.String(s.Subject["repository"])
 	switch taskKind(descriptor) {
+	case "alternatives", "architecture":
+		err = s.legacyDefinition(ctx, p.loader, repo, descriptor, d)
 	case "assessed-alternatives":
 		err = s.assessedDefinition(ctx, p.loader, repo, descriptor, d)
 	case "hook", "finalizer":

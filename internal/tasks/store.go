@@ -417,7 +417,7 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		if err := s.checkGoverning(ctx, descriptor, c); err != nil {
 			return err
 		}
-		if alternativeKind(descriptor) == "assessed-alternatives" {
+		if alternativeKind(descriptor) != "" {
 			return errors.New("use managed preparation for assessed tasks")
 		}
 		result, err = s.stageStart(m, c, o, func() error { return s.reserveBudget(ctx, m, c, o, true) }, s.retainCapture)
@@ -982,7 +982,7 @@ func (s *Store) FinishWithProgress(ctx context.Context, c Capture, claimID strin
 				return err
 			}
 		}
-		if complete && claim != nil && alternativeKind(value.Obj(entry["managed"])) == "assessed-alternatives" {
+		if complete && claim != nil && alternativeKind(value.Obj(entry["managed"])) != "" {
 			if err := s.validateAssessed(ctx, value.Obj(m["entries"]), entry, c, report, evidence); err != nil {
 				return err
 			}

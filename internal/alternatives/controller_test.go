@@ -14,13 +14,19 @@ import (
 
 func TestManagedAssessedStages(t *testing.T) {
 	t.Parallel()
-	managedAssessedStages(t, false)
+	managedStages(t, false, "")
 }
 func TestPendingAssessedChoice(t *testing.T) {
 	t.Parallel()
-	managedAssessedStages(t, true)
+	managedStages(t, true, "")
 }
-func managedAssessedStages(t *testing.T, manual bool) {
+func TestManagedWholeProblem(t *testing.T) {
+	t.Parallel()
+	for _, owner := range []string{reviewOwner, fixOwner} {
+		t.Run(owner, func(t *testing.T) { t.Parallel(); managedStages(t, false, owner) })
+	}
+}
+func managedStages(t *testing.T, manual bool, legacyOwner string) {
 	t.Helper()
 	loc := storage.Locations{Home: t.TempDir()}
 	dir := t.TempDir()
@@ -88,7 +94,7 @@ func managedAssessedStages(t *testing.T, manual bool) {
 		if err != nil || replay["action"] != "recover_required" {
 			t.Fatal(replay, err)
 		}
-		if item["stage"] == "alignment" {
+		if legacyOwner == "" && item["stage"] == "alignment" {
 			inputs := value.Obj(c.Components["inputs"])
 			for _, name := range []string{"assessed_selection_api", "assessed_selection_api_comparison", "assessed_inventory", "assessed_assessment", "assessed_interactions"} {
 				if inputs[name] == nil {
@@ -139,6 +145,46 @@ func managedAssessedStages(t *testing.T, manual bool) {
 	}
 	if _, err := prepare(ordinary(reviewOwner)); err == nil {
 		t.Fatal("ordinary work bypassed purpose")
+	}
+	if legacyOwner != "" {
+		template := value.Obj(next("assessment")["definition"])
+		template["skill_identity"] = "dk-workflows:dk-alternatives-review"
+		start := value.Map{"skill": legacyOwner, "kind": "alternatives", "stage": "assessment", "definition": template}
+		finish(start, value.Map{"complete": true, "required": true, "reason": "compare API", "evidence": []any{"tree"}})
+		run("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "later")
+		value.Obj(template["git"])["head"] = "HEAD"
+		perform := func(stage string, report value.Map) {
+			t.Helper()
+			plan, err := LegacyPlan(ctx, s, legacyOwner)
+			if err != nil || plan["stage"] != stage || plan["outcome"] != "review_required" {
+				t.Fatal(plan, err)
+			}
+			item := value.Obj(plan["next_task"])
+			item["definition"] = template
+			if stage != "comparison" {
+				template["skill_identity"] = legacyOwner
+			}
+			report["complete"], report["evidence"], report["reason"] = true, []any{"tree"}, "design constraints"
+			finish(item, report)
+		}
+		perform("comparison", legacyComparison())
+		perform("selection", value.Map{"mode": "auto", "confident": true, "sensitivity": "stable", "choice": "pr", "rejection_reasons": value.Map{"smallest": "quality"}})
+		metadata := filepath.Join(dir, "metadata")
+		if err := storage.Write(metadata, value.Map{"body": "body", "headRefOid": pin}); err != nil {
+			t.Fatal(err)
+		}
+		value.Obj(template["inputs"])["alternatives_current_pr"] = metadata
+		perform("alignment", value.Map{"alignment": "mismatch", "required_changes": "revise API"})
+		expected := "planned"
+		if legacyOwner == reviewOwner {
+			perform("verification", value.Map{"disposition": "confirmed", "required_changes": "revise API"})
+			expected = "mismatch_verified"
+		}
+		plan, err := LegacyPlan(ctx, s, legacyOwner)
+		if err != nil || plan["outcome"] != expected || plan["required_changes"] != "revise API" {
+			t.Fatal(plan, err)
+		}
+		return
 	}
 	assessment := next("assessment")
 	wrong := value.Clone(assessment).(value.Map)

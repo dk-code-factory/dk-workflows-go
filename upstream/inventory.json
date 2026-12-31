@@ -98,7 +98,7 @@
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/alternatives_history.py",
-      "scope": "Managed issue alternatives retain scoped choices and proof across restart. Original PR reports and routes survive restart. Initial whole-problem chains check dependencies and independent verification. Impact refresh and assessed handoffs remain open.",
+      "scope": "Managed issue alternatives retain scoped choices and proof across restart. Original PR reports and routes survive restart. Initial whole-problem chains check dependencies and independent verification. Impact and assessed handoffs check original prerequisites.",
       "source_sha256": "f0c3a4c0c07d5d6bcb2a37e4c101fcfc4442e09e8ead3e7ee8b955277d755069",
       "status": "partial",
       "symbols": [
@@ -639,17 +639,19 @@
     },
     {
       "acceptanceTests": [
+        "internal/alternatives.TestManagedWholeProblem",
         "internal/tasks.TestReassessmentSupersessionAndEvidence",
         "internal/alternatives.TestManagedAssessedStages"
       ],
       "goImplementation": [
+        "internal/tasks/legacy_alternatives.go",
         "internal/tasks/reassessment.go",
         "internal/tasks/alternatives_handoff.go"
       ],
       "issue": 257,
       "kind": "runtime",
       "path": "runtime/fix_alternatives.py",
-      "scope": "Original fix reassessment receipts and enforced PR design inputs for fix tasks and completion. Legacy assignment parity remains.",
+      "scope": "Original fix reassessment receipts and enforced PR design inputs for fix tasks and completion. Initial fix assignments retain original Git revisions and required changes.",
       "source_sha256": "0f15bed6f2e84a351ac33add48138fa51d6b45c6dc0f412a8f4bb1226601e7a1",
       "status": "partial",
       "symbols": [
@@ -2060,15 +2062,17 @@
   "scriptModules": [
     {
       "acceptanceTests": [
+        "internal/alternatives.TestManagedWholeProblem",
         "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence"
       ],
       "goImplementation": [
+        "internal/alternatives/controller.go",
         "internal/workflow/develop.go"
       ],
       "issue": 257,
       "kind": "entrypoint",
       "path": "scripts/alternatives.py",
-      "scope": "Managed issue alternatives retain scoped choices and proof across restart. Legacy history and general handoffs remain open.",
+      "scope": "Managed issue alternatives retain scoped choices and proof across restart. PR stage commands verify initial, legacy and impact evidence. Publication remains separate.",
       "source_sha256": "a71284d536739ac6bbe408fc3e5cfd53c1e3b0de29f2a919b7ebb0501b7a0a3e",
       "status": "partial",
       "symbols": [
@@ -2411,16 +2415,18 @@
   "skills": [
     {
       "acceptanceTests": [
+        "internal/alternatives.TestManagedWholeProblem",
         "internal/alternatives.TestLegacyPlan",
         "internal/alternatives.TestImpactPlan"
       ],
       "defaults": "codex/skills/dk-alternatives-review/config.json",
       "goImplementation": [
+        "internal/tasks/legacy_alternatives.go",
         "internal/alternatives/legacy.go",
         "internal/alternatives/impact.go"
       ],
       "issue": 257,
-      "scope": "Retained whole-problem comparisons, impact, alignment and handoff. New legacy assignments remain.",
+      "scope": "Retained whole-problem comparisons, impact, alignment and handoff. Managed native stages pin original revisions and enforce independent mismatch verification.",
       "skill": "dk-workflows:dk-alternatives-review",
       "source_sha256": "e76257c5ebd78acd6b34d196dab107dcecce5bef7b4cbc12bd114484f19b7b5d",
       "status": "partial"
