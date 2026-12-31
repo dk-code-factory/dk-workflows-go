@@ -111,6 +111,11 @@ func (s *Store) Read() (value.Map, error) {
 				return nil, errors.New("damaged retained budget")
 			}
 		}
+		for _, group := range value.Obj(run["review_tasks"]) {
+			if value.Obj(group) == nil {
+				return nil, errors.New("damaged retained review task history")
+			}
+		}
 		for _, field := range []string{"retries", "ci_repairs", "ci_reruns"} {
 			for _, n := range value.Obj(run[field]) {
 				if !value.Equal(n, value.Int(n)) || value.Int(n) < 0 {
@@ -606,17 +611,13 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 	return result, e
 }
 func reserve(m value.Map, c Capture, o StartOptions) error {
-	ceilings := value.Map{"review_cycles": 5, "retries_per_task": 1, "ci_repairs_per_cycle": 5, "ci_reruns_per_head": 3}
-	for k, v := range o.Limits {
-		limit, ok := ceilings[k]
-		minimum := 0
-		if k == "review_cycles" {
-			minimum = 1
-		}
-		if !ok || value.Int(v) < minimum || value.Int(v) > value.Int(limit) {
-			return errors.New("invalid process limits")
-		}
-		ceilings[k] = v
+	configured := value.Obj(c.Components["options"])["process_limits"]
+	ceilings, err := processLimits(configured, o.Limits)
+	if err != nil {
+		return err
+	}
+	if o.Run != "" && !value.Text(o.Run) || o.Cycle != "" && !value.Text(o.Cycle) {
+		return errors.New("nonempty run and cycle identities required")
 	}
 	if o.Run == "" {
 		if o.Cycle != "" || o.Retry || o.CIRepair || o.CIRerun {
@@ -630,11 +631,16 @@ func reserve(m value.Map, c Capture, o StartOptions) error {
 		state = value.Map{"cycles": []any{}, "retries": value.Map{}, "ci_repairs": value.Map{}, "ci_reruns": value.Map{}, "review_tasks": value.Map{}, "progress": []any{}}
 		runs[o.Run] = state
 	}
-	prior := value.Obj(state["limits"])
-	for k, v := range prior {
-		if v != nil && value.Int(v) < value.Int(ceilings[k]) {
-			ceilings[k] = v
-		}
+	prior, err := processLimits(state["limits"])
+	if err != nil {
+		return err
+	}
+	ceilings, err = processLimits(ceilings, prior)
+	if err != nil {
+		return err
+	}
+	if len(value.List(state["review_allowances"])) > 0 && !value.Equal(ceilings["review_cycles"], prior["review_cycles"]) {
+		return errors.New("retain initial review limit after explicit continuation")
 	}
 	state["limits"] = ceilings
 	if o.Cycle != "" {
@@ -688,7 +694,7 @@ func reserve(m value.Map, c Capture, o StartOptions) error {
 		}
 	}
 	if o.CIRerun {
-		if o.Head == "" {
+		if !value.Text(o.Head) {
 			return errors.New("CI rerun requires exact head")
 		}
 		if e := increment("ci_reruns", o.Head, "ci_reruns_per_head"); e != nil {
@@ -717,22 +723,41 @@ func reserve(m value.Map, c Capture, o StartOptions) error {
 	return nil
 }
 func ReviewBudget(state value.Map) (value.Map, error) {
-	limit := 5
-	if v, ok := value.Obj(state["limits"])["review_cycles"]; ok {
-		limit = value.Int(v)
+	cycles := value.List(state["cycles"])
+	if cycles == nil {
+		return nil, errors.New("missing review cycle history")
+	}
+	cycleIDs := map[string]bool{}
+	for _, raw := range cycles {
+		id := value.String(raw)
+		if !value.Text(id) || cycleIDs[id] {
+			return nil, errors.New("damaged review cycle identity")
+		}
+		cycleIDs[id] = true
+	}
+	if raw, ok := state["limits"]; ok && value.Obj(raw) == nil {
+		return nil, errors.New("damaged retained limits")
+	}
+	limits, err := processLimits(state["limits"])
+	if err != nil {
+		return nil, err
+	}
+	limit := value.Int(limits["review_cycles"])
+	if raw, ok := state["review_allowances"]; ok && value.List(raw) == nil {
+		return nil, errors.New("damaged review allowance history")
 	}
 	seen := map[string]bool{}
 	for _, raw := range value.List(state["review_allowances"]) {
 		a := value.Obj(raw)
 		id := value.String(a["request_id"])
 		n := value.Int(a["cycles"])
-		if id == "" || seen[id] || !value.Text(a["authorization"]) || !value.Text(a["source"]) || n < 1 || n > 5 || value.Int(a["previous_limit"]) != limit || value.Int(a["cycle_limit"]) != limit+n {
+		if !value.Text(id) || seen[id] || !value.Text(a["authorization"]) || !value.Text(a["source"]) || n < 1 || n > 5 || !value.Equal(a["cycles"], n) || !value.Equal(a["previous_limit"], limit) || !value.Equal(a["cycle_limit"], limit+n) || len(cycles) < limit {
 			return nil, errors.New("damaged review allowance history")
 		}
 		seen[id] = true
 		limit += n
 	}
-	used := len(value.List(state["cycles"]))
+	used := len(cycles)
 	remaining := limit - used
 	if remaining < 0 {
 		remaining = 0

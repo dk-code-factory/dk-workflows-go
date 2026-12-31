@@ -362,6 +362,9 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 		return c, errors.New("options object required")
 	}
 	options = value.Clone(options).(value.Map)
+	if _, err := processLimits(options["process_limits"]); err != nil {
+		return c, err
+	}
 	delete(options, "hook_phase")
 	components := value.Merge(subject, value.Map{"contract": Contract, "task": task, "skill": value.Map{"identity": skill["identity"], "resources": resources}, "instructions": instructions, "inputs": inputs, "options": options})
 	if policy := value.Obj(spec["instruction_policy"]); policy != nil {

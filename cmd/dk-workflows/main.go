@@ -103,6 +103,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	run := flags.String("run", "", "retained process run identity")
 	cycle := flags.String("cycle", "", "retained review cycle identity")
 	recoverID := flags.String("recover", "", "explicit active claim to recover")
+	repairCI := flags.Bool("ci-repair", false, "reserve a CI repair in the retained run")
+	rerunCI := flags.Bool("ci-rerun", false, "reserve a CI rerun for the exact head")
+	taskHead := flags.String("head", "", "exact head for a CI rerun reservation")
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
 	reuseContract := flags.String("reuse-contract", "", "assert pinned external runtime/profile/plugins/backend/tools/callback inputs by version or digest; empty disables run reuse")
@@ -439,8 +442,18 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 			return emit(out, s.Describe(c, value.Obj(value.Obj(m["entries"])[c.Key])))
+		case "continue":
+			request, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			reply, err := s.ContinueRun(ctx, *run, request)
+			if err != nil {
+				return err
+			}
+			return emit(out, reply)
 		case "start":
-			started, e := s.Start(ctx, c, tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, Limits: value.Map{}})
+			started, e := s.Start(ctx, c, tasks.StartOptions{Run: *run, Cycle: *cycle, Recover: *recoverID, Retry: *retry, Fresh: *fresh, CIRepair: *repairCI, CIRerun: *rerunCI, Head: *taskHead})
 			if e != nil {
 				return e
 			}
@@ -477,7 +490,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: capture|inspect|start|record|check")
+			return errors.New("task subcommand: capture|inspect|start|record|check|continue")
 		}
 	case "preferences":
 		preferenceRepo := *repo
