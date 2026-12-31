@@ -1894,12 +1894,24 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestTaskProcessSelection",
+        "internal/tasks.TestTaskGuidanceBinding",
+        "internal/tasks.TestTaskBehaviorBinding",
+        "internal/tasks.TestTaskSkillSelection",
+        "internal/config.TestTaskGuidanceUpstreamFingerprint"
+      ],
+      "goImplementation": [
+        "internal/tasks/policy.go",
+        "internal/config/task_guidance.go",
+        "internal/config/task_process.go"
+      ],
       "issue": 256,
       "kind": "runtime",
       "path": "runtime/task_policy.py",
-      "scope": "Verify task specification capture and policy revalidation.",
+      "scope": "Standalone capture revalidates repository guidance, selected role behavior, invocation options and skill plan positions. Legacy process selections include task, hook, reviewer, coordinator and finalizer positions. Nested workflow selections remain open.",
       "source_sha256": "cc369914fdf1138ed3aef0bdca97c65c44dc754993e248638dae37c22f5f8476",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "make_spec",
         "validate_current",

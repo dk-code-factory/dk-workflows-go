@@ -419,6 +419,14 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if _, external := spec["go_external_review"]; external {
 			return errors.New("external review evidence requires the managed reviewer controller")
 		}
+		ctx = tasks.WithTaskPolicy(ctx, loader, *directory)
+		if sub == "bind" {
+			bound, err := tasks.BindTaskGuidance(ctx, spec)
+			if err != nil {
+				return err
+			}
+			return emit(out, bound)
+		}
 		c, e := tasks.CaptureSpec(ctx, spec)
 		if e != nil {
 			return e
@@ -533,7 +541,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: capture|inspect|start|record|check|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: bind|capture|inspect|start|record|check|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

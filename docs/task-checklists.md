@@ -138,3 +138,18 @@ Use the bound spec for recording and recovery. The task store checks the
 original result, current inputs, direct request and original run again at
 admission. CI repairs and reruns cannot substitute for a review cycle.
 A superseded request ID cannot authorize another reassessment.
+
+## Binding repository instructions
+
+Use `dk-workflows task bind --directory "$checkout" --spec draft.json > task.json`
+to prepare a standalone task with the live repository instruction selection.
+Review the updated assignment before starting. Use the same checkout for
+subsequent commands. A Git capture uses the checkout in the spec.
+
+The binding covers the selected policy and file contents. A repository with
+no instruction sources or saved selection keeps its existing fingerprint.
+Excluded sources cannot be passed as resources, instructions or inputs,
+including through directory traversal or a symlink to an excluded file.
+Capture also checks retained behavior and skill option selections. Rebuild
+an assignment when the selected invocation, role prompt or governing limits
+change. Binding guidance alone does not rewrite those selections.

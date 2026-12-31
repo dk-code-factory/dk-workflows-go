@@ -104,13 +104,14 @@ type ResourceCapturer struct {
 	ctx           context.Context
 	remaining     int
 	includeCaches bool
+	excluded      map[string]bool
 }
 
 func NewResourceCapturer(ctx context.Context) *ResourceCapturer {
 	return &ResourceCapturer{ctx: ctx, remaining: resourceNodeLimit}
 }
 func (c *ResourceCapturer) Capture(path string) (value.Map, error) {
-	return resourcePolicy(c.ctx, path, map[string]bool{}, &c.remaining, c.includeCaches)
+	return resourcePolicy(c.ctx, path, map[string]bool{}, &c.remaining, c.includeCaches, c.excluded)
 }
 
 func NewContinuationResourceCapturer(ctx context.Context) *ResourceCapturer {
@@ -132,9 +133,9 @@ func IsMissingResourceRoot(path string, captureErr error) bool {
 }
 
 func resource(ctx context.Context, path string, ancestors map[string]bool, remaining *int) (value.Map, error) {
-	return resourcePolicy(ctx, path, ancestors, remaining, false)
+	return resourcePolicy(ctx, path, ancestors, remaining, false, nil)
 }
-func resourcePolicy(ctx context.Context, path string, ancestors map[string]bool, remaining *int, includeCaches bool) (value.Map, error) {
+func resourcePolicy(ctx context.Context, path string, ancestors map[string]bool, remaining *int, includeCaches bool, excluded map[string]bool) (value.Map, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -155,6 +156,9 @@ func resourcePolicy(ctx context.Context, path string, ancestors map[string]bool,
 	}
 	if !utf8.ValidString(resolved) {
 		return nil, errors.New("resolved resource path must be valid UTF-8")
+	}
+	if excluded[abs] || excluded[resolved] {
+		return nil, errors.New("excluded repository instruction in task resources")
 	}
 	if ancestors[resolved] {
 		return nil, errors.New("cyclic resource symlink")
@@ -194,7 +198,7 @@ func resourcePolicy(ctx context.Context, path string, ancestors map[string]bool,
 			if entry.Name() == ".git" || !includeCaches && (entry.Name() == "__pycache__" || entry.Name() == ".pytest_cache") {
 				continue
 			}
-			v, e := resourcePolicy(ctx, filepath.Join(abs, entry.Name()), ancestors, remaining, includeCaches)
+			v, e := resourcePolicy(ctx, filepath.Join(abs, entry.Name()), ancestors, remaining, includeCaches, excluded)
 			if e != nil {
 				return nil, e
 			}
@@ -301,6 +305,10 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 		return c, e
 	}
 	capturer := NewResourceCapturer(ctx)
+	capturer.excluded, e = validateTaskPolicy(ctx, spec, value.String(subject["repository"]))
+	if e != nil {
+		return c, e
+	}
 	files := func(raw any) (value.Map, error) {
 		m := value.Obj(raw)
 		if m == nil {
@@ -408,5 +416,5 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 // tools. Legacy Resource/CaptureSpec hashes retain their historical exclusions.
 func ContinuationResourceContext(ctx context.Context, path string) (value.Map, error) {
 	remaining := resourceNodeLimit
-	return resourcePolicy(ctx, path, map[string]bool{}, &remaining, true)
+	return resourcePolicy(ctx, path, map[string]bool{}, &remaining, true, nil)
 }

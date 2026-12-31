@@ -209,3 +209,45 @@ func TestTaskReassessmentCLI(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestTaskBindCLI(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	ctx := t.Context()
+	resource := filepath.Join(dir, "AGENTS.md")
+	if err := storage.Atomic(resource, []byte("selected")); err != nil {
+		t.Fatal(err)
+	}
+	spec := value.Map{"repository": "github.com/o/r", "pr": "https://github.com/o/r/pull/1", "task": value.Map{"id": "inspect", "instructions": "Inspect supplied input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"rules": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true}
+	path := filepath.Join(dir, "spec.json")
+	if err := storage.Write(path, spec); err != nil {
+		t.Fatal(err)
+	}
+	call := func(sub string) (value.Map, error) {
+		var out, diagnostics bytes.Buffer
+		if err := command(ctx, []string{"task", sub, "--directory", dir, "--spec", path}, &out, &diagnostics, loc); err != nil {
+			return nil, err
+		}
+		return value.Object(out.Bytes())
+	}
+	if _, err := call("start"); err == nil {
+		t.Fatal("started unbound task")
+	}
+	bound, err := call("bind")
+	if err != nil || !value.Text(value.Obj(bound["instruction_policy"])["fingerprint"]) {
+		t.Fatal(bound, err)
+	}
+	if err = storage.Write(path, bound); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := call("start"); err != nil || got["action"] != "invoke" {
+		t.Fatal(got, err)
+	}
+	if err = storage.Atomic(resource, []byte("changed")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = call("start"); err == nil {
+		t.Fatal("resumed stale task")
+	}
+}
