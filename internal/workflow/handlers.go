@@ -11,6 +11,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
+	"github.com/dk-code-factory/dk-workflows-go/internal/issues"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -119,6 +120,9 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 	if err != nil {
 		return request, err
 	}
+	if request.Invocation.Skill == issues.Skill && !request.retainedCompletionCheck {
+		return r.bindIssue(ctx, request)
+	}
 	if r.PR != "" && standaloneDescription(request) {
 		return r.bindDescription(ctx, request)
 	}
@@ -157,6 +161,21 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 		out.Complete = false
 		out.State = "blocked"
 		return out, errors.Join(err, errors.New("selected repository setup changed before acceptance; needs-refresh"))
+	}
+	if request.Invocation.Skill == issues.Skill && !request.retainedCompletionCheck && out.Complete {
+		current, err := r.issueContext(ctx, request)
+		if err != nil || !request.hasControllerEvidence("issue_draft") || !value.Equal(current, request.Inputs["issue_draft"]) {
+			return needsRefresh(request.ID, errors.Join(err, errors.New("issue draft context changed")))
+		}
+		if err = issues.ValidateFields(value.Obj(out.Report["fields"])); err != nil {
+			return needsRefresh(request.ID, err)
+		}
+		selector := value.Obj(request.Inputs["issue"])
+		if selector == nil {
+			selector = value.Map{}
+		}
+		out.Report = value.Merge(out.Report, value.Map{})
+		out.Report["issue_change"] = value.Map{"issue": selector, "context": current["context"], "fields": out.Report["fields"]}
 	}
 	if r.PR != "" && standaloneDescription(request) && out.Complete {
 		current, err := r.descriptionInputs(ctx, request.Invocation.Options)
@@ -382,6 +401,13 @@ func (r *Runtime) RefreshConsumedContext(ctx context.Context, request Request) (
 	request, err = r.RefreshDecisionContext(ctx, request)
 	if err != nil {
 		return request, err
+	}
+	if request.Invocation.Skill == issues.Skill && request.Inputs["issue_draft"] != nil {
+		snapshot, err := r.issueContext(ctx, request)
+		if err != nil {
+			return request, err
+		}
+		request.Inputs["issue_draft"] = snapshot
 	}
 	// Historical finalizers have their own description_current evidence.
 	// Refresh only a standalone assignment that consumed this snapshot.

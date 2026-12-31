@@ -2695,12 +2695,25 @@
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/workflow.TestIssueDraftController",
+        "internal/gitstate.TestIssueTemplateAtCommit",
+        "internal/issues.TestIssueCreateReconciliation",
+        "internal/issues.TestIssueUpdateAndVersion",
+        "internal/plugin.TestDevelopmentIssueAdmissionUsesExactSourceAndRejectsConflicts"
+      ],
       "defaults": "codex/skills/dk-issue/config.json",
+      "goImplementation": [
+        "internal/issues/draft.go",
+        "internal/issues/publish.go",
+        "internal/workflow/issue.go",
+        "internal/plugin/develop.go"
+      ],
       "issue": 265,
-      "scope": "Verify issue drafting, creation, updates and development intake.",
+      "scope": "Read-only configured issue drafts from committed templates, scoped metadata, explicitly approved journaled create and update operations, and source-pinned development intake. Ambiguous templates require explicit selection.",
       "skill": "dk-workflows:dk-issue",
       "source_sha256": "31a2930d1498f11f7222e5cd901b8f44e9b6f95adc01b2cee589b0ba1fda5436",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "acceptanceTests": [
