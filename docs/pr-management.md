@@ -106,3 +106,22 @@ review cannot be replaced by a later approval. Merge recovery requires the
 original actor's merge on the target branch and the expected parents for
 the selected method. Current target advancement is accepted only with a
 verified ancestry comparison. Neither operation resends a pending write.
+
+## Incoming finding delivery
+
+An admitted incoming review with a selected posting stage can deliver
+confirmed findings under its current permissions. Analysis-only runs
+cannot dispatch. The managed verifier supplies a public explanation and
+blocking classification for each new finding separately from its private
+reasoning. A changed-line review groups new findings and eligible historical
+findings. A previous open inline discussion uses its own reply route.
+Recent, resolved and already covered requests are excluded.
+
+If optional coverage is incomplete or any disposition remains uncertain,
+the review uses COMMENT and omits the general summary. Missing required
+coverage blocks delivery. Approval and merge are separate actions.
+
+A successful thread reply changes the discussion. Refresh before any
+remaining delivery. Resume the original run after an uncertain response
+so the journal can reconcile the exact effect and return its operation
+path. An unresolved effect blocks further dispatch.

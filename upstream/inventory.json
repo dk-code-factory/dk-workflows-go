@@ -2907,14 +2907,18 @@
     {
       "acceptanceTests": [
         "internal/publication.TestReviewReconciliationKeepsVerifiedReceiptIdentity",
-        "internal/publication.TestApprovalLostResponse"
+        "internal/publication.TestApprovalLostResponse",
+        "internal/workflow.TestIncomingReviewActions",
+        "internal/workflow.TestIncomingReviewLostResponse"
       ],
       "defaults": "codex/skills/dk-pr-review-post/config.json",
       "goImplementation": [
-        "internal/publication/github.go"
+        "internal/publication/github.go",
+        "internal/workflow/incoming_publication.go",
+        "internal/workflow/incoming_handoff.go"
       ],
       "issue": 262,
-      "scope": "Journaled review reconciliation. Standalone review posting orchestration remains unverified.",
+      "scope": "Managed incoming publication of verified public comments and inline follow-ups, partial review limits and receipt-based recovery. Approval uses a separate clean review gate.",
       "skill": "dk-workflows:dk-pr-review-post",
       "source_sha256": "12c7ba40c40de08f0ae36781ca71f7ce46fa0c7b004984addcf219fd33cd0f07",
       "status": "partial"

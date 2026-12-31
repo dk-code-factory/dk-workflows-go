@@ -19,6 +19,16 @@ func RetainedPublicationAdmission(loc storage.Locations, id, directory string) (
 }
 
 func RetainedPublicationAdmissionContext(ctx context.Context, loc storage.Locations, id, directory string) (Input, error) {
+	return retainedPublisher(ctx, loc, id, directory, false)
+}
+
+// RetainedIncomingAdmission keeps the incoming workflow authority distinct
+// from an explicit standalone publication request.
+func RetainedIncomingAdmission(ctx context.Context, loc storage.Locations, id, directory string) (Input, error) {
+	return retainedPublisher(ctx, loc, id, directory, true)
+}
+
+func retainedPublisher(ctx context.Context, loc storage.Locations, id, directory string, incoming bool) (Input, error) {
 	control, err := tasks.OpenWorkflow(loc, id, directory)
 	if err != nil {
 		return Input{}, err
@@ -31,8 +41,11 @@ func RetainedPublicationAdmissionContext(ctx context.Context, loc storage.Locati
 	if err = decodeRecord(b, &r); err != nil {
 		return Input{}, err
 	}
-	if r.ID != id || r.State != "running" || r.Development != nil ||
-		r.Input.Skill != "dk-workflows:dk-pr-publish" && r.Input.Skill != "dk-workflows:dk-pr-review-post" {
+	allowed := r.Input.Skill == "dk-workflows:dk-pr-publish" || r.Input.Skill == "dk-workflows:dk-pr-review-post"
+	if incoming {
+		allowed = (r.Input.Skill == "dk-workflows:dk-pr-review" || r.Input.Skill == "dk-workflows:dk-pr-iter") && r.Input.Inputs["analysis_only"] != true && r.Input.Inputs["publication"] == nil
+	}
+	if r.ID != id || r.State != "running" || r.Development != nil || !allowed {
 		return Input{}, errors.New("original standalone publication admission required")
 	}
 	if r.Input.ManagedWorkspace {

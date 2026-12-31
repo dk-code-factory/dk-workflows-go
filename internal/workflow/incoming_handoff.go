@@ -11,6 +11,8 @@ import (
 // Created only at the configured verification occurrence. Reports supplied
 // through task inputs or a different semantic leaf cannot create this proof.
 type incomingProof struct {
+	inspection   value.Map
+	verifier     Request
 	followups    value.Map
 	dispositions value.Map
 	receipt      string
@@ -49,14 +51,24 @@ func (r *Runtime) incomingPublication(ctx context.Context, request Request) (Out
 		}
 		return complete(request, value.Map{"publication": "approval_and_merge_disabled"}), nil
 	}
+	if recovered, err := r.recoverIncoming(ctx, request); err != nil {
+		return Outcome{ID: request.ID}, err
+	} else if recovered != nil {
+		out, err := needsRefresh(request.ID, errors.New("previous incoming publication reconciled, refresh discussion before posting"))
+		out.Report["publication"] = recovered
+		return out, err
+	}
 	var proof *incomingProof
-	covered := false
+	covered, partial := false, false
 	for _, o := range request.incomingResults {
 		if o.configuredReview && currentFixReview(o) {
 			covered = true
 		}
 		if o.incomingProof != nil {
 			proof = o.incomingProof
+		}
+		if !outcomeSatisfied(o) && o.Optional {
+			partial = true
 		}
 		if !outcomeSatisfied(o) && !o.Optional {
 			return Outcome{}, errors.New("required discovery or verification incomplete")
@@ -88,12 +100,12 @@ func (r *Runtime) incomingPublication(ctx context.Context, request Request) (Out
 			return Outcome{}, errors.New("review changed since independent verification")
 		}
 	}
-	report := value.Map{"confirmed": confirmed, "uncertain": uncertain, "verification_receipt": proof.receipt, "publication": "withheld"}
+	report := value.Map{"confirmed": confirmed, "uncertain": uncertain, "verification_receipt": proof.receipt, "partial": partial, "publication": "withheld"}
 	if proof.followups != nil {
 		report["followups"] = followupSummary(proof.followups)
 	}
 	if request.Inputs["analysis_only"] == true || permissions["post_review"] != true || len(confirmed) == 0 {
 		return complete(request, report), nil
 	}
-	return Outcome{ID: request.ID, Report: report}, errors.New("confirmed findings require current discussion and changed-line publication evidence")
+	return r.postIncoming(ctx, request, proof, report)
 }
