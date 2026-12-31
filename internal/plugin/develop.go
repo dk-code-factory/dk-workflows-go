@@ -17,6 +17,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -267,6 +268,11 @@ func (m *Manager) admitDevelopment(ctx context.Context, in Input, repository, up
 			return nil, err
 		}
 		row := value.Obj(raw)
+		if g, bound := servicepolicy.Bound(ctx); bound && g.Issue() != "" {
+			if _, err := g.ForIssue(row, g.Issue()); err != nil {
+				return nil, err
+			}
+		}
 		number, _ := strconv.Atoi(parts[1])
 		bodyRaw, bodyPresent := row["body"]
 		body, ok := bodyRaw.(string)

@@ -346,7 +346,15 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	if assessmentContract != nil {
 		assessmentInstruction = structuredAssessmentInstruction
 	}
+	if serviceIssue(ctx) {
+		assessmentInstruction += investigationInstructions
+	}
 	assessment, err := stage("assessment", assessmentInstruction, nil, func(report value.Map) error {
+		if serviceIssue(ctx) {
+			if _, err := issueInvestigation(report); err != nil {
+				return err
+			}
+		}
 		_, err := developmentAssessmentReport(report, assessmentContract)
 		return err
 	})
@@ -356,6 +364,16 @@ func (r *Runtime) Develop(ctx context.Context, request Request, current func(con
 	assessed, err := claimedDevelopmentAssessment(assessment, assessmentContract)
 	if err != nil {
 		return developmentBlocked(request, "assessment", nil), err
+	}
+	if serviceIssue(ctx) {
+		investigation, err := issueInvestigation(assessment.Report)
+		if err != nil {
+			return developmentBlocked(request, "investigation", nil), err
+		}
+		if len(value.List(investigation["questions"])) > 0 {
+			return developmentBlocked(request, "product-decision", value.Map{"questions": investigation["questions"], "reason": "operator decision required before selecting a design"}), nil
+		}
+		inputs["investigation"] = investigation
 	}
 	rubrics := value.List(assessed["rubrics"])
 	var earlierDesign value.Map
@@ -695,6 +713,12 @@ func (r *Runtime) verifyDevelopmentProof(ctx context.Context, proof value.Map, i
 	if err != nil {
 		return err
 	}
+	if serviceIssue(ctx) {
+		investigation, err := issueInvestigation(reports["assessment"].Report)
+		if err != nil || len(value.List(investigation["questions"])) != 0 {
+			return errors.New("verified investigation with settled product decisions required")
+		}
+	}
 	if len(value.Obj(proof["choices"])) != len(value.List(assessment["rubrics"])) {
 		return errors.New("alternatives proof omits scoped choices")
 	}
@@ -963,6 +987,13 @@ func (r *Runtime) implementDevelopment(ctx context.Context, request Request, req
 		}
 	}
 	inputs := value.Map{"requirements": requirements, "selected_designs": designs, "alternatives_evidence": proof, "original_request": request.Invocation.Instructions}
+	if serviceIssue(ctx) {
+		investigation, err := r.verifiedInvestigation(proof)
+		if err != nil {
+			return Outcome{}, err
+		}
+		inputs["investigation"] = investigation
+	}
 	if scope, supplied := request.Inputs["decision_scope"]; supplied {
 		inputs["decision_scope"] = scope
 	}

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -77,4 +79,37 @@ func (m *Manager) RunReserved(ctx context.Context, id string, in Input, admitted
 	default:
 		return m.StatusContext(ctx, id)
 	}
+}
+
+// ServiceBlocker exposes only a retained prerequisite and bounded product
+// questions to the private operator. It never reopens a workflow for work.
+func ServiceBlocker(loc storage.Locations, id string) value.Map {
+	if !runID.MatchString(id) {
+		return nil
+	}
+	root, err := loc.Path("tasks")
+	if err != nil {
+		return nil
+	}
+	data, _, err := storage.ReadRegular(filepath.Join(root, "plugin-runs", id, "run.json"), 8<<20)
+	var r record
+	if err != nil || decodeRecord(data, &r) != nil || r.ID != id || r.ServicePolicy == "" || r.State != "blocked" && r.State != "failed" {
+		return nil
+	}
+	report := value.Obj(r.Result["report"])
+	stage := value.String(report["prerequisite"])
+	if strings.Contains(r.Error, "budget exhausted") {
+		stage = "budget"
+	}
+	if stage == "" || len(stage) > 128 {
+		return nil
+	}
+	result := value.Map{"prerequisite": stage}
+	if stage == "product-decision" {
+		questions := value.List(report["questions"])
+		if raw, err := value.Canonical(questions); err == nil && len(raw) <= 16<<10 {
+			result["questions"] = questions
+		}
+	}
+	return result
 }

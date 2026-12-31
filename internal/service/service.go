@@ -23,10 +23,16 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+type installationApp interface {
+	Attach(context.Context, string, servicepolicy.Gate, string) (servicepolicy.Gate, error)
+	Verify(context.Context, string, string, servicepolicy.Gate) (github.AppIdentity, error)
+	Discover(context.Context, servicepolicy.Source) ([]string, error)
+	Changes(context.Context, servicepolicy.Gate, int64) ([]github.Change, error)
+}
 type Server struct {
 	Log          *slog.Logger
 	PollInterval time.Duration
-	App          *github.App
+	App          installationApp
 	Locations    storage.Locations
 	Queue        *scheduler.Store
 	Policy       servicepolicy.Source
@@ -89,6 +95,12 @@ type submission struct {
 }
 
 func (s *Server) resolve(ctx context.Context, sub submission) (scheduler.Spec, plugin.Input, servicepolicy.Gate, error) {
+	if strings.HasPrefix(sub.Key, "event:") {
+		return scheduler.Spec{}, plugin.Input{}, servicepolicy.Gate{}, errors.New("reserved admission key")
+	}
+	return s.resolveTriggered(ctx, sub, nil)
+}
+func (s *Server) resolveTriggered(ctx context.Context, sub submission, trigger *scheduler.Trigger) (scheduler.Spec, plugin.Input, servicepolicy.Gate, error) {
 	repo := sub.Repository
 	var spec scheduler.Spec
 	var gate servicepolicy.Gate
@@ -116,10 +128,19 @@ func (s *Server) resolve(ctx context.Context, sub submission) (scheduler.Spec, p
 	} else if pin != "" {
 		return spec, in, gate, errors.New("original GitHub App required")
 	}
+	if trigger != nil {
+		if s.GitHub == nil || s.App == nil || !value.Equal(sub, issueAdmission(repo, dir, trigger.Number)) {
+			return spec, in, gate, errors.New("invalid event admission")
+		}
+		gate, err = currentIssue(ctx, s.GitHub(repo, dir), gate, trigger)
+		if err != nil {
+			return spec, in, gate, err
+		}
+	}
 	if err = gate.CheckIntake(); err != nil {
 		return spec, in, gate, err
 	}
-	spec = scheduler.Spec{Repository: repo, Policy: gate.Digest(), Key: sub.Key, Priority: sub.Priority, Depends: sub.Depends}
+	spec = scheduler.Spec{Trigger: trigger, Repository: repo, Policy: gate.Digest(), Key: sub.Key, Priority: sub.Priority, Depends: sub.Depends}
 	if in.PR != "" {
 		if s.GitHub == nil {
 			return spec, in, gate, errors.New("PR jobs require a verified GitHub App installation")
@@ -237,7 +258,11 @@ func (s *Server) Handle(ctx context.Context, action string, args value.Map) (val
 			if err != nil {
 				return nil, err
 			}
-			return value.Map{"job": job}, nil
+			result := value.Map{"job": job}
+			if blocker := plugin.ServiceBlocker(s.Locations, job.Workflow); blocker != nil {
+				result["blocker"] = blocker
+			}
+			return result, nil
 		}
 	case "maintenance", "emergency", "reset-stop", "health", "pause", "drain", "resume":
 	default:
@@ -299,7 +324,7 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 	if err := decode(c.Spec.Input, &in); err != nil {
 		return failure
 	}
-	spec, in, gate, err := s.resolve(ctx, submission{c.Spec.Key, c.Repository, in, c.Priority, c.Spec.Depends})
+	spec, in, gate, err := s.resolveTriggered(ctx, submission{c.Spec.Key, c.Repository, in, c.Priority, c.Spec.Depends}, c.Spec.Trigger)
 	if err != nil || !value.Equal(spec, c.Spec) {
 		return failure
 	}

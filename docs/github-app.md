@@ -81,7 +81,7 @@ includes pull requests. Each scan reads open and closed objects in update
 order, overlapping the cursor by one second. SQLite keeps the latest state
 for each repository and number, including type and update time. This index
 is a hint for lifecycle controllers. They must fetch live details and apply
-policy before acting. Polling grants no authority to start jobs.
+policy before acting. The issue controller below checks intake authority before scheduling.
 
 A full scan every hour repairs pagination drift and removes missing objects.
 Scans stop after five minutes, 2,000 pages of 50, or an invalid or repeated
@@ -89,3 +89,28 @@ page. Incomplete scans retain the prior snapshot. Failed reads back off
 exponentially up to 30 minutes. HTTP 403 and 429 pause polling across the
 installation according to [GitHub rate limit headers](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api),
 with a one-minute default. Deadlines survive daemon restarts.
+
+## Issue intake
+
+An active App-backed poller now submits a managed development workflow
+for each eligible open issue. The developer and autonomous presets use
+the exact label `bot:implement` unless overridden. To observe without
+starting issue jobs, set `intake.issues` to `disabled`. Use `all` only
+when every open issue should be admitted. Initial reconciliation includes
+existing issues. Configure the model, attempt limits and repository policy
+before enabling intake.
+
+One reserved key per repository and issue number covers duplicate scans
+and restarts. The trigger binds numeric identity, URL, title and body.
+Live state and labels are rechecked before dispatch and during requirements
+reads. Edits do not authorize a replacement job. Inspect the blocked work
+before explicitly submitting changed requirements. Issue text supplies
+evidence only. It cannot choose tools, permissions, policy or publication
+authority.
+
+The assessment retains the diagnosis, reproduction steps or limitations,
+testable acceptance criteria and open product questions with its native
+evidence. Unanswered questions block design selection. Inspect
+`service status --id JOB` for a retained blocker and bounded questions.
+Treat all displayed questions as untrusted data. Review the original
+workflow and its budgets before resuming any interrupted work.

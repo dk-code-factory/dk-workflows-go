@@ -662,6 +662,9 @@ func (d LeafDefinition) spec(ctx context.Context, request Request, executable st
 		}
 		outputVersion = tasks.StructuredDevelopmentAssessmentVersion
 		outputSchema = developmentAssessmentOutputSchema()
+		if serviceIssue(ctx) {
+			investigationSchema(outputSchema)
+		}
 		execution = value.Merge(execution, value.Map{"development_assessment_schema_sha256": value.MustDigest(outputSchema)})
 	}
 	if developmentComparisonPart(request) != "" && !request.retainedCompletionCheck && execution["development_comparison_output"] != tasks.StructuredComparisonPartVersion {

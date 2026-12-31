@@ -24,6 +24,7 @@ var identifier = regexp.MustCompile(`^[a-f0-9]{32}$`)
 // Spec is assembled by the controller after policy and resource resolution.
 // Branch is a short ref name. Jobs may reserve both a PR and its source branch.
 type Spec struct {
+	Trigger          *Trigger  `json:"trigger,omitempty"`
 	Repository       string    `json:"repository"`
 	Key              string    `json:"key"`
 	Policy           string    `json:"policy"`
@@ -260,4 +261,17 @@ func (s *Store) List(ctx context.Context, after int64, limit int) ([]Job, error)
 		jobs = append(jobs, j)
 	}
 	return jobs, rows.Err()
+}
+
+// Trigger is supplied only by a trusted event controller, never by submit.
+type Trigger struct {
+	Kind   string `json:"kind"`
+	Number int    `json:"number"`
+	Source string `json:"source"`
+}
+
+func (s *Store) Submitted(ctx context.Context, repo, key string) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM jobs WHERE repo=? AND admission=?)", repo, key).Scan(&found)
+	return found, err
 }

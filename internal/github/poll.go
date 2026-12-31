@@ -29,7 +29,15 @@ func rateLimit(now time.Time, h http.Header) error {
 	return &RateLimit{until}
 }
 
+type Label struct {
+	Name string `json:"name"`
+}
 type Change struct {
+	ID      int       `json:"id"`
+	URL     string    `json:"html_url"`
+	Title   string    `json:"title"`
+	Body    *string   `json:"body"`
+	Labels  []Label   `json:"labels"`
 	Number  int       `json:"number"`
 	Pull    *struct{} `json:"pull_request"`
 	State   string    `json:"state"`

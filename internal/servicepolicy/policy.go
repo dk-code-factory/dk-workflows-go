@@ -289,6 +289,7 @@ func (s Source) read() ([]byte, error) {
 // Gate is reconstituted from a trusted queue record. Any effective change
 // requires fresh admission, so a later grant cannot expand an existing job.
 type Gate struct {
+	sourceHash   string
 	controls     Controls
 	installation Installation
 	source       Source
@@ -313,6 +314,11 @@ func identity(repo string, p Policy) string {
 	return value.MustDigest(value.Map{"version": 1, "repository": repo, "policy": p})
 }
 func (g Gate) Digest() string {
+	if g.sourceHash != "" {
+		hash := g.sourceHash
+		g.sourceHash = ""
+		return value.MustDigest([]string{g.Digest(), g.event, hash})
+	}
 	if g.installation == nil {
 		return g.digest
 	}
