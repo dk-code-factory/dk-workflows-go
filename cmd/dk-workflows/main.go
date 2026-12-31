@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
@@ -331,6 +332,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			raw, err := read(*inputPath)
 			if err != nil {
 				return err
+			}
+			if strings.HasPrefix(value.String(raw["action"]), "upgrade-") {
+				checkout, err := filepath.Abs(*directory)
+				if err != nil {
+					return err
+				}
+				origin, _, err := github.RepositoryContext(ctx, checkout, "", "", "")
+				if err != nil {
+					return err
+				}
+				result, err := loader.Upgrade(ctx, config.UpgradeContext{Checkout: checkout, Repository: *repo, Upstream: *upstream, PR: *pr, Origin: origin}, raw)
+				if err != nil {
+					return err
+				}
+				return emit(out, result)
 			}
 			admission, err := config.DecodeAdmission(raw["admission"])
 			if err != nil {

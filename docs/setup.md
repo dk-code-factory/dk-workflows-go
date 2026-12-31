@@ -379,3 +379,23 @@ A new relevant decision between review and application invalidates the
 assessment even when the target file is unchanged. Start a fresh assessment
 in that case. A write already in progress retains its original journal for
 recovery.
+
+## Checking layout ownership
+
+Run `config --directory CHECKOUT --input REQUEST.json` with
+`{"action":"upgrade-check"}` to check the installed layout. At the pinned
+revision 1 baseline, both `upgrade-check` and `upgrade-start` return
+`ready` without creating history when no reservation exists. The caller
+cannot select a target revision. A waiting response identifies the existing
+request. Reconcile upstream-owned reservations in their original session.
+
+For a Go-owned reservation, use `upgrade-ownership` with its `id` only
+in the private owning checkout. Keep the returned claim private.
+`upgrade-bind` takes `id`, `claim_token` and the actual native `binding`.
+A replacement requires `upgrade-recover` with `id`, `claim_token` and an
+`evidence` object containing the exact binding, observed state and a
+nonempty host evidence reference. A bound agent requires `terminated` or
+`completed`. An unbound reservation requires a null binding and
+`not_started`. Timeouts do not establish either condition. Recovery
+rotates the claim and requires a new binding. Only an unwritten reservation
+may be cancelled with `upgrade-cancel`, its current claim and a reason.

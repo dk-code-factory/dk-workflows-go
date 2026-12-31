@@ -17,7 +17,8 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-const Revision = 1
+const Baseline = 1
+const Revision = Baseline
 
 var requestName = regexp.MustCompile(`^cfg-[0-9a-f]{32}\.json$`)
 var legacyDirectory = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -33,7 +34,32 @@ func Write(ctx context.Context, loc storage.Locations) (func(), error) {
 	return acquire(ctx, loc, true)
 }
 
+// History exposes validated requests only within a locked upgrade transaction.
+// Ordinary settings access always fails closed while an owner is active.
+type History struct {
+	Directory string
+	Records   map[string]value.Map
+	Active    string
+}
+
+func Upgrade(ctx context.Context, loc storage.Locations, target int, write bool, fn func(History) error) error {
+	if target < Baseline {
+		return errors.New("invalid upgrade target")
+	}
+	var h History
+	release, err := lockHistory(ctx, loc, write, target, &h)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn(h)
+}
+
 func acquire(ctx context.Context, loc storage.Locations, write bool) (func(), error) {
+	return lockHistory(ctx, loc, write, Revision, nil)
+}
+
+func lockHistory(ctx context.Context, loc storage.Locations, write bool, target int, history *History) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -42,6 +68,10 @@ func acquire(ctx context.Context, loc storage.Locations, write bool) (func(), er
 		return nil, err
 	}
 	dir := filepath.Join(root, "configuration-history")
+	if history != nil {
+		history.Directory = dir
+		history.Records = map[string]value.Map{}
+	}
 	path := dir + ".lock"
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -51,17 +81,25 @@ func acquire(ctx context.Context, loc storage.Locations, write bool) (func(), er
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 			return nil, readErr
 		}
-		for _, entry := range entries {
-			if !entry.IsDir() || (entry.Name() != "admissions" && !legacyDirectory.MatchString(entry.Name())) {
-				return nil, errors.New("configuration history lock missing; restore private history")
+		// The first writer can create the lock and history between Lstat
+		// and ReadDir. In that case join the lock instead of reporting damage.
+		info, err = os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			for _, entry := range entries {
+				if !entry.IsDir() || (entry.Name() != "admissions" && !legacyDirectory.MatchString(entry.Name())) {
+					return nil, errors.New("configuration history lock missing; restore private history")
+				}
 			}
+			if !write {
+				return func() {}, nil
+			}
+			err = nil
 		}
-		if !write {
-			return func() {}, nil
-		}
-	} else if err != nil {
+	}
+	if err != nil {
 		return nil, err
-	} else if !info.Mode().IsRegular() {
+	}
+	if info != nil && !info.Mode().IsRegular() {
 		return nil, errors.New("invalid configuration history lock")
 	}
 	var unlock func()
@@ -76,14 +114,14 @@ func acquire(ctx context.Context, loc storage.Locations, write bool) (func(), er
 			return nil, fmt.Errorf("configuration history unavailable: %w", err)
 		}
 	}
-	if err = inspect(dir); err != nil {
+	if err = inspect(dir, target, history); err != nil {
 		unlock()
 		return nil, err
 	}
 	return unlock, nil
 }
 
-func inspect(dir string) error {
+func inspect(dir string, target int, history *History) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -108,8 +146,15 @@ func inspect(dir string) error {
 		if row["id"] != id || value.Obj(row["context"]) == nil {
 			return fmt.Errorf("damaged configuration request %s", id)
 		}
-		if revision, ok := row["layout_revision"]; ok && revision != json.Number(strconv.Itoa(Revision)) {
-			return fmt.Errorf("unsupported configuration layout in %s", id)
+		if raw, ok := row["layout_revision"]; ok {
+			n, valid := raw.(json.Number)
+			revision, parseErr := strconv.Atoi(string(n))
+			if !valid || parseErr != nil || revision < Baseline || revision > target {
+				return fmt.Errorf("unsupported configuration layout in %s", id)
+			}
+		}
+		if history != nil {
+			history.Records[id] = row
 		}
 		switch row["status"] {
 		case "applied", "cancelled":
@@ -124,6 +169,10 @@ func inspect(dir string) error {
 			}
 			owner = id
 		}
+	}
+	if history != nil {
+		history.Active = owner
+		return nil
 	}
 	if owner != "" {
 		return fmt.Errorf("configuration upgrade pending; reconcile original request %s", owner)

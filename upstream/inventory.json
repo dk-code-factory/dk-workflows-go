@@ -340,17 +340,21 @@
     },
     {
       "acceptanceTests": [
+        "internal/config.TestUpgradeReservationAcrossRepositories",
+        "internal/config.TestUpgradeBindingRecoveryAndCancellation",
+        "internal/config.TestUpgradeBootstrapAndPrivateHistory",
         "internal/configlayout.TestUpgradeBarrierProtectsSettingsAndPreferences",
         "internal/configlayout.TestBaselineReadAndLegacyAdmission",
         "internal/configlayout.TestHistoryDamageAndVersion"
       ],
       "goImplementation": [
-        "internal/configlayout/layout.go"
+        "internal/configlayout/layout.go",
+        "internal/config/upgrade.go"
       ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_upgrades.py",
-      "scope": "Layout revision 1 reads and writes respect upstream reservations and request versions. Future revision migrations remain open.",
+      "scope": "Revision 1 baseline checks, shared upgrade reservations, binding and host-evidenced claim rotation. Translation and application remain open.",
       "source_sha256": "d771154ab0c18b8558fe033315e7d8e4cbd605c13bd326b814201dea71a9e7e1",
       "status": "partial",
       "symbols": [

@@ -343,3 +343,27 @@ func TestConfigurationJSONVersionedAdmissionBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigurationUpgradeBaselineCLI(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	directory := t.TempDir()
+	input := filepath.Join(t.TempDir(), "upgrade.json")
+	for _, action := range []string{"upgrade-check", "upgrade-start"} {
+		if err := storage.Write(input, value.Map{"action": action}); err != nil {
+			t.Fatal(err)
+		}
+		var out, diag bytes.Buffer
+		if err := command(t.Context(), []string{"config", "--input", input, "--directory", directory}, &out, &diag, loc); err != nil {
+			t.Fatal(err)
+		}
+		row, err := value.Object(out.Bytes())
+		if err != nil || !value.Equal(row, value.Map{"status": "ready", "layout_revision": 1}) {
+			t.Fatal(row, err)
+		}
+	}
+	entries, err := os.ReadDir(loc.Home)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("baseline check created state", entries, err)
+	}
+}

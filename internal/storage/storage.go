@@ -233,6 +233,18 @@ func ResolveExisting(path string) (string, error) {
 	var tail []string
 	for {
 		r, e := filepath.EvalSymlinks(p)
+		if errors.Is(e, os.ErrNotExist) {
+			// A concurrent writer may have created this component during
+			// resolution. Re-resolve it once, still rejecting dangling links.
+			if _, err := os.Lstat(p); err == nil {
+				r, e = filepath.EvalSymlinks(p)
+				if e != nil {
+					return "", fmt.Errorf("cannot resolve existing path %q: %v", p, e)
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+		}
 		if e == nil {
 			for i := len(tail) - 1; i >= 0; i-- {
 				r = filepath.Join(r, tail[i])
@@ -241,12 +253,6 @@ func ResolveExisting(path string) (string, error) {
 		}
 		if !errors.Is(e, os.ErrNotExist) {
 			return "", e
-		}
-		// Only genuinely absent entries belong to the unresolved suffix.
-		if _, err := os.Lstat(p); err == nil {
-			return "", fmt.Errorf("cannot resolve existing path %q", p)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", err
 		}
 		parent := filepath.Dir(p)
 		if parent == p {

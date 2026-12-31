@@ -1,0 +1,290 @@
+package config
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+// UpgradeContext is resolved by the controller. Origin is the observed checkout
+// identity, independently of any repository selected by a PR or CLI flag.
+type UpgradeContext struct {
+	Checkout, Repository, Upstream, PR, Origin string
+}
+
+type upgradeSession struct {
+	Loader
+	UpgradeContext
+	target int
+}
+
+// Upgrade takes its layout only from the supported build. A caller cannot
+// trigger a migration by naming a newer target in the request.
+func (l Loader) Upgrade(ctx context.Context, owner UpgradeContext, input value.Map) (value.Map, error) {
+	return (upgradeSession{l, owner, configlayout.Revision}).run(ctx, input)
+}
+
+func upgradeID() string {
+	var bytes [16]byte
+	rand.Read(bytes[:])
+	return hex.EncodeToString(bytes[:])
+}
+
+func (u upgradeSession) contextValue() value.Map {
+	return value.Map{"checkout": u.Checkout, "repository": u.Repository, "upstream": u.Upstream, "pr": u.PR}
+}
+
+func (u upgradeSession) identity() (string, error) {
+	dir, err := storage.DirectoryIdentity(u.Checkout)
+	if err != nil {
+		return "", err
+	}
+	if u.Repository == "" || u.Origin == "" || sourceIdentity(u.Origin) != sourceIdentity(u.Repository) {
+		return "", errors.New("upgrade requires the owning checkout and its observed repository identity")
+	}
+	return value.MustDigest([]string{dir, u.Origin}), nil
+}
+
+func (u upgradeSession) scopes() []string {
+	repository := sourceIdentity(u.Repository)
+	scopes := []string{"user", "repo:" + repository, "domain:" + repository, "ci:" + repository}
+	if u.PR != "" {
+		scopes = append(scopes, "pr:"+u.PR)
+	}
+	return scopes
+}
+
+func (u upgradeSession) check(h configlayout.History) (value.Map, error) {
+	for _, row := range h.Records {
+		if _, ok := row["go_upgrade"]; ok {
+			if err := verifyUpgrade(row); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if h.Active != "" {
+		return value.Map{"status": "waiting", "id": h.Active, "reference": filepath.Join(h.Directory, h.Active+".json")}, nil
+	}
+	ready := value.Map{"status": "ready", "layout_revision": u.target}
+	if u.target == configlayout.Baseline {
+		return ready, nil
+	}
+	required := u.scopes()
+	for _, row := range h.Records {
+		if row["status"] != "applied" || !value.Equal(row["layout_revision"], u.target) {
+			continue
+		}
+		for _, v := range value.List(value.Obj(row["upgrade"])["scopes"]) {
+			required = slices.DeleteFunc(required, func(scope string) bool { return v == scope })
+		}
+	}
+	if len(required) == 0 {
+		return ready, nil
+	}
+	identity, err := u.identity()
+	if err != nil {
+		return nil, err
+	}
+	for id, row := range h.Records {
+		if row["status"] == "applying" {
+			return nil, fmt.Errorf("reconcile pending configuration request %s before upgrading", id)
+		}
+	}
+	pending, err := os.ReadDir(filepath.Join(h.Directory, "admissions", "pending"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, entry := range pending {
+		if strings.HasSuffix(entry.Name(), ".json") {
+			return nil, errors.New("reconcile pending configuration batch before upgrading")
+		}
+	}
+	return value.Map{"status": "upgrade_required", "layout_revision": u.target, "checkout_identity": identity, "scopes": required}, nil
+}
+
+func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, error) {
+	action := value.String(input["action"])
+	keys := []string{"action"}
+	switch action {
+	case "upgrade-check", "upgrade-start":
+	case "upgrade-ownership":
+		keys = append(keys, "id")
+	case "upgrade-bind":
+		keys = append(keys, "id", "claim_token", "binding")
+	case "upgrade-recover":
+		keys = append(keys, "id", "claim_token", "evidence")
+	case "upgrade-cancel":
+		keys = append(keys, "id", "claim_token", "reason")
+	default:
+		return nil, errors.New("unsupported configuration upgrade action")
+	}
+	for k := range input {
+		if !slices.Contains(keys, k) {
+			return nil, fmt.Errorf("unexpected upgrade field %q", k)
+		}
+	}
+	write := action != "upgrade-check" && action != "upgrade-ownership" && (action != "upgrade-start" || u.target > configlayout.Baseline)
+	if write {
+		root, err := u.Locations.Path("tasks")
+		if err != nil {
+			return nil, err
+		}
+		if err = storage.Outside(root, u.Checkout); err != nil {
+			return nil, err
+		}
+	}
+	var result value.Map
+	err := configlayout.Upgrade(ctx, u.Locations, u.target, write, func(h configlayout.History) error {
+		if action == "upgrade-check" || action == "upgrade-start" {
+			status, err := u.check(h)
+			if err != nil {
+				return err
+			}
+			if action == "upgrade-check" || status["status"] != "upgrade_required" {
+				result = status
+				return nil
+			}
+			assignment, err := u.bootstrap()
+			if err != nil {
+				return err
+			}
+			id := "cfg-" + upgradeID()
+			owner := value.Map{"scopes": status["scopes"], "claim": upgradeID(), "binding": nil, "checkout_identity": status["checkout_identity"]}
+			row := value.Map{"id": id, "go_upgrade": 1, "layout_revision": u.target, "status": "open", "context": u.contextValue(), "clarifications": []any{}, "upgrade": owner}
+			if err = saveUpgrade(ctx, h.Directory, row, "reserve"); err != nil {
+				return err
+			}
+			result = reservation(row, assignment)
+			return nil
+		}
+		id := value.String(input["id"])
+		row := h.Records[id]
+		if id == "" || id != h.Active || !value.Equal(row["go_upgrade"], 1) || !value.Equal(row["context"], u.contextValue()) || !value.Equal(row["layout_revision"], u.target) {
+			return errors.New("active Go upgrade in its original context required")
+		}
+		if err := verifyUpgrade(row); err != nil {
+			return err
+		}
+		owner := value.Obj(row["upgrade"])
+		if action == "upgrade-ownership" {
+			result = value.Map{"id": id, "binding": owner["binding"], "claim_token": owner["claim"], "status": row["status"]}
+			return nil
+		}
+		if !value.Text(input["claim_token"]) || input["claim_token"] != owner["claim"] {
+			return errors.New("current upgrade claim token required")
+		}
+		if action != "upgrade-cancel" {
+			identity, err := u.identity()
+			if err != nil || owner["checkout_identity"] != identity {
+				return errors.New("checkout identity changed during upgrade")
+			}
+		}
+		switch action {
+		case "upgrade-bind":
+			if !value.Text(input["binding"]) || owner["binding"] != nil && input["binding"] != owner["binding"] {
+				return errors.New("invalid or conflicting native upgrade binding")
+			}
+			owner["binding"] = input["binding"]
+		case "upgrade-recover":
+			evidence := value.Obj(input["evidence"])
+			binding, present := evidence["binding"]
+			quiescent := binding == nil && evidence["state"] == "not_started" || binding != nil && (evidence["state"] == "terminated" || evidence["state"] == "completed")
+			if len(evidence) != 3 || !present || binding != owner["binding"] || !value.Text(evidence["reference"]) || !quiescent {
+				return errors.New("host evidence must establish that the previous owner cannot act")
+			}
+			assignment, err := u.bootstrap()
+			if err != nil {
+				return err
+			}
+			owner["claim"], owner["binding"], owner["reconciliation"] = upgradeID(), nil, value.Clone(evidence)
+			result = reservation(row, assignment)
+		case "upgrade-cancel":
+			if row["status"] == "applying" || !value.Text(input["reason"]) {
+				return errors.New("only unwritten upgrades may be cancelled with a reason")
+			}
+			row["status"], row["cancellation"] = "cancelled", input["reason"]
+		}
+		if result == nil {
+			result = value.Map{"id": id, "status": row["status"], "binding": owner["binding"]}
+		}
+		return saveUpgrade(ctx, h.Directory, row, action)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func reservation(row, behavior value.Map) value.Map {
+	return value.Map{"id": row["id"], "status": row["status"], "delegation": "reserved", "claim_token": value.Obj(row["upgrade"])["claim"], "handoff": value.Map{"request_id": row["id"], "responsibility": "configuration-only", "behavior": behavior, "evidence_sections": []string{"sources", "context", "operations", "assessment", "progress"}}}
+}
+
+// Resolve only the configuration agent. Unrelated obsolete skill options
+// cannot be prerequisites for preparing their own migration.
+func (u upgradeSession) bootstrap() (value.Map, error) {
+	const skill = "dk-workflows:dk-config"
+	role := DefaultRole(skill)
+	roles, err := Roles(skill)
+	if err != nil {
+		return nil, err
+	}
+	prompt, err := workflows.Assets.ReadFile(roles[role])
+	if err != nil {
+		return nil, err
+	}
+	fields := value.Map{}
+	controls := value.Map{}
+	instructions := []any{}
+	for _, scope := range unique([]string{"", u.Upstream, u.Repository}) {
+		path, err := u.ScopePath(scope)
+		if err != nil {
+			return nil, err
+		}
+		if err = storage.Outside(path, u.Checkout); err != nil {
+			return nil, err
+		}
+		raw, err := rawScope(path)
+		if err != nil {
+			return nil, err
+		}
+		defaults := value.Obj(raw["skill_defaults"])
+		if _, ok := raw["skill_defaults"]; ok && defaults == nil {
+			return nil, errors.New("ambiguous configuration bootstrap")
+		}
+		saved, ok := defaults[skill]
+		if !ok {
+			continue
+		}
+		entry := value.Obj(saved)
+		if entry == nil {
+			return nil, errors.New("invalid saved configuration agent")
+		}
+		if err = validateScope(value.Map{"skill_defaults": value.Map{skill: entry}}); err != nil {
+			return nil, err
+		}
+		if text := value.String(entry["instructions"]); text != "" {
+			instructions = []any{text}
+		}
+		controls = value.Merge(controls, value.Obj(entry["agent"]))
+		fields = value.Merge(fields, value.Obj(value.Obj(entry["behavior"])[role]))
+	}
+	effective := string(prompt)
+	if fields["override"] != nil {
+		effective = value.String(fields["override"])
+	}
+	if fields["append"] != nil {
+		effective += "\n\n" + value.String(fields["append"])
+	}
+	return value.Map{"skill": skill, "role": role, "effective": effective, "agent": controls, "additional_instructions": instructions}, nil
+}
