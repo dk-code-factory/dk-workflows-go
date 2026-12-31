@@ -299,6 +299,13 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 		}
 		results = append(results, result)
 	}
+	type resolution struct {
+		approved value.Map
+		needed   int
+		answered int
+	}
+	resolutions := map[string]*resolution{}
+	order := []string{}
 	seen := map[string]bool{}
 	for _, reference := range answers {
 		answer, err := r.feedbackAnswer(value.Obj(reference["proof"]))
@@ -315,22 +322,37 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 			continue
 		}
 		seen[identity], seen[key] = true, true
-		approved := value.Map{"kind": item["kind"], "pr": r.PR, "head": pin.Pull.Head, "parent": item["parent"], "body": answer["body"], "path": item["path"], "feedback_proof": answer["proof"], "feedback_identity": identity}
+		approved := value.Map{"kind": item["kind"], "pr": r.PR, "head": pin.Pull.Head, "parent": item["parent"], "body": answer["body"], "source": answer["source"], "path": item["path"], "feedback_proof": answer["proof"], "feedback_identity": identity}
 		result, err := dispatch(approved)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
 		results = append(results, result)
-		if thread := value.String(item["thread"]); thread != "" {
-			if answer["resolve_thread"] == true {
-				resolved := value.Merge(approved, value.Map{"kind": "resolve-thread", "thread": thread, "answer_operation": result["operation"]})
-				resolution, err := dispatch(resolved)
-				if err != nil {
-					return Outcome{ID: request.ID}, err
-				}
-				results = append(results, resolution)
+		if thread := value.String(item["thread"]); thread != "" && answer["resolve_thread"] == true {
+			group := resolutions[thread]
+			if group == nil {
+				order = append(order, thread)
+				group = &resolution{needed: len(value.List(item["comments"]))}
+				resolutions[thread] = group
+			}
+			group.answered++
+			if value.Equal(item["source_id"], item["parent"]) {
+				group.approved = value.Merge(approved, value.Map{"kind": "resolve-thread", "thread": thread, "answer_operation": result["operation"]})
 			}
 		}
+	}
+	// A peer-only or omitted comment keeps the entire thread open. Publish
+	// every supported answer before considering a separate resolution.
+	for _, thread := range order {
+		group := resolutions[thread]
+		if group.approved == nil || group.needed != group.answered {
+			continue
+		}
+		result, err := dispatch(group.approved)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		results = append(results, result)
 	}
 	return complete(request, value.Map{"publications": results, "residual_races": []any{"GitHub reply, metadata and thread mutations do not have atomic current-head preconditions; journal pre/post reads detect observed drift"}}), nil
 }
@@ -393,7 +415,11 @@ func (r *Runtime) feedbackAnswer(proof value.Map) (value.Map, error) {
 	if item == nil || report["feedback_id"] != item["id"] || report["disposition"] != "answered" && report["disposition"] != "non_actionable" || !value.Text(report["answer"]) {
 		return nil, errors.New("feedback publication requires its original verified public answer")
 	}
-	return value.Map{"feedback": item, "body": report["answer"], "proof": proof, "resolve_thread": value.Obj(inputs["feedback_policy"])["resolve_thread"]}, nil
+	source, body, err := renderFeedbackReply(r.PR, item, value.String(report["answer"]))
+	if err != nil {
+		return nil, err
+	}
+	return value.Map{"feedback": item, "body": body, "source": source, "proof": proof, "resolve_thread": value.Obj(inputs["feedback_policy"])["resolve_thread"]}, nil
 }
 
 func (r *Runtime) feedbackPayloadMatchesProof(approved value.Map) error {
@@ -410,11 +436,15 @@ func feedbackPayloadMatches(approved, original, report value.Map) error {
 		if value.Obj(original["invocation"])["skill"] != "dk-workflows:dk-pr-description" || !value.Equal(report["fields"], approved["fields"]) {
 			return errors.New("proposed PR fields differ from independently verified output")
 		}
-	} else if report["feedback_id"] != approved["feedback_identity"] || report["answer"] != approved["body"] || report["disposition"] != "answered" && report["disposition"] != "non_actionable" {
+	} else if report["feedback_id"] != approved["feedback_identity"] || report["disposition"] != "answered" && report["disposition"] != "non_actionable" {
 		return errors.New("proposed answer differs from independently verified output")
 	}
 	if approved["kind"] != "edit-pr" {
 		item := value.Obj(inputs["feedback_item"])
+		source, body, err := renderFeedbackReply(value.String(approved["pr"]), item, value.String(report["answer"]))
+		if err != nil || !value.Equal(source, approved["source"]) || body != approved["body"] {
+			return errors.New("reply differs from verified source and bundled answer")
+		}
 		kind := approved["kind"]
 		if kind == "resolve-thread" {
 			kind = "reply-inline"

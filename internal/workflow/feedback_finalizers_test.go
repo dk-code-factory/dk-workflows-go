@@ -169,7 +169,7 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 				report["disposition"] = "actionable"
 				report["findings"] = []any{value.Map{"path": "first.go", "description": "Return two: " + value.String(item["id"])}}
 			} else {
-				report["disposition"], report["answer"] = "answered", "Addressed: "+value.String(item["id"])
+				report["disposition"], report["answer"] = "answered", "> "+strings.TrimSuffix(value.String(item["body"]), " Additional context.")+"\n\nAddressed: "+value.String(item["id"])
 			}
 		} else if inputs["commit_series"] != nil {
 			report["series_digest"] = inputs["series_digest"]
@@ -343,7 +343,7 @@ func newScopedFeedbackFixture(t *testing.T) *feedbackFixture {
 		report = previous(id, report)
 		inputs := value.Obj(f.x.f.observed[id]["inputs"])
 		if item := value.Obj(inputs["feedback_item"]); item["id"] == "reviews:201" && !strings.HasSuffix(id, "/finalizer-verification") {
-			report["disposition"], report["answer"], report["findings"] = "answered", "Module identity verified.", []any{}
+			report["disposition"], report["answer"], report["findings"] = "answered", "> "+value.String(item["body"])+"\n\nModule identity verified.", []any{}
 			report["references"] = []any{"go.mod", item["url"]}
 		}
 		return report
@@ -446,7 +446,10 @@ func TestFeedbackFinalizersRebindRepliesAfterMetadataChange(t *testing.T) {
 	}
 	calls := value.Obj(value.Clone(f.x.f.calls))
 	changed = true
-	value.Obj(f.comments[0])["body"] = "General: explain why the completed answer is correct."
+	// Keep the quoted request stable so this exercises rebinding the
+	// identical verified body after a source edit and metadata change.
+	value.Obj(f.comments[0])["body"] = "General: return two. Additional context."
+
 	value.Obj(f.comments[0])["updated_at"] = "2026-12-18T02:00:00Z"
 	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
 	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.edits != 2 || f.resolutions != 0 || f.x.created["title"] != "Explain the completed answer" {
@@ -685,4 +688,37 @@ func checkHistoricalDescriptionOriginals(t *testing.T, f *feedbackFixture) {
 		return
 	}
 	t.Fatal("historical description assertion never reached an actual journaled effect")
+}
+
+func TestFeedbackFinalizersSeparateSiblingReplies(t *testing.T) {
+	if runParallelComponentProcess(t) {
+		return
+	}
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	f.selectReplyOnly()
+	f.comments, f.reviews = []any{}, []any{}
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	options["finalizers"] = value.List(options["finalizers"])[2:]
+	later := value.Merge(value.Obj(f.inline[0]), value.Map{"id": 302, "body": "Tested?", "html_url": "https://github.com/o/r/pull/9#discussion_r302", "in_reply_to_id": 301})
+	f.inline = append(f.inline, later)
+	value.Obj(f.x.f.inputs["feedback_bindings"])["thread:TH1:comment:302"] = value.Map{"paths": []any{"first.go"}}
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 2 || f.resolutions != 1 {
+		t.Fatal(status["error"], err, f.replies, f.resolutions)
+	}
+	seen := map[int]bool{}
+	for _, op := range feedbackJournal(t, f) {
+		approved := value.Obj(value.Obj(op["request"])["approved"])
+		if approved["kind"] == "reply-inline" {
+			source := value.Obj(approved["source"])
+			if value.Int(approved["parent"]) != 301 || source["thread_id"] != "TH1" || !strings.HasPrefix(value.String(approved["body"]), "> ") {
+				t.Fatal(approved)
+			}
+			seen[value.Int(source["id"])] = true
+		}
+	}
+	if !seen[301] || !seen[302] {
+		t.Fatal(seen)
+	}
 }

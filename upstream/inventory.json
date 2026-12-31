@@ -2714,14 +2714,17 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestFeedbackPayloadBoundToVerifiedSource"
+        "internal/workflow.TestFeedbackPayloadBoundToVerifiedSource",
+        "internal/workflow.TestFeedbackReplyAttribution",
+        "internal/workflow.TestFeedbackFinalizersSeparateSiblingReplies"
       ],
       "defaults": "codex/skills/dk-pr-feedback-reply/config.json",
       "goImplementation": [
-        "internal/workflow/feedback_publication.go"
+        "internal/workflow/feedback_publication.go",
+        "internal/workflow/feedback_reply.go"
       ],
       "issue": 259,
-      "scope": "Reply payload source binding. Verify 5.17.1 inline and top-level heading rules separately.",
+      "scope": "Managed per-comment quotes, verified author headings, thread routing and separately authorized resolution. Standalone publication recovery remains separate.",
       "skill": "dk-workflows:dk-pr-feedback-reply",
       "source_sha256": "3e4138bfced92fb80ae2078b9b59b06f7047a569fdf4d0726d2b62c67a18e179",
       "status": "partial"
