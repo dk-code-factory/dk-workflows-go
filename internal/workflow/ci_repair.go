@@ -17,6 +17,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -478,6 +479,9 @@ func (r *Runtime) remoteFormatting(ctx context.Context, evidence value.Map) (*re
 }
 
 func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin github.LifecyclePin, snapshot value.Map) (err error) {
+	if err := servicepolicy.Check(ctx, r.Repository, "repair_ci"); err != nil {
+		return err
+	}
 	defer func() {
 		if err != nil {
 			err = fmt.Errorf("CI repair incomplete (private workflow %s): %w", request.development.ID, err)

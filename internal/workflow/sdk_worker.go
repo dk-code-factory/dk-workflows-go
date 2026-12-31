@@ -15,6 +15,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/knowledgecache"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -627,6 +628,21 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		}
 		if err != nil {
 			return cfg, "", err
+		}
+	}
+	if gate, ok := servicepolicy.Bound(ctx); ok {
+		// The SDK may invoke tools with an independent transport context.
+		cfg.Tools = append([]agents.Tool(nil), cfg.Tools...)
+		for i, tool := range cfg.Tools {
+			if tool.Execute == nil {
+				continue
+			}
+			cfg.Tools[i].Execute = func(call context.Context, raw json.RawMessage) (any, error) {
+				if _, err := gate.Current(); err != nil {
+					return nil, err
+				}
+				return tool.Execute(gate.Bind(call), raw)
+			}
 		}
 	}
 	return cfg, preamble + string(prompt), nil

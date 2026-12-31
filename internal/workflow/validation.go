@@ -12,6 +12,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
@@ -314,6 +315,18 @@ func (b *ValidationBroker) toolsWithSetup(ctx context.Context, request Request, 
 		return tools, nil
 	}
 	tools = append(tools, agents.Tool{Name: "run_validation", Description: "Run one controller-registered validation recipe. Targeted recipes include necessary compilation. No command or classification may be supplied.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "enum": ids}}, "required": []string{"operation"}, "additionalProperties": false}, Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
+		if gate, ok := servicepolicy.Bound(ctx); ok {
+			p, err := gate.Current()
+			if err != nil {
+				return nil, err
+			}
+			if !p.Permissions["validate"] || p.Validation == "ci" {
+				return nil, errors.New("service local validation denied")
+			}
+			// Service validation requires an isolated executor. Host callbacks
+			// remain available only to the existing interactive workflows.
+			return nil, errors.New("service validation requires an isolated executor")
+		}
 		args, err := value.Object(raw)
 		if err != nil {
 			return nil, err

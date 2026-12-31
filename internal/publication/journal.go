@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -385,6 +386,9 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return receipt(true)
 	}
 	if e = p.Check(ctx, m, false); e != nil {
+		return nil, &Diagnostic{"publication_not_ready", path, e}
+	}
+	if e = servicepolicy.Dispatch(ctx, value.Obj(m["request"])); e != nil {
 		return nil, &Diagnostic{"publication_not_ready", path, e}
 	}
 	m["status"] = "pending"

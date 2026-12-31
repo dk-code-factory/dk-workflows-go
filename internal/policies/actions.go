@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -359,6 +360,9 @@ func RecordAssessment(ctx context.Context, w *tasks.Workflow, p *Profile, r Reso
 // publication, and the stage/commit/push/readiness contract for later controllers.
 // It retains scoped questions without reserving attempts or changing siblings.
 func CheckAction(ctx context.Context, w *tasks.Workflow, p *Profile, r Resolver, c Context, a Action) error {
+	if err := servicepolicy.Local(ctx, a.Boundary); err != nil {
+		return err
+	}
 	r.resourceContext = ctx
 	if p == nil {
 		return nil
