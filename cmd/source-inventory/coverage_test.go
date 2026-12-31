@@ -54,6 +54,7 @@ func TestReviewedInventory(t *testing.T) {
 			}
 		}
 	}
+	var sources strings.Builder
 	seen := map[string]bool{}
 	for _, group := range []string{"runtimeModules", "scriptModules", "skills"} {
 		for _, raw := range value.List(report[group]) {
@@ -71,8 +72,9 @@ func TestReviewedInventory(t *testing.T) {
 				t.Fatalf("missing or duplicate identity %q", key)
 			}
 			seen[key] = true
+			sources.WriteString(group + " " + key + " " + value.String(item["source_sha256"]) + "\n")
 			if item["kind"] == "test" {
-				if item["status"] != "reference" || !strings.Contains(key, "/tests/") {
+				if !value.Text(item["scope"]) || item["status"] != "reference" || !strings.Contains(key, "/tests/") {
 					t.Errorf("invalid reference test %s", key)
 				}
 				continue
@@ -93,10 +95,6 @@ func TestReviewedInventory(t *testing.T) {
 					t.Errorf("unexpected runtime exclusion %s", key)
 				}
 				continue
-			case "pending":
-				if item["acceptanceTests"] != nil || item["goImplementation"] != nil {
-					t.Errorf("pending item claims coverage %s", key)
-				}
 			case "partial":
 				impl, refs := value.List(item["goImplementation"]), value.List(item["acceptanceTests"])
 				if len(impl) == 0 || len(refs) == 0 {
@@ -120,6 +118,10 @@ func TestReviewedInventory(t *testing.T) {
 				t.Errorf("%s missing follow-up issue", key)
 			}
 		}
+	}
+	// Review identity changes independently from the coverage annotations on a pin update.
+	if value.Hash([]byte(sources.String())) != "b6c58bf2054dc1e96e72381dad004114b2284379a90f97b8ba86c0174f6b8b0a" {
+		t.Error("source inventory changed, review the full pin before updating the digest")
 	}
 	if len(coverage) != 0 {
 		t.Errorf("orphan coverage rows %v", coverage)

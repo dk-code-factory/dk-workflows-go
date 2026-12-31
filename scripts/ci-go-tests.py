@@ -269,7 +269,19 @@ def validate_results(plan, results):
             raise CoverageError("final missing/duplicate coverage")
 
 
-def verify_shards(report_dir, targets, shard_count):
+def verify_compatibility(manifests, coverage):
+    module = next(line.split()[1] for line in Path("go.mod").read_text().splitlines()
+                  if line.startswith("module "))
+    required = {f"{module}/{test}" for item in json.loads(coverage.read_text()).values()
+                for test in item.get("acceptanceTests", [])}
+    passed = {row["package"] + "." + row["test"]
+              for shard in manifests for result in shard["results"]
+              for row in result["dispositions"] if row["action"] == "pass"}
+    if not required or required - passed:
+        raise CoverageError(f"missing passing compatibility tests: {sorted(required - passed)}")
+
+
+def verify_shards(report_dir, targets, shard_count, coverage=None):
     for target in targets:
         manifests = [
             json.loads((report_dir / f"go-test-manifest-{target}-{index}" / "manifest.json").read_text())
@@ -291,6 +303,8 @@ def verify_shards(report_dir, targets, shard_count):
                 if shard[key] != reference[key]:
                     raise CoverageError(f"{target}: mismatched {key} in shard {index}")
             validate_results([plan[group] for group in assignment[index]], shard["results"])
+        if coverage and target == targets[0]:
+            verify_compatibility(manifests, coverage)
         print(f"CI Go coverage complete: {target}, {len(plan)} groups across {shard_count} shards",
               flush=True)
 
@@ -420,6 +434,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--report-dir")
     mode.add_argument("--verify-shards", type=Path)
+    parser.add_argument("--coverage", type=Path, help="require passing upstream tests on the first target")
     parser.add_argument("--target-size", type=int, default=48)
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--shard-count", type=int, default=1)
@@ -430,7 +445,7 @@ def main():
         if options.verify_shards is not None:
             if not args or options.shard_count < 1:
                 raise CoverageError("missing coverage targets or invalid shard count")
-            verify_shards(options.verify_shards, args, options.shard_count)
+            verify_shards(options.verify_shards, args, options.shard_count, options.coverage)
             return 0
         return run_ci(options.report_dir, args, options.target_size,
                       options.shard_index, options.shard_count)

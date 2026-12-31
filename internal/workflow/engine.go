@@ -429,7 +429,7 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			if request.incomingParent != nil {
 				liveKind = "readiness"
 			}
-		case incomingProvider:
+		case incomingProvider, issueProvider, legacyProvider, manualProvider:
 			liveKind = "alternatives"
 		case "dk-workflows:dk-pr-feedback-read":
 			liveKind = "feedback"

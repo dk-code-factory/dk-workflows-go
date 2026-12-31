@@ -310,10 +310,11 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 			if status["state"] != "blocked" || value.Obj(value.Obj(status["result"])["report"])["prerequisite"] != "native-model" {
 				t.Fatal(status)
 			}
-			// A link may race only the owner's final release; wait is terminal before
-			// release, so use status until the ownership lock becomes available.
+			// The terminal status can precede release of the owner's lock.
+			// Retry only that transition and retain any other MCP diagnostic.
 			var linked value.Map
-			for n := 0; n < 100; n++ {
+			deadline := time.Now().Add(5 * time.Second)
+			for {
 				linkArgs := value.Map{"id": id, "pr": "https://github.com/o/r/pull/9"}
 				if kind == "originless" {
 					linkArgs["repository"] = "github.com/o/r"
@@ -323,7 +324,11 @@ func TestDevelopmentCLIAndPluginRestart(t *testing.T) {
 					linked = value.Obj(result["structuredContent"])
 					break
 				}
-				time.Sleep(time.Millisecond)
+				content := value.List(result["content"])
+				if len(content) != 1 || value.Obj(content[0])["text"] != "workflow is owned; wait for terminal status before linking" || time.Now().After(deadline) {
+					t.Fatal("development link failed", result)
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
 			if value.Obj(linked["development_pr"])["url"] != "https://github.com/o/r/pull/9" || linked["pr"] != "" || linked["id"] != id {
 				t.Fatal(linked)

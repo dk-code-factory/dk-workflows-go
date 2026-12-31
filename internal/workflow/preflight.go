@@ -147,7 +147,7 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 // standalone unstructured feedback retain native-leaf preflight and evidence.
 func (e *Engine) isController(request Request) bool {
 	skill := config.CanonicalSkill(request.Invocation.Skill)
-	if request.feedbackSemantic {
+	if request.feedbackSemantic || developmentAlternativesReviewer(request) {
 		return false
 	}
 	if request.selectedFinalizer && e.Finalize != nil {
