@@ -304,3 +304,16 @@ dk-workflows task invalidate --repository "$repo" --pr "$pr" --task-key "$key" \
   --recover "$claim" --input reason.json
 dk-workflows task reconcile-hooks --repository "$repo" --pr "$pr" --input change.json
 ```
+
+### Inspecting original alternatives evidence
+
+Run `dk-workflows task alternatives-history --repository "$repo" --pr "$pr"`
+to locate the retained workflow owner and comparison kind. Include
+`--skill dk-workflows:dk-pr-fix` to prefer a retained fix chain when both
+owners have work. A route can include interrupted work.
+
+Add `--task-key "$key"` to inspect one original report. This checks the
+saved capture, original checklist and applicable native evidence without
+requiring the installed resources to match. The result is design context.
+It grants no authority to publish and still requires a current alignment
+check. Individual reports do not establish a complete decision chain.
