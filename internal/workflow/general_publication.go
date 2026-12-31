@@ -168,6 +168,7 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 	} else {
 		owner = value.String(approved["owner_policy"])
 	}
+	needsCleanReview := kind == "merge-pr" || kind == "post-review" && raw["event"] == "APPROVE"
 	adapter.Authorize = publication.ConfigAuthorization(r.Engine.Config, owner, r.Repository, r.Engine.Upstream, nil)
 	adapter.Guard = func(call context.Context, operation value.Map, verified bool) error {
 		record := value.Obj(operation["request"])
@@ -201,10 +202,10 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 				return errors.New("reviewed PR head, base or target changed before publication")
 			}
 		}
-		if kind == "merge-pr" {
+		if needsCleanReview {
 			proof := value.Obj(value.Obj(record["expected"])["clean_review"])
 			if !value.Text(proof["source"]) || !value.Text(proof["review"]) || !value.Text(proof["verification"]) {
-				return errors.New("retained current clean review and independent verification required for merge")
+				return errors.New("retained current clean review and independent verification required for approval or merge")
 			}
 			if !verified {
 				reviewers, err := r.mergeReviewers()
@@ -224,7 +225,7 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
-		if kind == "merge-pr" {
+		if needsCleanReview {
 			expected["clean_review"], err = r.cleanMergeReview(ctx, request, a)
 			if err != nil {
 				return Outcome{ID: request.ID}, err
@@ -234,7 +235,7 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
-	} else if kind == "merge-pr" && operation["status"] == "prepared" {
+	} else if needsCleanReview && operation["status"] == "prepared" {
 		expected := value.Obj(value.Obj(operation["request"])["expected"])
 		current, err := r.cleanMergeReview(ctx, request, approved)
 		if err != nil || !value.Equal(expected["clean_review"], current) {

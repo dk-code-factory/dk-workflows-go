@@ -66,12 +66,16 @@ func (r *Runtime) mergeReviewers() ([]config.Invocation, error) {
 		return nil, err
 	}
 	var stages []config.Invocation
+	ordinary := 0
 	for _, group := range groups {
 		for _, call := range group {
 			if call.Skill == configuredReviewersSkill {
 				selected, settings, err := r.Engine.Config.Plan(call.Skill, "reviewers", r.Repository, r.Engine.Upstream, call.Options)
 				if err != nil {
 					return nil, err
+				}
+				for _, group := range selected {
+					ordinary += len(group)
 				}
 				// Incoming review adds simplification to the first reviewer stage.
 				// Pin it as a read-only leaf so it participates in the same proof.
@@ -102,8 +106,8 @@ func (r *Runtime) mergeReviewers() ([]config.Invocation, error) {
 			}
 		}
 	}
-	if len(stages) == 0 {
-		return nil, errors.New("merge requires a configured current-head reviewer stage")
+	if ordinary == 0 {
+		return nil, errors.New("approval and merge require configured current-head reviewer coverage")
 	}
 	return stages, nil
 }
