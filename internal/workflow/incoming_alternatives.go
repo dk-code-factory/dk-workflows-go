@@ -1,0 +1,202 @@
+package workflow
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+const incomingProvider = "dk-workflows:dk-pr-alternatives"
+const incomingOwner = "dk-workflows:dk-pr-review"
+
+// Retain the exact SDK assignment as a resource of the shared PR stage.
+func (w *ManagedWorker) captureAssignment(ctx context.Context, request Request, spec value.Map) (tasks.Capture, error) {
+	if request.assessedTask == nil {
+		return tasks.CaptureSpec(ctx, spec)
+	}
+	if spec["cacheable"] != true || spec["governing_inputs_complete"] != true || spec["go_source_write"] == true || request.Role != "reviewer" || !value.Equal(spec["go_checklist"], tasks.CompletionChecklist()) {
+		return tasks.Capture{}, errors.New("incoming assessment requires a complete read-only managed assignment")
+	}
+	if request.assessedCheck == nil {
+		return tasks.Capture{}, errors.New("missing incoming assessment pin")
+	}
+	if err := request.assessedCheck(ctx); err != nil {
+		return tasks.Capture{}, err
+	}
+	item := value.Clone(request.assessedTask).(value.Map)
+	d := value.Obj(item["definition"])
+	d["resources"] = value.Obj(spec["skill"])["resources"]
+	d["assigned_instructions"] = value.Obj(spec["task"])["instructions"]
+	d["instructions"] = spec["instructions"]
+	d["inputs"] = value.Merge(value.Obj(d["inputs"]), value.Obj(spec["inputs"]))
+	d["options"] = value.Map{"sdk_assignment": spec["options"]}
+	d["native_review"] = spec["native_review"]
+	d["governing_inputs_complete"] = true
+	return w.Store.CaptureAssessedSDK(ctx, item)
+}
+
+var incomingOutputs = map[string]string{
+	"assessment":   "purpose, scope, rationale, work_type (small_fix, feature or mixed), mandatory_constraints, rubrics [{id,scope,rationale,evidence,work_type,weights,anchors}]. Use per-criterion integer weights totaling 100 and text anchors keyed by 0, 50 and 100.",
+	"inventory":    "coverage and decisions [{id,origin,scope,decision,reason,questionable,evidence,rubric}]. Use short stable alphanumeric IDs.",
+	"comparison":   "rubric, target_revision, solutions including retaining the PR implementation. Include feasibility, tradeoffs, ratings and rating_evidence per rubric criterion.",
+	"selection":    "mode, choice, reason and rejection_reasons by alternative ID. Never invent a user choice. Return null choice if policy requires user input.",
+	"interactions": "compatible (boolean), reason and required_changes for incompatible choices.",
+	"alignment":    "alignment (aligned, mismatch or uncertain), reason and required_changes for a mismatch.",
+	"verification": "disposition (confirmed, rejected or uncertain), reason and required_changes if confirmed.",
+}
+
+func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Outcome, error) {
+	worker, ok := r.Engine.Worker.(*ManagedWorker)
+	if !ok || worker.Store == nil || worker.Store.Subject["pr"] != r.PR || r.PR == "" || request.incomingParent == nil || request.development != nil {
+		return Outcome{}, errors.New("dk-pr-alternatives requires the incoming review's managed PR store")
+	}
+	ctx = tasks.WithAssessedController(tasks.WithTaskPolicy(ctx, r.Engine.Config, r.Directory), alternatives.Controller{})
+	if err := worker.Store.Initialize(ctx); err != nil {
+		return Outcome{}, err
+	}
+	pin, err := r.pull(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	feedback, err := r.feedback(ctx, request)
+	if err != nil {
+		return Outcome{}, err
+	}
+	metadata := value.Map{"headRefOid": pin.Head, "body": pin.Body, "title": pin.Title, "base": pin.Base, "target": pin.BaseTip, "pr": pin.URL}
+	data, err := value.Canonical(metadata)
+	if err != nil {
+		return Outcome{}, err
+	}
+	path := filepath.Join(worker.Store.Root, "inputs", value.Hash(data)+".json")
+	if prior, err := os.ReadFile(path); err == nil {
+		if !bytes.Equal(prior, data) {
+			return Outcome{}, errors.New("retained PR assessment metadata changed")
+		}
+	} else if !os.IsNotExist(err) {
+		return Outcome{}, err
+	} else if err := storage.Atomic(path, data); err != nil {
+		return Outcome{}, err
+	}
+	check := func(ctx context.Context) error {
+		current, err := r.pull(ctx)
+		if err != nil {
+			return err
+		}
+		if current.Head != pin.Head || current.Base != pin.Base || current.BaseTip != pin.BaseTip || current.Body != pin.Body || current.Title != pin.Title || current.URL != pin.URL {
+			return errors.New("PR changed during assessment")
+		}
+		head, err := tasks.Git(ctx, r.Directory, "rev-parse", "HEAD")
+		if err != nil || strings.TrimSpace(string(head)) != pin.Head {
+			return errors.New("incoming assessment checkout differs from reviewed head")
+		}
+		return nil
+	}
+	owner := request.incomingParent
+	local := value.Map{}
+	overrides := value.Obj(owner.Options["alternatives"])
+	if v, ok := overrides["scoring"]; ok {
+		local["scoring"] = v
+	}
+	if v, ok := overrides["auto_pick"]; ok {
+		local["selection"] = v
+	}
+	settings, err := r.Engine.Config.Effective(incomingProvider, r.Repository, r.Engine.Upstream, local)
+	if err != nil {
+		return Outcome{}, err
+	}
+	controller := alternatives.Controller{}
+	attempted := map[string]bool{}
+	for {
+		if err := check(ctx); err != nil {
+			return Outcome{}, err
+		}
+		plan, err := controller.Governing(ctx, worker.Store, incomingOwner)
+		if err != nil {
+			return Outcome{}, err
+		}
+		history, err := worker.Store.AlternativeHistory("", incomingOwner)
+		if err != nil {
+			return Outcome{}, err
+		}
+		var snapshot value.Map
+		if value.Obj(history["route"])["kind"] == "alternatives" {
+			snapshot, err = worker.Store.LegacyAlternativeStages(incomingOwner)
+		} else {
+			snapshot, err = worker.Store.AssessedStages(incomingOwner)
+		}
+		if err != nil {
+			return Outcome{}, err
+		}
+		prior := value.Map{}
+		for label, raw := range value.Obj(snapshot["stages"]) {
+			if report := value.Obj(value.Obj(raw)["record"])["report"]; report != nil {
+				prior[label] = report
+			}
+		}
+		if plan["release_reviewers"] == true {
+			fresh, err := r.feedback(ctx, request)
+			if err != nil || !value.Equal(fresh.Report, feedback.Report) {
+				return Outcome{}, errors.Join(err, errors.New("discussion changed during assessment"))
+			}
+			freshPlan, err := controller.Governing(ctx, worker.Store, incomingOwner)
+			if err != nil || !value.Equal(plan, freshPlan) || len(value.List(plan["governing_evidence"])) == 0 {
+				return Outcome{}, errors.Join(err, errors.New("alternatives changed before reviewer handoff"))
+			}
+			if err := check(ctx); err != nil {
+				return Outcome{}, err
+			}
+			return complete(request, value.Map{"alternatives": plan, "design_context": prior}), nil
+		}
+		item := value.Obj(plan["next_task"])
+		recovery := plan["outcome"] == "recovery_required"
+		if recovery {
+			for _, raw := range value.Obj(snapshot["stages"]) {
+				row := value.Obj(raw)
+				if row["key"] == item["key"] && row["problem"] != nil && value.Obj(value.Obj(row["components"])["options"])["sdk_assignment"] != nil {
+					item = value.Clone(row["managed"]).(value.Map)
+					break
+				}
+			}
+		}
+		if (!recovery && plan["outcome"] != "review_required") || item["kind"] != "assessed-alternatives" || item["skill"] != incomingOwner {
+			return Outcome{ID: request.ID, Report: value.Map{"alternatives": plan}}, fmt.Errorf("dk-pr-alternatives requires %s at %s", plan["outcome"], plan["stage"])
+		}
+		stage := value.String(item["stage"])
+		task, _, err := tasks.AssessedIdentity(incomingOwner, stage, value.String(item["decision"]))
+		if err != nil {
+			return Outcome{}, err
+		}
+		if attempted[task] {
+			return Outcome{}, errors.New("assessment made no progress; recover the retained stage")
+		}
+		attempted[task] = true
+		item["options"] = owner.Options
+		if r.Engine.Upstream != "" {
+			item["upstream"] = r.Engine.Upstream
+		}
+		d := value.Obj(item["definition"])
+		d["git"] = value.Map{"checkout": r.Directory, "head": pin.Head, "base": pin.Base, "target": pin.BaseTip}
+		d["inputs"] = value.Map{"alternatives_current_pr": path}
+		behavior, err := r.Engine.Config.Behavior(incomingProvider, stage, r.Repository, r.Engine.Upstream, request.Invocation.Behavior, request.Invocation.Options)
+		if err != nil {
+			return Outcome{}, err
+		}
+		child := ciChild(request, task, "reviewer", behavior.Prompt+"\nReturn complete, findings, evidence, checklist and "+incomingOutputs[stage]+" Do not edit, coordinate or publish.\n"+request.Invocation.Instructions, value.Map{})
+		child.assessedTask = item
+		child.assessedCheck = check
+		child = child.withControllerEvidence("review_context", value.Map{"prior": prior, "decision": item["decision"], "pr": metadata, "feedback": feedback.Report, "instructions": owner.Instructions, "stage": stage, "behavior": behavior.Fingerprint, "policy": settings.Options})
+		out, err := r.Engine.execute(ctx, child, []string{incomingOwner, incomingProvider})
+		if err != nil || !outcomeSatisfied(out) || len(out.NativeEvidence) == 0 {
+			return out, errors.Join(err, fmt.Errorf("dk-pr-alternatives %s lacks accepted native evidence", stage))
+		}
+	}
+}

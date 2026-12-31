@@ -270,6 +270,7 @@ func captureGit(ctx context.Context, source value.Map) (value.Map, value.Map, er
 }
 
 type Capture struct {
+	assessed     *preparedTask
 	Key          string
 	Fingerprint  string
 	Components   value.Map

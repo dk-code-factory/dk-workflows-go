@@ -404,6 +404,9 @@ type StartOptions struct {
 }
 
 func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map, error) {
+	if c.assessed != nil {
+		return s.startAssessedSDK(ctx, c, o)
+	}
 	var result value.Map
 	if o.OnceIdentity != "" && o.Run == "" {
 		return nil, errors.New("historical obligations require a retained run identity")

@@ -252,7 +252,7 @@ func (w *ManagedWorker) Execute(ctx context.Context, request Request) (Outcome, 
 	if e != nil {
 		return w.stale(ctx, captured, claim, result, errors.Join(workErr, e, captureCtx.Err()))
 	}
-	fresh, e := tasks.CaptureSpec(captureCtx, current)
+	fresh, e := w.captureAssignment(captureCtx, request, current)
 	e = errors.Join(e, captureCtx.Err())
 	captureCancel()
 	if e != nil {
@@ -382,7 +382,7 @@ func (w *ManagedWorker) prepare(ctx context.Context, request Request) (Request, 
 	}
 	request.editAllowed = spec["go_source_write"] == true
 	request.editBaseline = value.Obj(spec["go_edit_baseline"])
-	captured, err := tasks.CaptureSpec(ctx, spec)
+	captured, err := w.captureAssignment(ctx, request, spec)
 	if err != nil {
 		return request, captured, start, err
 	}

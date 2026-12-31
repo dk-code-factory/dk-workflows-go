@@ -37,6 +37,9 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+	assessedCheck                    func(context.Context) error
+	incomingParent                   *config.Invocation
+	assessedTask                     value.Map
 	incomingStart                    []Outcome
 	configurationOnly                bool      // private restriction for native configuration assessments
 	ciFailureRound                   value.Map // Go-only consumed failure head/attempt fence
@@ -419,6 +422,8 @@ func (e *Engine) executeUnchecked(ctx context.Context, request Request, ancestor
 			}
 		case "dk-workflows:dk-ci":
 			liveKind = "ci"
+		case incomingProvider:
+			liveKind = "alternatives"
 		case "dk-workflows:dk-pr-feedback-read":
 			liveKind = "feedback"
 		case "dk-workflows:dk-pr-feedback-address":
@@ -1185,6 +1190,9 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 					return
 				}
 				child := Request{ID: id, Invocation: call, Inputs: parent.Inputs, Role: role, Binding: parent.Binding, Validation: parent.Validation, ValidationProfile: parent.ValidationProfile, DecisionPolicies: parent.DecisionPolicies, development: parent.development, controllerEvidence: parent.controllerEvidence}
+				if parent.Invocation.Skill == incomingOwner && call.Skill == incomingProvider {
+					child.incomingParent = &parent.Invocation
+				}
 				child.selectedFinalizer = parent.selectedFinalizer && (selectedFinalizerSkill(call.Skill) || e.Handlers[call.Skill] != nil)
 				child.forkReview = parent.forkReview
 				child.policyRoot = parent.policyRoot

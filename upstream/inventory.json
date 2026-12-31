@@ -2604,12 +2604,15 @@
     {
       "acceptanceTests": [
         "internal/alternatives.TestPendingAssessedChoice",
-        "internal/alternatives.TestManagedAssessedStages"
+        "internal/alternatives.TestManagedAssessedStages",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "defaults": "codex/skills/dk-pr-alternatives/config.json",
       "goImplementation": [
         "internal/alternatives/controller.go",
-        "internal/tasks/assessed_definition.go"
+        "internal/tasks/assessed_definition.go",
+        "internal/workflow/incoming_alternatives.go",
+        "internal/tasks/assessed_sdk.go"
       ],
       "issue": 257,
       "scope": "Initial managed per-decision PR assessment, comparison, selection and alignment. Explicit requests, scoped inventory refresh and workflow handoff.",
@@ -2745,15 +2748,18 @@
         "internal/workflow.TestParallelSiblingFailureStillWaitsAndStopsDependents",
         "internal/workflow.TestIncomingVerification",
         "internal/workflow.TestIncomingVerificationRole",
-        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview"
+        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "defaults": "codex/skills/dk-pr-review/config.json",
       "goImplementation": [
         "internal/workflow/engine.go",
-        "internal/workflow/incoming_verification.go"
+        "internal/workflow/incoming_verification.go",
+        "internal/workflow/incoming_alternatives.go",
+        "internal/tasks/assessed_sdk.go"
       ],
       "issue": 258,
-      "scope": "Configured review stages and read-only independent verification of current candidates. Default alternatives and publication handoffs remain open.",
+      "scope": "Configured review stages and read-only independent verification of current candidates. Managed SDK alternatives share initial PR history. Publication handoffs remain open.",
       "skill": "dk-workflows:dk-pr-review",
       "source_sha256": "434a05ff3cb62177db533abfebc769cbcf63101f592f50a25d1708eacf07df86",
       "status": "partial"

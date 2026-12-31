@@ -1,0 +1,139 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func TestIncomingAlternativesHistory(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"reopen", "interrupted", "body drift", "discussion drift", "mismatch"} {
+		t.Run(mode, func(t *testing.T) { t.Parallel(); testIncomingAlternatives(t, mode) })
+	}
+}
+func testIncomingAlternatives(t *testing.T, mode string) {
+	t.Helper()
+	var stages []string
+	ctx := t.Context()
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := tasks.Git(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "base")
+	head := git("rev-parse", "HEAD")
+	loc := storage.Locations{Home: t.TempDir()}
+	repo, pr := "github.com/o/r", "https://github.com/o/r/pull/1"
+	api := decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+		switch {
+		case path == "repos/o/r/pulls/1":
+			body := "original"
+			if mode == "body drift" && len(stages) > 0 {
+				body = "updated"
+			}
+			return value.Map{"body": body, "number": 1, "html_url": pr, "state": "open", "draft": false, "merged": false, "user": value.Map{"id": 7}, "head": value.Map{"sha": head, "ref": "topic", "repo": value.Map{"id": 2, "full_name": "guest/r"}}, "base": value.Map{"sha": head, "ref": "main", "repo": value.Map{"id": 1, "full_name": "o/r"}}}, nil
+		case strings.Contains(path, "/git/ref/heads/"):
+			return value.Map{"object": value.Map{"sha": head}}, nil
+		case path == "graphql":
+			return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": pr, "headRefOid": head, "reviewThreads": value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false, "endCursor": nil}}}}}}, nil
+		case mode == "discussion drift" && len(stages) > 0 && strings.Contains(path, "/issues/1/comments?"):
+			return []any{value.Map{"id": 4, "body": "new feedback", "user": value.Map{"id": 7, "login": "author"}}}, nil
+		case strings.Contains(path, "/comments?") || strings.Contains(path, "/reviews?"):
+			return []any{}, nil
+		}
+		return nil, fmt.Errorf("unexpected %s %s", method, path)
+	})
+	for range 2 {
+		run := tasks.ID()
+		store, err := tasks.New(loc, repo, pr, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &Engine{Config: config.Loader{Locations: loc}, Repository: repo}
+		e.Lifecycle, err = tasks.CreateWorkflow(ctx, loc, run, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime := Runtime{Engine: e, Directory: dir, Repository: repo, PR: pr, API: api, Locations: loc}
+		runtime.Bind()
+		e.BeforeLeaf, e.AfterLeaf = nil, nil
+		leaf := LeafDefinition{Store: store, Config: e.Config, Repository: repo, Directory: dir, ReadOnly: true, Execution: func(Request) (value.Map, error) {
+			return value.Map{"provider": "codex", "model": "test", "contract": "fixture"}, nil
+		}}
+		worker := workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
+			stage := value.String(r.assessedTask["stage"])
+			stages = append(stages, stage)
+			if mode == "interrupted" {
+				return Outcome{Accepted: true}, fmt.Errorf("native provider interrupted")
+			}
+			report := value.Map{"complete": true, "evidence": []any{"tree"}, "findings": []any{}, "reason": "consistent"}
+			switch stage {
+			case "assessment":
+				report = value.Merge(report, value.Map{"purpose": "Add API", "scope": "API", "rationale": "new behavior", "work_type": "feature", "mandatory_constraints": []any{}, "rubrics": []any{value.Map{"id": "api", "scope": "API", "rationale": "quality", "evidence": []any{"tree"}, "work_type": "feature", "weights": value.Map{"quality": 100}, "anchors": value.Map{"quality": value.Map{"0": "unsupported", "50": "partial", "100": "proven"}}}}})
+			case "inventory":
+				report["coverage"], report["decisions"] = "entire branch", []any{}
+			case "interactions":
+				report["compatible"] = true
+			case "alignment":
+				report["alignment"] = "aligned"
+				if mode == "mismatch" {
+					report["alignment"] = "mismatch"
+					report["required_changes"] = "change api"
+				}
+			case "verification":
+				report["disposition"] = "confirmed"
+				report["required_changes"] = "change api"
+			default:
+				return Outcome{}, fmt.Errorf("unexpected %s", stage)
+			}
+			checks := []any{}
+			for _, raw := range value.List(r.Checklist["items"]) {
+				checks = append(checks, value.Map{"id": value.Obj(raw)["id"], "status": "completed", "evidence": []any{"tree"}})
+			}
+			report["checklist"] = checks
+			original, err := value.Canonical(report)
+			if err != nil {
+				return Outcome{}, err
+			}
+			return recordManagedFixture(t, store, r, Outcome{ID: r.ID, Complete: true, Evidence: stage, Original: original, NativeReceipt: value.Map{"taskId": stage, "text": string(original), "cost": value.Map{"status": "completed"}}, Report: report}), nil
+		})
+		e.Worker = &ManagedWorker{Store: store, Spec: leaf.Spec, Worker: worker, Start: tasks.StartOptions{Run: run, Cycle: "one"}}
+		req := Request{ID: run, Invocation: config.Invocation{Skill: incomingOwner, Required: true, Options: value.Map{"tasks": []any{}, "finalizers": []any{}, "simplification": value.Map{"enabled": false}}}}
+		out, err := e.Execute(ctx, req)
+		if mode == "interrupted" {
+			if err == nil || out.Complete || len(stages) != 1 {
+				t.Fatal(stages, err)
+			}
+			snapshot, err := store.AssessedStages(incomingOwner)
+			if err != nil || value.Obj(value.Obj(snapshot["stages"])["assessment"])["problem"] == nil {
+				t.Fatal(snapshot, err)
+			}
+			continue
+		}
+		if mode != "reopen" {
+			want := map[string]string{"body drift": "PR changed during assessment", "discussion drift": "discussion changed during assessment", "mismatch": "mismatch_verified"}[mode]
+			if err == nil || out.Complete || !strings.Contains(err.Error(), want) {
+				t.Fatal(mode, stages, err)
+			}
+			return
+		}
+		if err != nil || !out.Complete {
+			t.Fatal(stages, err, out)
+		}
+	}
+	if mode != "interrupted" && strings.Join(stages, ",") != "assessment,inventory,interactions,alignment" {
+		t.Fatal(stages)
+	}
+}
