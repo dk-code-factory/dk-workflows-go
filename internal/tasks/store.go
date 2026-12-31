@@ -302,9 +302,50 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 		r["execution_diagnostic"] = problem
 		return r
 	}
-	if checklist := value.Obj(entry["checklist"]); checklist != nil {
-		if checklist["fingerprint"] != c.Fingerprint || checklist["result"] != value.Obj(entry["result"])["hash"] || (checklist["outcome"] != "complete" && checklist["outcome"] != "best_effort") {
+	if err := bindManagedChecklist(entry, &c); err != nil {
+		r["reason"] = "checklist_stale"
+		return r
+	}
+	if entry["checklist"] != nil || c.TaskContract != nil {
+		state, err := s.taskChecks(entry, saved)
+		r["analysis_complete"] = true
+		r["checklist_complete"] = false
+		r["coverage_complete"] = false
+		if err != nil || c.Checklist != nil {
+			r["reason"] = "checklist_stale"
+			return r
+		}
+		gate := state.gate
+		if !value.Equal(gate["contract"], c.TaskContract) {
+			r["reason"] = "checklist_refresh_required"
+			return r
+		}
+		accepted := gate["outcome"] == "complete" || gate["outcome"] == "best_effort"
+		r["coverage_complete"] = accepted
+		r["checklist_complete"] = gate["outcome"] == "complete"
+		rounds := value.List(gate["rounds"])
+		summary := value.Map{"outcome": gate["outcome"], "complete": r["checklist_complete"], "accepted": accepted, "checks_used": len(rounds), "required": c.TaskContract["required"], "max_checks": c.TaskContract["max_checks"]}
+		responses := []any{}
+		for _, raw := range rounds {
+			if ref := value.Obj(raw)["response"]; ref != nil {
+				responses = append(responses, ref)
+			}
+		}
+		summary["responses"] = responses
+		summary["pending_round"] = nil
+		if gate["outcome"] != nil {
+			r["omissions"] = s.checkReply(entry, state, len(rounds)-1)["omissions"]
+		}
+		if gate["outcome"] == nil {
+			summary["pending_round"] = value.Obj(rounds[len(rounds)-1])["id"]
+		}
+		r["checklist"] = summary
+		r["findings"] = state.findings
+		if !accepted {
 			r["reason"] = "checklist_pending"
+			if gate["outcome"] == "failed" {
+				r["reason"] = "checklist_failed"
+			}
 			return r
 		}
 	}
@@ -318,7 +359,9 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 	if c.Cacheable && saved["cacheable"] == true {
 		r["reusable"] = true
 		r["reason"] = "reusable"
-		r["findings"] = value.Obj(saved["normalized"])["findings"]
+		if entry["checklist"] == nil {
+			r["findings"] = value.Obj(saved["normalized"])["findings"]
+		}
 	}
 	return r
 }
@@ -362,9 +405,6 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			entries[c.Key] = entry
 		}
 		// New completion-only admission cannot bypass existing recovery gates.
-		if entry["checklist"] != nil {
-			return errors.New("retained checklist needs its evidence validator; preserve original work")
-		}
 		if entry["invalidated"] != nil && (c.Checklist != nil || entry["go_completion"] != nil) {
 			return errors.New("invalidated task needs explicit reassessment; preserve original work")
 		}
@@ -394,6 +434,19 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 				if problem := s.savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved); problem != nil {
 					return errors.New("invalid retained native evidence; preserve original claims and allowances")
 				}
+			}
+		}
+		if err := bindManagedChecklist(entry, &c); err != nil {
+			return err
+		}
+		if c.TaskContract != nil || entry["checklist"] != nil {
+			reply, err := s.prepareTaskChecks(entry, c, o)
+			if err != nil {
+				return err
+			}
+			if reply != nil {
+				result = reply
+				return nil
 			}
 		}
 		if o.ReuseOnly {
@@ -538,10 +591,16 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		if o.OnceIdentity != "" {
 			entry["go_reviewer_phase"] = value.Map{"run": o.Run, "identity": o.OnceIdentity}
 		}
+		if c.TaskContract != nil {
+			entry["checklist"] = freshTaskGate(c, value.Obj(entry["result"])["hash"])
+		}
 		entry["claim"] = claim
 		entry["components"] = c.Components
 		entry["attempts"] = append(value.List(entry["attempts"]), value.Merge(claim, value.Map{"status": "started"}))
 		result = value.Map{"action": "invoke", "claim": claim, "manifest": s.Manifest()}
+		if c.TaskContract != nil {
+			result["checklist"] = c.TaskContract
+		}
 		return nil
 	})
 	return result, e
@@ -753,6 +812,41 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 	e := s.transaction(ctx, func(m value.Map) error {
 		entry := value.Obj(value.Obj(m["entries"])[c.Key])
 		claim := value.Obj(entry["claim"])
+		if err := bindManagedChecklist(entry, &c); err != nil {
+			return err
+		}
+		var submission string
+		if entry["checklist"] != nil || c.TaskContract != nil {
+			gate := value.Obj(entry["checklist"])
+			if c.Checklist != nil || entry["go_completion"] != nil || gate == nil || c.TaskContract == nil || !value.Equal(gate["contract"], c.TaskContract) || gate["fingerprint"] != c.Fingerprint || !value.Equal(entry["components"], c.Components) {
+				return errors.New("checklist contract or task capture changed")
+			}
+
+			if err := validateTaskContract(c.TaskContract); err != nil {
+				return err
+			}
+			if _, ok := report["findings"]; ok && value.List(report["findings"]) == nil {
+				return errors.New("invalid primary findings")
+			}
+			if _, ok := report["checklist"]; ok {
+				if err := taskReport(c.TaskContract, report); err != nil {
+					return err
+				}
+			}
+			submission = taskSubmission(original, report, status, evidence)
+			if claim == nil && gate["initial_submission"] == submission {
+				saved, err := s.Saved(entry)
+				if err != nil || saved["claim"] != claimID {
+					return errors.New("missing original checklist claim")
+				}
+				state, err := s.taskChecks(entry, saved)
+				if err != nil {
+					return err
+				}
+				result = s.checkReply(entry, state, len(value.List(gate["rounds"]))-1)
+				return nil
+			}
+		}
 		if claim["id"] != claimID {
 			return errors.New("claim absent or owned by another attempt")
 		}
@@ -825,6 +919,24 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 		last["finished"] = float64(time.Now().UnixNano()) / 1e9
 		delete(entry, "claim")
 		delete(entry, "invalidated")
+		if c.TaskContract != nil {
+			gate := freshTaskGate(c, digest)
+			entry["checklist"] = gate
+			if complete {
+				gate["initial_submission"] = submission
+				if report["checklist"] != nil {
+					gate["outcome"] = "complete"
+				} else {
+					gate["rounds"] = []any{value.Map{"id": ID()}}
+				}
+				state, err := s.taskChecks(entry, envelope)
+				if err != nil {
+					return err
+				}
+				result = s.checkReply(entry, state, len(value.List(gate["rounds"]))-1)
+				return nil
+			}
+		}
 		result = value.Map{"status": status, "result": path, "reusable": accepted && c.Cacheable}
 		if complete && !accepted {
 			result["status"] = "acceptance_pending"

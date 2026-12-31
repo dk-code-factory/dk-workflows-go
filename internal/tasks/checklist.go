@@ -473,6 +473,15 @@ func (s *Store) Report(key string, reference value.Map) (value.Map, error) {
 		return nil, err
 	}
 	report := value.Clone(value.Obj(saved["normalized"])).(value.Map)
+	if entry["checklist"] != nil {
+		state, err := s.taskChecks(entry, saved)
+		if err != nil {
+			return nil, err
+		}
+		report["findings"] = state.findings
+		report["completion_evidence"] = state.prior
+		return report, nil
+	}
 	state, err := s.completion(entry)
 	if err != nil {
 		return nil, err

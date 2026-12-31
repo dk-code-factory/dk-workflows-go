@@ -174,6 +174,9 @@ func (s *Store) retainAcceptance(entry value.Map) error {
 		return err
 	}
 	last["capture"] = capture
+	if entry["checklist"] != nil {
+		last["checklist"] = value.Clone(entry["checklist"])
+	}
 	if entry["go_completion"] != nil {
 		artifact := value.Map{"schema": 1, "key": entry["key"], "capture": capture, "result": entry["result"], "go_completion": entry["go_completion"]}
 		hash := value.MustDigest(artifact)

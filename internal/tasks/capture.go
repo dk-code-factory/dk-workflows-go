@@ -266,13 +266,14 @@ func captureGit(ctx context.Context, source value.Map) (value.Map, value.Map, er
 }
 
 type Capture struct {
-	Key         string
-	Fingerprint string
-	Components  value.Map
-	Provenance  value.Map
-	Subject     value.Map
-	Cacheable   bool
-	Checklist   value.Map // Completion contract; excluded from the primary fingerprint.
+	Key          string
+	Fingerprint  string
+	Components   value.Map
+	Provenance   value.Map
+	Subject      value.Map
+	Cacheable    bool
+	TaskContract value.Map `json:"TaskContract,omitempty"`
+	Checklist    value.Map // Completion contract; excluded from the primary fingerprint.
 }
 
 func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
@@ -373,6 +374,17 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 		components["go_external_review"] = review
 	}
 	c = Capture{Key: Key(subject, value.String(task["id"]), value.String(skill["identity"]), options), Fingerprint: value.MustDigest(components), Components: components, Provenance: provenance, Subject: subject, Cacheable: cacheable}
+	_, custom := spec["checklist"]
+	_, required := spec["required"]
+	if custom || required {
+		if _, managed := spec["go_checklist"]; managed {
+			return Capture{}, errors.New("cannot mix managed and task checklist contracts")
+		}
+		c.TaskContract, e = TaskChecklist(components, spec)
+		if e != nil {
+			return Capture{}, e
+		}
+	}
 	if raw, ok := spec["go_checklist"]; ok {
 		c.Checklist = value.Obj(raw)
 		if err := ValidateChecklistContract(c.Checklist); err != nil {

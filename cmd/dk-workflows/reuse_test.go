@@ -57,3 +57,52 @@ func TestTaskStartFreshFlagReachesRetainedStore(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskChecklistCLI(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	dir := t.TempDir()
+	resource := filepath.Join(dir, "instructions")
+	if err := storage.Atomic(resource, []byte("Inspect pinned input")); err != nil {
+		t.Fatal(err)
+	}
+	spec := value.Map{"repository": "github.com/o/r", "pr": "https://github.com/o/r/pull/1", "task": value.Map{"id": "inspect-input", "instructions": "Inspect supplied input"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": resource}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true, "checklist": value.Map{}}
+	path := filepath.Join(dir, "spec.json")
+	if err := storage.Write(path, spec); err != nil {
+		t.Fatal(err)
+	}
+	call := func(sub string, args ...string) value.Map {
+		t.Helper()
+		var out, diagnostics bytes.Buffer
+		flags := append([]string{"task", sub, "--spec", path, "--directory", dir}, args...)
+		if err := command(t.Context(), flags, &out, &diagnostics, loc); err != nil {
+			t.Fatal(err, diagnostics.String())
+		}
+		got, err := value.Object(out.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	started := call("start")
+	claim := value.String(value.Obj(started["claim"])["id"])
+	input := filepath.Join(dir, "input.json")
+	if err := storage.Write(input, value.Map{"complete": true}); err != nil {
+		t.Fatal(err)
+	}
+	pending := call("record", "--claim", claim, "--input", input, "--original", input)
+	if pending["action"] != "recheck" || call("inspect")["reason"] != "checklist_pending" {
+		t.Fatal(pending)
+	}
+	items := []any{}
+	for _, item := range value.List(value.Obj(pending["checklist"])["items"]) {
+		items = append(items, value.Map{"id": value.Obj(item)["id"], "status": "completed", "evidence": []any{resource}})
+	}
+	if err := storage.Write(input, value.Map{"complete": true, "checklist": items}); err != nil {
+		t.Fatal(err)
+	}
+	done := call("check", "--claim", claim, "--round", value.String(pending["round"]), "--input", input, "--original", input)
+	if done["action"] != "complete" || call("inspect")["checklist_complete"] != true || call("start")["action"] != "reuse" {
+		t.Fatal(done)
+	}
+}
