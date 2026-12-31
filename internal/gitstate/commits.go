@@ -24,6 +24,7 @@ type CommitGroup struct {
 	Message string   `json:"message"`
 }
 type CommitScope struct {
+	PolicyProof           *CommitPolicyProof
 	Implementation        value.Map
 	Task, Base, Governing string
 	Assessment            value.Map
@@ -36,35 +37,36 @@ type CommitScope struct {
 	AssessmentCompletion *tasks.CommitAssessmentCompletion
 }
 type CommitPlan struct {
-	Implementation      value.Map         `json:"implementation,omitempty"`
-	Assessment          value.Map         `json:"assessment,omitempty"`
-	Version             int               `json:"version"`
-	ID                  string            `json:"id"`
-	Task                string            `json:"task"`
-	Base                string            `json:"base"`
-	Governing           string            `json:"governing"`
-	Rules               CommitRules       `json:"rules"`
-	Before              WorkspaceSnapshot `json:"before"`
-	After               WorkspaceSnapshot `json:"after"`
-	Paths               []string          `json:"paths"`
-	Groups              []CommitGroup     `json:"groups"`
-	Commits             []string          `json:"commits"`
-	Tree                string            `json:"tree"`
-	ReceiptBefore       string            `json:"receipt_before"`
-	Parents             map[string]string `json:"parents"`
-	IndexBefore         string            `json:"index_before"`
-	IndexAfter          string            `json:"index_after"`
-	IndexMode           uint32            `json:"index_mode"`
-	RewriteSources      map[string]string `json:"rewrite_sources,omitempty"`
-	PublishedHead       string            `json:"published_head,omitempty"`
-	PullRequest         string            `json:"pull_request,omitempty"`
-	RewriteSource       string            `json:"rewrite_source,omitempty"`
-	RewriteGroups       []RewriteGroup    `json:"rewrite_groups,omitempty"`
-	Mapping             []RewriteMapping  `json:"mapping,omitempty"`
-	OriginalHead        string            `json:"original_head,omitempty"`
-	ReceiptPaths        []string          `json:"receipt_paths"`
-	SeriesFingerprint   string            `json:"series_fingerprint"`
-	OriginalFingerprint string            `json:"original_fingerprint,omitempty"`
+	PolicyProof         *CommitPolicyProof `json:"policy_proof,omitempty"`
+	Implementation      value.Map          `json:"implementation,omitempty"`
+	Assessment          value.Map          `json:"assessment,omitempty"`
+	Version             int                `json:"version"`
+	ID                  string             `json:"id"`
+	Task                string             `json:"task"`
+	Base                string             `json:"base"`
+	Governing           string             `json:"governing"`
+	Rules               CommitRules        `json:"rules"`
+	Before              WorkspaceSnapshot  `json:"before"`
+	After               WorkspaceSnapshot  `json:"after"`
+	Paths               []string           `json:"paths"`
+	Groups              []CommitGroup      `json:"groups"`
+	Commits             []string           `json:"commits"`
+	Tree                string             `json:"tree"`
+	ReceiptBefore       string             `json:"receipt_before"`
+	Parents             map[string]string  `json:"parents"`
+	IndexBefore         string             `json:"index_before"`
+	IndexAfter          string             `json:"index_after"`
+	IndexMode           uint32             `json:"index_mode"`
+	RewriteSources      map[string]string  `json:"rewrite_sources,omitempty"`
+	PublishedHead       string             `json:"published_head,omitempty"`
+	PullRequest         string             `json:"pull_request,omitempty"`
+	RewriteSource       string             `json:"rewrite_source,omitempty"`
+	RewriteGroups       []RewriteGroup     `json:"rewrite_groups,omitempty"`
+	Mapping             []RewriteMapping   `json:"mapping,omitempty"`
+	OriginalHead        string             `json:"original_head,omitempty"`
+	ReceiptPaths        []string           `json:"receipt_paths"`
+	SeriesFingerprint   string             `json:"series_fingerprint"`
+	OriginalFingerprint string             `json:"original_fingerprint,omitempty"`
 
 	AssessmentCompletion *tasks.CommitAssessmentCompletion `json:"assessment_completion,omitempty"`
 }
@@ -314,7 +316,7 @@ func (w *Workspace) PlanCommits(ctx context.Context, scope CommitScope, groups [
 	if e != nil {
 		return p, e
 	}
-	p = CommitPlan{Implementation: scope.Implementation, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, Commits: []string{}, ReceiptBefore: r.Receipt, IndexBefore: ih, IndexMode: uint32(mode)}
+	p = CommitPlan{PolicyProof: scope.PolicyProof, Implementation: scope.Implementation, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion, Version: 1, Task: scope.Task, Base: scope.Base, Governing: scope.Governing, Rules: scope.Rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, Commits: []string{}, ReceiptBefore: r.Receipt, IndexBefore: ih, IndexMode: uint32(mode)}
 	p.Parents, e = integrationParents(r.Directory, func() []IntegrationChange {
 		out := []IntegrationChange{}
 		for _, path := range paths {

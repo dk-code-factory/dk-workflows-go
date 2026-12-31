@@ -510,7 +510,15 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		child.Inputs["commit_series"], child.Inputs["commit_policy"] = series, governing
 		child.Invocation.Instructions += " Assess the ENTIRE supplied commit series, including inherited commits, messages, grouping and attribution. Return series_digest (the supplied canonical digest), findings, concerns, evidence and checklist. Do not rewrite Git history. Required changes remain blocking until separately prepared by Go."
 		child.Inputs["series_digest"] = value.MustDigest(series)
+		guidance, err := r.commitGuidance(ctx, request, child.ID, governing, child.Inputs)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		bindCommitGuidance(&child, guidance)
 		child.Validate = func(report value.Map) error {
+			if guidance != nil && report["policy_digest"] != value.MustDigest(guidance) {
+				return errors.New("commit finalizer omitted selected policy")
+			}
 			if report["series_digest"] != value.MustDigest(series) {
 				return errors.New("commit finalizer did not assess the full current series")
 			}

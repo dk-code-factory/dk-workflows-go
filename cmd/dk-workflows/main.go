@@ -77,12 +77,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		return pluginCommand(ctx, args[1:], os.Stdin, out, diagnostics, loc)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|feedback|ci|runtime|run|develop|plugin")
+		return errors.New("usage: dk-workflows catalog|features|config|setup|plan|state|task|preferences|decisions|publication|suggestion|feedback|commit|ci|runtime|run|develop|plugin")
 	}
 	op := args[0]
 	args = args[1:]
 	sub := ""
-	if op == "task" || op == "preferences" || op == "publication" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
+	if op == "task" || op == "preferences" || op == "publication" || op == "commit" || op == "feedback" || op == "suggestion" || op == "ci" || op == "runtime" || op == "decisions" {
 		if len(args) == 0 {
 			return fmt.Errorf("%s subcommand required", op)
 		}
@@ -112,7 +112,8 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	recoverID := flags.String("recover", "", "explicit active claim to recover")
 	repairCI := flags.Bool("ci-repair", false, "reserve a CI repair in the retained run")
 	rerunCI := flags.Bool("ci-rerun", false, "reserve a CI rerun for the exact head")
-	taskHead := flags.String("head", "", "exact head for a CI rerun reservation")
+	targetRef := flags.String("target", "", "target revision for commit inspection")
+	taskHead := flags.String("head", "", "commit series head or exact head for a CI rerun reservation")
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
 	reuseContract := flags.String("reuse-contract", "", "assert pinned external runtime/profile/plugins/backend/tools/callback inputs by version or digest; empty disables run reuse")
@@ -185,6 +186,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		*repo, *upstream = resolvedRepo, resolvedUpstream
 	}
 	switch op {
+	case "commit":
+		var result value.Map
+		var err error
+		switch sub {
+		case "changes":
+			result, err = gitstate.InspectChanges(ctx, *directory)
+		case "series":
+			result, err = gitstate.InspectSeries(ctx, *directory, *targetRef, *taskHead)
+		default:
+			return errors.New("commit requires changes or series")
+		}
+		if err != nil {
+			return err
+		}
+		return emit(out, result)
 	case "feedback":
 		input, err := read(*inputPath)
 		if err != nil {
@@ -468,7 +484,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		switch sub {
-		case "original", "check-original", "progress", "result", "status", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "assessed-plan":
+		case "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "assessed-plan":
 			store, err := taskStore(loc, *repo, *pr, *directory)
 			if err != nil {
 				return err
@@ -509,6 +525,8 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 					return readErr
 				}
 				switch sub {
+				case "prose":
+					result, err = store.ProseHandoff(ctx, request, *taskKey, *taskHead)
 				case "prepare":
 					result, err = store.PrepareTasks(ctx, request)
 					if err == nil && *compact {
@@ -749,7 +767,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

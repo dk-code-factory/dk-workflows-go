@@ -22,8 +22,8 @@ import (
 )
 
 // commitSettings consumes the existing scoped commit-policy/message settings.
-// An unsupported prose/provider policy is an explicit blocker; never fall back
-// to built-in behavior after configuration selected an unknown language.
+// Semantic prompts and selected providers are additional mandatory guidance.
+// JSON rules remain deterministic and malformed JSON cannot select a fallback.
 func (r *Runtime) commitSettings() (gitstate.CommitRules, string, error) {
 	var rules gitstate.CommitRules
 	if r.Engine == nil {
@@ -37,11 +37,23 @@ func (r *Runtime) commitSettings() (gitstate.CommitRules, string, error) {
 	if e != nil {
 		return rules, "", e
 	}
-	rules, e = parseCommitRules(split.Options["policy"], value.Int(message.Options["max_line_length"]))
+	raw := split.Options["policy"]
+	selection, e := r.selectCommitPolicy(raw)
 	if e != nil {
 		return rules, "", e
 	}
-	return rules, value.MustDigest(value.Map{"split": split, "message": message, "rules": rules}), nil
+	if selection.call != nil || selection.prompt != "" {
+		raw = nil
+	}
+	rules, e = parseCommitRules(raw, value.Int(message.Options["max_line_length"]))
+	if e != nil {
+		return rules, "", e
+	}
+	settings := value.Map{"split": split, "message": message, "rules": rules}
+	if selection.call != nil {
+		settings["provider"] = selection.call
+	}
+	return rules, value.MustDigest(settings), nil
 }
 
 func parseCommitRules(raw any, maxMessageLine int) (gitstate.CommitRules, error) {
@@ -223,6 +235,11 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			return plan, e
 		}
 	}
+	scope.PolicyProof, e = r.commitGuidance(ctx, request, scope.Task, governing, inputs)
+	if e != nil {
+		return plan, e
+	}
+	bindCommitGuidance(&child, scope.PolicyProof)
 	child.firstDraftCompletion, e = r.pinFirstDraftCompletion(ctx, child)
 	if e != nil {
 		return plan, e
@@ -230,6 +247,9 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 	var groups []gitstate.CommitGroup
 	var rewrite []gitstate.RewriteGroup
 	child.Validate = func(report value.Map) error {
+		if scope.PolicyProof != nil && report["policy_digest"] != value.MustDigest(scope.PolicyProof) {
+			return errors.New("assessment did not acknowledge selected commit policy")
+		}
 		if len(value.List(report["concerns"])) > 0 {
 			return errors.New("commit assessment has unresolved concerns")
 		}
@@ -288,7 +308,7 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			return plan, e
 		}
 	}
-	preview := gitstate.CommitPlan{Implementation: scope.Implementation, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion,
+	preview := gitstate.CommitPlan{PolicyProof: scope.PolicyProof, Implementation: scope.Implementation, Assessment: scope.Assessment, AssessmentCompletion: scope.AssessmentCompletion,
 		Task: scope.Task, Base: base, Governing: governing, Rules: rules, Before: before, Paths: paths, ReceiptPaths: paths, Groups: groups, RewriteGroups: rewrite}
 	if len(rewrite) > 0 {
 		preview.Groups = []gitstate.CommitGroup{}

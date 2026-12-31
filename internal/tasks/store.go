@@ -981,6 +981,9 @@ func (s *Store) FinishWithProgress(ctx context.Context, c Capture, claimID strin
 			}
 		}
 		if complete && claim != nil {
+			if err := validateProseReport(ctx, c, report); err != nil {
+				return err
+			}
 			if err := s.checkGoverning(ctx, value.Obj(entry["managed"]), c); err != nil {
 				return err
 			}

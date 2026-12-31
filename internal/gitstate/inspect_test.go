@@ -1,0 +1,156 @@
+package gitstate
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+func inspectionFixture(t *testing.T) (string, func(...string) string, func(string, string)) {
+	t.Helper()
+	dir := t.TempDir()
+	g, err := inspection(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := g.run(args...)
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		return strings.TrimSpace(out)
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.name", "Fixture")
+	git("config", "user.email", "fixture@example.com")
+	git("config", "commit.gpgsign", "false")
+	return dir, git, write
+}
+
+func TestInspectChanges(t *testing.T) {
+	t.Parallel()
+	dir, git, write := inspectionFixture(t)
+	write("file", "staged\n")
+	git("add", "file")
+	before, err := InspectChanges(t.Context(), dir)
+	if err != nil || before["head"] != nil || !strings.Contains(value.String(before["staged_patch"]), "+staged") {
+		t.Fatal(before, err)
+	}
+	git("commit", "-qm", "initial")
+	write("file", "second\n")
+	git("add", "file")
+	write("file", "unstaged\n")
+	write("untracked\nname", "private")
+	write(".gitattributes", "file filter=fixture\n")
+	git("config", "filter.fixture.clean", "touch marker; cat")
+	git("config", "filter.fixture.required", "true")
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	index := read(".git/index")
+	result, err := InspectChanges(t.Context(), dir)
+	if err != nil || result["head"] != git("rev-parse", "HEAD") || !strings.Contains(value.String(result["staged_patch"]), "+second") || !strings.Contains(value.String(result["unstaged_patch"]), "+unstaged") || !slices.Contains(value.List(value.Clone(result["disabled_filter_drivers"])), any("fixture")) || !value.Equal(result["untracked_paths"], []string{".gitattributes", "untracked\nname"}) {
+		t.Fatal(result, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "marker")); !os.IsNotExist(err) || !bytes.Equal(index, read(".git/index")) || string(read("file")) != "unstaged\n" {
+		t.Fatal("inspection changed checkout or executed filter", err)
+	}
+}
+
+func TestInspectSeries(t *testing.T) {
+	t.Parallel()
+	dir, git, write := inspectionFixture(t)
+	write("a", "base")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	base := git("rev-parse", "HEAD")
+	git("switch", "-qc", "feature")
+	write("a", "first")
+	git("commit", "-qam", "first")
+	write("b", "new")
+	git("add", "b")
+	git("commit", "-qm", "second")
+	head := git("rev-parse", "HEAD")
+	git("switch", "-q", "main")
+	write("unrelated", "unrelated")
+	git("add", ".")
+	git("commit", "-qm", "other")
+	git("replace", head, base)
+	result, err := InspectSeries(t.Context(), dir, "main", "feature")
+	if err != nil || result["merge_base"] != base || result["head"] != head || len(value.List(result["commits"])) != 2 {
+		t.Fatal(result, err)
+	}
+	last := value.Obj(value.List(result["commits"])[1])
+	if last["message"] != "second\n" || value.Obj(last["committer"])["name"] != "Fixture" || !value.Equal(last["changed_paths"], []string{"b"}) {
+		t.Fatal(last)
+	}
+	empty, err := InspectSeries(t.Context(), dir, "main", "main")
+	if err != nil || len(value.List(empty["commits"])) != 0 {
+		t.Fatal(empty, err)
+	}
+	if _, err := InspectSeries(t.Context(), dir, "main", "--all"); err == nil {
+		t.Fatal("accepted invalid head")
+	}
+}
+
+func TestInspectChangesIgnoresRouting(t *testing.T) {
+	t.Parallel()
+	if dir := os.Getenv("DK_INSPECT_FIXTURE"); dir != "" {
+		result, err := InspectChanges(t.Context(), dir)
+		if err != nil || !strings.Contains(value.String(result["staged_patch"]), "+intended") {
+			t.Fatal(result, err)
+		}
+		return
+	}
+	dir, git, write := inspectionFixture(t)
+	write("file", "intended\n")
+	git("add", "file")
+	other, _, _ := inspectionFixture(t)
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestInspectChangesIgnoresRouting$")
+	cmd.Env = append(os.Environ(), "DK_INSPECT_FIXTURE="+dir, "GIT_DIR="+filepath.Join(other, ".git"), "GIT_INDEX_FILE="+filepath.Join(other, ".git", "index"), "GIT_WORK_TREE="+other)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+func TestInspectChangesRejectsUnmerged(t *testing.T) {
+	t.Parallel()
+	dir, git, write := inspectionFixture(t)
+	write("a", "base\n")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	git("switch", "-qc", "topic")
+	write("a", "topic\n")
+	git("commit", "-qam", "topic")
+	git("switch", "-q", "main")
+	write("a", "other\n")
+	git("commit", "-qam", "other")
+	g, err := inspection(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.run("merge", "topic"); err == nil {
+		t.Fatal("expected conflict")
+	}
+	if _, err := InspectChanges(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "conflict") {
+		t.Fatal(err)
+	}
+}

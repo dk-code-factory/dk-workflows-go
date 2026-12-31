@@ -223,16 +223,19 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestCommitPolicyRules"
+        "internal/workflow.TestCommitPolicyRules",
+        "internal/workflow.TestCommitPolicyProvider"
       ],
       "goImplementation": [
         "internal/gitstate/commit_policy.go",
-        "internal/workflow/commit_preparation.go"
+        "internal/workflow/commit_preparation.go",
+        "internal/workflow/commit_provider.go",
+        "internal/gitstate/commit_provider.go"
       ],
       "issue": 260,
       "kind": "runtime",
       "path": "runtime/commit_policy.py",
-      "scope": "Commit policy rules. Full provider handoff remains open.",
+      "scope": "Managed native policy guidance with original receipts, strict deterministic rules and whole-series message validation.",
       "source_sha256": "3bc18bcc5b1f3483d92f44b03a857d83bd9bb23d3b1b41d6cf5b83d3bee459d6",
       "status": "partial",
       "symbols": [
@@ -869,12 +872,20 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestProseHandoff",
+        "internal/tasks.TestProseFinalizerSelection"
+      ],
+      "goImplementation": [
+        "internal/tasks/prose.go",
+        "internal/tasks/store.go"
+      ],
       "issue": 260,
       "kind": "runtime",
       "path": "runtime/prose.py",
-      "scope": "Verify native prose handoffs and full and incremental text checks.",
+      "scope": "Managed full and delta review, pinned output tree, recovery and configured prose finalizer selection. Native references remain provider-owned.",
       "source_sha256": "54362484c04771c9e5c4861a55f18c484f75608656e9a89b69df7c23a9f999b2",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "commit",
         "tree",
@@ -2153,12 +2164,20 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/gitstate.TestInspectChanges",
+        "internal/gitstate.TestInspectChangesIgnoresRouting",
+        "internal/gitstate.TestInspectChangesRejectsUnmerged"
+      ],
+      "goImplementation": [
+        "internal/gitstate/inspect.go"
+      ],
       "issue": 260,
       "kind": "entrypoint",
       "path": "scripts/commit_changes.py",
-      "scope": "Verify candidate capture preserves the index and worktree.",
+      "scope": "Read-only stable candidate capture, filter isolation, unchanged index, conflicts and ambient routing. Invalid UTF-8 fails closed.",
       "source_sha256": "bc17a8c03df26e7e77606eac17907ec52f1ee3cdbc36da43824846659f698c5c",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "inspect_changes",
         "main"
@@ -2166,16 +2185,19 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestCommitPolicyRules"
+        "internal/workflow.TestCommitPolicyRules",
+        "internal/workflow.TestCommitPolicyProvider"
       ],
       "goImplementation": [
         "internal/gitstate/commit_policy.go",
-        "internal/workflow/commit_preparation.go"
+        "internal/workflow/commit_preparation.go",
+        "internal/workflow/commit_provider.go",
+        "internal/gitstate/commit_provider.go"
       ],
       "issue": 260,
       "kind": "entrypoint",
       "path": "scripts/commit_policy.py",
-      "scope": "Commit policy rules. Full provider handoff remains open.",
+      "scope": "Managed native policy guidance with original receipts, strict deterministic rules and whole-series message validation.",
       "source_sha256": "b77698328c62d54883a5e46c71ec866ba70e6f38a92890d6e42eef26e3484418",
       "status": "partial",
       "symbols": [
@@ -2184,15 +2206,17 @@
     },
     {
       "acceptanceTests": [
-        "internal/gitstate.TestSeriesPinsUTF8DespiteLogOutputEncoding"
+        "internal/gitstate.TestSeriesPinsUTF8DespiteLogOutputEncoding",
+        "internal/gitstate.TestInspectSeries"
       ],
       "goImplementation": [
-        "internal/gitstate/series.go"
+        "internal/gitstate/series.go",
+        "internal/gitstate/inspect.go"
       ],
       "issue": 260,
       "kind": "entrypoint",
       "path": "scripts/commit_series.py",
-      "scope": "Pinned series metadata and encoding. Legacy command parity remains open.",
+      "scope": "Pinned UTF-8 series, merge base, topological commit metadata, authors, committers and changed paths.",
       "source_sha256": "109a60b3d9a946572cae85828c2f3bdb84b52a9bcb010d4cdb5a39f0b9fc5497",
       "status": "partial",
       "symbols": [
@@ -2368,12 +2392,20 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestProseHandoff",
+        "internal/tasks.TestProseFinalizerSelection"
+      ],
+      "goImplementation": [
+        "internal/tasks/prose.go",
+        "internal/tasks/store.go"
+      ],
       "issue": 260,
       "kind": "entrypoint",
       "path": "scripts/prose.py",
-      "scope": "Verify native prose handoffs and full and incremental text checks.",
+      "scope": "Managed full and delta review, pinned output tree, recovery and configured prose finalizer selection. Native references remain provider-owned.",
       "source_sha256": "d9db48992258c9321cdfca5ce14383149583ee1d8cfb6e292e14a1026a37d1a9",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "main"
       ]
@@ -2471,12 +2503,20 @@
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestProseHandoff",
+        "internal/tasks.TestProseFinalizerSelection"
+      ],
       "defaults": "codex/skills/dk-asd-ste100/config.json",
+      "goImplementation": [
+        "internal/tasks/prose.go",
+        "internal/tasks/store.go"
+      ],
       "issue": 260,
-      "scope": "Verify native prose handoffs and full and incremental text checks.",
+      "scope": "Managed full and delta review, pinned output tree, recovery and configured prose finalizer selection. Native references remain provider-owned.",
       "skill": "dk-workflows:dk-asd-ste100",
       "source_sha256": "b811d3d5deb925c92ab71409a12a15e29f2045c9043df9d3d76fd9fddfa59f0b",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "acceptanceTests": [
@@ -2543,28 +2583,34 @@
     },
     {
       "acceptanceTests": [
-        "internal/gitstate.TestMessageLengthUsesCodepointsAndOriginalLineNumbers"
+        "internal/gitstate.TestMessageLengthUsesCodepointsAndOriginalLineNumbers",
+        "internal/workflow.TestCommitPolicyProvider"
       ],
       "defaults": "codex/skills/dk-commit-message/config.json",
       "goImplementation": [
-        "internal/gitstate/series.go"
+        "internal/gitstate/series.go",
+        "internal/workflow/commit_provider.go",
+        "internal/gitstate/commit_provider.go"
       ],
       "issue": 260,
-      "scope": "Message line counting. Drafting and full policy validation remain open.",
+      "scope": "Managed native policy guidance with original receipts, strict deterministic rules and whole-series message validation.",
       "skill": "dk-workflows:dk-commit-message",
       "source_sha256": "4d69460b2c24d0f5116058075a460f625ebf38903aa061316c56322105a18cbd",
       "status": "partial"
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestCommitControllerConfiguredGroupsAndAllOwnedKinds"
+        "internal/workflow.TestCommitControllerConfiguredGroupsAndAllOwnedKinds",
+        "internal/workflow.TestCommitControllerSeparatelyAuthorizedRewriteActualGit",
+        "internal/workflow.TestCommitControllerAssociatedPRRewriteAndExternalMovement"
       ],
       "defaults": "codex/skills/dk-commit-split/config.json",
       "goImplementation": [
-        "internal/workflow/commit_preparation.go"
+        "internal/workflow/commit_preparation.go",
+        "internal/gitstate/commit_rewrite.go"
       ],
       "issue": 260,
-      "scope": "Managed commit grouping. Full series split workflow remains open.",
+      "scope": "Managed grouping and separately authorized whole-series splits with original history and trailer checks. Merge topology rewrites remain blocked.",
       "skill": "dk-workflows:dk-commit-split",
       "source_sha256": "fec3f944e12bf747dbe854adc7b08987c0f844ebb4fdcbb8e994cbabd708af58",
       "status": "partial"
@@ -2626,12 +2672,20 @@
       "status": "partial"
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestProseHandoff",
+        "internal/tasks.TestProseFinalizerSelection"
+      ],
       "defaults": "codex/skills/dk-plain-english/config.json",
+      "goImplementation": [
+        "internal/tasks/prose.go",
+        "internal/tasks/store.go"
+      ],
       "issue": 260,
-      "scope": "Verify native prose handoffs and full and incremental text checks.",
+      "scope": "Managed full and delta review, pinned output tree, recovery and configured prose finalizer selection. Native references remain provider-owned.",
       "skill": "dk-workflows:dk-plain-english",
       "source_sha256": "5123a5179f547aca1a922affcc1e46a1ced6ca3d3fd83cfdbaddd97484ca8869",
-      "status": "pending"
+      "status": "partial"
     },
     {
       "acceptanceTests": [

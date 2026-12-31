@@ -4,13 +4,13 @@ The baseline is [dk-workflows 5.17.1](https://github.com/dk-code-factory/dk-work
 
 | Source | Partial | Pending | Reference |
 |---|---:|---:|---:|
-| Runtime and upstream tests | 61 | 6 | 10 |
-| Script entry points | 12 | 3 | 5 |
-| Skill configurations | 24 | 5 | 0 |
+| Runtime and upstream tests | 62 | 5 | 10 |
+| Script entry points | 14 | 1 | 5 |
+| Skill configurations | 26 | 3 | 0 |
 
 Each partial entry in [coverage.json](upstream/coverage.json) names a Go implementation and representative executable tests for the stated scope. Pending entries identify behavior still to verify. Each partial or pending entry has an `issue` number in this repository. Reference entries cover upstream tests and distribution maintenance. The Go test suite checks the links and runs the named tests. Full behavioral parity remains open.
 
-For example, the 5.17.1 reply skill omits the heading for inline replies and retains attribution for top-level replies. The existing payload test checks source identity. [Issue #259](https://github.com/dk-code-factory/dk-workflows-go/issues/259) tracks the remaining formatting and discussion behavior.
+For example, the 5.17.1 reply skill omits the heading for inline replies and retains attribution for top-level replies. The managed reply tests check both layouts and preserve the answered comment separately from the routing parent.
 
 ## Current implementation status
 
@@ -38,7 +38,7 @@ evidence](docs/development-readiness.md#offline-acceptance).
 | Feedback | [Read-only inspection and planning](docs/feedback-finalizers.md), original finding revisions and commit ancestry, equivalent thread routing, verified per-comment answers with source attribution and separate resolution | Publication of incoming review proposals and specialized recovery |
 | Publication | Durable journal for explicit metadata edits, replies, reviews, review requests, answered-thread resolutions and separately authorized merges. Current permissions, scoped decision gates, lifecycle checks, numeric attribution and read-only recovery. Managed feedback publication, reviewed suggestion commits and opt-in web finding dismissals retain their own proofs. Authorized managed readiness and re-draft use the same journal | Automatic reviewer discovery for publication, partition creation and specialized recovery |
 | Managed workspaces | Opt-in immutable request admission into task-owned native Git branches/worktrees, creation/restart/clean-deletion recovery, exact file/index ownership receipts, per-task five-kind edit intent/observed receipts and read-only reconciliation before admission, receipt-derived foreign exclusions across later edits/integration/conflict repair; automatic ancestry/three-way integration, dirty overlay preservation, bounded independent conflict repair, selective reuse and read-only recovery; permission-bound journaled integration-merge pushes with exact existing-ref leases and descendant-only updates | Submodules and unsupported file resources fail closed |
-| Commit preparation | Development-owned private-index staging, native grouping/messages, configured whole-series size/message/trailer/grouping checks, exact ref/index recovery and separately permitted bounded splits/grouping with tree/author/trailer mapping | Merge-topology rewrites and prose/provider policy compilation |
+| Commit preparation | [Read-only change and series inspection, prose handoffs and native policy guidance](docs/commit-preparation.md), development-owned private-index staging, native grouping/messages, configured whole-series size/message/trailer/grouping checks, exact ref/index recovery and separately permitted bounded splits/grouping with tree/author/trailer mapping | Merge-topology rewrites and non-UTF-8 inspection |
 
 The default upstream fix and review plans can select unported controllers.
 Preflight blocks those plans before paid work. A custom bounded semantic analysis plan is available in `examples/analysis-plan.json`. Bundled prose/drafting guidance can be assigned as a semantic leaf, but this is not a completed port of each corresponding upstream workflow.
