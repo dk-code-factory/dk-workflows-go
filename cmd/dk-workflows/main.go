@@ -18,6 +18,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/integrations"
@@ -47,7 +48,11 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	if e := command(ctx, os.Args[1:], os.Stdout, os.Stderr, storage.Default()); e != nil {
-		fmt.Fprintln(os.Stderr, e)
+		if len(os.Args) > 2 && os.Args[1] == "task" && (os.Args[2] == "next-actions" || os.Args[2] == "spending") {
+			_ = emit(os.Stderr, diagnostics.Failure(e))
+		} else {
+			fmt.Fprintln(os.Stderr, e)
+		}
 		os.Exit(1)
 	}
 }
@@ -507,13 +512,33 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		switch sub {
-		case "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "assessed-plan":
+		case "next-actions", "spending", "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "assessed-plan":
 			store, err := taskStore(loc, *repo, *pr, *directory)
 			if err != nil {
 				return err
 			}
 			var result value.Map
 			switch sub {
+			case "next-actions":
+				req, e := read(*inputPath)
+				if e != nil {
+					return e
+				}
+				journal, e := publication.New(loc, *directory)
+				if e != nil {
+					return e
+				}
+				target := value.String(store.Subject["pr"])
+				if target == "" {
+					target = value.String(store.Subject["repository"])
+				}
+				recoveries, e := journal.RecoveryReport(target, value.List(req["publications"]))
+				if e != nil {
+					return e
+				}
+				result, err = store.NextActions(ctx, req, recoveries, *after, *limit)
+			case "spending":
+				result, err = store.Spending(ctx, *run)
 			case "status":
 				result, err = store.Status(*run)
 			case "progress":
@@ -790,7 +815,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

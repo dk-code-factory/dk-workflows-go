@@ -792,12 +792,24 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/tasks.TestNextActionsProjection",
+        "internal/tasks.TestNextActionsCompletedAndDamaged",
+        "internal/tasks.TestNextActionsRetainsLimitsAndValidatesApplicability",
+        "internal/tasks.TestSpendingOriginalReceipts",
+        "internal/tasks.TestTaskProgressAndResult"
+      ],
+      "goImplementation": [
+        "internal/tasks/next_actions.go",
+        "internal/tasks/spending.go",
+        "internal/publication/recovery_report.go"
+      ],
       "issue": 264,
       "kind": "runtime",
       "path": "runtime/next_actions.py",
-      "scope": "Verify diagnostic evidence, private progress and next-action reporting.",
+      "scope": "Read-only configured occurrences, live dependencies and applicability, budget simulation, progress, receipt-backed costs and recovery. Advisories do not establish readiness.",
       "source_sha256": "7c0e895474381daf3056c70607e615be4919a4daef8e249a0941800ebf7f859a",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "reference",
         "_publications",
@@ -1124,12 +1136,18 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/diagnostics.TestRecoveryPrivacy"
+      ],
+      "goImplementation": [
+        "internal/diagnostics/recovery.go"
+      ],
       "issue": 264,
       "kind": "runtime",
       "path": "runtime/shared/diagnostics.py",
-      "scope": "Verify diagnostic evidence, private progress and next-action reporting.",
+      "scope": "Typed private recovery guidance and conservative unknown outcomes on reporting failures. Legacy command errors keep their existing interface.",
       "source_sha256": "310632258f549eca2da39413b8619912ae6752d06528af6e3e9fb027b35e75e6",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "command",
         "task",
@@ -1424,12 +1442,20 @@
       ]
     },
     {
+      "acceptanceTests": [
+        "internal/diagnostics.TestRecoveryPrivacy",
+        "internal/publication.TestPrivateRecoveryReport"
+      ],
+      "goImplementation": [
+        "internal/diagnostics/recovery.go",
+        "internal/publication/recovery_report.go"
+      ],
       "issue": 264,
       "kind": "runtime",
       "path": "runtime/shared/recovery_diagnostics.py",
-      "scope": "Verify diagnostic evidence, private progress and next-action reporting.",
+      "scope": "Read-only claim, allowance and publication recovery diagnostics without command output or report bodies. Reconciliation stays with the originating controller.",
       "source_sha256": "9a6edcf7a623e4a2cdd90a98841f986ac41d1801223040dda7cfe3f2c612de76",
-      "status": "pending",
+      "status": "partial",
       "symbols": [
         "Condition",
         "EvidenceProblem",

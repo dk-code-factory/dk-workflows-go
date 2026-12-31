@@ -4,7 +4,7 @@ The baseline is [dk-workflows 5.17.1](https://github.com/dk-code-factory/dk-work
 
 | Source | Partial | Pending | Reference |
 |---|---:|---:|---:|
-| Runtime and upstream tests | 62 | 5 | 10 |
+| Runtime and upstream tests | 65 | 2 | 10 |
 | Script entry points | 15 | 0 | 5 |
 | Skill configurations | 28 | 1 | 0 |
 
@@ -13,6 +13,8 @@ Each partial entry in [coverage.json](upstream/coverage.json) names a Go impleme
 For example, the 5.17.1 reply skill omits the heading for inline replies and retains attribution for top-level replies. The managed reply tests check both layouts and preserve the answered comment separately from the routing parent.
 
 ## Current implementation status
+
+[Private reporting](docs/private-reporting.md) covers next actions, progress, spending and recovery.
 
 The [managed development guide](docs/development-workflow.md) covers setup,
 local and CI examples, scoped answers and recovery. The available configured
