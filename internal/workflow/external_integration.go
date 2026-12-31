@@ -87,6 +87,9 @@ func (r *Runtime) ReconcileExternal(ctx context.Context, boundary string, reques
 	if err != nil {
 		return pin, err
 	}
+	if g, ok := servicepolicy.Bound(ctx); ok && g.Incoming() {
+		return pin, r.CheckWorkspace(ctx, "admission")
+	}
 	if r.Workspace == nil || ctx.Value(integrationRepairKey{}) == true {
 		return pin, nil
 	}

@@ -129,3 +129,31 @@ reconstructs the plan from the live issue and repository before dispatch.
 A changed default branch or edited payload blocks the queued job. The
 publication journal then uses that exact authorized content. Direct
 requests retain their caller-supplied publication contract.
+
+### Existing pull requests
+
+For open PRs the service compares the numeric author with the pinned App
+account. Same-repository App PRs enter the configured `dk-pr-fix` workflow
+under `intake.owned_prs`. It handles feedback, base movement, conflict
+resolution and CI with their existing workflow gates and permission checks.
+
+To delegate a human PR, add the following field inside an **exact** repository
+policy. Supply the PR number as the key, the author's numeric GitHub ID
+and the head branch name.
+
+```json
+"delegations": {"123": {"author": 456, "branch": "feature/123"}}
+```
+
+A mismatched delegation blocks intake. Wildcard delegation and fork writes
+are unsupported. All other PRs use `intake.incoming_prs` and the restricted
+`dk-pr-review` workflow. Review publication and fork CI approval still need
+separate permissions. Incoming reviews cannot edit, commit or push.
+
+The service rechecks actor, author, branches and revision before starting
+work. Managed worktrees start at the observed PR commit. Missing commits
+are fetched by SHA through the enrolled repository only. For forks the
+service checks the base repository's PR head ref. A missing ref stops the
+review. Incoming review admission ignores timestamp-only updates to avoid
+repeating a review in response to its own publication. Maintenance intake
+also considers the issue update time so new feedback can trigger work.

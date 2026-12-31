@@ -14,7 +14,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -170,6 +172,21 @@ func PrepareWorkspace(ctx context.Context, loc storage.Locations, id, source, id
 		return nil, err
 	}
 	r := workspaceRecord{Schema: workspaceSchema, ID: id, Identity: identity, Source: source, Common: common, CommonIdentity: commonIdentity, Directory: filepath.Join(w.root, "checkout"), Branch: "refs/heads/dk-workflows/" + id, Base: snap.Head, SourceFingerprint: value.MustDigest(snap), SeriesBase: snap.Head, SourceChanges: changes, State: "prepared", Owned: []string{}}
+	if gate, ok := servicepolicy.Bound(ctx); ok && gate.Pull().Number > 0 {
+		pin := gate.Pull()
+		for _, sha := range []string{pin.Head, pin.Target, pin.Base} {
+			if got, e := Resolve(ctx, source, sha, "commit"); e == nil && got == sha {
+				continue
+			}
+			if _, err = tasks.Git(ctx, source, "--no-replace-objects", "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "https://"+gate.Repository()+".git", sha); err != nil {
+				return nil, err
+			}
+			if got, e := Resolve(ctx, source, sha, "commit"); e != nil || got != sha {
+				return nil, errors.New("pinned PR commit unavailable")
+			}
+		}
+		r.Base, r.SeriesBase = pin.Head, pin.Head
+	}
 	if err = storage.Write(filepath.Join(w.root, "workspace.json"), r); err != nil {
 		return nil, err
 	}

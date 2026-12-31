@@ -19,11 +19,12 @@ import (
 )
 
 type Policy struct {
-	IssueRepairs                        *int    `json:",omitempty"`
-	Limits                              *Limits `json:",omitempty"`
-	Registry                            string  `json:",omitempty"`
-	Scylla                              bool    `json:",omitempty"`
-	Image                               string  `json:",omitempty"`
+	Delegations                         map[string]Delegation `json:",omitempty"`
+	IssueRepairs                        *int                  `json:",omitempty"`
+	Limits                              *Limits               `json:",omitempty"`
+	Registry                            string                `json:",omitempty"`
+	Scylla                              bool                  `json:",omitempty"`
+	Image                               string                `json:",omitempty"`
 	Profile                             string
 	Intake                              map[string]bool
 	Issues, IssueLabel                  string
@@ -148,6 +149,13 @@ func decode(row value.Map) (Policy, error) {
 			continue
 		}
 		opts := value.Obj(v)
+		if group == "delegations" && len(opts) > 0 {
+			p.Delegations, err = delegations(opts)
+			if err != nil {
+				return Policy{}, err
+			}
+			continue
+		}
 		if opts == nil || !slices.Contains([]string{"intake", "permissions", "merge", "releases", "validation"}, group) {
 			return Policy{}, fmt.Errorf("invalid service policy group %q", group)
 		}
@@ -237,6 +245,9 @@ func selectPolicy(raw []byte, key string) (Policy, error) {
 			delete(row, "limits")
 		}
 		p, err := decode(row)
+		if wild && len(p.Delegations) > 0 {
+			return Policy{}, errors.New("PR delegation requires exact repository")
+		}
 		if hasGlobal || hasLocal {
 			p.Limits = &limits
 		}
@@ -296,6 +307,7 @@ func (s Source) read() ([]byte, error) {
 // Gate is reconstituted from a trusted queue record. Any effective change
 // requires fresh admission, so a later grant cannot expand an existing job.
 type Gate struct {
+	pull         Pull
 	sourceHash   string
 	controls     Controls
 	installation Installation
@@ -389,6 +401,9 @@ func Check(ctx context.Context, repo string, permissions ...string) error {
 		return err
 	}
 	for _, key := range permissions {
+		if g.Incoming() && key != "validate" && key != "post_review" && key != "approve_prs" && key != "approve_fork_ci" {
+			return errors.New("incoming PR branch is read-only")
+		}
 		if !p.Permissions[key] {
 			return fmt.Errorf("service policy denies %s", key)
 		}

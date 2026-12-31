@@ -69,6 +69,12 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		return nil
 	}
 	kind, target := value.String(request["kind"]), value.String(request["target"])
+	if g.pull.Number > 0 && target != g.PullURL() {
+		return errors.New("publication outside admitted PR")
+	}
+	if g.Incoming() && kind != "post-review" && kind != "ci-approve" {
+		return errors.New("incoming PR publication denied")
+	}
 	approved := value.Obj(request["approved"])
 	switch kind {
 	case "initial-push", "initial-draft":
