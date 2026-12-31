@@ -23,7 +23,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return errors.New("usage: service health|status|report|queue|pause|drain|resume|discover|onboard|submit|mcp")
+		return errors.New("usage: service health|status|report|queue|maintenance|emergency|reset-stop|pause|drain|resume|discover|onboard|submit|mcp")
 	}
 	action := args[0]
 	env := func(name string) string {
@@ -98,7 +98,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		flags.StringVar(&id, "id", "", "queue job ID")
 	case "health":
 		flags.DurationVar(&wait, "wait", 0, "wait for startup")
-	case "report", "discover", "pause", "drain", "resume", "mcp":
+	case "report", "discover", "maintenance", "emergency", "reset-stop", "pause", "drain", "resume", "mcp":
 	default:
 		return errors.New("unknown service command")
 	}

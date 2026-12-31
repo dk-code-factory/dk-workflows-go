@@ -270,6 +270,17 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 	if w.OnEvent != nil {
 		teamOptions.OnEvent = func(event agents.Event) { w.OnEvent(request, event) }
 	}
+	settle, e := servicepolicy.BeginProvider(ctx, string(cfg.Provider))
+	if e != nil {
+		return outcome, e
+	}
+	providerOK := false
+	defer func() {
+		if settleErr := settle(providerOK); settleErr != nil {
+			err = errors.Join(err, settleErr)
+			outcome.Complete = false
+		}
+	}()
 	team, e := agents.New(teamOptions)
 	if e != nil {
 		return outcome, e
@@ -286,6 +297,7 @@ func (w *SDKWorker) executeReserved(ctx context.Context, request Request) (outco
 	}
 	result, e := work.Wait(ctx)
 	outcome.Accepted = true
+	providerOK = e == nil && result.TaskID != ""
 	if result.TaskID == "" && ctx.Err() != nil {
 		// The submission context cancels work. A separate bounded wait collects
 		// its terminal accounting without submitting or replaying anything.
@@ -644,7 +656,11 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 				if _, err := gate.Current(); err != nil {
 					return nil, err
 				}
-				return tool.Execute(gate.Bind(call), raw)
+				bound := gate.Bind(call)
+				if err := servicepolicy.BeforeEffect(bound); err != nil {
+					return nil, err
+				}
+				return tool.Execute(bound, raw)
 			}
 		}
 	}
