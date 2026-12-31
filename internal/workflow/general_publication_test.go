@@ -198,7 +198,7 @@ func TestMergeReviewRetainsCleanIndependentVerification(t *testing.T) {
 		report["blockers"] = []any{}
 		if strings.HasSuffix(request.ID, "/verify") {
 			report["verified"], report["review_digest"] = true, request.Inputs["review_digest"]
-		} else if !strings.Contains(request.Invocation.Instructions, "Review the pinned published source for merge.") {
+		} else if !strings.Contains(request.Invocation.Instructions, "Review the pinned published source for merge.") || strings.Count(request.Invocation.Instructions, "Governing simplification contract") != 1 {
 			t.Fatal("merge instructions missing at reviewer leaf")
 		}
 	}

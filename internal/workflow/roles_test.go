@@ -129,8 +129,8 @@ func TestCustomSimplificationReviewerHasAControllerAssignedRole(t *testing.T) {
 		calls := 0
 		e := reviewerEngine(t, workerFunc(func(_ context.Context, r Request) (Outcome, error) {
 			calls++
-			if r.Role != "reviewer" {
-				t.Fatal("simplification reviewer missed its role", r)
+			if r.Role != "reviewer" || !strings.Contains(r.Invocation.Instructions, "within changed hunks") || !strings.Contains(r.Invocation.Instructions, "Assess simplification opportunities") {
+				t.Fatal("simplification reviewer missed its role or governing instructions", r)
 			}
 			return Outcome{Complete: true}, nil
 		}))

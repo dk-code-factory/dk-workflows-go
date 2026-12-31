@@ -77,7 +77,7 @@ func (r *Runtime) mergeReviewers() ([]config.Invocation, error) {
 				// Pin it as a read-only leaf so it participates in the same proof.
 				simplification := value.Obj(review.Options["simplification"])
 				if len(stages) == 0 && simplification["enabled"] == true {
-					selected, err = r.withMergeSimplification(selected, simplification["reviewer"])
+					selected, err = r.withMergeSimplification(selected, simplification)
 					if err != nil {
 						return nil, err
 					}
@@ -108,12 +108,8 @@ func (r *Runtime) mergeReviewers() ([]config.Invocation, error) {
 	return stages, nil
 }
 
-func (r *Runtime) withMergeSimplification(groups [][]config.Invocation, raw any) ([][]config.Invocation, error) {
-	extra, err := config.ParseInvocation(raw)
-	if err != nil {
-		return nil, err
-	}
-	extra, err = r.Engine.Config.Configured(extra, r.Repository, r.Engine.Upstream)
+func (r *Runtime) withMergeSimplification(groups [][]config.Invocation, policy value.Map) ([][]config.Invocation, error) {
+	extra, err := r.Engine.Config.SimplificationReviewer(policy, r.Repository, r.Engine.Upstream)
 	if err != nil {
 		return nil, err
 	}
@@ -121,11 +117,25 @@ func (r *Runtime) withMergeSimplification(groups [][]config.Invocation, raw any)
 	if err != nil {
 		return nil, err
 	}
-	// An identical configured reviewer already supplies this coverage.
+	// A matching configured occurrence must receive the parent contract once.
+	// Compare the original invocation before adding governing instructions.
+	selected, err := config.ParseInvocation(policy["reviewer"])
+	if err != nil {
+		return nil, err
+	}
+	selected, err = r.Engine.Config.Configured(selected, r.Repository, r.Engine.Upstream)
+	if err != nil {
+		return nil, err
+	}
+	selected.Role = "reviewer"
 	for _, group := range groups {
-		for _, reviewer := range group {
-			reviewer.Role = "reviewer"
-			if value.Equal(extra, reviewer) {
+		for n, reviewer := range group {
+			reviewer, err = reviewerInvocation(reviewer)
+			if err != nil {
+				return nil, err
+			}
+			if value.Equal(extra, reviewer) || value.Equal(selected, reviewer) {
+				group[n] = extra
 				return groups, nil
 			}
 		}
