@@ -162,6 +162,27 @@ func TryLock(path string) (func(), error) {
 	return tryLock(path, os.O_CREATE|os.O_RDWR)
 }
 
+// TryReadLockExisting shares a regular lock file with other readers without
+// creating state or waiting on an active writer.
+func TryReadLockExisting(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New("regular lock file required")
+	}
+	if err == nil {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
+}
+
 // TryLockExisting acquires an existing ownership file without creating either
 // it or its parent. Observation and continuation must not manufacture history
 // for an unknown ID or replace missing ownership evidence.

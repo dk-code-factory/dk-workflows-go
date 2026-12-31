@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -199,6 +200,11 @@ func WithSetupWorkObserver(ctx context.Context, observe func(SetupWork)) context
 }
 
 func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstream string, invocation *ValidationOptions, full, guidance bool) (SetupInventory, error) {
+	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	if layoutErr != nil {
+		return SetupInventory{}, layoutErr
+	}
+	defer releaseHistory()
 	work := SetupWork{}
 	if guidance {
 		work.Discoveries = 1
@@ -231,7 +237,7 @@ func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstrea
 		scopes = append(scopes, repository)
 	}
 	for _, scope := range scopes {
-		raw, path, e := l.ReadScope(scope)
+		raw, path, e := l.readScope(scope)
 		entry := value.Map{"scope": scope, "path": path, "status": "available"}
 		if e != nil {
 			entry["status"] = "unavailable"

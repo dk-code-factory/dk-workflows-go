@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -118,6 +119,11 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 	if i.Skill == "" {
 		return i, nil
 	}
+	releaseHistory, layoutErr := configlayout.Read(l.Locations)
+	if layoutErr != nil {
+		return i, layoutErr
+	}
+	defer releaseHistory()
 	i.Skill = CanonicalSkill(i.Skill)
 	m := value.Map{}
 	scopes := []string{""}
@@ -128,7 +134,7 @@ func (l Loader) Configured(i Invocation, repository, upstream string) (Invocatio
 		scopes = append(scopes, repository)
 	}
 	for _, scope := range scopes {
-		raw, _, e := l.ReadScope(scope)
+		raw, _, e := l.readScope(scope)
 		if e != nil {
 			return i, e
 		}
