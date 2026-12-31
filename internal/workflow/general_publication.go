@@ -33,7 +33,10 @@ func explicitPublicationPayload(pr string, raw value.Map) (string, error) {
 	case "resolve-thread":
 		specific = []string{"thread", "parent", "answer_operation"}
 	case "request-review":
-		specific = []string{"reviewers", "team_reviewers"}
+		specific = []string{"reviewers", "team_reviewers", "selection_digest"}
+		if d, ok := raw["selection_digest"]; ok && !value.Text(d) {
+			return "", errors.New("selection digest required")
+		}
 	case "post-review":
 		specific = []string{"body", "event", "comments"}
 	case "merge-pr":
@@ -161,6 +164,11 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 		if !value.Equal(a["publication_authority"], authority) || a["kind"] != kind ||
 			!publicationPayloadMatches(raw, a) {
 			return errors.New("journaled payload differs from authorized publication")
+		}
+		if kind == "request-review" && a["selection_digest"] != nil && operation["status"] == "prepared" {
+			if err := r.verifySelection(call, a, request.Invocation.Options); err != nil {
+				return err
+			}
 		}
 		access, err := adapter.ExplicitAccess(call, a, verified && kind == "merge-pr")
 		if err != nil {

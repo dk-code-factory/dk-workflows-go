@@ -116,7 +116,7 @@ func TestReviewRecipientsUseCaseInsensitiveIdentity(t *testing.T) {
 			t.Errorf("reconciliation sent %s to %s", method, path)
 			return nil, errors.New("reconciliation must not resend a review request")
 		}
-		if strings.HasSuffix(path, "/requested_reviewers") {
+		if strings.HasSuffix(path, "/requested_reviewers?per_page=100&page=1") {
 			return value.Map{"users": []any{value.Map{"login": "Alice"}}, "teams": []any{value.Map{"slug": "Core"}}}, nil
 		}
 		if strings.Contains(path, "/git/ref/heads/") {

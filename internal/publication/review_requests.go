@@ -31,7 +31,7 @@ func (p GitHubPublisher) requested(ctx context.Context, request value.Map) (requ
 	if err != nil {
 		return requestedReviewers{}, err
 	}
-	raw, err := p.API.Call(ctx, "GET", root+"/pulls/"+n+"/requested_reviewers", nil)
+	raw, err := github.RequestedReviewers(ctx, p.API, root+"/pulls/"+n)
 	if err != nil {
 		return requestedReviewers{}, err
 	}
