@@ -117,6 +117,15 @@ func (e *Engine) preflight(request Request, ancestors []string) error {
 				childID := fmt.Sprintf("%s/%d", graphRequest.ID, index)
 				index++
 				if skill == incomingOwner {
+					if call.Skill == "dk-workflows:dk-pr-feedback-address" && request.Inputs["action"] == "suggestion-prepare" {
+						settings, err := e.Config.Effective(skill, e.Repository, e.Upstream, request.Invocation.Options)
+						if err != nil {
+							return err
+						}
+						if value.Obj(settings.Options["permissions"])["push_commits"] != true {
+							return errors.New("current workflow permission denies publication: push_commits")
+						}
+					}
 					resolved, err := ResolveRole(Request{Invocation: call})
 					if err != nil {
 						return err
