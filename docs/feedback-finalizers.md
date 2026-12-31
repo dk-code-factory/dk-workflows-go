@@ -68,3 +68,59 @@ can refresh only the changed PR-source evidence under the original owning fix
 allowances. Changed semantic instructions, policy, setup or execution controls
 block. The controller rechecks affected work before accepting the iteration;
 this is bounded convergence, not a new workflow or a renewed budget.
+
+## Inspect and plan follow-ups
+
+Run these commands in the checkout with the canonical PR URL in `PR`.
+
+```sh
+dk-workflows feedback inspect --pr "$PR"
+dk-workflows feedback plan --pr "$PR" --input assessment.json
+```
+
+Both commands are read-only. Keep inspection results private because they
+include journal paths. Inspection returns source references, finding IDs,
+revision and commit evidence, and a context digest. Pass an input file
+containing `{"full_commits":true}` to inspect complete PR membership.
+A commit link in ordinary prose cannot establish the age of a request.
+
+For planning, use the returned head and context. Independently verify each
+finding on that head. For example, a request from an issue comment with no
+equivalent open thread could have this assessment.
+
+```json
+{
+  "head": "<current SHA>",
+  "context": "<inspection digest>",
+  "findings": [{
+    "key": "bounds",
+    "source": "issuecomment-3",
+    "disposition": "confirmed",
+    "evidence": "The empty input test reproduces an out-of-bounds read.",
+    "requests": [{"reference": "issuecomment-3"}],
+    "operations": [],
+    "latestRequest": "issuecomment-3",
+    "coverage": {
+      "openThreads": [],
+      "currentRequests": [],
+      "evidence": "Checked every inline thread, review, comment and retained intent."
+    },
+    "correction": "Check the length before reading the first element.",
+    "location": {"path": "reader.go", "line": 12, "side": "RIGHT"}
+  }]
+}
+```
+
+Include every equivalent substantive request and operation path. Select a
+`findingId` for each multi-finding source. Name the latest substantive
+request by its reference or operation path. The planner computes age from
+commit ancestry and verified receipts. It gives pending recovery priority
+over new requests. A resolved source or a disposition of `fixed`, `rejected`,
+`uncertain`, `accepted` or `deferred` is excluded.
+
+The planner uses the effective PR review permissions. It prefers an open
+equivalent inline thread, including one on an outdated diff. A new review
+candidate requires coverage evidence and a changed right-side line. If age
+is unknown, an open thread or current request suppresses that fallback.
+A change to the discussion, PR or journal invalidates the assessment.
+The result grants no permission to publish.
