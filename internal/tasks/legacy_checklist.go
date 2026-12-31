@@ -233,6 +233,9 @@ func (s *Store) SubmitChecklist(ctx context.Context, c Capture, claim, round str
 		if err != nil {
 			return err
 		}
+		if _, err := s.validateReassessment(entry, c); err != nil {
+			return err
+		}
 		if err := verifyHook(m, entry, c); err != nil {
 			return err
 		}

@@ -162,3 +162,50 @@ func TestTaskHookCLI(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTaskReassessmentCLI(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	source := filepath.Join(dir, "source.json")
+	artifact := value.Map{"id": "one", "source": "message", "instruction": "reassess", "origin": "user", "skill": "dk-workflows:dk-pr-review-alternatives"}
+	request := filepath.Join(dir, "request.json")
+	spec := value.Map{"repository": "github.com/o/r", "pr": "https://github.com/o/r/pull/1", "task": value.Map{"id": "alternatives-assessment-fix-review", "instructions": "Check scope"}, "skill": value.Map{"identity": "example:inspect", "resources": value.Map{"instructions": source}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{"alternatives": value.Map{"owner": "dk-workflows:dk-pr-fix", "stage": "assessment"}}, "cacheable": true, "governing_inputs_complete": true, "native_review": value.Map{"schema": 2, "required": false}}
+	path := filepath.Join(dir, "spec.json")
+	for file, row := range map[string]value.Map{source: artifact, request: {"request_id": "one", "source": source, "authorization": "reassess"}, path: spec} {
+		if err := storage.Write(file, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	s, err := tasks.New(loc, "github.com/o/r", "https://github.com/o/r/pull/1", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := tasks.CaptureSpec(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := s.Start(ctx, c, tasks.StartOptions{Run: "run", Cycle: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Finish(ctx, c, value.String(value.Obj(start["claim"])["id"]), []byte("done"), value.Map{"complete": true}, "complete"); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostics bytes.Buffer
+	if err = command(ctx, []string{"task", "reassess", "--spec", path, "--input", request, "--directory", dir}, &out, &diagnostics, loc); err != nil {
+		t.Fatal(err, diagnostics.String())
+	}
+	bound, err := value.Object(out.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := tasks.CaptureSpec(ctx, bound)
+	if err != nil || next.Key != c.Key || next.Fingerprint == c.Fingerprint {
+		t.Fatal(err)
+	}
+	if r, err := s.Start(ctx, next, tasks.StartOptions{Run: "run", Cycle: "two"}); err != nil || r["action"] != "invoke" {
+		t.Fatal(r, err)
+	}
+}

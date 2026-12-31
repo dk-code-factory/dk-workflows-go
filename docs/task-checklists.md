@@ -107,3 +107,34 @@ replacement phase. For example, removing all hooks uses an empty list.
 
 A changed snapshot or active hook blocks the update. Unchanged completed
 positions can still be reused after reconciliation.
+
+## Reassessing an initial fix review
+
+A material change to a completed initial fix assessment, comparison, selection
+or alignment requires a direct user request. Keep the original request as
+a JSON file with its stable `id`, message `source`, exact `instruction`,
+`"origin":"user"` and `"skill":"dk-workflows:dk-pr-review-alternatives"`.
+The coordinator must verify the request before using it.
+
+Prepare a separate authorization file that points to that artifact.
+
+```json
+{
+  "request_id": "message-104",
+  "authorization": "Reassess the initial comparison with the revised scope.",
+  "source": "/private/workflow/message-104.json"
+}
+```
+
+Run the command for one rebuilt stage. Preparation returns a bound spec
+without starting work or spending a cycle.
+
+```sh
+dk-workflows task reassess --spec rebuilt.json --input authorization.json > bound.json
+dk-workflows task start --spec bound.json --run "$original_run" --cycle "$new_cycle"
+```
+
+Use the bound spec for recording and recovery. The task store checks the
+original result, current inputs, direct request and original run again at
+admission. CI repairs and reruns cannot substitute for a review cycle.
+A superseded request ID cannot authorize another reassessment.

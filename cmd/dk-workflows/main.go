@@ -452,6 +452,16 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				}
 			}
 			return emit(out, description)
+		case "reassess":
+			request, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			bound, err := s.PrepareReassessment(ctx, spec, request)
+			if err != nil {
+				return err
+			}
+			return emit(out, bound)
 		case "reconcile-hooks":
 			request, err := read(*inputPath)
 			if err != nil {
@@ -523,7 +533,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: capture|inspect|start|record|check|continue|reconcile-hooks|invalidate")
+			return errors.New("task subcommand: capture|inspect|start|record|check|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo
