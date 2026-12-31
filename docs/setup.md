@@ -266,3 +266,20 @@ schema-checked, revision-bound `admission` for skill options or a preference
 `proposal`. Use the original request and exact operation for structured
 admission or preference commit. These proposals do not authorize changes.
 Automatic application and multi-domain conflict resolution remain open.
+
+## Applying a reviewed settings proposal over MCP
+
+For a blocked top-level `dk-config` request, review the full `admission` in
+`result.report`, including the target scope and exact options. Inherited upstream settings
+are read-only in this flow. Only after the
+user explicitly approves that operation, call `answer_workflow` with the run
+ID, the `question` and `governing` values from `configuration_question`,
+the user's original `statement`, a verbatim excerpt as `interpretation`,
+and `permit: true`. This saves the answer without changing settings.
+
+Call `resume_workflow` with the same ID and `retry: true` to apply the
+retained operation. Go verifies the original evidence and governing scopes,
+then reconciles the admission journal. A changed scope requires a fresh
+proposal. Repeating an identical answer before resume is safe. A replacement
+answer, changed proposal or damaged receipt blocks application. Preference
+changes continue to use the structured preference commit operation.

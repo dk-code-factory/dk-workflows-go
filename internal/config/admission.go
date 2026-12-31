@@ -112,6 +112,19 @@ func (l Loader) Admit(ctx context.Context, a Admission) (value.Map, error) {
 	return l.admit(ctx, a, storage.Write)
 }
 func (l Loader) admit(ctx context.Context, a Admission, write func(string, any) error) (value.Map, error) {
+	return l.admitScoped(ctx, a, write, nil)
+}
+
+// AdmitProposal checks the other governing scopes under the same history
+// lock as the target CAS. The journal handles an already-applied target.
+func (l Loader) AdmitProposal(ctx context.Context, a Admission, revisions value.Map) (value.Map, error) {
+	if a.Domain != "settings" || revisions[a.Scope] != a.Expected {
+		return nil, errors.New("missing configuration proposal revision")
+	}
+	return l.admitScoped(ctx, a, storage.Write, revisions)
+}
+
+func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string, any) error, revisions value.Map) (value.Map, error) {
 	if !admissionID.MatchString(a.ID) || !validationDigest.MatchString(a.Expected) || a.Patch == nil || !value.Text(a.Source) || !value.Text(a.Quote) || !strings.Contains(a.Request, a.Quote) {
 		return nil, errors.New("admission requires stable id, expected raw digest, patch and original sourced request/quote")
 	}
@@ -138,6 +151,22 @@ func (l Loader) admit(ctx context.Context, a Admission, write func(string, any) 
 		return nil, err
 	}
 	defer releaseHistory()
+	for scope, expected := range revisions {
+		other, err := l.ScopePath(scope)
+		if err != nil {
+			return nil, err
+		}
+		if other == path {
+			continue
+		}
+		raw, err := rawScope(other)
+		if err != nil {
+			return nil, err
+		}
+		if value.MustDigest(raw) != expected {
+			return nil, errors.New("governing configuration changed since proposal")
+		}
+	}
 	unlock, err := storage.Lock(ctx, path+".lock")
 	if err != nil {
 		return nil, err

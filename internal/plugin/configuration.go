@@ -1,0 +1,138 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+const configurationAnswerKey = "go_configuration_answer"
+
+// ConfigurationQuestion binds the exact proposal and repository context to a
+// single retained workflow. The answer stores only a reference to that outcome.
+func ConfigurationQuestion(id, repository, upstream string, a config.Admission, revisions value.Map) value.Map {
+	governing := value.MustDigest(value.Map{"workflow": id, "repository": repository, "upstream": upstream, "admission": a, "revisions": revisions})
+	return value.Map{"question": "configuration-" + governing, "governing": governing, "revisions": revisions}
+}
+
+func readConfigurationProposal(w *tasks.Workflow, ref value.Map, id, ask, repository, upstream string) (config.Admission, value.Map, error) {
+	raw, err := w.Outcome(value.Map{"result": ref})
+	if err != nil {
+		return config.Admission{}, nil, err
+	}
+	out, err := value.Object(raw)
+	if err != nil {
+		return config.Admission{}, nil, err
+	}
+	report := value.Obj(out["report"])
+	a, err := config.DecodeAdmission(report["admission"])
+	if err != nil {
+		return a, nil, err
+	}
+	revisions := value.Obj(value.Obj(report["configuration_question"])["revisions"])
+	for _, scope := range []string{"", repository, upstream} {
+		if !value.Text(revisions[scope]) {
+			return a, nil, errors.New("missing governing configuration scope")
+		}
+	}
+	q := ConfigurationQuestion(id, repository, upstream, a, revisions)
+	if out["id"] != id || out["complete"] != false || report["kind"] != "propose" || report["applied"] != false || !value.Equal(q, report["configuration_question"]) ||
+		a.Request != ask || a.Domain != "settings" || a.Scope != "" && a.Scope != repository {
+		return a, nil, errors.New("configuration proposal or governing context changed")
+	}
+	return a, q, nil
+}
+
+func (m *Manager) answerConfiguration(ctx context.Context, id string, answer policies.Answer) (value.Map, error) {
+	if !answer.Permit || !value.Text(answer.Statement) || !value.Text(answer.Interpretation) || !strings.Contains(answer.Statement, answer.Interpretation) {
+		return nil, errors.New("configuration approval requires an explicit sourced permit")
+	}
+	b, err := os.ReadFile(filepath.Join(m.root, id, "run.json"))
+	if err != nil {
+		return nil, err
+	}
+	var run record
+	if decodeRecord(b, &run) != nil || run.ID != id || run.State != "blocked" || run.Input.Skill != "dk-workflows:dk-config" || run.Input.Inputs["action"] != "request" {
+		return nil, errors.New("configuration request is not awaiting approval")
+	}
+	repo, upstream, err := github.RepositoryContext(ctx, run.Input.Directory, "", run.Input.PR, "")
+	if err != nil {
+		return nil, err
+	}
+	w, err := tasks.OpenWorkflow(m.locations, id, run.Input.Directory)
+	if err != nil {
+		return nil, err
+	}
+	if err = w.ValidateLocalOriginals(ctx, m.locations); err != nil {
+		return nil, err
+	}
+	err = w.PolicyControl(ctx, func(state value.Map) error {
+		task := value.Obj(value.Obj(state["tasks"])[id])
+		ref := value.Obj(task["result"])
+		if state["state"] != "blocked" || task["state"] != "blocked" || value.Obj(state["go_plugin_admission"])["input_digest"] != value.MustDigest(run.Input) {
+			return errors.New("configuration workflow changed before approval")
+		}
+		a, q, err := readConfigurationProposal(w, ref, id, run.Input.Request, repo, upstream)
+		if err != nil {
+			return err
+		}
+		if q["question"] != answer.Question || q["governing"] != answer.Governing || !value.Equal(value.Obj(run.Result["report"])["admission"], value.Clone(a)) {
+			return errors.New("approval does not match the retained configuration proposal")
+		}
+		record := value.Map{"version": 1, "outcome": ref, "question": answer.Question, "governing": answer.Governing, "statement": answer.Statement, "interpretation": answer.Interpretation, "permit": true}
+		record["digest"] = value.MustDigest(record)
+		if prior, ok := state[configurationAnswerKey]; ok && !value.Equal(prior, record) {
+			return errors.New("configuration answer is immutable")
+		}
+		state[configurationAnswerKey] = record
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return m.StatusContext(ctx, id)
+}
+
+type ConfigurationPermit struct {
+	Admission config.Admission
+	Revisions value.Map
+}
+
+// ApprovedConfiguration retrieves only a previously answered immutable
+// controller outcome. Native output and workflow inputs cannot supply a permit.
+func ApprovedConfiguration(ctx context.Context, w *tasks.Workflow, id, ask, repository, upstream string) (*ConfigurationPermit, error) {
+	if w == nil || filepath.Base(w.Root) != id {
+		return nil, nil
+	}
+	var approved *ConfigurationPermit
+	err := w.InspectPolicies(ctx, func(state value.Map) error {
+		raw, ok := state[configurationAnswerKey]
+		if !ok {
+			return nil
+		}
+		row := value.Obj(value.Clone(raw))
+		digest := row["digest"]
+		delete(row, "digest")
+		if state["state"] != "running" || digest != value.MustDigest(row) || !value.Equal(row["version"], 1) || row["permit"] != true || !value.Text(row["statement"]) || !value.Text(row["interpretation"]) || !strings.Contains(value.String(row["statement"]), value.String(row["interpretation"])) {
+			return errors.New("invalid retained configuration permit")
+		}
+		a, q, err := readConfigurationProposal(w, value.Obj(row["outcome"]), id, ask, repository, upstream)
+		if err != nil {
+			return err
+		}
+		if row["question"] != q["question"] || row["governing"] != q["governing"] {
+			return errors.New("configuration permit differs from the original proposal")
+		}
+		approved = &ConfigurationPermit{Admission: a, Revisions: value.Obj(q["revisions"])}
+		return nil
+	})
+	return approved, err
+}

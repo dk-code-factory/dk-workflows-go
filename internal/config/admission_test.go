@@ -264,3 +264,28 @@ func TestConfigurationAdmissionRejectsEmptySourceProposalWithoutWrites(t *testin
 		t.Fatal("invalid existing source record replaced")
 	}
 }
+
+func TestConfigurationProposalRejectsChangedInheritedScope(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	repo := "github.com/o/r"
+	a, err := l.PrepareOptions("workflow", "Set the timeout", repo, "dk-workflows:dk-ci", value.Map{"timeout_seconds": 77})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisions, err := l.ScopeRevisions(repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _ := l.ScopePath("")
+	if err = storage.Write(path, value.Map{"schema_version": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = l.AdmitProposal(t.Context(), a, revisions); err == nil || !strings.Contains(err.Error(), "governing configuration changed") {
+		t.Fatal(err)
+	}
+	target, _ := l.ScopePath(repo)
+	if _, err = os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}
