@@ -81,6 +81,7 @@ func TestPartitionUpgrade(t *testing.T) {
 	t.Parallel()
 	u := upgradeFixture(t)
 	u.PR = "https://github.com/o/r/pull/4"
+	u.HeadRepository = u.Repository
 	claim := reserveTranslation(t, u)
 	op := value.Map{"scope": "pr", "domain": "pr-partition", "action": "disable", "reason": "Original decision."}
 	upgradeCall(t, u, "upgrade-prepare", translationProposal(t, u, claim, []any{op}))

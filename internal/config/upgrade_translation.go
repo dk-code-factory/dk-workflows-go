@@ -16,10 +16,6 @@ import (
 // every owned store must be valid in the projected layout, including untouched ones.
 func (u upgradeSession) upgradeInventory(projected map[string][]byte) error {
 	if u.PR != "" {
-		base, _, err := partitionIdentity(u.PR)
-		if err != nil || base != sourceIdentity(u.Repository) {
-			return errors.New("upgrade PR repository mismatch")
-		}
 		path, err := u.domainPath("pr-partition", u.PR)
 		if err != nil {
 			return err
@@ -36,7 +32,7 @@ func (u upgradeSession) upgradeInventory(projected map[string][]byte) error {
 		}
 	}
 	for _, domain := range settingsDomains {
-		for _, owner := range domainOwners(domain, u.Repository, u.Upstream) {
+		for _, owner := range domainOwners(domain, domainOwner(domain, u.Repository, u.PR), u.Upstream) {
 			path, err := u.domainPath(domain, owner)
 			if err != nil {
 				return err
@@ -48,7 +44,7 @@ func (u upgradeSession) upgradeInventory(projected map[string][]byte) error {
 					return err
 				}
 			}
-			inherited := owner != "" && owner == u.Upstream
+			inherited := domain != "ci-exceptions" && owner != "" && owner == u.Upstream
 			if _, err = projectionInput(domain, owner, data, projected == nil && !inherited); err != nil {
 				if inherited {
 					return fmt.Errorf("incompatible upstream settings require their own checkout: %w", err)
@@ -69,10 +65,10 @@ func (u upgradeSession) translate(row value.Map, operations []any) (Admission, [
 	if err != nil {
 		return Admission{}, nil, err
 	}
-	if err = u.CheckAdmissionForPR(a, u.Repository, u.Upstream, u.Checkout, u.PR); err != nil {
+	if err = u.checkBatchContext(a, u.Repository, u.Upstream, u.Checkout, u.PR, true); err != nil {
 		return Admission{}, nil, err
 	}
-	steps, _, err := u.batchPaths(a.Scope, a.Batch)
+	steps, _, err := u.batchPaths(a.Scope, a.Batch, true)
 	if err != nil {
 		return Admission{}, nil, err
 	}
@@ -154,7 +150,7 @@ func (u upgradeSession) verifyLineage(row value.Map, e upgradeEvidence, decision
 		}
 		delete(remaining, key)
 		owner := value.String(candidate["repository"])
-		if owner != "" && owner != u.PR && sourceIdentity(owner) != sourceIdentity(u.Repository) && disposition != "preserved" {
+		if owner != "" && owner != u.PR && sourceIdentity(owner) != sourceIdentity(domainOwner(value.String(candidate["domain"]), u.Repository, u.PR)) && disposition != "preserved" {
 			return errors.New("inherited settings require their own upgrade")
 		}
 		seen := map[string]bool{}
@@ -284,7 +280,7 @@ func (u upgradeSession) reusable(ctx context.Context, h configlayout.History, ro
 	if value.List(assessment["unresolved"]) == nil || len(value.List(assessment["unresolved"])) > 0 || assessment["fingerprint"] != upgradeFingerprint(row, e, a, value.List(row["decisions"])) {
 		return Admission{}, errors.New("configuration sources or assessment changed; reprepare upgrade")
 	}
-	steps, paths, err := u.batchPaths(a.Scope, a.Batch)
+	steps, paths, err := u.batchPaths(a.Scope, a.Batch, true)
 	if err != nil {
 		return Admission{}, err
 	}

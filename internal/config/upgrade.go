@@ -20,7 +20,7 @@ import (
 // UpgradeContext is resolved by the controller. Origin is the observed checkout
 // identity, independently of any repository selected by a PR or CLI flag.
 type UpgradeContext struct {
-	Checkout, Repository, Upstream, PR, Origin string
+	Checkout, Repository, Upstream, PR, Origin, HeadRepository string
 }
 
 type upgradeSession struct {
@@ -56,9 +56,19 @@ func (u upgradeSession) identity() (string, error) {
 	return value.MustDigest([]string{dir, u.Origin}), nil
 }
 
+// A fork PR selects base CI settings. All other repository stores belong
+// to the independently observed checkout.
+func domainOwner(domain, repository, pr string) string {
+	if domain == "ci-exceptions" && pr != "" {
+		base, _, _ := partitionIdentity(pr)
+		return base
+	}
+	return repository
+}
+
 func (u upgradeSession) scopes() []string {
 	repository := sourceIdentity(u.Repository)
-	scopes := []string{"user", "repo:" + repository, "domain:" + repository, "ci:" + repository}
+	scopes := []string{"user", "repo:" + repository, "domain:" + repository, "ci:" + domainOwner("ci-exceptions", repository, u.PR)}
 	if u.PR != "" {
 		scopes = append(scopes, "pr:"+u.PR)
 	}
@@ -79,6 +89,11 @@ func (u upgradeSession) check(ctx context.Context, h configlayout.History) (valu
 	ready := value.Map{"status": "ready", "layout_revision": u.target}
 	if u.target == configlayout.Baseline {
 		return ready, nil
+	}
+	if u.PR != "" {
+		if _, err := u.identity(); err != nil {
+			return nil, err
+		}
 	}
 	required := u.scopes()
 	for _, row := range h.Records {
@@ -126,6 +141,15 @@ func (u upgradeSession) check(ctx context.Context, h configlayout.History) (valu
 
 func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, error) {
 	action := value.String(input["action"])
+	if u.PR != "" && u.target > configlayout.Baseline {
+		base, _, err := partitionIdentity(u.PR)
+		if err != nil || u.HeadRepository == "" || sourceIdentity(u.HeadRepository) != sourceIdentity(u.Repository) {
+			return nil, errors.New("upgrade requires verified PR head repository")
+		}
+		if base != sourceIdentity(u.Repository) && base != sourceIdentity(u.Upstream) {
+			return nil, errors.New("fork upgrade requires base repository as upstream")
+		}
+	}
 	keys := []string{"action"}
 	switch action {
 	case "upgrade-check", "upgrade-start":

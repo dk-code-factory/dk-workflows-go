@@ -31,7 +31,7 @@ func (h configurationHistory) add(request, domain, owner, summary string, d valu
 		if h.pr == "" || owner != h.pr {
 			return nil
 		}
-	} else if !h.eligible(owner) || domain == "ci-exceptions" && owner != "" && sourceIdentity(owner) != sourceIdentity(h.repository) {
+	} else if !h.eligible(owner) || domain == "ci-exceptions" && owner != "" && sourceIdentity(owner) != sourceIdentity(domainOwner(domain, h.repository, h.pr)) {
 		return nil
 	}
 	if !value.Text(d["id"]) || value.List(d["path"]) == nil || value.Obj(d["after"]) == nil {
@@ -98,7 +98,8 @@ func (h configurationHistory) upstreamRecord(row value.Map) error {
 		} else if scope == "repo" {
 			owner = value.String(d["repository"])
 			if owner == "" {
-				owner = value.String(value.Obj(row["context"])["repository"])
+				context := value.Obj(row["context"])
+				owner = domainOwner(domain, value.String(context["repository"]), value.String(context["pr"]))
 			}
 			if owner == "" {
 				return errors.New("missing repository decision owner")
