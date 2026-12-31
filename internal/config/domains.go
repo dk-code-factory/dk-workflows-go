@@ -28,6 +28,14 @@ func domainIdentity(scope string) string {
 // domainPath is shared by inspection and mutation. No operation accepts a
 // filesystem path or an owner supplied by a native assessment.
 func (l Loader) domainPath(domain, scope string) (string, error) {
+	if domain == "pr-partition" {
+		_, relative, err := partitionIdentity(scope)
+		if err != nil {
+			return "", err
+		}
+		root, err := l.Locations.Path("policies")
+		return filepath.Join(root, "pr-partition", relative), err
+	}
 	if !slices.Contains(settingsDomains, domain) {
 		return "", errors.New("unsupported settings domain")
 	}
@@ -95,6 +103,8 @@ func validateDomain(domain, scope string, v any) error {
 				}
 			}
 		}
+	case "pr-partition":
+		return validatePartition(m, scope)
 	case "ci-exceptions":
 		return validateExceptions(m, scope)
 	case "pr-size":
@@ -152,6 +162,9 @@ func domainRevision(raw []byte) string {
 // DomainSnapshot exposes only selected domains and records the exact raw
 // revisions, including inherited scopes shadowed by a more local setting.
 func (l Loader) DomainSnapshot(domains []string, repository, upstream string) (value.Map, error) {
+	return l.DomainSnapshotForPR(domains, repository, upstream, "")
+}
+func (l Loader) DomainSnapshotForPR(domains []string, repository, upstream, pr string) (value.Map, error) {
 	release, err := configlayout.Read(l.Locations)
 	if err != nil {
 		return nil, err
@@ -163,7 +176,15 @@ func (l Loader) DomainSnapshot(domains []string, repository, upstream string) (v
 			return nil, errors.New("duplicate requested domain")
 		}
 		layers := value.Map{}
-		for name, scope := range map[string]string{"user": "", "repo": repository, "upstream": upstream} {
+		owners := map[string]string{"user": "", "repo": repository, "upstream": upstream}
+		if domain == "pr-partition" {
+			base, _, err := partitionIdentity(pr)
+			if err != nil || base != sourceIdentity(repository) {
+				return nil, errors.New("partition inspection requires matching PR")
+			}
+			owners = map[string]string{"pr": pr}
+		}
+		for name, scope := range owners {
 			if scope == "" && name != "user" || domain == "ci-exceptions" && name == "upstream" {
 				continue
 			}
@@ -199,6 +220,9 @@ func projectDomain(op value.Map, scope string, raw []byte) ([]byte, error) {
 
 func projectSettings(op value.Map, scope string, raw []byte, migrating bool) ([]byte, error) {
 	domain := value.String(op["domain"])
+	if domain == "pr-partition" {
+		return projectPartition(op, scope, raw)
+	}
 	if domain == "ci-exceptions" {
 		return projectExceptions(op, scope, raw)
 	}

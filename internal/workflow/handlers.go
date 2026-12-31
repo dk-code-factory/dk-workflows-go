@@ -536,7 +536,7 @@ func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, 
 		if err := r.Engine.checkDecisionPolicies(ctx, request); err != nil {
 			return Outcome{}, err
 		}
-		if err = r.Engine.Config.CheckAdmissionContext(a, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
+		if err = r.Engine.Config.CheckAdmissionForPR(a, r.Repository, r.Engine.Upstream, r.Directory, r.PR); err != nil {
 			return Outcome{}, err
 		}
 		result, err := r.Engine.Config.Admit(ctx, a)

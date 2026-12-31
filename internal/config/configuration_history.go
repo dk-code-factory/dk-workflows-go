@@ -15,10 +15,10 @@ import (
 // A user decision can apply in many checkouts. Repository exceptions never
 // supersede a user decision or retire its unrelated sibling fields.
 type configurationHistory struct {
-	repository, upstream string
-	active               map[string]value.Map
-	retired              map[string]bool
-	sources              map[string]value.Map
+	repository, upstream, pr string
+	active                   map[string]value.Map
+	retired                  map[string]bool
+	sources                  map[string]value.Map
 }
 
 func (h configurationHistory) eligible(owner string) bool {
@@ -27,13 +27,20 @@ func (h configurationHistory) eligible(owner string) bool {
 func decisionKey(request, id string) string { return request + "/" + id }
 
 func (h configurationHistory) add(request, domain, owner, summary string, d value.Map) error {
-	if !h.eligible(owner) {
+	if domain == "pr-partition" {
+		if h.pr == "" || owner != h.pr {
+			return nil
+		}
+	} else if !h.eligible(owner) || domain == "ci-exceptions" && owner != "" && sourceIdentity(owner) != sourceIdentity(h.repository) {
 		return nil
 	}
 	if !value.Text(d["id"]) || value.List(d["path"]) == nil || value.Obj(d["after"]) == nil {
 		return errors.New("invalid retained configuration decision")
 	}
 	scope := "repo"
+	if domain == "pr-partition" {
+		scope = "pr"
+	}
 	if owner == "" {
 		scope = "user"
 	}
@@ -78,7 +85,7 @@ func (h configurationHistory) upstreamRecord(row value.Map) error {
 		if domain == "skill" || domain == "behavior" {
 			domain = "workflow"
 		}
-		if !slices.Contains(settingsDomains, domain) {
+		if domain != "pr-partition" && !slices.Contains(settingsDomains, domain) {
 			continue
 		}
 		scope := value.String(d["scope"])
@@ -86,7 +93,9 @@ func (h configurationHistory) upstreamRecord(row value.Map) error {
 			scope = value.String(op["scope"])
 		}
 		owner := ""
-		if scope == "repo" {
+		if domain == "pr-partition" {
+			owner = value.String(value.Obj(row["context"])["pr"])
+		} else if scope == "repo" {
 			owner = value.String(d["repository"])
 			if owner == "" {
 				owner = value.String(value.Obj(row["context"])["repository"])
@@ -172,16 +181,13 @@ func (h configurationHistory) goRecord(path string) error {
 
 // The caller holds the configuration-history lock. Read both shared upstream
 // requests and Go admissions. Never infer chronology from file timestamps.
-func (l Loader) configurationCandidates(repository, upstream string) ([]any, error) {
-	return l.readConfigurationCandidates(repository, upstream, nil)
-}
-func (l Loader) readConfigurationCandidates(repository, upstream string, sources map[string]value.Map) ([]any, error) {
+func (l Loader) readConfigurationCandidates(repository, upstream, pr string, sources map[string]value.Map) ([]any, error) {
 	root, err := l.Locations.Path("tasks")
 	if err != nil {
 		return nil, err
 	}
 	dir := filepath.Join(root, "configuration-history")
-	h := configurationHistory{repository, upstream, map[string]value.Map{}, map[string]bool{}, sources}
+	h := configurationHistory{repository, upstream, pr, map[string]value.Map{}, map[string]bool{}, sources}
 	records, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err

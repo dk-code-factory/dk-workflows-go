@@ -17,6 +17,7 @@ import (
 // DomainBatch retains exact reviewed operations and raw revisions, never
 // caller-selected destinations. Scope in the parent admission is the checkout.
 type DomainBatch struct {
+	PR         string            `json:"pr,omitempty"`
 	Reads      []string          `json:"reads,omitempty"`
 	Upstream   string            `json:"upstream,omitempty"`
 	Operations []value.Map       `json:"operations"`
@@ -35,10 +36,21 @@ func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []s
 	var steps []domainStep
 	var paths []string
 	targets := map[string]bool{}
+	if b.PR != "" {
+		base, _, err := partitionIdentity(b.PR)
+		if err != nil || base != sourceIdentity(repository) {
+			return nil, nil, errors.New("batch PR repository mismatch")
+		}
+	}
 	for _, op := range b.Operations {
 		domain := value.String(op["domain"])
 		scope := ""
+		if (domain == "pr-partition") != (op["scope"] == "pr") {
+			return nil, nil, errors.New("partition operation needs PR scope")
+		}
 		switch op["scope"] {
+		case "pr":
+			scope = b.PR
 		case "user":
 		case "repo":
 			if repository == "" {
@@ -63,7 +75,11 @@ func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []s
 		names = append(names, step.domain)
 	}
 	for _, name := range names {
-		for _, owner := range domainOwners(name, repository, b.Upstream) {
+		owners := domainOwners(name, repository, b.Upstream)
+		if name == "pr-partition" {
+			owners = []string{b.PR}
+		}
+		for _, owner := range owners {
 			p, err := l.domainPath(name, owner)
 			if err != nil {
 				return nil, nil, err
@@ -76,22 +92,25 @@ func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []s
 }
 
 func (l Loader) PrepareBatch(id, ask, repository, upstream string, operations []any, reads ...string) (Admission, error) {
+	return l.PrepareBatchForPR(id, ask, repository, upstream, "", operations, reads...)
+}
+func (l Loader) PrepareBatchForPR(id, ask, repository, upstream, pr string, operations []any, reads ...string) (Admission, error) {
 	release, err := configlayout.Read(l.Locations)
 	if err != nil {
 		return Admission{}, err
 	}
 	defer release()
-	return l.prepareBatchLocked(id, ask, repository, upstream, operations, reads, false)
+	return l.prepareBatchLocked(id, ask, repository, upstream, pr, operations, reads, false)
 }
 
-func (l Loader) prepareBatchLocked(id, ask, repository, upstream string, operations []any, reads []string, migrating bool) (Admission, error) {
+func (l Loader) prepareBatchLocked(id, ask, repository, upstream, pr string, operations []any, reads []string, migrating bool) (Admission, error) {
 	if len(operations) == 0 && !migrating {
 		return Admission{}, errors.New("no configuration operations")
 	}
 	if !value.Text(ask) {
 		return Admission{}, errors.New("missing original configuration request")
 	}
-	b := &DomainBatch{Operations: []value.Map{}, Results: []string{}, Reads: slices.Clone(reads), Upstream: upstream, Inputs: map[string]string{}}
+	b := &DomainBatch{PR: pr, Operations: []value.Map{}, Results: []string{}, Reads: slices.Clone(reads), Upstream: upstream, Inputs: map[string]string{}}
 	for _, op := range operations {
 		b.Operations = append(b.Operations, value.Obj(value.Clone(op)))
 	}
@@ -214,7 +233,7 @@ func (l Loader) applyBatch(ctx context.Context, a Admission, history string, rev
 	}
 	for _, p := range paths {
 		lock := strings.TrimSuffix(p, filepath.Ext(p)) + ".lock"
-		if filepath.Base(p) == "ci-exceptions.json" {
+		if filepath.Base(p) == "ci-exceptions.json" || partitionFile.MatchString(filepath.Base(p)) {
 			lock = p + ".lock"
 		}
 		unlock, err := storage.Lock(ctx, lock)
@@ -401,6 +420,12 @@ func (l Loader) applyBatch(ctx context.Context, a Admission, history string, rev
 // CheckAdmissionContext prevents an admission from using an inherited repository
 // as its local target or resolving private state inside the working tree.
 func (l Loader) CheckAdmissionContext(a Admission, repository, upstream, checkout string) error {
+	return l.CheckAdmissionForPR(a, repository, upstream, checkout, "")
+}
+func (l Loader) CheckAdmissionForPR(a Admission, repository, upstream, checkout, pr string) error {
+	if a.Batch != nil && a.Batch.PR != "" && a.Batch.PR != pr {
+		return errors.New("configuration PR changed")
+	}
 	if a.Review != nil && (a.Review.Repository != repository || a.Review.Upstream != upstream) {
 		return errors.New("configuration assessment context changed")
 	}

@@ -1,0 +1,137 @@
+package config
+
+import (
+	"errors"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+var partitionFile = regexp.MustCompile(`^pr-[1-9][0-9]*\.json$`)
+var partitionURL = regexp.MustCompile("^https://([a-z0-9.-]+)/([a-z0-9_.-]+)/([a-z0-9_.-]+)/pull/([1-9][0-9]*)$")
+
+func partitionIdentity(pr string) (string, string, error) {
+	parts := partitionURL.FindStringSubmatch(pr)
+	if parts == nil {
+		return "", "", errors.New("PR partition policy requires canonical HTTPS PR URL")
+	}
+	for _, part := range parts[1:4] {
+		if part == "." || part == ".." {
+			return "", "", errors.New("invalid PR partition identity")
+		}
+	}
+	return strings.Join(parts[1:4], "/"), filepath.Join(parts[1], parts[2], parts[3], "pr-"+parts[4]+".json"), nil
+}
+
+func partitionPolicy(saved value.Map) value.Map {
+	history := value.List(saved["history"])
+	if len(history) == 0 {
+		return value.Map{"enabled": true, "instructions": nil}
+	}
+	return value.Obj(value.Obj(history[len(history)-1])["policy"])
+}
+
+func partitionDecision(history []any, action, reason, source, instructions any) (value.Map, error) {
+	if !value.Text(reason) || !value.Text(source) {
+		return nil, errors.New("partition decision needs reason and source")
+	}
+	policy := value.Merge(partitionPolicy(value.Map{"history": history}), value.Map{})
+	var previous any
+	if len(history) > 0 {
+		previous = value.Obj(history[len(history)-1])["id"]
+	}
+	switch action {
+	case "enable", "disable":
+		policy["enabled"] = action == "enable"
+	case "instructions":
+		if !value.Text(instructions) {
+			return nil, errors.New("expected partition instructions")
+		}
+		policy["enabled"], policy["instructions"] = true, instructions
+	case "clear-instructions":
+		policy["instructions"] = nil
+	case "reset":
+		policy = partitionPolicy(nil)
+	default:
+		return nil, errors.New("invalid partition action")
+	}
+	entry := value.Map{"revision": len(history) + 1, "action": action, "policy": policy, "reason": reason, "source": source, "previous": previous}
+	entry["id"] = value.MustDigest(entry)
+	return entry, nil
+}
+
+func validatePartition(saved value.Map, pr string) error {
+	history, declines := value.List(saved["history"]), value.List(saved["declines"])
+	if len(saved) != 4 || !value.Equal(saved["schema_version"], 1) || saved["pr_url"] != pr || history == nil || declines == nil {
+		return errors.New("invalid PR partition policy")
+	}
+	for i, raw := range history {
+		row := value.Obj(raw)
+		want, err := partitionDecision(history[:i], row["action"], row["reason"], row["source"], value.Obj(row["policy"])["instructions"])
+		if err != nil || !value.Equal(row, want) {
+			return errors.New("changed PR partition decision")
+		}
+	}
+	seen := map[string]bool{}
+	for _, raw := range declines {
+		row := value.Merge(value.Obj(raw), value.Map{})
+		id := value.String(row["id"])
+		delete(row, "id")
+		if seen[id] || id != value.MustDigest(row) || (row["behavior"] != "evacuate_unrelated" && row["behavior"] != "split_related") || !value.Text(row["action_id"]) || !value.Text(row["reason"]) || !value.Text(row["source"]) {
+			return errors.New("invalid partition decline")
+		}
+		seen[id] = true
+		if ref, ok := row["proposal"]; ok {
+			proposal := value.Obj(ref)
+			if len(proposal) != 4 || !filepath.IsAbs(value.String(proposal["state"])) {
+				return errors.New("invalid partition proposal")
+			}
+			for _, key := range []string{"state", "snapshot_key", "head", "tree"} {
+				if !value.Text(proposal[key]) {
+					return errors.New("invalid partition proposal field")
+				}
+			}
+			delete(row, "proposal")
+		}
+		if len(row) != 4 {
+			return errors.New("unexpected partition decline field")
+		}
+	}
+	return nil
+}
+
+func projectPartition(op value.Map, pr string, raw []byte) ([]byte, error) {
+	for k := range op {
+		if k != "action" && k != "domain" && k != "scope" && k != "reason" && k != "source" && !(k == "instructions" && op["action"] == "instructions") {
+			return nil, errors.New("unexpected partition operation field")
+		}
+	}
+	saved := value.Map{"schema_version": 1, "pr_url": pr, "history": []any{}, "declines": []any{}}
+	if raw != nil {
+		prior, err := domainValue("pr-partition", pr, raw)
+		if err != nil {
+			return nil, err
+		}
+		saved = value.Obj(prior)
+	}
+	history := value.List(saved["history"])
+	source, ok := op["source"]
+	if !ok {
+		source = op["reason"]
+	}
+	entry, err := partitionDecision(history, op["action"], op["reason"], source, op["instructions"])
+	if err != nil {
+		return nil, err
+	}
+	if len(history) > 0 {
+		previous := value.Obj(history[len(history)-1])
+		if previous["action"] == entry["action"] && previous["reason"] == entry["reason"] && previous["source"] == entry["source"] && value.Equal(previous["policy"], entry["policy"]) {
+			return raw, nil
+		}
+	}
+	saved["history"] = append(history, entry)
+	data, err := value.Canonical(saved)
+	return append(data, '\n'), err
+}

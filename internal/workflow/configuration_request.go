@@ -49,7 +49,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 			if err = r.Engine.checkDecisionPolicies(ctx, request); err != nil {
 				return Outcome{}, err
 			}
-			if err = r.Engine.Config.CheckAdmissionContext(permit.Admission, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
+			if err = r.Engine.Config.CheckAdmissionForPR(permit.Admission, r.Repository, r.Engine.Upstream, r.Directory, r.PR); err != nil {
 				return Outcome{}, err
 			}
 			receipt, err := r.Engine.Config.AdmitProposal(ctx, permit.Admission, permit.Revisions)
@@ -95,7 +95,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	var domains []string
 	target := value.String(request.Inputs["skill"])
 	if store == nil && target == "" {
-		selected, err := run("target", "For skill settings select the relevant skill from catalog and return its exact identifier in target_skill. For saved domain settings return only the needed domains as a nonempty domains list from workflow, rules, drafting, completion, commit-policy, pr-size and ci-exceptions, instead of target_skill. If ambiguous, return complete=true, kind=clarify and a specific clarification question in summary.", value.Map{"catalog": config.Catalog()})
+		selected, err := run("target", "For skill settings select the relevant skill from catalog and return its exact identifier in target_skill. For saved domain settings return only the needed domains as a nonempty domains list from workflow, rules, drafting, completion, commit-policy, pr-size, ci-exceptions and pr-partition (only for the current PR), instead of target_skill. If ambiguous, return complete=true, kind=clarify and a specific clarification question in summary.", value.Map{"catalog": config.Catalog()})
 		if err != nil || !selected.Complete {
 			return selected, err
 		}
@@ -120,7 +120,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 			return store.List()
 		}
 		if len(domains) > 0 {
-			layers, err := r.Engine.Config.DomainSnapshot(domains, r.Repository, r.Engine.Upstream)
+			layers, err := r.Engine.Config.DomainSnapshotForPR(domains, r.Repository, r.Engine.Upstream, r.PR)
 			if err != nil {
 				return nil, err
 			}
@@ -152,7 +152,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	}
 	guide := "Use current to explain effective settings and sources. Return kind=inspect for questions. For a requested change return kind=propose, scope (user or repository, never inherited upstream) and either options containing only changed options of the selected skill or behavior keyed by a single installed behavior_roles name with override or append text. To remove local settings and restore inheritance, return reset with target=options for all local skill options, or target=behavior and role for one local behavior role. Never combine options, behavior or reset. Preserve unrelated choices. Report conflicts or ambiguous scope as kind=clarify with a question in summary. Never claim settings were applied."
 	if len(domains) > 0 {
-		guide = "Use current.domains to inspect saved values. Return kind=inspect for questions or kind=clarify with a question for ambiguous intent or conflicts. For a settled change return kind=propose and operations, one per selected domain and scope. Each operation contains domain, scope (user or repo), action (set or reset) and only for set a value. For ci-exceptions use add with a value containing kind (test or pipeline), exact workflow path, job, test, signature and reason (use null for optional fields), remove with an existing id, or reset. Test exceptions require exact job and test. Pipeline exceptions forbid test and signature. Set replaces the complete selected file except pr-size, which updates only supplied keys. Preserve all unrelated settings. Completion takes literal prompt text. Never reset a file without explicit intent. Never claim changes were applied."
+		guide = "Use current.domains to inspect saved values. Return kind=inspect for questions or kind=clarify with a question for ambiguous intent or conflicts. For a settled change return kind=propose and operations, one per selected domain and scope. Each operation contains domain, scope (user or repo), action (set or reset) and only for set a value. For pr-partition use scope pr with reason, optional source and action enable, disable, instructions (with instructions text), clear-instructions or reset. For ci-exceptions use add with a value containing kind (test or pipeline), exact workflow path, job, test, signature and reason (use null for optional fields), remove with an existing id, or reset. Test exceptions require exact job and test. Pipeline exceptions forbid test and signature. Set replaces the complete selected file except pr-size, which updates only supplied keys. Preserve all unrelated settings. Completion takes literal prompt text. Never reset a file without explicit intent. Never claim changes were applied."
 	}
 	if store != nil {
 		guide = "Use only the supplied current preference catalog. Return kind=inspect for questions, kind=clarify with a question in summary for conflicts, or kind=propose with changes containing upsert and remove arrays following the preference contract. Never claim preferences were applied."
@@ -203,11 +203,11 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 				return Outcome{}, errors.New("operation outside inspected domains")
 			}
 		}
-		a, err = r.Engine.Config.PrepareBatch(request.ID, ask, r.Repository, r.Engine.Upstream, ops, domains...)
+		a, err = r.Engine.Config.PrepareBatchForPR(request.ID, ask, r.Repository, r.Engine.Upstream, r.PR, ops, domains...)
 		if err != nil {
 			return Outcome{}, err
 		}
-		if err = r.Engine.Config.CheckAdmissionContext(a, r.Repository, r.Engine.Upstream, r.Directory); err != nil {
+		if err = r.Engine.Config.CheckAdmissionForPR(a, r.Repository, r.Engine.Upstream, r.Directory, r.PR); err != nil {
 			return Outcome{}, err
 		}
 		for _, layers := range value.Obj(before["domains"]) {
