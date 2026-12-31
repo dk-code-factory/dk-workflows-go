@@ -56,7 +56,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestLegacyAlternativeOptionsAndConflicts"
+        "internal/config.TestLegacyAlternativeOptionsAndConflicts",
+        "internal/config.TestLegacyProposalPreservesStoredAddresses"
       ],
       "goImplementation": [
         "internal/config/compat.go"
@@ -146,7 +147,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestScopedBehaviorReplacementAppendAndNullReset"
+        "internal/config.TestScopedBehaviorReplacementAppendAndNullReset",
+        "internal/workflow.TestConfigurationBehaviorProposal"
       ],
       "goImplementation": [
         "internal/config/behavior.go",
@@ -155,7 +157,7 @@
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/behavior.py",
-      "scope": "Read scoped role overrides/appends and native filesystem assignment assets. Behavior editing/admission remains.",
+      "scope": "Read scoped role overrides/appends and native filesystem assignment assets. Single-role changes support scoped approval. Full role reset remains.",
       "source_sha256": "49f6a788e8a6695ebed0d1a1c90023dcf5b391ecdba73da38c90225b9386050d",
       "status": "partial",
       "symbols": [
@@ -287,7 +289,8 @@
         "internal/workflow.TestNativeConfigurationProposals",
         "internal/workflow.TestConfigurationInspectionRetainsNativeReceipt",
         "internal/workflow.TestConfigurationApprovalAcrossRestart",
-        "internal/config.TestConfigurationProposalRejectsChangedInheritedScope"
+        "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
+        "internal/workflow.TestConfigurationBehaviorProposal"
       ],
       "goImplementation": [
         "internal/config/admission.go",
@@ -296,7 +299,7 @@
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_requests.py",
-      "scope": "Native inspection and typed option proposals with explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
+      "scope": "Native inspection and typed option or behavior proposals with explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
       "source_sha256": "3092387b611d92ca5f2eb8776d889bb54ccc2df548b0f9d96cf290b3090ad442",
       "status": "partial",
       "symbols": [
@@ -1986,7 +1989,8 @@
         "internal/workflow.TestNativeConfigurationProposals",
         "internal/workflow.TestConfigurationInspectionRetainsNativeReceipt",
         "internal/workflow.TestConfigurationApprovalAcrossRestart",
-        "internal/config.TestConfigurationProposalRejectsChangedInheritedScope"
+        "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
+        "internal/workflow.TestConfigurationBehaviorProposal"
       ],
       "goImplementation": [
         "internal/config/admission.go",
@@ -1995,7 +1999,7 @@
       "issue": 255,
       "kind": "entrypoint",
       "path": "scripts/config_requests.py",
-      "scope": "Native inspection and typed option proposals with explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
+      "scope": "Native inspection and typed option or behavior proposals with explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
       "source_sha256": "eea81c579a6bb7f3c2c706c127cbaefd3ecce544a0db1e945060b281ed48be9b",
       "status": "partial",
       "symbols": [
@@ -2296,7 +2300,8 @@
         "internal/workflow.TestNativeConfigurationProposals",
         "internal/workflow.TestConfigurationInspectionRetainsNativeReceipt",
         "internal/workflow.TestConfigurationApprovalAcrossRestart",
-        "internal/config.TestConfigurationProposalRejectsChangedInheritedScope"
+        "internal/config.TestConfigurationProposalRejectsChangedInheritedScope",
+        "internal/workflow.TestConfigurationBehaviorProposal"
       ],
       "defaults": "codex/skills/dk-config/config.json",
       "goImplementation": [
@@ -2304,7 +2309,7 @@
         "internal/workflow/configuration_request.go"
       ],
       "issue": 255,
-      "scope": "Native inspection and typed option proposals with explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
+      "scope": "Native inspection and typed option or behavior proposals with explicit scoped approval, restart recovery and admission history. Automatic application and multi-domain conflict resolution remain open.",
       "skill": "dk-workflows:dk-config",
       "source_sha256": "991654042ce3091fc019e5925874e5090a39c88631ccc6da094720bda44aabb8",
       "status": "partial"

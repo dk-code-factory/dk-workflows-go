@@ -77,13 +77,19 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		if err != nil {
 			return nil, err
 		}
-		return value.Map{"skill": target, "options": settings.Options, "provenance": settings.Provenance, "sources": settings.Sources, "revisions": revisions}, nil
+		roles, _ := config.Roles(target)
+		roleNames := make([]string, 0, len(roles))
+		for role := range roles {
+			roleNames = append(roleNames, role)
+		}
+		slices.Sort(roleNames)
+		return value.Map{"skill": target, "behavior_roles": roleNames, "options": settings.Options, "provenance": settings.Provenance, "sources": settings.Sources, "revisions": revisions}, nil
 	}
 	before, err := snapshot()
 	if err != nil {
 		return Outcome{}, err
 	}
-	guide := "Use current to explain effective settings and sources. Return kind=inspect for questions. For a requested change return kind=propose, scope (user or repository, never inherited upstream) and options containing only changed options of the selected skill. Preserve unrelated choices. Report conflicts or ambiguous scope as kind=clarify with a question in summary. Never claim settings were applied."
+	guide := "Use current to explain effective settings and sources. Return kind=inspect for questions. For a requested change return kind=propose, scope (user or repository, never inherited upstream) and either options containing only changed options of the selected skill or behavior keyed by a single installed behavior_roles name with override or append text. Never combine the two. Preserve unrelated choices. Report conflicts or ambiguous scope as kind=clarify with a question in summary. Never claim settings were applied."
 	if store != nil {
 		guide = "Use only the supplied current preference catalog. Return kind=inspect for questions, kind=clarify with a question in summary for conflicts, or kind=propose with changes containing upsert and remove arrays following the preference contract. Never claim preferences were applied."
 	}
@@ -125,7 +131,15 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	if !ok || scope == "" && report["scope"] != "user" {
 		return Outcome{}, errors.New("requested configuration scope unavailable")
 	}
-	a, err := r.Engine.Config.PrepareOptions(request.ID, ask, scope, target, value.Obj(report["options"]))
+	var a config.Admission
+	if raw, ok := report["behavior"]; ok {
+		if _, mixed := report["options"]; mixed {
+			return Outcome{}, errors.New("propose a single settings domain at a time")
+		}
+		a, err = r.Engine.Config.PrepareBehavior(request.ID, ask, scope, target, value.Obj(raw))
+	} else {
+		a, err = r.Engine.Config.PrepareOptions(request.ID, ask, scope, target, value.Obj(report["options"]))
+	}
 	if err != nil {
 		return Outcome{}, err
 	}

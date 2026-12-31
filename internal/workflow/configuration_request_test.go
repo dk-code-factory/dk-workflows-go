@@ -291,3 +291,55 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigurationBehaviorProposal(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"append", "unknown", "mixed", "empty", "multiple", "unsupported"} {
+		t.Run(mode, func(t *testing.T) {
+			r, req := configRequestFixture(t)
+			req.Inputs["skill"] = "dk-workflows:dk-ci"
+			req.Invocation.Instructions = "Append Check each log to CI failure diagnosis for this repository"
+			r.Engine.Worker = workerFunc(func(ctx context.Context, child Request) (Outcome, error) {
+				if !value.Equal(value.Obj(child.Inputs["current"])["behavior_roles"], []string{"default", "failure-diagnosis"}) {
+					return Outcome{}, errors.New("missing installed roles")
+				}
+				roles := value.Map{"failure-diagnosis": value.Map{"append": "Check each log"}}
+				report := value.Map{"kind": "propose", "summary": "Update CI guidance", "scope": "repository", "behavior": roles}
+				switch mode {
+				case "unknown":
+					report["behavior"] = value.Map{"unknown": value.Map{"append": "Check each log"}}
+				case "mixed":
+					report["options"] = value.Map{"timeout_seconds": 59}
+				case "empty":
+					roles["failure-diagnosis"] = value.Map{}
+				case "multiple":
+					roles["default"] = value.Map{"append": "Check each log"}
+				case "unsupported":
+					roles["failure-diagnosis"] = value.Map{"command": "unknown"}
+				}
+				return complete(child, report), nil
+			})
+			out, err := r.Engine.Execute(t.Context(), req)
+			if mode != "append" {
+				if err == nil {
+					t.Fatal("unexpected proposal", out)
+				}
+				return
+			}
+			if err != nil || out.Complete || out.State != "blocked" {
+				t.Fatal(out, err)
+			}
+			a, err := config.DecodeAdmission(out.Report["admission"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = r.Engine.Config.Admit(t.Context(), a); err != nil {
+				t.Fatal(err)
+			}
+			got, err := r.Engine.Config.Behavior("dk-workflows:dk-ci", "failure-diagnosis", r.Repository, "", nil, nil)
+			if err != nil || !strings.HasSuffix(got.Prompt, "\n\nCheck each log") {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}

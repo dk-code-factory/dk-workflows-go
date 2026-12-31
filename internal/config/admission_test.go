@@ -289,3 +289,48 @@ func TestConfigurationProposalRejectsChangedInheritedScope(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLegacyProposalPreservesStoredAddresses(t *testing.T) {
+	t.Parallel()
+	const old = "dk-workflows:dk-issue-implementation-alternatives"
+	const current = "dk-workflows:dk-issue-alternatives"
+	const review = "dk-workflows:dk-pr-review"
+	for _, duplicate := range []bool{false, true} {
+		l := loader(t)
+		path, _ := l.ScopePath("")
+		entry := value.Map{"options": value.Map{"evaluation_prompt": "old"}}
+		options := value.Map{"architecture": value.Map{"enabled": true}, "permissions": value.Map{"edit_architecture_decisions": false}}
+		defaults := value.Map{old: entry, review: value.Map{"options": options}}
+		if duplicate {
+			defaults[current] = value.Clone(entry)
+			options["alternatives"] = value.Clone(options["architecture"])
+			value.Obj(options["permissions"])["edit_alternatives_decisions"] = false
+		}
+		original := value.Map{"schema_version": 1, "skill_defaults": defaults, "extensions": value.Map{"foreign": value.Map{"architecture": "opaque"}}}
+		if err := storage.Write(path, original); err != nil {
+			t.Fatal(err)
+		}
+		for skill, patch := range map[string]value.Map{current: {"evaluation_prompt": "updated"}, review: {"alternatives": value.Map{"enabled": false}, "permissions": value.Map{"edit_alternatives_decisions": true}}} {
+			a, err := l.PrepareOptions("request", "Change the selected settings", "", skill, patch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if _, err = l.Admit(t.Context(), a); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		value.Obj(entry["options"])["evaluation_prompt"] = "updated"
+		value.Obj(options["architecture"])["enabled"] = false
+		value.Obj(options["permissions"])["edit_architecture_decisions"] = true
+		if duplicate {
+			defaults[current] = value.Clone(entry)
+			options["alternatives"] = value.Clone(options["architecture"])
+			value.Obj(options["permissions"])["edit_alternatives_decisions"] = true
+		}
+		if got, err := storage.Read(path); err != nil || !value.Equal(got, original) {
+			t.Fatal(got, err)
+		}
+	}
+}
