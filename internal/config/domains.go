@@ -184,7 +184,18 @@ func (l Loader) DomainSnapshot(domains []string, repository, upstream string) (v
 	return result, nil
 }
 
+func projectionInput(domain, scope string, raw []byte, migrating bool) (any, error) {
+	if migrating && domain == "workflow" && raw != nil {
+		return value.Object(raw)
+	}
+	return domainValue(domain, scope, raw)
+}
+
 func projectDomain(op value.Map, scope string, raw []byte) ([]byte, error) {
+	return projectSettings(op, scope, raw, false)
+}
+
+func projectSettings(op value.Map, scope string, raw []byte, migrating bool) ([]byte, error) {
 	domain := value.String(op["domain"])
 	for key := range op {
 		if key != "scope" && key != "domain" && key != "action" && key != "value" && !(key == "keys" && domain == "pr-size" && op["action"] == "reset") {
@@ -196,7 +207,7 @@ func projectDomain(op value.Map, scope string, raw []byte) ([]byte, error) {
 	if reset == has || !reset && op["action"] != "set" {
 		return nil, errors.New("set requires a value and reset forbids one")
 	}
-	old, err := domainValue(domain, scope, raw)
+	old, err := projectionInput(domain, scope, raw, migrating)
 	if err != nil {
 		return nil, err
 	}

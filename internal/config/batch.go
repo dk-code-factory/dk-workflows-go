@@ -31,9 +31,7 @@ type domainStep struct {
 }
 
 func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []string, error) {
-	if len(b.Operations) == 0 {
-		return nil, nil, errors.New("no configuration operations")
-	}
+
 	var steps []domainStep
 	var paths []string
 	targets := map[string]bool{}
@@ -78,10 +76,22 @@ func (l Loader) batchPaths(repository string, b *DomainBatch) ([]domainStep, []s
 }
 
 func (l Loader) PrepareBatch(id, ask, repository, upstream string, operations []any, reads ...string) (Admission, error) {
+	release, err := configlayout.Read(l.Locations)
+	if err != nil {
+		return Admission{}, err
+	}
+	defer release()
+	return l.prepareBatchLocked(id, ask, repository, upstream, operations, reads, false)
+}
+
+func (l Loader) prepareBatchLocked(id, ask, repository, upstream string, operations []any, reads []string, migrating bool) (Admission, error) {
+	if len(operations) == 0 && !migrating {
+		return Admission{}, errors.New("no configuration operations")
+	}
 	if !value.Text(ask) {
 		return Admission{}, errors.New("missing original configuration request")
 	}
-	b := &DomainBatch{Reads: slices.Clone(reads), Upstream: upstream, Inputs: map[string]string{}}
+	b := &DomainBatch{Operations: []value.Map{}, Results: []string{}, Reads: slices.Clone(reads), Upstream: upstream, Inputs: map[string]string{}}
 	for _, op := range operations {
 		b.Operations = append(b.Operations, value.Obj(value.Clone(op)))
 	}
@@ -89,11 +99,6 @@ func (l Loader) PrepareBatch(id, ask, repository, upstream string, operations []
 	if err != nil {
 		return Admission{}, err
 	}
-	release, err := configlayout.Read(l.Locations)
-	if err != nil {
-		return Admission{}, err
-	}
-	defer release()
 	raw := map[string][]byte{}
 	for _, p := range paths {
 		data, err := domainBytes(p)
@@ -104,12 +109,12 @@ func (l Loader) PrepareBatch(id, ask, repository, upstream string, operations []
 		b.Inputs[value.MustDigest(p)] = domainRevision(data)
 	}
 	for _, step := range steps {
-		next, err := projectDomain(step.op, step.scope, raw[step.path])
+		next, err := projectSettings(step.op, step.scope, raw[step.path], migrating)
 		if err != nil {
 			return Admission{}, err
 		}
 		if step.domain == "workflow" && step.op["action"] == "set" {
-			old, err := domainValue(step.domain, step.scope, raw[step.path])
+			old, err := projectionInput(step.domain, step.scope, raw[step.path], migrating)
 			if err != nil {
 				return Admission{}, err
 			}
@@ -122,7 +127,7 @@ func (l Loader) PrepareBatch(id, ask, repository, upstream string, operations []
 	if err != nil {
 		return Admission{}, err
 	}
-	settings, err := domainValue("workflow", repository, raw[path])
+	settings, err := projectionInput("workflow", repository, raw[path], migrating)
 	if err != nil {
 		return Admission{}, err
 	}
@@ -180,6 +185,16 @@ func writeDomain(path string, next []byte) error {
 }
 
 func (l Loader) admitBatch(ctx context.Context, a Admission, history string, revisions value.Map, replace func(string, []byte) error) (value.Map, error) {
+	return l.applyBatch(ctx, a, history, revisions, replace, nil)
+}
+
+// Only a reserved upgrade supplies a checkpoint hook. Ordinary admissions
+// always validate the original workflow against the installed schema.
+func (l Loader) applyBatch(ctx context.Context, a Admission, history string, revisions value.Map, replace func(string, []byte) error, checkpoint func(value.Map) error) (value.Map, error) {
+	migrating := checkpoint != nil
+	if !migrating && len(a.Batch.Operations) == 0 {
+		return nil, errors.New("no configuration operations")
+	}
 	b := a.Batch
 	if a.Domain != "settings" || len(a.Patch) != 0 || a.Reset != nil || len(b.Results) != len(b.Operations) {
 		return nil, errors.New("invalid configuration batch envelope")
@@ -255,7 +270,7 @@ func (l Loader) admitBatch(ctx context.Context, a Admission, history string, rev
 			if err != nil {
 				return nil, err
 			}
-			settings, err := domainValue("workflow", scope, raw[path])
+			settings, err := projectionInput("workflow", scope, raw[path], migrating)
 			if err != nil {
 				return nil, err
 			}
@@ -271,7 +286,7 @@ func (l Loader) admitBatch(ctx context.Context, a Admission, history string, rev
 	before := []any{}
 	for i, step := range steps {
 		current := raw[step.path]
-		old, err := domainValue(step.domain, step.scope, current)
+		old, err := projectionInput(step.domain, step.scope, current, migrating)
 		if err != nil {
 			return nil, err
 		}
@@ -293,7 +308,7 @@ func (l Loader) admitBatch(ctx context.Context, a Admission, history string, rev
 				return nil, err
 			}
 		}
-		next, err := projectDomain(op, step.scope, current)
+		next, err := projectSettings(op, step.scope, current, migrating)
 		if err != nil {
 			return nil, err
 		}
@@ -305,7 +320,13 @@ func (l Loader) admitBatch(ctx context.Context, a Admission, history string, rev
 	save := func() error {
 		delete(journal, "digest")
 		journal["digest"] = value.MustDigest(journal)
-		return storage.Write(history, journal)
+		if err := storage.Write(history, journal); err != nil {
+			return err
+		}
+		if checkpoint != nil {
+			return checkpoint(journal)
+		}
+		return nil
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -323,6 +344,11 @@ func (l Loader) admitBatch(ctx context.Context, a Admission, history string, rev
 	} else if completed < len(steps) {
 		if _, err = os.Stat(marker); err != nil {
 			return nil, errors.New("missing pending configuration marker")
+		}
+	}
+	if !fresh && checkpoint != nil {
+		if err = checkpoint(journal); err != nil {
+			return nil, err
 		}
 	}
 	for i := completed; i < len(steps); i++ {

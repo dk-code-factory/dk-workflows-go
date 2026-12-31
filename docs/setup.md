@@ -399,3 +399,26 @@ nonempty host evidence reference. A bound agent requires `terminated` or
 `not_started`. Timeouts do not establish either condition. Recovery
 rotates the claim and requires a new binding. Only an unwritten reservation
 may be cancelled with `upgrade-cancel`, its current claim and a reason.
+
+### Translating settings for a newer layout
+
+Use the same checkout and request `id` throughout. `upgrade-sources`
+returns the current candidates, original request references, historical
+decisions and superseded fields. Read the original asks and clarifications
+privately. Exclude superseded fields from the translation.
+
+After binding, include the current `claim_token` in each mutation.
+Send `upgrade-prepare` with the proposed settings `operations` array.
+An empty array requests a review without changing settings. Resubmit with
+the returned fingerprint inside `assessment`, a nonempty summary, all
+reviewed decision keys, empty relations and an unresolved questions array.
+Supply one `lineage` entry per candidate with request, decision, evidence,
+disposition and targets. A translated decision names the resulting decision
+IDs. Preserved and retired decisions have empty targets. Record each answer
+with `upgrade-clarify` and its original `excerpt`, then prepare again.
+
+Use `upgrade-apply` once all questions are resolved. Inspect
+`upgrade-resume` after interruptions. For a partially written upgrade,
+reassess with `operations` set to `"retained"` and the original lineage.
+Restore changed inputs before continuing. Retrying a completed application
+repairs missing Git history without replaying settings writes.

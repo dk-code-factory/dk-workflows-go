@@ -18,6 +18,7 @@ type configurationHistory struct {
 	repository, upstream string
 	active               map[string]value.Map
 	retired              map[string]bool
+	sources              map[string]value.Map
 }
 
 func (h configurationHistory) eligible(owner string) bool {
@@ -153,6 +154,9 @@ func (h configurationHistory) goRecord(path string) error {
 	if err != nil {
 		return err
 	}
+	if h.sources != nil {
+		h.sources[key] = value.Map{"id": key, "reference": path, "status": "applied", "decisions": decisions, "source_digest": value.MustDigest(row)}
+	}
 	for _, raw := range decisions {
 		d := value.Obj(raw)
 		summary := a.Request
@@ -169,12 +173,15 @@ func (h configurationHistory) goRecord(path string) error {
 // The caller holds the configuration-history lock. Read both shared upstream
 // requests and Go admissions. Never infer chronology from file timestamps.
 func (l Loader) configurationCandidates(repository, upstream string) ([]any, error) {
+	return l.readConfigurationCandidates(repository, upstream, nil)
+}
+func (l Loader) readConfigurationCandidates(repository, upstream string, sources map[string]value.Map) ([]any, error) {
 	root, err := l.Locations.Path("tasks")
 	if err != nil {
 		return nil, err
 	}
 	dir := filepath.Join(root, "configuration-history")
-	h := configurationHistory{repository, upstream, map[string]value.Map{}, map[string]bool{}}
+	h := configurationHistory{repository, upstream, map[string]value.Map{}, map[string]bool{}, sources}
 	records, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err

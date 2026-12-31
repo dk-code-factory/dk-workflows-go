@@ -318,149 +318,8 @@ func (l Loader) inspectSetup(ctx context.Context, directory, repository, upstrea
 		}
 	}
 	if guidance {
-		names := map[string]bool{}
-		count := 0
-		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-			if e := ctx.Err(); e != nil {
-				return e
-			}
-			count++
-			work.Entries++
-			if count > 100000 {
-				return errors.New("setup traversal exceeds 100000 entries")
-			}
-			if walkErr != nil {
-				i.unresolved("discovery", path, walkErr.Error(), nil)
-				if d != nil && d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			rel, e := filepath.Rel(root, path)
-			if e != nil {
-				return e
-			}
-			rel = filepath.ToSlash(rel)
-			if !utf8.ValidString(rel) {
-				i.unresolved("discovery", root, "invalid UTF-8 source path", nil)
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if d.IsDir() {
-				if d.Name() == ".git" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if sourceKind(rel) != "" {
-				names[rel] = true
-			}
-			if full && strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) {
-				work.ManifestReads++
-				source := readSetupSource(root, rel, "validation", false)
-				i.Recipes = append(i.Recipes, value.Map{"path": rel, "kind": "ci-workflow", "status": source.Status, "fingerprint": source.Fingerprint, "text": source.Text, "authority": "evidence only; no CI success or execution permission"})
-				if source.Status != "inspected" {
-					i.unresolved("validation-discovery", rel, source.Error, []string{ValidationSkill})
-				}
-			}
-			if full {
-				switch strings.ToLower(d.Name()) {
-				case "go.mod", "go.work", "package.json", "pyproject.toml", "requirements.txt", "cargo.toml", ".tool-versions", ".nvmrc", "dockerfile", "makefile", "justfile":
-					work.ManifestReads++
-					source := readSetupSource(root, rel, "environment", false)
-					i.Recipes = append(i.Recipes, value.Map{"path": rel, "kind": "discovered-manifest", "status": source.Status, "fingerprint": source.Fingerprint, "text": source.Text, "authority": "evidence only; no execution permission"})
-					if source.Status != "inspected" {
-						i.unresolved("validation-discovery", rel, source.Error, []string{ValidationSkill})
-					}
-					executable := ""
-					switch strings.ToLower(d.Name()) {
-					case "go.mod", "go.work":
-						executable = "go"
-					case "package.json":
-						executable = "node"
-					case "pyproject.toml", "requirements.txt":
-						executable = "python3"
-					case "cargo.toml":
-						executable = "cargo"
-					case "dockerfile":
-						executable = "docker"
-					case "makefile":
-						executable = "make"
-					case "justfile":
-						executable = "just"
-					}
-					if executable != "" {
-						r := SetupRequirement{Name: executable, Kind: "executable", Source: rel, Status: "unavailable"}
-						if _, e := exec.LookPath(executable); e == nil {
-							r.Status = "available"
-						} else {
-							r.Error = e.Error()
-						}
-						i.Environment = append(i.Environment, r)
-					}
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return i, err
-			}
-			i.unresolved("discovery", root, err.Error(), nil)
-		}
-		include, exclude := map[string]bool{}, map[string]bool{}
-		excludedTargets := map[string]bool{}
-		for _, p := range i.Policy.Include {
-			names[p] = true
-			include[p] = true
-		}
-		for _, p := range i.Policy.Exclude {
-			names[p] = true
-			exclude[p] = true
-			if target, e := filepath.EvalSymlinks(filepath.Join(root, p)); e == nil {
-				excludedTargets[target] = true
-			}
-		}
-		ordered := []string{}
-		for name := range names {
-			ordered = append(ordered, name)
-		}
-		sort.Strings(ordered)
-		for _, name := range ordered {
-			kind := sourceKind(name)
-			if kind == "" {
-				kind = "custom"
-			}
-			selected := !exclude[name] && (include[name] || i.Policy.Mode == "all" || i.Policy.Mode == "human" && kind == "human")
-			if target, e := filepath.EvalSymlinks(filepath.Join(root, name)); e == nil && excludedTargets[target] {
-				selected = false
-			}
-			source := SetupSource{Path: name, Kind: kind, Selected: selected, Status: "unselected"}
-			if full || selected {
-				source = readSetupSource(root, name, kind, selected)
-			}
-			if source.Status != "inspected" && selected {
-				i.unresolved("guidance", name, source.Error, nil)
-			}
-			i.Sources = append(i.Sources, source)
-		}
-		for parent, n := filepath.Dir(root), 0; parent != root && n < 256; n++ {
-			path := filepath.Join(parent, "AGENTS.md")
-			if _, e := os.Lstat(path); e == nil {
-				source := readSetupSource(parent, "AGENTS.md", "host-ancestor", false)
-				source.Path = path
-				i.Ancestors = append(i.Ancestors, source)
-				if source.Status != "inspected" {
-					i.unresolved("ancestor-guidance", path, source.Error, nil)
-				}
-			}
-			next := filepath.Dir(parent)
-			if next == parent {
-				break
-			}
-			parent = next
+		if err := i.discoverGuidance(ctx, root, full, &work); err != nil {
+			return i, err
 		}
 	}
 	if profile, e := l.Validation(repository, upstream, invocation); e != nil {
@@ -801,4 +660,152 @@ func (i SetupInventory) Reference() SetupInventory {
 		delete(i.Recipes[n], "text")
 	}
 	return i
+}
+
+func (i *SetupInventory) discoverGuidance(ctx context.Context, root string, full bool, work *SetupWork) error {
+	names := map[string]bool{}
+	count := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		count++
+		work.Entries++
+		if count > 100000 {
+			return errors.New("setup traversal exceeds 100000 entries")
+		}
+		if walkErr != nil {
+			i.unresolved("discovery", path, walkErr.Error(), nil)
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, e := filepath.Rel(root, path)
+		if e != nil {
+			return e
+		}
+		rel = filepath.ToSlash(rel)
+		if !utf8.ValidString(rel) {
+			i.unresolved("discovery", root, "invalid UTF-8 source path", nil)
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if sourceKind(rel) != "" {
+			names[rel] = true
+		}
+		if full && strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) {
+			work.ManifestReads++
+			source := readSetupSource(root, rel, "validation", false)
+			i.Recipes = append(i.Recipes, value.Map{"path": rel, "kind": "ci-workflow", "status": source.Status, "fingerprint": source.Fingerprint, "text": source.Text, "authority": "evidence only; no CI success or execution permission"})
+			if source.Status != "inspected" {
+				i.unresolved("validation-discovery", rel, source.Error, []string{ValidationSkill})
+			}
+		}
+		if full {
+			switch strings.ToLower(d.Name()) {
+			case "go.mod", "go.work", "package.json", "pyproject.toml", "requirements.txt", "cargo.toml", ".tool-versions", ".nvmrc", "dockerfile", "makefile", "justfile":
+				work.ManifestReads++
+				source := readSetupSource(root, rel, "environment", false)
+				i.Recipes = append(i.Recipes, value.Map{"path": rel, "kind": "discovered-manifest", "status": source.Status, "fingerprint": source.Fingerprint, "text": source.Text, "authority": "evidence only; no execution permission"})
+				if source.Status != "inspected" {
+					i.unresolved("validation-discovery", rel, source.Error, []string{ValidationSkill})
+				}
+				executable := ""
+				switch strings.ToLower(d.Name()) {
+				case "go.mod", "go.work":
+					executable = "go"
+				case "package.json":
+					executable = "node"
+				case "pyproject.toml", "requirements.txt":
+					executable = "python3"
+				case "cargo.toml":
+					executable = "cargo"
+				case "dockerfile":
+					executable = "docker"
+				case "makefile":
+					executable = "make"
+				case "justfile":
+					executable = "just"
+				}
+				if executable != "" {
+					r := SetupRequirement{Name: executable, Kind: "executable", Source: rel, Status: "unavailable"}
+					if _, e := exec.LookPath(executable); e == nil {
+						r.Status = "available"
+					} else {
+						r.Error = e.Error()
+					}
+					i.Environment = append(i.Environment, r)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		i.unresolved("discovery", root, err.Error(), nil)
+	}
+	include, exclude := map[string]bool{}, map[string]bool{}
+	excludedTargets := map[string]bool{}
+	for _, p := range i.Policy.Include {
+		names[p] = true
+		include[p] = true
+	}
+	for _, p := range i.Policy.Exclude {
+		names[p] = true
+		exclude[p] = true
+		if target, e := filepath.EvalSymlinks(filepath.Join(root, p)); e == nil {
+			excludedTargets[target] = true
+		}
+	}
+	ordered := []string{}
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	sort.Strings(ordered)
+	for _, name := range ordered {
+		kind := sourceKind(name)
+		if kind == "" {
+			kind = "custom"
+		}
+		selected := !exclude[name] && (include[name] || i.Policy.Mode == "all" || i.Policy.Mode == "human" && kind == "human")
+		if target, e := filepath.EvalSymlinks(filepath.Join(root, name)); e == nil && excludedTargets[target] {
+			selected = false
+		}
+		source := SetupSource{Path: name, Kind: kind, Selected: selected, Status: "unselected"}
+		if full || selected {
+			source = readSetupSource(root, name, kind, selected)
+		}
+		if source.Status != "inspected" && selected {
+			i.unresolved("guidance", name, source.Error, nil)
+		}
+		i.Sources = append(i.Sources, source)
+	}
+	for parent, n := filepath.Dir(root), 0; parent != root && n < 256; n++ {
+		path := filepath.Join(parent, "AGENTS.md")
+		if _, e := os.Lstat(path); e == nil {
+			source := readSetupSource(parent, "AGENTS.md", "host-ancestor", false)
+			source.Path = path
+			i.Ancestors = append(i.Ancestors, source)
+			if source.Status != "inspected" {
+				i.unresolved("ancestor-guidance", path, source.Error, nil)
+			}
+		}
+		next := filepath.Dir(parent)
+		if next == parent {
+			break
+		}
+		parent = next
+	}
+	return nil
 }
