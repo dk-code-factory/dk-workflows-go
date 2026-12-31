@@ -34,6 +34,9 @@ func logicalSettings(domain string, v any) value.Map {
 }
 
 func admissionDecisions(a Admission, before []any) ([]any, error) {
+	return describeDecisions(a, before, false)
+}
+func describeDecisions(a Admission, before []any, includeOperation bool) ([]any, error) {
 	decisions := []any{}
 	var add func(int, string, string, []any, any, bool, any, bool)
 	add = func(index int, domain, owner string, path []any, left any, had bool, right any, has bool) {
@@ -53,7 +56,11 @@ func admissionDecisions(a Admission, before []any) ([]any, error) {
 		if has {
 			after["value"] = right
 		}
-		decisions = append(decisions, value.Map{"id": "d-" + value.MustDigest([]any{index, path})[:16], "domain": domain, "repository": owner, "path": path, "after": after})
+		d := value.Map{"id": "d-" + value.MustDigest([]any{index, path})[:16], "domain": domain, "repository": owner, "path": path, "after": after}
+		if includeOperation {
+			d["operation"] = index
+		}
+		decisions = append(decisions, d)
 	}
 	if a.Batch == nil {
 		for _, raw := range before {

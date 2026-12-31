@@ -65,7 +65,7 @@ func (u upgradeSession) scopes() []string {
 	return scopes
 }
 
-func (u upgradeSession) check(h configlayout.History) (value.Map, error) {
+func (u upgradeSession) check(ctx context.Context, h configlayout.History) (value.Map, error) {
 	for _, row := range h.Records {
 		if _, ok := row["go_upgrade"]; ok {
 			if err := verifyUpgrade(row); err != nil {
@@ -84,6 +84,14 @@ func (u upgradeSession) check(h configlayout.History) (value.Map, error) {
 	for _, row := range h.Records {
 		if row["status"] != "applied" || !value.Equal(row["layout_revision"], u.target) {
 			continue
+		}
+		if row["go_upgrade"] != nil {
+			name := value.String(row["id"]) + ".json"
+			saved, err := privateGit(ctx, h.Directory, "show", "HEAD:"+name)
+			committed, decodeErr := value.Decode([]byte(saved))
+			if err != nil || decodeErr != nil || !value.Equal(committed, row) {
+				return nil, fmt.Errorf("retry upgrade-apply to commit completion receipt for %s", row["id"])
+			}
 		}
 		for _, v := range value.List(value.Obj(row["upgrade"])["scopes"]) {
 			required = slices.DeleteFunc(required, func(scope string) bool { return v == scope })
@@ -110,6 +118,9 @@ func (u upgradeSession) check(h configlayout.History) (value.Map, error) {
 			return nil, errors.New("reconcile pending configuration batch before upgrading")
 		}
 	}
+	if err = u.upgradeInventory(nil); err != nil {
+		return nil, err
+	}
 	return value.Map{"status": "upgrade_required", "layout_revision": u.target, "checkout_identity": identity, "scopes": required}, nil
 }
 
@@ -118,8 +129,14 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 	keys := []string{"action"}
 	switch action {
 	case "upgrade-check", "upgrade-start":
-	case "upgrade-ownership":
+	case "upgrade-ownership", "upgrade-resume", "upgrade-sources":
 		keys = append(keys, "id")
+	case "upgrade-prepare":
+		keys = append(keys, "id", "claim_token", "operations", "assessment", "lineage")
+	case "upgrade-apply":
+		keys = append(keys, "id", "claim_token")
+	case "upgrade-clarify":
+		keys = append(keys, "id", "claim_token", "excerpt", "question")
 	case "upgrade-bind":
 		keys = append(keys, "id", "claim_token", "binding")
 	case "upgrade-recover":
@@ -134,7 +151,7 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 			return nil, fmt.Errorf("unexpected upgrade field %q", k)
 		}
 	}
-	write := action != "upgrade-check" && action != "upgrade-ownership" && (action != "upgrade-start" || u.target > configlayout.Baseline)
+	write := !slices.Contains([]string{"upgrade-check", "upgrade-ownership", "upgrade-sources", "upgrade-resume"}, action) && (action != "upgrade-start" || u.target > configlayout.Baseline)
 	if write {
 		root, err := u.Locations.Path("tasks")
 		if err != nil {
@@ -147,7 +164,7 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 	var result value.Map
 	err := configlayout.Upgrade(ctx, u.Locations, u.target, write, func(h configlayout.History) error {
 		if action == "upgrade-check" || action == "upgrade-start" {
-			status, err := u.check(h)
+			status, err := u.check(ctx, h)
 			if err != nil {
 				return err
 			}
@@ -170,7 +187,8 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 		}
 		id := value.String(input["id"])
 		row := h.Records[id]
-		if id == "" || id != h.Active || !value.Equal(row["go_upgrade"], 1) || !value.Equal(row["context"], u.contextValue()) || !value.Equal(row["layout_revision"], u.target) {
+		completed := row["status"] == "applied" && (action == "upgrade-apply" || action == "upgrade-resume")
+		if id == "" || id != h.Active && !completed || !value.Equal(row["go_upgrade"], 1) || !value.Equal(row["context"], u.contextValue()) || !value.Equal(row["layout_revision"], u.target) {
 			return errors.New("active Go upgrade in its original context required")
 		}
 		if err := verifyUpgrade(row); err != nil {
@@ -181,8 +199,44 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 			result = value.Map{"id": id, "binding": owner["binding"], "claim_token": owner["claim"], "status": row["status"]}
 			return nil
 		}
+		if action == "upgrade-resume" {
+			result = value.Map{"id": id, "status": row["status"], "progress": row["progress"], "questions": value.Obj(row["assessment"])["unresolved"]}
+			if completed {
+				result["receipt"] = row["receipt"]
+				return nil
+			}
+			if owner["binding"] == nil {
+				result["action"] = "reserved"
+			} else {
+				result["action"] = "reconcile_native"
+			}
+			if row["status"] == "prepared" || row["status"] == "applying" {
+				result["admission"] = "reusable"
+				identity, err := u.identity()
+				if _, checkErr := u.reusable(ctx, h, row); checkErr != nil || err != nil || identity != owner["checkout_identity"] {
+					result["admission"] = "stale"
+				}
+			}
+			return nil
+		}
+		if action == "upgrade-sources" {
+			identity, err := u.identity()
+			if err != nil || identity != owner["checkout_identity"] {
+				return errors.New("checkout identity changed during upgrade")
+			}
+			sources, err := u.sources(ctx, h)
+			if err != nil {
+				return err
+			}
+			result = value.Obj(value.Clone(sources))
+			return nil
+		}
 		if !value.Text(input["claim_token"]) || input["claim_token"] != owner["claim"] {
 			return errors.New("current upgrade claim token required")
+		}
+		if completed {
+			result = value.Map{"id": id, "status": row["status"], "receipt": row["receipt"]}
+			return saveUpgrade(ctx, h.Directory, row, "repair completion receipt")
 		}
 		if action != "upgrade-cancel" {
 			identity, err := u.identity()
@@ -191,6 +245,37 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 			}
 		}
 		switch action {
+		case "upgrade-prepare", "upgrade-apply":
+			if !value.Text(owner["binding"]) {
+				return errors.New("bind the reserved native agent before assessment or application")
+			}
+			var err error
+			if action == "upgrade-prepare" {
+				result, err = u.prepare(ctx, h, row, input)
+			} else {
+				result, err = u.apply(ctx, h, row, writeDomain)
+			}
+			return err
+		case "upgrade-clarify":
+			if !value.Text(input["excerpt"]) {
+				return errors.New("original clarification excerpt required")
+			}
+			entry := value.Map{"excerpt": input["excerpt"]}
+			if q, ok := input["question"]; ok {
+				if !value.Text(q) {
+					return errors.New("invalid upgrade question")
+				}
+				entry["question"] = q
+			}
+			row["clarifications"] = append(value.List(row["clarifications"]), entry)
+			delete(row, "assessment")
+			if row["status"] != "applying" {
+				row["status"] = "open"
+				for _, key := range []string{"go_admission", "operations", "decisions"} {
+					delete(row, key)
+				}
+				delete(owner, "lineage")
+			}
 		case "upgrade-bind":
 			if !value.Text(input["binding"]) || owner["binding"] != nil && input["binding"] != owner["binding"] {
 				return errors.New("invalid or conflicting native upgrade binding")
