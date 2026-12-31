@@ -18,12 +18,16 @@ const configurationAnswerKey = "go_configuration_answer"
 
 // ConfigurationQuestion binds the exact proposal and repository context to a
 // single retained workflow. The answer stores only a reference to that outcome.
-func ConfigurationQuestion(id, repository, upstream string, a config.Admission, revisions value.Map) value.Map {
-	governing := value.MustDigest(value.Map{"workflow": id, "repository": repository, "upstream": upstream, "admission": a, "revisions": revisions})
+func ConfigurationQuestion(id, repository, upstream string, a config.Admission, revisions value.Map, prior []any) value.Map {
+	binding := value.Map{"workflow": id, "repository": repository, "upstream": upstream, "admission": a, "revisions": revisions}
+	if len(prior) > 0 {
+		binding["clarifications"] = prior
+	}
+	governing := value.MustDigest(binding)
 	return value.Map{"question": "configuration-" + governing, "governing": governing, "revisions": revisions}
 }
 
-func readConfigurationProposal(w *tasks.Workflow, ref value.Map, id, ask, repository, upstream string) (config.Admission, value.Map, error) {
+func readConfigurationProposal(w *tasks.Workflow, state, ref value.Map, id, ask, repository, upstream string) (config.Admission, value.Map, error) {
 	raw, err := w.Outcome(value.Map{"result": ref})
 	if err != nil {
 		return config.Admission{}, nil, err
@@ -43,7 +47,12 @@ func readConfigurationProposal(w *tasks.Workflow, ref value.Map, id, ask, reposi
 			return a, nil, errors.New("missing governing configuration scope")
 		}
 	}
-	q := ConfigurationQuestion(id, repository, upstream, a, revisions)
+	dialog := ConfigurationDialog{ID: id, Skill: "dk-workflows:dk-config", Ask: ask, Repository: repository, Upstream: upstream}
+	prior, err := dialog.history(w, state)
+	if err != nil {
+		return a, nil, err
+	}
+	q := ConfigurationQuestion(id, repository, upstream, a, revisions, prior)
 	if out["id"] != id || out["complete"] != false || report["kind"] != "propose" || report["applied"] != false || !value.Equal(q, report["configuration_question"]) ||
 		a.Request != ask || a.Domain != "settings" || a.Scope != "" && a.Scope != repository {
 		return a, nil, errors.New("configuration proposal or governing context changed")
@@ -52,15 +61,15 @@ func readConfigurationProposal(w *tasks.Workflow, ref value.Map, id, ask, reposi
 }
 
 func (m *Manager) answerConfiguration(ctx context.Context, id string, answer policies.Answer) (value.Map, error) {
-	if !answer.Permit || !value.Text(answer.Statement) || !value.Text(answer.Interpretation) || !strings.Contains(answer.Statement, answer.Interpretation) {
-		return nil, errors.New("configuration approval requires an explicit sourced permit")
+	if !value.Text(answer.Statement) || !value.Text(answer.Interpretation) || !strings.Contains(answer.Statement, answer.Interpretation) {
+		return nil, errors.New("configuration answers require an explicit sourced excerpt")
 	}
 	b, err := os.ReadFile(filepath.Join(m.root, id, "run.json"))
 	if err != nil {
 		return nil, err
 	}
 	var run record
-	if decodeRecord(b, &run) != nil || run.ID != id || run.State != "blocked" || run.Input.Skill != "dk-workflows:dk-config" || run.Input.Inputs["action"] != "request" {
+	if decodeRecord(b, &run) != nil || run.ID != id || run.State != "blocked" || (run.Input.Skill != "dk-workflows:dk-config" && run.Input.Skill != "dk-workflows:dk-preferences") || run.Input.Inputs["action"] != "request" {
 		return nil, errors.New("configuration request is not awaiting approval")
 	}
 	repo, upstream, err := github.RepositoryContext(ctx, run.Input.Directory, "", run.Input.PR, "")
@@ -80,7 +89,14 @@ func (m *Manager) answerConfiguration(ctx context.Context, id string, answer pol
 		if state["state"] != "blocked" || task["state"] != "blocked" || value.Obj(state["go_plugin_admission"])["input_digest"] != value.MustDigest(run.Input) {
 			return errors.New("configuration workflow changed before approval")
 		}
-		a, q, err := readConfigurationProposal(w, ref, id, run.Input.Request, repo, upstream)
+		if strings.HasPrefix(answer.Question, "configuration-clarify-") {
+			dialog := ConfigurationDialog{ID: id, Skill: run.Input.Skill, Ask: run.Input.Request, Repository: repo, Upstream: upstream}
+			return dialog.answer(w, state, ref, value.Obj(run.Result["report"]), answer)
+		}
+		if !answer.Permit || run.Input.Skill != "dk-workflows:dk-config" {
+			return errors.New("configuration approval requires an explicit sourced permit")
+		}
+		a, q, err := readConfigurationProposal(w, state, ref, id, run.Input.Request, repo, upstream)
 		if err != nil {
 			return err
 		}
@@ -124,7 +140,7 @@ func ApprovedConfiguration(ctx context.Context, w *tasks.Workflow, id, ask, repo
 		if state["state"] != "running" || digest != value.MustDigest(row) || !value.Equal(row["version"], 1) || row["permit"] != true || !value.Text(row["statement"]) || !value.Text(row["interpretation"]) || !strings.Contains(value.String(row["statement"]), value.String(row["interpretation"])) {
 			return errors.New("invalid retained configuration permit")
 		}
-		a, q, err := readConfigurationProposal(w, value.Obj(row["outcome"]), id, ask, repository, upstream)
+		a, q, err := readConfigurationProposal(w, state, value.Obj(row["outcome"]), id, ask, repository, upstream)
 		if err != nil {
 			return err
 		}
