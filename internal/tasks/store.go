@@ -419,6 +419,9 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 			entry = value.Map{"key": c.Key, "attempts": []any{}}
 			entries[c.Key] = entry
 		}
+		if err := s.guardReassessment(entry, c, o); err != nil {
+			return err
+		}
 		if err := bindHook(m, c, o); err != nil {
 			return err
 		}
@@ -630,7 +633,11 @@ func (s *Store) Start(ctx context.Context, c Capture, o StartOptions) (value.Map
 		}
 		entry["claim"] = claim
 		entry["components"] = c.Components
-		entry["attempts"] = append(value.List(entry["attempts"]), value.Merge(claim, value.Map{"status": "started"}))
+		attempt := value.Merge(claim, value.Map{"status": "started"})
+		if record := reassessmentRecord(c.Components); record != nil {
+			attempt["reassessment_request"] = value.Obj(record["request"])["id"]
+		}
+		entry["attempts"] = append(value.List(entry["attempts"]), attempt)
 		result = value.Map{"action": "invoke", "claim": claim, "manifest": s.Manifest()}
 		if c.TaskContract != nil {
 			result["checklist"] = c.TaskContract
@@ -866,6 +873,9 @@ func (s *Store) FinishNative(ctx context.Context, c Capture, claimID string, ori
 	e := s.transaction(ctx, func(m value.Map) error {
 		entry := value.Obj(value.Obj(m["entries"])[c.Key])
 		claim := value.Obj(entry["claim"])
+		if _, err := s.validateReassessment(entry, c); err != nil {
+			return err
+		}
 		if err := verifyHook(m, entry, c); err != nil {
 			return err
 		}

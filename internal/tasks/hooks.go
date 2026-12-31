@@ -140,7 +140,7 @@ func (s *Store) Invalidate(ctx context.Context, keys []string, reason, recoverID
 			resources := value.Obj(value.Obj(components["skill"])["resources"])
 			managed := resources["go_runtime"] != nil || components["go_external_review"] != nil || entry["managed"] != nil
 			checks := entry["checklist"] != nil || value.Obj(entry["claim"])["go_checklist"] != nil || entry["go_completion"] != nil
-			if managed || checks || entry["go_source_edits"] != nil || entry["go_reviewer_phase"] != nil {
+			if managed || checks || fixStage(Capture{Components: components}) != "" || entry["go_source_edits"] != nil || entry["go_reviewer_phase"] != nil {
 				return errors.New("controller-owned task requires managed recovery")
 			}
 			claim := value.Obj(entry["claim"])
