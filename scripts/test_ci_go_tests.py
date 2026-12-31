@@ -184,6 +184,11 @@ def check(report_dir):
                                 for group in shard["assignment"][index]])
                     assert shard["assignment"] == runner.assign_shards(baseline["plan"], shard_count)
             verify_cli = [str(script), "--verify-shards", str(shards), "--shard-count", str(shard_count), "--", target]
+            coverage = fixture / "coverage.json"
+            with patch.object(sys, "argv", verify_cli[:-2] + ["--coverage", str(coverage), "--", target]):
+                for name, expected in (("TestDynamic", 0), ("TestSkipped", 1), ("TestMissing", 1)):
+                    coverage.write_text(json.dumps({"skill": {"acceptanceTests": ["internal/workflow." + name]}}))
+                    assert runner.main() == expected
             with patch.object(sys, "argv", verify_cli):
                 assert runner.main() == 0
                 manifest_path = shards / f"go-test-manifest-{target}-1" / "manifest.json"

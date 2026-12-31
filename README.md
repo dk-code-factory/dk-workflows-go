@@ -6,7 +6,7 @@ An opt-in [selected knowledge cache pilot](docs/knowledge-cache-pilot.md) uses
 the SDK's typed datasets to deliver already validated repository knowledge through
 pinned read-only tools. Inline delivery remains the default.
 
-**This is a partial port of dk-workflows, not yet a complete replacement.** The default full fix/review workflows fail preflight where a required controller is unavailable. An unavailable controller is never handed to a model to improvise. [FEATURES.md](FEATURES.md), [upstream/coverage.json](upstream/coverage.json) and the generated [source inventory](upstream/inventory.json) distinguish implemented portions from remaining work.
+**This is a partial port of dk-workflows, not yet a complete replacement.** The default fix and review plans require a configured ordinary reviewer. Managed PR actions also require the corresponding store, workspace, evidence and permissions. An unavailable controller is never handed to a model to improvise. [FEATURES.md](FEATURES.md), [upstream/coverage.json](upstream/coverage.json) and the generated [source inventory](upstream/inventory.json) distinguish implemented portions from remaining work.
 
 Production workflow helpers are Go. The runner never starts Python, Node, JavaScript adapters, shells or model subprocesses to perform helper logic. Its direct subprocesses are native `git` and `gh`, plus closed Go-owned project recipes using `go`, `gofmt` and `cargo`; the SDK owns the pinned official model binaries. An AST test enforces this process boundary. Upstream Python files are not bundled or executed.
 
@@ -92,8 +92,7 @@ permission. The checkout must be clean at the reviewed head. Source, discussion,
 configuration and policy changes block approval. An `inputs.analysis_only: true`
 request blocks this mutation; analysis-only callers must also disable the owning
 permission. Direct calls with caller-supplied readiness booleans are rejected.
-The complete default review plan still has unavailable controllers; this supports
-configured plans whose selected controllers are implemented. See
+See
 [fork CI approval](docs/fork-ci-approval.md) for scope and recovery.
 
 ### Validation profiles

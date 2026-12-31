@@ -23,7 +23,10 @@ func incomingAction(skill string) bool {
 }
 
 func incomingChild(owner config.Invocation, call config.Invocation) *config.Invocation {
-	if owner.Skill == incomingOwner && (call.Skill == incomingProvider || incomingAction(call.Skill)) {
+	if owner.Skill == fixOwner && (call.Skill == issueProvider || call.Skill == legacyProvider || call.Skill == incomingProvider) {
+		return &owner
+	}
+	if owner.Skill == incomingOwner && (call.Skill == incomingProvider || call.Skill == legacyProvider || call.Skill == issueProvider || incomingAction(call.Skill)) {
 		return &owner
 	}
 	return nil

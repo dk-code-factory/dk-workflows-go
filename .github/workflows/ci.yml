@@ -176,7 +176,7 @@ jobs:
             targets+=(macos-26-intel-stable macos-latest-stable)
           fi
           python3 scripts/ci-go-tests.py --verify-shards "$RUNNER_TEMP/ci-test-manifests" \
-            --shard-count "$GO_TEST_SHARD_COUNT" -- "${targets[@]}"
+            --coverage upstream/coverage.json --shard-count "$GO_TEST_SHARD_COUNT" -- "${targets[@]}"
   package:
     if: ${{ !inputs.compatibility-inventory }}
     name: Release archives

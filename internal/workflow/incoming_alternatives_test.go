@@ -14,7 +14,7 @@ import (
 
 func TestIncomingAlternativesHistory(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"reopen", "interrupted", "body drift", "discussion drift", "mismatch"} {
+	for _, mode := range []string{"reopen", "fix", "direct", "issue", "manual", "request drift", "legacy alias", "interrupted", "body drift", "discussion drift", "mismatch"} {
 		t.Run(mode, func(t *testing.T) { t.Parallel(); testIncomingAlternatives(t, mode) })
 	}
 }
@@ -55,6 +55,13 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 		}
 		return nil, fmt.Errorf("unexpected %s %s", method, path)
 	})
+	manualID := tasks.ID()
+	manualPath := dir + "/request.json"
+	if mode == "manual" || mode == "request drift" {
+		if err := storage.Write(manualPath, value.Map{"origin": "user", "id": manualID, "source": "request", "instruction": "Assess this change", "skill": manualProvider}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for range 2 {
 		run := tasks.ID()
 		store, err := tasks.New(loc, repo, pr, dir)
@@ -75,6 +82,11 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 		worker := workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
 			stage := value.String(r.assessedTask["stage"])
 			stages = append(stages, stage)
+			if mode == "request drift" {
+				if err := storage.Write(manualPath, value.Map{"id": manualID}); err != nil {
+					return Outcome{}, err
+				}
+			}
 			if mode == "interrupted" {
 				return Outcome{Accepted: true}, fmt.Errorf("native provider interrupted")
 			}
@@ -111,6 +123,20 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 		})
 		e.Worker = &ManagedWorker{Store: store, Spec: leaf.Spec, Worker: worker, Start: tasks.StartOptions{Run: run, Cycle: "one"}}
 		req := Request{ID: run, Invocation: config.Invocation{Skill: incomingOwner, Required: true, Options: value.Map{"tasks": []any{}, "finalizers": []any{}, "simplification": value.Map{"enabled": false}}}}
+		switch mode {
+		case "fix":
+			req.Invocation.Skill = fixOwner
+		case "direct":
+			req.Invocation = config.Invocation{Skill: incomingProvider, Required: true}
+		case "issue":
+			req.Invocation = config.Invocation{Skill: issueProvider, Required: true}
+		case "legacy alias":
+			req.Invocation = config.Invocation{Skill: legacyProvider, Required: true}
+		case "manual", "request drift":
+			req.ID = manualID
+			req.Invocation = config.Invocation{Skill: manualProvider, Required: true, Instructions: "Assess this change"}
+			req.Inputs = value.Map{"alternatives_request": manualPath}
+		}
 		out, err := e.Execute(ctx, req)
 		if mode == "interrupted" {
 			if err == nil || out.Complete || len(stages) != 1 {
@@ -122,8 +148,8 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 			}
 			continue
 		}
-		if mode != "reopen" {
-			want := map[string]string{"body drift": "PR changed during assessment", "discussion drift": "discussion changed during assessment", "mismatch": "mismatch_verified"}[mode]
+		if mode == "request drift" || mode == "body drift" || mode == "discussion drift" || mode == "mismatch" {
+			want := map[string]string{"request drift": "manual alternatives request changed", "body drift": "PR changed during assessment", "discussion drift": "discussion changed during assessment", "mismatch": "mismatch_verified"}[mode]
 			if err == nil || out.Complete || !strings.Contains(err.Error(), want) {
 				t.Fatal(mode, stages, err)
 			}

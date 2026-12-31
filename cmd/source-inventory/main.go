@@ -217,6 +217,7 @@ func annotate(key string, item, old, coverage value.Map, candidate bool) value.M
 	}
 	if item["kind"] == "test" {
 		item["status"] = "reference"
+		item["scope"] = "Upstream test fixture or suite retained for behavioral comparison only."
 	}
 	if !candidate {
 		if annotation := value.Obj(coverage[key]); annotation != nil {

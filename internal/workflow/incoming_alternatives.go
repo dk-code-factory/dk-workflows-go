@@ -10,11 +10,16 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/alternatives"
+	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+const issueProvider = "dk-workflows:dk-issue-alternatives"
+const legacyProvider = "dk-workflows:dk-alternatives-review"
+const manualProvider = "dk-workflows:dk-pr-review-alternatives"
+const fixOwner = "dk-workflows:dk-pr-fix"
 const incomingProvider = "dk-workflows:dk-pr-alternatives"
 const incomingOwner = "dk-workflows:dk-pr-review"
 
@@ -56,8 +61,8 @@ var incomingOutputs = map[string]string{
 
 func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Outcome, error) {
 	worker, ok := r.Engine.Worker.(*ManagedWorker)
-	if !ok || worker.Store == nil || worker.Store.Subject["pr"] != r.PR || r.PR == "" || request.incomingParent == nil || request.development != nil {
-		return Outcome{}, errors.New("dk-pr-alternatives requires the incoming review's managed PR store")
+	if !ok || worker.Store == nil || worker.Store.Subject["pr"] != r.PR || r.PR == "" || request.development != nil {
+		return Outcome{}, errors.New("dk-pr-alternatives requires the incoming review's managed PR store or a managed PR alternatives assignment")
 	}
 	ctx = tasks.WithAssessedController(tasks.WithTaskPolicy(ctx, r.Engine.Config, r.Directory), alternatives.Controller{})
 	if err := worker.Store.Initialize(ctx); err != nil {
@@ -86,7 +91,15 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 	} else if err := storage.Atomic(path, data); err != nil {
 		return Outcome{}, err
 	}
+	manual := ""
+	var original []byte
 	check := func(ctx context.Context) error {
+		if manual != "" {
+			current, err := os.ReadFile(manual)
+			if err != nil || !bytes.Equal(current, original) {
+				return errors.New("manual alternatives request changed")
+			}
+		}
 		current, err := r.pull(ctx)
 		if err != nil {
 			return err
@@ -101,6 +114,32 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 		return nil
 	}
 	owner := request.incomingParent
+	if owner == nil {
+		if request.policyRoot != request.ID || !value.Text(request.ID) {
+			return Outcome{}, errors.New("standalone alternatives require the original user request")
+		}
+		consumer := incomingOwner
+		if request.Invocation.Skill == issueProvider || request.Invocation.Skill == legacyProvider {
+			consumer = fixOwner
+		}
+		owner = &config.Invocation{Skill: consumer, Options: value.Map{"alternatives": value.Map{"enabled": true}}, Instructions: request.Invocation.Instructions}
+		if request.Invocation.Skill == manualProvider {
+			manual = value.String(request.Inputs["alternatives_request"])
+			original, err = os.ReadFile(manual)
+			if err != nil {
+				return Outcome{}, err
+			}
+			artifact, err := value.Object(original)
+			if err != nil || artifact["id"] != request.ID || artifact["instruction"] != request.Invocation.Instructions {
+				return Outcome{}, errors.New("manual alternatives require matching original request ID and instruction")
+			}
+		}
+	}
+	consumer := owner.Skill
+	_, provider, err := tasks.AssessedIdentity(consumer, "assessment", "")
+	if err != nil {
+		return Outcome{}, err
+	}
 	local := value.Map{}
 	overrides := value.Obj(owner.Options["alternatives"])
 	if v, ok := overrides["scoring"]; ok {
@@ -109,29 +148,40 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 	if v, ok := overrides["auto_pick"]; ok {
 		local["selection"] = v
 	}
-	settings, err := r.Engine.Config.Effective(incomingProvider, r.Repository, r.Engine.Upstream, local)
+	if request.Invocation.Skill == provider {
+		local = value.Merge(local, request.Invocation.Options)
+	}
+	settings, err := r.Engine.Config.Effective(provider, r.Repository, r.Engine.Upstream, local)
 	if err != nil {
 		return Outcome{}, err
 	}
 	controller := alternatives.Controller{}
+	governing := func() (value.Map, error) {
+		if manual != "" {
+			return alternatives.RequestedPlan(ctx, worker.Store, consumer, manual)
+		}
+		return controller.Governing(ctx, worker.Store, consumer)
+	}
 	attempted := map[string]bool{}
 	for {
 		if err := check(ctx); err != nil {
 			return Outcome{}, err
 		}
-		plan, err := controller.Governing(ctx, worker.Store, incomingOwner)
+		plan, err := governing()
 		if err != nil {
 			return Outcome{}, err
 		}
-		history, err := worker.Store.AlternativeHistory("", incomingOwner)
+		history, err := worker.Store.AlternativeHistory("", consumer)
 		if err != nil {
 			return Outcome{}, err
 		}
 		var snapshot value.Map
-		if value.Obj(history["route"])["kind"] == "alternatives" {
-			snapshot, err = worker.Store.LegacyAlternativeStages(incomingOwner)
+		if manual != "" {
+			snapshot, err = worker.Store.RequestedStages(ctx, consumer, manual)
+		} else if value.Obj(history["route"])["kind"] == "alternatives" {
+			snapshot, err = worker.Store.LegacyAlternativeStages(consumer)
 		} else {
-			snapshot, err = worker.Store.AssessedStages(incomingOwner)
+			snapshot, err = worker.Store.AssessedStages(consumer)
 		}
 		if err != nil {
 			return Outcome{}, err
@@ -147,7 +197,7 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 			if err != nil || !value.Equal(fresh.Report, feedback.Report) {
 				return Outcome{}, errors.Join(err, errors.New("discussion changed during assessment"))
 			}
-			freshPlan, err := controller.Governing(ctx, worker.Store, incomingOwner)
+			freshPlan, err := governing()
 			if err != nil || !value.Equal(plan, freshPlan) || len(value.List(plan["governing_evidence"])) == 0 {
 				return Outcome{}, errors.Join(err, errors.New("alternatives changed before reviewer handoff"))
 			}
@@ -167,11 +217,11 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 				}
 			}
 		}
-		if (!recovery && plan["outcome"] != "review_required") || item["kind"] != "assessed-alternatives" || item["skill"] != incomingOwner {
+		if (!recovery && plan["outcome"] != "review_required") || item["kind"] != "assessed-alternatives" || item["skill"] != consumer {
 			return Outcome{ID: request.ID, Report: value.Map{"alternatives": plan}}, fmt.Errorf("dk-pr-alternatives requires %s at %s", plan["outcome"], plan["stage"])
 		}
 		stage := value.String(item["stage"])
-		task, _, err := tasks.AssessedIdentity(incomingOwner, stage, value.String(item["decision"]))
+		task, _, err := tasks.AssessedIdentity(consumer, stage, value.String(item["decision"]))
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -180,13 +230,19 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 		}
 		attempted[task] = true
 		item["options"] = owner.Options
+		if request.Invocation.Skill == provider && len(request.Invocation.Options) > 0 {
+			item["alternatives_options"] = request.Invocation.Options
+		}
 		if r.Engine.Upstream != "" {
 			item["upstream"] = r.Engine.Upstream
 		}
 		d := value.Obj(item["definition"])
 		d["git"] = value.Map{"checkout": r.Directory, "head": pin.Head, "base": pin.Base, "target": pin.BaseTip}
 		d["inputs"] = value.Map{"alternatives_current_pr": path}
-		behavior, err := r.Engine.Config.Behavior(incomingProvider, stage, r.Repository, r.Engine.Upstream, request.Invocation.Behavior, request.Invocation.Options)
+		if manual != "" && stage != "assessment" {
+			value.Obj(d["inputs"])["alternatives_request"] = manual
+		}
+		behavior, err := r.Engine.Config.Behavior(provider, stage, r.Repository, r.Engine.Upstream, request.Invocation.Behavior, request.Invocation.Options)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -194,7 +250,7 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 		child.assessedTask = item
 		child.assessedCheck = check
 		child = child.withControllerEvidence("review_context", value.Map{"prior": prior, "decision": item["decision"], "pr": metadata, "feedback": feedback.Report, "instructions": owner.Instructions, "stage": stage, "behavior": behavior.Fingerprint, "policy": settings.Options})
-		out, err := r.Engine.execute(ctx, child, []string{incomingOwner, incomingProvider})
+		out, err := r.Engine.execute(ctx, child, []string{consumer, provider})
 		if err != nil || !outcomeSatisfied(out) || len(out.NativeEvidence) == 0 {
 			return out, errors.Join(err, fmt.Errorf("dk-pr-alternatives %s lacks accepted native evidence", stage))
 		}

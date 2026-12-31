@@ -1586,6 +1586,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_ci_classification.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "779334eca984da25ea1c8e4c0e9051ed05abe4406ef470f5261359f6031c668a",
       "status": "reference",
       "symbols": [
@@ -1647,6 +1648,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_ci_exceptions.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "eb9e53f702ee7ca5b3f4c33a73dae41be7aab958f8a4fa4e7a0b51f8ad960537",
       "status": "reference",
       "symbols": [
@@ -1675,6 +1677,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_ci_observation.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "0f62f4ab45b3212eaed7fc410b9c49d6b48d6de7c6efc63313dc1f754badc0e0",
       "status": "reference",
       "symbols": [
@@ -1687,6 +1690,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_ci_retry.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "857a5fc58359761a98c2ea54473673762961e461efefec58c867dc2621d441e6",
       "status": "reference",
       "symbols": [
@@ -1721,6 +1725,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_ci_wait.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "376d1f476080fcd82823d6412c701804e3c5d9f24b4fd2f71c1cf0d9a2f46471",
       "status": "reference",
       "symbols": [
@@ -1731,6 +1736,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_commit_message_lines.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "ae886c495ad1c0032f2e4e8274a0f9691c3bfd69a2a86209b5b7ae3508e6a719",
       "status": "reference",
       "symbols": [
@@ -1741,6 +1747,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_flaky_tests.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "82ab6b4bbd6156f1fdc45449af1b601b895c2ceb5f1fcefef7fe4453b947e9df",
       "status": "reference",
       "symbols": [
@@ -1792,6 +1799,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_pr_flakes.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "a54e2577394bb365cb574373164ee7415699a0fd82574941eec30ddae8720e3d",
       "status": "reference",
       "symbols": [
@@ -1821,6 +1829,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_pr_identity.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "c7ed17a51b1f9d7c3d0347d8be7d949551c7e51076a8927f9b39ebaf43cdf6ae",
       "status": "reference",
       "symbols": [
@@ -1841,6 +1850,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_pr_partition_policy.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "1411df4156e747e1c54b2119fde5406511b04782e9b0b8984c6b3a226e746986",
       "status": "reference",
       "symbols": [
@@ -1859,6 +1869,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_pr_size.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "cc65480ef2b9dbee58c1948d2d84c47f6d965b76cba79fa1639e04ad94c7750f",
       "status": "reference",
       "symbols": [
@@ -1876,6 +1887,7 @@
     {
       "kind": "test",
       "path": "runtime/shared/tests/test_repository_scope.py",
+      "scope": "Upstream test fixture or suite retained for behavioral comparison only.",
       "source_sha256": "ab0ff29e3d223583193d8fcff22568f513a78a82cb546caf49f2eb9129dfcaf8",
       "status": "reference",
       "symbols": [
@@ -2552,13 +2564,16 @@
       "acceptanceTests": [
         "internal/alternatives.TestManagedWholeProblem",
         "internal/alternatives.TestLegacyPlan",
-        "internal/alternatives.TestImpactPlan"
+        "internal/alternatives.TestImpactPlan",
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "defaults": "codex/skills/dk-alternatives-review/config.json",
       "goImplementation": [
         "internal/tasks/legacy_alternatives.go",
         "internal/alternatives/legacy.go",
-        "internal/alternatives/impact.go"
+        "internal/alternatives/impact.go",
+        "internal/workflow/incoming_alternatives.go"
       ],
       "issue": 257,
       "scope": "Retained whole-problem comparisons, impact, alignment and handoff. Managed native stages pin original revisions and enforce independent mismatch verification.",
@@ -2569,7 +2584,8 @@
     {
       "acceptanceTests": [
         "internal/tasks.TestProseHandoff",
-        "internal/tasks.TestProseFinalizerSelection"
+        "internal/tasks.TestProseFinalizerSelection",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-asd-ste100/config.json",
       "goImplementation": [
@@ -2584,7 +2600,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestCIRepairCodexUsesExactLogTailAndRetainsRawDiagnosis"
+        "internal/workflow.TestCIRepairCodexUsesExactLogTailAndRetainsRawDiagnosis",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-ci/config.json",
       "goImplementation": [
@@ -2598,7 +2615,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview"
+        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-ci-approve/config.json",
       "goImplementation": [
@@ -2612,7 +2630,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt"
+        "internal/workflow.TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-ci-flakes/config.json",
       "goImplementation": [
@@ -2630,7 +2649,8 @@
         "internal/config.TestSimplificationCall",
         "internal/workflow.TestCustomSimplificationReviewerHasAControllerAssignedRole",
         "internal/workflow.TestMergeReviewRetainsCleanIndependentVerification",
-        "internal/workflow.TestLifecyclePreflightUsesActualSimplificationGroupsBeforeBoundaryWork"
+        "internal/workflow.TestLifecyclePreflightUsesActualSimplificationGroupsBeforeBoundaryWork",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-code-simplify/config.json",
       "goImplementation": [
@@ -2648,7 +2668,8 @@
     {
       "acceptanceTests": [
         "internal/gitstate.TestMessageLengthUsesCodepointsAndOriginalLineNumbers",
-        "internal/workflow.TestCommitPolicyProvider"
+        "internal/workflow.TestCommitPolicyProvider",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-commit-message/config.json",
       "goImplementation": [
@@ -2666,7 +2687,8 @@
       "acceptanceTests": [
         "internal/workflow.TestCommitControllerConfiguredGroupsAndAllOwnedKinds",
         "internal/workflow.TestCommitControllerSeparatelyAuthorizedRewriteActualGit",
-        "internal/workflow.TestCommitControllerAssociatedPRRewriteAndExternalMovement"
+        "internal/workflow.TestCommitControllerAssociatedPRRewriteAndExternalMovement",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-commit-split/config.json",
       "goImplementation": [
@@ -2694,7 +2716,8 @@
         "internal/config.TestConfigurationUpstreamDecisionVisibility",
         "internal/workflow.TestConfigurationConflictReview",
         "internal/config.TestUpgradeScopedPreferences",
-        "internal/config.TestPreferenceBatchScopeAndRevision"
+        "internal/config.TestPreferenceBatchScopeAndRevision",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-config/config.json",
       "goImplementation": [
@@ -2716,7 +2739,8 @@
         "internal/gitstate.TestIssueTemplateAtCommit",
         "internal/issues.TestIssueCreateReconciliation",
         "internal/issues.TestIssueUpdateAndVersion",
-        "internal/plugin.TestDevelopmentIssueAdmissionUsesExactSourceAndRejectsConflicts"
+        "internal/plugin.TestDevelopmentIssueAdmissionUsesExactSourceAndRejectsConflicts",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-issue/config.json",
       "goImplementation": [
@@ -2734,13 +2758,16 @@
     {
       "acceptanceTests": [
         "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
-        "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart"
+        "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart",
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "defaults": "codex/skills/dk-issue-alternatives/config.json",
       "goImplementation": [
         "internal/alternatives",
         "internal/plugin/develop.go",
-        "internal/workflow/develop.go"
+        "internal/workflow/develop.go",
+        "internal/workflow/incoming_alternatives.go"
       ],
       "issue": 257,
       "scope": "Pre-PR managed purpose assessment, alternatives comparison, scoring and sourced selection; original native results and scoped answers survive restart. The wider PR architecture and legacy history contracts remain partial.",
@@ -2751,7 +2778,8 @@
     {
       "acceptanceTests": [
         "internal/tasks.TestProseHandoff",
-        "internal/tasks.TestProseFinalizerSelection"
+        "internal/tasks.TestProseFinalizerSelection",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-plain-english/config.json",
       "goImplementation": [
@@ -2768,7 +2796,8 @@
       "acceptanceTests": [
         "internal/alternatives.TestPendingAssessedChoice",
         "internal/alternatives.TestManagedAssessedStages",
-        "internal/workflow.TestIncomingAlternativesHistory"
+        "internal/workflow.TestIncomingAlternativesHistory",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-alternatives/config.json",
       "goImplementation": [
@@ -2787,7 +2816,8 @@
       "acceptanceTests": [
         "internal/workflow.TestApproverDiscovery",
         "internal/workflow.TestApproverOverride",
-        "internal/github.TestRequestedReviewersPages"
+        "internal/github.TestRequestedReviewersPages",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-approvers/config.json",
       "goImplementation": [
@@ -2808,7 +2838,8 @@
         "internal/decisions.TestDiscoveryBindsLocalQuestionReferenceToPersistedDecision",
         "internal/decisions.TestVerifyAndReconcileRetainOneConflictWithoutSettlingIt",
         "internal/decisions.TestUserResolutionInvalidatesOnGoverningEvidenceChange",
-        "internal/decisions.TestReconciliationReverifiesItsNewSupersession"
+        "internal/decisions.TestReconciliationReverifiesItsNewSupersession",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-decisions/config.json",
       "goImplementation": [
@@ -2828,7 +2859,8 @@
         "internal/gitstate.TestDescriptionEvidence",
         "internal/workflow.TestDescriptionDraft",
         "internal/workflow.TestStandalonePublicationRetainsLostEdit",
-        "internal/workflow.TestFeedbackFinalizersPreserveExternalDescriptionSections"
+        "internal/workflow.TestFeedbackFinalizersPreserveExternalDescriptionSections",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-description/config.json",
       "goImplementation": [
@@ -2845,7 +2877,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestFeedbackCoordinatorRetainsActionableFindingsForRepair"
+        "internal/workflow.TestFeedbackCoordinatorRetainsActionableFindingsForRepair",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-feedback-address/config.json",
       "goImplementation": [
@@ -2860,7 +2893,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestFeedbackRejectsLifecycleChangesDuringPagination"
+        "internal/workflow.TestFeedbackRejectsLifecycleChangesDuringPagination",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-feedback-read/config.json",
       "goImplementation": [
@@ -2876,7 +2910,8 @@
       "acceptanceTests": [
         "internal/workflow.TestFeedbackPayloadBoundToVerifiedSource",
         "internal/workflow.TestFeedbackReplyAttribution",
-        "internal/workflow.TestFeedbackFinalizersSeparateSiblingReplies"
+        "internal/workflow.TestFeedbackFinalizersSeparateSiblingReplies",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-feedback-reply/config.json",
       "goImplementation": [
@@ -2891,7 +2926,9 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestFixCyclesHistoricalFindingsRepairAndResume"
+        "internal/workflow.TestFixCyclesHistoricalFindingsRepairAndResume",
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestDefaultFixPlan"
       ],
       "defaults": "codex/skills/dk-pr-fix/config.json",
       "goImplementation": [
@@ -2900,14 +2937,15 @@
         "internal/workflow/ci_repair.go"
       ],
       "issue": 267,
-      "scope": "Configured managed fix cycles, scoped feedback, selected finalizers, local validation before repair publication and exact-head CI push–wait–repair. Complete selected iterations require current review and validation. Unported default-plan stages remain.",
+      "scope": "Configured managed fix cycles, scoped feedback, selected finalizers, local validation before repair publication and exact-head CI push–wait–repair. Complete selected iterations require current review and validation. Default fix ordering includes the managed alternatives prefix and simplification.",
       "skill": "dk-workflows:dk-pr-fix",
       "source_sha256": "15104046c0261479fdb3f967d77b88c800081a8fec87d81306736625c95fb15d",
       "status": "partial"
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration"
+        "internal/workflow.TestDevelopmentDraftExposedPluginStartsAndResumesSameIteration",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-iter/config.json",
       "goImplementation": [
@@ -2915,14 +2953,15 @@
         "internal/workflow/development_readiness.go"
       ],
       "issue": 267,
-      "scope": "Ownership and configured fix/review routing. Managed development associates the first-code draft with the original request, runs the complete selected iteration, and can verify exact-head readiness. Unported default-plan controllers remain visible at preflight.",
+      "scope": "Ownership and configured fix/review routing. Managed development associates the first-code draft with the original request, runs the complete selected iteration, and can verify exact-head readiness. Both default routes have offline compatibility checks.",
       "skill": "dk-workflows:dk-pr-iter",
       "source_sha256": "1dab4ee85b77969c519bad4eaa4d948e8ecb71ed496a4d683fce9d8ece194530",
       "status": "partial"
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestStandalonePublicationRetainsLostEdit"
+        "internal/workflow.TestStandalonePublicationRetainsLostEdit",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-publish/config.json",
       "goImplementation": [
@@ -2943,7 +2982,8 @@
         "internal/workflow.TestIncomingAlternativesHistory",
         "internal/workflow.TestIncomingExternalConflict",
         "internal/workflow.TestIncomingHandoff",
-        "internal/workflow.TestIncomingDefaultPlan"
+        "internal/workflow.TestIncomingDefaultPlan",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-review/config.json",
       "goImplementation": [
@@ -2961,12 +3001,15 @@
     },
     {
       "acceptanceTests": [
-        "internal/alternatives.TestManagedAssessedStages"
+        "internal/alternatives.TestManagedAssessedStages",
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "defaults": "codex/skills/dk-pr-review-alternatives/config.json",
       "goImplementation": [
         "internal/tasks/assessed_request.go",
-        "internal/alternatives/assessed_plan.go"
+        "internal/alternatives/assessed_plan.go",
+        "internal/workflow/incoming_alternatives.go"
       ],
       "issue": 257,
       "scope": "Direct user comparison requests, restart, replay guards and unchanged shared purpose. Scoped refresh retains unchanged comparisons and checks changed siblings.",
@@ -2979,7 +3022,8 @@
         "internal/publication.TestReviewReconciliationKeepsVerifiedReceiptIdentity",
         "internal/publication.TestApprovalLostResponse",
         "internal/workflow.TestIncomingReviewActions",
-        "internal/workflow.TestIncomingReviewLostResponse"
+        "internal/workflow.TestIncomingReviewLostResponse",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-review-post/config.json",
       "goImplementation": [
@@ -2996,7 +3040,8 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestReviewerRunPhasesAndDependencies",
-        "internal/workflow.TestIncomingExternalConflict"
+        "internal/workflow.TestIncomingExternalConflict",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-reviewers-run/config.json",
       "goImplementation": [
@@ -3012,7 +3057,8 @@
       "acceptanceTests": [
         "internal/gitstate.TestPartitionTree",
         "internal/workflow.TestPartitionPolicy",
-        "internal/workflow.TestPartitionPublication"
+        "internal/workflow.TestPartitionPublication",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-pr-split/config.json",
       "goImplementation": [
@@ -3031,7 +3077,8 @@
         "internal/preferences.TestCatalogRevisionsReuseAndConditions",
         "internal/workflow.TestNativeConfigurationProposals",
         "internal/preferences.TestPreferenceInspection",
-        "internal/workflow.TestPreferenceConflictReview"
+        "internal/workflow.TestPreferenceConflictReview",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-preferences/config.json",
       "goImplementation": [
@@ -3048,7 +3095,8 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestSetupNativeDeliveryAndAcceptanceFreshness"
+        "internal/workflow.TestSetupNativeDeliveryAndAcceptanceFreshness",
+        "internal/workflow.TestBundledCompatibility"
       ],
       "defaults": "codex/skills/dk-repo-onboard/config.json",
       "goImplementation": [
