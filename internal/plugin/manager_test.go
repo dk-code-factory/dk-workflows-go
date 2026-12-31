@@ -815,3 +815,25 @@ func TestInitialAssociationSaveFailureKeepsPreviousRecord(t *testing.T) {
 		t.Fatal("retained result aliases the mutable handoff", snapshot)
 	}
 }
+
+func TestNaturalConfigurationAdmission(t *testing.T) {
+	t.Parallel()
+	for _, skill := range []string{"dk-workflows-go:dk-config", "dk-workflows:dk-preferences"} {
+		in := inputFixture(t)
+		in.Skill = skill
+		in.Inputs = nil
+		got, err := normalize(in)
+		if err != nil || got.Inputs["action"] != "request" || got.Request != in.Request {
+			t.Fatal(got, err)
+		}
+		in.Inputs = value.Map{"admission": value.Map{"id": "untrusted"}}
+		if _, err = normalize(in); err == nil {
+			t.Fatal("implicit admission accepted")
+		}
+		in.Inputs = value.Map{"action": "inspect"}
+		got, err = normalize(in)
+		if err != nil || got.Inputs["action"] != "inspect" {
+			t.Fatal(got, err)
+		}
+	}
+}

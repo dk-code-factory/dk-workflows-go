@@ -249,3 +249,20 @@ the named original request in the upstream configuration session before
 resuming. A newer layout, conflicting upgrade owners, or missing lock for
 upstream history requires restoring compatible state. Keep the original
 requests and receipts. Go does not execute future layout migrations.
+
+## Natural-language inspection and proposals
+
+With MCP, send the original request to `start_workflow` for
+`dk-workflows:dk-config` or `dk-workflows:dk-preferences` without an action.
+For CLI `run`, set `inputs.action` to `request`. A known configuration target
+such as `inputs.skill = "dk-workflows:dk-ci"` skips target selection.
+Otherwise a native worker selects a bundled skill from the catalog. Go resolves
+the effective settings and sources, or the visible preference catalog, before
+the read-only native assessment. The assessment has no execution tools.
+
+An inspection returns the scoped evidence and summary. A clarification or
+proposed change remains incomplete with `applied: false`. Go prepares a
+schema-checked, revision-bound `admission` for skill options or a preference
+`proposal`. Use the original request and exact operation for structured
+admission or preference commit. These proposals do not authorize changes.
+Automatic application and multi-domain conflict resolution remain open.

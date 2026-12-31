@@ -201,7 +201,12 @@ func normalize(in Input) (Input, error) {
 		in.Inputs = value.Map{}
 	}
 	if in.Request != "" && (in.Skill == "dk-workflows:dk-config" || in.Skill == "dk-workflows:dk-preferences") && in.Inputs["action"] == nil {
-		return in, errors.New("this deterministic entry requires structured inputs.action; natural-language configuration admission is not yet ported")
+		for k := range in.Inputs {
+			if k != "skill" || in.Skill != "dk-workflows:dk-config" || !value.Text(in.Inputs[k]) {
+				return in, errors.New("configuration requests accept only an optional target skill without a structured action")
+			}
+		}
+		in.Inputs["action"] = "request"
 	}
 	if err := normalizeDevelopment(&in); err != nil {
 		return in, err

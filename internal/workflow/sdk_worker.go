@@ -447,7 +447,10 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		}
 	}
 	var tools []agents.Tool
-	if w.ToolsContext != nil {
+	if request.configurationOnly {
+		// The controller supplies a scoped snapshot. Configuration workers
+		// have no repository, integration, validation or publication tools.
+	} else if w.ToolsContext != nil {
 		tools, e = w.ToolsContext(ctx, request)
 		if e != nil {
 			return agents.AgentConfig{}, "", e

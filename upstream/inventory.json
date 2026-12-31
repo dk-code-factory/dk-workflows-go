@@ -283,15 +283,18 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart"
+        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart",
+        "internal/workflow.TestNativeConfigurationProposals",
+        "internal/workflow.TestConfigurationInspectionRetainsNativeReceipt"
       ],
       "goImplementation": [
-        "internal/config/admission.go"
+        "internal/config/admission.go",
+        "internal/workflow/configuration_request.go"
       ],
       "issue": 255,
       "kind": "runtime",
       "path": "runtime/config_requests.py",
-      "scope": "Structured configuration admission and history. Natural language intake remains open.",
+      "scope": "Native inspection and typed option proposals with structured admission and history. Automatic application and multi-domain conflict resolution remain open.",
       "source_sha256": "3092387b611d92ca5f2eb8776d889bb54ccc2df548b0f9d96cf290b3090ad442",
       "status": "partial",
       "symbols": [
@@ -1974,15 +1977,18 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart"
+        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart",
+        "internal/workflow.TestNativeConfigurationProposals",
+        "internal/workflow.TestConfigurationInspectionRetainsNativeReceipt"
       ],
       "goImplementation": [
-        "internal/config/admission.go"
+        "internal/config/admission.go",
+        "internal/workflow/configuration_request.go"
       ],
       "issue": 255,
       "kind": "entrypoint",
       "path": "scripts/config_requests.py",
-      "scope": "Structured configuration admission and history. Natural language intake remains open.",
+      "scope": "Native inspection and typed option proposals with structured admission and history. Automatic application and multi-domain conflict resolution remain open.",
       "source_sha256": "eea81c579a6bb7f3c2c706c127cbaefd3ecce544a0db1e945060b281ed48be9b",
       "status": "partial",
       "symbols": [
@@ -2276,14 +2282,17 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart"
+        "internal/config.TestConfigurationAdmissionPrecedenceHistoryAndRestart",
+        "internal/workflow.TestNativeConfigurationProposals",
+        "internal/workflow.TestConfigurationInspectionRetainsNativeReceipt"
       ],
       "defaults": "codex/skills/dk-config/config.json",
       "goImplementation": [
-        "internal/config/admission.go"
+        "internal/config/admission.go",
+        "internal/workflow/configuration_request.go"
       ],
       "issue": 255,
-      "scope": "Configuration inspection, native prompt resolution, and structured source-bound settings admission with history and recovery. Natural-language extraction and automatic legacy migration remain unavailable.",
+      "scope": "Native inspection and typed option proposals with structured admission and history. Automatic application and multi-domain conflict resolution remain open.",
       "skill": "dk-workflows:dk-config",
       "source_sha256": "991654042ce3091fc019e5925874e5090a39c88631ccc6da094720bda44aabb8",
       "status": "partial"
@@ -2512,11 +2521,13 @@
     },
     {
       "acceptanceTests": [
-        "internal/preferences.TestCatalogRevisionsReuseAndConditions"
+        "internal/preferences.TestCatalogRevisionsReuseAndConditions",
+        "internal/workflow.TestNativeConfigurationProposals"
       ],
       "defaults": "codex/skills/dk-preferences/config.json",
       "goImplementation": [
-        "internal/preferences/preferences.go"
+        "internal/preferences/preferences.go",
+        "internal/workflow/configuration_request.go"
       ],
       "issue": 266,
       "scope": "Deterministic catalog/selector/handoff/proposal/CAS commit operations. Semantic admission remains.",

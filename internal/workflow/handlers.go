@@ -515,6 +515,9 @@ func (r *Runtime) configuration(ctx context.Context, request Request) (Outcome, 
 		return out, err
 	}
 	action := value.String(request.Inputs["action"])
+	if action == "request" {
+		return r.configurationRequest(ctx, request, nil)
+	}
 	if action == "admit" || action == "history" {
 		a, err := config.DecodeAdmission(request.Inputs["admission"])
 		if err != nil {
@@ -575,6 +578,8 @@ func (r *Runtime) preference(ctx context.Context, request Request) (Outcome, err
 	s.Defaults = value.List(settings.Options["default_applies_to"])
 	var result value.Map
 	switch action := value.String(request.Inputs["action"]); action {
+	case "request":
+		return r.configurationRequest(ctx, request, &s)
 	case "", "list":
 		result, e = s.List()
 	case "resolve":
