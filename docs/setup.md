@@ -262,7 +262,7 @@ the read-only native assessment. The assessment has no execution tools.
 
 An inspection returns the scoped evidence and summary. A clarification or
 proposed change remains incomplete with `applied: false`. Go prepares a
-schema-checked, revision-bound `admission` for skill options or a preference
+schema-checked, revision-bound `admission` for skill options or one installed behavior role, or a preference
 `proposal`. Use the original request and exact operation for structured
 admission or preference commit. These proposals do not authorize changes.
 Automatic application and multi-domain conflict resolution remain open.
@@ -270,7 +270,7 @@ Automatic application and multi-domain conflict resolution remain open.
 ## Applying a reviewed settings proposal over MCP
 
 For a blocked top-level `dk-config` request, review the full `admission` in
-`result.report`, including the target scope and exact options. Inherited upstream settings
+`result.report`, including the target scope and exact options or prompt edits. Inherited upstream settings
 are read-only in this flow. Only after the
 user explicitly approves that operation, call `answer_workflow` with the run
 ID, the `question` and `governing` values from `configuration_question`,
@@ -283,3 +283,10 @@ then reconciles the admission journal. A changed scope requires a fresh
 proposal. Repeating an identical answer before resume is safe. A replacement
 answer, changed proposal or damaged receipt blocks application. Preference
 changes continue to use the structured preference commit operation.
+
+A behavior proposal changes one installed role using `override` or `append`.
+Review the proposed text before approval. A single proposal cannot change
+both role instructions and skill options. When a selected setting still
+uses a legacy alternatives name, the proposal preserves its stored spelling.
+If both names hold the same value, the edit keeps them synchronized.
+Conflicting names require clarification before any change.
