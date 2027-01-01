@@ -1385,17 +1385,21 @@
         "internal/config.TestPartitionRead",
         "internal/config.TestPartitionScopeAndHistory",
         "internal/config.TestPartitionInvalidTargets",
-        "internal/config.TestPartitionUpgrade"
+        "internal/config.TestPartitionUpgrade",
+        "internal/config.TestPartitionBinding",
+        "internal/workflow.TestPartitionPublication",
+        "internal/workflow.TestPartitionLegacyContext"
       ],
       "goImplementation": [
-        "internal/config/partition.go"
+        "internal/config/partition.go",
+        "internal/workflow/partition.go"
       ],
-      "issue": 261,
+      "issue": 412,
       "kind": "runtime",
       "path": "runtime/shared/pr_partition_policy.py",
-      "scope": "Validated current PR opt-outs, instructions, history and proposal declines.",
+      "scope": "Validated PR policy transitions, instruction provenance and full history, explicit proposal declines, stable governing fingerprint and revalidation of matching actions at publication.",
       "source_sha256": "81f467be71d8fcaf573bff1ab5275c42d93606f2d846150e7151f2b047b9dc3c",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "identity",
         "path",

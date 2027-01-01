@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
@@ -54,8 +55,29 @@ func (r *Runtime) partitionContext(ctx context.Context, opts value.Map) (value.M
 		return nil, errors.Join(err, errors.New("partition source changed"))
 	}
 	result := value.Map{"pr": r.PR, "head": p.Head, "target": p.BaseTip, "base": p.BaseRef, "base_sha": p.Base, "draft": p.Draft, "branch": p.HeadRef, "repository": p.HeadRepository, "author": p.AuthorID, "title": p.Title, "body": p.Body, "default": def, "series": series, "discussion": discussion, "added_lines": added, "threshold_reached": added >= value.Int(settings.Options["added_lines_threshold"]), "options": settings.Options, "saved": saved}
-	result["context"] = value.MustDigest(result)
+	binding := maps.Clone(result)
+	binding["saved"] = value.Map{"policy": saved["policy"], "fingerprint": saved["fingerprint"]}
+	result["context"] = value.MustDigest(binding)
 	return result, nil
+}
+
+// Earlier assessments included the complete store revision. Only accept
+// that digest when the original projection still matches byte for byte.
+func acceptPriorPartitionContext(snapshot, proposal value.Map) {
+	if proposal["context"] == snapshot["context"] || !value.Text(proposal["context"]) {
+		return
+	}
+	saved := value.Obj(snapshot["saved"])
+	prior := value.Map{"policy": saved["policy"], "declines": saved["declines"], "revision": saved["revision"], "history": saved["history"]}
+	if saved["revision"] == "absent" {
+		prior["history"] = nil
+	}
+	original := maps.Clone(snapshot)
+	original["saved"] = prior
+	delete(original, "context")
+	if proposal["context"] == value.MustDigest(original) {
+		snapshot["context"] = proposal["context"]
+	}
 }
 
 func partitionMode(snapshot, proposal value.Map) (string, error) {
@@ -101,6 +123,7 @@ func (r *Runtime) Partition(ctx context.Context, opts, proposal value.Map) (valu
 	if len(proposal) == 0 {
 		return snapshot, nil
 	}
+	acceptPriorPartitionContext(snapshot, proposal)
 	mode, err := partitionMode(snapshot, proposal)
 	if err != nil {
 		return nil, err
@@ -153,6 +176,7 @@ func (r *Runtime) PreparePartition(ctx context.Context, opts, input value.Map) (
 	if err != nil {
 		return nil, err
 	}
+	acceptPriorPartitionContext(snapshot, input)
 	mode, err := partitionMode(snapshot, input)
 	if err != nil || mode == "retain" {
 		return nil, errors.Join(err, errors.New("enabled split required"))

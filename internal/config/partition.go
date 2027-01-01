@@ -139,11 +139,20 @@ func projectPartition(op value.Map, pr string, raw []byte) ([]byte, error) {
 		return append(data, '\n'), err
 	}
 	history := value.List(saved["history"])
-	source, ok := op["source"]
-	if !ok {
-		source = op["reason"]
+	reason, supplied := op["reason"]
+	source := op["source"]
+	if op["action"] == "instructions" {
+		if !supplied {
+			reason = "Use the recorded conditions to decide whether to partition."
+		}
+		if source == nil {
+			source = op["instructions"]
+		}
 	}
-	entry, err := partitionDecision(history, op["action"], op["reason"], source, op["instructions"])
+	if source == nil {
+		source = reason
+	}
+	entry, err := partitionDecision(history, op["action"], reason, source, op["instructions"])
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +170,7 @@ func projectPartition(op value.Map, pr string, raw []byte) ([]byte, error) {
 // Partition returns the validated policy, source history and declines for this
 // PR only. Omitted settings use the shipped opt-in default.
 func (l Loader) Partition(repository, upstream, pr string) (value.Map, error) {
+	pr = strings.TrimSuffix(strings.ToLower(pr), "/")
 	snapshot, err := l.DomainSnapshotForPR([]string{"pr-partition"}, repository, upstream, pr)
 	if err != nil {
 		return nil, err
@@ -171,5 +181,30 @@ func (l Loader) Partition(repository, upstream, pr string) (value.Map, error) {
 	if declines == nil {
 		declines = []any{}
 	}
-	return value.Map{"policy": partitionPolicy(saved), "declines": declines, "revision": layer["revision"], "history": saved["history"]}, nil
+	path, err := l.domainPath("pr-partition", pr)
+	if err != nil {
+		return nil, err
+	}
+	policy := partitionPolicy(saved)
+	history := value.List(saved["history"])
+	var decision, origin value.Map
+	source := "default"
+	if len(history) > 0 {
+		decision = value.Obj(history[len(history)-1])
+		source = "pr"
+	} else {
+		history = []any{}
+	}
+	if policy["instructions"] != nil {
+		for i := len(history) - 1; i >= 0; i-- {
+			row := value.Obj(history[i])
+			if row["action"] == "instructions" && value.Obj(row["policy"])["instructions"] == policy["instructions"] {
+				origin = value.Map{"revision": row["revision"], "id": row["id"], "reason": row["reason"], "source": row["source"]}
+				break
+			}
+		}
+	}
+	// Declines are scoped to an individual candidate, independently of policy.
+	fingerprint := value.MustDigest(value.Map{"pr_url": pr, "policy": policy, "decision": decision["id"]})
+	return value.Map{"pr_url": pr, "policy": policy, "enabled": policy["enabled"], "instructions": policy["instructions"], "instructions_source": origin, "configured": decision != nil, "source": source, "file": path, "decision": decision, "declines": declines, "revision": layer["revision"], "history": history, "fingerprint": fingerprint}, nil
 }

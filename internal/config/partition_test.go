@@ -156,3 +156,44 @@ func TestPartitionDecline(t *testing.T) {
 		t.Fatal("unsourced decline accepted")
 	}
 }
+
+func TestPartitionBinding(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	const repo = "github.com/o/r"
+	const pr = "https://github.com/o/r/pull/7"
+	apply := func(action string, fields value.Map) value.Map {
+		t.Helper()
+		op := value.Merge(value.Map{"domain": "pr-partition", "scope": "pr", "action": action}, fields)
+		a, err := l.PrepareBatchForPR("test-"+action, "Set partition preference", repo, "", pr, []any{op})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = l.Admit(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+		report, err := l.Partition(repo, "", "https://github.com/O/R/pull/7/")
+		if err != nil || report["pr_url"] != pr {
+			t.Fatal(report, err)
+		}
+		return report
+	}
+	set := apply("instructions", value.Map{"instructions": "Keep the tests with the implementation."})
+	origin := value.Obj(set["instructions_source"])
+	if origin["source"] != set["instructions"] || origin["id"] != value.Obj(set["decision"])["id"] {
+		t.Fatal(set)
+	}
+	off := apply("disable", value.Map{"reason": "Postpone"})
+	on := apply("enable", value.Map{"reason": "Resume"})
+	if on["fingerprint"] == off["fingerprint"] || on["fingerprint"] == set["fingerprint"] || !value.Equal(on["instructions_source"], origin) {
+		t.Fatal(on)
+	}
+	declined := apply("decline", value.Map{"reason": "Keep this change", "source": "operator", "behavior": "split_related", "action_id": "candidate"})
+	if declined["fingerprint"] != on["fingerprint"] || declined["revision"] == on["revision"] {
+		t.Fatal(declined)
+	}
+	cleared := apply("clear-instructions", value.Map{"reason": "No conditions"})
+	if cleared["instructions"] != nil || value.Obj(cleared["instructions_source"]) != nil || len(value.List(cleared["declines"])) != 1 {
+		t.Fatal(cleared)
+	}
+}
