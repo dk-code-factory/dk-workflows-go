@@ -31,7 +31,13 @@ and assignees must exist in the repository.
 
 When multiple templates exist, select a committed repository-relative
 `template` in invocation options. With no template, the author uses the
-configured fallback sections. To inspect the source or draft manually,
+configured fallback sections. The draft context includes the bundled
+[issue field guide](../upstream/runtime/dk-issue/references/field-schema.md).
+Repository templates and maintainer conventions take precedence. Changes
+to the guide invalidate unsubmitted drafts. Reconcile uncertain writes
+using their original operation before preparing another change.
+
+To inspect the source or draft manually,
 use `dk-workflows issue context --repository github.com/o/r --input selector.json`.
 The selector file holds just the issue object. Use the same checkout,
 repository and invocation options (`--options`) at preparation.
