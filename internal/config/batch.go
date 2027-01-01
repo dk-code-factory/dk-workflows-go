@@ -334,6 +334,12 @@ func (l Loader) applyBatch(ctx context.Context, a Admission, history string, rev
 					return nil, err
 				}
 				before = append(before, value.Map{"changes": changes})
+			} else if skillDomainEdit(step.domain) {
+				changes, err := skillChanges(step.op, value.Obj(old))
+				if err != nil {
+					return nil, err
+				}
+				before = append(before, value.Map{"changes": changes})
 			} else if step.domain == "workflow" && step.op["action"] == "set" {
 				// The retained changes already include all affected preimages.
 				before = append(before, value.Map{"present": current != nil})
