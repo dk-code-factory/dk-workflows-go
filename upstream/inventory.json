@@ -1172,15 +1172,17 @@
     },
     {
       "acceptanceTests": [
-        "internal/diagnostics.TestRecoveryPrivacy"
+        "internal/diagnostics.TestRecoveryPrivacy",
+        "internal/diagnostics.TestBoundDiagnostics"
       ],
       "goImplementation": [
-        "internal/diagnostics/recovery.go"
+        "internal/diagnostics/recovery.go",
+        "internal/diagnostics/cli.go"
       ],
-      "issue": 264,
+      "issue": 426,
       "kind": "runtime",
       "path": "runtime/shared/diagnostics.py",
-      "scope": "Typed private recovery guidance and conservative unknown outcomes on reporting failures. Legacy command errors keep their existing interface.",
+      "scope": "Typed action envelopes and optional structured CLI failures. Publication preparation distinguishes read failures and invalid input. Raw subprocess output is intentionally excluded. Other controllers retain conservative unknown outcomes.",
       "source_sha256": "310632258f549eca2da39413b8619912ae6752d06528af6e3e9fb027b35e75e6",
       "status": "partial",
       "symbols": [
@@ -1530,16 +1532,20 @@
     {
       "acceptanceTests": [
         "internal/diagnostics.TestRecoveryPrivacy",
-        "internal/publication.TestPrivateRecoveryReport"
+        "internal/publication.TestPrivateRecoveryReport",
+        "internal/diagnostics.TestBoundDiagnostics",
+        "internal/config.TestConfigurationDiagnostic"
       ],
       "goImplementation": [
         "internal/diagnostics/recovery.go",
-        "internal/publication/recovery_report.go"
+        "internal/publication/recovery_report.go",
+        "internal/diagnostics/cli.go",
+        "internal/config/config.go"
       ],
-      "issue": 264,
+      "issue": 426,
       "kind": "runtime",
       "path": "runtime/shared/recovery_diagnostics.py",
-      "scope": "Read-only claim, allowance and publication recovery diagnostics without command output or report bodies. Reconciliation stays with the originating controller.",
+      "scope": "Bound errors preserve original causes, deduplicate references, and retain configuration and pending publication guidance. Native execution and request admission call sites still need typed conditions.",
       "source_sha256": "9a6edcf7a623e4a2cdd90a98841f986ac41d1801223040dda7cfe3f2c612de76",
       "status": "partial",
       "symbols": [

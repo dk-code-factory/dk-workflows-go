@@ -13,6 +13,7 @@ import (
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
 	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -96,7 +97,8 @@ func Defaults(skill string) (value.Map, error) {
 	}
 	return m, ValidateOptions(skill, m)
 }
-func ValidateOptions(skill string, m value.Map) error {
+func ValidateOptions(skill string, m value.Map) (err error) {
+	defer func() { err = diagnostics.Bind(err, "configuration_invalid") }()
 	if m == nil {
 		return errors.New("skill options must be an object")
 	}
