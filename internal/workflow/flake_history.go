@@ -22,9 +22,14 @@ type historyScan struct {
 	cached                int
 	cacheErrors           int
 	job, test             string
+	selectedJobs          map[string]bool
 	attempts, jobs        int
 	limited               bool
 	observations, missing []any
+}
+
+func (s *historyScan) includeJob(name string) bool {
+	return (s.job == "" || s.job == name) && (s.selectedJobs == nil || s.selectedJobs[name])
 }
 
 func (s *historyScan) full() bool {
@@ -52,7 +57,7 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 			return err
 		}
 		row := value.Obj(raw)
-		if s.job != "" && s.job != row["name"] {
+		if !s.includeJob(value.String(row["name"])) {
 			continue
 		}
 		matched = true
@@ -126,6 +131,9 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 // History is candidate evidence only. It never changes the issue-backed
 // registry or turns a historical result into permission to rerun a check.
 func (r *Runtime) flakeHistory(ctx context.Context, request Request, raw value.Map) (Outcome, error) {
+	return r.scanHistory(ctx, request, raw, nil)
+}
+func (r *Runtime) scanHistory(ctx context.Context, request Request, raw value.Map, jobs map[string]bool) (Outcome, error) {
 	for _, key := range []string{"workflow", "job", "test"} {
 		if v, ok := raw[key]; ok && !value.Text(v) {
 			return Outcome{}, errors.New("history filters require nonempty text")
@@ -165,7 +173,7 @@ func (r *Runtime) flakeHistory(ctx context.Context, request Request, raw value.M
 	if err != nil || resolved != cache {
 		return Outcome{}, errors.New("private history cache path required")
 	}
-	s := historyScan{collector: c, cache: cache, job: value.String(raw["job"]), test: value.String(raw["test"]), limited: limited, observations: []any{}, missing: []any{}}
+	s := historyScan{collector: c, selectedJobs: jobs, cache: cache, job: value.String(raw["job"]), test: value.String(raw["test"]), limited: limited, observations: []any{}, missing: []any{}}
 	// Reserve time to persist an honest partial report when a long history
 	// exceeds the evidence budget. Never detach from caller cancellation.
 	scanCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
@@ -192,7 +200,7 @@ scan:
 	if err := ci.Phase(ctx, "record history"); err != nil {
 		return Outcome{}, err
 	}
-	report := value.Map{"schema_version": 1, "repository": c.repository, "checked_at": c.now.Format(time.RFC3339Nano), "filters": raw, "lookback_days": days, "max_runs": limit, "runs": len(runs), "attempts": s.attempts, "cached_attempts": s.cached, "cache_write_errors": s.cacheErrors, "jobs": s.jobs, "limited": s.limited, "missing": s.missing, "observations": s.observations, "authority": false}
+	report := value.Map{"schema_version": 1, "repository": c.repository, "checked_at": c.now.Format(time.RFC3339Nano), "filters": raw, "selected_jobs": jobs, "lookback_days": days, "max_runs": limit, "runs": len(runs), "attempts": s.attempts, "cached_attempts": s.cached, "cache_write_errors": s.cacheErrors, "jobs": s.jobs, "limited": s.limited, "missing": s.missing, "observations": s.observations, "authority": false}
 	digest := value.MustDigest(report)
 	path := filepath.Join(dir, digest+".json")
 	if err := storage.Write(path, report); err != nil {

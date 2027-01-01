@@ -100,6 +100,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		sub = args[0]
 		args = args[1:]
 	}
+	if op == "ci" && sub == "flakes" {
+		return flakesCommand(ctx, args, out, diagnostics, loc)
+	}
 	if op == "ci" && sub == "wait" {
 		return waitCommand(ctx, args, out, diagnostics, loc)
 	}
@@ -1160,7 +1163,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		if sub != "evaluate" {
-			return errors.New("ci requires exceptions, wait, bridge, snapshot or evaluate")
+			return errors.New("ci requires flakes, exceptions, wait, bridge, snapshot or evaluate")
 		}
 		input, e := read(*inputPath)
 		if e != nil {
