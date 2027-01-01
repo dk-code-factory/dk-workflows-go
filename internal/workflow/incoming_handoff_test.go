@@ -13,12 +13,15 @@ import (
 
 func TestIncomingHandoff(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "confirmed", "uncertain", "unverified", "forged", "disabled", "editing", "nested", "posting", "missing", "standalone"} {
+	for _, mode := range []string{"clean", "partial", "confirmed", "uncertain", "unverified", "forged", "disabled", "editing", "nested", "posting", "missing", "standalone"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			calls := 0
 			e := reviewerEngine(t, workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
 				calls++
+				if mode == "partial" && r.Invocation.Skill == "test:second" {
+					return Outcome{ID: r.ID}, errors.New("optional unavailable")
+				}
 				report := value.Map{"complete": true, "findings": []any{}}
 				if r.Invocation.Skill == "" {
 					rows := []any{}
@@ -44,6 +47,8 @@ func TestIncomingHandoff(t *testing.T) {
 			req.Inputs = value.Map{"analysis_only": true}
 			tasks := value.List(req.Invocation.Options["tasks"])
 			switch mode {
+			case "partial":
+				value.Obj(value.Obj(tasks[0])["options"])["reviewers"] = []any{"test:first", value.Map{"skill": "test:second", "required": false}}
 			case "posting":
 				req.Inputs = value.Map{}
 			case "nested":
@@ -65,12 +70,16 @@ func TestIncomingHandoff(t *testing.T) {
 			req.Invocation.Options = value.Merge(req.Invocation.Options, value.Map{"tasks": append(tasks, postReviewSkill), "finalizers": []any{publishSkill}})
 			out, err := e.Execute(t.Context(), req)
 			switch mode {
-			case "confirmed", "uncertain", "disabled", "clean":
+			case "confirmed", "uncertain", "disabled", "clean", "partial":
 				if err != nil || !out.Complete {
 					t.Fatal(err, out)
 				}
 				post := out.Report["tasks"].([]Outcome)[2].Report
-				if mode == "clean" {
+				if mode == "partial" {
+					if calls != 3 || post["partial"] != true || len(value.List(post["confirmed"])) != 1 {
+						t.Fatal(post, calls)
+					}
+				} else if mode == "clean" {
 					if calls != 2 || post["publication"] != "no_findings" {
 						t.Fatal(post, calls)
 					}

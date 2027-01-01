@@ -188,7 +188,10 @@ Recent, resolved and already covered requests are excluded.
 
 If optional coverage is incomplete or any disposition remains uncertain,
 the review uses COMMENT and omits the general summary. Missing required
-coverage blocks delivery. Approval and merge are separate actions.
+coverage blocks delivery. A successful reviewer group can contain an
+optional omission. The private posting result records this as `partial`
+even when the remaining reviewers reported no findings. Approval and
+merge are separate actions.
 
 A successful thread reply changes the discussion. Refresh before any
 remaining delivery. Resume the original run after an uncertain response

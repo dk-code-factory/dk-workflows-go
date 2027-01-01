@@ -33,6 +33,21 @@ func incomingChild(owner config.Invocation, call config.Invocation) *config.Invo
 	return nil
 }
 
+// Optional omissions do not fail an aggregate, but they still limit which
+// review event can be sent. Only descend through engine-owned outcomes.
+func partialIncomingCoverage(out Outcome) bool {
+	if out.Optional && !outcomeSatisfied(out) {
+		return true
+	}
+	children, _ := out.Report["tasks"].([]Outcome)
+	for _, child := range children {
+		if partialIncomingCoverage(child) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Runtime) incomingPublication(ctx context.Context, request Request) (Outcome, error) {
 	if err := ctx.Err(); err != nil {
 		return Outcome{}, err
@@ -74,7 +89,7 @@ func (r *Runtime) incomingPublication(ctx context.Context, request Request) (Out
 		if o.incomingProof != nil {
 			proof = o.incomingProof
 		}
-		if !outcomeSatisfied(o) && o.Optional {
+		if partialIncomingCoverage(o) {
 			partial = true
 		}
 		if !outcomeSatisfied(o) && !o.Optional {
@@ -89,7 +104,7 @@ func (r *Runtime) incomingPublication(ctx context.Context, request Request) (Out
 		if err := cleanIncomingReview(request.incomingResults); err != nil {
 			return Outcome{}, err
 		}
-		return complete(request, value.Map{"publication": "no_findings"}), nil
+		return complete(request, value.Map{"publication": "no_findings", "partial": partial}), nil
 	}
 	if proof == nil || proof.receipt == "" {
 		return Outcome{}, errors.New("unverified findings cannot be posted")
