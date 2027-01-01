@@ -1232,18 +1232,22 @@
     {
       "acceptanceTests": [
         "internal/diagnostics.TestRecoveryPrivacy",
-        "internal/diagnostics.TestBoundDiagnostics"
+        "internal/diagnostics.TestBoundDiagnostics",
+        "internal/publication.TestPublicationDiagnosticEnvelope",
+        "internal/publication.TestPrivateRecoveryReport"
       ],
       "goImplementation": [
         "internal/diagnostics/recovery.go",
-        "internal/diagnostics/cli.go"
+        "internal/diagnostics/cli.go",
+        "internal/publication/journal.go",
+        "internal/publication/recovery_report.go"
       ],
-      "issue": 426,
+      "issue": 490,
       "kind": "runtime",
       "path": "runtime/shared/diagnostics.py",
-      "scope": "Typed action envelopes and optional structured CLI failures. Publication preparation distinguishes read failures and invalid input. Raw subprocess output is intentionally excluded. Other controllers retain conservative unknown outcomes.",
+      "scope": "Typed recovery envelopes, command, human and agent actions with private artifact references. Preserve publication uncertainty during preparation and classify read errors by type. Go omits raw provider and subprocess output and keeps unknown dispatch for unclassified failures.",
       "source_sha256": "310632258f549eca2da39413b8619912ae6752d06528af6e3e9fb027b35e75e6",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "command",
         "task",

@@ -51,7 +51,7 @@ func references(args []string) []string {
 		}
 		flag, v, inline := strings.Cut(args[i], "=")
 		switch flag {
-		case "--file", "--spec", "--definition", "--report", "--original", "--native-evidence", "--available", "--capabilities", "--native-reviews", "--source", "--operation", "--options", "--workflow", "--state", "--record", "--run-record", "--title-file", "--body-file", "--gate-arguments", "--input", "--key", "--claim", "--run", "--request-id":
+		case "--evidence", "--descriptor", "--payload", "--task-key", "--file", "--spec", "--definition", "--report", "--original", "--native-evidence", "--available", "--capabilities", "--native-reviews", "--source", "--operation", "--options", "--workflow", "--state", "--record", "--run-record", "--title-file", "--body-file", "--gate-arguments", "--input", "--key", "--claim", "--run", "--request-id":
 		default:
 			continue
 		}
@@ -66,7 +66,7 @@ func references(args []string) []string {
 			continue
 		}
 		switch flag {
-		case "--key", "--claim", "--run", "--request-id":
+		case "--task-key", "--key", "--claim", "--run", "--request-id":
 			v = flag[2:] + ":" + v
 		}
 		refs = append(refs, v)
@@ -76,6 +76,10 @@ func references(args []string) []string {
 
 // Preparation is only valid at a boundary that cannot have dispatched.
 func Preparation(err error, args []string) value.Map {
+	// Preparation may encounter an earlier pending operation.
+	if result := operationDiagnostic(err, references(args)); result != nil {
+		return result
+	}
 	var path *fs.PathError
 	code := "preparation_invalid"
 	if errors.As(err, &path) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
