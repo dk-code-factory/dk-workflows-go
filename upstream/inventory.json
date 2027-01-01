@@ -536,18 +536,21 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestFeedbackRejectsLifecycleChangesDuringPagination"
+        "internal/workflow.TestFeedbackRejectsLifecycleChangesDuringPagination",
+        "internal/feedback.TestConversationSnapshot"
       ],
       "goImplementation": [
         "internal/github/client.go",
-        "internal/workflow/handlers.go"
+        "internal/workflow/handlers.go",
+        "internal/feedback/snapshots.go",
+        "internal/workflow/followups.go"
       ],
-      "issue": 259,
+      "issue": 478,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/fetch_pr_conversation.py",
-      "scope": "Full REST comments/reviews/inline collection with pinned PR snapshots. Follow-up inspection cross-checks inline identities against GraphQL.",
+      "scope": "feedback conversation checks thread snapshot count, compact UTF-8 digest and PR identity, normalizes paginated reviews and issue comments, requires consecutive stable observations at the captured head, and supports private snapshot receipts.",
       "source_sha256": "0d094335f81a9042af4705f3fd072e1d0cc9a388e256d899cb28eeb759d22ec2",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "FetchError",
         "gh_json",
