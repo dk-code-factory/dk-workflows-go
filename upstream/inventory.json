@@ -3462,7 +3462,10 @@
         "internal/preferences.TestPreferenceReadback",
         "internal/workflow.TestPreferenceRequestAcrossRestart",
         "internal/workflow.TestConfigurationTargetAndPreferenceClarifications",
-        "internal/preferences.TestPreferenceReceiptRecovery"
+        "internal/preferences.TestPreferenceReceiptRecovery",
+        "internal/workflow.TestPreferenceAgentAndInspection",
+        "internal/preferences.TestPreferenceScopesAndRenames",
+        "internal/preferences.TestPreferenceRemoval"
       ],
       "defaults": "codex/skills/dk-preferences/config.json",
       "goImplementation": [
@@ -3471,13 +3474,14 @@
         "internal/preferences/inspection.go",
         "internal/config/instruction_inspection.go",
         "internal/plugin/preference_request.go",
-        "internal/preferences/receipt.go"
+        "internal/preferences/receipt.go",
+        "internal/workflow/handlers.go"
       ],
-      "issue": 548,
-      "scope": "Scoped catalog inspection, conflict review, clarification, request-bound CLI admission, verified Markdown readback and same-request recovery of interrupted writes. Dedicated configuration-agent behavior remains outstanding.",
+      "issue": 550,
+      "scope": "Scoped list and show with Markdown, effective preference behavior and modes, configuration-agent assessment, clarification and conflict review. Explicit CLI admission checks the retained native request, source and revision, verifies changed and reused records and removals, and reconciles interrupted writes.",
       "skill": "dk-workflows:dk-preferences",
       "source_sha256": "ba74794a7124bc6c0cd2ea499a52b71eb9b6fa436ff9d3dde8b19e8d45be5830",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

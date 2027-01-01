@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -117,5 +118,71 @@ func TestPreferenceConflictReview(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPreferenceAgentAndInspection(t *testing.T) {
+	t.Parallel()
+	r, req := configRequestFixture(t)
+	r.Directory = t.TempDir()
+	req.Invocation.Skill = "dk-workflows:dk-preferences"
+	req.Invocation.Instructions = "Use explicit errors for new APIs"
+	req.Invocation.Options = value.Map{"default_applies_to": []any{"review"}}
+	req.Invocation.Behavior = value.Map{"default": value.Map{"append": "Local preference guidance"}}
+	path, err := r.Engine.Config.ScopePath(r.Repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(path, value.Map{"skill_defaults": value.Map{
+		"dk-workflows:dk-config": value.Map{"instructions": "Saved configuration guidance", "behavior": value.Map{"configuration-agent": value.Map{"override": "Scoped configuration role"}}},
+		req.Invocation.Skill:     value.Map{"instructions": "Saved preference guidance", "behavior": value.Map{"default": value.Map{"override": "Scoped preference role"}}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := preferences.New(r.Locations, r.Directory, "remote:"+r.Repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := value.Map{"id": "one", "owner": value.Map{"type": "user"}, "prompt": "Use explicit errors", "scope": value.Map{"include": []any{value.Map{"type": "directory", "path": "."}}}}
+	prior, err := store.Prepare(value.Map{"upsert": []any{record}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Commit(t.Context(), prior); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	r.Engine.Worker = workerFunc(func(_ context.Context, child Request) (Outcome, error) {
+		calls++
+		if !child.configurationOnly || child.Role != "configuration-agent" || child.Inputs["original_ask"] != req.Invocation.Instructions || child.Inputs["request_id"] != req.ID || child.Inputs["repository"] != r.Repository || !value.Equal(child.Inputs["default_applies_to"], []any{"review"}) {
+			t.Fatal(child)
+		}
+		for _, part := range []string{"Scoped configuration role", "Saved configuration guidance", "Scoped preference role", "Saved preference guidance", "Local preference guidance"} {
+			if !strings.Contains(child.Invocation.Instructions, part) {
+				t.Fatal(part, child.Invocation.Instructions)
+			}
+		}
+		if calls == 1 {
+			record["id"] = "two"
+			record["prompt"] = req.Invocation.Instructions
+			return complete(child, value.Map{"kind": "propose", "summary": "Add preference", "changes": value.Map{"upsert": []any{record}}}), nil
+		}
+		return complete(child, value.Map{"kind": "review", "summary": "No conflicts", "reviewed": child.Inputs["candidates"], "unresolved": []any{}}), nil
+	})
+	out, err := r.Engine.Execute(t.Context(), req)
+	if err != nil || calls != 2 || out.Complete {
+		t.Fatal(out, err, calls)
+	}
+	updates := value.List(value.Obj(value.Obj(out.Report["proposal"])["changes"])["upsert"])
+	if len(updates) != 1 || !value.Equal(value.Obj(updates[0])["applies_to"], []any{"review"}) {
+		t.Fatal(updates)
+	}
+	for _, action := range []string{"list", "show", "render"} {
+		req.Inputs = value.Map{"action": action, "id": "one"}
+		out, err = r.Engine.Execute(t.Context(), req)
+		markdown := value.String(value.Obj(out.Report["preferences"])["markdown"])
+		if err != nil || !out.Complete || calls != 2 || !strings.Contains(markdown, "### one") || !strings.Contains(markdown, "implementation, review") || strings.Contains(markdown, "### two") {
+			t.Fatal(out, err, calls)
+		}
 	}
 }

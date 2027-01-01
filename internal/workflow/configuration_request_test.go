@@ -90,7 +90,7 @@ func TestNativeConfigurationProposals(t *testing.T) {
 				delete(req.Inputs, "skill")
 			}
 			r.Engine.Worker = workerFunc(func(ctx context.Context, child Request) (Outcome, error) {
-				if child.Inputs["original_ask"] != req.Invocation.Instructions || child.Role != config.DefaultRole(req.Invocation.Skill) {
+				if child.Inputs["original_ask"] != req.Invocation.Instructions || child.Role != "configuration-agent" {
 					return Outcome{}, errors.New("lost assignment")
 				}
 				report := value.Map{"kind": "propose", "summary": "proposed", "scope": "repository", "options": value.Map{"timeout_seconds": 77}, "applied": true}

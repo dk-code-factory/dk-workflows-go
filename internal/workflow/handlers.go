@@ -737,6 +737,14 @@ func (r *Runtime) preference(ctx context.Context, request Request) (Outcome, err
 	if e != nil {
 		return Outcome{}, e
 	}
+	switch value.String(request.Inputs["action"]) {
+	case "", "list", "show":
+		markdown, err := preferences.Render(result)
+		if err != nil {
+			return Outcome{}, err
+		}
+		result["markdown"] = markdown
+	}
 	outcome := complete(request, value.Map{"preferences": result})
 	if result["complete"] == false {
 		outcome.Complete = false
