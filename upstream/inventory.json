@@ -97,20 +97,25 @@
         "internal/tasks.TestAlternativeHistoryAcrossRestart",
         "internal/tasks.TestAlternativeRoutes",
         "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence",
-        "internal/alternatives.TestReconcileRejection"
+        "internal/alternatives.TestReconcileRejection",
+        "internal/tasks.TestHistoricalManualRequest",
+        "internal/alternatives.TestPendingAssessedChoice",
+        "internal/alternatives.TestManagedAssessedStages"
       ],
       "goImplementation": [
         "internal/workflow/develop.go",
         "internal/tasks/alternatives_history.go",
         "internal/alternatives/legacy.go",
-        "internal/alternatives/rejection.go"
+        "internal/alternatives/rejection.go",
+        "internal/tasks/assessed_request.go",
+        "internal/tasks/assessed_definition.go"
       ],
-      "issue": 506,
+      "issue": 508,
       "kind": "runtime",
       "path": "runtime/alternatives_history.py",
-      "scope": "Historical PR evidence and retained routes with independent mismatch verification, exact rejection journal and live review reconciliation after head changes. Legacy direct-request replay remains open.",
+      "scope": "Historical task evidence and route selection across restart, original manual request capture checks, independently verified mismatch and read-only live rejection reconciliation. Historical design context alone cannot complete current review.",
       "source_sha256": "f0c3a4c0c07d5d6bcb2a37e4c101fcfc4442e09e8ead3e7ee8b955277d755069",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "definition_valid",
         "request",

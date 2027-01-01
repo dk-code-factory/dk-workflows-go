@@ -165,3 +165,48 @@ func TestInitialReviewMetadata(t *testing.T) {
 		t.Fatal("accepted changed metadata")
 	}
 }
+
+func TestHistoricalManualRequest(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path, other := filepath.Join(root, "original"), filepath.Join(root, "copy")
+	artifact := value.Map{"id": "old", "instruction": "reconsider", "source": "message"}
+	for _, file := range []string{path, other} {
+		if err := storage.Write(file, artifact); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capture, err := ResourceContext(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := value.Map{"kind": "assessed-alternatives", "skill": reviewOwner, "stage": "inventory", "definition": value.Map{"inputs": value.Map{"architecture_request": path}}}
+	entries := value.Map{"original": value.Map{"managed": m, "components": value.Map{"inputs": value.Map{"architecture_request": capture}}}}
+	if _, err := requestArtifact(ctx, path, reviewOwner, nil); err == nil {
+		t.Fatal("unbound request")
+	}
+	if _, err := requestArtifact(ctx, other, reviewOwner, entries); err == nil {
+		t.Fatal("copied request")
+	}
+	if _, err := requestArtifact(ctx, path, fixOwner, entries); err == nil {
+		t.Fatal("changed owner")
+	}
+	if got, err := requestArtifact(ctx, path, reviewOwner, entries); err != nil || got["id"] != "old" || !value.Equal(got["resource"], capture) || !capturedRequest(value.Obj(value.Obj(entries["original"])["components"]), got) {
+		t.Fatal(got, err)
+	}
+	m["kind"] = "architecture"
+	if _, err := requestArtifact(ctx, path, reviewOwner, entries); err == nil {
+		t.Fatal("changed chain")
+	}
+	m["kind"] = "assessed-alternatives"
+	if err := storage.Write(path, value.Merge(artifact, value.Map{"id": "new", "origin": "user", "skill": "dk-workflows:dk-pr-review-alternatives"})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := requestArtifact(ctx, path, reviewOwner, entries); err == nil {
+		t.Fatal("overwritten source")
+	}
+	if _, err := requestArtifact(ctx, path, reviewOwner, nil); err != nil {
+		t.Fatal(err)
+	}
+}
