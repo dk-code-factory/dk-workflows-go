@@ -63,8 +63,14 @@ func testForkReference(t *testing.T, r *Runtime, bound value.Map) {
 		if _, err = w.BeginObservation(ctx, gate, "approve", value.Map{"live_check": "fork-ci"}); err != nil {
 			return nil, err
 		}
-		p := evidence.pin.Pull
-		approval := value.Map{"id": gate, "live_check": "fork-ci", "state": "succeeded", "complete": true, "report": value.Map{"pr": p.URL, "head": p.Head, "base": p.Base, "target": p.BaseTip, "upstream": r.Engine.Upstream, "review_digest": value.MustDigest(out), "context_digest": evidence.snapshot, "status": "verified"}}
+		// Complete a real no-op finalizer. A gate appears on the next
+		// enumeration, after the review has been saved.
+		evidence.evidence = value.MustDigest(out)
+		approval, err := r.approveForkCI(ctx, Request{ID: gate, forkReview: evidence, incomingParent: &invocation})
+		if err != nil {
+			return nil, err
+		}
+		approval.LiveCheck, approval.State = "fork-ci", "succeeded"
 		data, err = value.Canonical(approval)
 		if err != nil {
 			return nil, err

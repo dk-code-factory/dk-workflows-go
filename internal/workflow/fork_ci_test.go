@@ -84,7 +84,7 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					if mode == "lost-listing" && sends > 0 {
 						return nil, errors.New("listing unavailable")
 					}
-					if mode == "noop" || mode == "late-author" || mode == "late-description" || mode == "late-gate" && listings == 1 {
+					if mode == "reference" && listings <= 2 || mode == "noop" || mode == "late-author" || mode == "late-description" || mode == "late-gate" && listings == 1 {
 						return value.Map{"total_count": 0, "workflow_runs": []any{}}, nil
 					}
 					return value.Map{"total_count": 1, "workflow_runs": []any{run()}}, nil
