@@ -70,8 +70,13 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 		return item
 	}
 	cycle := "first"
+	var auth, selectionItem value.Map
 	prepare := func(item value.Map) (value.Map, error) {
-		response, err := s.PrepareTasks(ctx, value.Map{"tasks": []any{item}, "run": "review", "cycle": cycle})
+		request := value.Map{"tasks": []any{item}, "run": "review", "cycle": cycle}
+		if auth != nil && item["key"] == nil {
+			request["reassessment"] = auth
+		}
+		response, err := s.PrepareTasks(ctx, request)
 		if err != nil {
 			return nil, err
 		}
@@ -171,6 +176,9 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 				template["skill_identity"] = legacyOwner
 			}
 			report["complete"], report["evidence"], report["reason"] = true, []any{"tree"}, "design constraints"
+			if stage == "selection" {
+				selectionItem = value.Clone(item).(value.Map)
+			}
 			finish(item, report)
 		}
 		perform("comparison", legacyComparison())
@@ -211,6 +219,43 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 					t.Fatal(stage, blocked, err)
 				}
 			}
+			cycle = "second"
+			selectionItem["options"] = value.Map{"alternatives": value.Map{"auto_pick": value.Map{"prompt": "reconsider confidence"}}}
+			if _, err := prepare(selectionItem); err == nil {
+				t.Fatal("unauthorized replacement")
+			}
+			source := filepath.Join(dir, "request.json")
+			artifact := value.Map{"origin": "user", "skill": "dk-workflows:dk-pr-review-alternatives", "id": "change", "source": "chat:1", "instruction": "Reassess selection"}
+			if err := storage.Write(source, artifact); err != nil {
+				t.Fatal(err)
+			}
+			auth = value.Map{"request_id": "change", "source": source, "authorization": "different"}
+			if _, err := prepare(selectionItem); err == nil {
+				t.Fatal("wrong user authorization")
+			}
+			auth["authorization"] = artifact["instruction"]
+			finish(selectionItem, value.Map{"complete": true, "reason": "checked again", "evidence": []any{"tree"}, "mode": "auto", "confident": true, "sensitivity": "stable", "choice": "pr", "rejection_reasons": value.Map{"smallest": "quality"}})
+			replay, err := prepare(selectionItem)
+			if err != nil || replay["action"] != "reuse" {
+				t.Fatal("reassessment replay", err, replay["action"])
+			}
+			key := value.String(replay["key"])
+			if _, err := s.SavedTaskSpec(ctx, key); err != nil {
+				t.Fatal(err)
+			}
+			if history, err := s.AlternativeHistory(key, fixOwner); err != nil || history["problem"] != nil {
+				t.Fatal(err, history["problem"])
+			}
+			if err := storage.Write(source, value.Merge(artifact, value.Map{"source": "changed"})); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SavedTaskSpec(ctx, key); err == nil {
+				t.Fatal("changed authorization source accepted")
+			}
+			if _, err := s.AlternativeHistory(key, fixOwner); err == nil {
+				t.Fatal("changed authorization reused as historical proof")
+			}
+
 		}
 		return
 	}

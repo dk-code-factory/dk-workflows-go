@@ -740,14 +740,17 @@
         "internal/tasks/reassessment.go",
         "internal/tasks/alternatives_handoff.go",
         "internal/alternatives/legacy.go",
-        "internal/alternatives/controller.go"
+        "internal/alternatives/controller.go",
+        "internal/tasks/definitions.go",
+        "internal/tasks/alternatives_history.go",
+        "internal/tasks/batch.go"
       ],
-      "issue": 502,
+      "issue": 504,
       "kind": "runtime",
       "path": "runtime/fix_alternatives.py",
-      "scope": "Fix assignments retain initial Git and PR metadata. Handoff checks current reviewer, scoring, selection and original dependencies. Explicit reassessment replay for managed stages still needs verification.",
+      "scope": "Managed and standalone fix reassessment with exact request evidence, retained run and budget, supersession and replay guards. Initial stage Git, metadata, reviewer, scoring and choice settings protect dependent handoff.",
       "source_sha256": "0f15bed6f2e84a351ac33add48138fa51d6b45c6dc0f412a8f4bb1226601e7a1",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "reassessment",
         "_binding",
