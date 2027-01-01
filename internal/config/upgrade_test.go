@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -142,5 +144,69 @@ func TestUpgradeBootstrapAndPrivateHistory(t *testing.T) {
 	owner := upgradeCall(t, u, "upgrade-ownership", value.Map{"id": started["id"]})
 	if owner["binding"] != nil {
 		t.Fatal("rejected binding changed durable ownership", owner)
+	}
+}
+
+func TestUpgradeCheckFingerprint(t *testing.T) {
+	t.Parallel()
+	u := upgradeFixture(t)
+	u.Upstream = "github.com/base/r"
+	check := func() string {
+		t.Helper()
+		row := upgradeCall(t, u, "upgrade-check", nil)
+		if !validationDigest.MatchString(value.String(row["fingerprint"])) {
+			t.Fatal(row)
+		}
+		return value.String(row["fingerprint"])
+	}
+	first := check()
+	if first != check() {
+		t.Fatal("unstable fingerprint")
+	}
+	path, _ := u.ScopePath(u.Upstream)
+	if err := storage.Write(path, value.Map{"extensions": value.Map{"custom": true}}); err != nil {
+		t.Fatal(err)
+	}
+	second := check()
+	if first == second {
+		t.Fatal("upstream drift")
+	}
+	if err := storage.Atomic(filepath.Join(u.Checkout, "AGENTS.md"), []byte("New guidance")); err != nil {
+		t.Fatal(err)
+	}
+	third := check()
+	if second == third {
+		t.Fatal("guidance drift")
+	}
+	if _, err := u.run(t.Context(), value.Map{"action": "upgrade-start", "fingerprint": second}); err == nil {
+		t.Fatal("stale check")
+	}
+	status := upgradeCall(t, u, "upgrade-start", value.Map{"fingerprint": third})
+	if status["fingerprint"] != third || status["delegation"] != "reserved" {
+		t.Fatal(status)
+	}
+}
+
+func TestUpgradeBlocksUnsettledAdmission(t *testing.T) {
+	t.Parallel()
+	u := upgradeFixture(t)
+	a := testAdmission("interrupted", u.Repository, value.Map{}, value.Map{"schema_version": 1})
+	_, err := u.admit(t.Context(), a, func(path string, v any) error {
+		if err := storage.Write(path, v); err != nil {
+			return err
+		}
+		return errors.New("lost process after intent")
+	})
+	if err == nil {
+		t.Fatal("expected interrupted admission")
+	}
+	if _, err = u.run(t.Context(), value.Map{"action": "upgrade-start"}); err == nil || !strings.Contains(err.Error(), "pending configuration admission") {
+		t.Fatal(err)
+	}
+	if _, err = u.Admit(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	if got := upgradeCall(t, u, "upgrade-check", nil); got["status"] != "upgrade_required" {
+		t.Fatal(got)
 	}
 }
