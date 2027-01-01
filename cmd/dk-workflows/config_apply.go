@@ -25,11 +25,13 @@ func configRequestCommand(ctx context.Context, action string, args []string, out
 	var id, input, ask, skill, reason string
 	var filter plugin.ConfigurationFilter
 	var section string
+	var settle bool
 	if action != "start" && action != "list" {
 		f.StringVar(&id, "request-id", "", "configuration workflow ID")
 	}
 	switch action {
 	case "start":
+		f.BoolVar(&settle, "apply-settled", false, "authorize application after all required clarifications")
 		f.StringVar(&ask, "ask-file", "", "original user request text")
 		f.StringVar(&skill, "skill", "", "optional target skill")
 	case "apply", "answer":
@@ -91,6 +93,9 @@ func configRequestCommand(ctx context.Context, action string, args []string, out
 		in := plugin.Input{Skill: "dk-workflows:dk-config", Directory: absolute, PR: *pr, Request: string(raw), Inputs: value.Map{}}
 		if skill != "" {
 			in.Inputs["skill"] = skill
+		}
+		if settle {
+			in.Inputs["apply_settled"] = true
 		}
 		result, err = m.Start(ctx, in)
 		id = value.String(result["id"])

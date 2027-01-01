@@ -208,6 +208,9 @@ func normalize(in Input) (Input, error) {
 	}
 	if in.Request != "" && (in.Skill == "dk-workflows:dk-config" || in.Skill == "dk-workflows:dk-preferences") && in.Inputs["action"] == nil {
 		for k := range in.Inputs {
+			if k == "apply_settled" && in.Skill == "dk-workflows:dk-config" && in.Inputs[k] == true {
+				continue
+			}
 			if k != "skill" || in.Skill != "dk-workflows:dk-config" || !value.Text(in.Inputs[k]) {
 				return in, errors.New("configuration requests accept only an optional target skill without a structured action")
 			}
@@ -283,6 +286,9 @@ func (m *Manager) start(ctx context.Context, in Input, reserved string, admit fu
 	in, err = normalize(in)
 	if err != nil {
 		return nil, err
+	}
+	if flag, ok := in.Inputs["apply_settled"]; ok && (flag != true || serviceID != "" || in.ManagedWorkspace || in.Skill != "dk-workflows:dk-config" || in.Inputs["action"] != "request" || !value.Text(in.Request)) {
+		return nil, errors.New("apply_settled requires an interactive configuration request")
 	}
 	if m.CheckAdmission != nil {
 		if err := m.CheckAdmission(in); err != nil {
@@ -530,6 +536,9 @@ func (m *Manager) loop() {
 					result, err = m.runDevelopment(j.ctx, id, in)
 				} else {
 					result, err = m.runner(j.ctx, id, in)
+					if err == nil && in.Skill == "dk-workflows:dk-config" && in.Inputs["apply_settled"] == true && value.Obj(result["report"])["kind"] == "propose" {
+						result, err = m.applySettled(j.ctx, id, in, result)
+					}
 				}
 			}
 			if err == nil && in.SelectedDevelopment != nil && in.LinkedPR == "" && value.Obj(value.Obj(result["report"])["initial_publication"])["initial_publication_complete"] == true {

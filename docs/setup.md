@@ -543,3 +543,16 @@ checkout and PR to inspect the original text and clarification excerpts
 privately. Other sections are `context`, `question` and `admission`. The
 admission section wraps the proposal under `admission`. For `config apply`,
 save only that inner object. The default status includes the workflow result.
+
+### Authorize a settled change at start
+
+Add `--apply-settled` to `config request start` only when the original ask
+authorizes changing saved settings. The equivalent interactive MCP input is
+`inputs.apply_settled: true`. Omit it to preview proposals before approval.
+Service runs and managed workspaces cannot use this option.
+
+An ambiguous request still returns a clarification question. Answer it with
+the original user excerpt and resume the same workflow. Once the configuration
+agent has resolved conflicts, the controller records the original start
+authority against the exact proposed admission and resumes the usual checked
+write. No separate approval answer is needed. An inspection remains read-only.

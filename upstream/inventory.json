@@ -423,7 +423,10 @@
         "internal/config.TestUpgradeScopedPreferences",
         "internal/config.TestPreferenceBatchScopeAndRevision",
         "internal/config.TestConfigurationRequestHistory",
-        "internal/plugin.TestConfigurationList"
+        "internal/plugin.TestConfigurationList",
+        "internal/plugin.TestServicePolicyRestart",
+        "internal/config.TestUpgradeBindingRecoveryAndCancellation",
+        "internal/config.TestUpgradeInterruptedWriteAndReassessment"
       ],
       "goImplementation": [
         "internal/config/admission.go",
@@ -434,14 +437,16 @@
         "internal/config/request_history.go",
         "internal/plugin/configuration.go",
         "internal/plugin/configuration_control.go",
-        "internal/plugin/manager.go"
+        "internal/plugin/manager.go",
+        "internal/config/upgrade.go",
+        "internal/config/upgrade_translation.go"
       ],
-      "issue": 638,
+      "issue": 640,
       "kind": "runtime",
       "path": "runtime/config_requests.py",
-      "scope": "Interactive CLI and MCP workflow requests, retained clarification and approval, scoped execution, terminal cancellation and restart. Private workflow and admission history, pagination, selected ask, question and operation evidence. Advance authorization of settled changes and transient inspection remain.",
+      "scope": "Private configuration workflow lifecycle from exact ask through native preparation, clarification, conflict decisions, cancellation, bound application and restart. Interactive start authorization permits settled changes. Scope-checked upgrades and history preserve existing evidence.",
       "source_sha256": "3092387b611d92ca5f2eb8776d889bb54ccc2df548b0f9d96cf290b3090ad442",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "fingerprint",
         "digest",
@@ -2799,7 +2804,10 @@
         "internal/config.TestUpgradeScopedPreferences",
         "internal/config.TestPreferenceBatchScopeAndRevision",
         "internal/config.TestConfigurationRequestHistory",
-        "internal/plugin.TestConfigurationList"
+        "internal/plugin.TestConfigurationList",
+        "internal/plugin.TestServicePolicyRestart",
+        "internal/config.TestUpgradeBindingRecoveryAndCancellation",
+        "internal/config.TestUpgradeInterruptedWriteAndReassessment"
       ],
       "goImplementation": [
         "internal/config/admission.go",
@@ -2810,14 +2818,16 @@
         "internal/config/request_history.go",
         "internal/plugin/configuration.go",
         "internal/plugin/configuration_control.go",
-        "internal/plugin/manager.go"
+        "internal/plugin/manager.go",
+        "internal/config/upgrade.go",
+        "internal/config/upgrade_translation.go"
       ],
-      "issue": 638,
+      "issue": 640,
       "kind": "entrypoint",
       "path": "scripts/config_requests.py",
-      "scope": "Interactive CLI and MCP workflow requests, retained clarification and approval, scoped execution, terminal cancellation and restart. Private workflow and admission history, pagination, selected ask, question and operation evidence. Advance authorization of settled changes and transient inspection remain.",
+      "scope": "Private configuration workflow lifecycle from exact ask through native preparation, clarification, conflict decisions, cancellation, bound application and restart. Interactive start authorization permits settled changes. Scope-checked upgrades and history preserve existing evidence.",
       "source_sha256": "eea81c579a6bb7f3c2c706c127cbaefd3ecce544a0db1e945060b281ed48be9b",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main"
       ]

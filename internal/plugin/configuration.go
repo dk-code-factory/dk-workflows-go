@@ -142,7 +142,9 @@ func configurationPermit(ctx context.Context, w *tasks.Workflow, id, ask, reposi
 		row := value.Obj(value.Clone(raw))
 		digest := row["digest"]
 		delete(row, "digest")
-		if (running && state["state"] != "running") || digest != value.MustDigest(row) || !value.Equal(row["version"], 1) || row["permit"] != true || !value.Text(row["statement"]) || !value.Text(row["interpretation"]) || !strings.Contains(value.String(row["statement"]), value.String(row["interpretation"])) {
+		sourced := value.Equal(row["version"], 1) && value.Text(row["statement"]) && value.Text(row["interpretation"]) && strings.Contains(value.String(row["statement"]), value.String(row["interpretation"]))
+		settled := value.Equal(row["version"], 2) && value.Text(row["input_digest"]) && row["input_digest"] == value.Obj(state["go_plugin_admission"])["input_digest"] && row["source"] == "apply_settled"
+		if (running && state["state"] != "running") || digest != value.MustDigest(row) || row["permit"] != true || (!sourced && !settled) {
 			return errors.New("invalid retained configuration permit")
 		}
 		a, q, err := readConfigurationProposal(w, state, value.Obj(row["outcome"]), id, ask, repository, upstream)
@@ -221,4 +223,58 @@ func (b *configurationBinding) verify(ctx context.Context, loc storage.Locations
 		return errors.New("configuration request requires the exact approved admission")
 	}
 	return nil
+}
+
+// applySettled runs under the original job lock. Only the immutable start
+// input can authorize this transition. Re-enter the normal controller with
+// the retained proposal so recovery uses the same checks and write journal.
+func (m *Manager) applySettled(ctx context.Context, id string, in Input, result value.Map) (value.Map, error) {
+	raw, err := os.ReadFile(filepath.Join(m.root, id, "run.json"))
+	if err != nil {
+		return nil, err
+	}
+	var run record
+	if decodeRecord(raw, &run) != nil || run.ID != id || run.State != "running" || run.ServicePolicy != "" || run.Input.ManagedWorkspace ||
+		run.Input.Skill != "dk-workflows:dk-config" || run.Input.Inputs["action"] != "request" || run.Input.Inputs["apply_settled"] != true ||
+		!value.Text(run.Input.Request) || run.Input.Request != in.Request || run.Input.Directory != in.Directory || run.Input.PR != in.PR {
+		return nil, errors.New("missing original settled configuration authority")
+	}
+	w, err := tasks.OpenWorkflow(m.locations, id, run.Input.Directory)
+	if err != nil {
+		return nil, err
+	}
+	if err = w.ValidateLocalOriginals(ctx, m.locations); err != nil {
+		return nil, err
+	}
+	repo, parent, err := github.RepositoryContext(ctx, in.Directory, "", in.PR, "")
+	if err != nil {
+		return nil, err
+	}
+	err = w.PolicyControl(ctx, func(state value.Map) error {
+		digest := value.MustDigest(run.Input)
+		task := value.Obj(value.Obj(state["tasks"])[id])
+		if state["state"] != "blocked" || task["state"] != "blocked" || value.Obj(state["go_plugin_admission"])["input_digest"] != digest || state[configurationCancellation] != nil || state[configurationAnswerKey] != nil {
+			return errors.New("configuration request changed before settlement")
+		}
+		ref := value.Obj(task["result"])
+		admission, q, err := readConfigurationProposal(w, state, ref, id, run.Input.Request, repo, parent)
+		if err != nil {
+			return err
+		}
+		report := value.Obj(result["report"])
+		if admission.Review == nil || !value.Equal(value.Clone(admission), value.Clone(report["admission"])) || !value.Equal(q, report["configuration_question"]) {
+			return errors.New("settled configuration proposal changed")
+		}
+		permit := value.Map{"version": 2, "source": "apply_settled", "input_digest": digest, "outcome": ref, "question": q["question"], "governing": q["governing"], "permit": true}
+		permit["digest"] = value.MustDigest(permit)
+		state[configurationAnswerKey] = permit
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err = w.Resume(ctx); err != nil {
+		return nil, err
+	}
+	return m.runner(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true}), id, in)
 }
