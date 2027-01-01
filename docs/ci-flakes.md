@@ -118,3 +118,25 @@ Standalone inspection and discovery each use one minute. A managed rerun
 checks its evidence again before dispatch, allowing 45 seconds for known
 flakes or one minute for infrastructure diagnosis. These limits do not reset
 the retained observation window for pending checks.
+
+## Read-only CI observation
+
+```sh
+dk-workflows ci wait --pr 12 --repo github.com/owner/repository --head "$sha"
+dk-workflows ci wait --pr "$url" --head "$sha" --retry-denied
+```
+
+Use the full lowercase commit SHA. Numeric PRs use the explicit repository,
+then `GH_REPO` or the checkout origin. GitHub metadata must confirm the same
+PR. Number and URL forms share a private lock and observation history.
+Progress goes to stderr and the report goes to stdout. This command only
+observes. A classified exception or known flake grants no merge permission.
+
+After a denied read, restore access before using `--retry-denied`. Retrying
+keeps the original deadline. To observe a newly verified attempt, pass
+`--rerun-operation` with its private journal path. A reused receipt cannot
+restart the window or drop previously observed sibling checks.
+
+Use `--options` for local dk-ci settings. Explicit `--timeout`, `--interval`,
+`--no-checks-grace`, `--classification-timeout`, and `--pending-extension`
+values are seconds. Set `--max-pending-extensions` to zero or one.

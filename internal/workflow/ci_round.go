@@ -43,7 +43,7 @@ func (r *Runtime) developmentCIRound(ctx context.Context, request Request) (bool
 	return profile.BroadLocation == "ci" || original.BroadLocation == "ci", nil
 }
 
-func (r *Runtime) openCIObservation(request Request, p github.Pull) (*ci.Observation, ci.WaitOptions, error) {
+func (r *Runtime) openCIObservation(request Request, p github.Pull, rerun string) (*ci.Observation, ci.WaitOptions, error) {
 	var options value.Map
 	if request.Invocation.Skill == "dk-workflows:dk-ci" {
 		options = request.Invocation.Options
@@ -56,7 +56,14 @@ func (r *Runtime) openCIObservation(request Request, p github.Pull) (*ci.Observa
 	if value.Int(settings.Options["max_pending_extensions"]) == 0 {
 		extension = 0
 	}
-	observation, err := ci.Open(r.Locations, r.Directory, p.URL, p.Head, ci.Options{Timeout: time.Duration(value.Int(settings.Options["timeout_seconds"])) * time.Second, Extension: time.Duration(extension) * time.Second, RetryDenied: value.Bool(request.Inputs["retry_denied"])})
+	opts := ci.Options{Timeout: time.Duration(value.Int(settings.Options["timeout_seconds"])) * time.Second, Extension: time.Duration(extension) * time.Second, RetryDenied: value.Bool(request.Inputs["retry_denied"]), Rerun: rerun}
+	if rerun != "" {
+		opts.Journal, err = r.publicationJournal()
+		if err != nil {
+			return nil, ci.WaitOptions{}, err
+		}
+	}
+	observation, err := ci.Open(r.Locations, r.Directory, p.URL, p.Head, opts)
 	return observation, ci.WaitOptions{ClassificationTimeout: time.Duration(value.Int(settings.Options["classification_timeout_seconds"])) * time.Second, Poll: time.Duration(value.Int(settings.Options["poll_interval_seconds"])) * time.Second, NoChecksGrace: time.Duration(value.Int(settings.Options["no_checks_grace_seconds"])) * time.Second}, err
 }
 
@@ -90,15 +97,22 @@ func (r *Runtime) checkCIRound(ctx context.Context, request Request, checkOwner 
 	}
 	call, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	pin, err := github.ObserveLifecycle(call, r.API, r.Repository, r.PR)
+	pin, err := ci.ReadMetadata(r.Locations, r.Directory, r.Repository, r.PR, value.Bool(request.Inputs["retry_denied"]), func() (github.LifecyclePin, error) {
+		return github.ObserveLifecycle(call, r.API, r.Repository, r.PR)
+	})
 	if err != nil {
 		return err
 	}
-	o, _, err := r.openCIObservation(request, pin.Pull)
+	o, _, err := r.openCIObservation(request, pin.Pull, "")
 	if err != nil {
 		return err
 	}
 	defer o.Close()
+	defer func() {
+		if errors.Is(err, github.ErrAccessDenied) {
+			err = errors.Join(err, o.Denied())
+		}
+	}()
 	snapshot, err := github.RoundSnapshot(call, r.API, pin.Pull)
 	if err != nil {
 		return err
