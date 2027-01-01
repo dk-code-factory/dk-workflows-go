@@ -123,7 +123,7 @@ func controllerPush(ctx context.Context, directory, remote, commit, ref, expecte
 // rejection. Missing, legacy, newer, changed or partial observations remain
 // uncertain. Exit status alone never establishes non-application.
 func controllerPushEvidence(receipt value.Map, directory, remote, commit, ref, expected string, exitCode int) ([]byte, bool) {
-	if !value.Equal(receipt["controller_push_version"], 1) || receipt["executable"] != "git" || receipt["directory"] != directory || receipt["state"] != "terminal" || !value.Equal(receipt["exit_code"], exitCode) || (exitCode == 0 && receipt["error"] != nil) || (exitCode == 1 && receipt["error"] != "exit status 1") || (value.Int(receipt["pid"]) <= 0 || !value.Equal(receipt["pid"], value.Int(receipt["pid"]))) {
+	if !value.Equal(receipt["controller_push_version"], 1) || receipt["executable"] != "git" || receipt["directory"] != directory || receipt["state"] != "terminal" || !value.Equal(receipt["exit_code"], exitCode) || (exitCode == 0 && receipt["error"] != nil) || (exitCode > 0 && receipt["error"] != fmt.Sprintf("exit status %d", exitCode)) || (value.Int(receipt["pid"]) <= 0 || !value.Equal(receipt["pid"], value.Int(receipt["pid"]))) {
 		return nil, false
 	}
 	known := map[string]bool{}

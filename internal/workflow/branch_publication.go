@@ -125,7 +125,7 @@ func (p branchPublication) Send(ctx context.Context, op value.Map) (any, error) 
 func (p branchPublication) Observe(ctx context.Context, op value.Map) (any, error) {
 	response := value.Obj(op["response"])
 	ref := "refs/heads/" + p.branch
-	if tasks.ControllerPushRejected(response, p.runtime.Directory, p.remote, p.commit, ref, p.lease) {
+	if tasks.StandalonePushRejected(response, p.runtime.Directory, p.remote, p.commit, ref, p.lease) {
 		return nil, &publication.NoEffectError{Evidence: value.Map{"disposition": "not_applied", "response": value.MustDigest(response), "request_hash": op["request_hash"]}}
 	}
 	if !tasks.ControllerPushApplied(response, p.runtime.Directory, p.remote, p.commit, ref, p.lease) {
@@ -147,15 +147,11 @@ func (r *Runtime) publishBranchTo(ctx context.Context, request Request, raw valu
 	if kind, err := explicitPublicationPayload(r.PR, raw); err != nil || kind != "push" {
 		return out, errors.Join(err, errors.New("explicit push required"))
 	}
-	actor, err := github.CurrentAccount(ctx, r.API)
-	if err != nil {
-		return out, err
-	}
 	authority := value.Map{"run": request.ID, "intent": value.MustDigest(raw)}
 	p := branchPublication{
 		runtime: r, request: request, journal: j, remote: remote,
 		branch: value.String(raw["branch"]), commit: value.String(raw["commit"]),
-		approved: value.Merge(raw, value.Map{"publication_authority": authority, "actor_id": actor}),
+		approved: value.Merge(raw, value.Map{"publication_authority": authority}),
 	}
 	if raw["create_branch"] == false {
 		p.lease = value.String(raw["head"])
@@ -168,13 +164,19 @@ func (r *Runtime) publishBranchTo(ctx context.Context, request Request, raw valu
 	for _, row := range ops {
 		a := value.Obj(value.Obj(row["request"])["approved"])
 		if value.Obj(a["publication_authority"])["run"] == request.ID {
-			if op != nil || !value.Equal(a, p.approved) {
+			if op != nil || !value.Equal(a, value.Merge(p.approved, value.Map{"actor_id": a["actor_id"]})) || value.Int(a["actor_id"]) <= 0 {
 				return out, errors.New("original push authority changed or ambiguous")
 			}
 			op = row
+			p.approved = a
 		}
 	}
 	if op == nil {
+		actor, err := github.CurrentAccount(ctx, r.API)
+		if err != nil {
+			return out, err
+		}
+		p.approved["actor_id"] = actor
 		pin, err := github.ObserveLifecycle(ctx, r.API, r.Repository, r.PR)
 		if err != nil {
 			return out, err
@@ -192,6 +194,10 @@ func (r *Runtime) publishBranchTo(ctx context.Context, request Request, raw valu
 	}
 	p.path = value.String(op["operation"])
 	receipt, err := j.Execute(ctx, p.path, p, op["status"] != "prepared")
+	if err == nil && receipt["status"] == "not_applied" {
+		out.Report = value.Map{"publication": receipt}
+		return out, &publication.Diagnostic{Code: "fresh_preparation_required", Operation: p.path}
+	}
 	if err != nil || receipt["status"] != "verified" {
 		out.Report = value.Map{"publication_operation": p.path}
 		return out, errors.Join(err, errors.New("push not verified"))
