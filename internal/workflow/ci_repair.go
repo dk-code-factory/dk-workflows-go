@@ -746,6 +746,7 @@ func (r *Runtime) waitCIRepairRounds(ctx context.Context, request Request) (Outc
 		// and attempt. Old stage pins cannot substitute for the newly published head.
 		request.Inputs = value.Merge(request.Inputs, value.Map{})
 		delete(request.Inputs, "head")
+		delete(request.Inputs, "rerun_operation")
 		request.lifecycle = nil
 		request.resumeCIRepair = ""
 	}

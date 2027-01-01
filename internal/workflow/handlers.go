@@ -447,7 +447,25 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 	if e != nil {
 		return Outcome{}, e
 	}
-	return r.pollCI(ctx, request, round, "", nil)
+	if raw, supplied := request.Inputs["retry_denied"]; supplied {
+		if _, ok := raw.(bool); !ok {
+			return Outcome{}, errors.New("retry_denied must be a boolean")
+		}
+	}
+	if raw, supplied := request.Inputs["flake_options"]; supplied {
+		request.flakeOptions = value.Obj(raw)
+		if request.flakeOptions == nil {
+			return Outcome{}, errors.New("flake_options must be an object")
+		}
+		if _, err := r.Engine.Config.Effective(ciFlakesSkill, r.Repository, r.Engine.Upstream, request.flakeOptions); err != nil {
+			return Outcome{}, err
+		}
+	}
+	rerun, supplied := request.Inputs["rerun_operation"]
+	if supplied && !value.Text(rerun) {
+		return Outcome{}, errors.New("rerun_operation must identify a private publication")
+	}
+	return r.pollCI(ctx, request, round, value.String(rerun), nil)
 }
 
 var errSkippedCI = errors.New("CI readiness requires successful current checks; skipped checks lack required-check disposition")

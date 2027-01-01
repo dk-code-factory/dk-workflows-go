@@ -173,6 +173,18 @@ func TestRetryInspection(t *testing.T) {
 	if err != nil || receipt["status"] != "verified" || sends != 1 || value.Int(value.Obj(receipt["receipt"])["attempt"]) != 2 {
 		t.Fatal(receipt, err, sends)
 	}
+	var deadline any
+	for i := 0; i < 2; i++ {
+		o, _, err := r.openCIObservation(Request{}, github.Pull{URL: r.PR, Head: head}, op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Close()
+		if o.Current["rerun"] == nil || o.Current["deadline"] == nil || i == 1 && !value.Equal(deadline, o.Current["deadline"]) {
+			t.Fatal(o.Current)
+		}
+		deadline = o.Current["deadline"]
+	}
 	run["run_attempt"] = 1
 	sibling["status"], sibling["conclusion"] = "completed", "failure"
 	changed = true

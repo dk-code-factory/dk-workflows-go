@@ -375,3 +375,14 @@ Reconciliation is read-only on GitHub. It requires exactly the next attempt
 on the original head. If the outcome remains unknown, preserve the pending
 operation. Never repeat the request manually. Use the verified operation
 with `ci wait --rerun-operation` to observe actual CI results.
+
+## Managed CI observation
+
+For a managed `dk-ci` invocation, put the wait settings in the workflow
+options. Pass flake settings separately in `inputs.flake_options`, for
+example `{"max_issues":25}`. Set `inputs.retry_denied` to true only after
+restoring access. To follow a previously published retry, set
+`inputs.rerun_operation` to its private journal path. The observer checks
+the verified receipt against the current PR, head, run and successor
+attempt. Reopening that observation preserves its deadline. These inputs
+grant no permission to dispatch a retry or edit the PR.

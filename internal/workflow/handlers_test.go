@@ -249,3 +249,48 @@ func TestCISuccessRevalidation(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedCIObservationInputs(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	loc := storage.Locations{Home: t.TempDir()}
+	head := strings.Repeat("a", 40)
+	repo := "github.com/o/r"
+	reads := 0
+	r := Runtime{Locations: loc, Directory: t.TempDir(), Engine: &Engine{Config: config.Loader{Locations: loc}, Repository: repo}, Repository: repo, PR: "https://github.com/o/r/pull/1"}
+	r.API = decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+		reads++
+		if method != "GET" {
+			t.Fatal(method)
+		}
+		switch path {
+		case "repos/o/r/pulls/1":
+			return handlerPull(head), nil
+		case "repos/o/r/git/ref/heads/main":
+			return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
+		case "repos/o/r/git/ref/heads/topic":
+			return value.Map{"object": value.Map{"sha": head}}, nil
+		}
+		t.Fatal(path)
+		return nil, nil
+	})
+	req := Request{ID: "ci", Invocation: config.Invocation{Skill: "dk-workflows:dk-ci"}}
+	for _, inputs := range []value.Map{{"flake_options": false}, {"flake_options": value.Map{"max_issues": 0}}, {"retry_denied": "yes"}, {"rerun_operation": " "}} {
+		req.Inputs = inputs
+		if out, err := r.observeCI(ctx, req); err == nil || out.Complete || reads != 0 {
+			t.Fatal(inputs, out, err, reads)
+		}
+	}
+	j, err := r.publicationJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := j.Prepare(ctx, "ci-rerun", r.PR, value.Map{"head": head}, value.Map{"head": head, "run_id": 10, "attempt": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Inputs = value.Map{"flake_options": value.Map{"max_issues": 1}, "retry_denied": true, "rerun_operation": op["operation"]}
+	if out, err := r.observeCI(ctx, req); err == nil || out.Complete || !strings.Contains(err.Error(), "verified new-head rerun receipt") || reads == 0 {
+		t.Fatal(out, err, reads)
+	}
+}
