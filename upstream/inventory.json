@@ -164,16 +164,22 @@
     {
       "acceptanceTests": [
         "internal/config.TestScopedBehaviorReplacementAppendAndNullReset",
-        "internal/workflow.TestConfigurationBehaviorProposal"
+        "internal/workflow.TestConfigurationBehaviorProposal",
+        "internal/config.TestBehaviorSections",
+        "internal/tasks.TestBoundRoleSelection",
+        "internal/tasks.TestTaskBehaviorBinding",
+        "internal/workflow.TestAssignmentNativeFilesKeepDistinctConsumedBehavior"
       ],
       "goImplementation": [
         "internal/config/behavior.go",
-        "internal/workflow/assets.go"
+        "internal/workflow/assets.go",
+        "internal/tasks/definitions.go",
+        "internal/tasks/policy.go"
       ],
-      "issue": 255,
+      "issue": 440,
       "kind": "runtime",
       "path": "runtime/behavior.py",
-      "scope": "Read scoped role overrides/appends and native filesystem assignment assets. Single-role edits and resets support scoped approval. Cross-domain operations remain.",
+      "scope": "Scoped role discovery, default, effective and source views, specialized option prompts, overrides, appends, null reset, native assignment assets and consumed-role validation. Legacy resolver and entry resource fingerprints still need verification.",
       "source_sha256": "49f6a788e8a6695ebed0d1a1c90023dcf5b391ecdba73da38c90225b9386050d",
       "status": "partial",
       "symbols": [

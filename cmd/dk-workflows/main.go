@@ -119,6 +119,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		sub = args[0]
 		args = args[1:]
 	}
+	if op == "config" && len(args) > 0 && args[0] == "behavior-show" {
+		return behaviorCommand(ctx, args[1:], out, diagnostics, loc)
+	}
 	if op == "ci" && sub == "flakes" {
 		return flakesCommand(ctx, args, out, diagnostics, loc)
 	}

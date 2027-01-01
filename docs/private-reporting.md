@@ -81,3 +81,16 @@ A preparation error precedes remote dispatch. An unknown outcome requires
 inspection of the original operation before any retry. For pending publications,
 the recovery report can include an argument array for read-only reconciliation.
 Managed operations retain the original workflow's permission checks.
+
+## Inspect role instructions
+
+```sh
+dk-workflows config behavior-show --skill dk-workflows:dk-ci --roles
+dk-workflows config behavior-show --skill dk-workflows:dk-ci --role failure-diagnosis --section sources
+```
+
+Use `--section default` for the shipped prompt and its embedded asset path.
+Use `--section effective` for the resulting prompt after applying scoped
+settings. Omit the section for all fields. The sources view reports where
+the override and append values originated without printing prompt bodies.
+The optional `--behavior` and `--options` files apply only to this inspection.

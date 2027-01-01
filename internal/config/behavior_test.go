@@ -32,3 +32,31 @@ func TestScopedBehaviorReplacementAppendAndNullReset(t *testing.T) {
 		t.Fatal("unknown native role accepted")
 	}
 }
+
+func TestBehaviorSections(t *testing.T) {
+	t.Parallel()
+	l := loader(t)
+	const skill = "dk-workflows:dk-ci"
+	edits := value.Map{"failure-diagnosis": value.Map{"override": "private override", "append": "append"}}
+	for _, section := range []string{"", "default", "effective", "sources"} {
+		report, err := l.InspectBehavior(skill, "failure-diagnosis", "github.com/o/r", "", edits, nil, section)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (section == "" || section == "default") != (value.Text(report["default"]) && value.Text(report["default_path"])) {
+			t.Fatal(report)
+		}
+		if (section == "" || section == "effective") != (report["effective"] == "private override\n\nappend" && report["overridden"] == true) {
+			t.Fatal(report)
+		}
+		if (section == "" || section == "sources") != (value.Obj(report["sources"])["override"] == "invocation") {
+			t.Fatal(report)
+		}
+		if _, err := l.InspectBehavior(skill, "failure-diagnosis", "", "", edits, value.Map{"timeout_seconds": -1}, section); err == nil {
+			t.Fatal("invalid options accepted for", section)
+		}
+	}
+	if _, err := l.InspectBehavior(skill, "default", "", "", nil, nil, "unknown"); err == nil {
+		t.Fatal("unknown section")
+	}
+}

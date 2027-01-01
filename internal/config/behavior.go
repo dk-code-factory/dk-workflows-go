@@ -65,6 +65,10 @@ func validateBehavior(skill string, m value.Map) error {
 }
 
 func (l Loader) Behavior(skill, role, repository, upstream string, local, options value.Map) (Behavior, error) {
+	return l.resolveBehavior(skill, role, repository, upstream, local, options, true)
+}
+
+func (l Loader) resolveBehavior(skill, role, repository, upstream string, local, options value.Map, render bool) (Behavior, error) {
 	releaseHistory, layoutErr := configlayout.Read(l.Locations, configlayout.Scopes(repository, "")...)
 	if layoutErr != nil {
 		return Behavior{}, layoutErr
@@ -84,6 +88,16 @@ func (l Loader) Behavior(skill, role, repository, upstream string, local, option
 	}
 	if err = validateBehavior(skill, local); err != nil {
 		return result, err
+	}
+	if options != nil {
+		normalized, err := normalizedOptions(skill, options)
+		if err != nil {
+			return result, err
+		}
+		if err := ValidateOptions(skill, normalized); err != nil {
+			return result, err
+		}
+		options = normalized
 	}
 	fields := value.Map{"override": nil, "append": nil}
 	scopes := []string{""}
@@ -110,6 +124,9 @@ func (l Loader) Behavior(skill, role, repository, upstream string, local, option
 	for key, v := range value.Obj(local[role]) {
 		fields[key] = v
 		result.Sources[key] = "invocation"
+	}
+	if !render {
+		return result, nil
 	}
 	if fields["override"] != nil {
 		result.Prompt = value.String(fields["override"])
@@ -183,4 +200,44 @@ func specialized(skill, role string, options value.Map) string {
 		return strings.Join(parts, "\n")
 	}
 	return ""
+}
+
+// InspectBehavior reads only the requested sections. The default path names
+// an embedded asset and remains stable across checkout moves.
+func (l Loader) InspectBehavior(skill, role, repository, upstream string, local, options value.Map, section string) (value.Map, error) {
+	if section != "" && section != "default" && section != "effective" && section != "sources" {
+		return nil, errors.New("unknown behavior section")
+	}
+	effective := section == "" || section == "effective"
+	b, err := l.resolveBehavior(skill, role, repository, upstream, local, options, effective)
+	if err != nil {
+		return nil, err
+	}
+	out := value.Map{"skill": b.Skill, "role": b.Role}
+	if section == "" || section == "default" {
+		roles, err := Roles(b.Skill)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := workflows.Assets.ReadFile(roles[b.Role])
+		if err != nil {
+			return nil, err
+		}
+		defaults, err := Defaults(b.Skill)
+		if err != nil {
+			return nil, err
+		}
+		prompt := string(raw)
+		if extra := specialized(b.Skill, b.Role, defaults); extra != "" {
+			prompt += "\n\n" + extra
+		}
+		out["default"], out["default_path"] = prompt, roles[b.Role]
+	}
+	if effective {
+		out["effective"], out["overridden"] = b.Prompt, b.Overridden
+	}
+	if section == "" || section == "sources" {
+		out["sources"] = value.Clone(b.Sources)
+	}
+	return out, nil
 }

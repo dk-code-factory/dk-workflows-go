@@ -87,20 +87,21 @@ func bindTaskBehavior(loader config.Loader, spec, definition value.Map) error {
 		}
 	}
 	selection = value.Merge(value.Map{"skill": identity, "role": "default"}, selection)
+	if err := validateBehaviorSelection(selection); err != nil {
+		return err
+	}
 	role := value.String(selection["role"])
-	if _, ok := selection["behavior"]; ok {
-		local := value.Obj(selection["behavior"])
-		if local == nil {
-			return errors.New("role behavior map required")
-		}
+	resolved, err := loader.Behavior(value.String(selection["skill"]), role, value.String(spec["repository"]), value.String(selection["upstream"]), value.Obj(selection["behavior"]), value.Obj(selection["options"]))
+	if err != nil {
+		return err
+	}
+	// Validate all supplied roles before discarding unconsumed siblings.
+	if raw, ok := selection["behavior"]; ok {
+		local := value.Obj(raw)
 		selection["behavior"] = value.Map{}
 		if v, ok := local[role]; ok {
 			selection["behavior"] = value.Map{role: v}
 		}
-	}
-	resolved, err := loader.Behavior(value.String(selection["skill"]), role, value.String(spec["repository"]), value.String(selection["upstream"]), value.Obj(selection["behavior"]), value.Obj(selection["options"]))
-	if err != nil {
-		return err
 	}
 	spec["behavior_configuration"] = selection
 	options["behavior"] = value.MustDigest(resolved.Prompt)
