@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -71,8 +73,31 @@ func TestPrivateSocketRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	listener.SetUnlinkOnClose(false)
+	if err := s.Serve(ctx, path); err == nil || err.Error() != "socket already in use" {
+		listener.Close()
+		t.Fatalf("expected live socket refusal, got %v", err)
+	}
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
+	}
+	// A concurrent fork can briefly retain the listener after Close.
+	// Wait for a genuinely stale socket before starting recovery. Never
+	// retry the server itself or accept a missing socket as stale.
+	dialer := net.Dialer{}
+	for {
+		conn, err := dialer.DialContext(ctx, "unix", path)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.Close()
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	result := make(chan error, 1)
 	go func() { result <- s.Serve(ctx, path) }()
