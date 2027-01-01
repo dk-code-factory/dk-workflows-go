@@ -18,9 +18,9 @@ func WithoutDiscovery(ctx context.Context) context.Context {
 
 type diagnosticsKey struct{}
 
-// ClassifyFailure keeps diagnostics separate from the decision. A reader
+// ClassifyTerminal keeps diagnostics separate from the decision. A reader
 // finishing after its deadline can never return an accepted result or proof.
-func ClassifyFailure(ctx context.Context, timeout time.Duration, progress func(value.Map), snapshot value.Map, run func(context.Context) (value.Map, error)) (value.Map, error) {
+func ClassifyTerminal(ctx context.Context, timeout time.Duration, progress func(value.Map), snapshot value.Map, run func(context.Context) (value.Map, error)) (value.Map, error) {
 	start := time.Now()
 	phase := "classification"
 	partial := value.Map{}

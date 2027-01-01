@@ -163,3 +163,89 @@ func TestFeedbackRejectsLifecycleChangesDuringPagination(t *testing.T) {
 		})
 	}
 }
+
+func TestCISuccessRevalidation(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"success", "changed check", "head changed", "early head change", "cancelled", "skipped", "managed skipped"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			const repo = "github.com/o/r"
+			r := Runtime{Locations: loc, Directory: t.TempDir(), Repository: repo, PR: "https://github.com/o/r/pull/1", Engine: &Engine{Config: config.Loader{Locations: loc}, Repository: repo}}
+			head := strings.Repeat("a", 40)
+			current := head
+			checks := 0
+			r.API = decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+				if method != "GET" {
+					t.Fatal(method, path)
+				}
+				switch {
+				case path == "repos/o/r/pulls/1":
+					return handlerPull(current), nil
+				case path == "repos/o/r/git/ref/heads/main":
+					return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
+				case path == "repos/o/r/git/ref/heads/topic":
+					return value.Map{"object": value.Map{"sha": current}}, nil
+				case strings.Contains(path, "/check-runs?"):
+					checks++
+					if checks == 1 && mode == "early head change" {
+						current = strings.Repeat("c", 40)
+					}
+					id := 1
+					if checks == 2 {
+						switch mode {
+						case "changed check":
+							id = 2
+						case "head changed":
+							current = strings.Repeat("c", 40)
+						case "cancelled":
+							cancel()
+						}
+					}
+					conclusion := "success"
+					if strings.Contains(mode, "skipped") {
+						conclusion = "skipped"
+					}
+					return value.Map{"total_count": 1, "check_runs": []any{value.Map{"id": id, "name": "unit", "head_sha": head, "status": "completed", "conclusion": conclusion}}}, nil
+				case strings.Contains(path, "/status?"):
+					return value.Map{"total_count": 0, "statuses": []any{}}, nil
+				}
+				t.Fatal(path)
+				return nil, nil
+			})
+			if mode == "managed skipped" {
+				out, err := r.pollCI(ctx, Request{ID: "managed", Invocation: config.Invocation{Skill: "dk-workflows:dk-ci"}}, false, "", nil)
+				if err == nil || out.Complete || checks != 2 {
+					t.Fatal(out, err, checks)
+				}
+				return
+			}
+			got, err := r.WaitCI(ctx, head, "", nil, false, nil)
+			if mode == "early head change" {
+				if checks != 1 || err == nil || got["result"] != "head_changed" || got["actual_head"] != current {
+					t.Fatal(got, err, checks)
+				}
+				return
+			}
+			if checks != 2 || got["raw_result"] != "success" || got["classification"] == nil {
+				t.Fatal(got, err, checks)
+			}
+			switch mode {
+			case "success", "skipped":
+				if err != nil || got["result"] != "success" || mode == "skipped" && got["ready"] != false {
+					t.Fatal(got, err)
+				}
+			case "head changed":
+				if err == nil || got["result"] != "head_changed" || got["actual_head"] != current {
+					t.Fatal(got, err)
+				}
+			default:
+				if err == nil || got["result"] != "failure" || len(value.List(got["blockers"])) == 0 {
+					t.Fatal(got, err)
+				}
+			}
+		})
+	}
+}

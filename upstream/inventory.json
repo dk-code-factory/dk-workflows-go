@@ -532,7 +532,17 @@
     },
     {
       "acceptanceTests": [
-        "internal/ci.TestWaitUsesRetainedTimeAndOnlyOneExtension"
+        "internal/ci.TestWaitUsesRetainedTimeAndOnlyOneExtension",
+        "internal/ci.TestNoChecksGraceAcrossRestart",
+        "internal/ci.TestObservationMetadata",
+        "internal/ci.TestObservationRerunWindow",
+        "internal/ci.TestCorruptDeadlineAndDeniedAccessPreserved",
+        "internal/workflow.TestCISuccessRevalidation",
+        "internal/workflow.TestWaitCIReportsExpiredRetainedObservationAsTimeout",
+        "internal/workflow.TestManagerTerminalCIRequiresCurrentObservation",
+        "internal/workflow.TestLifecycleCIReobservesSameHeadBeforeDescendants",
+        "internal/workflow.TestCombinedCIExceptions",
+        "internal/ci.TestClassificationDiagnostics"
       ],
       "goImplementation": [
         "internal/ci/wait.go",
@@ -542,14 +552,17 @@
         "internal/workflow/ci_repair_publication.go",
         "internal/workflow/flake_ci.go",
         "internal/github/rounds.go",
-        "internal/github/required_checks.go"
+        "internal/github/required_checks.go",
+        "internal/ci/observation.go",
+        "internal/ci/classification.go",
+        "internal/ci/pr_discovery.go"
       ],
-      "issue": 263,
+      "issue": 570,
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/ci_wait.py",
-      "scope": "Single-owner exact-head and latest-attempt polling with retained deadlines, protected checks and no-check grace. Managed development diagnoses terminal failures and dispatches bounded repairs or reruns, then observes the resulting published head and attempt. Revalidates registered issue-backed Go flake evidence before authorized reruns.",
+      "scope": "One owner per PR and head, retained no-check and pending deadlines, access recovery, verified rerun windows, bounded issue classification and final attempt and PR revalidation. Standalone observation distinguishes accepted, blocked and command errors. Managed readiness still requires passing checks.",
       "source_sha256": "282edf7c9034a8a23943527e66ef37a75474da96e7b8cdb42f2fad0b62ee81bb",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "gh_json",
         "observe",

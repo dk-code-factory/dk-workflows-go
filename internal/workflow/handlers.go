@@ -500,10 +500,22 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 	}
 	defer o.Close()
 	round = round || o.Current["round"] != nil
+	var changedHead string
+	checkPin := func(call context.Context) error {
+		current, err := r.ObserveBoundary(call, "ci", request)
+		if err != nil {
+			return err
+		}
+		err = pin.Check(current, true, true, true)
+		if err != nil && github.LifecycleDisposition(err)["code"] == "head_changed" {
+			changedHead = current.Pull.Head
+		}
+		return err
+	}
 	result, e := ci.Wait(ctx, o, func(ctx context.Context) (value.Map, error) {
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if e := r.CheckBoundary(call, "ci", pin, request); e != nil {
+		if e := checkPin(call); e != nil {
 			return nil, e
 		}
 		snapshotter := github.CheckSnapshot
@@ -511,12 +523,15 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 			snapshotter = github.RoundSnapshot
 		}
 		snapshot, snapshotErr := snapshotter(call, r.API, p)
-		boundaryErr := r.CheckBoundary(call, "ci", pin, request)
+		boundaryErr := checkPin(call)
 		if snapshotErr != nil || boundaryErr != nil || call.Err() != nil {
 			return nil, errors.Join(snapshotErr, boundaryErr, call.Err())
 		}
 		return snapshot, nil
 	}, waitOptions)
+	if e != nil && changedHead != "" {
+		return Outcome{ID: request.ID, State: "blocked", Report: value.Map{"result": "head_changed", "head": p.Head, "actual_head": changedHead, "checks": []any{}, "lifecycle": github.LifecycleDisposition(e)}}, e
+	}
 	if e != nil {
 		return Outcome{ID: request.ID, State: "blocked", Report: value.Merge(result, value.Map{"complete": false, "lifecycle": github.LifecycleDisposition(e)})}, e
 	}
@@ -525,7 +540,7 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 	}
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
 	if decision["result"] == "failure" {
-		verified, verifyErr := ci.ClassifyFailure(ctx, waitOptions.ClassificationTimeout, waitOptions.Progress, result, func(call context.Context) (value.Map, error) {
+		verified, verifyErr := ci.ClassifyTerminal(ctx, waitOptions.ClassificationTimeout, waitOptions.Progress, result, func(call context.Context) (value.Map, error) {
 			reader := r.evidenceReader()
 			primary, err := reader.observeRoundFlakes(call, request, pin, result)
 			if err != nil || primary != nil {
@@ -541,11 +556,41 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 		}
 	}
 	if decision["result"] == "success" {
-		learned, _ := ci.Classify(ctx, waitOptions.ClassificationTimeout, nil, func(call context.Context) (value.Map, error) {
-			return r.evidenceReader().learnPRFlakes(call, request, pin, result)
+		verified, verifyErr := ci.ClassifyTerminal(ctx, waitOptions.ClassificationTimeout, progress, result, func(call context.Context) (value.Map, error) {
+			reader := r.evidenceReader()
+			learned, _ := reader.learnPRFlakes(call, request, pin, result)
+			if err := ci.Phase(call, "verify successful checks"); err != nil {
+				return nil, err
+			}
+			read := github.CheckSnapshot
+			if round {
+				read = github.RoundSnapshot
+			}
+			fresh, err := read(call, reader.API, p)
+			if err != nil {
+				return nil, err
+			}
+			if err = checkPin(call); err != nil {
+				if changedHead != "" {
+					return value.Map{"result": "head_changed", "raw_result": "success", "head": p.Head, "actual_head": changedHead, "checks": []any{}}, nil
+				}
+				return nil, err
+			}
+			if !sameFlakeRound(result, fresh) {
+				return nil, errors.New("CI checks changed during success verification")
+			}
+			if learned != nil {
+				decision["learning"] = learned["learning"]
+			}
+			return decision, nil
 		})
-		if learned != nil {
-			decision["learning"] = learned["learning"]
+		decision = verified
+		if verifyErr != nil {
+			if errors.Is(verifyErr, github.ErrAccessDenied) {
+				verifyErr = errors.Join(verifyErr, o.Denied())
+			}
+			// This is a verification failure, not an observed failing job.
+			return Outcome{ID: request.ID, State: "blocked", Report: decision}, verifyErr
 		}
 	}
 	if decision["result"] == "timeout" {

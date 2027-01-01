@@ -20,11 +20,11 @@ import (
 )
 
 type liveCIFixture struct {
-	loc                                       storage.Locations
-	directory, id, disposition                string
-	control                                   *tasks.Workflow
-	reads, siblings, descendants, inspections int
-	finishSibling                             bool
+	loc                                                 storage.Locations
+	directory, id, disposition                          string
+	control                                             *tasks.Workflow
+	reads, attempts, siblings, descendants, inspections int
+	finishSibling                                       bool
 }
 
 func newLiveCIFixture(t *testing.T) *liveCIFixture {
@@ -56,6 +56,8 @@ func (f *liveCIFixture) request() Request {
 	return r
 }
 func (f *liveCIFixture) run(ctx context.Context) (Outcome, error) {
+	// A resumed workflow sees a new attempt. Rechecks inside one execution see the same jobs.
+	f.attempts++
 	head := strings.Repeat("a", 40)
 	e := &Engine{Config: config.Loader{Locations: f.loc}, Repository: "github.com/o/r", Lifecycle: f.control, Freshness: func(context.Context, Request) (tasks.Capture, error) {
 		return tasks.Capture{Cacheable: true, Fingerprint: "unchanged"}, nil
@@ -90,10 +92,10 @@ func (f *liveCIFixture) run(ctx context.Context) (Outcome, error) {
 				if f.disposition == "pending" {
 					status = "in_progress"
 				}
-				checks = append(checks, value.Map{"id": 2 * f.reads, "head_sha": head, "name": "required-test", "status": status, "conclusion": f.disposition, "html_url": fmt.Sprintf("https://github.com/o/r/actions/runs/1/attempts/%d", f.reads)})
+				checks = append(checks, value.Map{"id": 2 * f.attempts, "head_sha": head, "name": "required-test", "status": status, "conclusion": f.disposition, "html_url": fmt.Sprintf("https://github.com/o/r/actions/runs/1/attempts/%d", f.attempts)})
 			}
 			if f.disposition != "missing" {
-				checks = append(checks, value.Map{"id": 2*f.reads + 1, "head_sha": head, "name": "other-test", "status": "completed", "conclusion": "success"})
+				checks = append(checks, value.Map{"id": 2*f.attempts + 1, "head_sha": head, "name": "other-test", "status": "completed", "conclusion": "success"})
 			}
 			return value.Map{"total_count": len(checks), "check_runs": checks}, nil
 		case strings.Contains(path, "/status?"):
@@ -115,7 +117,7 @@ func TestLifecycleCIReobservesSameHeadBeforeDescendants(t *testing.T) {
 			t.Parallel()
 			f := newLiveCIFixture(t)
 			ctx := context.Background()
-			if out, err := f.run(ctx); err == nil || out.Complete || f.reads != 1 || f.descendants != 0 {
+			if out, err := f.run(ctx); err == nil || out.Complete || f.reads != 2 || f.descendants != 0 {
 				t.Fatal(out, err, f)
 			}
 			original, err := storage.Read(filepath.Join(f.control.Root, "control.json"))
@@ -129,7 +131,11 @@ func TestLifecycleCIReobservesSameHeadBeforeDescendants(t *testing.T) {
 				t.Fatal(err)
 			}
 			out, err := f.run(tasks.WithContinuation(ctx, tasks.Continuation{Retry: true}))
-			if f.reads != 2 || f.siblings != 2 || f.inspections != 1 {
+			expectedReads := 3
+			if disposition == "success" || disposition == "neutral" || disposition == "skipped" || disposition == "missing required" {
+				expectedReads++
+			}
+			if f.reads != expectedReads || f.siblings != 2 || f.inspections != 1 {
 				t.Fatal("missing live read or duplicate retained work", f)
 			}
 			if disposition == "success" {
@@ -236,7 +242,7 @@ func TestManagerTerminalCIRequiresCurrentObservation(t *testing.T) {
 			if _, err = m.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
 				t.Fatal(err)
 			}
-			if row = wait(); row["state"] == "succeeded" || f.reads != 2 || f.siblings != 1 || f.descendants != 1 || f.inspections != 1 {
+			if row = wait(); row["state"] == "succeeded" || f.reads != 3 || f.siblings != 1 || f.descendants != 1 || f.inspections != 1 {
 				t.Fatal("terminal shortcut reused stale CI or replayed other work", row, f)
 			}
 		})
