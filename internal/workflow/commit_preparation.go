@@ -25,11 +25,15 @@ import (
 // Semantic prompts and selected providers are additional mandatory guidance.
 // JSON rules remain deterministic and malformed JSON cannot select a fallback.
 func (r *Runtime) commitSettings() (gitstate.CommitRules, string, error) {
+	return r.scopedCommitSettings(nil)
+}
+
+func (r *Runtime) scopedCommitSettings(local value.Map) (gitstate.CommitRules, string, error) {
 	var rules gitstate.CommitRules
 	if r.Engine == nil {
 		return rules, "", errors.New("commit preparation needs its owning engine")
 	}
-	split, e := r.Engine.Config.Effective("dk-workflows:dk-commit-split", r.Repository, r.Engine.Upstream, nil)
+	split, e := r.Engine.Config.Effective(splitSkill, r.Repository, r.Engine.Upstream, local)
 	if e != nil {
 		return rules, "", e
 	}
@@ -240,7 +244,7 @@ func (r *Runtime) PrepareDevelopmentCommits(ctx context.Context, request Request
 			return plan, e
 		}
 	}
-	scope.PolicyProof, e = r.commitGuidance(ctx, request, scope.Task, governing, inputs)
+	scope.PolicyProof, e = r.commitGuidance(ctx, request, scope.Task, governing, inputs, nil)
 	if e != nil {
 		return plan, e
 	}

@@ -3327,15 +3327,22 @@
         "internal/workflow.TestCommitControllerConfiguredGroupsAndAllOwnedKinds",
         "internal/workflow.TestCommitControllerSeparatelyAuthorizedRewriteActualGit",
         "internal/workflow.TestCommitControllerAssociatedPRRewriteAndExternalMovement",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestCleanupCoverage",
+        "internal/workflow.TestScopedCleanupPolicy",
+        "internal/gitstate.TestInspectSeriesMergeHistory",
+        "internal/workflow.TestFeedbackFinalizersScopedCodeAndFeedbackRefresh"
       ],
       "defaults": "codex/skills/dk-commit-split/config.json",
       "goImplementation": [
         "internal/workflow/commit_preparation.go",
-        "internal/gitstate/commit_rewrite.go"
+        "internal/gitstate/commit_rewrite.go",
+        "internal/workflow/cleanup.go",
+        "internal/gitstate/cleanup.go",
+        "internal/workflow/feedback_finalizers.go"
       ],
-      "issue": 260,
-      "scope": "Managed grouping and separately authorized whole-series splits with original history and trailer checks. Merge topology rewrites remain blocked.",
+      "issue": 652,
+      "scope": "Managed no-op assessment with parent and final patches, local cleanup policy, per-commit reasons, identity mapping and independent verification. Separately authorized linear rewrite with attribution and trailer checks. Multi-pass rewrite reassessment remains outstanding.",
       "skill": "dk-workflows:dk-commit-split",
       "source_sha256": "fec3f944e12bf747dbe854adc7b08987c0f844ebb4fdcbb8e994cbabd708af58",
       "status": "partial"

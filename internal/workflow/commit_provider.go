@@ -60,8 +60,8 @@ func validProviderReport(report value.Map) error {
 
 // Resolve semantic guidance before the ordinary whole-series assessment.
 // No provider can grant authority to write, regroup or replace history.
-func (r *Runtime) commitGuidance(ctx context.Context, parent Request, id, governing string, inputs value.Map) (*gitstate.CommitPolicyProof, error) {
-	split, err := r.Engine.Config.Effective(splitSkill, r.Repository, r.Engine.Upstream, nil)
+func (r *Runtime) commitGuidance(ctx context.Context, parent Request, id, governing string, inputs, local value.Map) (*gitstate.CommitPolicyProof, error) {
+	split, err := r.Engine.Config.Effective(splitSkill, r.Repository, r.Engine.Upstream, local)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +79,7 @@ func (r *Runtime) commitGuidance(ctx context.Context, parent Request, id, govern
 		delete(providerInputs, "policy_digest")
 		provider := ciChild(parent, id+"/policy", "reviewer", "", providerInputs)
 		provider.Invocation = *selection.call
+		provider.cleanupOptions = local
 		provider.Invocation.Instructions += "\nDerive the commit policy from the pinned history, selected configuration and current scope. Return complete, policy_prompt, findings, blockers, evidence and checklist. Do not edit or execute Git."
 		provider.Validate = validProviderReport
 		out, err := r.Engine.execute(ctx, provider, []string{config.DevelopSkill})
@@ -94,7 +95,7 @@ func (r *Runtime) commitGuidance(ctx context.Context, parent Request, id, govern
 			return nil, err
 		}
 	}
-	_, fresh, err := r.commitSettings()
+	_, fresh, err := r.scopedCommitSettings(local)
 	if err != nil || fresh != governing {
 		return nil, errors.Join(err, errors.New("commit policy changed during preparation"))
 	}

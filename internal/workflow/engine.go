@@ -66,6 +66,7 @@ type Request struct {
 	initialDevelopmentDraft   bool      // Go-verified admission for this first implementation assignment
 	commitImplementation      value.Map // Go-only completed native implementation generation
 	commitFirstDraft          value.Map // Go-verified requirements and design for the first revision
+	cleanupOptions            value.Map // Only generated cleanup assignments and their verifiers.
 	commitAssessment          bool      // Go-owned read-only commit-preparation child
 	firstDraftCompletion      bool      // Go-pinned delivery for a managed Claude first-draft commit review
 	ciCommitReview            bool      // Pinned CI repair commit-preparation contract
