@@ -151,6 +151,7 @@ func TestPartitionPublication(t *testing.T) {
 	if _, err := r.Partition(ctx, nil, prepared); err != nil {
 		t.Fatal(err)
 	}
+	part["validation"] = value.Map{"head": component, "tree": git("rev-parse", component+"^{tree}"), "command": "pytest tests", "output": partitionJUnit}
 	plan, err := r.Partition(ctx, nil, proposal)
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +201,7 @@ func TestPartitionPublication(t *testing.T) {
 	draft["title"] = "Component"
 	for range 2 {
 		out, err := run()
-		if err != nil || !out.Complete || sends != 1 || ref("topic") != cleanup || ref("component") != component || git("rev-parse", value.String(out.Report["recovery"])) != head {
+		if err != nil || !out.Complete || len(value.List(out.Report["checks"])) != 2 || !value.Equal(out.Report["checks"], plan["checks"]) || sends != 1 || ref("topic") != cleanup || ref("component") != component || git("rev-parse", value.String(out.Report["recovery"])) != head {
 			t.Fatal(out, err)
 		}
 	}
@@ -239,5 +240,26 @@ func TestPartitionLegacyContext(t *testing.T) {
 	acceptPriorPartitionContext(current, proposal)
 	if current["context"] != "new" {
 		t.Fatal("accepted legacy proposal after head change")
+	}
+}
+
+const partitionJUnit = `<testsuite tests="1" failures="0" errors="0"><testcase classname="api" name="query"/></testsuite>`
+
+func TestPartitionCheck(t *testing.T) {
+	t.Parallel()
+	boundary := value.Map{"head": "a", "tree": "b"}
+	original := value.Map{"head": "a", "tree": "b", "command": "pytest", "output": partitionJUnit}
+	got, err := partitionCheck(t.Context(), boundary, original)
+	if err != nil || got["source"] != "caller_report" || len(value.List(got["tests"])) != 1 || got["output_sha256"] != value.Hash([]byte(partitionJUnit)) {
+		t.Fatal(got, err)
+	}
+	note, err := partitionCheck(t.Context(), boundary, "checked tree")
+	if err != nil || note["source"] != "caller_note" || note["tests"] != nil {
+		t.Fatal(note, err)
+	}
+	for _, bad := range []value.Map{{"head": "old"}, {"tree": "wrong"}, {"output": "PASS"}, {"output": `<testsuite tests="1"><testcase name="bad"><failure/></testcase></testsuite>`}, {"output": `<testsuite tests="1"><testcase name="bad"><skipped/></testcase></testsuite>`}, {"command": ""}, {"trusted": true}} {
+		if _, err = partitionCheck(t.Context(), boundary, value.Merge(original, bad)); err == nil {
+			t.Fatal(bad)
+		}
 	}
 }

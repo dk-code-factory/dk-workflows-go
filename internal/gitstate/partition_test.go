@@ -37,8 +37,16 @@ func TestPartitionTree(t *testing.T) {
 		_, err := VerifyPartition(t.Context(), dir, target, head, "source", "main", rows)
 		return err
 	}
-	if err := verify(parts); err != nil {
+	proof, err := VerifyPartition(t.Context(), dir, target, head, "source", "main", parts)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err = CheckPartitionTrees(t.Context(), dir, proof); err != nil {
+		t.Fatal(err)
+	}
+	value.Obj(value.List(proof["boundaries"])[1])["tree"] = git("rev-parse", "HEAD~1^{tree}")
+	if err = CheckPartitionTrees(t.Context(), dir, proof); err == nil {
+		t.Fatal("accepted wrong intermediate tree")
 	}
 	for _, rows := range [][]any{{parts[0], parts[2]}, {parts[1], parts[0], parts[2]}, {parts[0], parts[0], parts[2]}} {
 		if err := verify(rows); err == nil {

@@ -3790,19 +3790,22 @@
         "internal/gitstate.TestPartitionTree",
         "internal/workflow.TestPartitionPolicy",
         "internal/workflow.TestPartitionPublication",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestPartitionCheck"
       ],
       "defaults": "codex/skills/dk-pr-split/config.json",
       "goImplementation": [
         "internal/gitstate/partition.go",
         "internal/workflow/partition.go",
-        "internal/workflow/partition_publication.go"
+        "internal/workflow/partition_publication.go",
+        "internal/workflow/partition_checks.go",
+        "internal/gitstate/partition_checks.go"
       ],
-      "issue": 602,
-      "scope": "Disjoint whole-path plans, dependency and tree verification, explicit same-repository draft publication, leased cleanup and restart with current draft, remote branch and recovery ref checks. Validation notes are caller supplied.",
+      "issue": 656,
+      "scope": "Scoped recommendations and saved declines, dependency-ordered whole-path partitions, private index replay, named test report parsing with caller provenance, explicit same-repository draft publication and leased cleanup with retained recovery refs and current draft checks.",
       "skill": "dk-workflows:dk-pr-split",
       "source_sha256": "0ea680f3feddc51b70e022c0fbfb4f28a6844c23cabf0c653c9e54546eb3a0ba",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
