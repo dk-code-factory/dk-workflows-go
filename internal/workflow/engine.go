@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -1412,7 +1413,7 @@ func Route(authorID int, host string, activeID int, personal []any) (string, err
 	own := authorID == activeID
 	for _, raw := range personal {
 		a := value.Obj(raw)
-		if a["host"] == host && value.Int(a["id"]) == authorID {
+		if strings.EqualFold(value.String(a["host"]), host) && value.Equal(a["id"], authorID) {
 			own = true
 		}
 	}

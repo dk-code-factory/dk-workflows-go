@@ -48,7 +48,7 @@ func (f *mergeFixture) call(_ context.Context, method, route string, args value.
 		}
 		return value.Map{"object": value.Map{"sha": sha}}, nil
 	case route == "graphql" && strings.Contains(value.String(args["query"]), "mergeStateStatus"):
-		return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": pr, "headRefOid": f.head, "baseRefOid": f.base, "mergeStateStatus": "CLEAN", "reviewDecision": nil}}}}, nil
+		return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": pr, "headRefOid": f.head, "baseRefOid": f.base, "mergeStateStatus": "CLEAN", "state": "OPEN", "baseRefName": "main", "isDraft": false, "mergeable": "MERGEABLE", "reviewDecision": nil}}}}, nil
 	case route == "graphql" && strings.Contains(value.String(args["query"]), "requiredStatusChecks"):
 		return value.Map{"data": value.Map{"repository": value.Map{"ref": value.Map{"name": "main", "branchProtectionRule": value.Map{
 			"requiresStatusChecks": true, "requiredStatusChecks": []any{value.Map{"context": "build", "app": value.Map{"databaseId": 42}}},
@@ -249,5 +249,23 @@ func TestMergeProofSourceDrift(t *testing.T) {
 	})}
 	if _, _, err := p.Prepare(t.Context(), f.request()); err == nil || !drift || f.sends != 0 {
 		t.Fatal(err, drift, f.sends)
+	}
+}
+
+func TestMergeGraphIdentity(t *testing.T) {
+	t.Parallel()
+	for key, bad := range (value.Map{"state": "CLOSED", "baseRefName": "different", "isDraft": true, "mergeable": "UNKNOWN", "reviewDecision": "REVIEW_REQUIRED"}) {
+		f := newPublicationMergeFixture()
+		p := GitHubPublisher{Authorize: func(context.Context, string, value.Map) error { return nil }, API: gitHubAPI(func(ctx context.Context, method, route string, args value.Map) (any, error) {
+			raw, err := f.call(ctx, method, route, args)
+			if route == "graphql" && args["query"] == mergeStateQuery {
+				status := value.Obj(value.Obj(value.Obj(value.Obj(raw)["data"])["repository"])["pullRequest"])
+				status[key] = bad
+			}
+			return raw, err
+		})}
+		if _, _, err := p.Prepare(t.Context(), f.request()); err == nil || f.sends != 0 {
+			t.Fatal(key, err)
+		}
 	}
 }

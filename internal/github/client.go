@@ -255,7 +255,7 @@ func decodePullMetadata(repository, pr string, raw any) (Pull, error) {
 	p.HeadRef = value.String(head["ref"])
 	p.BaseRef = value.String(base["ref"])
 	p.HeadRepository = value.String(value.Obj(head["repo"])["full_name"])
-	if !strings.EqualFold(value.String(value.Obj(base["repo"])["full_name"]), p.Repository) || p.Head == "" || p.Base == "" || p.BaseRef == "" || p.AuthorID <= 0 || !value.Equal(value.Obj(m["user"])["id"], p.AuthorID) {
+	if !consistentRepositories(value.Obj(head["repo"]), value.Obj(base["repo"])) || !strings.EqualFold(value.String(value.Obj(base["repo"])["full_name"]), p.Repository) || p.Head == "" || p.Base == "" || p.BaseRef == "" || p.AuthorID <= 0 || !value.Equal(value.Obj(m["user"])["id"], p.AuthorID) {
 		return p, errors.New("incomplete or conflicting PR repository identity")
 	}
 	_, draftKnown := m["draft"].(bool)
@@ -308,7 +308,7 @@ func CurrentAccount(ctx context.Context, api API) (int, error) {
 		return 0, e
 	}
 	id := value.Int(value.Obj(m)["id"])
-	if id <= 0 {
+	if id <= 0 || !value.Equal(value.Obj(m)["id"], id) {
 		return 0, errors.New("numeric current GitHub account identity unavailable")
 	}
 	return id, nil

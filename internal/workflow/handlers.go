@@ -524,20 +524,9 @@ func (r *Runtime) route(ctx context.Context, request Request) (Outcome, error) {
 	if e != nil {
 		return Outcome{}, e
 	}
-	settings, e := r.Engine.Config.Effective(request.Invocation.Skill, r.Repository, r.Engine.Upstream, request.Invocation.Options)
+	selected, _, invocation, e := r.ownershipInvocation(p.AuthorID, p.Host, account, request.Invocation.Options)
 	if e != nil {
 		return Outcome{}, e
-	}
-	selected, e := Route(p.AuthorID, p.Host, account, value.List(settings.Options["personal_accounts"]))
-	if e != nil {
-		return Outcome{}, e
-	}
-	invocation, e := config.ParseInvocation(value.Obj(settings.Options["routes"])[selected])
-	if e != nil {
-		return Outcome{}, e
-	}
-	if invocation.Skill == request.Invocation.Skill {
-		return Outcome{}, errors.New("recursive ownership route")
 	}
 	inputs := value.Merge(request.Inputs, value.Map{"ownership": value.Map{"author_id": p.AuthorID, "active_id": account, "route": selected, "pr": p.URL}, "head": p.Head, "base": p.Base, "target": p.BaseTip})
 	child := Request{ID: request.ID + "/" + selected, Invocation: invocation, Inputs: inputs, Binding: request.Binding, Validation: request.Validation, ValidationProfile: request.ValidationProfile, DecisionPolicies: request.DecisionPolicies, policyRoot: request.policyRoot, policyOrigins: append([]string{}, request.policyOrigins...)}

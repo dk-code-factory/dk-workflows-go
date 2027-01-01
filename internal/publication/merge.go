@@ -12,7 +12,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-const mergeStateQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){url headRefOid baseRefOid mergeStateStatus reviewDecision}}}`
+const mergeStateQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){url headRefOid baseRefOid baseRefName state isDraft mergeable mergeStateStatus reviewDecision}}}`
 
 func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull github.Pull) (value.Map, error) {
 	if request["authorize_merge"] != true || request["method"] != "merge" && request["method"] != "squash" && request["method"] != "rebase" {
@@ -66,7 +66,7 @@ func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull
 	response := value.Obj(raw)
 	status := value.Obj(value.Obj(value.Obj(response["data"])["repository"])["pullRequest"])
 	decision, present := status["reviewDecision"]
-	if response["errors"] != nil && !value.Equal(response["errors"], []any{}) || !strings.EqualFold(value.String(status["url"]), pull.URL) || status["headRefOid"] != pull.Head || status["baseRefOid"] != pull.BaseTip || status["mergeStateStatus"] != "CLEAN" && !(queued && status["mergeStateStatus"] == "BLOCKED") || !present || decision != nil && decision != "" && decision != "APPROVED" {
+	if status["state"] != "OPEN" || status["isDraft"] != false || status["mergeable"] != "MERGEABLE" || status["baseRefName"] != pull.BaseRef || response["errors"] != nil && !value.Equal(response["errors"], []any{}) || !strings.EqualFold(value.String(status["url"]), pull.URL) || status["headRefOid"] != pull.Head || status["baseRefOid"] != pull.BaseTip || status["mergeStateStatus"] != "CLEAN" && !(queued && status["mergeStateStatus"] == "BLOCKED") || !present || decision != nil && decision != "" && decision != "APPROVED" {
 		return nil, errors.New("GitHub has not verified current review and merge prerequisites")
 	}
 	snapshot, err := github.RoundSnapshot(ctx, p.API, pull)
