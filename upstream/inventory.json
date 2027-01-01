@@ -3586,8 +3586,8 @@
         "internal/workflow/partition.go",
         "internal/workflow/partition_publication.go"
       ],
-      "issue": 261,
-      "scope": "Disjoint whole-path plans, dependency and tree verification, explicit same-repository draft publication, leased source cleanup and restart. Validation notes are caller supplied.",
+      "issue": 602,
+      "scope": "Disjoint whole-path plans, dependency and tree verification, explicit same-repository draft publication, leased cleanup and restart with current draft, remote branch and recovery ref checks. Validation notes are caller supplied.",
       "skill": "dk-workflows:dk-pr-split",
       "source_sha256": "0ea680f3feddc51b70e022c0fbfb4f28a6844c23cabf0c653c9e54546eb3a0ba",
       "status": "partial"

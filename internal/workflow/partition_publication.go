@@ -25,6 +25,37 @@ func (s partitionStep) Check(ctx context.Context, op value.Map, after bool) erro
 	if record["kind"] != s.kind || record["target"] != s.runtime.PR || !value.Equal(record["approved"], s.approved) {
 		return errors.New("partition operation changed")
 	}
+	if !after {
+		if err := s.guard(ctx); err != nil {
+			return err
+		}
+	}
+	// A retained push proves a past effect. Check the other branches even
+	// when the source has already moved and the original plan cannot rerun.
+	if s.approved["final"] == true {
+		recovery := "refs/dk-workflows/partition/" + value.String(s.approved["intent"])
+		expected := value.Obj(record["expected"])
+		row := value.Obj(s.approved["boundary"])
+		if expected["recovery"] != recovery || !value.Text(row["lease"]) || len(value.List(s.approved["drafts"])) == 0 {
+			return errors.New("partition cleanup lacks recovery evidence")
+		}
+		tip, err := tasks.ControllerGit(ctx, s.runtime.Directory, "", nil, "show-ref", "--verify", "--hash", recovery)
+		if err != nil || strings.TrimSpace(string(tip)) != row["lease"] {
+			return errors.Join(err, errors.New("partition recovery ref no longer preserves original head"))
+		}
+	}
+	for _, raw := range value.List(s.approved["drafts"]) {
+		d := value.Obj(raw)
+		receipt, row := value.Obj(d["receipt"]), value.Obj(d["boundary"])
+		remote := initialPublication{runtime: s.runtime, remote: s.remote, branch: value.String(row["branch"])}
+		tip, err := remote.remoteHead(ctx)
+		if err != nil || tip == "" || tip != row["head"] || receipt["head"] != tip || receipt["branch"] != row["branch"] {
+			return errors.Join(err, errors.New("partition draft branch differs from retained receipt"))
+		}
+		if err := s.checkDraft(ctx, value.String(receipt["pr"]), value.Obj(d["draft"]), row); err != nil {
+			return err
+		}
+	}
 	if after {
 		if s.approved["final"] == true {
 			p, err := s.runtime.pull(ctx)
@@ -32,20 +63,11 @@ func (s partitionStep) Check(ctx context.Context, op value.Map, after bool) erro
 				return err
 			}
 			row := value.Obj(s.approved["boundary"])
-			if p.Head != row["head"] || p.BaseTip != row["target"] || p.HeadRef != row["branch"] || p.HeadRepository != p.Repository || p.AuthorID != value.Int(s.approved["actor"]) {
+			if p.Head != row["head"] || p.BaseTip != row["target"] || p.BaseRef != row["base"] || p.HeadRef != row["branch"] || p.HeadRepository != p.Repository || p.AuthorID != value.Int(s.approved["actor"]) {
 				return errors.New("source PR no longer matches cleanup receipt")
 			}
 		}
 		return nil
-	}
-	if err := s.guard(ctx); err != nil {
-		return err
-	}
-	for _, raw := range value.List(s.approved["drafts"]) {
-		d := value.Obj(raw)
-		if err := s.checkDraft(ctx, value.String(value.Obj(d["receipt"])["pr"]), value.Obj(d["draft"]), value.Obj(d["boundary"])); err != nil {
-			return err
-		}
 	}
 	row := value.Obj(s.approved["boundary"])
 	branch := value.String(row["branch"])
