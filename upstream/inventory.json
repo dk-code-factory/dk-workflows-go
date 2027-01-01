@@ -421,19 +421,22 @@
         "internal/config.TestConfigurationUpstreamDecisionVisibility",
         "internal/workflow.TestConfigurationConflictReview",
         "internal/config.TestUpgradeScopedPreferences",
-        "internal/config.TestPreferenceBatchScopeAndRevision"
+        "internal/config.TestPreferenceBatchScopeAndRevision",
+        "internal/config.TestConfigurationRequestHistory"
       ],
       "goImplementation": [
         "internal/config/admission.go",
         "internal/workflow/configuration_request.go",
         "internal/config/configuration_history.go",
         "internal/config/configuration_review.go",
-        "internal/config/preference_batch.go"
+        "internal/config/preference_batch.go",
+        "internal/config/request_history.go",
+        "internal/plugin/configuration.go"
       ],
-      "issue": 255,
+      "issue": 634,
       "kind": "runtime",
       "path": "runtime/config_requests.py",
-      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade history tracks source lineage and scoped preference decisions.",
+      "scope": "Native inspection, scoped proposals, sourced clarification, review and explicit approval, application and restart recovery. Filtered history, private request evidence and upgrade lineage. Direct CLI workflow start, clarification and cancellation remain.",
       "source_sha256": "3092387b611d92ca5f2eb8776d889bb54ccc2df548b0f9d96cf290b3090ad442",
       "status": "partial",
       "symbols": [
@@ -2791,19 +2794,22 @@
         "internal/config.TestConfigurationUpstreamDecisionVisibility",
         "internal/workflow.TestConfigurationConflictReview",
         "internal/config.TestUpgradeScopedPreferences",
-        "internal/config.TestPreferenceBatchScopeAndRevision"
+        "internal/config.TestPreferenceBatchScopeAndRevision",
+        "internal/config.TestConfigurationRequestHistory"
       ],
       "goImplementation": [
         "internal/config/admission.go",
         "internal/workflow/configuration_request.go",
         "internal/config/configuration_history.go",
         "internal/config/configuration_review.go",
-        "internal/config/preference_batch.go"
+        "internal/config/preference_batch.go",
+        "internal/config/request_history.go",
+        "internal/plugin/configuration.go"
       ],
-      "issue": 255,
+      "issue": 634,
       "kind": "entrypoint",
       "path": "scripts/config_requests.py",
-      "scope": "Native inspection, typed settings proposals, sourced clarification, review of prior decisions, explicit approval and restart recovery. Upgrade history tracks source lineage and scoped preference decisions.",
+      "scope": "Native inspection, scoped proposals, sourced clarification, review and explicit approval, application and restart recovery. Filtered history, private request evidence and upgrade lineage. Direct CLI workflow start, clarification and cancellation remain.",
       "source_sha256": "eea81c579a6bb7f3c2c706c127cbaefd3ecce544a0db1e945060b281ed48be9b",
       "status": "partial",
       "symbols": [

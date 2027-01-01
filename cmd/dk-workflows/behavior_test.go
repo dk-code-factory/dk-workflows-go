@@ -122,3 +122,34 @@ func TestConfigurationApplyRequiresApproval(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigHistoryCommands(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	tasks, _ := loc.Path("tasks")
+	dir := filepath.Join(tasks, "configuration-history")
+	const id = "cfg-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if err := storage.Atomic(dir+".lock", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(filepath.Join(dir, id+".json"), value.Map{"id": id, "ask": "Private original", "status": "open", "context": value.Map{}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"history", "--status", "open"}, {"request-show", "--request-id", id, "--section", "ask"}} {
+		var out bytes.Buffer
+		if err := command(t.Context(), append([]string{"config"}, args...), &out, io.Discard, loc); err != nil {
+			t.Fatal(err)
+		}
+		got, err := value.Object(out.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if args[0] == "history" {
+			if len(value.List(got["requests"])) != 1 || bytes.Contains(out.Bytes(), []byte("Private original")) {
+				t.Fatal(got)
+			}
+		} else if got["ask"] != "Private original" {
+			t.Fatal(got)
+		}
+	}
+}
