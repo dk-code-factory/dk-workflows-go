@@ -3113,7 +3113,8 @@
   "statusDefinitions": {
     "partial": "only the described Go scope is implemented",
     "pending": "not ported or not verified",
-    "reference": "upstream test or distribution-only tooling excluded from the Go runtime"
+    "reference": "upstream test or distribution-only tooling excluded from the Go runtime",
+    "verified": "complete pinned behavior reviewed with passing executable acceptance tests"
   },
   "version": "5.17.1"
 }
