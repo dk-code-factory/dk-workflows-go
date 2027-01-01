@@ -3586,18 +3586,24 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestFeedbackCoordinatorRetainsActionableFindingsForRepair",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestFeedbackValidationRecipes",
+        "internal/workflow.TestFeedbackFinalizersRepairAllLocationsAndPublish",
+        "internal/workflow.TestFeedbackFinalizersMixedParticipants"
       ],
       "defaults": "codex/skills/dk-pr-feedback-address/config.json",
       "goImplementation": [
         "internal/workflow/feedback_finalizers.go",
-        "internal/feedback/inspection.go"
+        "internal/feedback/inspection.go",
+        "internal/workflow/feedback_validation.go",
+        "internal/workflow/fix_cycles.go",
+        "internal/workflow/local_fix_publication.go"
       ],
-      "issue": 259,
-      "scope": "Managed actionable findings and repair. Private follow-up plans preserve source history and equivalent requests.",
+      "issue": 666,
+      "scope": "Managed actionable findings, sourced dispositions, follow-up history, mixed participant obligations, repair and validation before publication. Extra local check arrays must match permitted registered recipes exactly.",
       "skill": "dk-workflows:dk-pr-feedback-address",
       "source_sha256": "cf2fa74d0529174a879eb2f71a875f80fc3b45ce2f4d96f1e1fdc66687ddbd0c",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

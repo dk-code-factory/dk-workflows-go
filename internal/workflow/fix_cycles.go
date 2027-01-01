@@ -295,9 +295,14 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 		if err != nil {
 			return Outcome{}, err
 		}
+		extra, err := r.selectedFeedbackOperations(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 		managedReadiness := request.development != nil && managesReadiness(request.development.Original)
 		var out Outcome
 		var runErr error
+		var completed []string
 		if failedCandidate == nil && hasRepairs && !ciMode {
 			failedCandidate, err = r.retainedLocalCandidateFailure(ctx, request)
 			if err != nil {
@@ -308,8 +313,8 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 			validation, runErr = failedCandidate.outcome, failedCandidate.err
 			failedCandidate = nil
 			out = validation
-		} else if hasRepairs || managedReadiness && !ciMode {
-			validation, runErr = r.validateFixRepair(ctx, request)
+		} else if hasRepairs || (managedReadiness || len(extra) > 0) && !ciMode {
+			validation, completed, runErr = r.validateFixRepair(ctx, request)
 			out = validation
 		}
 		if runErr == nil {
@@ -320,7 +325,7 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 					return out, err
 				}
 			}
-			out, runErr = round(ctx, request)
+			out, runErr = round(context.WithValue(ctx, feedbackValidationKey{}, completed), request)
 		}
 		if err = ctx.Err(); err != nil {
 			return out, errors.Join(runErr, err)
@@ -810,29 +815,32 @@ func (r *Runtime) publishFixRepair(ctx context.Context, request Request, pin git
 	return r.publishRepair(ctx, request, pin, plan, record, "fix-repair-push", updateFixRepair)
 }
 
-func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outcome, error) {
+func (r *Runtime) validateFixRepair(ctx context.Context, request Request) (Outcome, []string, error) {
 	ciMode, err := r.developmentCIRound(ctx, request)
 	if err != nil {
-		return Outcome{}, err
+		return Outcome{}, nil, err
 	}
 	child := ciChild(request, request.ID+"/cycle-validation", "validation-controller", "", nil)
 	if ciMode {
 		child.Invocation.Skill = "dk-workflows:dk-ci"
-		return r.Engine.execute(ctx, child, nil)
+		out, err := r.Engine.execute(ctx, child, nil)
+		return out, nil, err
 	}
 	calls, err := r.localFixValidationRequests(ctx, request)
 	if err != nil {
-		return Outcome{}, err
+		return Outcome{}, nil, err
 	}
 	var all []Outcome
+	var completed []string
 	for _, call := range calls {
 		out, err := r.Engine.execute(ctx, call, nil)
 		all = append(all, out)
 		if err != nil || !outcomeSatisfied(out) {
-			return aggregate(child.ID, all), errors.Join(err, errors.New("local repair validation remains incomplete"))
+			return aggregate(child.ID, all), nil, errors.Join(err, errors.New("local repair validation remains incomplete"))
 		}
+		completed = append(completed, value.String(call.Inputs["operation"]))
 	}
-	return aggregate(child.ID, all), nil
+	return aggregate(child.ID, all), completed, nil
 }
 
 func (r *Runtime) localFixValidationRequests(ctx context.Context, request Request) ([]Request, error) {
@@ -857,6 +865,15 @@ func (r *Runtime) localFixValidationRequests(ctx context.Context, request Reques
 	}
 	if selected != "" && !slices.Contains(operations, selected) {
 		operations = append(operations, selected)
+	}
+	extra, err := r.selectedFeedbackOperations(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range extra {
+		if !slices.Contains(operations, id) {
+			operations = append(operations, id)
+		}
 	}
 	calls := make([]Request, 0, len(operations))
 	for _, operation := range operations {

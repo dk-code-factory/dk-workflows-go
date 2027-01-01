@@ -27,7 +27,7 @@ func (r *Runtime) validateBeforeFixPublication(ctx context.Context, request Requ
 		return nil, err
 	}
 	digest := value.MustDigest(before)
-	validation, validationErr := r.validateFixRepair(ctx, request)
+	validation, _, validationErr := r.validateFixRepair(ctx, request)
 	after, err := sourceEffectTree(ctx, r.Directory)
 	if err != nil || value.MustDigest(after) != digest {
 		return nil, errors.Join(validationErr, err, errors.New("local candidate changed during validation"))
