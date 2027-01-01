@@ -95,7 +95,7 @@ func TestReviewedInventory(t *testing.T) {
 					t.Errorf("unexpected runtime exclusion %s", key)
 				}
 				continue
-			case "partial":
+			case "partial", "verified":
 				impl, refs := value.List(item["goImplementation"]), value.List(item["acceptanceTests"])
 				if len(impl) == 0 || len(refs) == 0 {
 					t.Errorf("%s missing code or tests", key)

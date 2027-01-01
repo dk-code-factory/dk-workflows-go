@@ -32,7 +32,7 @@ func run() error {
 	source := flag.String("source", "", "upstream checkout to inspect as data")
 	candidate := flag.Bool("candidate", false, "report unreviewed contract changes without upgrading supported source")
 	output := flag.String("output", "", "write report path; default stdout")
-	coveragePath := flag.String("coverage", "", "reviewed partial-implementation annotations JSON")
+	coveragePath := flag.String("coverage", "", "reviewed implementation annotations JSON")
 	flag.Parse()
 	if *source == "" || flag.NArg() != 0 {
 		return errors.New("usage: source-inventory --source CHECKOUT [--candidate] [--output FILE]")
@@ -188,7 +188,7 @@ func run() error {
 		report["candidate"] = true
 	}
 	report["inventory_method"] = "Go reads source bytes and top-level symbol names; status is reviewed separately and does not certify semantic parity"
-	report["statusDefinitions"] = value.Map{"pending": "not ported or not verified", "partial": "only the described Go scope is implemented", "reference": "upstream test or distribution-only tooling excluded from the Go runtime"}
+	report["statusDefinitions"] = value.Map{"pending": "not ported or not verified", "partial": "only the described Go scope is implemented", "verified": "complete pinned behavior reviewed with passing executable acceptance tests", "reference": "upstream test or distribution-only tooling excluded from the Go runtime"}
 	if *output != "" {
 		b, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
