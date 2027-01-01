@@ -220,3 +220,25 @@ func validateLegacy(ctx context.Context, item value.Map, c tasks.Capture, prior,
 	}
 	return ValidateStage(stage, report, value.Obj(assigned["policy"]), compared, false)
 }
+
+// SelectionScores projects only the original, independently checked
+// arithmetic for this invocation. No scores are written to the manifest.
+func (Controller) SelectionScores(c tasks.Capture, prior value.Map) (value.Map, error) {
+	options := value.Obj(c.Components["options"])
+	source := value.Obj(prior["comparison"])
+	if assigned := value.Obj(options["assessed_alternatives"]); assigned != nil {
+		target := value.String(value.Obj(c.Provenance["commits"])["target"])
+		compared, err := AssessedComparison(source, value.Obj(prior["assessment"]), value.String(source["rubric"]), target, true)
+		if err != nil {
+			return nil, err
+		}
+		rules := value.Obj(value.Obj(assigned["policy"])["selection"])
+		return value.Map{"scores": selectionScores(compared), "weights": compared["weights"], "can_prompt": rules["mode"] != "automatic"}, nil
+	}
+	assigned := legacyAssignment(value.Map{"components": c.Components})
+	compared, err := Comparison(source, value.Obj(assigned["comparison_scoring"]), true)
+	if err != nil {
+		return nil, err
+	}
+	return value.Map{"profile": compared["profile"], "scores": selectionScores(compared), "weights": compared["weights"]}, nil
+}

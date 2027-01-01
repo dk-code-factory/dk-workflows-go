@@ -104,6 +104,20 @@ func (s *Store) startBatch(ctx context.Context, captures []Capture, o StartOptio
 						row["checklist"] = c.TaskContract
 					}
 					if row["action"] == "invoke" {
+						if alternativeKind(descriptor) != "" && descriptor["stage"] == "selection" {
+							controller, ok := ctx.Value(assessedControllerKey{}).(AssessedController)
+							if !ok {
+								return errors.New("selection controller required")
+							}
+							reports, err := s.alternativeReports(ctx, entries, descriptor, c)
+							if err != nil {
+								return err
+							}
+							row["alternatives_scores"], err = controller.SelectionScores(c, reports)
+							if err != nil {
+								return err
+							}
+						}
 						required, err := NativeRequired(c.Components)
 						if err != nil {
 							return err

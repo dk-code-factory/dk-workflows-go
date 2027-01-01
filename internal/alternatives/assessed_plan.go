@@ -111,12 +111,7 @@ func assessedPlanWithEvidence(ctx context.Context, owner, consumer string, stage
 		if err != nil {
 			return nil, err
 		}
-		scores := []any{}
-		for _, raw := range value.List(result["solutions"]) {
-			option := value.Obj(raw)
-			scores = append(scores, value.Map{"id": option["id"], "total": option["total"], "feasible": option["feasible"], "material_doubts": option["material_doubts"]})
-		}
-		reply["weights"], reply["scores"] = result["weights"], scores
+		reply["weights"], reply["scores"] = result["weights"], selectionScores(result)
 	}
 	if consumed != nil {
 		*consumed = evidence
@@ -290,4 +285,14 @@ func publicationPlan(plan, options value.Map, analysisOnly bool) value.Map {
 		return value.Map{"outcome": "publication_blocked", "release_reviewers": false, "references": plan["references"]}
 	}
 	return plan
+}
+
+func selectionScores(compared value.Map) []any {
+	scores := []any{}
+	for _, raw := range value.List(compared["solutions"]) {
+		option := value.Obj(raw)
+		scores = append(scores, value.Map{"id": option["id"], "total": option["total"], "feasible": option["feasible"], "material_doubts": option["material_doubts"]})
+	}
+
+	return scores
 }

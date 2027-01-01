@@ -94,6 +94,21 @@ func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool)
 		if err != nil || row["action"] != "invoke" {
 			t.Fatal(row, err)
 		}
+		if report["mode"] != nil {
+			handoff := value.Obj(row["alternatives_scores"])
+			scores := value.List(handoff["scores"])
+			if len(scores) != 2 || value.Obj(scores[0])["total"] != 90.0 || len(value.Obj(scores[0])) != 4 || handoff["weights"] == nil {
+				t.Fatal("missing scores", handoff)
+			}
+			if legacyOwner != "" && handoff["profile"] != "quality" || legacyOwner == "" && handoff["can_prompt"] != true {
+				t.Fatal(handoff)
+			}
+		} else if row["alternatives_scores"] != nil {
+			t.Fatal("scores outside selection")
+		}
+		if value.Obj(row["assignment"])["alternatives_scores"] != nil {
+			t.Fatal("persisted score projection")
+		}
 		c, err := tasks.CaptureSpec(ctx, value.Obj(row["assignment"]))
 		if err != nil {
 			t.Fatal(err)
@@ -102,7 +117,7 @@ func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool)
 			t.Fatal("unmanaged start bypassed controller")
 		}
 		replay, err := prepare(value.Map{"key": c.Key})
-		if err != nil || replay["action"] != "recover_required" {
+		if err != nil || replay["action"] != "recover_required" || replay["alternatives_scores"] != nil {
 			t.Fatal(replay, err)
 		}
 		if legacyOwner == "" && item["stage"] == "alignment" {
@@ -329,7 +344,7 @@ func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool)
 			auth["authorization"] = artifact["instruction"]
 			finish(selectionItem, value.Map{"complete": true, "reason": "checked again", "evidence": []any{"tree"}, "mode": "auto", "confident": true, "sensitivity": "stable", "choice": "pr", "rejection_reasons": value.Map{"smallest": "quality"}})
 			replay, err := prepare(selectionItem)
-			if err != nil || replay["action"] != "reuse" {
+			if err != nil || replay["action"] != "reuse" || replay["alternatives_scores"] != nil {
 				t.Fatal("reassessment replay", err, replay["action"])
 			}
 			key := value.String(replay["key"])

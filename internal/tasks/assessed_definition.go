@@ -17,6 +17,7 @@ type AssessedController interface {
 	GoverningRejection(context.Context, *Store, string) (value.Map, error)
 	Governing(context.Context, *Store, string, value.Map) (value.Map, error)
 	Plan(context.Context, string, value.Map) (value.Map, error)
+	SelectionScores(Capture, value.Map) (value.Map, error)
 	Validate(context.Context, value.Map, Capture, value.Map, value.Map) error
 }
 type assessedControllerKey struct{}
@@ -238,14 +239,8 @@ func (s *Store) validateAssessed(ctx context.Context, entries, entry value.Map, 
 			return errors.New("direct request changed during execution")
 		}
 	}
-	reports := value.Map{}
-	if legacyDescriptor(item) {
-		var err error
-		reports, err = s.legacyReports(ctx, entries, item, c)
-		if err != nil {
-			return err
-		}
-	} else if err := s.assessedDependencies(ctx, entries, c, item, reports); err != nil {
+	reports, err := s.alternativeReports(ctx, entries, item, c)
+	if err != nil {
 		return err
 	}
 	if item["stage"] == "verification" {
@@ -260,4 +255,15 @@ func (s *Store) validateAssessed(ctx context.Context, entries, entry value.Map, 
 		}
 	}
 	return controller.Validate(ctx, item, c, reports, report)
+}
+
+func (s *Store) alternativeReports(ctx context.Context, entries, item value.Map, c Capture) (value.Map, error) {
+	if legacyDescriptor(item) {
+		return s.legacyReports(ctx, entries, item, c)
+	}
+	reports := value.Map{}
+	if err := s.assessedDependencies(ctx, entries, c, item, reports); err != nil {
+		return nil, err
+	}
+	return reports, nil
 }

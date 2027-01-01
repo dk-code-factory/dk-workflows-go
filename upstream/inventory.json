@@ -2848,20 +2848,25 @@
         "internal/alternatives.TestLegacyPlan",
         "internal/alternatives.TestImpactPlan",
         "internal/workflow.TestBundledCompatibility",
-        "internal/workflow.TestIncomingAlternativesHistory"
+        "internal/workflow.TestIncomingAlternativesHistory",
+        "internal/alternatives.TestIncomingGate",
+        "internal/alternatives.TestAssessedRejectionAdmission"
       ],
       "defaults": "codex/skills/dk-alternatives-review/config.json",
       "goImplementation": [
         "internal/tasks/legacy_alternatives.go",
         "internal/alternatives/legacy.go",
         "internal/alternatives/impact.go",
-        "internal/workflow/incoming_alternatives.go"
+        "internal/workflow/incoming_alternatives.go",
+        "internal/tasks/batch.go",
+        "internal/alternatives/controller.go",
+        "internal/alternatives/incoming.go"
       ],
-      "issue": 257,
-      "scope": "Retained whole-problem comparisons, impact, alignment and handoff. Managed native stages pin original revisions and enforce independent mismatch verification.",
+      "issue": 524,
+      "scope": "Historical whole-problem claims, exact recovery, transient scoring, settled choices and impact checks preserve original evidence and pins. Current issue and PR routes use their own providers and retain the distinction between original design and current review. Independent mismatch verification and ordinary review handoff use the retained chain.",
       "skill": "dk-workflows:dk-alternatives-review",
       "source_sha256": "e76257c5ebd78acd6b34d196dab107dcecce5bef7b4cbc12bd114484f19b7b5d",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
