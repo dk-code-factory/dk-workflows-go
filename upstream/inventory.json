@@ -2991,14 +2991,21 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestCIRepairCodexUsesExactLogTailAndRetainsRawDiagnosis",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestManagedCIObservationInputs",
+        "internal/workflow.TestWaitCIReportsExpiredRetainedObservationAsTimeout",
+        "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
+        "internal/workflow.TestRetryInspection"
       ],
       "defaults": "codex/skills/dk-ci/config.json",
       "goImplementation": [
-        "internal/workflow/ci_repair.go"
+        "internal/workflow/ci_repair.go",
+        "internal/workflow/handlers.go",
+        "internal/workflow/ci_round.go",
+        "internal/ci/observation.go"
       ],
-      "issue": 263,
-      "scope": "Go CI polling and proof-based classification, with bounded managed diagnosis, repair and rerun dispatch. Scoped named Go flake evidence supports authorized reruns without waiving failed checks.",
+      "issue": 572,
+      "scope": "Go CI polling and proof-based classification with managed flake overrides, explicit denied-access recovery and verified rerun observation. Managed repair handles one unambiguous rerun per round. Multiple failing workflows still need focused handling.",
       "skill": "dk-workflows:dk-ci",
       "source_sha256": "ab1b6bbafa66c8d47c67f575a112de8b6d43c267e59162ba1d1385c35a9d6ad9",
       "status": "partial"
