@@ -28,11 +28,11 @@ func (r *Runtime) InspectRetry(ctx context.Context, head string, decision, behav
 		return nil, errors.New("a failing CI decision on the pinned head is required")
 	}
 	return ci.Classify(ctx, time.Minute, nil, func(call context.Context) (value.Map, error) {
-		return r.evidenceReader().inspectRetry(call, head, decision, behavior)
+		return r.evidenceReader().inspectRetry(call, head, decision, behavior, 0)
 	})
 }
 
-func (r *Runtime) inspectRetry(ctx context.Context, head string, decision, behavior value.Map) (value.Map, error) {
+func (r *Runtime) inspectRetry(ctx context.Context, head string, decision, behavior value.Map, selected int) (value.Map, error) {
 	pin, err := r.ObserveBoundary(ctx, "ci")
 	if err != nil {
 		return nil, err
@@ -42,7 +42,7 @@ func (r *Runtime) inspectRetry(ctx context.Context, head string, decision, behav
 		return nil, errors.New("PR head changed before retry diagnosis")
 	}
 	snapshot, err := github.CheckSnapshot(ctx, r.API, p)
-	if err != nil || snapshot["result"] != "failure" || retryCheckDigest(decision) != retryCheckDigest(snapshot) {
+	if err != nil || selected == 0 && (snapshot["result"] != "failure" || retryCheckDigest(decision) != retryCheckDigest(snapshot)) {
 		return nil, errors.New("failure snapshot changed before retry diagnosis")
 	}
 	prompt, err := r.Engine.Config.Behavior("dk-workflows:dk-ci", "failure-diagnosis", r.Repository, r.Engine.Upstream, behavior, nil)
@@ -70,10 +70,16 @@ func (r *Runtime) inspectRetry(ctx context.Context, head string, decision, behav
 	blockers, runs := []any{}, []any{}
 	for _, raw := range value.List(snapshot["checks"]) {
 		check := value.Obj(raw)
+		id, job, ok := c.linkedJob(check)
+		if selected != 0 && id != selected {
+			continue
+		}
+		if ok {
+			checks[id] = append(checks[id], raw)
+		}
 		if check["bucket"] != "fail" && check["bucket"] != "cancel" {
 			continue
 		}
-		id, job, ok := c.linkedJob(check)
 		if !ok || check["bucket"] != "fail" || check["conclusion"] != "failure" && check["conclusion"] != "timed_out" {
 			blockers = append(blockers, value.Map{"link": check["link"], "reason": "unsupported failed check"})
 			continue
@@ -85,7 +91,6 @@ func (r *Runtime) inspectRetry(ctx context.Context, head string, decision, behav
 			return nil, errors.New("ambiguous repeated job link")
 		}
 		groups[id][job] = value.String(check["name"])
-		checks[id] = append(checks[id], raw)
 	}
 	if len(groups) > flakeMaxJobReads {
 		return nil, errors.New("too many failed workflows for retry diagnosis")
@@ -101,6 +106,16 @@ func (r *Runtime) inspectRetry(ctx context.Context, head string, decision, behav
 			continue
 		}
 		metadata := value.Obj(attempt.Source["run"])
+		// Repository descriptions and actor avatars do not govern diagnosis.
+		for _, field := range []string{"repository", "head_repository", "actor", "triggering_actor"} {
+			if profile := value.Obj(metadata[field]); profile != nil {
+				key := "login"
+				if field == "repository" || field == "head_repository" {
+					key = "full_name"
+				}
+				metadata[field] = value.Map{"id": profile["id"], key: profile[key]}
+			}
+		}
 		source, err := value.Canonical(attempt.Source)
 		if err != nil {
 			return nil, err

@@ -253,6 +253,9 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 	}
 	path := filepath.Join(directory, kind+"-"+tasks.ID()+".json")
 	m := value.Map{"schema_version": 1, "operation_id": tasks.ID(), "request": request, "request_hash": digest, "status": "prepared", "reconcile_argv": []any{"dk-workflows", "publication", "reconcile", "--operation", path}}
+	if kind == "ci-rerun" && approved["diagnosis"] != nil {
+		m["reconcile_argv"] = retryReconcileArgs(target, path, approved)
+	}
 	if kind == "create-issue" || kind == "update-issue" {
 		m["reconcile_argv"] = []any{"dk-workflows", "issue", "reconcile", "--repository", target, "--operation", path}
 	}

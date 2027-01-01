@@ -1142,14 +1142,15 @@
         "internal/github/retry_inspection.go",
         "internal/workflow/retry_inspection.go",
         "internal/ci/retry_diagnosis.go",
-        "internal/publication/retry_reservation.go"
+        "internal/publication/retry_reservation.go",
+        "internal/workflow/retry_publication.go"
       ],
-      "issue": 434,
+      "issue": 436,
       "kind": "runtime",
       "path": "runtime/shared/ci_retry.py",
-      "scope": "Inspection captures scoped behavior, pinned file and workflow changes, hidden failed jobs and private archives. Preparation requires diagnosis for every failed job, verifies exact log excerpts and reserves one operation per attempt. Standalone dispatch revalidation remains.",
+      "scope": "Complete PR file digest, workflow and hidden job inspection, bounded original archives, effective behavior and per-job verdict and excerpt verification. Repeat per-workflow validation before publication, preserve shared head allowances and reconcile only an exact successor without replay.",
       "source_sha256": "b092e276d7406a89d999064be92795e45c45bd8a6da93be1ac49bcb6e53c4554",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "retained",
         "changes",

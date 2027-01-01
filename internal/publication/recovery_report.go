@@ -30,6 +30,8 @@ func (j Journal) RecoveryReport(target string, supplied []any) ([]any, error) {
 			if value.Obj(request["approved"])["publication_authority"] == nil {
 				argv := []string{"dk-workflows", "publication", "reconcile", "--operation", path}
 				switch request["kind"] {
+				case "ci-rerun":
+					argv = retryReconcileArgs(value.String(request["target"]), path, value.Obj(request["approved"]))
 				case "create-issue", "update-issue":
 					argv = []string{"dk-workflows", "issue", "reconcile", "--repository", value.String(request["target"]), "--operation", path}
 				case "commit-suggestion", "dismiss-suggestion":

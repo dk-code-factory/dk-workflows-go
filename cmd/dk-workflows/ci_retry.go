@@ -15,11 +15,20 @@ import (
 )
 
 func retryCommand(ctx context.Context, args []string, out, log io.Writer, loc storage.Locations) error {
-	if len(args) == 0 || args[0] != "inspect" && args[0] != "prepare" {
-		return errors.New("ci retry requires inspect or prepare")
+	if len(args) == 0 || args[0] != "inspect" && args[0] != "prepare" && args[0] != "publish" && args[0] != "reconcile" {
+		return errors.New("ci retry requires inspect, prepare, publish or reconcile")
 	}
 	flags := flag.NewFlagSet("ci retry "+args[0], flag.ContinueOnError)
 	flags.SetOutput(log)
+	dispatch := args[0] == "publish" || args[0] == "reconcile"
+	var operation string
+	var authorize bool
+	if dispatch {
+		flags.StringVar(&operation, "operation", "", "prepared retry journal path")
+	}
+	if args[0] == "publish" {
+		flags.BoolVar(&authorize, "authorize-retry", false, "authorize this single prepared retry")
+	}
 	var diagnosis string
 	var limit int
 	if args[0] == "prepare" {
@@ -36,8 +45,11 @@ func retryCommand(ctx context.Context, args []string, out, log io.Writer, loc st
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *pr == "" || *head == "" || *input == "" {
+	if flags.NArg() != 0 || *pr == "" || *head == "" || !dispatch && *input == "" {
 		return errors.New("ci retry requires --pr, --head and --decision")
+	}
+	if dispatch && (operation == "" || *input != "" || *behavior != "" || args[0] == "publish" && !authorize) {
+		return errors.New("use the original --operation and supply --authorize-retry only for publish")
 	}
 	decision, err := read(*input)
 	if err != nil {
@@ -53,6 +65,13 @@ func retryCommand(ctx context.Context, args []string, out, log io.Writer, loc st
 	}
 	host, _, _ := strings.Cut(repository, "/")
 	r := workflow.Runtime{Engine: &workflow.Engine{Config: config.Loader{Locations: loc}, Repository: repository, Upstream: parent}, API: github.CLI{Host: host, Directory: *dir}, Directory: *dir, Locations: loc, Repository: repository, PR: url}
+	if dispatch {
+		report, err := r.PublishRetry(ctx, *head, operation, args[0] == "reconcile")
+		if err != nil {
+			return err
+		}
+		return emit(out, report)
+	}
 	if args[0] == "prepare" {
 		if diagnosis == "" {
 			return errors.New("ci retry prepare requires --diagnosis")
