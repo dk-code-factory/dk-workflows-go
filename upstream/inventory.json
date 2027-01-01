@@ -909,19 +909,22 @@
     {
       "acceptanceTests": [
         "internal/tasks.TestNativeProofBindingAndIndependence",
-        "internal/workflow.TestIncomingExternalConflict"
+        "internal/workflow.TestIncomingExternalConflict",
+        "internal/tasks.TestNativeDriverEvidence",
+        "internal/tasks.TestUnobservedNativeResultCannotBecomeComplete",
+        "internal/tasks.TestNativeDiagnosticCauses"
       ],
       "goImplementation": [
         "internal/tasks/native.go",
         "internal/workflow/external_review.go",
         "internal/workflow/incoming_verification.go"
       ],
-      "issue": 258,
+      "issue": 626,
       "kind": "runtime",
       "path": "runtime/native_review.py",
-      "scope": "Native receipts and scoped HTTPS reviewers with independent conflict verification and unavailable-provider gates. Live provider qualification remains open.",
+      "scope": "Validate legacy and declared review requirements, resource and claim binding, independent native pass handles and original output, observed command inventory and report fallback. Conflicting traces remain blocking. Provider deployment qualification is tracked separately.",
       "source_sha256": "50d9a3a71860ff92a66a87c1af05534c2e711eed947b4a750931e67b04c3760e",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "reported_drivers",
         "required",

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"regexp"
@@ -251,6 +252,10 @@ func observedReceipt(v any) bool {
 		return false
 	case bool:
 		return v
+	case json.Number:
+		// Zero is empty regardless of decimal, signed or exponent notation.
+		n, _ := v.Float64()
+		return n != 0
 	case string:
 		return len(v) > 0
 	case []any:
@@ -261,32 +266,36 @@ func observedReceipt(v any) bool {
 		return !value.Equal(v, 0)
 	}
 }
-func reportedDrivers(output string, commands []any) bool {
+func reportedDrivers(output string, commands []any) (bool, error) {
 	const marker = "NATIVE_REVIEW_DRIVERS_JSON="
 	var reports []string
-	for _, line := range strings.Split(output, "\n") {
+	// Match the terminal line boundaries of the pinned splitlines reader.
+	lines := strings.FieldsFunc(output, func(r rune) bool {
+		return strings.ContainsRune("\n\r\v\f\x1c\x1d\x1e\u0085\u2028\u2029", r)
+	})
+	for _, line := range lines {
 		if strings.HasPrefix(line, marker) {
 			reports = append(reports, strings.TrimPrefix(line, marker))
 		}
 	}
 	if len(reports) != 1 {
-		return false
+		return false, nil
 	}
 	v, e := value.Decode([]byte(reports[0]))
 	if e != nil {
-		return false
+		return false, e
 	}
 	list := value.List(v)
 	if list == nil || len(list) != len(commands) {
-		return false
+		return false, nil
 	}
 	for n, raw := range list {
 		m := value.Obj(raw)
 		if !value.Equal(m["argv"], commands[n]) || m["state"] != "completed" || !value.Equal(m["exit_code"], 0) {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 // AssessNative validates supplied host observations, never model assertions.
@@ -374,7 +383,10 @@ func AssessNative(components, claim value.Map, original, evidence []byte) value.
 	for _, raw := range passes {
 		m := value.Obj(raw)
 		role := value.String(m["role"])
-		if m == nil || roles[role] != nil {
+		if m == nil {
+			return diagnostic("malformed_provenance")
+		}
+		if roles[role] != nil {
 			return diagnostic("missing_pass")
 		}
 		roles[role] = m
@@ -398,8 +410,14 @@ func AssessNative(components, claim value.Map, original, evidence []byte) value.
 			return diagnostic("malformed_provenance")
 		}
 		commands := value.List(requirement["drivers"])
-		if !toolObservations && len(commands) > 0 && !reportedDrivers(value.String(item["output"]), commands) {
-			return diagnostic("missing_driver_report")
+		if !toolObservations && len(commands) > 0 {
+			reported, err := reportedDrivers(value.String(item["output"]), commands)
+			if err != nil {
+				return diagnostic("malformed_provenance")
+			}
+			if !reported {
+				return diagnostic("missing_driver_report")
+			}
 		}
 		if _, ok := item["drivers"]; !ok && !toolObservations {
 			continue
@@ -413,6 +431,9 @@ func AssessNative(components, claim value.Map, original, evidence []byte) value.
 		}
 		for n, raw := range drivers {
 			driver := value.Obj(raw)
+			if driver == nil {
+				return diagnostic("malformed_provenance")
+			}
 			if !value.Equal(driver["argv"], commands[n]) {
 				return diagnostic("missing_driver")
 			}
