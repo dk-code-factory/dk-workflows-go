@@ -209,6 +209,8 @@ func (s *Server) resolveAdmission(ctx context.Context, sub submission, trigger *
 
 func (s *Server) Handle(ctx context.Context, action string, args value.Map) (value.Map, error) {
 	switch action {
+	case "release":
+		return s.release(ctx, args)
 	case "improvements":
 		if len(args) != 1 || !value.Text(args["repository"]) {
 			return nil, errors.New("expected enrolled repository")
