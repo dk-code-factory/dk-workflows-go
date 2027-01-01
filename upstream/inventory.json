@@ -2533,19 +2533,22 @@
       "acceptanceTests": [
         "internal/workflow.TestApproverDiscovery",
         "internal/workflow.TestApproverOverride",
-        "internal/github.TestRequestedReviewersPages"
+        "internal/github.TestRequestedReviewersPages",
+        "internal/workflow.TestApproverHandoff"
       ],
       "goImplementation": [
         "internal/workflow/approvers.go",
         "internal/github/approvers.go",
-        "internal/workflow/general_publication.go"
+        "internal/workflow/general_publication.go",
+        "internal/github/context.go",
+        "internal/config/behavior.go"
       ],
-      "issue": 261,
+      "issue": 444,
       "kind": "entrypoint",
       "path": "scripts/pr_approvers.py",
-      "scope": "Exact publisher overrides, paginated discovery, target ownership, path history and guarded review requests. Custom behavior requires a native handoff.",
+      "scope": "Offline canonical PR, pinned SHA, scoped publisher selection and behavior with provenance for automatic and overridden reviewer handoffs. Live discovery and verified review requests are separate.",
       "source_sha256": "3f485e7a5fdd665a4141bc8c834f8b4f77e4dc53ec73697680890edcc1d19afc",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "selection",
         "main"

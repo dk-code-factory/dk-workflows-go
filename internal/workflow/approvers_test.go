@@ -129,3 +129,35 @@ func TestApproverDiscovery(t *testing.T) {
 		}
 	}
 }
+
+func TestApproverHandoff(t *testing.T) {
+	t.Parallel()
+	l := config.Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	r := Runtime{Engine: &Engine{Config: l, Upstream: "github.com/o/upstream"}, PR: "https://GitHub.com/O/R/pull/002/", Repository: "github.com/o/r"}
+	head := strings.Repeat("a", 40)
+	path, err := l.ScopePath(r.Engine.Upstream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(path, value.Map{"skill_defaults": value.Map{"dk-workflows:dk-pr-approvers": value.Map{"behavior": value.Map{"default": value.Map{"override": "Custom reviewer selection"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := r.ApproverHandoff(head, nil)
+	if err != nil || result["pr"] != "https://github.com/o/r/pull/2" || result["source"] != "automatic" || result["action"] != "discover" || result["selection"] != nil || result["selection_digest"] != nil || value.Obj(result["behavior"])["effective"] != "Custom reviewer selection" {
+		t.Fatal(result, err)
+	}
+	selection := value.Map{"reviewers": []any{}, "team_reviewers": []any{}}
+	result, err = r.ApproverHandoff(head, value.Map{"review_requests": selection})
+	if err != nil || result["action"] != "return" || result["source"] != "override" || result["provenance"] != "invocation" || !value.Equal(result["selection"], selection) {
+		t.Fatal(result, err)
+	}
+	if _, err := r.ApproverHandoff(head[:7], nil); err == nil {
+		t.Fatal("short head")
+	}
+	for _, url := range []string{"http://github.com/o/r/pull/2", "https://user@github.com/o/r/pull/2", "https://github.com/o/x/pull/2", "https://github.com/o/r/pull/0", "https://github.com/o/r/pull/2?x"} {
+		r.PR = url
+		if _, err := r.ApproverHandoff(head, nil); err == nil {
+			t.Fatal(url)
+		}
+	}
+}
