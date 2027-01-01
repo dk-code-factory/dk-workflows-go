@@ -728,3 +728,24 @@ The previous attempt keeps its checklist and response references.
 Prepare the saved key in a new cycle or use an available explicit retry.
 The operation grants no additional budget. Specialized assignments,
 publication work and SDK completion use their own recovery controls.
+
+## Inspecting a skill plan
+
+Use `config skill-show` for effective options and their sources.
+Use `config skill-plan` with `--kind tasks`, `--kind reviewers` or
+`--kind finalizers` to preserve parallel groups. Add `--resolved` to
+include each configured invocation, its effective leaf options and the
+zero-based index used in managed task descriptors.
+
+```sh
+dk-workflows config skill-plan --repository "$repo" \
+  --skill dk-workflows:dk-pr-fix --kind finalizers --resolved
+dk-workflows config skill-plan --repository "$repo" \
+  --skill dk-workflows:dk-pr-reviewers-run --kind reviewers \
+  --workflow owner.json --resolved
+```
+
+For the second command, use the original runner's workflow selector
+containing the owner skill, task index and any owner options. The inspector
+resolves that occurrence again and applies the owner's simplification
+settings. Omit local runner options when using a workflow selector.

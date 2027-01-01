@@ -121,3 +121,40 @@ func TestWorkflowReviewerSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestResolvedSkillPlan(t *testing.T) {
+	t.Parallel()
+	ctx, s, _, _ := taskDefinitionFixture(t)
+	loader := ctx.Value(taskPolicyKey{}).(taskPolicy).loader
+	repo := value.String(s.Subject["repository"])
+	path, err := loader.ScopePath(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const skill = "dk-workflows:dk-code-simplify"
+	if err := storage.Write(path, value.Map{"skill_defaults": value.Map{skill: value.Map{"options": value.Map{"priority": "code-first"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	runner := value.Map{"skill": reviewerRunner, "instructions": "Parent scope", "options": value.Map{"reviewers": []any{value.Map{"parallel": []any{skill, "example:other"}}}}}
+	workflow := value.Map{"skill": reviewOwner, "index": 0, "options": value.Map{"tasks": []any{runner}}}
+	plan, err := SkillPlan(loader, repo, "", reviewerRunner, "reviewers", nil, workflow, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := value.List(plan["resolved_groups"])
+	if len(groups) != 2 || len(value.List(groups[0])) != 2 || len(value.List(groups[1])) != 1 || !strings.Contains(value.String(value.Obj(plan["workflow_assignment"])["instructions"]), "Parent scope") || plan["workflow_permissions"] == nil {
+		t.Fatal(plan)
+	}
+	first, last := value.Obj(value.List(groups[0])[0]), value.Obj(value.List(groups[1])[0])
+	a, b := value.Obj(first["configuration"]), value.Obj(last["configuration"])
+	if first["index"] != 0 || last["index"] != 2 || value.Obj(a["provenance"])["priority"] == "invocation" || value.Obj(a["options"])["priority"] != "code-first" || value.Obj(b["options"])["priority"] != "change-first" || value.Obj(b["provenance"])["priority"] != "invocation" {
+		t.Fatal(a, b)
+	}
+	if _, err := SkillPlan(loader, repo, "", reviewerRunner, "reviewers", value.Map{"reviewers": []any{}}, workflow, false); err == nil {
+		t.Fatal("local override accepted")
+	}
+	workflow["index"] = 1
+	if _, err := SkillPlan(loader, repo, "", reviewerRunner, "reviewers", nil, workflow, false); err == nil {
+		t.Fatal("stale selector accepted")
+	}
+}
