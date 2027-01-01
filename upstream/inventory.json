@@ -3841,18 +3841,24 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestSetupNativeDeliveryAndAcceptanceFreshness",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestOnboardReport",
+        "internal/workflow.TestDiscoveryReferences",
+        "internal/workflow.TestOnboardIncomplete",
+        "internal/config.TestSetupCleanAndFreshSessionInspectionDoesNotWrite",
+        "internal/config.TestSetupPrivateSourceSelectionAndSelectiveBlockers"
       ],
       "defaults": "codex/skills/dk-repo-onboard/config.json",
       "goImplementation": [
         "internal/config/setup.go",
-        "internal/workflow/setup_context.go"
+        "internal/workflow/setup_context.go",
+        "internal/workflow/onboarding.go"
       ],
-      "issue": 266,
-      "scope": "Read-only setup inventory with scoped settings, guidance, validation recipes and observed requirement states. Configured dependent work consumes selected requirements; generalized setup migration remains unavailable.",
+      "issue": 658,
+      "scope": "Live read-only setup inventory, scoped settings, preferences, selected guidance, recipes and capabilities. Private transient discovery report with attributed rules, facts, conflicts, gaps, freshness and resume checks. Managed work retains references and rechecks governing sources.",
       "skill": "dk-workflows:dk-repo-onboard",
       "source_sha256": "6b77ba4105db7f437b5b8d688370b817d11d02ca9bc59b84541a0e2e5145dcab",
-      "status": "partial"
+      "status": "verified"
     }
   ],
   "statusDefinitions": {

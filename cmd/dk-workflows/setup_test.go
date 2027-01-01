@@ -367,3 +367,20 @@ func TestConfigurationUpgradeBaselineCLI(t *testing.T) {
 		t.Fatal("baseline check created state", entries, err)
 	}
 }
+
+func TestSetupReportWithoutGuidance(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	loc := storage.Locations{Home: t.TempDir()}
+	var out, log bytes.Buffer
+	if err := command(t.Context(), []string{"setup", "report", "--directory", dir, "--repository", "github.com/o/r"}, &out, &log, loc); err != nil {
+		t.Fatal(err, log.String())
+	}
+	var report value.Map
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report["complete"] != true || value.List(report["rules"]) == nil || value.Obj(report["source_choice"])["saved"] != false {
+		t.Fatal(err, report["gaps"])
+	}
+	if entries, err := os.ReadDir(loc.Home); err != nil || len(entries) != 0 {
+		t.Fatal(entries, err)
+	}
+}
