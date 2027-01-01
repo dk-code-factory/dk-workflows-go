@@ -118,6 +118,24 @@ construction in test code. Both checks run in the normal suite. CI runs the full
 platform inventory once across parallel shards and reconciles their manifests;
 unit and component tests are not hidden behind an opt-in or a short-test flag.
 
+A pull request uses ten test runners and a concurrent push to main uses
+eight. Each run also has one archive job. Together they fit a 20-runner pool
+before coverage reconciliation, which waits for its own test shards.
+Other workloads can still cause queues. Release jobs keep four shards on
+each requested native platform.
+
+In [PR #585's CI run](https://github.com/dk-code-factory/dk-workflows-go/actions/runs/53186013548),
+the last two shards started 120 and 160 seconds after the first. Reassigning
+the same 71 command groups from twelve to ten runners using the recorded
+durations increased the estimated longest test load from 211 to 237 seconds.
+That estimate excludes setup and queue time.
+
+Shard zero can save the initial Go compilation cache. Siblings only restore
+it. Cache keys separate runner OS image, architecture, Go version, build
+mode (test, race or release) and module inputs. Go recompiles changed source
+and CI runs every selected test with `-count=1`. A new dependency graph or
+toolchain starts a fresh baseline.
+
 CI assigns whole command groups to runners by estimated duration, using the
 advisory timings in `scripts/ci-test-durations.json`. The table records its source
 run and profile; groups without a matching timing use a fixed fallback. Timings never

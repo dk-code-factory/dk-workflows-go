@@ -248,6 +248,11 @@ def check(report_dir):
         assert all(len(group["example.invalid/workflow"]) <= size for group in plan)
         assert plan[:len(isolated)] == [{"example.invalid/workflow": [name]} for name in isolated]
         runner.validate_assignment(catalog, plan)
+        # Release, main and PR matrices must each cover the entire plan.
+        for count in (4, 8, 10):
+            shards = runner.assign_shards(plan, count)
+            assert len(shards) == count and shards[0][0] == 0
+            runner.validate_assignment(catalog, [plan[i] for shard in shards for i in shard])
 
     # Durations affect only runner ownership of the same complete groups. A
     # deliberately uneven example proves the scheduling improvement rather
