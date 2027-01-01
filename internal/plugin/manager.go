@@ -995,6 +995,10 @@ func (m *Manager) CancelContext(ctx context.Context, id string) (value.Map, erro
 // accepted permissions. The ownership lock prevents concurrent or repeated
 // resumes from duplicating execution. Recovery never clears native claims.
 func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Continuation) (value.Map, error) {
+	return m.resume(ctx, id, continuation, nil)
+}
+
+func (m *Manager) resume(ctx context.Context, id string, continuation tasks.Continuation, binding *configurationBinding) (value.Map, error) {
 	if !runID.MatchString(id) {
 		return nil, errors.New("invalid workflow run id")
 	}
@@ -1007,6 +1011,9 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 		return nil, err
 	}
 	if j := m.active[id]; j != nil {
+		if binding != nil {
+			return nil, errors.New("configuration workflow is still active")
+		}
 		j.mu.Lock()
 		defer j.mu.Unlock()
 		if err := m.checkServiceRecord(ctx, j.r); err != nil {
@@ -1061,6 +1068,11 @@ func (m *Manager) Resume(ctx context.Context, id string, continuation tasks.Cont
 	}
 	if err := m.checkServiceRecord(ctx, r); err != nil {
 		return nil, err
+	}
+	if binding != nil {
+		if err = binding.verify(ctx, m.locations, r); err != nil {
+			return nil, err
+		}
 	}
 	if r.Lifecycle != 1 {
 		if r.State == "succeeded" {

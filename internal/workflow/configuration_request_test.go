@@ -325,6 +325,13 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 					m = finalManager(t, f.loc, runner)
 				}
 			}
+			admission := value.Obj(value.Obj(value.Obj(row["result"])["report"])["admission"])
+			if len(admission) == 0 {
+				t.Fatal(row)
+			}
+			if _, err = m.ApplyConfiguration(ctx, id, f.directory, "", admission); err == nil {
+				t.Fatal("missing approval")
+			}
 			answer := policies.Answer{Question: value.String(q["question"]), Statement: "Yes, apply the proposed operation", Interpretation: "apply the proposed operation", Permit: true}
 			if _, err = m.Answer(ctx, id, answer); err == nil {
 				t.Fatal("missing governing digest accepted")
@@ -361,11 +368,42 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			}
 			before, _ := storage.Read(path)
 			m = finalManager(t, f.loc, runner)
-			if _, err = m.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
+			if mode == "approved" || mode == "batch" || mode == "stale" || mode == "reset" {
+				changed := value.Obj(value.Clone(admission))
+				if mode == "batch" {
+					value.Obj(value.List(value.Obj(changed["batch"])["operations"])[0])["value"] = "unapproved"
+				} else {
+					changed["id"] = tasks.ID()
+				}
+				if _, err = m.ApplyConfiguration(ctx, id, f.directory, "", changed); err == nil {
+					t.Fatal("changed operation")
+				}
+				if _, err = m.ApplyConfiguration(ctx, id, t.TempDir(), "", admission); err == nil {
+					t.Fatal("changed checkout")
+				}
+				if _, err = m.ApplyConfiguration(ctx, id, f.directory, "https://github.com/o/r/pull/1", admission); err == nil {
+					t.Fatal("changed PR")
+				}
+				_, err = m.ApplyConfiguration(ctx, id, f.directory, "", admission)
+			} else {
+				_, err = m.Resume(ctx, id, tasks.Continuation{Retry: true})
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			row = finalWait(t, m, id)
 			finalClose(t, m)
+			if mode == "approved" || mode == "batch" {
+				m = finalManager(t, f.loc, runner)
+				replay, err := m.ApplyConfiguration(ctx, id, f.directory, "", admission)
+				if err == nil {
+					replay = finalWait(t, m, id)
+				}
+				if err != nil || replay["state"] != "succeeded" {
+					t.Fatal(replay, err)
+				}
+				finalClose(t, m)
+			}
 			after, err := storage.Read(path)
 			wantCalls := 1
 			if mode == "batch" {
