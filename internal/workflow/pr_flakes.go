@@ -112,15 +112,33 @@ func (r *Runtime) learnPRFlakes(ctx context.Context, request Request, pin github
 	}
 	p := pin.Pull
 	checks := []any{}
+	attempted := 0
 	for _, raw := range value.List(snapshot["checks"]) {
 		check := value.Obj(raw)
 		if check["bucket"] != "fail" {
 			continue
 		}
-		if len(checks) >= flakeMaxJobReads {
+		attempted++
+		if attempted > flakeMaxJobReads {
 			return nil, errors.New("too many failed checks")
 		}
-		item, rows, err := c.collectPRJob(ctx, p, check)
+		call, source := reg.TrackCheck(ctx, p.Head, check)
+		item, rows, err := c.collectPRJob(call, p, check)
+		if source != nil {
+			if err != nil {
+				source["error"] = err.Error()
+			} else if item == nil {
+				source["error"] = "missing linked Actions job"
+			} else {
+				for key, v := range item {
+					source[key] = v
+				}
+				item = source
+			}
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil || item == nil {
 			continue
 		}

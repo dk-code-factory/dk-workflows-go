@@ -1233,7 +1233,8 @@
         "internal/workflow.TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt",
         "internal/ci.TestClassificationDiagnostics",
         "internal/ci.TestIssueTimeoutDiagnostics",
-        "internal/ci.TestClassificationDeadline"
+        "internal/ci.TestClassificationDeadline",
+        "internal/workflow.TestInterruptedPRClassification"
       ],
       "goImplementation": [
         "internal/ci/policy.go",
@@ -1241,12 +1242,13 @@
         "internal/ci/pr_discovery.go",
         "internal/workflow/pr_flakes.go",
         "internal/ci/classification.go",
-        "internal/ci/registry_sync.go"
+        "internal/ci/registry_sync.go",
+        "internal/ci/current_evidence.go"
       ],
-      "issue": 554,
+      "issue": 556,
       "kind": "runtime",
       "path": "runtime/shared/ci_policy.py",
-      "scope": "Exact-head managed proof, scoped pipeline and test exceptions, registry discovery controls and mixed per-failure receipts. Deadline failures retain evidence references, issue errors and blockers. Targeted historical discovery and interruption during current job collection remain outstanding.",
+      "scope": "Exact-head managed proof, scoped exceptions, registry discovery controls, mixed per-failure receipts and post-refresh checks. Deadline failure retains current check sources, issue errors and blockers. Discovery limits and search diagnostics remain outstanding.",
       "source_sha256": "5e29503a30d9e319ad2e63158b5282a6158793e85991856e86cb2ab48028cf53",
       "status": "partial",
       "symbols": [
@@ -1348,7 +1350,10 @@
       "acceptanceTests": [
         "internal/workflow.TestFlakeShardEvidenceBindsExactArtifactAndFailure",
         "internal/ci.TestNamedStepReports",
-        "internal/workflow.TestFlakeHistory"
+        "internal/workflow.TestFlakeHistory",
+        "internal/workflow.TestPRFlakes",
+        "internal/workflow.TestInterruptedPRClassification",
+        "internal/workflow.TestFlakeRegistryDiscovery"
       ],
       "goImplementation": [
         "internal/github/flake_logs.go",
@@ -1358,12 +1363,14 @@
         "internal/ci/test_reports.go",
         "internal/github/flake_history.go",
         "internal/workflow/flake_history.go",
-        "internal/workflow/flake_cache.go"
+        "internal/workflow/flake_cache.go",
+        "internal/ci/current_evidence.go",
+        "internal/workflow/pr_flakes.go"
       ],
-      "issue": 416,
+      "issue": 556,
       "kind": "runtime",
       "path": "runtime/shared/flaky_actions.py",
-      "scope": "Bounded completed-run and targeted history with private digest-checked normalized outcomes, fresh attempt metadata and job inventory, named step reports and sharded artifacts. Raw archives stay in memory. Integration with automatic issue lookup remains open.",
+      "scope": "Bounded completed-run history, digest-checked normalized outcomes, attempt metadata, named reports and sharded artifacts. Current failure classification preserves private attempt source and archive evidence during interruption. Historical interruption evidence remains outstanding.",
       "source_sha256": "57c3acc08a473f3e717b6ee0776224b23c3d8e9db8791dcc561c694f4696825c",
       "status": "partial",
       "symbols": [

@@ -2,7 +2,10 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -158,5 +161,102 @@ func TestPRFlakes(t *testing.T) {
 	stale = true
 	if _, err := classify(); err == nil {
 		t.Fatal("accepted changed attempt")
+	}
+}
+
+func TestInterruptedPRClassification(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"second job", "download", "parse", "redirect"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			loc := storage.Locations{Home: t.TempDir()}
+			r := Runtime{Locations: loc, Engine: &Engine{Config: config.Loader{Locations: loc}}, Directory: t.TempDir(), Repository: "github.com/o/r"}
+			head := strings.Repeat("a", 40)
+			pin := github.LifecyclePin{Pull: github.Pull{Head: head, HeadRepository: "o/r"}}
+			first := value.Map{"link": "https://github.com/o/r/actions/runs/10/job/101", "name": "unit", "app": "github-actions", "status": "completed", "bucket": "fail", "conclusion": "failure"}
+			second := value.Merge(first, value.Map{"link": "https://github.com/o/r/actions/runs/20/job/201"})
+			snapshot := value.Map{"head": head, "result": "failure", "checks": []any{first, second}}
+			run, jobs := flakeAttemptResponses(10, 1, 101, head, knownFlakeWorkflow, "unit", "failure", "2026-01-01T00:00:00Z")
+			archive := makeFlakeArchive(t, "unit", "TestRetry", "timeout", "fail")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if phase == "redirect" {
+				reg, err := ci.OpenRegistry(loc, r.Directory, r.Repository)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dir := filepath.Dir(reg.Path)
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(r.Directory, filepath.Join(dir, "flake-evidence")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const base = "repos/o/r/actions/runs/10"
+			r.API = repairEvidenceAPI{call: func(ctx context.Context, method, path string, _ value.Map) (any, error) {
+				switch path {
+				case base, base + "/attempts/1":
+					return run, nil
+				case base + "/attempts/1/jobs?per_page=100":
+					return jobs, nil
+				case "repos/o/r/actions/runs/20":
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				t.Fatal(path)
+				return nil, nil
+			}, read: func(ctx context.Context, path string, _ int) ([]byte, bool, error) {
+				if phase == "download" {
+					cancel()
+					return nil, false, ctx.Err()
+				}
+				return archive, false, nil
+			}}
+			progress := func(event value.Map) {
+				if phase == "parse" && event["phase"] == "named test report" {
+					cancel()
+				}
+			}
+			got, err := ci.ClassifyFailure(ctx, time.Second, progress, snapshot, func(call context.Context) (value.Map, error) {
+				return r.evidenceReader().learnPRFlakes(call, Request{}, pin, snapshot)
+			})
+			if err == nil || got["result"] != "failure" || got["flake_rerun_proof"] != nil {
+				t.Fatal(got, err)
+			}
+			if phase == "redirect" {
+				files, e := os.ReadDir(r.Directory)
+				if e != nil || len(files) != 0 || got["evidence_file"] != nil {
+					t.Fatal(got, files, e)
+				}
+				return
+			}
+			if phase == "second job" && (!errors.Is(err, context.DeadlineExceeded) || value.Obj(got["classification"])["timed_out"] != true) {
+				t.Fatal(got, err)
+			}
+			saved, err := storage.Read(value.String(got["evidence_file"]))
+			rows := value.List(saved["checks"])
+			if err != nil || saved["head"] != head || len(rows) == 0 || !value.Text(value.Obj(rows[len(rows)-1])["error"]) {
+				t.Fatal(saved, got, err)
+			}
+			item := value.Obj(rows[0])
+			if phase == "second job" && (len(rows) != 2 || value.Int(item["job_id"]) != 101 || value.Obj(rows[1])["link"] != second["link"]) {
+				t.Fatal(saved)
+			}
+			metadata, err := storage.Read(value.String(item["source_file"]))
+			if err != nil || value.Obj(metadata["run"])["head_sha"] != head || len(value.List(metadata["jobs"])) != 1 {
+				t.Fatal(item, metadata, err)
+			}
+			if phase == "download" {
+				if item["archive_file"] != nil {
+					t.Fatal(item)
+				}
+				return
+			}
+			data, mode, err := storage.ReadRegular(value.String(item["archive_file"]), 1<<20)
+			if err != nil || mode.Perm() != 0600 || value.Hash(data) != value.Hash(archive) {
+				t.Fatal(item, mode, err)
+			}
+		})
 	}
 }

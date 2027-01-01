@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
+
 	"slices"
 	"strings"
 	"time"
@@ -95,7 +95,10 @@ func (r Registry) evidenceFile(data value.Map) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(filepath.Dir(r.Path), "flake-evidence", value.Hash(raw)+".json")
+	path, err := r.evidencePath(value.Hash(raw) + ".json")
+	if err != nil {
+		return "", err
+	}
 	return path, storage.Atomic(path, raw)
 }
 
@@ -136,7 +139,11 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 	if partial == nil {
 		partial = value.Map{}
 	}
-	evidencePath, err := r.evidenceFile(evidence)
+	retained := evidence
+	if currentChecks := value.Obj(partial["current"]); currentChecks != nil {
+		retained = currentChecks
+	}
+	evidencePath, err := r.evidenceFile(retained)
 	if err != nil {
 		return nil, err
 	}
