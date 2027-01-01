@@ -268,7 +268,11 @@ such as `{"key":"<saved key>"}`. Only Git target, base and head pins can be
 updated alongside a key. Supply a new full definition to change other
 inputs. An active claim retains its original definition.
 
-Resume is read-only. A missing input blocks only the corresponding row.
+Resume is read-only. With `--run`, it shows hooks, finalizers and completion
+work for the selected run alongside reusable ordinary tasks from any run.
+Active claims remain visible. Use `task status --run` to list attempts
+specific to one run. A missing input blocks only the corresponding row.
+Diagnostics point to the retained entry or managed definition.
 Use `--explain` on resume or inspect to see reuse blockers and a comparison
 of content identities without the original instruction text.
 

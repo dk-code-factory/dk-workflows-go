@@ -2420,21 +2420,30 @@
         "internal/tasks.TestManagedChecklistOnlyRefresh",
         "internal/tasks.TestTaskProgressAndResult",
         "internal/tasks.TestTaskLinkedProgressStatus",
-        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
+        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling",
+        "internal/tasks.TestResumeAcrossRuns",
+        "internal/tasks.TestUnmanagedResumeDiagnostic",
+        "internal/tasks.TestConcurrentManagedPrepare",
+        "internal/alternatives.TestRetainedAlternativeCompletion",
+        "internal/alternatives.TestManagedWholeProblem",
+        "internal/alternatives.TestPendingAssessedChoice"
       ],
       "goImplementation": [
         "internal/tasks/workflow.go",
         "internal/tasks/results.go",
         "internal/tasks/definitions.go",
         "internal/tasks/explain.go",
-        "internal/tasks/occurrences.go"
+        "internal/tasks/occurrences.go",
+        "internal/tasks/batch.go",
+        "internal/tasks/original_checks.go",
+        "internal/alternatives/controller.go"
       ],
-      "issue": 256,
+      "issue": 530,
       "kind": "runtime",
       "path": "runtime/tasks.py",
-      "scope": "Retained task status, results, active native bindings, progress pagination and workflow retries. Ordinary task definition preparation, resume, hashed changes and pinned v2 fixture reuse. Occurrence-specific recovery for hooks, finalizers, completion and configured skill tasks. Alternatives and nested reviewer composition have separate controllers.",
+      "scope": "Managed ordinary, hook, finalizer, completion, configured reviewer and alternatives assignments. Atomic preparation, transient selection scores, saved-key updates, historical checklist completion, reassessment, compact status and run-scoped resume preserve reusable work and identify blocked definitions. Original evidence, progress and supplemental results remain inspectable.",
       "source_sha256": "fc123bb565bd57ee1004424582b26e4c4b149fdeedbf4fc20ada731b1fb674e0",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "Tasks"
       ]
