@@ -44,9 +44,15 @@ type flakeShardManifest struct {
 }
 
 func (c *flakeCollector) namedTests(ctx context.Context, job github.FlakeJob, step github.FlakeStep, test string) ([]ci.NamedTest, string, error) {
+	if err := ci.Phase(ctx, "named test report"); err != nil {
+		return nil, "", err
+	}
 	named, err := ci.NamedStepTests(ctx, step.Log, step.Conclusion)
 	if err == nil {
 		return named, value.Hash(step.Log), nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
 	}
 	match := goShardJob.FindStringSubmatch(job.Job)
 	if len(match) == 0 || !goShardStep(step) {
@@ -58,7 +64,7 @@ func (c *flakeCollector) namedTests(ctx context.Context, job github.FlakeJob, st
 	if err != nil {
 		return nil, "", err
 	}
-	named, err = flakeShardTests(archive, shard, step.Conclusion, test)
+	named, err = flakeShardTests(ctx, archive, shard, step.Conclusion, test)
 	if err != nil {
 		return nil, "", err
 	}
@@ -84,7 +90,7 @@ func goShardStep(step github.FlakeStep) bool {
 	return invocation && trustedEnd
 }
 
-func flakeShardTests(archive *zip.Reader, shard int, conclusion, test string) ([]ci.NamedTest, error) {
+func flakeShardTests(ctx context.Context, archive *zip.Reader, shard int, conclusion, test string) ([]ci.NamedTest, error) {
 	invalid := errors.New("CI Go shard lacks complete attributable named-test evidence")
 	data, err := flakeArchiveFile(archive, "ci-tests/manifest.json", 4<<20)
 	if err != nil {
@@ -99,6 +105,9 @@ func flakeShardTests(archive *zip.Reader, shard int, conclusion, test string) ([
 	}
 	var result []ci.NamedTest
 	for i, cmd := range m.Commands {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		wantExit := 0
 		outcome := "success"
 		if conclusion == "failure" && i == len(m.Commands)-1 {
@@ -131,7 +140,7 @@ func flakeShardTests(archive *zip.Reader, shard int, conclusion, test string) ([
 		if err != nil || value.Hash(log) != cmd.Digest {
 			return nil, errors.Join(err, invalid)
 		}
-		tests, err := ci.FlakeGoArtifactTests(log, outcome)
+		tests, err := ci.FlakeGoArtifactTests(ctx, log, outcome)
 		if err != nil {
 			return nil, err
 		}

@@ -106,3 +106,15 @@ The owning fix policy can lower `ci_reruns_per_head` or
 `ci_repairs_per_cycle` to zero. Resuming the request preserves consumed
 attempts and the lowest retained limits. The managed repair loop also
 retains its overall ceiling of three rounds or fewer across heads.
+
+## Classification deadlines
+
+Each failed CI observation gets one `classification_timeout_seconds` budget
+(default 60 seconds) for evidence reads, parsing, policy evaluation and
+revalidation. A shorter caller deadline wins. A late result cannot justify
+an exception or rerun. The failure report retains the evidence blocker.
+
+Standalone inspection and discovery each use one minute. A managed rerun
+checks its evidence again before dispatch, allowing 45 seconds for known
+flakes or one minute for infrastructure diagnosis. These limits do not reset
+the retained observation window for pending checks.

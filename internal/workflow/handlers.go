@@ -461,8 +461,8 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 		}
 		snapshot, snapshotErr := snapshotter(call, r.API, p)
 		boundaryErr := r.CheckBoundary(call, "ci", pin, request)
-		if snapshotErr != nil || boundaryErr != nil {
-			return nil, errors.Join(snapshotErr, boundaryErr)
+		if snapshotErr != nil || boundaryErr != nil || call.Err() != nil {
+			return nil, errors.Join(snapshotErr, boundaryErr, call.Err())
 		}
 		return snapshot, nil
 	}, waitOptions)
@@ -471,9 +471,9 @@ func (r *Runtime) observeCI(ctx context.Context, request Request) (Outcome, erro
 	}
 	decision := ci.Evaluate(result, nil, nil, r.Repository, nil)
 	if decision["result"] == "failure" {
-		call, cancel := context.WithTimeout(ctx, waitOptions.ClassificationTimeout)
-		verified, verifyErr := r.observeRoundFlakes(call, request, pin, result)
-		cancel()
+		verified, verifyErr := ci.Classify(ctx, waitOptions.ClassificationTimeout, waitOptions.Progress, func(call context.Context) (value.Map, error) {
+			return r.evidenceReader().observeRoundFlakes(call, request, pin, result)
+		})
 		if verified != nil {
 			decision = verified
 		}
