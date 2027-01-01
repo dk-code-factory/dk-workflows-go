@@ -137,6 +137,9 @@ permissions, stores a recovery ref, creates new branches with absent-ref
 leases and verifies each draft before pushing the source cleanup under
 its original lease. Use the original run for recovery. A missing original
 write receipt stops progress even if a similar branch or PR exists.
+Recovery rechecks the local recovery ref, remote draft tips and draft
+metadata even after the source cleanup push. Investigate any drift
+before resuming the original run.
 Request reviews on each resulting PR at its own published head.
 
 To decline only this proposal, use the configuration workflow's

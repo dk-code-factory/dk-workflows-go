@@ -204,6 +204,25 @@ func TestPartitionPublication(t *testing.T) {
 			t.Fatal(out, err)
 		}
 	}
+	draft["body"] = "changed after cleanup"
+	if _, err := run(); err == nil {
+		t.Fatal("stale child metadata accepted on restart")
+	}
+	draft["body"] = part["body"]
+	git("--git-dir="+remote, "update-ref", "refs/heads/component", base, component)
+	if _, err := run(); err == nil {
+		t.Fatal("moved child branch accepted on restart")
+	}
+	git("--git-dir="+remote, "update-ref", "refs/heads/component", component, base)
+	recovery := "refs/dk-workflows/partition/" + value.MustDigest(raw)
+	git("update-ref", recovery, base, head)
+	if _, err := run(); err == nil || git("rev-parse", recovery) != base {
+		t.Fatal("changed recovery ref accepted or overwritten")
+	}
+	git("update-ref", recovery, head, base)
+	if out, err := run(); err != nil || !out.Complete || sends != 1 || ref("topic") != cleanup {
+		t.Fatal("failed to reconcile recovered split", err, sends)
+	}
 }
 
 func TestPartitionLegacyContext(t *testing.T) {
