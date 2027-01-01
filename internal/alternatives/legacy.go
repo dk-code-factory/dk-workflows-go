@@ -21,11 +21,29 @@ var legacyPrerequisites = map[string][]string{
 
 // LegacyPlan reconstructs a historical plan without authorizing publication.
 func LegacyPlan(ctx context.Context, store *tasks.Store, consumer string) (value.Map, error) {
+	return CheckedLegacyPlan(ctx, store, consumer, nil)
+}
+
+// CheckedLegacyPlan applies current fix policy to the same snapshot that
+// supplies the original evidence. A nil policy requests historical inspection.
+func CheckedLegacyPlan(ctx context.Context, store *tasks.Store, consumer string, policy value.Map) (value.Map, error) {
+	if consumer == fixOwner && policy["enabled"] == false {
+		return value.Map{"outcome": "disabled", "release_reviewers": true}, nil
+	}
 	snapshot, err := store.LegacyAlternativeStages(consumer)
 	if err != nil {
 		return nil, err
 	}
-	return legacyPlan(ctx, value.String(snapshot["owner"]), consumer, value.Obj(snapshot["stages"]))
+	stages := value.Obj(snapshot["stages"])
+	if consumer == fixOwner && snapshot["owner"] == fixOwner && policy != nil {
+		for _, stage := range []string{"assessment", "comparison", "selection"} {
+			entry := value.Obj(stages[stage])
+			if entry != nil && entry["problem"] == nil && !tasks.FixStageMatches(stage, value.Obj(entry["components"]), policy) {
+				return value.Map{"outcome": "reassessment_required", "release_reviewers": false, "stage": stage, "reason": "initial fix alternatives settings changed"}, nil
+			}
+		}
+	}
+	return legacyPlan(ctx, value.String(snapshot["owner"]), consumer, stages)
 }
 
 func legacyPlan(ctx context.Context, owner, consumer string, stages value.Map) (value.Map, error) {
@@ -87,6 +105,10 @@ func legacyTraversal(ctx context.Context, owner, consumer string, stages, impact
 				}
 				reply["outcome"], reply["release_reviewers"], reply["governing_evidence"] = "planned", true, evidence
 				reply["required_changes"] = report["required_changes"]
+				if consumer == fixOwner {
+					reply["initial_alignment"] = report["alignment"]
+					reply["selected_approach"] = value.Obj(value.Obj(records["selection"])["report"])["choice"]
+				}
 				return reply, nil
 			}
 			if report["alignment"] != "mismatch" {

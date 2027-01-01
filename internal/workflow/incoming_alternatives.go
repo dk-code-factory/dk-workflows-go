@@ -157,7 +157,11 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 		if manual != "" {
 			return alternatives.RequestedPlan(ctx, worker.Store, consumer, manual)
 		}
-		return controller.Governing(ctx, worker.Store, consumer)
+		effective, err := r.Engine.Config.Effective(consumer, r.Repository, r.Engine.Upstream, owner.Options)
+		if err != nil {
+			return nil, err
+		}
+		return controller.Governing(ctx, worker.Store, consumer, value.Obj(effective.Options["alternatives"]))
 	}
 	attempted := map[string]bool{}
 	for {

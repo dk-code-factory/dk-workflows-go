@@ -33,10 +33,7 @@ func (s *Store) legacyDefinition(ctx context.Context, loader config.Loader, repo
 	}
 	expected := owner
 	if stage == "assessment" || stage == "comparison" {
-		expected = config.CanonicalSkill(value.String(policy["review_skill"]))
-		if expected == "dk-workflows:dk-pr-alternatives" || expected == "dk-workflows:dk-issue-alternatives" {
-			expected = "dk-workflows:dk-alternatives-review"
-		}
+		expected = legacyReviewer(policy)
 	}
 	if config.CanonicalSkill(value.String(d["skill_identity"])) != expected {
 		return errors.New("wrong whole-problem reviewer")
@@ -44,15 +41,7 @@ func (s *Store) legacyDefinition(ctx context.Context, loader config.Loader, repo
 	scoped := value.Map{}
 	switch stage {
 	case "comparison":
-		scoring := value.Obj(policy["scoring"])
-		pinned := value.Map{"profile": scoring["profile"]}
-		switch scoring["profile"] {
-		case "auto":
-			pinned["profile_selection_prompt"] = scoring["profile_selection_prompt"]
-		case "custom":
-			pinned["custom_prompt"] = scoring["custom_prompt"]
-		}
-		scoped["scoring"] = pinned
+		scoped["scoring"] = legacyScoring(policy)
 	case "selection":
 		scoped["auto_pick"] = policy["auto_pick"]
 	case "impact", "verification":
@@ -91,6 +80,15 @@ func (s *Store) legacyDefinition(ctx context.Context, loader config.Loader, repo
 		return err
 	}
 	entries := value.Obj(m["entries"])
+	if owner == fixOwner {
+		for _, raw := range entries {
+			entry := value.Obj(raw)
+			m := value.Obj(entry["managed"])
+			if legacyDescriptor(m) && alternativeOwner(m) == owner && entry["result"] != nil && !FixStageMatches(value.String(m["stage"]), value.Obj(entry["components"]), policy) {
+				return errors.New("initial fix alternatives settings changed; explicit reassessment required")
+			}
+		}
+	}
 	for label, key := range deps {
 		entry := value.Obj(entries[value.String(key)])
 		record, err := s.historicalAlternative(entry)
@@ -112,10 +110,8 @@ func (s *Store) legacyDefinition(ctx context.Context, loader config.Loader, repo
 		}
 		if entry != nil {
 			managed := value.Obj(entry["managed"])
-			if owner == reviewOwner {
-				if err := pinReviewMetadata(entry, inputs); err != nil {
-					return err
-				}
+			if err := pinReviewMetadata(entry, inputs); err != nil {
+				return err
 			}
 			prior := value.Obj(value.Obj(managed["definition"])["git"])
 			if key := value.String(entry["key"]); key != "" && entry["claim"] == nil && entry["result"] != nil {
@@ -188,7 +184,7 @@ func (s *Store) admitLegacy(ctx context.Context, entries, item value.Map, c Capt
 		return errors.New("complete native assignment and mandatory checklist required")
 	}
 	owner := alternativeOwner(item)
-	if owner == reviewOwner && item["stage"] != "impact" && value.Obj(item["dependencies"])["impact"] == nil {
+	if item["stage"] != "impact" && value.Obj(item["dependencies"])["impact"] == nil {
 		entry, err := initialAlternativeEntry(entries, owner, value.String(item["stage"]))
 		if err != nil {
 			return err
@@ -234,7 +230,7 @@ func initialAlternativeEntry(entries value.Map, owner, stage string) (value.Map,
 		}
 		byStage[name] = entry
 	}
-	if owner == reviewOwner && byStage[stage] != nil {
+	if byStage[stage] != nil {
 		return byStage[stage], nil
 	}
 	if stage == "verification" && byStage["alignment"] != nil {
@@ -277,4 +273,40 @@ func checkReviewMetadata(entry value.Map, c Capture) error {
 		}
 	}
 	return nil
+}
+
+func legacyReviewer(policy value.Map) string {
+	reviewer := config.CanonicalSkill(value.String(policy["review_skill"]))
+	switch reviewer {
+	case "dk-workflows:dk-pr-alternatives", "dk-workflows:dk-issue-alternatives":
+		return "dk-workflows:dk-alternatives-review"
+	}
+	return reviewer
+}
+
+func legacyScoring(policy value.Map) value.Map {
+	scoring := value.Obj(policy["scoring"])
+	pinned := value.Map{"profile": scoring["profile"]}
+	switch scoring["profile"] {
+	case "auto":
+		pinned["profile_selection_prompt"] = scoring["profile_selection_prompt"]
+	case "custom":
+		pinned["custom_prompt"] = scoring["custom_prompt"]
+	}
+	return pinned
+}
+
+// FixStageMatches compares only the options consumed by this stage.
+func FixStageMatches(stage string, components, policy value.Map) bool {
+	original := value.Obj(legacyOptions(components)["policy"])
+	switch stage {
+	case "assessment", "comparison":
+		if config.CanonicalSkill(value.String(value.Obj(components["skill"])["identity"])) != legacyReviewer(policy) {
+			return false
+		}
+		return stage == "assessment" || value.Equal(original["scoring"], legacyScoring(policy))
+	case "selection":
+		return value.Equal(original["auto_pick"], policy["auto_pick"])
+	}
+	return true
 }

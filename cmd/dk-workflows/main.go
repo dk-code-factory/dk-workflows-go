@@ -791,7 +791,15 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				}
 				result, err = alternatives.ImpactPlan(ctx, store, loader, *upstream, options, github.CLI{Host: u.Host, Directory: *directory})
 			case "legacy-alternatives-plan":
-				result, err = alternatives.LegacyPlan(ctx, store, *skill)
+				options, readErr := read(*optionsPath)
+				if readErr != nil {
+					return readErr
+				}
+				settings, loadErr := loader.Effective(*skill, value.String(store.Subject["repository"]), *upstream, options)
+				if loadErr != nil {
+					return loadErr
+				}
+				result, err = alternatives.CheckedLegacyPlan(ctx, store, *skill, value.Obj(settings.Options["alternatives"]))
 			case "alternatives-history":
 				result, err = store.AlternativeHistory(*taskKey, *skill)
 			case "saved-spec":
