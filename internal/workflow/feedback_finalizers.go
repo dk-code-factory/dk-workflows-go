@@ -294,6 +294,7 @@ func (r *Runtime) verifySemanticOutput(ctx context.Context, child Request, work 
 			verify.Invocation.Behavior = child.Invocation.Behavior
 		}
 	}
+	verify.prosePatch = child.prosePatch
 	verify.Inputs["candidate_digest"] = value.MustDigest(work.Report)
 	verify.Binding = child.Binding
 	if verify.Binding != nil && verify.Binding.Inputs != nil {
@@ -433,17 +434,15 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		return Outcome{ID: request.ID}, fmt.Errorf("selected %s has no verified finalizer completion contract", skill)
 	}
 	var resumeCIRepair string
-	if skill != "dk-workflows:dk-plain-english" && skill != "dk-workflows:dk-asd-ste100" {
-		if err := r.requirePublishedFeedbackSource(ctx, request); err != nil {
-			if skill != "dk-workflows:dk-ci" || !errors.Is(err, ci.ErrImplementationRound) {
-				return Outcome{ID: request.ID}, err
-			}
-			// The CI controller may finish publishing the very repair that is
-			// blocking this finalizer. It must prove exact ownership first.
-			resumeCIRepair, err = r.unpublishedCIRepair(ctx, request)
-			if err != nil {
-				return Outcome{ID: request.ID}, err
-			}
+	if err := r.requirePublishedFeedbackSource(ctx, request); err != nil {
+		if skill != "dk-workflows:dk-ci" || !errors.Is(err, ci.ErrImplementationRound) {
+			return Outcome{ID: request.ID}, err
+		}
+		// The CI controller may finish publishing the very repair that is
+		// blocking this finalizer. It must prove exact ownership first.
+		resumeCIRepair, err = r.unpublishedCIRepair(ctx, request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
 		}
 	}
 	if skill == "dk-workflows:dk-pr-feedback-reply" {
@@ -471,6 +470,15 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 	child.controllerEvidence = nil
 	child.Checklist = tasks.CompletionChecklist()
 	child.commitController = &request
+	if skill == "dk-workflows:dk-plain-english" || skill == "dk-workflows:dk-asd-ste100" {
+		pin, err := r.ObserveBoundary(ctx, "publication", request)
+		if err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		if err = r.bindProseFinalizer(ctx, &child, pin.Pull); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+	}
 	if skill == "dk-workflows:dk-pr-description" {
 		items, err := r.currentFeedbackItems(ctx)
 		if err != nil {
@@ -524,7 +532,7 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 	// selector here would hide later CI repair/commit evidence from those stages.
 	if !r.Engine.isController(child) && child.Binding != nil && child.Binding.Inputs != nil {
 		selected := append([]string{}, *child.Binding.Inputs...)
-		for _, key := range []string{"description_feedback", "description_current", "commit_series", "commit_policy", "series_digest"} {
+		for _, key := range []string{"description_feedback", "description_current", "commit_series", "commit_policy", "series_digest", "prose_candidate"} {
 			if child.Inputs[key] != nil && !inputSelected(child, key) {
 				selected = append(selected, key)
 			}
@@ -561,6 +569,15 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		}
 		out.Report["finalizer_completion"] = value.Map{"version": 1, "skill": skill, "controller": value.MustDigest(dependencyReport(work))}
 		return out, nil
+	}
+	if child.prosePatch != nil {
+		if err := r.requirePublishedFeedbackSource(ctx, request); err != nil {
+			// Unverified prose edits cannot become a selected implementation.
+			return Outcome{ID: request.ID, State: "blocked"}, err
+		}
+		if err := child.Validate(work.Report); err != nil {
+			return needsRefresh(request.ID, err)
+		}
 	}
 	proof, verified, err := r.verifySemanticOutput(ctx, child, work, "Independently verify this selected finalizer's actual output and every applicable current input. For a description verify the actual proposed fields. For commits verify the complete series and configured policy; another task's success is never completion evidence.")
 	out := aggregate(request.ID, []Outcome{work, verified})

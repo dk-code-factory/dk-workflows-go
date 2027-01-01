@@ -263,3 +263,12 @@ and no blockers. Verification rebuilds the assignment from the independent
 original definition. A changed input requires fresh capture and assessment.
 This checks consistency only. It cannot authenticate a provider report,
 authorize Git writes or replace the managed workflow's native receipt.
+
+## Managed prose finalizers
+
+For a selected plain-English or ASD-STE100 pass, the managed controller
+records the PR revision and patch digest in `inputs.prose_candidate`.
+The native editor and independent verifier receive the scoped patch in
+`prose_patch`. An explicit empty file selection produces an empty patch.
+A no-op requires the original head, concrete validation evidence and the
+reference limitations field. Uncommitted edits cannot satisfy this check.
