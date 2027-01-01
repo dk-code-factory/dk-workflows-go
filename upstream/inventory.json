@@ -1503,17 +1503,21 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestFeedbackFinalizersRecoverLostReplyWithoutResend"
+        "internal/workflow.TestFeedbackFinalizersRecoverLostReplyWithoutResend",
+        "internal/publication.TestReplyRecovery"
       ],
       "goImplementation": [
-        "internal/workflow/feedback_publication.go"
+        "internal/workflow/feedback_publication.go",
+        "internal/publication/reply_recovery.go",
+        "internal/publication/reply_evidence.go",
+        "internal/publication/journal.go"
       ],
-      "issue": 262,
+      "issue": 402,
       "kind": "runtime",
       "path": "runtime/shared/reply_recovery.py",
-      "scope": "Managed feedback recovers lost replies without resending. Other reply histories remain open.",
+      "scope": "Inspect verified issue, review and inline answers against live source, actor, list and thread evidence. Reassess edits or unavailability, link a separately authorized replacement and preserve historical receipts independently from thread resolution.",
       "source_sha256": "1212b0b47b284f7e7c7c70cf81ef0ff3c4ae845ab32bb5fbe06a8996d19ccbc0",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "same_comment_url",
         "positive_id",

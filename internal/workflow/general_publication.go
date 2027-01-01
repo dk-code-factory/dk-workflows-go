@@ -55,6 +55,12 @@ func explicitPublicationPayload(pr string, raw value.Map) (string, error) {
 	default:
 		return "", errors.New("supported explicit publication kind required")
 	}
+	if (kind == "reply-inline" || kind == "reply-comment") && raw["replaces"] != nil {
+		if !value.Text(raw["replaces"]) || !value.Text(raw["authorization"]) || !value.Text(raw["reply_disposition"]) || value.Obj(raw["source"]) == nil {
+			return "", errors.New("explicit replacement authorization, source and disposition required")
+		}
+		specific = append(specific, "replaces", "authorization", "reply_disposition", "source")
+	}
 	allowed := map[string]bool{"kind": true, "pr": true, "head": true, "base": true, "target": true}
 	for _, key := range specific {
 		allowed[key] = true

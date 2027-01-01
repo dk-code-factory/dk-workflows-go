@@ -978,7 +978,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 			return emit(out, result)
-		case "inspect-review-request", "dispose-review-request", "reconcile-review-request", "reconcile":
+		case "inspect-reply", "dispose-reply", "reconcile-reply", "inspect-review-request", "dispose-review-request", "reconcile-review-request", "reconcile":
 			retained, e := j.Load(*operation)
 			if e != nil {
 				return e
@@ -998,7 +998,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			j.ReviewAPI = github.CLI{Host: u.Host, Directory: *directory}
 			if sub != "reconcile" {
 				var decision value.Map
-				if sub == "dispose-review-request" {
+				if sub == "dispose-reply" || sub == "dispose-review-request" {
 					decision, e = read(*inputPath)
 					if e != nil {
 						return e
@@ -1042,7 +1042,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, result)
 		default:
-			return errors.New("publication subcommand: list|show|prepare|reconcile|inspect-review-request|dispose-review-request|reconcile-review-request")
+			return errors.New("publication subcommand: list|show|prepare|reconcile|inspect-reply|dispose-reply|reconcile-reply|inspect-review-request|dispose-review-request|reconcile-review-request")
 		}
 	case "ci":
 		if sub == "bridge" || sub == "snapshot" {

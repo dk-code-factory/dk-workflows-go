@@ -32,6 +32,7 @@ func TestNativeReadRetry(t *testing.T) {
 		{"tail", "GET", "repos/o/r/actions/jobs/1/logs", "connection refused", nil, 2},
 		{"auth", "GET", "user", "HTTP 401 connection refused", nil, 1},
 		{"limited", "GET", "user", "HTTP 429 HTTP 503", nil, 1},
+		{"missing", "GET", "repos/o/r/issues/comments/1", "gh: Not Found (HTTP 404)", nil, 1},
 		{"invalid", "GET", "user", "not found", nil, 1},
 		{"post", "POST", "repos/o/r/issues", "HTTP 502", value.Map{}, 1},
 		{"mutation", "POST", "graphql", "connection reset", value.Map{"query": "query X {viewer{login}} mutation Y { update }"}, 1},
@@ -63,6 +64,9 @@ func TestNativeReadRetry(t *testing.T) {
 				}
 			default:
 				_, err = c.Call(t.Context(), row.method, row.path, row.body)
+			}
+			if errors.Is(err, ErrNotFound) != (row.name == "missing") {
+				t.Fatal("unexpected not-found classification", err)
 			}
 			data, e := os.ReadFile(path)
 			if e != nil || len(data) != row.attempts || (err == nil) != (row.attempts == 2) {

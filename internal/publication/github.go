@@ -80,6 +80,9 @@ func (p GitHubPublisher) authorize(ctx context.Context, request value.Map) error
 	return p.Authorize(ctx, value.String(request["kind"]), request)
 }
 func (p GitHubPublisher) replies(ctx context.Context, request value.Map) ([]any, error) {
+	return p.replyList(ctx, request, true)
+}
+func (p GitHubPublisher) replyList(ctx context.Context, request value.Map, filter bool) ([]any, error) {
 	root, number, e := endpoint(value.String(request["pr"]))
 	if e != nil {
 		return nil, e
@@ -101,7 +104,7 @@ func (p GitHubPublisher) replies(ctx context.Context, request value.Map) ([]any,
 			return nil, errors.New("missing or duplicate reply identity")
 		}
 		seen[id] = true
-		if request["kind"] != "reply-inline" || value.Equal(m["in_reply_to_id"], request["parent"]) {
+		if !filter || request["kind"] != "reply-inline" || value.Equal(m["in_reply_to_id"], request["parent"]) {
 			filtered = append(filtered, m)
 		}
 	}
@@ -411,7 +414,7 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 	kind := request["kind"]
 	wanted := publicationMetadata(request, expected, verified)
 	if (kind == "reply-inline" || kind == "reply-comment") && operation["reply_dispositions"] != nil {
-		return errors.New("retained reply disposition requires its Go recovery handler")
+		return errors.New("use publication reconcile-reply for the historical receipt")
 	}
 	if !value.Equal(meta, wanted) {
 		return errors.New("PR head or governing metadata changed")
