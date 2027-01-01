@@ -26,6 +26,9 @@ func TestCheckoutBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{filepath.Join(linked, "config"), filepath.Join(root, ".git", "private")} {
+		if _, err := PrivateRoot(path, ""); err == nil {
+			t.Fatal("unrelated root", path)
+		}
 		if err := OutsideCheckout(path, nested); err == nil {
 			t.Fatal(path)
 		}
@@ -35,6 +38,9 @@ func TestCheckoutBoundaries(t *testing.T) {
 	}
 	bare := t.TempDir()
 	git("init", "--bare", bare)
+	if _, err := PrivateRoot(filepath.Join(bare, "objects", "data"), ""); err == nil {
+		t.Fatal("unrelated bare repository")
+	}
 	if err := OutsideCheckout(filepath.Join(bare, "config"), filepath.Join(bare, "objects")); err == nil {
 		t.Fatal("bare repository")
 	}

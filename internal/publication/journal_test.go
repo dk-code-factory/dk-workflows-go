@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -111,5 +112,45 @@ func TestReconcileNeverMarksUnsentPreparationAsPublished(t *testing.T) {
 	retained, err := j.Load(value.String(m["operation"]))
 	if err != nil || retained["status"] != "prepared" || p.sends != 0 {
 		t.Fatal(retained, err, p.sends)
+	}
+}
+
+func TestOperationOwnership(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	if err := os.Mkdir(filepath.Join(loc.Home, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(loc, ""); err == nil {
+		t.Fatal("operations in unrelated checkout")
+	}
+	j := journal(t)
+	op, err := j.Prepare(t.Context(), "action", "repo", value.Map{}, value.Map{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := value.String(op["operation"])
+	dir := filepath.Dir(path)
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatal(info, err)
+	}
+	if _, err = j.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if _, err = j.owned(outside); err == nil {
+		t.Fatal("foreign path")
+	}
+	foreign := filepath.Join(j.Root, value.MustDigest("foreign"))
+	if err = os.Symlink(outside, foreign); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = j.Prepare(t.Context(), "action", "foreign", value.Map{}, value.Map{}); err == nil {
+		t.Fatal("redirected scope")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 0 {
+		t.Fatal(entries, err)
 	}
 }

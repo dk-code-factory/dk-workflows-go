@@ -1402,17 +1402,20 @@
     {
       "acceptanceTests": [
         "internal/storage.TestAtomicWritesPrivateAndCorruptionIsNeverReset",
-        "internal/storage.TestContendedLockHonorsCancellation"
+        "internal/storage.TestContendedLockHonorsCancellation",
+        "internal/storage.TestPinnedStorageLocations",
+        "internal/storage.TestPrivateMutationRollback",
+        "internal/storage.TestDurabilityBarrierIncludesAncestorsAndPropagatesFailures"
       ],
       "goImplementation": [
         "internal/storage"
       ],
-      "issue": 256,
+      "issue": 392,
       "kind": "runtime",
       "path": "runtime/shared/private_state.py",
-      "scope": "Private atomic fsync writes, locking, cancellation and damaged-state retention.",
+      "scope": "Legacy repository addresses, durable atomic JSON and byte writes, default reads and serialized mutations with cancellation and rollback.",
       "source_sha256": "c3b6ded1cc3d66cb1248bfd4bb6d697cbb4dea5f0beeefab8149205b8c6ea0dd",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "root",
         "read",
@@ -1545,17 +1548,18 @@
     },
     {
       "acceptanceTests": [
-        "internal/storage.TestXDGTaskStateRoot"
+        "internal/storage.TestXDGTaskStateRoot",
+        "internal/storage.TestPinnedStorageLocations"
       ],
       "goImplementation": [
         "internal/storage"
       ],
-      "issue": 256,
+      "issue": 392,
       "kind": "runtime",
       "path": "runtime/shared/storage_paths.py",
-      "scope": "Existing XDG roots and relative-XDG rejection.",
+      "scope": "All seven XDG domains, default addresses, explicit overrides and relative path rejection.",
       "source_sha256": "8bca8f16d19af72ea44b2654d688fe57e08256507f53990c6f490b05ca7f4dc8",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "location"
       ]
@@ -1909,17 +1913,22 @@
     },
     {
       "acceptanceTests": [
-        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling"
+        "internal/tasks.TestWorkflowReopenTransitionsOriginalsAndRetryCeiling",
+        "internal/publication.TestOperationOwnership",
+        "internal/storage.TestCheckoutBoundaries",
+        "internal/publication.TestUncertainPublicationNeverResends"
       ],
       "goImplementation": [
-        "internal/tasks/workflow.go"
+        "internal/tasks/workflow.go",
+        "internal/publication/journal.go",
+        "internal/storage/checkout.go"
       ],
-      "issue": 256,
+      "issue": 392,
       "kind": "runtime",
       "path": "runtime/shared/workflow_storage.py",
-      "scope": "Durable workflow control, reopen and retry limits. Upstream command coverage remains incomplete.",
+      "scope": "Private journal roots outside worktrees and Git storage, unique durable workflow directories and operation ownership checks.",
       "source_sha256": "1e718f7f45dc8a7d87a1d3a4ba9dd72784ffb43c1cf961be370a1f850326c1e7",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "operations_root",
         "allocate",
@@ -2073,18 +2082,23 @@
     },
     {
       "acceptanceTests": [
-        "internal/value.TestPythonCanonicalIdentities"
+        "internal/value.TestPythonCanonicalIdentities",
+        "internal/tasks.TestPinnedTaskKeys",
+        "internal/tasks.TestFrozenPythonCaptureAndUnestablishedReviewEvidence",
+        "internal/tasks.TestOriginalEnvelopeContract"
       ],
       "goImplementation": [
         "internal/value",
-        "internal/tasks/capture.go"
+        "internal/tasks/capture.go",
+        "internal/tasks/store.go",
+        "internal/storage/storage.go"
       ],
-      "issue": 256,
+      "issue": 392,
       "kind": "runtime",
       "path": "runtime/task_primitives.py",
-      "scope": "Canonical JSON, resource and subject fingerprints.",
+      "scope": "Contract-v2 subjects and task keys including renamed skills, canonical JSON hashes, original content checks and private Git and filesystem captures.",
       "source_sha256": "57a7d513f3f8d0fef9ec40759dca27fcc550df022a45ff5e7c73a2b4922f3922",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "digest",
         "task_key",
@@ -2130,17 +2144,23 @@
     {
       "acceptanceTests": [
         "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse",
-        "internal/tasks.TestChangedInputsKeepClaimAndBudget"
+        "internal/tasks.TestChangedInputsKeepClaimAndBudget",
+        "internal/tasks.TestOriginalEnvelopeContract",
+        "internal/tasks.TestDamagedManifestNeverReset",
+        "internal/tasks.TestFreshSubjectReadIsReadOnlyAndPreparationInitializationIsDurable",
+        "internal/tasks.TestSnapshotOnlyLegacyHistoryNeverReinitializes",
+        "internal/storage.TestCheckoutBoundaries"
       ],
       "goImplementation": [
-        "internal/tasks/store.go"
+        "internal/tasks/store.go",
+        "internal/storage/checkout.go"
       ],
-      "issue": 256,
+      "issue": 392,
       "kind": "runtime",
       "path": "runtime/task_storage.py",
-      "scope": "Contract-v2 manifest, immutable original reports, claims, terminal outcomes and spending evidence. Required generated checklist evidence, bounded completion-only managed recovery and explicit targeted semantic reassessment with retained allowances. Historical task checklists retain exact primary and supplemental response references.",
+      "scope": "Contract-v2 manifests, private locks, read-only inspection, immutable result decoding and retained damage checks. Missing manifests with history cannot reset allowances.",
       "source_sha256": "4d7fc60f20c5d7bbafef7bf31f3a92eae1a060cef7019e195531702f2812ed7e",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "TaskStorage"
       ]

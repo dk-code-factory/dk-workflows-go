@@ -58,3 +58,34 @@ func OutsideCheckout(path, dir string) error {
 	}
 	return Outside(path, root)
 }
+
+// PrivateRoot checks the resolved destination independently of the caller's
+// working directory. A different checkout, a linked worktree's gitfile and a
+// bare repository all exclude their descendants from private state.
+func PrivateRoot(path, checkout string) (string, error) {
+	resolved, err := ResolveExisting(path)
+	if err != nil {
+		return "", err
+	}
+	if checkout != "" {
+		if err = Outside(resolved, checkout); err != nil {
+			return "", err
+		}
+	}
+	for dir := resolved; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err = os.Lstat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
+			return "", errors.New("private state must stay outside Git checkouts")
+		}
+		if _, err = os.Lstat(filepath.Join(dir, "HEAD")); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return "", err
+		}
+		for _, marker := range []string{"objects", "commondir"} {
+			if _, err = os.Lstat(filepath.Join(dir, marker)); !os.IsNotExist(err) {
+				return "", errors.New("private state must stay outside Git metadata")
+			}
+		}
+	}
+	return resolved, nil
+}

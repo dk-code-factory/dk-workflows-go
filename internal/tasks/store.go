@@ -41,19 +41,9 @@ func newSubjectStore(loc storage.Locations, subject value.Map, checkout string) 
 		return nil, e
 	}
 	root = filepath.Join(root, value.MustDigest(subject))
-	if checkout != "" {
-		if e = storage.Outside(root, checkout); e != nil {
-			return nil, e
-		}
-	}
-	resolved, e := storage.ResolveExisting(root)
+	resolved, e := storage.PrivateRoot(root, checkout)
 	if e != nil {
 		return nil, e
-	}
-	for p := resolved; filepath.Dir(p) != p; p = filepath.Dir(p) {
-		if _, e := os.Stat(filepath.Join(p, ".git")); e == nil {
-			return nil, errors.New("state must stay outside Git checkouts")
-		}
 	}
 	return &Store{resolved, subject}, nil
 }
@@ -249,20 +239,24 @@ func (s *Store) Saved(entry value.Map) (value.Map, error) {
 	if e != nil {
 		return nil, e
 	}
-	if filepath.Dir(resolved) != filepath.Join(s.Root, "results") {
+	if resolved != p || filepath.Dir(resolved) != filepath.Join(s.Root, "results") {
 		return nil, errors.New("result path escapes retained store")
 	}
 	m, e := storage.Read(p)
 	if e != nil {
 		return nil, e
 	}
-	original, e := base64.StdEncoding.Strict().DecodeString(value.String(m["original"]))
+	encoded, ok := m["original"].(string)
+	if !ok || strings.ContainsAny(encoded, "\n\r") {
+		return nil, errors.New("invalid retained original encoding")
+	}
+	original, e := base64.StdEncoding.Strict().DecodeString(encoded)
 	if e != nil {
 		return nil, e
 	}
 	complete, valid := value.Obj(m["normalized"])["complete"].(bool)
 	status := value.String(m["status"])
-	if value.MustDigest(m) != ref["hash"] || value.Int(m["contract"]) != Contract || m["key"] != entry["key"] || m["fingerprint"] != ref["fingerprint"] || value.Hash(original) != m["original_sha256"] || !valid || (status == "complete") != complete || (status != "complete" && status != "failed" && status != "incomplete") || complete && len(strings.TrimSpace(string(original))) == 0 {
+	if value.MustDigest(m) != ref["hash"] || !value.Equal(m["contract"], Contract) || !value.Text(entry["key"]) || !value.Text(ref["fingerprint"]) || m["key"] != entry["key"] || m["fingerprint"] != ref["fingerprint"] || value.Hash(original) != m["original_sha256"] || !valid || (status == "complete") != complete || (status != "complete" && status != "failed" && status != "incomplete") || complete && len(strings.TrimSpace(string(original))) == 0 {
 		return nil, errors.New("damaged original result; retain recovery evidence")
 	}
 	return m, nil
