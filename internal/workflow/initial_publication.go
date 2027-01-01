@@ -578,7 +578,7 @@ func (r *Runtime) PublishInitialDraft(ctx context.Context, request Request, plan
 	if r.Workspace == nil || plan.ID == "" || plan.Task != request.ID+"/commit-preparation" || len(plan.Commits) == 0 || plan.PublishedHead != "" {
 		return nil, errors.New("initial publication needs original verified first-code commit plan")
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
 	}
@@ -915,7 +915,7 @@ func (r *Runtime) verifyInitialImplementationContext(ctx context.Context, reques
 // implementation/candidate evidence stays immutable; changed requirements/design
 // still need the normal explicit bounded reassessment before this boundary.
 func (r *Runtime) resumeInitialDevelopment(ctx context.Context, request Request, requirements, proof value.Map) (Outcome, bool, error) {
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return Outcome{}, false, err
 	}

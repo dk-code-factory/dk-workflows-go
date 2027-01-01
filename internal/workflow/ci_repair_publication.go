@@ -272,7 +272,7 @@ func unsentRepair(op value.Map) bool {
 }
 
 func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github.LifecyclePin, plan gitstate.CommitPlan, record value.Map, kind string, update func(context.Context, Request, value.Map, value.Map) error) error {
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return err
 	}
@@ -332,7 +332,7 @@ func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.Lifec
 	if len(runs) != 1 {
 		return errors.New("multiple failing workflows need focused repair; rerun remains incomplete")
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func (r *Runtime) reconcileCIRepairs(ctx context.Context, request Request) error
 		return nil
 	}
 	ctx = context.WithValue(ctx, ciRepairReconciliationKey{}, true)
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return err
 	}
@@ -418,7 +418,7 @@ func (r *Runtime) deferCIRepairRouting(ctx context.Context, request Request) (bo
 	default:
 		return false, nil
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return false, err
 	}

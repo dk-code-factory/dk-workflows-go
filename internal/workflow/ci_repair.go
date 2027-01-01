@@ -16,7 +16,6 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
-	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -34,7 +33,7 @@ func (r *Runtime) preparedCIRepair(row value.Map) (value.Map, error) {
 	if row["phase"] != "publishing" {
 		return nil, nil
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
 	}

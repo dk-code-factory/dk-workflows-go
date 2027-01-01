@@ -59,7 +59,7 @@ func (r *Runtime) HoldLiveDraftReceipt(ctx context.Context, repository, id, base
 		if phase != "after-native-result" {
 			return nil
 		}
-		journal, err := publication.New(r.Locations, r.Directory)
+		journal, err := r.publicationJournal()
 		if err != nil {
 			return err
 		}

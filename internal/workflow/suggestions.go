@@ -39,7 +39,7 @@ func (r *Runtime) addressFeedback(ctx context.Context, request Request) (Outcome
 	if !strings.HasPrefix(action, "suggestion-") {
 		return Outcome{ID: request.ID}, errors.New("unsupported structured feedback action")
 	}
-	j, err := publication.New(r.Locations, r.Directory)
+	j, err := r.publicationJournal()
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}

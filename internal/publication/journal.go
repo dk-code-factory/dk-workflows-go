@@ -19,7 +19,10 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-type Journal struct{ Root string }
+type Journal struct {
+	Root      string
+	ReviewAPI github.API
+}
 
 func normalizedTarget(target string) string {
 	u, e := url.Parse(target)
@@ -54,7 +57,7 @@ func New(loc storage.Locations, checkout string) (Journal, error) {
 	if e != nil {
 		return Journal{}, e
 	}
-	return Journal{root}, nil
+	return Journal{Root: root}, nil
 }
 func (j Journal) owned(path string) (string, error) {
 	p, e := storage.ResolveExisting(path)
@@ -196,7 +199,7 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 		if authority := value.Obj(approved["publication_authority"]); authority != nil && value.Equal(value.Obj(prior["approved"])["publication_authority"], authority) {
 			return m, nil
 		}
-		if m["status"] == "pending" {
+		if j.Blocks(ctx, m, kind) {
 			return nil, &Diagnostic{"publication_uncertain", value.String(m["operation"]), nil}
 		}
 		if kind == "ci-approve" && prior["kind"] == kind {
@@ -293,6 +296,13 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 		return nil, e
 	}
 	status := value.String(m["status"])
+	if status == "pending" && value.Obj(m["request"])["kind"] == "request-review" && m["review_request_disposition"] != nil {
+		d, err := j.currentReviewDecision(ctx, m)
+		if err != nil {
+			return nil, &Diagnostic{"publication_uncertain", path, err}
+		}
+		return disposedReview(path, d), nil
+	}
 	var nativeResponse any
 	if kind := value.Obj(m["request"])["kind"]; nativePublication(kind) && status != "prepared" {
 		result, err := j.nativeResult(path, m)
@@ -327,7 +337,7 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 			return nil, e
 		}
 		for _, other := range others {
-			if other["status"] == "pending" && other["operation"] != path {
+			if other["operation"] != path && j.Blocks(ctx, other, value.String(value.Obj(m["request"])["kind"])) {
 				return nil, &Diagnostic{"publication_uncertain", value.String(other["operation"]), nil}
 			}
 		}
@@ -388,6 +398,9 @@ func (j Journal) Execute(ctx context.Context, path string, p Publisher, reconcil
 	}
 	if e = servicepolicy.Dispatch(ctx, value.Obj(m["request"])); e != nil {
 		return nil, &Diagnostic{"publication_not_ready", path, e}
+	}
+	if value.Obj(m["request"])["kind"] == "request-review" {
+		m["dispatch_started_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	m["status"] = "pending"
 	m["intent"] = value.Map{"operation_id": m["operation_id"], "request_hash": m["request_hash"]}

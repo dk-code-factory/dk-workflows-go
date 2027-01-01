@@ -20,7 +20,7 @@ func feedbackCommentIdentity(kind string, id int) string {
 }
 
 func (r *Runtime) publishedFeedbackIDs() (map[string]bool, error) {
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func (r *Runtime) excludePendingFeedback(ctx context.Context, conversation value
 	if err != nil {
 		return nil, err
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (r *Runtime) feedbackPublisher(ctx context.Context, request Request) (publi
 		return publication.GitHubPublisher{}, errors.New("feedback publication requires its original fixing authority and current publication permission")
 	}
 	authorize := publication.ConfigAuthorization(r.Engine.Config, owner.Owner, r.Repository, r.Engine.Upstream, owner.Options)
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return publication.GitHubPublisher{}, err
 	}
@@ -174,7 +174,7 @@ func (r *Runtime) publishFeedback(ctx context.Context, request Request) (Outcome
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
@@ -480,7 +480,7 @@ func (r *Runtime) currentDescription(ctx context.Context, request Request) (valu
 		return nil, err
 	}
 	current := value.Map{"title": pin.Pull.Title, "body": pin.Pull.Body}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
 	}

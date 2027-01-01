@@ -28,7 +28,7 @@ func (r *Runtime) readinessValidationContext(ctx context.Context, request Reques
 		request.ValidationProfile.BroadLocation != "local" || original.SelectedValidation.BroadLocation != "local" {
 		return ctx, nil
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return ctx, err
 	}

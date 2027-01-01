@@ -417,6 +417,9 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 	}
 	reason = "publication"
 	prior, err = outstanding(s.Locations, c.Repository, id, in, linked)
+	if s.GitHub != nil {
+		prior.journal.ReviewAPI = s.GitHub(c.Repository, in.Directory)
+	}
 	if err != nil {
 		return "interrupted"
 	}
@@ -441,12 +444,13 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 		case "succeeded", "blocked", "failed", "canceled":
 			reason = "reconciliation"
 			_, linked, err = manager.ServiceRecord(ctx, id, in)
-			if err != nil || activeAttempt(s.Locations, c.Repository, id, in, linked) != nil || prior.check(ctx) != nil {
+			if err != nil || activeAttempt(s.Locations, c.Repository, id, in, linked) != nil || prior.check(gate.Bind(ctx)) != nil {
 				return "interrupted"
 			}
 			reason = "publication"
 			fresh, err := outstanding(s.Locations, c.Repository, id, in, linked)
-			if err != nil || len(fresh.operations) != 0 {
+			fresh.journal.ReviewAPI = prior.journal.ReviewAPI
+			if err != nil || fresh.check(gate.Bind(ctx)) != nil {
 				return "interrupted"
 			}
 			if t := c.Spec.Trigger; t != nil && (t.Kind == "pull" || (t.Kind == "issue" || t.Kind == "regression") && linked != "") || strings.HasPrefix(c.Spec.Key, "parent:") && (linked != "" || c.Spec.PR != 0) {

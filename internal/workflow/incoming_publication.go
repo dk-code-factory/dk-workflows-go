@@ -166,7 +166,7 @@ func (r *Runtime) postIncoming(ctx context.Context, request Request, proof *inco
 	if len(actions) == 0 {
 		return complete(request, report), nil
 	}
-	j, err := publication.New(r.Locations, r.Directory)
+	j, err := r.publicationJournal()
 	if err != nil {
 		return out, err
 	}
@@ -274,7 +274,7 @@ func (r *Runtime) recoverIncoming(ctx context.Context, request Request) (value.M
 	if request.policyRoot == "" || r.Engine.Lifecycle == nil || r.PR == "" || request.Inputs["analysis_only"] == true {
 		return nil, nil
 	}
-	j, err := publication.New(r.Locations, r.Directory)
+	j, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
 	}

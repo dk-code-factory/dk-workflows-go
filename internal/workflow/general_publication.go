@@ -114,7 +114,7 @@ func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
-	journal, err := publication.New(r.Locations, r.Directory)
+	journal, err := r.publicationJournal()
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
@@ -142,7 +142,7 @@ func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind
 	}
 	if operation == nil {
 		for _, row := range operations {
-			if row["status"] == "pending" {
+			if journal.Blocks(ctx, row, kind) {
 				return Outcome{ID: request.ID}, &publication.Diagnostic{Code: "publication_uncertain", Operation: value.String(row["operation"])}
 			}
 		}
@@ -259,6 +259,9 @@ func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind
 	if err != nil {
 		return Outcome{ID: request.ID, Report: value.Map{"publication_operation": path}}, err
 	}
+	if kind == "request-review" && receipt["status"] == "disposed" {
+		return complete(request, value.Map{"publication": receipt}), nil
+	}
 	if receipt["status"] != "verified" {
 		return Outcome{ID: request.ID, Report: value.Map{"publication_operation": path}}, errors.New("publication was not dispatched; a fresh explicit request is required")
 	}
@@ -360,4 +363,10 @@ func (r *Runtime) checkPublicationAction(ctx context.Context, request Request, a
 	candidate.Binding = &StageBinding{Paths: &action.Paths}
 	candidate.Inputs = value.Merge(request.Inputs, value.Map{"publication": approved})
 	return r.CheckDecisionAction(ctx, candidate, action)
+}
+
+func (r *Runtime) publicationJournal() (publication.Journal, error) {
+	j, err := publication.New(r.Locations, r.Directory)
+	j.ReviewAPI = r.API
+	return j, err
 }

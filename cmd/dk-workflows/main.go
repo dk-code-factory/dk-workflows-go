@@ -978,12 +978,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 			return emit(out, result)
-		case "reconcile":
+		case "inspect-review-request", "dispose-review-request", "reconcile-review-request", "reconcile":
 			retained, e := j.Load(*operation)
 			if e != nil {
 				return e
 			}
-			if value.Obj(value.Obj(retained["request"])["approved"])["publication_authority"] != nil {
+			if sub == "reconcile" && value.Obj(value.Obj(retained["request"])["approved"])["publication_authority"] != nil {
 				return errors.New("resume the original publication workflow to reconcile its retained authorization and decision gates")
 			}
 			target := value.String(value.Obj(retained["request"])["target"])
@@ -994,6 +994,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 			if len(parts) != 4 {
 				return errors.New("canonical PR publication target required")
+			}
+			j.ReviewAPI = github.CLI{Host: u.Host, Directory: *directory}
+			if sub != "reconcile" {
+				var decision value.Map
+				if sub == "dispose-review-request" {
+					decision, e = read(*inputPath)
+					if e != nil {
+						return e
+					}
+				}
+				result, err := j.ReviewRecovery(ctx, *operation, sub, decision)
+				if err != nil {
+					return err
+				}
+				return emit(out, result)
 			}
 			repository := u.Host + "/" + parts[0] + "/" + parts[1]
 			options, e := read(*optionsPath)
@@ -1018,13 +1033,16 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if value.Obj(input["approved"])["publication_authority"] != nil {
 				return errors.New("standalone publication authority is owned by its original workflow")
 			}
+			if u, err := url.Parse(*pr); err == nil && u.Host != "" {
+				j.ReviewAPI = github.CLI{Host: u.Host, Directory: *directory}
+			}
 			result, e := j.Prepare(ctx, *kind, *pr, value.Obj(input["expected"]), value.Obj(input["approved"]))
 			if e != nil {
 				return e
 			}
 			return emit(out, result)
 		default:
-			return errors.New("publication subcommand: list|show|prepare|reconcile")
+			return errors.New("publication subcommand: list|show|prepare|reconcile|inspect-review-request|dispose-review-request|reconcile-review-request")
 		}
 	case "ci":
 		if sub == "bridge" || sub == "snapshot" {
