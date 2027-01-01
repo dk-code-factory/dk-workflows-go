@@ -45,6 +45,16 @@ func TestWorkflowReviewerSelection(t *testing.T) {
 				}
 				return spec, c
 			}
+			rejectOverride := func() {
+				t.Helper()
+				copy := value.Clone(item).(value.Map)
+				resources := value.Obj(value.Obj(copy["definition"])["resources"])
+				resources["simplification_runtime"] = resources["input"]
+				if _, err := s.taskDefinition(ctx, copy, false); err == nil || !strings.Contains(err.Error(), "reserved simplification") {
+					t.Fatal(err)
+				}
+			}
+			rejectOverride()
 			spec, _ := capture(item)
 			settings := value.Obj(spec["options"])
 			if len(value.List(value.Obj(settings["configured"])["reviewers"])) != 3 {
@@ -64,6 +74,7 @@ func TestWorkflowReviewerSelection(t *testing.T) {
 			}
 			item["index"] = 2
 			definition["skill_identity"] = "dk-workflows:dk-code-simplify"
+			rejectOverride()
 			original, simplification := capture(item)
 			if !strings.Contains(value.String(value.Obj(original["task"])["instructions"]), "within changed hunks") {
 				t.Fatal("missing scope")

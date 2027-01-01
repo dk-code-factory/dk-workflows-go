@@ -308,6 +308,7 @@ func skillDefinition(loader config.Loader, repo string, item, d value.Map) (valu
 		}
 	}
 	call = narrowTaskCall(call, role)
+	composed := composedRunner(owner, selection, runner)
 	occurrence := value.Map{"owner": owner, "kind": selection, "index": item["index"]}
 	responsibility := value.String(d["responsibility"])
 	if selection == "reviewers" {
@@ -330,6 +331,7 @@ func skillDefinition(loader config.Loader, repo string, item, d value.Map) (valu
 		}
 		occurrence = value.Map{"call": identity, "repeat": repeat}
 		if effective.simplification && value.Int(item["index"]) == len(flat)-1 {
+			composed = true
 			occurrence = value.Map{"simplification": true}
 		}
 		if rawRole, ok := call["role"]; ok && rawRole != "reviewer" {
@@ -345,6 +347,9 @@ func skillDefinition(loader config.Loader, repo string, item, d value.Map) (valu
 		if responsibility == "" {
 			responsibility = "skill-task"
 		}
+	}
+	if _, override := value.Obj(d["resources"])["simplification_runtime"]; composed && override {
+		return nil, errors.New("reserved simplification resource label")
 	}
 	d["responsibility"] = responsibility + ":" + value.MustDigest(occurrence)
 	options := value.Map{"invocation": call, "execution": d["options"]}
