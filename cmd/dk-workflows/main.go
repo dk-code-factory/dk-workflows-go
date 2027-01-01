@@ -714,7 +714,15 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, report)
 		}
 		ctx = tasks.WithTaskPolicy(ctx, loader, *directory)
-		ctx = tasks.WithAssessedController(ctx, alternatives.Controller{})
+		ctx = tasks.WithAssessedController(ctx, alternatives.Controller{ReviewJournal: func(store *tasks.Store) (publication.Journal, error) {
+			u, err := url.Parse(value.String(store.Subject["pr"]))
+			if err != nil || u.Host == "" {
+				return publication.Journal{}, errors.New("review requires a PR")
+			}
+			j, err := publication.New(loc, *directory)
+			j.ReviewAPI = github.CLI{Host: u.Host, Directory: *directory}
+			return j, err
+		}})
 		var spec value.Map
 		var e error
 		if *specPath == "" && (sub == "continue" || sub == "invalidate" || sub == "reconcile-hooks") {

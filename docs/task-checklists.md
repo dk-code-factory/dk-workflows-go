@@ -574,3 +574,13 @@ the consumed decision records in order, including independent verification.
 For an explicit comparison add `--input direct-request.json`. This form
 requires the original request and alignment with the current PR head and
 body, even when a prior rejection was verified.
+
+To start an ordinary managed review task after the author updates a
+rejected PR, put the absolute path of that verified journal file in
+`definition.options.alternatives_review_operation`. Set
+`definition.git.head` to the full current commit ID and check it out.
+The task controller selects the original assessment type, confirms the
+review is still present and captures its journal and governing evidence.
+It checks them again during recovery and completion. A dismissed review,
+the original rejected head or a different checkout blocks this handoff.
+The task still needs its own ordinary review results.
