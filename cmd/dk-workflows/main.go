@@ -148,6 +148,10 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	discovery := flags.Bool("discovery", false, "inspect an unselected instruction source as evidence only")
 	preferenceID := flags.String("preference-id", "", "saved preference identity")
 	operation := flags.String("operation", "", "private publication operation path")
+	var policyScope string
+	if op == "pr" && sub == "size" || op == "ci" && sub == "exceptions" {
+		flags.StringVar(&policyScope, "scope", "effective", "policy scope")
+	}
 	var draft, base string
 	var maximum int
 	if op == "commit" && sub == "check" {
@@ -304,6 +308,31 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		return emit(out, result)
 	case "pr", "feedback":
+		if op == "pr" && sub == "size" {
+			report, err := loader.PRSize(*repo, *upstream, policyScope)
+			if err != nil {
+				return err
+			}
+			if *targetRef != "" || *taskHead != "" {
+				if *targetRef == "" || *taskHead == "" {
+					return errors.New("final diff requires both --target and --head")
+				}
+				base, err := gitstate.Resolve(ctx, *directory, *targetRef, "commit")
+				if err != nil {
+					return err
+				}
+				head, err := gitstate.Resolve(ctx, *directory, *taskHead, "commit")
+				if err != nil {
+					return err
+				}
+				added, err := gitstate.AddedLines(ctx, *directory, base, head)
+				if err != nil {
+					return err
+				}
+				report["diff"] = value.Map{"base": base, "head": head, "added_lines": added}
+			}
+			return emit(out, report)
+		}
 		input, err := read(*inputPath)
 		if err != nil {
 			return err
@@ -315,7 +344,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		r := workflow.Runtime{Engine: &workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream}, API: github.CLI{Host: u.Host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
 		if op == "pr" {
 			if sub != "route" && sub != "approvers" && sub != "partition" && sub != "prepare-partition" {
-				return errors.New("pr requires route, approvers, partition or prepare-partition")
+				return errors.New("pr requires size, route, approvers, partition or prepare-partition")
 			}
 			options, err := read(*optionsPath)
 			if err != nil {
@@ -1085,6 +1114,17 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return errors.New("publication subcommand: list|show|prepare|reconcile|inspect-reply|dispose-reply|reconcile-reply|inspect-review-request|dispose-review-request|reconcile-review-request")
 		}
 	case "ci":
+		if sub == "exceptions" {
+			repository, _, err := github.RepositoryContext(ctx, *directory, *repo, *pr, *upstream)
+			if err != nil {
+				return err
+			}
+			report, err := loader.ScopedCIExceptions(repository, policyScope)
+			if err != nil {
+				return err
+			}
+			return emit(out, report)
+		}
 		if sub == "bridge" || sub == "snapshot" {
 			input, err := read(*inputPath)
 			if err != nil {
@@ -1113,7 +1153,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		if sub != "evaluate" {
-			return errors.New("ci requires wait, bridge, snapshot or evaluate")
+			return errors.New("ci requires exceptions, wait, bridge, snapshot or evaluate")
 		}
 		input, e := read(*inputPath)
 		if e != nil {

@@ -1031,18 +1031,21 @@
         "internal/config.TestCIExceptionSettings",
         "internal/config.TestCIExceptionValidation",
         "internal/config.TestCIExceptionPrecedence",
-        "internal/workflow.TestLiveCIExceptions"
+        "internal/workflow.TestLiveCIExceptions",
+        "internal/config.TestScopedCIExceptions",
+        "internal/ci.TestScopedExceptionReceipt"
       ],
       "goImplementation": [
         "internal/config/ci_exceptions.go",
-        "internal/workflow/flake_ci.go"
+        "internal/workflow/flake_ci.go",
+        "internal/ci/policy.go"
       ],
-      "issue": 263,
+      "issue": 410,
       "kind": "runtime",
       "path": "runtime/shared/ci_exceptions.py",
-      "scope": "Repository-first live exception selection with settings fingerprints, exact workflow, job and named Go failure evidence. Standalone observation preserves raw failure and grants no readiness.",
+      "scope": "Validated scoped exception CRUD through reviewed admissions. Repository selection overrides user entries wholesale, with source fingerprints, exact matching and per-match receipts.",
       "source_sha256": "c0201f3bcdc4a23f906358817605f4fdabb0def515a286f65d71ee2813764b95",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "data_root",
         "config_path",
@@ -1412,18 +1415,22 @@
     {
       "acceptanceTests": [
         "internal/gitstate.TestSeriesAndFinalDiffIgnoreCommitChurn",
-        "internal/workflow.TestPartitionPolicy"
+        "internal/workflow.TestPartitionPolicy",
+        "internal/config.TestPRSizeInspection",
+        "internal/gitstate.TestNumstatHandlesRenameBinaryAndHostileNames"
       ],
       "goImplementation": [
         "internal/gitstate/series.go",
-        "internal/config/config.go"
+        "internal/config/config.go",
+        "internal/config/pr_size.go",
+        "internal/config/domains.go"
       ],
-      "issue": 261,
+      "issue": 410,
       "kind": "runtime",
       "path": "runtime/shared/pr_size.py",
-      "scope": "Final-diff added-line counting, saved settings, threshold and independent modes.",
+      "scope": "Scoped and effective PR size inspection with checked source hashes and skill precedence, independent mode and threshold changes, selective resets and NUL-safe final-diff additions.",
       "source_sha256": "01a9948343f044c531d25db7cd93e3e9fafac5c531f3726cbdcfa750f2b86922",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "validate",
         "path",

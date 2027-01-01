@@ -112,7 +112,17 @@ func projectExceptions(op value.Map, scope string, raw []byte) ([]byte, error) {
 // CIExceptions selects the whole repository file, even if empty. An absent
 // repository file inherits the user file. Both revisions govern freshness.
 func (l Loader) CIExceptions(repository string) (value.Map, error) {
-	if repository == "" {
+	return l.ScopedCIExceptions(repository, "effective")
+}
+
+func (l Loader) ScopedCIExceptions(repository, selection string) (value.Map, error) {
+	if selection != "effective" && selection != "repo" && selection != "user" {
+		return nil, errors.New("CI exception scope must be effective, repo or user")
+	}
+	if selection == "user" {
+		repository = ""
+	}
+	if repository == "" && selection != "user" {
 		return nil, errors.New("repository required for CI exception selection")
 	}
 	release, err := configlayout.Read(l.Locations, configlayout.Scopes(repository, "", "ci-exceptions")...)
@@ -122,7 +132,11 @@ func (l Loader) CIExceptions(repository string) (value.Map, error) {
 	defer release()
 	result := value.Map{"entries": []any{}, "configured": false, "source": nil, "file": nil}
 	sources := []any{}
-	for _, scope := range []string{repository, ""} {
+	scopes := []string{repository, ""}
+	if selection != "effective" {
+		scopes = scopes[:1]
+	}
+	for _, scope := range scopes {
 		path, err := l.domainPath("ci-exceptions", scope)
 		if err != nil {
 			return nil, err
