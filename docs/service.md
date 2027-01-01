@@ -115,3 +115,18 @@ Observations are replaced periodically during execution and on exit.
 Treat these as gauges. Missing samples, unavailable usage and unverified
 attempts are counted separately. A report is an operational snapshot and
 cannot authorize spending or prove an external effect.
+
+### Issue and merge handoff
+
+New polled issue jobs reserve their generated `dk-workflows/JOB` branch.
+A PR maintenance job on that branch waits until the original run releases
+ownership. The scheduler retains the association between a job and its
+verified PR link, including the original source and policy digests.
+
+With `monitor_merges` enabled, polling checks closed tracked PRs for a
+merged revision on the target branch. `service status --id JOB` exposes
+the handoff and the observed merge when available. An observed merge does
+not establish that a particular App write succeeded. The original job
+state and publication journal remain separate. The scheduler upgrade to
+schema 8 adds these associations and merge observations. Existing jobs
+without retained links keep their original state.

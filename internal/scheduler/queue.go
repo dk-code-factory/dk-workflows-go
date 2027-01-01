@@ -156,6 +156,15 @@ func (s *Store) Submit(ctx context.Context, spec Spec) (Job, error) {
 			return Job{}, err
 		}
 	}
+	// Issue publication can expose the new branch while its original
+	// workflow is still repairing it. Reserve the generated branch from
+	// admission through completion, including interrupted recovery.
+	if spec.Trigger != nil && spec.Trigger.Kind == "issue" {
+		generated := value.MustDigest([]string{"branch", spec.Repository, "dk-workflows/" + id})
+		if !slices.Contains(resources, generated) {
+			resources = append(resources, generated)
+		}
+	}
 	for _, resource := range resources {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO resources VALUES(?,?)", id, resource); err != nil {
 			return Job{}, err
