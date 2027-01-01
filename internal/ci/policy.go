@@ -209,7 +209,7 @@ func evaluate(snapshot, evidence, verification value.Map, repository string, exc
 					if report["complete"] != true {
 						code = "incomplete_named_test"
 					}
-					block("test failure has no verified open issue", value.Merge(sc, value.Map{"code": code, "test": test["test"], "signature": test["signature"]}))
+					block("test failure has no verified open issue", value.Merge(sc, value.Map{"code": code, "workflow": item["workflow"], "job": item["job"], "test": test["test"], "signature": test["signature"]}))
 					continue
 				}
 				names := []string{}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-
 	"slices"
 	"strings"
 	"time"
@@ -17,8 +16,25 @@ import (
 )
 
 // Ignore run and attempt numbers so another rerun cannot repeat discovery.
-func failureKey(evidence value.Map) string {
-	byDigest := func(a, b any) int { return strings.Compare(registryDigest(a), registryDigest(b)) }
+func failureKey(ctx context.Context, evidence value.Map) (string, error) {
+	sortByDigest := func(rows []any) error {
+		type keyed struct {
+			digest string
+			row    any
+		}
+		keys := make([]keyed, len(rows))
+		for i, row := range rows {
+			if err := checkTime(ctx, "discovery fingerprint"); err != nil {
+				return err
+			}
+			keys[i] = keyed{registryDigest(row), row}
+		}
+		slices.SortFunc(keys, func(a, b keyed) int { return strings.Compare(a.digest, b.digest) })
+		for i, key := range keys {
+			rows[i] = key.row
+		}
+		return ctx.Err()
+	}
 	failures := []any{}
 	for _, raw := range value.List(evidence["checks"]) {
 		item := value.Obj(raw)
@@ -36,14 +52,18 @@ func failureKey(evidence value.Map) string {
 				}
 			}
 		}
-		slices.SortFunc(tests, byDigest)
+		if err := sortByDigest(tests); err != nil {
+			return "", err
+		}
 		failures = append(failures, value.Map{"workflow": item["workflow"], "job": item["job"], "check_name": item["check_name"], "check_workflow": item["check_workflow"], "tests": tests, "error": item["error"], "steps": steps})
 	}
-	slices.SortFunc(failures, byDigest)
-	return registryDigest(value.Map{"head": evidence["head"], "failures": failures})
+	if err := sortByDigest(failures); err != nil {
+		return "", err
+	}
+	return registryDigest(value.Map{"head": evidence["head"], "failures": failures}), nil
 }
 
-func (r Registry) searchTests(ctx context.Context, api github.API, targets []value.Map, limit int) ([]value.Map, error) {
+func (r Registry) searchTests(ctx context.Context, api github.API, targets []value.Map, limit int, report value.Map) ([]value.Map, error) {
 	_, repo, _ := strings.Cut(r.Repository, "/")
 	names := []string{}
 	for _, target := range targets {
@@ -53,7 +73,20 @@ func (r Registry) searchTests(ctx context.Context, api github.API, targets []val
 	found := []value.Map{}
 	seen := map[int]bool{}
 	queries := 0
-	for _, name := range slices.Compact(names) {
+	names = slices.Compact(names)
+	more := false
+	defer func() {
+		report["queries"] = queries
+		report["open_issues"] = len(found)
+		if len(found) == limit || len(names) > limit || more {
+			report["limits_reached"] = []any{"open_issues"}
+		}
+	}()
+	for _, name := range names {
+		if queries >= limit || len(found) >= limit {
+			more = true
+			break
+		}
 		quoted, _ := json.Marshal(name)
 		query := url.Values{"q": {"repo:" + repo + " is:issue is:open " + string(quoted) + " in:title,body"}, "sort": {"updated"}, "order": {"desc"}}
 		size := min(100, limit-len(found))
@@ -85,6 +118,9 @@ func (r Registry) searchTests(ctx context.Context, api github.API, targets []val
 			if len(rows) < size || page*size >= value.Int(data["total_count"]) {
 				break
 			}
+			if queries == limit {
+				more = true
+			}
 		}
 	}
 	return found, nil
@@ -107,10 +143,6 @@ func (r Registry) evidenceFile(data value.Map) (string, error) {
 func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evidence, options, exceptions, current value.Map) (value.Map, error) {
 	managed := activeEntries(current)
 	targets := []value.Map{}
-	index := map[string]value.Map{}
-	keyFor := func(link, step any, test value.Map) string {
-		return value.MustDigest([]any{link, step, test["test"], test["signature"]})
-	}
 	for _, raw := range value.List(evidence["checks"]) {
 		item := value.Obj(raw)
 		for _, s := range value.List(item["steps"]) {
@@ -128,7 +160,6 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 					continue
 				}
 				targets = append(targets, target)
-				index[keyFor(item["link"], step["number"], test)] = target
 			}
 		}
 	}
@@ -165,28 +196,18 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 	if ctx.Value(skipDiscoveryKey{}) == true {
 		return decision, nil
 	}
-	missing := []value.Map{}
-	seen := map[string]bool{}
-	for _, row := range value.List(decision["blockers"]) {
-		b := value.Obj(row)
-		target := index[keyFor(b["link"], b["step"], b)]
-		if b["code"] != "unverified_named_test" || target == nil {
-			return decision, nil
-		}
-		id := registryDigest(identity(target))
-		if !seen[id] {
-			missing = append(missing, target)
-			seen[id] = true
-		}
-	}
-	if len(missing) == 0 {
+	blockers := value.List(decision["blockers"])
+	if len(blockers) == 0 || slices.ContainsFunc(blockers, func(raw any) bool { return value.Obj(raw)["code"] != "unverified_named_test" }) {
 		return decision, nil
 	}
 	limit := value.Int(options["max_issues"])
 	if limit < 1 || limit > 500 {
 		return nil, errors.New("expected 1..500 issues")
 	}
-	key := failureKey(evidence)
+	key, err := failureKey(ctx, evidence)
+	if err != nil {
+		return nil, err
+	}
 	if len(value.List(exceptions["entries"])) > 0 {
 		key = registryDigest(value.Map{"failure": key, "exceptions": exceptions["fingerprint"]})
 	}
@@ -197,12 +218,36 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 	if limit != 500 {
 		key = registryDigest(value.Map{"failure": key, "pr_issue_limit": limit})
 	}
+	data, err := r.Load()
+	if err != nil {
+		return nil, err
+	}
+	scans := value.Obj(data["scans"])
+	if _, ok := scans[legacy]; ok {
+		return decision, nil
+	}
+	if _, ok := scans[key]; ok {
+		return decision, nil
+	}
+	missing := []value.Map{}
+	seen := map[string]bool{}
+	for _, row := range blockers {
+		if err := checkTime(ctx, "discovery targets"); err != nil {
+			return nil, err
+		}
+		b := value.Obj(row)
+		id := registryDigest(identity(b))
+		if !seen[id] {
+			missing = append(missing, value.Map{"workflow": b["workflow"], "job": b["job"], "test": b["test"], "signature": b["signature"], "outcome": "fail"})
+			seen[id] = true
+		}
+	}
 	path, err := r.evidenceFile(value.Map{"head": snapshot["head"], "fingerprint": key, "targets": missing})
 	if err != nil {
 		return nil, err
 	}
 	partial["targets_file"] = path
-	claim := value.Map{"head": snapshot["head"], "status": "running", "started_at": time.Now().UTC().Format(time.RFC3339Nano), "targets_file": path, "target_count": len(missing)}
+	claim := value.Map{"fingerprint": key, "limits": value.Map{"open_issues": limit}, "limits_reached": []any{}, "missing": []any{}, "head": snapshot["head"], "status": "running", "started_at": time.Now().UTC().Format(time.RFC3339Nano), "targets_file": path, "target_count": len(missing)}
 	duplicate := errors.New("scan already claimed")
 	err = r.update(ctx, func(data value.Map) error {
 		scans := value.Obj(data["scans"])
@@ -229,22 +274,33 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 		} else if claim["status"] == "running" {
 			claim["status"] = "failed"
 		}
+		claim["finalization_grace_seconds"] = 0.1
 		claim["finished_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		if err := r.update(grace, func(data value.Map) error { value.Obj(data["scans"])[key] = claim; return nil }); err != nil {
 			claim["registry_status"] = "pending"
+			claim["finalization_error"] = err.Error()
+		} else {
+			claim["registry_status"] = "recorded"
 		}
 	}()
 	partial["discovery"] = claim
 	decision["discovery"] = claim
-	issues, err := r.searchTests(ctx, api, missing, limit)
-	if err != nil {
-		return decision, ctx.Err()
+	issues, searchErr := r.searchTests(ctx, api, missing, limit, claim)
+	if searchErr != nil {
+		claim["missing"] = []any{searchErr.Error()}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		issues = []value.Map{}
 	}
 	file, err := r.evidenceFile(value.Map{"open_issues": issues})
 	if err != nil {
 		return nil, err
 	}
 	claim["evidence_file"] = file
+	if searchErr != nil {
+		return decision, nil
+	}
 	numbers, err := r.CandidateIssues(ctx, issues, missing)
 	if err != nil {
 		return nil, err

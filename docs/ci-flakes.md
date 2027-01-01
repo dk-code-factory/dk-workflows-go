@@ -247,7 +247,16 @@ untrusted input. Never publish them or extract them into the checkout.
 The directory must be private and cannot be a symbolic link. Files use
 mode 0600. Historical scans continue to cache normalized reports only.
 
+The `discovery` report includes the search fingerprint, target count,
+query count, number of unique open issues, limits and private evidence
+paths. If `limits_reached` includes `open_issues`, the search used its
+query or result allowance. Check `missing` before treating an empty
+search as evidence. A failed lookup leaves CI unaccepted.
+
 The private registry records the search claim before the first request.
+If recording the final status takes longer than the separate 100 ms
+allowance, the report includes `registry_status: pending` and the error.
+The original claim still prevents a duplicate search.
 Repeated attempts with the same head, failures and exception policy reuse the claim, including
 after interruption. Use explicit discovery to investigate missing evidence.
 Successful checks can supply later passes for previously failing steps on

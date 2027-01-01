@@ -1234,7 +1234,12 @@
         "internal/ci.TestClassificationDiagnostics",
         "internal/ci.TestIssueTimeoutDiagnostics",
         "internal/ci.TestClassificationDeadline",
-        "internal/workflow.TestInterruptedPRClassification"
+        "internal/workflow.TestInterruptedPRClassification",
+        "internal/ci.TestPRDiscoveryLimits",
+        "internal/ci.TestPRDiscoveryClaims",
+        "internal/ci.TestUnsupportedRawStatesCannotRetainAcceptedVerdicts",
+        "internal/ci.TestTimeoutSurvivesEvaluationOfPendingRawSnapshot",
+        "internal/ci.TestRegistrySynchronization"
       ],
       "goImplementation": [
         "internal/ci/policy.go",
@@ -1243,14 +1248,15 @@
         "internal/workflow/pr_flakes.go",
         "internal/ci/classification.go",
         "internal/ci/registry_sync.go",
-        "internal/ci/current_evidence.go"
+        "internal/ci/current_evidence.go",
+        "internal/ci/deadline.go"
       ],
-      "issue": 556,
+      "issue": 558,
       "kind": "runtime",
       "path": "runtime/shared/ci_policy.py",
-      "scope": "Exact-head managed proof, scoped exceptions, registry discovery controls, mixed per-failure receipts and post-refresh checks. Deadline failure retains current check sources, issue errors and blockers. Discovery limits and search diagnostics remain outstanding.",
+      "scope": "Pinned failure classification with fresh issue proof, independent test and pipeline exceptions, exact attempt and PR rechecks, bounded targeted discovery and reusable search claims. Retains partial evidence, issue diagnostics and limits on timeout, with separate managed rerun authorization.",
       "source_sha256": "5e29503a30d9e319ad2e63158b5282a6158793e85991856e86cb2ab48028cf53",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "evaluate",
         "fingerprint",
