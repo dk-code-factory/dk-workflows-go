@@ -840,3 +840,58 @@ func TestPreferenceRequestAcrossRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestTransientConfigurationSections(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"inspect", "propose", "clarify", "drift", "missing"} {
+		t.Run(mode, func(t *testing.T) {
+			r, req := configRequestFixture(t)
+			r.Directory = t.TempDir()
+			req.Inputs["inspect_only"] = true
+			req.Inputs["sections"] = []any{"completion", "drafting"}
+			calls := 0
+			worker := &SDKWorker{Provider: agents.Codex, Directory: r.Directory, Config: r.Engine.Config, Repository: r.Repository}
+			worker.Backend = leafBackend(func(ctx context.Context, native agents.Request) (agents.Response, error) {
+				calls++
+				if len(native.Agent.Tools) != 0 || !strings.Contains(native.Prompt, "default-completion.md") || !strings.Contains(native.Prompt, req.Invocation.Instructions) {
+					t.Fatal("invalid read-only assignment")
+				}
+				if mode == "drift" {
+					root, _ := r.Locations.Path("completion")
+					if err := storage.Atomic(filepath.Join(root, "user.txt"), []byte("new")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				kind := mode
+				if mode == "drift" {
+					kind = "inspect"
+				}
+				report := completionFixtureReport(value.Map{"kind": kind, "summary": "Effective drafting", "complete": true, "findings": []any{}, "evidence": []any{"snapshot"}})
+				raw, _ := value.Canonical(report)
+				return agents.Response{Text: string(raw)}, nil
+			})
+			if mode != "missing" {
+				r.Engine.Worker = worker
+			}
+			result, err := r.Engine.Execute(t.Context(), req)
+			switch mode {
+			case "inspect":
+				if err != nil || calls != 1 || !result.Complete || len(value.Obj(value.Obj(result.Report["current"])["domains"])) != 2 {
+					t.Fatal(result, err)
+				}
+			case "clarify":
+				if err != nil || result.Complete || result.Report["kind"] != "clarify" || result.Report["configuration_question"] != nil {
+					t.Fatal(result, err)
+				}
+			default:
+				if err == nil && result.Complete || result.Report["admission"] != nil {
+					t.Fatal(result, err)
+				}
+			}
+			root, _ := r.Locations.Path("tasks")
+			if _, err := os.Stat(root); !os.IsNotExist(err) {
+				t.Fatal("created history", err)
+			}
+		})
+	}
+}
