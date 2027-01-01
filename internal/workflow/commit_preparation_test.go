@@ -226,6 +226,21 @@ func testCommitControllerRewrite(t *testing.T, associated bool, planning ...stri
 		}
 
 	}
+	f.semanticReport = func(id string, report value.Map) value.Map {
+		if strings.Contains(id, "/rewrite-pass-") {
+			inputs := value.Obj(f.observed[id]["inputs"])
+			report["proposal_digest"] = inputs["proposal_digest"]
+			report["reason"] = "The original mixed commit needs two steps."
+			if !associated && len(planning) == 0 && value.Int(inputs["pass"]) == 2 {
+				proposal := value.List(value.Clone(inputs["proposal"]))
+				value.Obj(proposal[0])["message"] = "Add first line\n\nSigned-off-by: Original <original@example.invalid>\n"
+				report["outcome"], report["rewrite_groups"] = "revise", proposal
+			} else {
+				report["outcome"], report["boundary_reasons"] = "unchanged", []any{"Introduces the first line.", "Adds the second line."}
+			}
+		}
+		return report
+	}
 	f.commitReport = func(value.Map) value.Map {
 		trailer := "\n\nSigned-off-by: Original <original@example.invalid>\n"
 		return value.Map{"rewrite_groups": value.Clone([]gitstate.RewriteGroup{{Sources: []string{original}, Changes: []gitstate.RewriteChange{{Path: "split", Content: "one\n", Mode: 0644}}, Message: "Split one" + trailer}, {Sources: []string{original}, Changes: []gitstate.RewriteChange{{Path: "split", Content: "one\ntwo\n", Mode: 0644}}, Message: "Split two" + trailer}})}
@@ -241,6 +256,21 @@ func testCommitControllerRewrite(t *testing.T, associated bool, planning ...stri
 		p, state, e := f.last.Workspace.ReconcileCommits(context.Background())
 		if e != nil || state != "applied" || len(p.Commits) != 2 || p.Tree != originalTree || p.RewriteSource == "" {
 			t.Fatal(p, state, e)
+		}
+		expectedPasses := 1
+		if !associated && len(planning) == 0 {
+			expectedPasses = 2
+		}
+		if len(p.RewritePasses) != expectedPasses {
+			t.Fatal("wrong number of additional passes", len(p.RewritePasses))
+		}
+		if err := f.last.verifyCommitAssessment(t.Context(), p); err != nil {
+			t.Fatal(err)
+		}
+		damaged := p
+		damaged.RewritePasses = []value.Map{{"changed": true}}
+		if err := f.last.verifyCommitAssessment(t.Context(), damaged); err == nil {
+			t.Fatal("accepted a changed pass receipt")
 		}
 		if pending.ID != "" {
 			if !faultSeen || p.ID != pending.ID || p.After.Head != pending.After.Head || !value.Equal(p.Assessment, pending.Assessment) || !value.Equal(p.Mapping, pending.Mapping) {

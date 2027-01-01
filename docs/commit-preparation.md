@@ -326,3 +326,21 @@ controller returns the original and final pins and an identity mapping.
 An unchanged assessment stops after one pass. Required edits block this
 finalizer until separately authorized preparation runs. No rewrite, push or
 other publication follows from a no-op assessment.
+
+### Reviewing a rewrite proposal
+
+For managed development the initial grouping assessment counts as pass one.
+When it proposes a rewrite, the controller uses the effective
+`dk-commit-split` limit, from one to five passes including the first. A limit
+of one retains the original proposal and its existing approval checks.
+Otherwise each additional reviewer receives the proposed groups, original
+patches, final diff, policy and original assignment evidence.
+
+An `unchanged` response needs a reason for every proposed boundary. A
+`revise` response replaces the entire proposal and requires another pass.
+Unresolved concerns or a proposal still changing at the limit block preparation.
+The final proposal alone goes to the stage and commit authorization checks.
+Recovery validates each retained native response in order against its input
+digest, the original assessment and the scoped settings. Existing records
+without additional passes retain their original evidence requirements.
+Merge topology rewrites remain unsupported and stop before changing history.

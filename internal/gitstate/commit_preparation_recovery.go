@@ -58,10 +58,13 @@ func VerifyCommitAssessment(ctx context.Context, loc storage.Locations, p Commit
 		return errors.New("commit assessment incomplete")
 	}
 	if len(p.RewriteGroups) > 0 {
+		if len(p.RewritePasses) > 0 {
+			return verifyRewritePasses(ctx, loc, p, report["rewrite_groups"])
+		}
 		if !value.Equal(report["rewrite_groups"], value.Clone(p.RewriteGroups)) {
 			return errors.New("rewrite groups differ from original native assessment")
 		}
-	} else if !value.Equal(report["groups"], value.Clone(p.Groups)) {
+	} else if len(p.RewritePasses) > 0 || !value.Equal(report["groups"], value.Clone(p.Groups)) {
 		return errors.New("commit groups differ from original native assessment")
 	}
 	return nil
