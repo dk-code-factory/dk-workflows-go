@@ -240,19 +240,28 @@
       "acceptanceTests": [
         "internal/tasks.TestTaskChecklistResumeAndRefresh",
         "internal/tasks.TestTaskChecklistExhaustion",
-        "internal/workflow.TestCompletionMissingItemBlocksDependentsAndOnlyChecksPrimaryOnResume"
+        "internal/workflow.TestCompletionMissingItemBlocksDependentsAndOnlyChecksPrimaryOnResume",
+        "internal/alternatives.TestRetainedAlternativeCompletion",
+        "internal/tasks.TestTaskChecklistSelection",
+        "internal/tasks.TestTaskChecklistOriginalBinding",
+        "internal/tasks.TestTaskChecklistRetainedDefinition",
+        "internal/tasks.TestTaskChecklistInline",
+        "internal/tasks.TestOriginalChecklistDoesNotGrantCurrentCoverage",
+        "internal/tasks.TestOriginalChecklistPreservesSDKObligations"
       ],
       "goImplementation": [
         "internal/workflow/completion.go",
         "internal/tasks/legacy_checklist.go",
-        "internal/tasks/legacy_contract.go"
+        "internal/tasks/legacy_contract.go",
+        "internal/tasks/original_checks.go",
+        "internal/tasks/definitions.go"
       ],
-      "issue": 256,
+      "issue": 528,
       "kind": "runtime",
       "path": "runtime/checklists.py",
-      "scope": "Managed completion and explicit task checklist contracts preserve primary work, verify rounds and retain omissions. Saved definitions select checklists for ordinary, hook, finalizer, completion and skill assignments.",
+      "scope": "Role-specific task and workflow completion contracts, mandatory and optional limits, immutable primary claims, scoped follow-up rounds, replay, supplemental findings and historical completion across restarts. Historical completion grants no current coverage.",
       "source_sha256": "d06db1c85e5f05862fc14a670336e2b376b72290346e2991b765caeee4e40dcf",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "contract",
         "attach",

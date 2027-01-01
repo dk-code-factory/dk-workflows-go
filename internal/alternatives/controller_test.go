@@ -32,6 +32,10 @@ func TestAssessedRejectionAdmission(t *testing.T) {
 	t.Parallel()
 	managedStages(t, false, "", "rejected")
 }
+func TestRetainedAlternativeCompletion(t *testing.T) {
+	t.Parallel()
+	managedStages(t, false, "", "historical")
+}
 func TestReviewImpactAdmission(t *testing.T) {
 	t.Parallel()
 	managedStages(t, false, reviewOwner, "impact")
@@ -160,6 +164,53 @@ func managedStages(t *testing.T, manual bool, legacyOwner, scenario string) {
 		checks := []any{}
 		for _, raw := range value.List(c.TaskContract["items"]) {
 			checks = append(checks, value.Map{"id": value.Obj(raw)["id"], "status": "completed", "evidence": []any{"tree"}})
+		}
+		if scenario == "historical" {
+			done, err := s.FinishNative(ctx, c, id, original, report, "complete", raw)
+			if err != nil || done["action"] != "recheck" {
+				t.Fatal(done, err)
+			}
+			before, err := s.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			s = open()
+			if _, err := s.SavedTaskSpec(ctx, c.Key); err == nil {
+				t.Fatal("live task lost required resource")
+			}
+			keyOnly := value.Map{"key": c.Key}
+			recheck, err := prepare(keyOnly)
+			if err != nil || recheck["action"] != "recheck" || recheck["current_coverage"] != false || value.Obj(recheck["assignment"])["historical_completion_only"] != true {
+				t.Fatal(recheck, err)
+			}
+			if _, err := s.PrepareTasks(ctx, value.Map{"tasks": []any{keyOnly}, "retry": true}); err == nil {
+				t.Fatal("historical retry accepted")
+			}
+			answer := value.Map{"complete": true, "checklist": checks}
+			if _, _, err := s.FinishHistorical(ctx, c.Key, "other", value.String(recheck["round"]), []byte("follow-up"), answer); err == nil {
+				t.Fatal("claim changed")
+			}
+			result, handled, err := s.FinishHistorical(ctx, c.Key, id, value.String(recheck["round"]), []byte("follow-up"), answer)
+			if err != nil || !handled || result["action"] != "complete" || result["current_coverage"] != false {
+				t.Fatal(result, err)
+			}
+			reused, err := prepare(keyOnly)
+			if err != nil || reused["action"] != "reuse" || reused["current_alignment_required"] != true {
+				t.Fatal(reused, err)
+			}
+			after, err := s.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"result", "attempts", "components", "managed"} {
+				if !value.Equal(value.Obj(value.Obj(before["entries"])[c.Key])[name], value.Obj(value.Obj(after["entries"])[c.Key])[name]) {
+					t.Fatal("changed", name)
+				}
+			}
+			return
 		}
 		report["checklist"] = checks
 		done, err := s.FinishNative(ctx, c, id, original, report, "complete", raw)
@@ -432,6 +483,9 @@ func managedStages(t *testing.T, manual bool, legacyOwner, scenario string) {
 		t.Fatal("skipped purpose")
 	}
 	finish(assessment, featureAssessment())
+	if scenario == "historical" {
+		return
+	}
 	inventory := next("inventory")
 	decision := value.Map{"id": "api", "origin": "introduced", "scope": "API", "decision": "retain interface", "questionable": true, "reason": "check compatibility", "evidence": []any{"diff"}, "rubric": "api"}
 	finish(inventory, value.Map{"complete": true, "coverage": "all", "decisions": []any{decision}, "evidence": []any{"tree"}})
