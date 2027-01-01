@@ -32,7 +32,7 @@ func (p GitHubPublisher) ExplicitAccess(ctx context.Context, request value.Map, 
 	if permissions["pull"] != true {
 		return nil, errors.New("current repository read permission is unavailable or denied")
 	}
-	if (kind == "request-review" || kind == "merge-pr") && permissions["push"] != true {
+	if (kind == "request-review" || kind == "merge-pr" || kind == "create-draft-pr") && permissions["push"] != true {
 		return nil, errors.New("current repository write permission is unavailable or denied")
 	}
 	raw, err = p.API.Call(ctx, "GET", root+"/pulls/"+n, nil)
@@ -46,6 +46,10 @@ func (p GitHubPublisher) ExplicitAccess(ctx context.Context, request value.Map, 
 	}
 	proof := value.Map{"actor": actor["id"], "author": author["id"]}
 	switch kind {
+	case "create-draft-pr":
+		if !value.Equal(actor["id"], author["id"]) {
+			return nil, errors.New("draft creation requires owned source PR")
+		}
 	case "edit-pr":
 		if permissions["push"] != true && !value.Equal(actor["id"], author["id"]) {
 			return nil, errors.New("current PR metadata edit permission is unavailable or denied")

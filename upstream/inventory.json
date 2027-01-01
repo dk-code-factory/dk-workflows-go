@@ -1477,7 +1477,14 @@
     {
       "acceptanceTests": [
         "internal/publication.TestEditPublicationRechecksInputsAndNeverResends",
-        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse"
+        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse",
+        "internal/workflow.TestStandalonePublicationRetainsLostEdit",
+        "internal/publication.TestCreateDraftPermission",
+        "internal/publication.TestForkApprovalJournalRecoveryAndGuards",
+        "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
+        "internal/publication.TestThreadResolutionRequiresVerifiedReplyAndSeparatePermission",
+        "internal/publication.TestReviewRequestJournalReconcilesAttributedTimelineEffects",
+        "internal/publication.TestReviewReconciliationKeepsVerifiedReceiptIdentity"
       ],
       "goImplementation": [
         "internal/publication/github.go",
@@ -1485,14 +1492,18 @@
         "internal/publication/merge.go",
         "internal/publication/threads.go",
         "internal/workflow/general_publication.go",
-        "internal/workflow/development_readiness.go"
+        "internal/workflow/development_readiness.go",
+        "internal/publication/create_draft.go",
+        "internal/publication/fork_ci.go",
+        "internal/workflow/retry_publication.go",
+        "internal/publication/review_requests.go"
       ],
-      "issue": 262,
+      "issue": 628,
       "kind": "runtime",
       "path": "runtime/shared/github_publications.py",
-      "scope": "Standalone metadata, reply, review, review-request, verified thread resolution and explicitly authorized merge dispatch with current prerequisite checks and retained receipts. Separately authorized managed development journals ready and re-draft transitions. Approvals require clean review and numeric attribution.",
+      "scope": "Journaled GitHub effects for fork CI approvals, reruns, reviews and review requests, verified thread resolution, creation of drafts against pinned branches and separately authorized merges. Recheck authority and recover from current observations.",
       "source_sha256": "859a33685290cb77bd140122a47a2b3d77ebf74d0015c7bdae8194ad8b568f1d",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "positive",
         "sha",

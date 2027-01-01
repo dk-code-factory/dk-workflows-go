@@ -334,3 +334,21 @@ cited in a completed reconciliation. It checks the original question receipt,
 the digest of the answer set supplied to the reviewer, the captured assignment
 and the unchanged supporting public citations. It passes only the excerpt,
 its question and references. A model summary cannot establish user direction.
+
+## Create a draft from an existing branch
+
+For an owned PR, start an explicit `dk-workflows:dk-pr-publish` workflow
+with the source PR URL and the following `inputs.publication` fields.
+Use `kind` of `create-draft-pr`, the same `pr` URL, and full source `head`,
+`base` and `target` commit IDs. Supply the new draft's `title`, `body`,
+`head_branch`, `branch_sha`, `base_branch` and `base_sha`. The head branch
+must already exist in the same repository and differ from the source PR
+branch. The base must be the current default branch.
+
+The publisher checks current write access, `create_draft_prs` on the fix
+workflow and, for service jobs, `create_prs`. An existing open PR from the
+branch blocks creation. GitHub accepts branch names for this operation,
+so concurrent branch changes remain possible. The journal rechecks both
+tips and the returned draft. After a lost response, resume the same workflow.
+Recovery requires a single new draft matching both repositories, branches,
+commit IDs, author and text. An ambiguous result stays blocked.

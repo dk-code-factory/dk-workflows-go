@@ -29,6 +29,8 @@ func explicitPublicationPayload(pr string, raw value.Map) (string, error) {
 		if raw["authorize_partition"] != true || value.Obj(raw["proposal"]) == nil || !value.Text(raw["plan_digest"]) {
 			return "", errors.New("partition requires explicit approval of a concrete plan")
 		}
+	case "create-draft-pr":
+		specific = []string{"head_branch", "base_branch", "branch_sha", "base_sha", "title", "body"}
 	case "edit-pr":
 		specific = []string{"fields", "description_context", "decision_edit"}
 		if _, ok := raw["decision_edit"]; ok && (value.Obj(raw["decision_edit"]) == nil || !value.Text(raw["description_context"])) {
@@ -374,8 +376,12 @@ func (r *Runtime) checkPublicationAction(ctx context.Context, request Request, a
 	for _, raw := range value.List(approved["comments"]) {
 		action.Paths = append(action.Paths, value.String(value.Obj(raw)["path"]))
 	}
-	if (approved["kind"] == "merge-pr" || approved["kind"] == "partition-pr") && (request.DecisionPolicies != nil || request.development != nil) {
-		changes, err := gitstate.MergePublicationChanges(ctx, r.Directory, value.String(approved["target"]), value.String(approved["head"]))
+	if (approved["kind"] == "merge-pr" || approved["kind"] == "partition-pr" || approved["kind"] == "create-draft-pr") && (request.DecisionPolicies != nil || request.development != nil) {
+		target, head := value.String(approved["target"]), value.String(approved["head"])
+		if approved["kind"] == "create-draft-pr" {
+			target, head = value.String(approved["base_sha"]), value.String(approved["branch_sha"])
+		}
+		changes, err := gitstate.MergePublicationChanges(ctx, r.Directory, target, head)
 		if err != nil {
 			return err
 		}
