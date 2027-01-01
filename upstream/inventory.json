@@ -139,7 +139,9 @@
         "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
         "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart",
         "internal/alternatives.TestReconcileRejection",
-        "internal/workflow.TestIncomingAlternativesHistory"
+        "internal/workflow.TestIncomingAlternativesHistory",
+        "internal/alternatives.TestAssessedRejectionAdmission",
+        "internal/alternatives.TestManagedWholeProblem"
       ],
       "goImplementation": [
         "internal/alternatives/assessment.go",
@@ -151,14 +153,16 @@
         "internal/workflow/develop.go",
         "internal/plugin/develop.go",
         "internal/alternatives/rejection.go",
-        "internal/workflow/incoming_alternatives.go"
+        "internal/workflow/incoming_alternatives.go",
+        "internal/tasks/alternatives_handoff.go",
+        "internal/tasks/assessed_request.go"
       ],
-      "issue": 512,
+      "issue": 514,
       "kind": "runtime",
       "path": "runtime/assessment_alternatives.py",
-      "scope": "Managed assessment, inventory, scoped decisions, interactions, alignment and verification validate historical dependencies and pinned targets. Direct requests compare live body and head before handoff. Standalone enablement, analysis-only mode, post_review policy and reconciliation of verified reviews are checked. Operation-backed ordinary task admission remains to be verified.",
+      "scope": "Managed assessment, inventory, scoped comparison and selection with scored choices, interactions, alignment and independent verification retain original evidence and pinned targets. Inventory refresh preserves unchanged choices. Explicit requests compare live head and body. Planning checks post_review and analysis-only. Ordinary tasks capture governing inputs and revalidate prior verified rejection against current head at admission and recovery.",
       "source_sha256": "fb2ad5b3bc18f1e6b52bb0a704258c9ec18b5ef275339c2071f8bb9eea064c0d",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "provider",
         "identity",

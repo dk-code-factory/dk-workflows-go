@@ -5,13 +5,37 @@ import (
 	"errors"
 	"os"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 // Controller is the semantic part of standalone managed PR assignments.
 // Task storage owns claims, native execution proof and acceptance checklists.
-type Controller struct{}
+type Controller struct {
+	ReviewJournal func(*tasks.Store) (publication.Journal, error)
+}
+
+func (c Controller) GoverningRejection(ctx context.Context, store *tasks.Store, path string) (value.Map, error) {
+	if c.ReviewJournal == nil {
+		return nil, errors.New("live review journal required for prior rejection")
+	}
+	journal, err := c.ReviewJournal(store)
+	if err != nil {
+		return nil, err
+	}
+	if journal.ReviewAPI == nil {
+		return nil, errors.New("live review reader required")
+	}
+	history, err := store.AlternativeHistory("", reviewOwner)
+	if err != nil {
+		return nil, err
+	}
+	if value.Obj(history["route"])["kind"] == "alternatives" {
+		return ReconcileRejection(ctx, store, journal, path, journal.ReviewAPI)
+	}
+	return ReconcileAssessedRejection(ctx, store, journal, path, journal.ReviewAPI, "")
+}
 
 func (Controller) Plan(ctx context.Context, owner string, stages value.Map) (value.Map, error) {
 	return assessedPlan(ctx, owner, owner, stages)

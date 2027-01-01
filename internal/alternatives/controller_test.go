@@ -1,12 +1,14 @@
 package alternatives
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -14,19 +16,23 @@ import (
 
 func TestManagedAssessedStages(t *testing.T) {
 	t.Parallel()
-	managedStages(t, false, "")
+	managedStages(t, false, "", false)
 }
 func TestPendingAssessedChoice(t *testing.T) {
 	t.Parallel()
-	managedStages(t, true, "")
+	managedStages(t, true, "", false)
 }
 func TestManagedWholeProblem(t *testing.T) {
 	t.Parallel()
 	for _, owner := range []string{reviewOwner, fixOwner} {
-		t.Run(owner, func(t *testing.T) { t.Parallel(); managedStages(t, false, owner) })
+		t.Run(owner, func(t *testing.T) { t.Parallel(); managedStages(t, false, owner, false) })
 	}
 }
-func managedStages(t *testing.T, manual bool, legacyOwner string) {
+func TestAssessedRejectionAdmission(t *testing.T) {
+	t.Parallel()
+	managedStages(t, false, "", true)
+}
+func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool) {
 	t.Helper()
 	loc := storage.Locations{Home: t.TempDir()}
 	dir := t.TempDir()
@@ -151,6 +157,69 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 	if _, err := prepare(ordinary(reviewOwner)); err == nil {
 		t.Fatal("ordinary work bypassed purpose")
 	}
+	admitRevision := func(last string) {
+		t.Helper()
+		pr := value.String(s.Subject["pr"])
+		live := pin
+		state := "CHANGES_REQUESTED"
+		j := publication.Journal{Root: t.TempDir(), ReviewAPI: rejectionReader(func(path string) (any, error) {
+			switch path {
+			case "repos/owner/repo/pulls/7":
+				return value.Map{"number": 7, "html_url": pr, "user": value.Map{"id": 9}, "head": value.Map{"sha": live}, "base": value.Map{"sha": pin, "ref": "main", "repo": value.Map{"full_name": "owner/repo"}}}, nil
+			case "repos/owner/repo/git/ref/heads/main":
+				return value.Map{"object": value.Map{"sha": pin}}, nil
+			case "repos/owner/repo/pulls/7/reviews?per_page=100&page=1":
+				return []any{value.Map{"id": 42, "commit_id": pin, "body": "revise API", "state": state, "html_url": pr + "#pullrequestreview-42", "user": value.Map{"id": 7, "login": "bot"}}}, nil
+			case "repos/owner/repo/pulls/7/reviews/42/comments?per_page=100&page=1":
+				return []any{}, nil
+			}
+			return nil, fmt.Errorf("unexpected %s", path)
+		})}
+		ctx = tasks.WithAssessedController(ctx, Controller{ReviewJournal: func(*tasks.Store) (publication.Journal, error) { return j, nil }})
+		prepared, err := j.Prepare(ctx, "post-review", pr, value.Map{}, value.Map{"kind": "post-review", "event": "REQUEST_CHANGES", "pr": pr, "head": pin, "actor": "bot", "actor_id": 7, "body": "revise API"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := value.String(prepared["operation"])
+		op, err := j.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op["status"] = "verified"
+		op["intent"] = value.Map{"operation_id": op["operation_id"], "request_hash": op["request_hash"]}
+		op["receipt"] = value.Map{"id": 42, "url": pr + "#pullrequestreview-42", "head": pin, "comments": []any{}}
+		if err := storage.Write(path, op); err != nil {
+			t.Fatal(err)
+		}
+		item := ordinary(reviewOwner)
+		d := value.Obj(item["definition"])
+		value.Obj(d["options"])["alternatives_review_operation"] = path
+		value.Obj(d["git"])["head"] = live
+		if _, err := prepare(item); err == nil || !strings.Contains(err.Error(), "alternatives_rejected") {
+			t.Fatal("same head", err)
+		}
+		run("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "revision")
+		live = run("rev-parse", "HEAD")
+		if _, err := prepare(item); err == nil || !strings.Contains(err.Error(), "current PR head") {
+			t.Fatal("stale pin", err)
+		}
+		value.Obj(d["git"])["head"] = live
+		row, err := prepare(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputs := value.Obj(value.Obj(row["assignment"])["inputs"])
+		if inputs["alternatives_review_operation"] != path || !value.Text(inputs["alternatives_governing_"+last]) {
+			t.Fatal(inputs)
+		}
+		if replay, err := prepare(value.Map{"key": row["key"]}); err != nil || replay["action"] != "recover_required" {
+			t.Fatal("review recovery", err, replay)
+		}
+		state = "DISMISSED"
+		if _, err := prepare(value.Map{"key": row["key"]}); err == nil {
+			t.Fatal("dismissed rejection admitted")
+		}
+	}
 	if legacyOwner != "" {
 		template := value.Obj(next("assessment")["definition"])
 		template["skill_identity"] = "dk-workflows:dk-alternatives-review"
@@ -198,6 +267,9 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 		plan, err := LegacyPlan(ctx, s, legacyOwner)
 		if err != nil || plan["outcome"] != expected || plan["required_changes"] != "revise API" {
 			t.Fatal(plan, err)
+		}
+		if legacyOwner == reviewOwner {
+			admitRevision("3")
 		}
 		if legacyOwner == fixOwner {
 			settings, err := (config.Loader{Locations: loc}).Effective(fixOwner, "github.com/owner/repo", "", nil)
@@ -323,6 +395,12 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 		t.Fatal(err)
 	}
 	value.Obj(value.Obj(alignment["definition"])["inputs"])["alternatives_current_pr"] = metadata
+	if rejected {
+		finish(alignment, value.Map{"complete": true, "alignment": "mismatch", "reason": "API", "required_changes": "revise API", "evidence": []any{"tree"}})
+		finish(next("verification"), value.Map{"complete": true, "disposition": "confirmed", "reason": "API", "required_changes": "revise API", "evidence": []any{"tree"}})
+		admitRevision("6")
+		return
+	}
 	finish(alignment, value.Map{"complete": true, "reason": "same design", "alignment": "aligned", "evidence": []any{"tree"}})
 	plan, err := AssessedPlan(ctx, s, reviewOwner)
 	if err != nil || plan["outcome"] != "planned" || plan["current_alignment_required"] != true {
