@@ -19,6 +19,7 @@ import (
 )
 
 type Policy struct {
+	Improvements                        map[string]string     `json:",omitempty"`
 	Delegations                         map[string]Delegation `json:",omitempty"`
 	IssueRepairs                        *int                  `json:",omitempty"`
 	Limits                              *Limits               `json:",omitempty"`
@@ -149,6 +150,16 @@ func decode(row value.Map) (Policy, error) {
 			continue
 		}
 		opts := value.Obj(v)
+		if group == "improvements" && len(opts) > 0 {
+			p.Improvements = map[string]string{}
+			for topic, raw := range opts {
+				if !slices.Contains([]string{"api", "routing", "discovery", "balancing", "connections", "retries", "errors", "authentication", "compression", "configuration", "compatibility"}, topic) || raw != "issue" && raw != "implement" {
+					return Policy{}, errors.New("invalid improvement topic or mode")
+				}
+				p.Improvements[topic] = value.String(raw)
+			}
+			continue
+		}
 		if group == "delegations" && len(opts) > 0 {
 			p.Delegations, err = delegations(opts)
 			if err != nil {
@@ -245,6 +256,9 @@ func selectPolicy(raw []byte, key string) (Policy, error) {
 			delete(row, "limits")
 		}
 		p, err := decode(row)
+		if wild && len(p.Improvements) > 0 {
+			return Policy{}, errors.New("automatic improvements require exact repository")
+		}
 		if wild && len(p.Delegations) > 0 {
 			return Policy{}, errors.New("PR delegation requires exact repository")
 		}

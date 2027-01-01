@@ -101,7 +101,7 @@ func (s *Server) intakeIssue(ctx context.Context, p scheduler.Poll, gate service
 	for _, l := range v.Labels {
 		labels = append(labels, l.Name)
 	}
-	if gate.Intake("issue", labels) != nil {
+	if !gate.ImprovementAllowed(v.Title) || gate.Intake("issue", labels) != nil {
 		return nil
 	}
 	sub := issueAdmission(p.Repository, p.Directory, v.Number)
