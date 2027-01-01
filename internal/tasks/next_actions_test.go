@@ -62,7 +62,7 @@ func TestNextActionsProjection(t *testing.T) {
 	delete(defs, "reviewers/0")
 	page = get(0, 20)
 	after, _ := os.ReadFile(s.Manifest())
-	if string(before) != string(after) || page["selected_complete"] != false || value.Obj(value.List(page["items"])[0])["key"] != claim["key"] || value.Obj(value.List(page["items"])[1])["action"] != "reconcile_claim" {
+	if string(before) != string(after) || page["selected_complete"] != false || value.Obj(value.Obj(value.List(page["items"])[0])["claim"])["pointer"] != "/entries/"+value.String(claim["key"])+"/claim" || value.Obj(value.List(page["items"])[0])["key"] != claim["key"] || value.Obj(value.List(page["items"])[1])["action"] != "reconcile_claim" {
 		t.Fatal(page)
 	}
 }
@@ -95,7 +95,7 @@ func TestNextActionsCompletedAndDamaged(t *testing.T) {
 		}
 		return value.Obj(value.List(result["items"])[0])
 	}
-	if got := inspect(); got["action"] != "consume_result" {
+	if got := inspect(); got["action"] != "consume_result" || !value.Text(got["result"]) || value.Obj(got["assignment"])["manifest"] != s.Manifest() {
 		t.Fatal(got)
 	}
 	saved, err := s.Result(c.Key, "original")
@@ -148,5 +148,19 @@ func TestNextActionsRetainsLimitsAndValidatesApplicability(t *testing.T) {
 	after, _ := s.Read()
 	if !value.Equal(before, after) {
 		t.Fatal("inspection modified allowances")
+	}
+}
+
+func TestNextActionsPrivateGate(t *testing.T) {
+	t.Parallel()
+	view := compactGate(value.Map{"outcome": "review_required", "stage": "selection", "next_task": value.Map{"decision": "api", "definition": value.Map{"instructions": "private"}, "options": value.Map{"prompt": "private"}}, "required_changes": "private"})
+	if strings.Contains(fmt.Sprint(view), "private") || value.Obj(view["next_task"])["decision"] != "api" {
+		t.Fatal(view)
+	}
+	ctx, s, _, _ := taskDefinitionFixture(t)
+	p := projection{store: s, request: value.Map{"skill": reviewerRunner}}
+	row := p.describe(ctx, "reviewers", 0, value.Map{"skill": "example:inspect", "agent": value.Map{"model": "model", "instructions": "private"}, "instructions": "private"})
+	if strings.Contains(fmt.Sprint(row), "private") || value.Obj(value.Obj(row["invocation"])["agent"])["model"] != "model" {
+		t.Fatal(row)
 	}
 }

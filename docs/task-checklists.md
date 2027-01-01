@@ -682,3 +682,10 @@ follow-up can supply only its own response and checklist report. It
 cannot change primary evidence, progress or status. Completing the
 original checklist preserves the attempt history and leaves current
 alignment and ordinary review outstanding.
+
+For a blocked design review, `task next-actions` shows the alternatives
+outcome and next stage, including the decision ID when available.
+Paginated `consume_result` items identify the retained task keys and
+governing results. Assignment and claim pointers refer to the private
+manifest. Use `task prepare` for the full instructions. Inspecting a
+next action cannot establish readiness or reserve an attempt.
