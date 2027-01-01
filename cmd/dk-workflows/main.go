@@ -123,6 +123,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		sub = args[0]
 		args = args[1:]
 	}
+	if op == "task" {
+		switch sub {
+		case "spec", "hook-spec", "skill-spec", "finalizer-plan", "finalizer-spec", "invocation-spec":
+			return taskSpecCommand(ctx, sub, args, out, diagnostics, loc)
+		}
+	}
 	if op == "commit" && sub == "policy" {
 		return commitPolicyCommand(ctx, args, out, diagnostics, loc)
 	}

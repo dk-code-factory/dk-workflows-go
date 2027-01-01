@@ -187,7 +187,7 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 		}
 	case "assessed-alternatives":
 		err = s.assessedDefinition(ctx, p.loader, repo, descriptor, d)
-	case "hook", "finalizer":
+	case "hook", "finalizer", "invocation":
 		fields, err = processDefinition(p.loader, repo, descriptor, d)
 	case "skill", "completion":
 		fields, err = skillDefinition(p.loader, repo, descriptor, d)
