@@ -206,6 +206,8 @@ func (b *nativeAPIOutput) Write(data []byte) (int, error) {
 }
 
 type Pull struct {
+	HeadRepositoryID                                                                          int `json:"head_repository_id,omitempty"`
+	BaseRepositoryID                                                                          int `json:"base_repository_id,omitempty"`
 	Host, Repository, URL, Title, Body, Head, Base, BaseTip, HeadRef, BaseRef, HeadRepository string
 	Number, AuthorID                                                                          int
 	State                                                                                     string
@@ -254,6 +256,8 @@ func decodePullMetadata(repository, pr string, raw any) (Pull, error) {
 	p.Base = value.String(base["sha"])
 	p.HeadRef = value.String(head["ref"])
 	p.BaseRef = value.String(base["ref"])
+	p.HeadRepositoryID = value.Int(value.Obj(head["repo"])["id"])
+	p.BaseRepositoryID = value.Int(value.Obj(base["repo"])["id"])
 	p.HeadRepository = value.String(value.Obj(head["repo"])["full_name"])
 	if !consistentRepositories(value.Obj(head["repo"]), value.Obj(base["repo"])) || !strings.EqualFold(value.String(value.Obj(base["repo"])["full_name"]), p.Repository) || p.Head == "" || p.Base == "" || p.BaseRef == "" || p.AuthorID <= 0 || !value.Equal(value.Obj(m["user"])["id"], p.AuthorID) {
 		return p, errors.New("incomplete or conflicting PR repository identity")

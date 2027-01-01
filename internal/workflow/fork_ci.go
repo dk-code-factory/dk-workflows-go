@@ -21,6 +21,7 @@ import (
 type forkReviewEvidence struct {
 	pin      github.LifecyclePin
 	check    func(context.Context) error
+	snapshot string
 	evidence string
 }
 
@@ -192,7 +193,7 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 	if err != nil {
 		return nil, err
 	}
-	return &forkReviewEvidence{pin: pin, check: func(ctx context.Context) error {
+	return &forkReviewEvidence{pin: pin, snapshot: initial, check: func(ctx context.Context) error {
 		currentActor, err := github.CurrentAccount(ctx, r.API)
 		if err != nil {
 			return err
@@ -306,6 +307,10 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 	}
 	if err := ready(ctx); err != nil {
 		return Outcome{}, err
+	}
+	remaining, err := github.ForkGates(ctx, r.API, p)
+	if err != nil || len(remaining) != 0 {
+		return Outcome{ID: request.ID, Report: value.Map{"operations": completed, "ci_success": nil}}, errors.Join(err, errors.New("fork execution gates remain or cannot be observed"))
 	}
 	sort.Slice(completed, func(i, j int) bool {
 		return value.String(value.Obj(completed[i])["operation"]) < value.String(value.Obj(completed[j])["operation"])

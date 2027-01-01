@@ -57,7 +57,7 @@ func (f ForkCI) Check(ctx context.Context, operation value.Map, after bool) erro
 		return err
 	}
 	// Pull's private lifecycle completeness is deliberately not serialized.
-	if pin.Pull.Head != p.Head || pin.Pull.Base != p.Base || pin.Pull.BaseTip != p.BaseTip || pin.Pull.HeadRepository != p.HeadRepository || pin.Pull.HeadRef != p.HeadRef || pin.Pull.BaseRef != p.BaseRef || pin.Pull.Draft || pin.Pull.AuthorID != p.AuthorID {
+	if !value.Equal(pin.Pull.HeadRepositoryID, a["head_repository_id"]) || !value.Equal(pin.Pull.BaseRepositoryID, a["repository_id"]) || pin.Pull.Head != p.Head || pin.Pull.Base != p.Base || pin.Pull.BaseTip != p.BaseTip || pin.Pull.HeadRepository != p.HeadRepository || pin.Pull.HeadRef != p.HeadRef || pin.Pull.BaseRef != p.BaseRef || pin.Pull.Draft || pin.Pull.AuthorID != p.AuthorID {
 		return errors.New("reviewed PR changed before fork CI approval")
 	}
 	run, err := github.ForkRun(ctx, f.API, p, value.Int(a["run_id"]), value.Int(a["attempt"]))

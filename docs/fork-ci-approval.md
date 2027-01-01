@@ -7,12 +7,10 @@ one current configured reviewer stage, Go automatically approves eligible fork
 execution gates. `permissions.approve_fork_ci` defaults to true and is separate
 from posting PR approvals and merging. No additional user confirmation is needed.
 
-This is a bounded controller port. Default review orchestration still fails
-preflight on other unavailable controllers. Scheduled start/end reviewers alone,
+Scheduled start/end reviewers alone,
 empty reviewer lists, incomplete optional work, caller-supplied readiness and
 reviews that discover candidates (even if later rejected) cannot grant approval.
-Complete candidate-disposition coverage remains separate work. Select only
-implemented controllers in a configured plan; unsupported work is never omitted.
+Configure at least one ordinary reviewer. Unsupported work blocks the plan.
 
 The incoming PR must belong to another author, be open and non-draft, and have a
 clean checkout at its exact head. Known personal accounts count as the caller.
@@ -52,3 +50,28 @@ execution is not attributed to the caller. Execution approval reports
 
 The approval endpoint cannot atomically compare PR head or run attempt. Live
 pre/post observations detect drift but cannot eliminate every external race.
+
+## Standalone review followed by a merge request
+
+Use `dk-workflows ci bridge --directory CHECKOUT --input REQUEST.json`.
+The private request must include `kind` equal to `merge-pr`, `analysis_only`
+equal to false, the canonical `pr`, the full reviewed `head` and live target
+`base`. If a separate `target` is supplied, `base` names the historical PR
+base and `target` the live tip. Optional `review_options` and `upstream`
+select the incoming-review configuration.
+
+The read-only bridge returns one of three actions.
+
+* `reconcile` identifies outstanding publication paths before any new
+  discovery. Reconcile the original operation or resume its owner.
+* `review` requires a managed incoming review. Use the returned options and
+  resume the original run when available. The controller rebuilds current
+  evidence and handles approval through its configured finalizer.
+* `observe-ci` means no execution gate was found. Check actual CI separately.
+
+Use `ci snapshot` with the same arguments to check the clean head, source,
+discussion, setup and selected configuration twice and obtain a private
+context digest. Neither that digest nor an imported evidence file grants
+dispatch. Go retains the original native task evidence. After the finalizer
+runs, it repeats discovery even on a no-op. Re-enter the authorized merge
+flow only after independent CI and live review checks succeed.

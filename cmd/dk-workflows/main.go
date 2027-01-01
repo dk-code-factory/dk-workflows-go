@@ -1027,8 +1027,35 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return errors.New("publication subcommand: list|show|prepare|reconcile")
 		}
 	case "ci":
+		if sub == "bridge" || sub == "snapshot" {
+			input, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			link := value.String(input["pr"])
+			if *pr != "" && *pr != link {
+				return errors.New("merge request PR changed")
+			}
+			if *upstream == "" {
+				*upstream = value.String(input["upstream"])
+			}
+			repository, parent, err := github.RepositoryContext(ctx, *directory, *repo, link, *upstream)
+			if err != nil {
+				return err
+			}
+			u, err := url.Parse(link)
+			if err != nil || u.Host == "" || u.Scheme != "https" {
+				return errors.New("canonical PR required")
+			}
+			r := workflow.Runtime{Engine: &workflow.Engine{Config: loader, Repository: repository, Upstream: parent}, API: github.CLI{Host: u.Host, Directory: *directory}, Locations: loc, Repository: repository, PR: link, Directory: *directory}
+			result, err := r.ForkHandoff(ctx, sub, input)
+			if err != nil {
+				return err
+			}
+			return emit(out, result)
+		}
 		if sub != "evaluate" {
-			return errors.New("ci subcommand: evaluate")
+			return errors.New("ci requires bridge, snapshot or evaluate")
 		}
 		input, e := read(*inputPath)
 		if e != nil {

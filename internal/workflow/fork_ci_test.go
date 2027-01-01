@@ -17,7 +17,7 @@ import (
 
 func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
+	for _, mode := range []string{"clean", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -45,7 +45,7 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				}
 			}
 			r := &Runtime{Engine: engine, Repository: engine.Repository, PR: "https://github.com/o/r/pull/1", Directory: dir, Locations: loc}
-			reviewed, sends, jobs := 0, 0, 0
+			reviewed, sends, jobs, listings := 0, 0, 0, 0
 			target := head
 			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
 			pull := func() value.Map {
@@ -77,6 +77,10 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				case strings.HasPrefix(path, "repos/o/r/pulls?state=open&head="):
 					return []any{pull()}, nil
 				case strings.Contains(path, "actions/runs?"):
+					listings++
+					if mode == "late-gate" && listings == 1 {
+						return value.Map{"total_count": 0, "workflow_runs": []any{}}, nil
+					}
 					return value.Map{"total_count": 1, "workflow_runs": []any{run()}}, nil
 				case path == "repos/o/r/actions/runs/42":
 					return run(), nil
@@ -171,10 +175,38 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					return tasks.Capture{Fingerprint: "fixture", Cacheable: true}, nil
 				}
 			}
+			bound := value.Map{"kind": "merge-pr", "analysis_only": false, "pr": r.PR, "head": head, "base": head, "review_options": request.Invocation.Options, "evidence": "not trusted"}
+			if mode == "clean" {
+				for _, action := range []string{"bridge", "snapshot"} {
+					handoff, e := r.ForkHandoff(ctx, action, bound)
+					if e != nil || handoff["action"] != "review" || handoff["ci_success"] != nil || len(value.List(handoff["eligible_runs"])) != 1 || sends != 0 || reviewed != 0 || action == "snapshot" && !value.Text(handoff["context_digest"]) {
+						t.Fatal(handoff, e)
+					}
+				}
+				for _, override := range []value.Map{{"analysis_only": true}, {"base": strings.Repeat("d", 40)}, {"review_options": value.Map{"permissions": value.Map{"approve_fork_ci": false}}}} {
+					if _, err := r.ForkHandoff(ctx, "bridge", value.Merge(bound, override)); err == nil {
+						t.Fatal(override)
+					}
+				}
+			}
 			out, err := engine.Execute(ctx, request)
+			if mode == "late-gate" && (listings != 2 || sends != 0 || err == nil) {
+				t.Fatal(listings, sends, err)
+			}
+			if mode == "clean" {
+				result, e := r.ForkHandoff(ctx, "bridge", bound)
+				if e != nil || result["action"] != "observe-ci" || result["ci_success"] != nil {
+					t.Fatal(result, e)
+				}
+			}
 			if mode == "new-target" {
 				if err == nil || sends != 1 {
 					t.Fatal("approval did not remain pending", out, err)
+				}
+				prior := listings
+				handoff, e := r.ForkHandoff(ctx, "bridge", bound)
+				if e != nil || handoff["action"] != "reconcile" || listings != prior || len(value.List(handoff["operations"])) != 1 {
+					t.Fatal(handoff, e)
 				}
 				target = strings.Repeat("c", 40)
 				evidence, err := r.beginIncomingReview(ctx, request)

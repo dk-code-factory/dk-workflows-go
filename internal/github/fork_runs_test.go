@@ -11,14 +11,20 @@ import (
 
 func TestForkGateIdentityAndEmptyAssociation(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"associated", "empty", "ambiguous", "missing", "wrong-fork", "wrong-branch", "old-attempt", "jobs", "deployment", "missing-deployments", "other-head", "push"} {
+	for _, mode := range []string{"changed-base", "same-id", "changed-id", "associated", "empty", "ambiguous", "missing", "wrong-fork", "wrong-branch", "old-attempt", "jobs", "deployment", "missing-deployments", "other-head", "push"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			p := Pull{Host: "github.com", Repository: "o/r", URL: "https://github.com/o/r/pull/1", Number: 1, Head: strings.Repeat("a", 40), HeadRef: "topic", HeadRepository: "guest/r", BaseRef: "main"}
+			p := Pull{Host: "github.com", Repository: "o/r", URL: "https://github.com/o/r/pull/1", Number: 1, Base: strings.Repeat("b", 40), HeadRepositoryID: 2, BaseRepositoryID: 1, Head: strings.Repeat("a", 40), HeadRef: "topic", HeadRepository: "guest/r", BaseRef: "main"}
 			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
-			pr := value.Map{"number": 1, "html_url": p.URL, "head": value.Map{"sha": p.Head, "ref": "topic", "repo": fork}, "base": value.Map{"ref": "main", "repo": base}}
+			pr := value.Map{"number": 1, "html_url": p.URL, "head": value.Map{"sha": p.Head, "ref": "topic", "repo": fork}, "base": value.Map{"sha": p.Base, "ref": "main", "repo": base}}
 			run := value.Map{"id": 42, "run_attempt": 1, "head_sha": p.Head, "head_branch": "topic", "event": "pull_request", "repository": base, "head_repository": fork, "status": "completed", "conclusion": "action_required", "pull_requests": []any{pr}}
 			switch mode {
+			case "changed-base":
+				value.Obj(pr["base"])["sha"] = strings.Repeat("d", 40)
+			case "same-id":
+				fork["id"] = 1
+			case "changed-id":
+				fork["id"] = 3
 			case "empty", "ambiguous", "missing":
 				run["pull_requests"] = []any{}
 			case "wrong-fork":
@@ -99,7 +105,7 @@ func TestForkGateUnfilteredPagination(t *testing.T) {
 		}
 		list := make([]any, count)
 		for n := range list {
-			list[n] = value.Map{"event": "push"}
+			list[n] = value.Map{"event": "push", "id": 100*pages + n}
 		}
 		return value.Map{"total_count": 101, "workflow_runs": list}, nil
 	})
