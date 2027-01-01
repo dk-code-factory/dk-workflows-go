@@ -288,3 +288,25 @@ base, target, file selection, setup and reference inputs permit a delta from
 the previous output commit. Changed governing inputs require a full pass.
 A damaged prior result blocks continuation. Keep reference contents and
 availability in the selected inputs so changes invalidate a limited review.
+
+## Drafting a message without staging
+
+```sh
+dk-workflows commit draft --directory . --repository "$repo" \
+  --ask-file "$private/request.txt" --provider codex
+```
+
+Describe the intended scope, original constraints and exclusions in the request.
+Use `--options FILE` for local message settings. The command reads the configured
+commit template inside the checkout. Supply an external template explicitly
+with `--template FILE`. The selected Codex or Claude worker receives both
+patches, recent non-merge history, repository guidance and the effective policy.
+It can read candidate files, including untracked files. Check that this content
+is appropriate for the provider before running. The SDK can keep private logs.
+
+The response includes the proposed message, included scope, exclusions, source
+references, policy and original HEAD. A configured policy worker runs separately
+with the same read-only access. Drafting grants no Git write permissions and
+creates no workflow claim. The result is advisory. Managed cleanup still needs
+its own evidence. Changed inputs invalidate the draft. Untracked entries must
+be regular files of at most 32 MiB each so their contents can be rechecked.

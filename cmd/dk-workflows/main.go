@@ -141,8 +141,11 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	if op == "config" && len(args) > 0 && (args[0] == "history" || args[0] == "request-show") {
 		return configHistoryCommand(ctx, args[0], args[1:], out, diagnostics, loc)
 	}
+	if op == "commit" && sub == "draft" {
+		return nativeInspection(ctx, "commit draft", args, out, diagnostics, loc)
+	}
 	if op == "config" && len(args) > 0 && args[0] == "inspect" {
-		return configInspectCommand(ctx, args[1:], out, diagnostics, loc)
+		return nativeInspection(ctx, "config inspect", args[1:], out, diagnostics, loc)
 	}
 	if op == "config" && len(args) > 1 && args[0] == "request" {
 		return configRequestCommand(ctx, args[1], args[2:], out, diagnostics, loc)
@@ -424,7 +427,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		case "series":
 			result, err = gitstate.InspectSeries(ctx, *directory, *targetRef, *taskHead)
 		default:
-			return errors.New("commit requires changes, series, policy or check")
+			return errors.New("commit requires changes, series, policy, draft or check")
 		}
 		if err != nil {
 			return err
