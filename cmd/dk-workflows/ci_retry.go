@@ -15,11 +15,17 @@ import (
 )
 
 func retryCommand(ctx context.Context, args []string, out, log io.Writer, loc storage.Locations) error {
-	if len(args) == 0 || args[0] != "inspect" {
-		return errors.New("ci retry requires inspect")
+	if len(args) == 0 || args[0] != "inspect" && args[0] != "prepare" {
+		return errors.New("ci retry requires inspect or prepare")
 	}
-	flags := flag.NewFlagSet("ci retry inspect", flag.ContinueOnError)
+	flags := flag.NewFlagSet("ci retry "+args[0], flag.ContinueOnError)
 	flags.SetOutput(log)
+	var diagnosis string
+	var limit int
+	if args[0] == "prepare" {
+		flags.StringVar(&diagnosis, "diagnosis", "", "native diagnosis JSON file")
+		flags.IntVar(&limit, "automatic-limit", 3, "automatic retries per PR head (0..3)")
+	}
 	dir := flags.String("directory", ".", "checkout directory")
 	repo := flags.String("repo", "", "repository for numeric PR")
 	pr := flags.String("pr", "", "pull request URL or number")
@@ -31,7 +37,7 @@ func retryCommand(ctx context.Context, args []string, out, log io.Writer, loc st
 		return err
 	}
 	if flags.NArg() != 0 || *pr == "" || *head == "" || *input == "" {
-		return errors.New("ci retry inspect requires --pr, --head and --decision")
+		return errors.New("ci retry requires --pr, --head and --decision")
 	}
 	decision, err := read(*input)
 	if err != nil {
@@ -47,6 +53,20 @@ func retryCommand(ctx context.Context, args []string, out, log io.Writer, loc st
 	}
 	host, _, _ := strings.Cut(repository, "/")
 	r := workflow.Runtime{Engine: &workflow.Engine{Config: config.Loader{Locations: loc}, Repository: repository, Upstream: parent}, API: github.CLI{Host: host, Directory: *dir}, Directory: *dir, Locations: loc, Repository: repository, PR: url}
+	if args[0] == "prepare" {
+		if diagnosis == "" {
+			return errors.New("ci retry prepare requires --diagnosis")
+		}
+		assessment, err := read(diagnosis)
+		if err != nil {
+			return err
+		}
+		report, err := r.PrepareRetries(ctx, *head, decision, local, assessment, limit)
+		if err != nil {
+			return err
+		}
+		return emit(out, report)
+	}
 	report, err := r.InspectRetry(ctx, *head, decision, local)
 	if err != nil {
 		return err

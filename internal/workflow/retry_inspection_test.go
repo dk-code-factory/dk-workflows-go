@@ -102,6 +102,32 @@ func TestRetryInspection(t *testing.T) {
 		t.Fatal(err, partial)
 	}
 	missing = false
+	// A new round has one failed job per workflow. Both diagnoses must be
+	// valid before either operation is prepared.
+	for _, id := range []int{10, 11} {
+		jobs := value.Obj(responses[fmt.Sprintf("repos/o/r/actions/runs/%d/attempts/1/jobs?per_page=100", id)])
+		jobs["total_count"] = 1
+		jobs["jobs"] = value.List(jobs["jobs"])[:1]
+	}
+	round, err := inspect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assessments := []any{}
+	for _, id := range []int{10, 11} {
+		job := value.Map{"job_id": id * 10, "verdict": "unrelated", "retryable": true, "reason": "upstream error", "change_comparison": "only app code changed", "log_evidence": []any{value.Map{"member": "unit/3_Run go test.txt", "excerpt": "private log"}}}
+		assessments = append(assessments, value.Map{"run_id": id, "attempt": 1, "jobs": []any{job}})
+	}
+	diagnosis := value.Map{"capture": round["capture"], "runs": assessments}
+	prepare := func() (value.Map, error) { return r.PrepareRetries(t.Context(), head, decision, nil, diagnosis, 2) }
+	prepared, err := prepare()
+	if err != nil || len(value.List(prepared["operations"])) != 2 || prepared["ci_satisfied"] != false || strings.Contains(fmt.Sprint(prepared), "private log") {
+		t.Fatal(prepared, err)
+	}
+	repeat, err := prepare()
+	if err != nil || !value.Equal(prepared, repeat) {
+		t.Fatal(repeat, err)
+	}
 	changed = true
 	if _, err := inspect(); err == nil {
 		t.Fatal("changed PR diff accepted")

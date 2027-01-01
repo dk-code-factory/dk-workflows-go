@@ -194,6 +194,23 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 	if e != nil {
 		return nil, e
 	}
+	if kind == "ci-rerun" && approved["diagnosis"] != nil {
+		for _, row := range existing {
+			if row["status"] != "pending" {
+				continue
+			}
+			req := value.Obj(row["request"])
+			a := value.Obj(req["approved"])
+			if req["kind"] == kind && a["diagnosis"] != nil && a["head"] == approved["head"] && value.Equal(a["run_id"], approved["run_id"]) && value.Equal(a["attempt"], approved["attempt"]) {
+				return row, nil
+			}
+			return nil, &Diagnostic{"publication_uncertain", value.String(row["operation"]), nil}
+		}
+		prior, err := reserveRetry(existing, request)
+		if prior != nil || err != nil {
+			return prior, err
+		}
+	}
 	for _, m := range existing {
 		prior := value.Obj(m["request"])
 		if authority := value.Obj(approved["publication_authority"]); authority != nil && value.Equal(value.Obj(prior["approved"])["publication_authority"], authority) {

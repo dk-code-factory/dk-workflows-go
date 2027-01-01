@@ -142,3 +142,46 @@ func (r *Runtime) inspectRetry(ctx context.Context, head string, decision, behav
 	capture := value.MustDigest(value.Map{"revisions": revisions, "checks": retryCheckDigest(snapshot), "runs": runs, "blockers": blockers})
 	return value.Map{"pr": p.URL, "head": head, "base": p.Base, "changes": changes, "diff_command": []string{"gh", "pr", "diff", p.URL}, "behavior": value.Clone(prompt), "runs": runs, "blockers": blockers, "capture": capture, "ci_satisfied": false}, nil
 }
+
+// PrepareRetries writes only private intents. It grants no permission to dispatch.
+func (r *Runtime) PrepareRetries(ctx context.Context, head string, decision, behavior, diagnosis value.Map, limit int) (value.Map, error) {
+	if limit < 0 || limit > 3 {
+		return nil, errors.New("automatic retry limit must be 0..3")
+	}
+	inspection, err := r.InspectRetry(ctx, head, decision, behavior)
+	if err != nil {
+		return nil, err
+	}
+	eligible, blockers, err := ci.RetryDiagnoses(ctx, inspection, diagnosis)
+	if err != nil {
+		return nil, err
+	}
+	journal, err := r.publicationJournal()
+	if err != nil {
+		return nil, err
+	}
+	operations := []any{}
+	for _, approved := range eligible {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		approved["automatic_limit"] = limit
+		approved["behavior"] = behavior
+		approved["upstream"] = r.Engine.Upstream
+		expected := value.Map{"head": head, "base": inspection["base"]}
+		op, err := journal.Prepare(ctx, "ci-rerun", r.PR, expected, approved)
+		if err != nil {
+			blockers = append(blockers, value.Map{"run_id": approved["run_id"], "reason": err.Error()})
+			continue
+		}
+		action := "publish"
+		switch op["status"] {
+		case "pending":
+			action = "reconcile"
+		case "verified":
+			action = "observe"
+		}
+		operations = append(operations, value.Map{"run_id": approved["run_id"], "attempt": approved["attempt"], "operation": op["operation"], "status": op["status"], "next_action": action})
+	}
+	return value.Map{"operations": operations, "blockers": blockers, "ci_satisfied": false}, ctx.Err()
+}

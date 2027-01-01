@@ -254,3 +254,22 @@ to review the actual changes. Inspect archives as untrusted data. Each
 archive is limited to 1 MiB. An incomplete attempt or missing archive is a
 blocker for that workflow. A changed PR or changed checks invalidate the
 inspection. The command uses read-only GitHub requests and leaves CI failed.
+
+## Prepare retry operations
+
+```sh
+dk-workflows ci retry prepare --pr "$pr" --head "$head" --decision "$private/decision.json" --diagnosis "$private/diagnosis.json" --automatic-limit 2
+```
+
+A native diagnosis must repeat the inspection's `capture` and supply a
+`runs` array. Include each `run_id`, `attempt` and all failed `jobs`.
+Each job needs its `job_id`, a `reason`, a `change_comparison` against
+the PR diff, and a `verdict` of `unrelated`, `caused_by_pr` or `ambiguous`.
+Only workflows with every failed job classified as unrelated and
+`retryable: true` qualify. Each such job must cite a `log_evidence` array
+of exact `member` and `excerpt` pairs from that job's archived logs.
+
+Preparation rechecks the inspection and writes private journal operations.
+The default ceiling is three automatic retries per PR head. A lower
+ceiling on a retained intent persists across sessions. Zero disables new
+automatic retries. Preparation sends no retry and leaves CI unsatisfied.
