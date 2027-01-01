@@ -608,3 +608,25 @@ receipts backward while each change replaces only the alternatives
 subsection. It returns the earlier body without writing to the PR or
 journal. External changes to the latest text are returned unchanged.
 Conflicting predecessors and cycles require inspection.
+
+### Evaluating an issue before opening a PR
+
+Use `issue alternatives-policy --repository "$repo"` to inspect the
+effective issue rubric and selection policy. An optional JSON `--input`
+can specify `skill` as `dk-workflows:dk-pr-alternatives` for PR policy
+inspection. Both policy inspection and evaluation accept `options` for
+the owner, `policy_options` for historical controller overrides and
+`alternatives_options` for the provider. Later layers take precedence.
+
+```sh
+dk-workflows issue evaluate --repository "$repo" --directory "$checkout" \
+  --target HEAD --input reports.json
+```
+
+Supply the original `assessment`, `comparison` and `selection` reports
+in one object. The comparison's `target_revision` must equal the full
+commit ID of the selected target. Include the smallest viable solution
+and a distinct alternative. A manual selection must cite its nonempty
+`user_source` file in `evidence`. The result includes calculated scores,
+the choice or null and whether the coordinator can ask for a choice.
+This command evaluates the reports in memory and grants no edit authority.
