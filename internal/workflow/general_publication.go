@@ -106,7 +106,11 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 	if original.Skill == postReviewSkill && kind != "post-review" {
 		return Outcome{ID: request.ID}, errors.New("the review-post entry accepts only an explicit post-review payload")
 	}
-	request, err = r.attachDevelopment(ctx, request)
+	return r.publishAuthorizedPR(ctx, request, kind, raw)
+}
+func (r *Runtime) publishAuthorizedPR(ctx context.Context, request Request, kind string, raw value.Map) (Outcome, error) {
+	automatic := request.Invocation.Skill == fixOwner || request.Invocation.Skill == incomingOwner
+	request, err := r.attachDevelopment(ctx, request)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
 	}
@@ -118,7 +122,7 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 		return r.publishPartition(ctx, request, raw, journal)
 	}
 	authority := value.Map{"run": request.ID, "intent": value.MustDigest(raw)}
-	adapter := publication.GitHubPublisher{API: r.API, ReplyJournal: &journal}
+	adapter := publication.GitHubPublisher{API: r.API, Directory: r.Directory, ReplyJournal: &journal}
 	operations, err := journal.Operations(r.PR)
 	if err != nil {
 		return Outcome{ID: request.ID}, err
@@ -126,6 +130,9 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 	var operation value.Map
 	for _, row := range operations {
 		approved := value.Obj(value.Obj(row["request"])["approved"])
+		if automatic && kind == "merge-pr" && approved["kind"] == "merge-pr" && approved["head"] == raw["head"] && value.Obj(row["receipt"])["enqueued"] == true && !value.Equal(approved["publication_authority"], authority) {
+			return Outcome{ID: request.ID}, errors.New("prior enqueue for this head needs reconciliation before another submission")
+		}
 		if value.Equal(approved["publication_authority"], authority) {
 			if operation != nil {
 				return Outcome{ID: request.ID}, errors.New("duplicate retained operations for the original publication")
@@ -173,6 +180,11 @@ func (r *Runtime) publishPR(ctx context.Context, request Request) (Outcome, erro
 	adapter.Guard = func(call context.Context, operation value.Map, verified bool) error {
 		record := value.Obj(operation["request"])
 		a := value.Obj(record["approved"])
+		if automatic {
+			if err := r.checkAutomaticGrant(call, request, a); err != nil {
+				return err
+			}
+		}
 		if !value.Equal(a["publication_authority"], authority) || a["kind"] != kind ||
 			!publicationPayloadMatches(raw, a) {
 			return errors.New("journaled payload differs from authorized publication")

@@ -61,8 +61,8 @@ suggestion dismissal and release publication require separate opt-in.
   Local service validation requires the [isolated executor](isolation.md).
 * Merge modes are `disabled`, `explicit`, `owner_approval` and
   `repository_rules`. Methods are `repository_default`, `merge`, `squash`
-  and `rebase`. Only the explicit route with a supported method can use the
-  current direct merge journal. Automatic routes require their own live checks.
+  and `rebase`. Automatic routes also require the selected workflow to enable
+  merging. See [merge gates](pr-management.md#service-merge-gates).
 * Release modes are `disabled`, `prepare`, `explicit` and `automatic`.
   Publication requires the corresponding release controller and authorization.
 

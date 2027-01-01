@@ -20,6 +20,7 @@ type Authorizer func(context.Context, string, value.Map) error
 // GitHubPublisher dispatches structured API requests. Authorize must read the
 // current permission and its source; a prepared receipt is not authorization.
 type GitHubPublisher struct {
+	Directory    string
 	API          github.API
 	Authorize    Authorizer
 	ReplyJournal *Journal // resolution consumes a separately verified reply operation
@@ -391,7 +392,7 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 		}
 	}
 	if request["kind"] == "merge-pr" && verified {
-		receipt, err := p.mergedEffect(ctx, request, expected)
+		receipt, err := p.Observe(ctx, operation)
 		if err != nil {
 			return err
 		}
@@ -545,6 +546,9 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 		}
 		return p.API.Call(ctx, "POST", root+"/pulls/"+n+"/reviews", value.Map{"commit_id": request["head"], "event": request["event"], "body": request["body"], "comments": comments})
 	case "merge-pr":
+		if proof := value.Obj(value.Obj(expected["merge"])["service"]); proof["queue"] != nil {
+			return p.API.Call(ctx, "POST", "graphql", value.Map{"query": enqueue, "variables": value.Map{"input": value.Map{"pullRequestId": proof["node"], "expectedHeadOid": request["head"], "clientMutationId": operation["operation_id"], "jump": false}}})
+		}
 		return p.API.Call(ctx, "PUT", root+"/pulls/"+n+"/merge", value.Map{"sha": request["head"], "merge_method": request["method"]})
 	default:
 		return nil, errors.New("unsupported publication send")
@@ -656,6 +660,9 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 		}
 		return receipt, nil
 	case "merge-pr":
+		if value.Obj(value.Obj(expected["merge"])["service"])["queue"] != nil {
+			return p.queueReceipt(ctx, operation)
+		}
 		return p.mergedEffect(ctx, request, expected)
 	default:
 		return nil, errors.New("unsupported publication observation")

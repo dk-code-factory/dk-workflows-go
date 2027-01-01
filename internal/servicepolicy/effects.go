@@ -72,7 +72,7 @@ func Dispatch(ctx context.Context, request value.Map) error {
 	if g.pull.Number > 0 && target != g.PullURL() {
 		return errors.New("publication outside admitted PR")
 	}
-	if g.Incoming() && kind != "post-review" && kind != "ci-approve" && kind != "reply-inline" {
+	if g.Incoming() && kind != "post-review" && kind != "ci-approve" && kind != "reply-inline" && kind != "merge-pr" {
 		return errors.New("incoming PR publication denied")
 	}
 	approved := value.Obj(request["approved"])
@@ -109,8 +109,15 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		}
 		return Check(ctx, g.repo, "post_review")
 	case "merge-pr":
-		// The current journal supports explicit merge only. Never accept a
-		// claimed owner approval or rules decision from a submitted payload.
+		if route := value.String(approved["service_route"]); route != "" {
+			if g.pull.Number == 0 || approved["head"] != g.pull.Head || approved["target"] != g.pull.Target || !value.Equal(approved["actor_id"], g.pull.Actor) || route != "owner_approval" && route != "repository_rules" {
+				return errors.New("invalid automatic merge authority")
+			}
+			return g.Merge(route, value.String(approved["method"]))
+		}
+		if g.Incoming() {
+			return errors.New("incoming job cannot claim explicit merge")
+		}
 		return g.Merge("explicit", value.String(approved["method"]))
 	case "ci-repair-push":
 		return Check(ctx, g.repo, "repair_ci", "push_commits")

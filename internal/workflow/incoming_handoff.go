@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -48,6 +49,9 @@ func (r *Runtime) incomingPublication(ctx context.Context, request Request) (Out
 	if request.Invocation.Skill == publishSkill {
 		if request.Inputs["analysis_only"] == true {
 			return complete(request, value.Map{"publication": "analysis_only"}), nil
+		}
+		if g, ok := servicepolicy.Bound(ctx); ok && g.Incoming() {
+			return complete(request, value.Map{"publication": "service_delivery_after_review"}), nil
 		}
 		if permissions["approve_pr"] == true || value.Obj(permissions["merge_pr"])["enabled"] == true {
 			return Outcome{}, errors.New("approval and merge require separately bound publication authority and live prerequisites")
