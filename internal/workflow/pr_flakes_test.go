@@ -26,6 +26,7 @@ func TestPRFlakes(t *testing.T) {
 	issue := value.Map{"number": 42, "state": "open", "updated_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/issues/42", "title": knownFlakeTest}
 	searches, reads := 0, 0
 	stale := false
+	archives := 0
 	r.API = repairEvidenceAPI{call: func(_ context.Context, method, path string, _ value.Map) (any, error) {
 		if method != "GET" {
 			t.Fatal(method)
@@ -64,6 +65,7 @@ func TestPRFlakes(t *testing.T) {
 		if !strings.HasSuffix(path, "/logs") {
 			t.Fatal(path)
 		}
+		archives++
 		return archive, false, nil
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -104,12 +106,42 @@ func TestPRFlakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.evidenceReader().learnPRFlakes(ctx, Request{}, pin, green); err != nil {
-		t.Fatal(err)
+	start := archives
+	for _, wantCached := range []bool{false, true} {
+		learned, err := r.evidenceReader().learnPRFlakes(ctx, Request{}, pin, green)
+		report := value.Obj(learned["learning"])
+		attempts := value.List(report["attempts"])
+		if err != nil || len(attempts) != 1 || len(value.List(report["missing"])) != 0 || archives != start+1 {
+			t.Fatal(learned, err, archives)
+		}
+		item := value.Obj(attempts[0])
+		if item["cached"] != wantCached || !value.Text(item["source_file"]) || !value.Text(item["source_digest"]) {
+			t.Fatal(item)
+		}
 	}
 	data, err = registry.Load()
 	if err != nil || len(value.List(data["observations"])) != 2 {
 		t.Fatal(data, err)
+	}
+	// Historical reports can contain setup logs and omit another required step.
+	extra := value.Merge(value.Obj(value.List(data["observations"])[0]), value.Map{"step": 5, "test": "missing"})
+	if err := registry.Save(ctx, []any{extra}); err != nil {
+		t.Fatal(err)
+	}
+	learned, err := r.evidenceReader().learnPRFlakes(ctx, Request{}, pin, green)
+	report := value.Obj(learned["learning"])
+	missing := value.List(report["missing"])
+	if err != nil || archives != start+2 || len(missing) != 1 || !value.Equal(value.Obj(missing[0])["steps"], []int{5}) {
+		t.Fatal(learned, archives, err)
+	}
+	short, stop := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer stop()
+	c, err := newFlakeCollector(r.API, r.Repository, flakeMaxJobReads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := r.optionalFollowups(short, c, registry, pin.Pull, green); len(value.List(result["missing"])) != 1 || archives != start+2 {
+		t.Fatal(result)
 	}
 	run, jobs = flakeAttemptResponses(10, 1, 101, head, knownFlakeWorkflow, "unit", "failure", "2026-01-01T00:00:00Z")
 	check["id"], check["conclusion"], check["html_url"] = 101, "failure", "https://github.com/o/r/actions/runs/10/job/101"

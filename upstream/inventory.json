@@ -1312,19 +1312,25 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt",
-        "internal/workflow.TestPRFlakes"
+        "internal/workflow.TestPRFlakes",
+        "internal/ci.TestPRDiscoveryLimits",
+        "internal/workflow.TestFlakeHistory"
       ],
       "goImplementation": [
         "internal/workflow/flake_ci.go",
         "internal/ci/pr_discovery.go",
-        "internal/workflow/pr_flakes.go"
+        "internal/workflow/pr_flakes.go",
+        "internal/workflow/pr_followups.go",
+        "internal/workflow/flake_history.go",
+        "internal/workflow/flake_cache.go",
+        "internal/ci/registry_report.go"
       ],
-      "issue": 422,
+      "issue": 424,
       "kind": "runtime",
       "path": "runtime/shared/pr_flakes.py",
-      "scope": "Targeted open issue lookup with retained search claims, current attempt checks and same-head pass learning from PR jobs. Reuses registry entries. Reusing archived follow-up attempts and detailed missing-step reporting remain.",
+      "scope": "Exact open issue searches under a shared bound, retained search claims and evidence, synchronized links, compact pages and bounded same-head follow-up learning. Rechecks linked jobs, reuses verified normalized reports, refreshes omitted steps and reports missing evidence without changing green CI.",
       "source_sha256": "51d761ff4f0a0a1d77675db449fea042f40a29d02a236f596a3cf3284dea74a6",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "GitHub",
         "investigate",

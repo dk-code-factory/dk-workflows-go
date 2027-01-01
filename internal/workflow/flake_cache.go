@@ -68,14 +68,15 @@ func validHistoryDigest(digest string) bool {
 	return len(digest) == 64 && strings.Trim(digest, "0123456789abcdef") == ""
 }
 
-func (s *historyScan) saveAttempt(path, source string, observations []any) error {
+func (s *historyScan) saveAttempt(path, source string, observations []any) (bool, error) {
 	record := value.Map{"key": filepath.Base(path), "source": source, "observations": observations}
 	data, err := value.Canonical(value.Map{"record": record, "digest": value.MustDigest(record)})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(data) > maxHistoryCacheBytes {
-		return nil
+		return false, nil
 	}
-	return storage.Atomic(path, data)
+	err = storage.Atomic(path, data)
+	return err == nil, err
 }

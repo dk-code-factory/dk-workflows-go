@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
@@ -23,39 +22,46 @@ func (c *flakeCollector) currentRun(ctx context.Context, head string, id int) (v
 	return run, nil
 }
 
-func (c *flakeCollector) collectPRJob(ctx context.Context, p github.Pull, check value.Map, prior previousFailures) (value.Map, []any, error) {
+func (c *flakeCollector) linkedJob(check value.Map) (int, int, bool) {
 	link := value.String(check["link"])
 	prefix := "https://" + c.repository + "/actions/runs/"
 	var run, id int
 	if _, err := fmt.Sscanf(strings.TrimPrefix(link, prefix), "%d/job/%d", &run, &id); err != nil || run <= 0 || id <= 0 || link != fmt.Sprintf("%s%d/job/%d", prefix, run, id) || check["app"] != "github-actions" || check["status"] != "completed" {
+		return 0, 0, false
+	}
+	return run, id, true
+}
+func checkJobAttempt(check value.Map, run, attempt, id int) error {
+	for key, want := range map[string]int{"run_id": run, "job_id": id, "attempt": attempt, "job_attempt": attempt} {
+		if check[key] != nil && !value.Equal(check[key], want) {
+			return errors.New("stale check attempt")
+		}
+	}
+	return nil
+}
+func (c *flakeCollector) collectPRJob(ctx context.Context, p github.Pull, check value.Map) (value.Map, []any, error) {
+	run, id, ok := c.linkedJob(check)
+	if !ok {
 		return nil, nil, nil
 	}
+	link := check["link"]
 	current, err := c.currentRun(ctx, p.Head, run)
 	if err != nil {
 		return nil, nil, err
-	}
-	scope := prior[[2]string{value.String(current["path"]), value.String(check["name"])}]
-	if prior != nil && scope == nil {
-		return nil, nil, nil
 	}
 	attempt := value.Int(current["run_attempt"])
 	job, err := c.job(ctx, flakeRunRef{run, attempt, id})
 	if err != nil {
 		return nil, nil, err
 	}
-	if job.Head != p.Head || !strings.EqualFold(job.HeadRepository, p.HeadRepository) || job.Workflow != current["path"] || !value.Equal(current["workflow_id"], job.WorkflowID) || job.Job != check["name"] || job.Conclusion != check["conclusion"] || (prior == nil && job.Conclusion != "failure") || (prior != nil && job.Conclusion != "success") {
+	if job.Head != p.Head || !strings.EqualFold(job.HeadRepository, p.HeadRepository) || job.Workflow != current["path"] || !value.Equal(current["workflow_id"], job.WorkflowID) || job.Job != check["name"] || job.Conclusion != check["conclusion"] || job.Conclusion != "failure" {
 		return nil, nil, errors.New("current job identity differs from check")
 	}
-	for key, want := range map[string]int{"run_id": run, "job_id": id, "attempt": attempt, "job_attempt": attempt} {
-		if check[key] != nil && !value.Equal(check[key], want) {
-			return nil, nil, errors.New("stale check attempt")
-		}
+	if err := checkJobAttempt(check, run, attempt, id); err != nil {
+		return nil, nil, err
 	}
 	steps, rows := []any{}, []any{}
 	for _, step := range job.Steps {
-		if prior != nil && !scope[step.Number] {
-			continue
-		}
 		tests, digest, err := c.namedTests(ctx, job, step, "")
 		if err != nil {
 			return nil, nil, err
@@ -65,16 +71,14 @@ func (c *flakeCollector) collectPRJob(ctx context.Context, p github.Pull, check 
 			if err := ctx.Err(); err != nil {
 				return nil, nil, err
 			}
-			if prior == nil && test.Outcome != "fail" || prior != nil && test.Outcome != "pass" {
+			if test.Outcome != "fail" {
 				continue
 			}
 			if len(rows) >= historyObservationLimit {
 				return nil, nil, errors.New("PR test evidence limit reached")
 			}
 			item := value.Map{"test": test.Test, "outcome": test.Outcome, "signature": test.Signature}
-			if prior == nil {
-				failed = append(failed, item)
-			}
+			failed = append(failed, item)
 			rows = append(rows, value.Merge(item, value.Map{"workflow": job.Workflow, "job": job.Job, "evidence": value.Clone(flakeRunProof(job, step, digest))}))
 		}
 		steps = append(steps, value.Map{"name": step.Name, "number": step.Number, "status": "completed", "conclusion": step.Conclusion, "report": value.Map{"complete": true, "tests": failed}})
@@ -92,51 +96,6 @@ func (c *flakeCollector) verifyPRJob(ctx context.Context, head string, item valu
 		return errors.New("workflow changed during PR classification")
 	}
 	return nil
-}
-
-func (c *flakeCollector) followups(ctx context.Context, registry ci.Registry, p github.Pull, snapshot value.Map) (int, error) {
-	data, err := registry.Load()
-	if err != nil {
-		return 0, err
-	}
-	prior := previousFailures{}
-	for _, raw := range value.List(data["observations"]) {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		row := value.Obj(raw)
-		if row["head"] != p.Head || row["outcome"] != "fail" || row["complete"] != true {
-			continue
-		}
-		key := [2]string{value.String(row["workflow"]), value.String(row["job"])}
-		if prior[key] == nil {
-			prior[key] = map[int]bool{}
-		}
-		prior[key][value.Int(row["step"])] = true
-	}
-	if len(prior) == 0 {
-		return 0, nil
-	}
-	count, reads := 0, 0
-	for _, raw := range value.List(snapshot["checks"]) {
-		check := value.Obj(raw)
-		if check["bucket"] != "pass" {
-			continue
-		}
-		reads++
-		if reads > flakeMaxJobReads {
-			break
-		}
-		_, rows, err := c.collectPRJob(ctx, p, check, prior)
-		if err != nil {
-			continue
-		}
-		if err := registry.Save(ctx, rows); err != nil {
-			return count, err
-		}
-		count += len(rows)
-	}
-	return count, nil
 }
 
 func (r *Runtime) learnPRFlakes(ctx context.Context, request Request, pin github.LifecyclePin, snapshot value.Map) (value.Map, error) {
@@ -161,7 +120,7 @@ func (r *Runtime) learnPRFlakes(ctx context.Context, request Request, pin github
 		if len(checks) >= flakeMaxJobReads {
 			return nil, errors.New("too many failed checks")
 		}
-		item, rows, err := c.collectPRJob(ctx, p, check, nil)
+		item, rows, err := c.collectPRJob(ctx, p, check)
 		if err != nil || item == nil {
 			continue
 		}
@@ -170,8 +129,9 @@ func (r *Runtime) learnPRFlakes(ctx context.Context, request Request, pin github
 		}
 		checks = append(checks, item)
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_, _ = ci.Classify(ctx, time.Until(deadline)/2, nil, func(call context.Context) (int, error) { return c.followups(call, reg, p, snapshot) })
+	learning := r.optionalFollowups(ctx, c, reg, p, snapshot)
+	if snapshot["result"] == "success" && learning != nil {
+		return value.Map{"learning": learning}, nil
 	}
 	if len(checks) == 0 {
 		return nil, nil
@@ -200,6 +160,9 @@ func (r *Runtime) learnPRFlakes(ctx context.Context, request Request, pin github
 	}
 	if err := r.CheckBoundary(ctx, "ci", pin, request); err != nil {
 		return nil, err
+	}
+	if learning != nil {
+		decision["learning"] = learning
 	}
 	decision["flake_checks"] = value.Map{"source": "registry", "verified_at": decision["verified_at"]}
 	return decision, nil

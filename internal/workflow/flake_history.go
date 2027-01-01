@@ -17,6 +17,7 @@ const historyJobLimit = 200
 const historyObservationLimit = 4096
 
 type historyScan struct {
+	followup              *followupJob
 	collector             *flakeCollector
 	cache                 string
 	cached                int
@@ -46,8 +47,23 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 		return err
 	}
 	path := s.cachePath(run, attempt, source)
+	if s.followup != nil {
+		if err := s.followup.validate(rows, s.job); err != nil {
+			return err
+		}
+		s.followup.source = source
+	}
 	if s.reuse(ctx, path, source, run, attempt, rows) {
-		return nil
+		if s.followup == nil {
+			return nil
+		}
+		if len(s.followup.missing(s.observations)) == 0 {
+			s.followup.file = path
+			return nil
+		}
+		// A history scan may omit successful steps that had no parseable logs.
+		// Refresh the exact linked attempt once before declaring evidence missing.
+		s.cached, s.jobs, s.observations = 0, 0, nil
 	}
 	start, missingBefore := len(s.observations), len(s.missing)
 	complete := true
@@ -117,9 +133,14 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 			}
 		}
 	}
+	if s.followup != nil && len(s.followup.missing(s.observations)) > 0 {
+		complete = false
+	}
 	if complete && s.cache != "" && ctx.Err() == nil && len(s.missing) == missingBefore && len(s.observations) > start {
-		if err := s.saveAttempt(path, source, s.observations[start:]); err != nil {
+		if saved, err := s.saveAttempt(path, source, s.observations[start:]); err != nil {
 			s.cacheErrors++
+		} else if saved && s.followup != nil {
+			s.followup.file = path
 		}
 	}
 	if !matched {
