@@ -2054,20 +2054,24 @@
         "internal/config.TestSimplificationCall",
         "internal/workflow.TestCustomSimplificationReviewerHasAControllerAssignedRole",
         "internal/workflow.TestMergeReviewRetainsCleanIndependentVerification",
-        "internal/workflow.TestLifecyclePreflightUsesActualSimplificationGroupsBeforeBoundaryWork"
+        "internal/workflow.TestLifecyclePreflightUsesActualSimplificationGroupsBeforeBoundaryWork",
+        "internal/config.TestEffectiveSimplificationReviewer",
+        "internal/workflow.TestInjectedSimplifierResolvesSavedDefaultsBeforeExecution"
       ],
       "goImplementation": [
         "internal/tasks/reviewer_plan.go",
         "internal/config/simplification.go",
         "internal/workflow/merge_publication_review.go",
-        "internal/workflow/engine.go"
+        "internal/workflow/engine.go",
+        "internal/config/compat.go",
+        "internal/tasks/occurrences.go"
       ],
-      "issue": 258,
+      "issue": 438,
       "kind": "runtime",
       "path": "runtime/simplification.py",
-      "scope": "Review and merge planning apply workflow priority and read-only scope to built-in and replacement providers. Nested reviewers re-resolve parent prompts, permissions, scope and stable occurrence identities.",
+      "scope": "Validate enabled and dormant reviewer invocations. Compose priority and read-only scope for built-in and replacement providers, preserve original defaults, reserve controller resources and recapture live parent instructions, permissions and limits while keeping unrelated siblings reusable.",
       "source_sha256": "917b5900c7d02962fa8d28de7f016915083af31031dfdc90b25dd2677d82d99f",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "validate_policy",
         "governing",

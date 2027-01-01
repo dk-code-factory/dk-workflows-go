@@ -98,6 +98,15 @@ func checkSemanticOptions(skill string, m value.Map) error {
 	scoring := value.Obj(m["scoring"])
 	if skill == "dk-workflows:dk-pr-fix" || skill == "dk-workflows:dk-pr-review" {
 		scoring = value.Obj(value.Obj(m["alternatives"])["scoring"])
+		// Validate even a disabled reviewer. A later enablement may inherit
+		// the reviewer from a different scope without restating its options.
+		reviewer, err := ParseInvocation(value.Obj(m["simplification"])["reviewer"])
+		if err != nil {
+			return err
+		}
+		if reviewer.Skill == "" || reviewer.Role != "" && reviewer.Role != "reviewer" {
+			return errors.New("simplification requires a fully qualified reviewer skill")
+		}
 	}
 	if scoring["profile"] == "custom" && !value.Text(scoring["custom_prompt"]) {
 		return errors.New("custom alternatives scoring requires custom_prompt")

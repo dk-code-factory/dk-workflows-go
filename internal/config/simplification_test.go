@@ -37,3 +37,23 @@ func TestSimplificationCall(t *testing.T) {
 		}
 	}
 }
+
+func TestEffectiveSimplificationReviewer(t *testing.T) {
+	t.Parallel()
+	l := Loader{Locations: storage.Locations{Home: t.TempDir()}}
+	for _, owner := range []string{"dk-workflows:dk-pr-review", "dk-workflows:dk-pr-fix"} {
+		for _, enabled := range []bool{false, true} {
+			for _, reviewer := range []any{
+				value.Map{"skill": Simplifier, "options": value.Map{"priority": "wrong"}},
+				value.Map{"skill": "example:external", "role": "implementation"},
+			} {
+				if _, err := l.Effective(owner, "github.com/o/r", "", value.Map{"simplification": value.Map{"enabled": enabled, "reviewer": reviewer}}); err == nil {
+					t.Fatal(owner, enabled, reviewer)
+				}
+			}
+			if _, err := l.Effective(owner, "github.com/o/r", "", value.Map{"simplification": value.Map{"enabled": enabled, "reviewer": "example:external"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
