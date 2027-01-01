@@ -72,6 +72,10 @@ func observeRejection(ctx context.Context, subject, stages value.Map, journal pu
 	if err != nil {
 		return nil, err
 	}
+	return observeVerified(ctx, subject, stages, journal, path, api, assessed, manual, plan, refs)
+}
+
+func observeVerified(ctx context.Context, subject, stages value.Map, journal publication.Journal, path string, api github.API, assessed, manual bool, plan value.Map, refs []any) (value.Map, error) {
 	if plan["outcome"] != "mismatch_verified" {
 		return nil, errors.New("independent mismatch verification required")
 	}
