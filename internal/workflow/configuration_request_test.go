@@ -301,6 +301,14 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			if status, err := control("status", "", policies.Answer{}); err != nil || status["state"] != "blocked" {
 				t.Fatal(status, err)
 			}
+			if mode == "approved" {
+				for section, want := range map[string]any{"ask": ask, "question": q, "admission": value.Obj(value.Obj(row["result"])["report"])["admission"]} {
+					got, err := control(section, "", policies.Answer{})
+					if err != nil || !value.Equal(got[section], want) {
+						t.Fatal(section, got, err)
+					}
+				}
+			}
 			if mode == "cancel" {
 				if _, err := control("cancel", "", policies.Answer{}); err == nil {
 					t.Fatal("no reason")
@@ -312,6 +320,10 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 					}
 					finalClose(t, m)
 					m = finalManager(t, f.loc, runner)
+				}
+				listed, err := m.ListConfiguration(ctx, f.directory, plugin.ConfigurationFilter{Limit: 1, State: "canceled"})
+				if err != nil || len(value.List(value.Clone(listed["requests"]))) != 1 {
+					t.Fatal(listed, err)
 				}
 				if _, err := control("cancel", "Different", policies.Answer{}); err == nil {
 					t.Fatal("changed reason")

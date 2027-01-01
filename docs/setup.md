@@ -529,3 +529,17 @@ runtime and model flags are available on start and resume.
 
 These commands handle interactive requests. A service-owned run remains
 under its original service policy.
+
+To recover the workflow ID, use `config request list --directory CHECKOUT`.
+Optional `--state blocked` and `--pr URL` filters apply before pagination.
+Use `--limit` from 1 to 100 and pass the returned `next_before` as
+`--before` with the same filters to continue. The list contains only
+interactive configuration requests, ordered by creation time. Each row
+reports the ID, recorded state, PR URL and timestamps. Listing does not
+refresh a remote PR or change the workflow.
+
+Use `config request status --request-id ID --section ask` with the same
+checkout and PR to inspect the original text and clarification excerpts
+privately. Other sections are `context`, `question` and `admission`. The
+admission section wraps the proposal under `admission`. For `config apply`,
+save only that inner object. The default status includes the workflow result.
