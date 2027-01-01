@@ -2786,18 +2786,21 @@
         "internal/preferences.TestPreferenceScopesAndRenames",
         "internal/preferences.TestPreferenceDeepGlob",
         "internal/preferences.TestPreferenceInspection",
-        "internal/workflow.TestPreferenceConflictReview"
+        "internal/workflow.TestPreferenceConflictReview",
+        "internal/preferences.TestPrivatePreferenceHandoff",
+        "internal/preferences.TestPreferenceRemoval"
       ],
       "goImplementation": [
         "internal/preferences/preferences.go",
         "internal/preferences/inspection.go",
         "internal/workflow/configuration_request.go",
-        "internal/config/instruction_inspection.go"
+        "internal/config/instruction_inspection.go",
+        "internal/preferences/handoff_file.go"
       ],
-      "issue": 266,
+      "issue": 542,
       "kind": "entrypoint",
       "path": "scripts/preferences.py",
-      "scope": "Owner-scoped list, show and rendering, selectors, conditions, exact duplicate reuse, revision guards and conflict review against selected repository instructions and personal records. The explicit CLI owns admission.",
+      "scope": "Owner-scoped listing, inspection, rendering live and saved JSON, revision-bound removal, preparation, commit, path resolution and private handoff reuse. Explicit operator commands still lack mandatory agent request binding.",
       "source_sha256": "401d85f0c4d468c9517046aaa49c279293c837b452cd1febf3ddad112a884157",
       "status": "partial",
       "symbols": [
