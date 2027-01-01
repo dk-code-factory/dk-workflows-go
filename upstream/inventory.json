@@ -1219,18 +1219,26 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt"
+        "internal/workflow.TestScopedFlakeEvidenceReverifiesSupportingIssueAndAttempt",
+        "internal/ci.TestRegistryIdentity",
+        "internal/ci.TestRegistrySynchronization",
+        "internal/ci.TestRegistryRestart",
+        "internal/workflow.TestFlakeHistory"
       ],
       "goImplementation": [
         "internal/decisions/knowledge.go",
-        "internal/workflow/flake_evidence.go"
+        "internal/workflow/flake_evidence.go",
+        "internal/ci/registry.go",
+        "internal/ci/registry_match.go",
+        "internal/ci/registry_sync.go",
+        "internal/workflow/flake_sync.go"
       ],
-      "issue": 263,
+      "issue": 418,
       "kind": "runtime",
       "path": "runtime/shared/flaky_tests.py",
-      "scope": "Append-only typed records for same-repository open issue declarations, exact workflow/job/named test/signature, Git revision or sourced version, and reverified supporting Actions outcome references. Legacy registry and unstructured issue inference remain.",
+      "scope": "Shared private registry format and lock, deduplicated exact observations, same-commit fail/pass proof, structured or quoted issue matching, live refresh of selected links, issue snapshots, unavailable and closed transitions and retained history.",
       "source_sha256": "4bc6a91180d7b300a1ebfbd1771a61dcc9ae1c0a9699c6f9c856e632d690c4af",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "require_head",
         "digest",

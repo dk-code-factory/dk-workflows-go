@@ -198,6 +198,14 @@ scan:
 	if err := storage.Write(path, report); err != nil {
 		return Outcome{}, err
 	}
+	registry, err := ci.OpenRegistry(r.Locations, r.Directory, r.Repository)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if err := registry.Save(ctx, historyObservations(c.repository, s.observations)); err != nil {
+		return Outcome{}, err
+	}
+	report["registry_file"] = registry.Path
 	report["evidence_file"], report["digest"] = path, digest
 	report["observation_count"] = len(s.observations)
 	report["observations"] = s.observations[:min(20, len(s.observations))]

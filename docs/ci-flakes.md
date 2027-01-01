@@ -172,3 +172,19 @@ Incomplete records, changed inputs, corrupt files and separately expiring
 shard artifacts require fresh collection. `cached_attempts` counts hits.
 `cache_write_errors` counts failures to retain optional cache entries.
 A cached result is never used for current PR classification or rerun approval.
+
+## Repository registry
+
+History also appends deduplicated named observations to the repository's
+private `flaky-tests.json` under the legacy runs root. Use
+`{"flakes":{"mode":"sync","issues":[42]}}` to check a candidate issue and
+refresh previously linked issues. Omit `issues` to refresh links alone.
+The response previews 20 entries and points to the registry. Keep this
+file private because it retains issue snapshots and status history.
+
+An exact structured declaration or affirmative quoted context can establish
+an explicit link. An exact but uncertain match needs a later named pass on
+the same commit from a distinct job attempt. Partial context stays a
+candidate. Closed or unavailable issues lose active status. This historical
+registry cannot independently authorize a rerun, waive a check or establish
+merge readiness.
