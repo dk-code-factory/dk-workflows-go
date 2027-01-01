@@ -2429,18 +2429,21 @@
         "internal/alternatives.TestManagedWholeProblem",
         "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence",
         "internal/alternatives.TestDecisionDraft",
-        "internal/alternatives.TestGoverningBody"
+        "internal/alternatives.TestGoverningBody",
+        "internal/alternatives.TestEvaluateIssue",
+        "internal/alternatives.TestAlternativesPolicy"
       ],
       "goImplementation": [
         "internal/alternatives/controller.go",
         "internal/workflow/develop.go",
         "internal/alternatives/decision.go",
-        "internal/alternatives/governing_body.go"
+        "internal/alternatives/governing_body.go",
+        "internal/alternatives/issue.go"
       ],
-      "issue": 518,
+      "issue": 520,
       "kind": "entrypoint",
       "path": "scripts/alternatives.py",
-      "scope": "Managed issue choices, initial and impact evidence, explicit requests, verified rejection reconciliation, bounded decision drafts and recovery of governing PR text. Standalone issue evaluation remains.",
+      "scope": "Standalone policy resolution, pre-PR issue evaluation at a resolved commit, assessed and legacy planning, verified rejections, decision drafts and governing body recovery. Legacy incoming gate still needs explicit reference checks.",
       "source_sha256": "a71284d536739ac6bbe408fc3e5cfd53c1e3b0de29f2a919b7ebb0501b7a0a3e",
       "status": "partial",
       "symbols": [
@@ -3040,17 +3043,19 @@
         "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
         "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart",
         "internal/workflow.TestBundledCompatibility",
-        "internal/workflow.TestIncomingAlternativesHistory"
+        "internal/workflow.TestIncomingAlternativesHistory",
+        "internal/alternatives.TestEvaluateIssue"
       ],
       "defaults": "codex/skills/dk-issue-alternatives/config.json",
       "goImplementation": [
         "internal/alternatives",
         "internal/plugin/develop.go",
         "internal/workflow/develop.go",
-        "internal/workflow/incoming_alternatives.go"
+        "internal/workflow/incoming_alternatives.go",
+        "internal/alternatives/issue.go"
       ],
-      "issue": 257,
-      "scope": "Pre-PR managed purpose assessment, alternatives comparison, scoring and sourced selection; original native results and scoped answers survive restart. The wider PR architecture and legacy history contracts remain partial.",
+      "issue": 520,
+      "scope": "In-memory and managed issue evaluation, rubric scoring, native evidence, scoped choices, direct PR assignments and historical handoff. Agreement conflicts on PR routes need further verification.",
       "skill": "dk-workflows:dk-issue-alternatives",
       "source_sha256": "133bb0f539444ae4254f23dc87b509d35fadf7ab4f4207860ecfd867a0d083ee",
       "status": "partial"

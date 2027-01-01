@@ -161,7 +161,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	recoverID := flags.String("recover", "", "explicit active claim to recover")
 	repairCI := flags.Bool("ci-repair", false, "reserve a CI repair in the retained run")
 	rerunCI := flags.Bool("ci-rerun", false, "reserve a CI rerun for the exact head")
-	targetRef := flags.String("target", "", "target revision for commit inspection")
+	targetRef := flags.String("target", "", "target revision for commit inspection or issue evaluation")
 	taskHead := flags.String("head", "", "commit series head or exact head for a CI rerun reservation")
 	retry := flags.Bool("retry", false, "reserve one task retry")
 	fresh := flags.Bool("fresh", false, "bypass completed task reuse; retain claims and budgets")
@@ -308,6 +308,22 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		var result value.Map
 		switch sub {
+		case "alternatives-policy", "evaluate":
+			if *optionsPath != "" {
+				if _, exists := input["options"]; exists {
+					return errors.New("supply owner options only once")
+				}
+				owner, e := read(*optionsPath)
+				if e != nil {
+					return e
+				}
+				input = value.Merge(input, value.Map{"options": owner})
+			}
+			if sub == "alternatives-policy" {
+				result, err = alternatives.Policy(loader, repository, *upstream, input)
+			} else {
+				result, err = alternatives.EvaluateIssue(ctx, loader, repository, *upstream, *directory, *targetRef, input)
+			}
 		case "context", "prepare":
 			options, e := read(*optionsPath)
 			if e != nil {
@@ -324,7 +340,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			result, err = controller.Execute(ctx, *operation, input, sub == "reconcile")
 		default:
-			return errors.New("issue context|prepare|publish|reconcile")
+			return errors.New("issue alternatives-policy|evaluate|context|prepare|publish|reconcile")
 		}
 		if err != nil {
 			return err
