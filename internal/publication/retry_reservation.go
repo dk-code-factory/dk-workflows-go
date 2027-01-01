@@ -62,3 +62,11 @@ func reserveRetry(existing []value.Map, request value.Map) (value.Map, error) {
 	}
 	return nil, nil
 }
+
+func retryReconcileArgs(target, path string, approved value.Map) []string {
+	argv := []string{"dk-workflows", "ci", "retry", "reconcile", "--operation", path, "--pr", target, "--head", value.String(approved["head"])}
+	if upstream := value.String(approved["upstream"]); upstream != "" {
+		argv = append(argv, "--upstream", upstream)
+	}
+	return argv
+}

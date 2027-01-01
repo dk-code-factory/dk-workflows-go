@@ -273,3 +273,20 @@ Preparation rechecks the inspection and writes private journal operations.
 The default ceiling is three automatic retries per PR head. A lower
 ceiling on a retained intent persists across sessions. Zero disables new
 automatic retries. Preparation sends no retry and leaves CI unsatisfied.
+
+## Publish or reconcile one prepared retry
+
+Only use the publish command for an authorized retry of the exact operation.
+It checks the original evidence, current failed jobs, PR changes, behavior,
+remaining allowance, repository write access and the fix owner's write policy.
+Use the same upstream selection as preparation.
+
+```sh
+dk-workflows ci retry publish --pr "$pr" --head "$head" --operation "$operation" --authorize-retry
+dk-workflows ci retry reconcile --pr "$pr" --head "$head" --operation "$operation"
+```
+
+Reconciliation is read-only on GitHub. It requires exactly the next attempt
+on the original head. If the outcome remains unknown, preserve the pending
+operation. Never repeat the request manually. Use the verified operation
+with `ci wait --rerun-operation` to observe actual CI results.

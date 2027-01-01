@@ -35,12 +35,21 @@ func TestRetryInspection(t *testing.T) {
 	}
 	archive := makeFlakeArchive(t, "unit", "TestIntermittent", "private log", "fail")
 	files := 0
+	sends := 0
+	write := false
+	allowSend := false
 	changed, missing := false, false
 	r.API = repairEvidenceAPI{call: func(_ context.Context, method, path string, _ value.Map) (any, error) {
+		if method == "POST" && allowSend && path == "repos/o/r/actions/runs/10/rerun-failed-jobs" {
+			sends++
+			return nil, fmt.Errorf("lost response")
+		}
 		if method != "GET" {
 			t.Fatal(method)
 		}
 		switch {
+		case path == "repos/o/r":
+			return value.Map{"permissions": value.Map{"push": write}}, nil
 		case path == "repos/o/r/pulls/1":
 			return pull, nil
 		case path == "repos/o/r/git/ref/heads/main":
@@ -128,6 +137,44 @@ func TestRetryInspection(t *testing.T) {
 	if err != nil || !value.Equal(prepared, repeat) {
 		t.Fatal(repeat, err)
 	}
+	op := value.String(value.Obj(value.List(prepared["operations"])[0])["operation"])
+	publish := func(reconcile bool) (value.Map, error) { return r.PublishRetry(t.Context(), head, op, reconcile) }
+	if _, err := publish(true); err == nil {
+		t.Fatal("reconciled unsent operation")
+	}
+	if _, err := publish(false); err == nil {
+		t.Fatal("ignored write denial")
+	}
+	write = true
+	savedArchive := archive
+	archive = makeFlakeArchive(t, "unit", "TestIntermittent", "different logs", "fail")
+	if _, err := publish(false); err == nil {
+		t.Fatal("changed logs accepted")
+	}
+	archive = savedArchive
+	// A sibling workflow's new attempt does not invalidate this diagnosis.
+	sibling := value.Obj(checks[0])
+	sibling["status"], sibling["conclusion"] = "in_progress", nil
+	allowSend = true
+	if _, err := publish(false); err == nil || sends != 1 {
+		t.Fatal("expected lost response", sends, err)
+	}
+	if _, err := publish(false); err == nil || sends != 1 {
+		t.Fatal("unknown outcome replayed", sends, err)
+	}
+	run := value.Obj(responses["repos/o/r/actions/runs/10"])
+	run["run_attempt"] = 3
+	if _, err := publish(true); err == nil {
+		t.Fatal("accepted skipped attempt")
+	}
+	run["run_attempt"] = 2
+	write = false
+	receipt, err := publish(true)
+	if err != nil || receipt["status"] != "verified" || sends != 1 || value.Int(value.Obj(receipt["receipt"])["attempt"]) != 2 {
+		t.Fatal(receipt, err, sends)
+	}
+	run["run_attempt"] = 1
+	sibling["status"], sibling["conclusion"] = "completed", "failure"
 	changed = true
 	if _, err := inspect(); err == nil {
 		t.Fatal("changed PR diff accepted")
