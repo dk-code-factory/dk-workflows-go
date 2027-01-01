@@ -20,6 +20,9 @@ type Authorizer func(context.Context, string, value.Map) error
 // GitHubPublisher dispatches structured API requests. Authorize must read the
 // current permission and its source; a prepared receipt is not authorization.
 type GitHubPublisher struct {
+	// ReleaseProof is installed only by the release controller. Ordinary
+	// publication requests cannot supply it through JSON.
+	ReleaseProof func(context.Context, github.Pull) (value.Map, error)
 	Directory    string
 	API          github.API
 	Authorize    Authorizer

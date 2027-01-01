@@ -49,6 +49,6 @@ func (s *Server) release(ctx context.Context, args value.Map) (value.Map, error)
 		}
 		return nil
 	})
-	controller := releases.Controller{API: s.GitHub(repo, dir), Journal: journal, Gate: gate}
+	controller := releases.Controller{Directory: dir, API: s.GitHub(repo, dir), Journal: journal, Gate: gate}
 	return controller.Execute(ctx, request)
 }

@@ -82,7 +82,7 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		if !ok || id == "" {
 			return errors.New("initial publication outside service repository")
 		}
-	case "create-issue", "update-issue", "release-dispatch":
+	case "create-issue", "update-issue", "release-dispatch", "release-pr":
 		if target != g.repo {
 			return errors.New("issue publication outside service repository")
 		}
@@ -112,6 +112,14 @@ func Dispatch(ctx context.Context, request value.Map) error {
 		if g.Issue() != "" {
 			return Check(ctx, g.repo, "generate_draft", "create_prs", "push_commits")
 		}
+	case "release-pr":
+		if g.event != "requested" || !value.Text(approved["approval"]) || !value.Text(approved["source"]) {
+			return errors.New("release PR authorization missing")
+		}
+		if err := g.Release("prepare"); err != nil {
+			return err
+		}
+		return Check(ctx, g.repo, "push_commits", "create_prs", "mark_ready")
 	case "release-dispatch":
 		route := value.String(approved["route"])
 		if g.event != "requested" || !value.Text(approved["approval"]) || !value.Text(approved["source"]) {
@@ -125,7 +133,7 @@ func Dispatch(ctx context.Context, request value.Map) error {
 			if err := Check(ctx, g.repo, "release_preview"); err != nil {
 				return err
 			}
-		case "release.yml":
+		case "release.yml", "release-publish.yml", "recover-github-release.yml":
 			if route != "automatic" && route != "explicit" {
 				return errors.New("invalid publication route")
 			}

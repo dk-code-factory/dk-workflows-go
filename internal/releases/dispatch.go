@@ -112,6 +112,9 @@ func (c Controller) Execute(ctx context.Context, r Request) (value.Map, error) {
 	if r.Repository != c.Gate.Repository() {
 		return nil, errors.New("release repository changed")
 	}
+	if _, ok := pullAdapters[c.language()]; ok {
+		return c.pullAction(ctx, r)
+	}
 	if r.Action == "status" {
 		return c.status(ctx, r)
 	}
@@ -180,6 +183,13 @@ func (p publisher) Check(ctx context.Context, op value.Map, after bool) error {
 	if after {
 		return nil
 	}
+	if p.request.Action == "recover" {
+		plan, e := p.recoveryPlan(ctx, p.request)
+		if e != nil || !value.Equal(plan, value.Obj(op["request"])["expected"]) || p.request.Approval != value.MustDigest(plan) {
+			return errors.Join(e, errors.New("recovery evidence changed"))
+		}
+		return servicepolicy.Dispatch(ctx, value.Obj(op["request"]))
+	}
 	plan, err := p.plan(ctx, p.request)
 	if err != nil {
 		return err
@@ -200,7 +210,11 @@ func (p publisher) Send(ctx context.Context, op value.Map) (any, error) {
 		return nil, publication.BeforeDispatch(err)
 	}
 	a := value.Obj(value.Obj(op["request"])["approved"])
-	return p.API.Call(ctx, "POST", p.root()+"/actions/workflows/"+value.String(a["workflow"])+"/dispatches", value.Map{"ref": "main", "inputs": value.Map{"release-version": a["version"]}})
+	inputs := value.Map{"release-version": a["version"]}
+	if p.request.Action == "recover" {
+		inputs = value.Obj(value.Obj(value.Obj(op["request"])["expected"])["inputs"])
+	}
+	return p.API.Call(ctx, "POST", p.root()+"/actions/workflows/"+value.String(a["workflow"])+"/dispatches", value.Map{"ref": "main", "inputs": inputs})
 }
 func (p publisher) Observe(ctx context.Context, op value.Map) (any, error) {
 	req := value.Obj(op["request"])
@@ -218,7 +232,7 @@ func (c Controller) status(ctx context.Context, r Request) (value.Map, error) {
 		return nil, errors.New("exact version required")
 	}
 	result := value.Map{}
-	for _, phase := range []string{"preview", "publish"} {
+	for _, phase := range []string{"preview", "publish", "recover"} {
 		op, err := c.find(phase, r.Version)
 		if err != nil {
 			return nil, err

@@ -24,7 +24,14 @@ func syntheticRevision(pull github.Pull, status value.Map) (string, string, erro
 }
 
 func (p GitHubPublisher) serviceMergeProof(ctx context.Context, pull github.Pull, status, actor, request value.Map) (value.Map, error) {
-	if err := checkReleaseMerge(ctx, p.Directory, pull); err != nil {
+	var release value.Map
+	if p.ReleaseProof != nil {
+		proof, err := p.ReleaseProof(ctx, pull)
+		if err != nil || proof == nil {
+			return nil, errors.Join(err, errors.New("release merge evidence missing"))
+		}
+		release = proof
+	} else if err := checkReleaseMerge(ctx, p.Directory, pull); err != nil {
 		return nil, err
 	}
 	route := value.String(request["service_route"])
@@ -35,6 +42,9 @@ func (p GitHubPublisher) serviceMergeProof(ctx context.Context, pull github.Pull
 	rules, err := github.MergeRules(ctx, p.API, pull, p.Directory, route, method, value.Int(actor["id"]), status)
 	if err != nil {
 		return nil, err
+	}
+	if release != nil {
+		rules["release"] = release
 	}
 	if status["mergeQueueEntry"] != nil {
 		return nil, errors.New("already enqueued, observe the original queue entry")
