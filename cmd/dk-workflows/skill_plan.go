@@ -18,8 +18,10 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 	f.SetOutput(log)
 	var skill, options, process string
 	var expanded bool
+	var scope string
 	var sections []string
 	if action == "show" {
+		f.StringVar(&scope, "scope", "effective", "section scope (user, repo or effective)")
 		f.Func("section", "effective settings section (repeatable)", func(name string) error { sections = append(sections, name); return nil })
 		f.BoolVar(&expanded, "expanded", false, "include built-in process defaults")
 	} else if action == "preflight" {
@@ -68,11 +70,14 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 			if expanded {
 				return errors.New("selected sections already include effective settings")
 			}
-			result, err := loader.Sections(ctx, *dir, repository, upstream, *pr, sections)
+			result, err := loader.Sections(ctx, *dir, repository, upstream, *pr, scope, sections)
 			if err != nil {
 				return err
 			}
 			return emit(out, result)
+		}
+		if scope != "effective" {
+			return errors.New("scoped inspection requires --section")
 		}
 		result, err := loader.WorkflowSettings(repository, upstream, expanded)
 		if err != nil {
