@@ -17,7 +17,9 @@ Configure at least one ordinary reviewer. Unsupported work blocks the plan.
 The incoming PR must belong to another author, be open and non-draft, and have a
 clean checkout at its exact head. Known personal accounts count as the caller.
 Go rechecks source bytes, discussion and threads, selected setup/configuration,
-current permission and binding decision policies before dispatch. Set the owning
+current permission and binding decision policies before dispatch. Unfinished
+managed PR task claims block approval. The controller checks again after
+the final gate listing, including on a no-op. Set the owning
 `permissions.approve_fork_ci` to false for analysis-only work; the explicit
 `inputs.analysis_only: true` marker also withholds approval. Prose cannot supply
 readiness or grant a mutation capability.
@@ -68,13 +70,22 @@ equal to false, the canonical `pr`, the full reviewed `head` and live target
 base and `target` the live tip. Optional `review_options` and `upstream`
 select the incoming-review configuration.
 
-The read-only bridge returns one of three actions.
+The optional `evidence` field accepts an original interactive incoming review
+workflow ID or its canonical private `run.json` path. Use the same checkout.
+The bridge verifies admission, completed tasks, native originals, the saved
+approval result, actor, PR identity, discussion and effective configuration.
+It returns one of four actions without publishing anything.
 
 * `reconcile` identifies outstanding publication paths before any new
   discovery. Reconcile the original operation or resume its owner.
+* `approve` identifies a matching review. Resume `resume_workflow` through
+  the original workflow manager so its live finalizer can rebuild authority,
+  recheck current gates and reconcile outstanding effects.
 * `review` requires a managed incoming review. Use the returned options and
   resume the original run when available. The controller rebuilds current
-  evidence and handles approval through its configured finalizer.
+  evidence and handles approval through its configured finalizer. Check
+  `reason` for missing originals, stale evidence or unavailable sources.
+  A rejected reference never supplies replacement invocation options.
 * `observe-ci` means no execution gate was found. Check actual CI separately.
 
 Use `ci snapshot` with the same arguments to check the clean head, source,

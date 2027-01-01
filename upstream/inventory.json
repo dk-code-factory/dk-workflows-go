@@ -1130,20 +1130,25 @@
         "internal/workflow.TestForkCIRejectsCallerSuppliedReadiness",
         "internal/workflow.TestIncomingVerification",
         "internal/github.TestForkGateUnfilteredPagination",
-        "internal/publication.TestForkApprovalJournalRecoveryAndGuards"
+        "internal/publication.TestForkApprovalJournalRecoveryAndGuards",
+        "internal/github.TestForkGateIdentityAndEmptyAssociation",
+        "internal/publication.TestReviewDisposition"
       ],
       "goImplementation": [
         "internal/workflow/fork_ci.go",
         "internal/workflow/fork_bridge.go",
         "internal/github/fork_runs.go",
-        "internal/publication/fork_ci.go"
+        "internal/publication/fork_ci.go",
+        "internal/plugin/fork_review.go",
+        "internal/workflow/incoming_verification.go",
+        "internal/publication/review_recovery.go"
       ],
-      "issue": 576,
+      "issue": 581,
       "kind": "runtime",
       "path": "runtime/shared/ci_approval.py",
-      "scope": "Managed incoming review checks source, policy, discussion, findings and attempts before execution approval. Explicit verified no-op, private recovery paths, retained receipts and repeated discovery. Standalone bridge requires native review and does not yet resolve retained review evidence references.",
+      "scope": "Incoming review binds the original native outcomes, configured verification, actor, source, discussion, task claims and effective permissions. Standalone bridge validates retained workflow references and routes approval through the original live finalizer. Recheck paginated execution gates and private publication receipts, including no-op, denial, recovery and changed target cases.",
       "source_sha256": "7515fb600d22fcd107ae0090466efcb3229c30641ab49dc1fdd0ffd29f81bd1f",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "_retained",
         "ApprovalFailure",
@@ -2576,20 +2581,25 @@
         "internal/workflow.TestForkCIRejectsCallerSuppliedReadiness",
         "internal/workflow.TestIncomingVerification",
         "internal/github.TestForkGateUnfilteredPagination",
-        "internal/publication.TestForkApprovalJournalRecoveryAndGuards"
+        "internal/publication.TestForkApprovalJournalRecoveryAndGuards",
+        "internal/github.TestForkGateIdentityAndEmptyAssociation",
+        "internal/publication.TestReviewDisposition"
       ],
       "goImplementation": [
         "internal/workflow/fork_ci.go",
         "internal/workflow/fork_bridge.go",
         "internal/github/fork_runs.go",
-        "internal/publication/fork_ci.go"
+        "internal/publication/fork_ci.go",
+        "internal/plugin/fork_review.go",
+        "internal/workflow/incoming_verification.go",
+        "internal/publication/review_recovery.go"
       ],
-      "issue": 576,
+      "issue": 581,
       "kind": "entrypoint",
       "path": "scripts/ci_approve.py",
-      "scope": "Managed incoming review checks source, policy, discussion, findings and attempts before execution approval. Explicit verified no-op, private recovery paths, retained receipts and repeated discovery. Standalone bridge requires native review and does not yet resolve retained review evidence references.",
+      "scope": "Incoming review binds the original native outcomes, configured verification, actor, source, discussion, task claims and effective permissions. Standalone bridge validates retained workflow references and routes approval through the original live finalizer. Recheck paginated execution gates and private publication receipts, including no-op, denial, recovery and changed target cases.",
       "source_sha256": "b006a0c10a1bf061bc3b0851e64384bba55d1c288029ba706c18679c02fe9dfe",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "request",
         "snapshot",
@@ -3037,20 +3047,25 @@
         "internal/workflow.TestForkCIRejectsCallerSuppliedReadiness",
         "internal/workflow.TestIncomingVerification",
         "internal/github.TestForkGateUnfilteredPagination",
-        "internal/publication.TestForkApprovalJournalRecoveryAndGuards"
+        "internal/publication.TestForkApprovalJournalRecoveryAndGuards",
+        "internal/github.TestForkGateIdentityAndEmptyAssociation",
+        "internal/publication.TestReviewDisposition"
       ],
       "defaults": "codex/skills/dk-ci-approve/config.json",
       "goImplementation": [
         "internal/workflow/fork_ci.go",
         "internal/workflow/fork_bridge.go",
         "internal/github/fork_runs.go",
-        "internal/publication/fork_ci.go"
+        "internal/publication/fork_ci.go",
+        "internal/plugin/fork_review.go",
+        "internal/workflow/incoming_verification.go",
+        "internal/publication/review_recovery.go"
       ],
-      "issue": 576,
-      "scope": "Managed incoming review checks source, policy, discussion, findings and attempts before execution approval. Explicit verified no-op, private recovery paths, retained receipts and repeated discovery. Standalone bridge requires native review and does not yet resolve retained review evidence references.",
+      "issue": 581,
+      "scope": "Incoming review binds the original native outcomes, configured verification, actor, source, discussion, task claims and effective permissions. Standalone bridge validates retained workflow references and routes approval through the original live finalizer. Recheck paginated execution gates and private publication receipts, including no-op, denial, recovery and changed target cases.",
       "skill": "dk-workflows:dk-ci-approve",
       "source_sha256": "a983686a07a79037b12fe19c0806889cdd953321aeb3ac9797fdb207f89499c4",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

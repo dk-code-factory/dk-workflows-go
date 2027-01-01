@@ -7,6 +7,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -101,8 +102,17 @@ func (r *Runtime) ForkHandoff(ctx context.Context, action string, bound value.Ma
 		result["action"] = "review"
 		result["skill"] = incomingOwner
 		result["reason"] = "current native incoming review required"
-		if bound["evidence"] != nil {
-			result["reason"] = "resume the original incoming review to revalidate retained evidence"
+		if ref := value.String(bound["evidence"]); ref != "" && action == "bridge" {
+			id, err := r.currentForkReview(ctx, ref, pin, options)
+			if err != nil {
+				result["reason"] = err.Error()
+			} else {
+				delete(result, "reason")
+				result["action"] = "approve"
+				result["skill"] = "dk-workflows:dk-ci-approve"
+				result["resume_workflow"] = id
+				result["evidence"] = ref
+			}
 		}
 		result["review_options"] = value.Merge(value.Map{}, options)
 		if action == "snapshot" {
@@ -130,4 +140,36 @@ func (r *Runtime) ForkHandoff(ctx context.Context, action string, bound value.Ma
 		return nil, errors.Join(err, errors.New("publication changed during inspection"))
 	}
 	return result, nil
+}
+
+// An accepted reference only routes the caller to the original live finalizer.
+// It cannot turn the bridge into a publisher or substitute for reentry.
+func (r *Runtime) currentForkReview(ctx context.Context, ref string, pin github.LifecyclePin, options value.Map) (string, error) {
+	id, in, report, err := plugin.ForkReviewReference(ctx, r.Locations, ref, r.Directory, r.Repository, r.PR)
+	if err != nil {
+		return "", errors.Join(errors.New("restore the original incoming review at its retained checkout"), err)
+	}
+	p := pin.Pull
+	if report["head"] != p.Head || report["base"] != p.Base || report["target"] != p.BaseTip || report["upstream"] != r.Engine.Upstream || options != nil && !value.Equal(value.Merge(value.Map{}, in.Options), options) {
+		return "", errors.New("incoming review source, target or invocation changed")
+	}
+	invocation := config.Invocation{Skill: in.Skill, Instructions: in.Request, Agent: in.Agent, Options: value.Merge(value.Map{}, in.Options), Required: true, Integrations: in.Integrations}
+	configured, err := r.Engine.Config.Configured(invocation, r.Repository, r.Engine.Upstream)
+	if err != nil {
+		return "", err
+	}
+	evidence, err := r.beginIncomingReview(ctx, Request{ID: id, Invocation: configured, Inputs: in.Inputs, DecisionPolicies: in.SelectedPolicies})
+	if err != nil {
+		return "", err
+	}
+	if err = pin.Check(evidence.pin, true, true, true); err != nil {
+		return "", err
+	}
+	if evidence.pin.Pull.AuthorID != p.AuthorID || evidence.snapshot != report["context_digest"] {
+		return "", errors.New("incoming review context changed; reassess affected evidence")
+	}
+	if err = evidence.check(ctx); err != nil {
+		return "", err
+	}
+	return id, nil
 }
