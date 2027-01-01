@@ -60,3 +60,22 @@ to the current default branch. It preserves open conflicts during verification.
 A user resolution applies only while its governing evidence matches.
 Discovery and preference review are separate. Updating a preference cannot
 settle a decision question.
+
+## Saving conditional preferences for a task
+
+```sh
+dk-workflows preferences handoff --repository "$repo" --directory "$checkout" \
+  --input request.json --output "$private_dir/preferences-for-review.json"
+```
+
+Include `mode` (review or implementation), a `paths` array and the full
+`condition_context` used to assess the preferences. The optional
+`decisions` array supplies an ID, boolean `applicable`, the matching
+`paths` and a nonempty `reason` for each condition you have resolved.
+
+Keep the output outside all repositories. Repeating the command reads
+that file and reuses a decision only for the same repository, mode,
+matching record and context. An incomplete response lists the pending
+conditions and leaves any earlier file alone. Use the returned path only
+when `complete` is true. An unchanged handoff retains its original file.
+Without `--output`, the command returns the handoff directly.

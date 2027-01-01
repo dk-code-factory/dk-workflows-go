@@ -651,16 +651,33 @@ func (s Store) Handoff(mode string, paths []any, conditionContext any, previous 
 	if e != nil {
 		return nil, e
 	}
+	if raw, ok := previous["selection"]; ok && value.Obj(raw) == nil {
+		return nil, errors.New("invalid prior selection")
+	}
 	oldSelection := value.Obj(previous["selection"])
+	if raw, ok := oldSelection["records"]; ok && value.List(raw) == nil {
+		return nil, errors.New("invalid prior records")
+	}
+	if raw, ok := previous["decisions"]; ok && value.List(raw) == nil {
+		return nil, errors.New("invalid prior decisions")
+	}
 	same := oldSelection["repository"] == selection["repository"] && oldSelection["mode"] == mode && value.Equal(previous["condition_context"], conditionContext)
 	oldRecords, oldDecisions, provided := map[string]value.Map{}, map[string]value.Map{}, map[string]value.Map{}
 	for _, raw := range value.List(oldSelection["records"]) {
 		m := value.Obj(raw)
-		oldRecords[value.String(value.Obj(m["record"])["id"])] = m
+		id := value.String(value.Obj(m["record"])["id"])
+		if !value.Text(id) || oldRecords[id] != nil {
+			return nil, errors.New("invalid or duplicate previous preference")
+		}
+		oldRecords[id] = m
 	}
 	for _, raw := range value.List(previous["decisions"]) {
 		m := value.Obj(raw)
-		oldDecisions[value.String(m["id"])] = m
+		id := value.String(m["id"])
+		if !value.Text(id) || oldDecisions[id] != nil {
+			return nil, errors.New("invalid or duplicate previous decision")
+		}
+		oldDecisions[id] = m
 	}
 	for _, raw := range decisions {
 		m := value.Obj(raw)

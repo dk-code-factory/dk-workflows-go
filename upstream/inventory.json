@@ -981,21 +981,23 @@
         "internal/config.TestUpgradeScopedPreferences",
         "internal/config.TestPreferenceBatchScopeAndRevision",
         "internal/preferences.TestPreferenceInspection",
-        "internal/workflow.TestPreferenceConflictReview"
+        "internal/workflow.TestPreferenceConflictReview",
+        "internal/preferences.TestPrivatePreferenceHandoff"
       ],
       "goImplementation": [
         "internal/preferences/preferences.go",
         "internal/config/preference_batch.go",
         "internal/preferences/inspection.go",
         "internal/workflow/configuration_request.go",
-        "internal/config/instruction_inspection.go"
+        "internal/config/instruction_inspection.go",
+        "internal/preferences/handoff_file.go"
       ],
-      "issue": 266,
+      "issue": 540,
       "kind": "runtime",
       "path": "runtime/preferences.py",
-      "scope": "Owner-scoped list, show and rendering, selectors, conditions, exact duplicate reuse, revision guards and conflict review against selected repository instructions and personal records. The explicit CLI owns admission.",
+      "scope": "Owner-scoped catalog, proposal and revision validation, exact duplicate reuse, removal, path and rename selectors, condition decisions, scoped Markdown and stable private inputs. Context, mode, repository and matching preference changes prevent stale decision reuse.",
       "source_sha256": "c60b21879dee840961fd6bb7d6113f37c09ecd1b8ffd7ae5e6e432399c49a816",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "catalog_path",
         "relative_path",
