@@ -3,5 +3,5 @@ package workflows
 
 import "embed"
 
-//go:embed upstream/schemas upstream/codex/skills upstream/inventory.json
+//go:embed upstream/schemas upstream/codex/skills upstream/inventory.json upstream/docs/prose-cleanup.md
 var Assets embed.FS

@@ -6,8 +6,19 @@ import (
 	"regexp"
 	"strings"
 
+	workflows "github.com/dk-code-factory/dk-workflows-go"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
+
+// Bump the helper revision when candidate selection or completion rules change.
+// Keep it in execution options so custom and bundled providers share freshness.
+func proseContract() (value.Map, error) {
+	doc, err := workflows.Assets.ReadFile("upstream/docs/prose-cleanup.md")
+	if err != nil {
+		return nil, err
+	}
+	return value.Map{"revision": 1, "document": value.Hash(doc)}, nil
+}
 
 var proseOID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 
@@ -88,6 +99,11 @@ func (s *Store) ProseHandoff(ctx context.Context, item value.Map, key, head stri
 	if options == nil || inputs == nil {
 		return nil, errors.New("explicit prose options and inputs required")
 	}
+	contract, err := proseContract()
+	if err != nil {
+		return nil, err
+	}
+	options["prose_contract"] = contract
 	delete(options, "prose_cleanup")
 	delete(inputs, "prose_previous")
 	spec, err := s.taskDefinition(ctx, item, false)
@@ -116,7 +132,7 @@ func (s *Store) ProseHandoff(ctx context.Context, item value.Map, key, head stri
 			if saved == nil {
 				return nil, errors.New("pending prose assignment lacks retained definition")
 			}
-			return value.Map{"action": "recover_required", "key": pendingKey, "claim": prior["claim"], "request": proseRequest(saved)}, nil
+			return value.Map{"action": "recover_required", "key": pendingKey, "claim": prior["claim"], "reason": "Reconcile the original execution before selecting new candidates.", "request": proseRequest(saved)}, nil
 		}
 	}
 	baseline := value.String(source["base"])
@@ -148,7 +164,7 @@ func (s *Store) ProseHandoff(ctx context.Context, item value.Map, key, head stri
 					}
 				}
 				if value.Obj(status["checklist"])["accepted"] != true || !value.Equal(current.TaskContract, prior.TaskContract) {
-					return value.Map{"action": "recheck", "key": current.Key, "request": proseRequest(retained)}, nil
+					return value.Map{"action": "recheck", "key": current.Key, "reason": "Finish completion checks on the retained analysis.", "request": proseRequest(retained)}, nil
 				}
 				if status["reusable"] == true {
 					baseline = value.String(value.Obj(value.Obj(saved["normalized"])["prose_cleanup"])["output"])

@@ -130,6 +130,17 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 	if original == nil || value.Obj(original["options"]) == nil {
 		return nil, errors.New("explicit task definition required")
 	}
+	// Existing claims retain their original assignment for recovery. A new
+	// preparation must use the contract that produced its candidate patch.
+	if options := value.Obj(original["options"]); !reopen && options["prose_cleanup"] != nil && options["prose_contract"] != nil {
+		live, err := proseContract()
+		if err != nil {
+			return nil, err
+		}
+		if !value.Equal(options["prose_contract"], live) {
+			return nil, errors.New("prose contract changed, repeat candidate selection")
+		}
+	}
 	base := ""
 	if reopen {
 		base = p.directory

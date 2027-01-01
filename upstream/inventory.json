@@ -927,14 +927,15 @@
       ],
       "goImplementation": [
         "internal/tasks/prose.go",
-        "internal/tasks/store.go"
+        "internal/tasks/store.go",
+        "internal/tasks/definitions.go"
       ],
-      "issue": 260,
+      "issue": 454,
       "kind": "runtime",
       "path": "runtime/prose.py",
-      "scope": "Managed full and delta review, pinned output tree, recovery and configured prose finalizer selection. Native references remain provider-owned.",
+      "scope": "Managed explicit or retained prose handoffs, helper revision and contract digest, full and delta patches, immutable outputs, original claim recovery, checklist recheck, cache opt-out, guidance and configured finalizers.",
       "source_sha256": "54362484c04771c9e5c4861a55f18c484f75608656e9a89b69df7c23a9f999b2",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "commit",
         "tree",
@@ -2649,14 +2650,15 @@
       ],
       "goImplementation": [
         "internal/tasks/prose.go",
-        "internal/tasks/store.go"
+        "internal/tasks/store.go",
+        "internal/tasks/definitions.go"
       ],
-      "issue": 260,
+      "issue": 454,
       "kind": "entrypoint",
       "path": "scripts/prose.py",
-      "scope": "Managed full and delta review, pinned output tree, recovery and configured prose finalizer selection. Native references remain provider-owned.",
+      "scope": "Managed explicit or retained prose handoffs, helper revision and contract digest, full and delta patches, immutable outputs, original claim recovery, checklist recheck, cache opt-out, guidance and configured finalizers.",
       "source_sha256": "d9db48992258c9321cdfca5ce14383149583ee1d8cfb6e292e14a1026a37d1a9",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main"
       ]
