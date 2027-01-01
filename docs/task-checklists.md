@@ -749,3 +749,21 @@ For the second command, use the original runner's workflow selector
 containing the owner skill, task index and any owner options. The inspector
 resolves that occurrence again and applies the owner's simplification
 settings. Omit local runner options when using a workflow selector.
+
+Use `config skill-preflight` to check a configured graph against a supplied
+host inventory without opening a provider or starting a task.
+
+```sh
+dk-workflows config skill-preflight --skill dk-workflows:dk-pr-review \
+  --repository "$repo" --stage review --available skills.json \
+  --capabilities host.json --native-reviews reviews.json
+```
+
+Supply a JSON array of installed skill names in `skills.json`. Capabilities
+and native contracts use the same format as `task preflight`. Contract keys
+identify occurrences, including the root skill name, group and member
+indices. Both indices start at zero. For example, the first reviewer of a
+standalone runner has the key `dk-workflows:dk-pr-reviewers-run/reviewers/0/0`.
+The optional stage selects `alternatives`, `review` or `finalizers` within
+the PR workflows. Omitting it visits all stages. Inspect `ready` and the
+reported gaps before scheduling work.

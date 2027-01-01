@@ -10,6 +10,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 func skillCommand(ctx context.Context, action string, args []string, out, log io.Writer, loc storage.Locations) error {
@@ -21,8 +22,15 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 	repo := f.String("repository", "", "repository identity")
 	parent := f.String("upstream", "", "upstream repository")
 	pr := f.String("pr", "", "PR URL")
-	var workflow, kind string
+	var workflow, kind, stage, available, capabilities, native string
 	var resolved bool
+	if action == "skill-preflight" {
+		f.StringVar(&stage, "stage", "", "alternatives, review or finalizers")
+		f.StringVar(&available, "available", "", "available skill names JSON array")
+		f.StringVar(&capabilities, "capabilities", "", "host capabilities JSON")
+		f.StringVar(&native, "native-reviews", "", "native review contracts JSON")
+		f.StringVar(&workflow, "workflow", "", "owning workflow selector JSON")
+	}
 	if action == "skill-plan" {
 		f.StringVar(&kind, "kind", "", "tasks, finalizers or reviewers")
 		f.StringVar(&workflow, "workflow", "", "owning workflow selector JSON")
@@ -56,6 +64,37 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 		if err != nil {
 			return err
 		}
+	}
+	if action == "skill-preflight" {
+		if available == "" {
+			return errors.New("skill preflight requires --available")
+		}
+		raw, _, err := storage.ReadRegular(available, 8<<20)
+		if err != nil {
+			return err
+		}
+		names, err := value.Decode(raw)
+		if err != nil {
+			return err
+		}
+		calls, err := tasks.SkillCalls(loader, repository, upstream, *skill, stage, opts, selector)
+		if err != nil {
+			return err
+		}
+		input := value.Map{"calls": calls, "available": names}
+		for field, path := range map[string]string{"capabilities": capabilities, "native_reviews": native} {
+			if path != "" {
+				input[field], err = read(path)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		report, err := tasks.InvocationPreflight(input)
+		if err != nil {
+			return err
+		}
+		return emit(out, report)
 	}
 	report, err := tasks.SkillPlan(loader, repository, upstream, *skill, kind, opts, selector, resolved)
 	if err != nil {

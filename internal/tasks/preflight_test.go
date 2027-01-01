@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -61,5 +63,81 @@ func TestInvocationPreflight(t *testing.T) {
 		if report, err := InvocationPreflight(value.Merge(in, patch)); err == nil {
 			t.Fatal(patch, report)
 		}
+	}
+}
+
+func TestSkillCalls(t *testing.T) {
+	t.Parallel()
+	ctx, s, _, _ := taskDefinitionFixture(t)
+	loader := ctx.Value(taskPolicyKey{}).(taskPolicy).loader
+	repo := value.String(s.Subject["repository"])
+	call := func(name, stage string, options value.Map, parent any) map[string]value.Map {
+		t.Helper()
+		rows, err := SkillCalls(loader, repo, "", name, stage, options, parent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := InvocationPreflight(value.Map{"calls": rows, "available": []any{}}); err != nil {
+			t.Fatal(err)
+		}
+		result := map[string]value.Map{}
+		for _, raw := range rows {
+			m := value.Obj(raw)
+			result[value.String(m["location"])] = value.Obj(m["invocation"])
+		}
+		return result
+	}
+	runner := value.Map{"skill": reviewerRunner, "options": value.Map{"reviewers": []any{[]any{"example:a", "example:b"}}}}
+	opts := value.Map{"tasks": []any{runner}, "finalizers": []any{"example:final"}, "alternatives": value.Map{"review_skill": "example:compare"}}
+	rev := call(reviewOwner, "review", opts, nil)
+	prefix := reviewOwner + "/tasks/0/0/reviewers/"
+	if len(rev) != 5 || rev[prefix+"0/1"]["skill"] != "example:b" || rev[prefix+"1/0"]["skill"] != "dk-workflows:dk-code-simplify" {
+		t.Fatal(rev)
+	}
+	alt := call(reviewOwner, "alternatives", opts, nil)
+	if len(alt) != 3 || alt[reviewOwner+"/assessed-alternatives"]["skill"] != "dk-workflows:dk-pr-alternatives" {
+		t.Fatal(alt)
+	}
+	finals := call(reviewOwner, "finalizers", opts, nil)
+	if len(finals) != 2 || finals[reviewOwner+"/finalizers/0/0"]["skill"] != "example:final" {
+		t.Fatal(finals)
+	}
+	bound := call(reviewerRunner, "", nil, value.Map{"skill": reviewOwner, "options": opts, "index": 0})
+	if len(bound) != 4 || !value.Text(bound[reviewerRunner]["instructions"]) {
+		t.Fatal(bound)
+	}
+	const iter = "dk-workflows:dk-pr-iter"
+	both := call(iter, "", nil, nil)
+	if both[iter+"/routes/own_pr"]["skill"] != fixOwner || both[iter+"/routes/other_pr"]["skill"] != reviewOwner {
+		t.Fatal(both)
+	}
+	if _, err := SkillCalls(loader, repo, "", fixOwner, "bad", nil, nil); err == nil {
+		t.Fatal("invalid stage")
+	}
+}
+
+func TestSkillCallRecursion(t *testing.T) {
+	t.Parallel()
+	ctx, s, _, _ := taskDefinitionFixture(t)
+	loader := ctx.Value(taskPolicyKey{}).(taskPolicy).loader
+	repo := value.String(s.Subject["repository"])
+	opts := value.Map{"alternatives": value.Map{"enabled": false}, "tasks": []any{value.Map{"parallel": []any{value.Map{"skill": "team:check", "required": false}, value.Map{"instructions": "Read scope."}}}}, "finalizers": []any{}}
+	calls, err := SkillCalls(loader, repo, "", fixOwner, "", opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := InvocationPreflight(value.Map{"calls": calls, "available": []any{fixOwner}})
+	if err != nil || !value.Equal(report["missing_selected_skills"], []any{"team:check"}) {
+		t.Fatal(report, err)
+	}
+	path, err := loader.ScopePath(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(path, value.Map{"skill_defaults": value.Map{fixOwner: value.Map{"options": value.Map{"tasks": []any{value.Map{"skill": fixOwner}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SkillCalls(loader, repo, "", fixOwner, "", nil, nil); err == nil || !strings.Contains(err.Error(), "recursive") {
+		t.Fatal(err)
 	}
 }
