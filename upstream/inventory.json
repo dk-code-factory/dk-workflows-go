@@ -1111,7 +1111,8 @@
         "internal/config.TestPartitionInvalidTargets",
         "internal/config.TestPartitionUpgrade",
         "internal/config.TestUpgradeLegacyDomainReceipts",
-        "internal/configlayout.TestLayoutConsumerReceipts"
+        "internal/configlayout.TestLayoutConsumerReceipts",
+        "internal/config.TestSelectedSettingsSections"
       ],
       "goImplementation": [
         "internal/config/config.go",
@@ -1120,12 +1121,13 @@
         "internal/config/ci_exceptions.go",
         "internal/config/partition.go",
         "internal/config/legacy_receipts.go",
-        "internal/configlayout/receipts.go"
+        "internal/configlayout/receipts.go",
+        "internal/config/sections.go"
       ],
-      "issue": 255,
+      "issue": 620,
       "kind": "runtime",
       "path": "runtime/settings.py",
-      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy, PR size and CI exceptions with checked recovery. PR-scoped partition decisions preserve prior declines. Upgrade receipts distinguish base CI and head settings. Historical readback namespaces survive relocation. Future layouts require receipts for consumed scopes.",
+      "scope": "Selected effective sections with source paths, per-role drafting inheritance, embedded completion fallback, exact PR policy, checkout preferences and instruction inventory. Explicit user-only and repository-only policy reads remain.",
       "source_sha256": "c8f648b904e27a8a9a0182aa739ab7ceca770687afb67af843c439fb9d11f26b",
       "status": "partial",
       "symbols": [

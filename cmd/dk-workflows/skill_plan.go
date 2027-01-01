@@ -18,7 +18,9 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 	f.SetOutput(log)
 	var skill, options, process string
 	var expanded bool
+	var sections []string
 	if action == "show" {
+		f.Func("section", "effective settings section (repeatable)", func(name string) error { sections = append(sections, name); return nil })
 		f.BoolVar(&expanded, "expanded", false, "include built-in process defaults")
 	} else if action == "preflight" {
 		f.StringVar(&process, "process", "", "named process")
@@ -62,6 +64,16 @@ func skillCommand(ctx context.Context, action string, args []string, out, log io
 	}
 	loader := config.Loader{Locations: loc}
 	if action == "show" {
+		if len(sections) > 0 {
+			if expanded {
+				return errors.New("selected sections already include effective settings")
+			}
+			result, err := loader.Sections(ctx, *dir, repository, upstream, *pr, sections)
+			if err != nil {
+				return err
+			}
+			return emit(out, result)
+		}
 		result, err := loader.WorkflowSettings(repository, upstream, expanded)
 		if err != nil {
 			return err
