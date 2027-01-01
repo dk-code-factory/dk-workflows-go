@@ -17,7 +17,7 @@ import (
 
 func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"clean", "noop", "late-author", "late-description", "lost-listing", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
+	for _, mode := range []string{"clean", "reference", "active-claim", "noop", "late-author", "late-description", "lost-listing", "late-gate", "new-target", "findings", "incomplete", "permission", "discussion", "source", "empty-review", "analysis-only", "withdrawn-policy", "behavior", "human-gate", "description"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
@@ -182,6 +182,13 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 				}
 			}
 			bound := value.Map{"kind": "merge-pr", "analysis_only": false, "pr": r.PR, "head": head, "base": head, "review_options": request.Invocation.Options, "evidence": "not trusted"}
+			if mode == "reference" {
+				testForkReference(t, r, bound)
+				if sends != 0 {
+					t.Fatal(sends)
+				}
+				return
+			}
 			if mode == "clean" {
 				for _, action := range []string{"bridge", "snapshot"} {
 					handoff, e := r.ForkHandoff(ctx, action, bound)
@@ -195,7 +202,27 @@ func TestAutomaticForkCIApprovalAfterCleanReview(t *testing.T) {
 					}
 				}
 			}
+			if mode == "active-claim" {
+				store, err := tasks.New(loc, r.Repository, r.PR, dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				guidance := filepath.Join(t.TempDir(), "guide")
+				if err = storage.Atomic(guidance, []byte("review")); err != nil {
+					t.Fatal(err)
+				}
+				capture, err := tasks.CaptureSpec(ctx, value.Map{"repository": r.Repository, "pr": r.PR, "task": value.Map{"id": "pending", "instructions": "Review fixture"}, "skill": value.Map{"identity": "test:review", "resources": value.Map{"guide": guidance}}, "instructions": value.Map{}, "inputs": value.Map{}, "options": value.Map{}, "cacheable": true, "governing_inputs_complete": true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = store.Start(ctx, capture, tasks.StartOptions{Run: "other", Cycle: "other"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			out, err := engine.Execute(ctx, request)
+			if mode == "active-claim" && (err == nil || !strings.Contains(err.Error(), "unfinished managed PR task")) {
+				t.Fatal(out, err)
+			}
 			if mode == "lost-listing" {
 				results := out.Report["tasks"].([]Outcome)
 				last := results[len(results)-1].Report

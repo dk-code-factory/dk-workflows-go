@@ -190,13 +190,28 @@ func (r *Runtime) beginIncomingReview(ctx context.Context, request Request) (*fo
 		if err != nil {
 			return "", err
 		}
-		return value.MustDigest(value.Map{"source": source, "title": current.Pull.Title, "body": current.Pull.Body, "feedback": feedback.Report, "setup": setup.Inputs["repository_setup"], "configuration": configuration}), nil
+		return value.MustDigest(value.Map{"source": source, "pull": current.Pull, "actor": actor, "feedback": feedback.Report, "setup": setup.Inputs["repository_setup"], "configuration": configuration}), nil
 	}
 	initial, err := read(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &forkReviewEvidence{pin: pin, snapshot: initial, check: func(ctx context.Context) error {
+		// This live finalizer is a controller observation, never a managed
+		// task claim. Every outstanding native claim belongs to other work.
+		store, err := tasks.New(r.Locations, r.Repository, r.PR, r.Directory)
+		if err != nil {
+			return err
+		}
+		manifest, err := store.Read()
+		if err != nil {
+			return err
+		}
+		for _, raw := range value.Obj(manifest["entries"]) {
+			if value.Obj(raw)["claim"] != nil {
+				return errors.New("unfinished managed PR task blocks fork CI approval")
+			}
+		}
 		currentActor, err := github.CurrentAccount(ctx, r.API)
 		if err != nil {
 			return err
@@ -330,5 +345,10 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 	sort.Slice(completed, func(i, j int) bool {
 		return value.String(value.Obj(completed[i])["operation"]) < value.String(value.Obj(completed[j])["operation"])
 	})
-	return complete(request, value.Map{"status": "verified", "noop": len(completed) == 0, "pr": p.URL, "head": p.Head, "eligible_runs_remaining": 0, "operations": completed, "approved_runs": len(completed), "ci_success": nil}), nil
+	return complete(request, value.Map{
+		"context_digest": e.snapshot, "review_digest": e.evidence, "upstream": r.Engine.Upstream,
+		"pr": p.URL, "head": p.Head, "target": p.BaseTip, "base": p.Base,
+		"status": "verified", "noop": len(completed) == 0, "eligible_runs_remaining": 0,
+		"operations": completed, "approved_runs": len(completed), "ci_success": nil,
+	}), nil
 }
