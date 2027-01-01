@@ -219,6 +219,11 @@ func applyLockedImplementationEffect(ctx context.Context, directory string, requ
 			endpoints = append(endpoints, change.PreviousPath)
 		}
 	}
+	if request.prosePatch != nil {
+		if err := checkProseEffect(ctx, directory, request, effect, endpoints); err != nil {
+			return nil, err
+		}
+	}
 	unlock, err := gitstate.LockSourceEdits(ctx, filepath.Dir(s.store.Root), directory, endpoints)
 	if err != nil {
 		return nil, err

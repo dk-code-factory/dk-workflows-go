@@ -272,3 +272,12 @@ The native editor and independent verifier receive the scoped patch in
 `prose_patch`. An explicit empty file selection produces an empty patch.
 A no-op requires the original head, concrete validation evidence and the
 reference limitations field. Uncommitted edits cannot satisfy this check.
+
+A managed native editor that modifies prose supplies exact changed file
+paths and a null `prose_cleanup.output`. This requests commit preparation.
+Only mode-preserving edits of selected candidate files are eligible.
+The independent verifier checks the actual edits before the owning fix
+cycle can commit them. The normal validation, commit policy and publication
+permissions still apply. A completed pass references the resulting commit
+and the original verification and push evidence. The direct task interface
+continues to require an existing output commit.

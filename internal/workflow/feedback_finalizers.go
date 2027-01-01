@@ -475,6 +475,9 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
+		if prior, found, err := r.committedProse(ctx, request, pin.Pull); err != nil || found {
+			return prior, err
+		}
 		if err = r.bindProseFinalizer(ctx, &child, pin.Pull); err != nil {
 			return Outcome{ID: request.ID}, err
 		}
@@ -571,13 +574,7 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		return out, nil
 	}
 	if child.prosePatch != nil {
-		if err := r.requirePublishedFeedbackSource(ctx, request); err != nil {
-			// Unverified prose edits cannot become a selected implementation.
-			return Outcome{ID: request.ID, State: "blocked"}, err
-		}
-		if err := child.Validate(work.Report); err != nil {
-			return needsRefresh(request.ID, err)
-		}
+		return r.finishProsePass(ctx, request, child, work)
 	}
 	proof, verified, err := r.verifySemanticOutput(ctx, child, work, "Independently verify this selected finalizer's actual output and every applicable current input. For a description verify the actual proposed fields. For commits verify the complete series and configured policy; another task's success is never completion evidence.")
 	out := aggregate(request.ID, []Outcome{work, verified})
