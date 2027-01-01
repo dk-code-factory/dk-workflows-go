@@ -119,6 +119,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		sub = args[0]
 		args = args[1:]
 	}
+	if op == "commit" && sub == "policy" {
+		return commitPolicyCommand(ctx, args, out, diagnostics, loc)
+	}
 	if op == "pr" && sub == "approver-handoff" {
 		return approverHandoff(ctx, args, out, diagnostics, loc)
 	}
@@ -342,7 +345,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		case "series":
 			result, err = gitstate.InspectSeries(ctx, *directory, *targetRef, *taskHead)
 		default:
-			return errors.New("commit requires changes, series or check")
+			return errors.New("commit requires changes, series, policy or check")
 		}
 		if err != nil {
 			return err
