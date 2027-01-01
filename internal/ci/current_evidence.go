@@ -30,7 +30,7 @@ func (r Registry) TrackCheck(ctx context.Context, head string, check value.Map) 
 		if metadata != nil {
 			run := value.Obj(metadata["run"])
 			item["run_id"], item["attempt"], item["workflow"] = run["id"], run["run_attempt"], run["path"]
-			path, err := r.evidenceFile(metadata)
+			path, err := r.SaveEvidence(metadata)
 			if err != nil {
 				return err
 			}
@@ -63,7 +63,7 @@ func retainChecks(partial value.Map, err error) error {
 	if err != nil && last["steps"] == nil && last["error"] == nil && last["status"] != "completed" {
 		last["error"] = err.Error()
 	}
-	path, writeErr := reg.evidenceFile(evidence)
+	path, writeErr := reg.SaveEvidence(evidence)
 	if writeErr == nil {
 		partial["evidence_file"] = path
 	}

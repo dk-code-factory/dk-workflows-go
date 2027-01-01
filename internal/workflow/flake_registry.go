@@ -72,7 +72,7 @@ func (r *Runtime) discoverRegistry(ctx context.Context, reg ci.Registry, opts va
 	if err != nil {
 		return nil, err
 	}
-	report := value.Map{"limits": value.Map{"days": days, "runs": runs, "open_issues": limit}, "targets": targets, "runs": 0, "attempts": 0, "cached_attempts": 0, "scanned_at": c.now.Format(time.RFC3339Nano)}
+	report := value.Map{"limits": value.Merge(github.FlakeReadLimits(), value.Map{"days": days, "runs": runs, "open_issues": limit}), "targets": targets, "runs": 0, "attempts": 0, "cached_attempts": 0, "scanned_at": c.now.Format(time.RFC3339Nano)}
 	issues, limited, err := c.openFlakeIssues(ctx, limit)
 	missing, limits, files := []any{}, []any{}, []any{}
 	if err != nil {
@@ -82,6 +82,11 @@ func (r *Runtime) discoverRegistry(ctx context.Context, reg ci.Registry, opts va
 		limits = append(limits, "open_issues")
 	}
 	report["open_issues"] = len(issues)
+	issuesPath, saveErr := reg.SaveEvidence(value.Map{"open_issues": issues, "complete": err == nil && !limited})
+	if saveErr != nil {
+		return nil, saveErr
+	}
+	report["issues_file"] = issuesPath
 	workflows := map[string]map[string]bool{}
 	if targets == nil {
 		workflows[""] = nil
@@ -112,7 +117,9 @@ func (r *Runtime) discoverRegistry(ctx context.Context, reg ci.Registry, opts va
 	for _, workflow := range slices.Sorted(maps.Keys(workflows)) {
 		remaining := runs - value.Int(report["runs"])
 		if remaining <= 0 {
-			limits = append(limits, "runs")
+			if !slices.Contains(limits, "runs") {
+				limits = append(limits, "runs")
+			}
 			break
 		}
 		filters := value.Map{"mode": "history"}
@@ -129,7 +136,7 @@ func (r *Runtime) discoverRegistry(ctx context.Context, reg ci.Registry, opts va
 			continue
 		}
 		files = append(files, out.Report["evidence_file"])
-		if out.Report["limited"] == true {
+		if out.Report["limited"] == true && !slices.Contains(limits, "runs") {
 			limits = append(limits, "runs")
 		}
 		for _, k := range []string{"runs", "attempts", "cached_attempts"} {
@@ -146,6 +153,11 @@ func (r *Runtime) discoverRegistry(ctx context.Context, reg ci.Registry, opts va
 		return nil, err
 	}
 	report["verification"], report["missing"], report["limits_reached"], report["evidence_files"] = verified, missing, limits, files
+	file, err := reg.SaveEvidence(report)
+	if err != nil {
+		return nil, err
+	}
+	report["evidence_file"] = file
 	return reg.Report(report, nil, false)
 }
 

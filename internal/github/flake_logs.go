@@ -17,6 +17,11 @@ import (
 const maxFlakeLogArchive = 1 << 20
 const maxFlakeStepLog = 128 << 10
 
+// FlakeReadLimits exposes the same byte bounds enforced during collection.
+func FlakeReadLimits() value.Map {
+	return value.Map{"archive_bytes": maxFlakeLogArchive, "report_bytes": maxFlakeStepLog}
+}
+
 var actionWorkflowPath = regexp.MustCompile(`^\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml$`)
 
 type FlakeJob struct {

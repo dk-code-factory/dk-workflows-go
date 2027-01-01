@@ -220,7 +220,13 @@ Actions runs. Supply `--targets FILE` to restrict discovery to a JSON list
 of exact workflow, job, test and signature objects. Active targets skip
 history collection. Check `missing`, `limits_reached` and the verification
 report before relying on the scan. The evidence files contain private
-per-workflow observations.
+per-workflow observations. All targeted workflows share `max_runs`.
+The `limits` object includes the maximum archive and step log sizes
+in bytes. Open `evidence_file` for the saved discovery report,
+`issues_file` for the issue listing, and each item in `evidence_files`
+for a workflow scan. Each scan links to the original Actions response
+through `runs_file`. An incomplete issue listing can still yield fresh
+verification of previously linked issues.
 
 Use `--compact` to page through linked entries and unique unlinked failures
 without proof history. `next_offset` is null on the last page. For a full
