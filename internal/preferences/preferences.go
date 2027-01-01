@@ -446,6 +446,9 @@ func (s Store) Commit(ctx context.Context, proposal value.Map) (value.Map, error
 // CommitChecked holds both the configuration and catalog locks while checking
 // the current repository guidance. The callback must not acquire either lock.
 func (s Store) CommitChecked(ctx context.Context, proposal value.Map, check func() error) (value.Map, error) {
+	return s.commit(ctx, proposal, check, nil)
+}
+func (s Store) commit(ctx context.Context, proposal value.Map, check func() error, r *receipt) (value.Map, error) {
 	if err := s.validateProposal(proposal); err != nil {
 		return nil, err
 	}
@@ -468,9 +471,24 @@ func (s Store) CommitChecked(ctx context.Context, proposal value.Map, check func
 			return nil, err
 		}
 	}
-	m, reused, changed, e := s.project(m, proposal)
-	if e != nil {
-		return nil, e
+	var before string
+	var reused []any
+	var changed, recovered bool
+	if r != nil {
+		before = value.MustDigest(m)
+		recovered, e = r.recover(before)
+		if e != nil {
+			return nil, e
+		}
+	}
+	if !recovered {
+		m, reused, changed, e = s.project(m, proposal)
+		if e != nil {
+			return nil, e
+		}
+		if r != nil && len(reused) > 0 {
+			return nil, errors.New("preference request requires normalized changes")
+		}
 	}
 	reused = append(append([]any{}, value.List(proposal["reused"])...), reused...)
 	changes := value.Obj(proposal["changes"])
@@ -484,6 +502,11 @@ func (s Store) CommitChecked(ctx context.Context, proposal value.Map, check func
 			if !visible[value.String(value.Obj(entry)["id"])] {
 				return nil, errors.New("preference reuse references an unavailable record")
 			}
+		}
+	}
+	if r != nil && !recovered {
+		if err := r.begin(before, value.MustDigest(m)); err != nil {
+			return nil, err
 		}
 	}
 	if changed {
@@ -507,6 +530,14 @@ func (s Store) CommitChecked(ctx context.Context, proposal value.Map, check func
 		return nil, err
 	}
 	result["confirmation"] = confirmation
+	if r != nil {
+		if r.data["state"] != "verified" {
+			if err := r.save("verified"); err != nil {
+				return nil, errors.Join(err, errors.New("preference receipt incomplete, reconcile with the same request ID"))
+			}
+		}
+		result["recovered"] = recovered
+	}
 	return result, nil
 }
 

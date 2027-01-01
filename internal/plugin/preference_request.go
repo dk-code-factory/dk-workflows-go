@@ -129,5 +129,5 @@ func CommitPreferenceRequest(ctx context.Context, loader config.Loader, id, dire
 	} else if !value.Equal(input, proposal) {
 		return nil, errors.New("preference commit differs from reviewed proposal")
 	}
-	return loader.CommitPreferences(ctx, run.Input.Directory, strings.TrimPrefix(repo, "remote:"), store, proposal)
+	return loader.CommitPreferences(ctx, id, run.Input.Directory, strings.TrimPrefix(repo, "remote:"), store, proposal)
 }
