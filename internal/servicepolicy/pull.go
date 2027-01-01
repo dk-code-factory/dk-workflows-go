@@ -30,6 +30,7 @@ func delegations(raw value.Map) (map[string]Delegation, error) {
 }
 
 type Pull struct {
+	Discussion                                         string `json:",omitempty"`
 	Number, Author, Actor                              int
 	Repository, Branch, Head, Base, Target, BaseBranch string
 }

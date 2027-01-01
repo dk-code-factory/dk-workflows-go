@@ -401,7 +401,7 @@ func Check(ctx context.Context, repo string, permissions ...string) error {
 		return err
 	}
 	for _, key := range permissions {
-		if g.Incoming() && key != "validate" && key != "post_review" && key != "approve_prs" && key != "approve_fork_ci" {
+		if g.Incoming() && key != "validate" && key != "post_review" && key != "approve_prs" && key != "approve_fork_ci" && key != "respond_to_feedback" {
 			return errors.New("incoming PR branch is read-only")
 		}
 		if !p.Permissions[key] {
