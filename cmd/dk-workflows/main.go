@@ -147,6 +147,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	analysisOnly := flags.Bool("analysis-only", false, "withhold assessed rejection handoff")
 	optionsPath := flags.String("options", "", "invocation options JSON file")
 	kind := flags.String("kind", "tasks", "plan kind or publication kind")
+	outputPath := flags.String("output", "", "private preference handoff file")
 	inputPath := flags.String("input", "", "request/spec/proposal JSON file")
 	specPath := flags.String("spec", "", "task specification JSON file")
 	mode := flags.String("mode", "review", "preference application mode")
@@ -1243,6 +1244,34 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			input, e := read(*inputPath)
 			if e != nil {
 				return e
+			}
+			if sub == "handoff" {
+				if requested, ok := input["mode"]; ok {
+					var explicit bool
+					flags.Visit(func(f *flag.Flag) {
+						if f.Name == "mode" {
+							explicit = true
+						}
+					})
+					if !value.Text(requested) || explicit && requested != *mode {
+						return errors.New("conflicting or invalid preference mode")
+					}
+					*mode = value.String(requested)
+				}
+				if *outputPath != "" {
+					input["mode"] = *mode
+					result, err := s.SaveHandoff(ctx, *directory, *outputPath, input)
+					if err != nil {
+						return err
+					}
+					return emit(out, result)
+				}
+				if raw, ok := input["previous"]; ok && value.Obj(raw) == nil {
+					return errors.New("expected a previous handoff object")
+				}
+				if raw, ok := input["decisions"]; ok && value.List(raw) == nil {
+					return errors.New("expected a decision list")
+				}
 			}
 			paths := value.List(input["paths"])
 			if paths == nil {
