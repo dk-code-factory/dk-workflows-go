@@ -288,3 +288,46 @@ func TestPreferenceRemoval(t *testing.T) {
 		t.Fatal(text, err)
 	}
 }
+
+func TestPreferenceReadback(t *testing.T) {
+	t.Parallel()
+	s, err := New(storage.Locations{Home: t.TempDir()}, "", "remote:github.com/o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := func(changes value.Map) value.Map {
+		t.Helper()
+		proposal, err := s.Prepare(changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := s.Commit(t.Context(), proposal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.Obj(saved["confirmation"])
+	}
+	unrelated := pref("unrelated")
+	unrelated["prompt"] = "Separate instruction"
+	obsolete := pref("obsolete")
+	obsolete["prompt"] = "Old instruction"
+	commit(value.Map{"upsert": []any{pref("original"), unrelated, obsolete}})
+	added := pref("added")
+	added["prompt"] = "Keep public examples"
+	got := commit(value.Map{"upsert": []any{added, pref("duplicate")}, "remove": []any{"obsolete"}})
+	text := value.String(got["markdown"])
+	if !value.Equal(got["revision"], 2) || !value.Equal(got["removed"], []any{"obsolete"}) || !strings.Contains(text, "### original") || !strings.Contains(text, "### added") || strings.Contains(text, "duplicate") || strings.Contains(text, "Separate instruction") || strings.Contains(text, "Old instruction") {
+		t.Fatal(got)
+	}
+	got = commit(value.Map{"remove": []any{"added"}})
+	if got["markdown"] != "" || !value.Equal(got["removed"], []any{"added"}) {
+		t.Fatal(got)
+	}
+	reuse, err := s.Prepare(value.Map{"upsert": []any{pref("duplicate")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := s.CommitChecked(t.Context(), reuse, func() error { return os.Remove(s.Path) }); err == nil || result != nil || !strings.Contains(err.Error(), "readback failed") {
+		t.Fatal("reported unverified preference", result, err)
+	}
+}

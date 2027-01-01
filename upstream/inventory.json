@@ -3458,17 +3458,21 @@
         "internal/workflow.TestNativeConfigurationProposals",
         "internal/preferences.TestPreferenceInspection",
         "internal/workflow.TestPreferenceConflictReview",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/preferences.TestPreferenceReadback",
+        "internal/workflow.TestPreferenceRequestAcrossRestart",
+        "internal/workflow.TestConfigurationTargetAndPreferenceClarifications"
       ],
       "defaults": "codex/skills/dk-preferences/config.json",
       "goImplementation": [
         "internal/preferences/preferences.go",
         "internal/workflow/configuration_request.go",
         "internal/preferences/inspection.go",
-        "internal/config/instruction_inspection.go"
+        "internal/config/instruction_inspection.go",
+        "internal/plugin/preference_request.go"
       ],
-      "issue": 266,
-      "scope": "Owner-scoped list, show and rendering, selectors, conditions, exact duplicate reuse, revision guards and conflict review against selected repository instructions and personal records. The explicit CLI owns admission.",
+      "issue": 546,
+      "scope": "Scoped catalog inspection, conflict review, clarification, request-bound CLI admission and verified Markdown readback of changed or reused records and removal IDs. Durable same-request recovery and dedicated configuration-agent behavior remain outstanding.",
       "skill": "dk-workflows:dk-preferences",
       "source_sha256": "ba74794a7124bc6c0cd2ea499a52b71eb9b6fa436ff9d3dde8b19e8d45be5830",
       "status": "partial"

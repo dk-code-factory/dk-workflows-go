@@ -472,18 +472,42 @@ func (s Store) CommitChecked(ctx context.Context, proposal value.Map, check func
 	if e != nil {
 		return nil, e
 	}
-	if changed {
-		if e = storage.Write(s.Path, m); e != nil {
-			return nil, e
+	reused = append(append([]any{}, value.List(proposal["reused"])...), reused...)
+	changes := value.Obj(proposal["changes"])
+	if len(reused) > 0 {
+		visible := map[string]bool{}
+		for _, raw := range value.List(m["records"]) {
+			item := value.Obj(raw)
+			visible[value.String(item["id"])] = s.owned(item)
+		}
+		for _, entry := range reused {
+			if !visible[value.String(value.Obj(entry)["id"])] {
+				return nil, errors.New("preference reuse references an unavailable record")
+			}
 		}
 	}
+	if changed {
+		if e = storage.Write(s.Path, m); e != nil {
+			return nil, errors.Join(e, errors.New("preference write uncertain, inspect saved IDs before retrying"))
+		}
+	}
+	saved, e := s.read()
+	if e != nil || !value.Equal(saved, m) {
+		return nil, errors.Join(e, errors.New("preference readback failed, inspect saved IDs before retrying"))
+	}
 	visible := []any{}
-	for _, r := range value.List(m["records"]) {
+	for _, r := range value.List(saved["records"]) {
 		if s.owned(value.Obj(r)) {
 			visible = append(visible, r)
 		}
 	}
-	return value.Map{"repository": s.Repository, "revision": m["revision"], "records": visible, "changes": value.Clone(proposal["changes"]), "reused": append(append([]any{}, value.List(proposal["reused"])...), reused...)}, nil
+	result := value.Map{"repository": s.Repository, "revision": saved["revision"], "records": visible, "changes": value.Clone(changes), "reused": reused}
+	confirmation, err := confirmation(result)
+	if err != nil {
+		return nil, err
+	}
+	result["confirmation"] = confirmation
+	return result, nil
 }
 
 // componentMatch implements Python fnmatchcase, whose bracket negation is !.
