@@ -68,6 +68,12 @@ dispatched action, this reobserves the effect from GitHub and preserves the
 original intent. It issues no second publication. A different operation for
 the same PR waits while a previously dispatched effect remains uncertain.
 
+The private reviewer request journal records bounded host identifiers
+from `CODEX_THREAD_ID`, `CLAUDE_SESSION_ID` and `DK_WORKFLOW_RUN_ID` when
+available. It stores the response digest and size, and records exit and
+HTTP status when available. A later reconciliation failure is separate
+from the original send failure. Neither failure proves delivery.
+
 For a new review-request operation, Go retains the already pending recipients
 and a bounded snapshot of earlier request events. It sends only the new
 recipients. Recovery verifies a new timeline event from the original actor for

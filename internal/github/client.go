@@ -95,7 +95,14 @@ func (c CLI) call(ctx context.Context, method, path string, body value.Map, reta
 		}
 		output = stdout.prefix
 	} else if retain == nil {
+		stderr = &nativeAPIOutput{limit: nativeAPIDisplayBytes}
+		cmd.Stderr = stderr
 		output, e = cmd.Output()
+		if e != nil {
+			if status := httpStatus.Find(stderr.prefix); status != nil {
+				e = fmt.Errorf("%s: %w", status, e)
+			}
+		}
 	} else {
 		stdout = &nativeAPIOutput{digest: sha256.New(), limit: nativeAPIResponseBytes}
 		stderr = &nativeAPIOutput{digest: sha256.New(), limit: nativeAPIDisplayBytes}

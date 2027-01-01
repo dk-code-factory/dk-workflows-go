@@ -1696,17 +1696,24 @@
     },
     {
       "acceptanceTests": [
-        "internal/publication.TestUncertainPublicationNeverResends"
+        "internal/publication.TestUncertainPublicationNeverResends",
+        "internal/publication.TestReviewRequestProvenance",
+        "internal/publication.TestExplicitRetryReservations",
+        "internal/publication.TestReviewDisposition",
+        "internal/github.TestNativeReadRetry"
       ],
       "goImplementation": [
         "internal/publication/journal.go",
         "internal/workflow/initial_publication.go",
-        "internal/workflow/development_readiness.go"
+        "internal/workflow/development_readiness.go",
+        "internal/publication/review_provenance.go",
+        "internal/publication/retry_reservation.go",
+        "internal/github/retry.go"
       ],
-      "issue": 262,
+      "issue": 592,
       "kind": "runtime",
       "path": "runtime/shared/publication.py",
-      "scope": "Retained intent and one dispatch, read-only reconciliation after uncertainty, and original receipts for managed pushes and draft creation. Scoped readiness retains iteration proof and observes draft and ready transitions. Confirmed changed integration evidence can invalidate readiness on the same head. Separate push, readiness and merge authority apply.",
+      "scope": "Retained intent, single dispatch, recovery of uncertain writes and verified receipts. Explicit and automatic retry refresh retains unsent history and charges. Reviewer requests retain bounded preparation provenance and transport status separately from later reads. Fork approval preparation refresh remains under review.",
       "source_sha256": "67f8073ead5e790df17c1f747b4e8a6219e7ac860da6f99dbf75c8604f060aad",
       "status": "partial",
       "symbols": [

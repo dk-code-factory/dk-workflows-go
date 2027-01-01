@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func TestNativeReadRetry(t *testing.T) {
 		{"limited", "GET", "user", "HTTP 429 HTTP 503", nil, 1},
 		{"missing", "GET", "repos/o/r/issues/comments/1", "gh: Not Found (HTTP 404)", nil, 1},
 		{"invalid", "GET", "user", "not found", nil, 1},
-		{"post", "POST", "repos/o/r/issues", "HTTP 502", value.Map{}, 1},
+		{"post", "POST", "repos/o/r/issues", "HTTP 502 private output", value.Map{}, 1},
 		{"mutation", "POST", "graphql", "connection reset", value.Map{"query": "query X {viewer{login}} mutation Y { update }"}, 1},
 		{"recorded", "POST", "repos/o/r/pulls", "HTTP 500", value.Map{}, 1},
 	} {
@@ -64,6 +65,9 @@ func TestNativeReadRetry(t *testing.T) {
 				}
 			default:
 				_, err = c.Call(t.Context(), row.method, row.path, row.body)
+			}
+			if row.name == "post" && (NativeHTTPStatus(err) != 502 || strings.Contains(err.Error(), "private output")) {
+				t.Fatal(err)
 			}
 			if errors.Is(err, ErrAccessDenied) != (row.name == "auth") {
 				t.Fatal("unexpected denial classification", err)
