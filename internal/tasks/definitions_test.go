@@ -237,3 +237,58 @@ func TestConcurrentManagedPrepare(t *testing.T) {
 		t.Fatal(counts)
 	}
 }
+
+func TestBehaviorAssetCapture(t *testing.T) {
+	t.Parallel()
+	ctx, s, item, _ := taskDefinitionFixture(t)
+	d := value.Obj(item["definition"])
+	d["skill_identity"] = "dk-workflows:dk-ci"
+	resources := value.Obj(d["resources"])
+	resources["behavior_entry"] = resources["input"]
+	raw, err := s.taskDefinition(ctx, item, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture, err := CaptureSpec(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := value.Obj(value.Obj(capture.Components["skill"])["resources"])
+	assets := value.Obj(raw["behavior_assets"])
+	if len(assets) != 3 || !value.Equal(files["behavior_entry"], files["input"]) || value.Obj(files["behavior_entry_"])["sha256"] != assets["behavior_entry"] || value.Obj(files["behavior_default"])["sha256"] != assets["behavior_default"] {
+		t.Fatal(files, assets)
+	}
+	for key := range assets {
+		next := value.Clone(raw).(value.Map)
+		value.Obj(next["behavior_assets"])[key] = "changed"
+		if _, err := CaptureSpec(ctx, next); err == nil {
+			t.Fatal("changed asset accepted", key)
+		}
+	}
+	reopened, err := s.taskDefinition(ctx, value.Clone(item).(value.Map), true)
+	if err != nil || !value.Equal(raw, reopened) {
+		t.Fatal(err, reopened)
+	}
+	// Legacy tasks did not bind bundled assets and must preserve identity.
+	delete(d, "behavior_assets_version")
+	old, err := s.taskDefinition(ctx, item, true)
+	if err != nil || old["behavior_assets"] != nil {
+		t.Fatal(err, old)
+	}
+	previous, err := CaptureSpec(ctx, old)
+	if err != nil || previous.Key != capture.Key || previous.Fingerprint == capture.Fingerprint {
+		t.Fatal(err, previous.Key)
+	}
+	d["behavior"] = value.Map{"behavior": value.Map{"default": value.Map{"override": "Use local policy"}}}
+	replacement, err := s.taskDefinition(ctx, item, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := value.Obj(replacement["behavior_assets"])
+	if len(selected) != 2 || selected["behavior_default"] != nil || selected["behavior_entry"] != assets["behavior_entry"] || selected["behavior_contract"] != assets["behavior_contract"] {
+		t.Fatal(selected)
+	}
+	if _, err := CaptureSpec(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+}

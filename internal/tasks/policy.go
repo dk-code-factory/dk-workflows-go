@@ -57,6 +57,9 @@ func BindTaskGuidance(ctx context.Context, spec value.Map) (value.Map, error) {
 }
 
 func validateTaskPolicy(ctx context.Context, spec value.Map, repo string) (map[string]bool, error) {
+	if spec["behavior_assets"] != nil && spec["behavior_configuration"] == nil {
+		return nil, errors.New("behavior assets require live role selection")
+	}
 	p, ok := ctx.Value(taskPolicyKey{}).(taskPolicy)
 	if !ok {
 		if spec["instruction_policy"] != nil || spec["behavior_configuration"] != nil || spec["skill_options_configuration"] != nil || spec["skill_configuration"] != nil || spec["configuration"] != nil {
@@ -85,6 +88,15 @@ func validateTaskPolicy(ctx context.Context, spec value.Map, repo string) (map[s
 		result, err := p.loader.Behavior(value.String(selection["skill"]), value.String(selection["role"]), repo, value.String(selection["upstream"]), value.Obj(selection["behavior"]), value.Obj(selection["options"]))
 		if err != nil {
 			return nil, err
+		}
+		if assets, exists := spec["behavior_assets"]; exists {
+			current, err := result.AssetDigests()
+			if err != nil {
+				return nil, err
+			}
+			if !value.Equal(assets, current) {
+				return nil, diagnostics.Bind(errors.New("consumed behavior assets changed"), "stale_inputs")
+			}
 		}
 		if value.MustDigest(result.Prompt) != options["behavior"] {
 			return nil, diagnostics.Bind(errors.New("consumed task role behavior changed"), "stale_inputs")

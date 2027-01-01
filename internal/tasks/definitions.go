@@ -103,6 +103,13 @@ func bindTaskBehavior(loader config.Loader, spec, definition value.Map) error {
 			selection["behavior"] = value.Map{role: v}
 		}
 	}
+	if value.Equal(definition["behavior_assets_version"], 1) {
+		assets, err := resolved.AssetDigests()
+		if err != nil {
+			return err
+		}
+		spec["behavior_assets"] = assets
+	}
 	spec["behavior_configuration"] = selection
 	options["behavior"] = value.MustDigest(resolved.Prompt)
 	task["instructions"] = resolved.Prompt + "\n\nOriginal additional instructions:\n" + value.String(task["instructions"])
@@ -133,6 +140,10 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 	d := value.Clone(original).(value.Map)
 	for k := range d {
 		switch k {
+		case "behavior_assets_version":
+			if !value.Equal(d[k], 1) {
+				return nil, errors.New("unsupported behavior asset version")
+			}
 		case "skill_identity", "resources", "responsibility", "assigned_instructions", "instructions", "inputs", "options", "git", "governing_inputs_complete", "cacheable", "native_review", "instruction_policy", "behavior", "required", "checklist":
 		default:
 			return nil, errors.New("unsupported task definition field: " + k)
@@ -180,6 +191,10 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 	}
 	for field, v := range fields {
 		spec[field] = v
+	}
+	if !reopen && slices.Contains(config.Catalog(), config.CanonicalSkill(value.String(d["skill_identity"]))) {
+		original["behavior_assets_version"] = 1
+		d["behavior_assets_version"] = 1
 	}
 	if err := bindTaskBehavior(p.loader, spec, d); err != nil {
 		return nil, err

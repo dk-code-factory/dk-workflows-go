@@ -168,20 +168,23 @@
         "internal/config.TestBehaviorSections",
         "internal/tasks.TestBoundRoleSelection",
         "internal/tasks.TestTaskBehaviorBinding",
-        "internal/workflow.TestAssignmentNativeFilesKeepDistinctConsumedBehavior"
+        "internal/workflow.TestAssignmentNativeFilesKeepDistinctConsumedBehavior",
+        "internal/tasks.TestBehaviorAssetCapture"
       ],
       "goImplementation": [
         "internal/config/behavior.go",
         "internal/workflow/assets.go",
         "internal/tasks/definitions.go",
-        "internal/tasks/policy.go"
+        "internal/tasks/policy.go",
+        "internal/config/behavior_assets.go",
+        "internal/tasks/capture.go"
       ],
-      "issue": 440,
+      "issue": 442,
       "kind": "runtime",
       "path": "runtime/behavior.py",
-      "scope": "Scoped role discovery, default, effective and source views, specialized option prompts, overrides, appends, null reset, native assignment assets and consumed-role validation. Legacy resolver and entry resource fingerprints still need verification.",
+      "scope": "Scoped role discovery, default, effective and source sections, specialized prompts, null reset, override and append, validated consumed role bindings, embedded resolver and skill entry digests, shipped prompt only when consumed, and stale-input detection with legacy task compatibility.",
       "source_sha256": "49f6a788e8a6695ebed0d1a1c90023dcf5b391ecdba73da38c90225b9386050d",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "roles",
         "validate",
