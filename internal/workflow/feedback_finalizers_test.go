@@ -82,6 +82,14 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 			if method == "GET" && path == "user" {
 				return value.Map{"id": 7, "login": "owner"}, nil
 			}
+			if method == "GET" && strings.HasPrefix(path, "repos/o/r/issues/comments/") {
+				for _, raw := range f.comments {
+					if path == fmt.Sprint("repos/o/r/issues/comments/", value.Obj(raw)["id"]) {
+						return value.Clone(raw), nil
+					}
+				}
+				return nil, github.ErrNotFound
+			}
 			if method == "GET" && strings.HasPrefix(path, "repos/o/r/issues/9/comments?") {
 				return value.Clone(f.comments), nil
 			}
@@ -764,5 +772,48 @@ func TestFeedbackFinalizersMixedParticipants(t *testing.T) {
 		if a["kind"] == "resolve-thread" || strings.Contains(value.String(a["body"]), "packaging") {
 			t.Fatal(a)
 		}
+	}
+}
+
+func TestFeedbackFinalizersReconcileDisposition(t *testing.T) {
+	if runParallelComponentProcess(t) {
+		return
+	}
+	f := newMetadataFeedbackFixture(t)
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	options["finalizers"] = value.List(options["finalizers"])[1:]
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 {
+		t.Fatal(status["error"], err, f.replies)
+	}
+	var path string
+	for _, op := range feedbackJournal(t, f) {
+		if value.Obj(op["request"])["kind"] == "reply-comment" {
+			path = value.String(op["operation"])
+		}
+	}
+	if path == "" {
+		t.Fatal("missing reply operation")
+	}
+	value.Obj(f.comments[1])["body"] = "Edited by the repository owner."
+	j, err := f.x.f.last.publicationJournal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation, err := j.ReviewRecovery(t.Context(), path, "inspect-reply", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = j.ReviewRecovery(t.Context(), path, "dispose-reply", value.Map{"decision": "no_replacement", "reason": "Owner clarified the answer in the existing reply.", "observation": observation["fingerprint"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err = f.x.f.run(&tasks.Continuation{Retry: true})
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.resolutions != 0 {
+		t.Fatal(status["error"], err, f.replies, f.resolutions)
+	}
+	raw, _ := json.Marshal(status["result"])
+	if !strings.Contains(string(raw), "no_replacement") {
+		t.Fatal("reconciliation missing from result")
 	}
 }

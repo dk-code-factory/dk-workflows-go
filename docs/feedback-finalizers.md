@@ -180,6 +180,15 @@ per decision. Resume that operation if interrupted. Reconciliation checks the
 linked answer is still present and reports the original historical receipt.
 Thread resolution still requires a live matching answer.
 
+Managed publication checks earlier verified sends for the same structured
+source before preparing an answer. A changed or unavailable reply blocks
+a repeat send even if a fresh assessment produced a different proof.
+For the original verified answer, resume the same workflow after recording
+the disposition. It rechecks the observation and any linked replacement.
+A reconciled decision contributes the operation and disposition references
+without creating a new reply receipt or resolving the thread. A changed
+source, stale assessment or missing replacement requires fresh inspection.
+
 ## Top-level conversation snapshots
 
 Run `dk-workflows feedback conversation --repository github.com/OWNER/REPO --pr https://github.com/OWNER/REPO/pull/NUMBER --input request.json`.
