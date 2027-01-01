@@ -76,7 +76,7 @@ Relay the Go result or blocker. Go owns routing, configuration, state, budgets, 
 		}
 		if name == "dk-ci-flakes" {
 			path := "skills/" + name + "/SKILL.md"
-			guidance := "Forward the requested mode in inputs.flakes: status for saved evidence, inspect for the current PR's exact failed attempt, or discover for authorized issue and attempt reads. Forward explicit issue numbers in inputs.flakes.issues. See ../../docs/ci-flakes.md for declaration and recovery details. Flake inspection and discovery never rerun a job.\n\n"
+			guidance := "Use inputs.flakes.mode registry for the PR base repository. Set action to discover for an explicitly requested history scan, status for offline pages, list or sync to refresh linked issues, or show with one exact target. Use targets to narrow discovery and offset and limit for paging. Set compact to false for original proof details. For a current PR failure use mode inspect. For issue declarations use mode discover with explicit issues. See ../../docs/ci-flakes.md. These actions grant no rerun permission.\n\n"
 			files[path] = []byte(strings.Replace(string(files[path]), "For a queued or running result,", guidance+"For a queued or running result,", 1))
 		}
 		if name == "dk-pr-publish" || name == "dk-pr-review-post" {

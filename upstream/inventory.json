@@ -3011,18 +3011,31 @@
       "acceptanceTests": [
         "internal/workflow.TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt",
         "internal/workflow.TestBundledCompatibility",
-        "internal/ci.TestNamedStepReports"
+        "internal/ci.TestNamedStepReports",
+        "internal/workflow.TestManagedFlakeRegistry",
+        "internal/workflow.TestDiscoveryListingEvidence",
+        "internal/workflow.TestFlakeHistory",
+        "internal/workflow.TestFlakeRegistryDiscovery",
+        "internal/workflow.TestPRFlakes",
+        "internal/workflow.TestCombinedCIExceptions",
+        "internal/ci.TestPRDiscoveryLimits",
+        "internal/plugin.TestCheckedInPluginIsCompleteAndMatchesGeneratedCatalog"
       ],
       "defaults": "codex/skills/dk-ci-flakes/config.json",
       "goImplementation": [
         "internal/workflow/flake_ci.go",
-        "internal/ci/test_reports.go"
+        "internal/ci/test_reports.go",
+        "internal/workflow/flake_entry.go",
+        "internal/workflow/flake_registry.go",
+        "internal/workflow/flake_history.go",
+        "internal/ci/registry_report.go",
+        "internal/plugin/bundle.go"
       ],
-      "issue": 263,
-      "scope": "Private saved status, exact current PR failure inspection, and explicit bounded discovery or refresh of issue-linked flakes. Unlinked Actions history remains.",
+      "issue": 566,
+      "scope": "Managed and standalone registry discovery with scoped limits and exact targets, compact offline paging, full linked issue refresh, per-test history and unlinked candidates. Declaration discovery and pinned PR inspection remain separate from rerun authorization.",
       "skill": "dk-workflows:dk-ci-flakes",
       "source_sha256": "114b012be17715b64ae918412d80e583cacda05c6be8619084991c084bded159",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

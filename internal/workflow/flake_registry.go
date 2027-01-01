@@ -196,3 +196,68 @@ func (c *flakeCollector) openFlakeIssues(ctx context.Context, limit int) ([]valu
 	}
 	return issues, true, nil
 }
+
+// registryAction shares the explicit CLI reader. Only a requested discovery
+// may enumerate Actions history. Declaration admission remains separate.
+func (r *Runtime) registryAction(ctx context.Context, request Request, raw value.Map) (Outcome, error) {
+	action := value.String(raw["action"])
+	compact, history := true, false
+	offset, limit := 0, 20
+	var targets []value.Map
+	for key, v := range raw {
+		switch key {
+		case "mode", "action":
+		case "compact", "history":
+			flag, ok := v.(bool)
+			if !ok {
+				return Outcome{}, errors.New("compact and history must be boolean")
+			}
+			if key == "compact" {
+				compact = flag
+			} else {
+				history = flag
+			}
+		case "offset", "limit":
+			n := value.Int(v)
+			if !value.Equal(n, v) || n < 0 {
+				return Outcome{}, errors.New("nonnegative integer paging parameters required")
+			}
+			if key == "offset" {
+				offset = n
+			} else {
+				limit = n
+			}
+		case "targets":
+			if action != "show" && action != "discover" || len(value.List(v)) == 0 {
+				return Outcome{}, errors.New("only show and discover accept nonempty targets")
+			}
+			for _, item := range value.List(v) {
+				targets = append(targets, value.Obj(item))
+			}
+		default:
+			return Outcome{}, fmt.Errorf("unsupported flake registry input %q", key)
+		}
+	}
+	if limit < 1 || limit > 100 || !compact && (raw["offset"] != nil || raw["limit"] != nil) {
+		return Outcome{}, errors.New("paging requires compact output and limit 1..100")
+	}
+	if history && (compact || action != "list" && action != "show") {
+		return Outcome{}, errors.New("history requires full list or show output")
+	}
+	if r.PR != "" {
+		if _, err := github.PRRepository(r.Repository, r.PR); err != nil {
+			return Outcome{}, err
+		}
+	}
+	report, err := r.RegistryReport(ctx, action, request.Invocation.Options, targets, history)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if compact {
+		report, err = ci.CompactFlakes(report, offset, limit)
+		if err != nil {
+			return Outcome{}, err
+		}
+	}
+	return complete(request, value.Map{"registry": report, "authority": false}), nil
+}
