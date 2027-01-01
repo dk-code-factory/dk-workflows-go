@@ -125,3 +125,30 @@ A successful thread reply changes the discussion. Refresh before any
 remaining delivery. Resume the original run after an uncertain response
 so the journal can reconcile the exact effect and return its operation
 path. An unresolved effect blocks further dispatch.
+
+### Service merge gates
+
+Polled PR jobs run automatic delivery after a successful top-level plan.
+The saved owning workflow must enable `permissions.merge_pr.enabled`.
+With `repository_default` the controller uses the saved workflow method,
+subject to repository support. An explicit operator method must agree.
+The bundled automatic workflow supports merge and squash. Explicit requests
+can also select rebase. Rebase recovery checks a linear chain of at most 250
+commits, the original target and the exact synthetic merge tree.
+
+The service refreshes [active branch rules](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch),
+classic protection, current reviews, contributor permissions, unresolved
+threads, the target CODEOWNERS file and CI attempts. Owner mode requires
+a current independent approval from a global individual owner. More complex
+ownership rules block that route. Repository rules mode retains required
+approvals and GitHub enforcement. Incoming approval requires both service
+and review workflow grants. The App never supplies its own owner approval.
+
+PR head checks must pass. Checks on the synthetic merge are assessed
+separately. The service uses the [GitHub merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
+when configured with the authorized method. The journal binds enqueue
+to the exact head and native queue entry. Queue progress reports merge
+group checks separately. Enqueue alone never establishes a completed merge.
+A missing or replaced entry requires reconciliation. Automatic re-enqueue
+of the same revision is blocked. Ordinary service merges also stop on
+release branches and release-sensitive C++ and C# version changes.

@@ -8,13 +8,14 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/servicepolicy"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
 const mergeStateQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){url headRefOid baseRefOid mergeStateStatus reviewDecision}}}`
 
 func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull github.Pull) (value.Map, error) {
-	if request["authorize_merge"] != true || request["method"] != "merge" && request["method"] != "squash" {
+	if request["authorize_merge"] != true || request["method"] != "merge" && request["method"] != "squash" && request["method"] != "rebase" {
 		return nil, errors.New("merge requires separate explicit authorization and a supported method")
 	}
 	if pull.Draft {
@@ -30,6 +31,9 @@ func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull
 	if request["method"] == "squash" {
 		setting = "allow_squash_merge"
 	}
+	if request["method"] == "rebase" {
+		setting = "allow_rebase_merge"
+	}
 	if value.Obj(repo["permissions"])["push"] != true || repo[setting] != true {
 		return nil, errors.New("current write permission and repository support for the selected merge method are required")
 	}
@@ -42,7 +46,16 @@ func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull
 		return nil, err
 	}
 	m := value.Obj(raw)
-	if m["draft"] != false || value.Obj(m["head"])["sha"] != pull.Head || value.Obj(m["base"])["sha"] != pull.Base || m["mergeable"] != true || m["mergeable_state"] != "clean" {
+	_, service := servicepolicy.Bound(ctx)
+	var details value.Map
+	if service || request["method"] == "rebase" {
+		details, err = github.MergeStatus(ctx, p.API, pull)
+		if err != nil {
+			return nil, err
+		}
+	}
+	queued := service && details["mergeQueue"] != nil
+	if m["draft"] != false || value.Obj(m["head"])["sha"] != pull.Head || value.Obj(m["base"])["sha"] != pull.Base || m["mergeable"] != true || m["mergeable_state"] != "clean" && !(queued && m["mergeable_state"] == "blocked") {
 		return nil, errors.New("GitHub has not reported a clean mergeable state on this PR head and base")
 	}
 	owner, repositoryName, _ := strings.Cut(pull.Repository, "/")
@@ -53,7 +66,7 @@ func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull
 	response := value.Obj(raw)
 	status := value.Obj(value.Obj(value.Obj(response["data"])["repository"])["pullRequest"])
 	decision, present := status["reviewDecision"]
-	if response["errors"] != nil && !value.Equal(response["errors"], []any{}) || !strings.EqualFold(value.String(status["url"]), pull.URL) || status["headRefOid"] != pull.Head || status["baseRefOid"] != pull.BaseTip || status["mergeStateStatus"] != "CLEAN" || !present || decision != nil && decision != "" && decision != "APPROVED" {
+	if response["errors"] != nil && !value.Equal(response["errors"], []any{}) || !strings.EqualFold(value.String(status["url"]), pull.URL) || status["headRefOid"] != pull.Head || status["baseRefOid"] != pull.BaseTip || status["mergeStateStatus"] != "CLEAN" && !(queued && status["mergeStateStatus"] == "BLOCKED") || !present || decision != nil && decision != "" && decision != "APPROVED" {
 		return nil, errors.New("GitHub has not verified current review and merge prerequisites")
 	}
 	snapshot, err := github.RoundSnapshot(ctx, p.API, pull)
@@ -95,6 +108,26 @@ func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull
 	if err != nil {
 		return nil, err
 	}
+	var extra value.Map
+	if service {
+		if details["reviewDecision"] != decision || details["mergeStateStatus"] != status["mergeStateStatus"] {
+			return nil, errors.New("GitHub merge status changed")
+		}
+		extra, err = p.serviceMergeProof(ctx, pull, details, actor, request)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if request["method"] == "rebase" {
+		_, tree, err := syntheticRevision(pull, details)
+		if err != nil || value.Int(m["commits"]) < 1 || value.Int(m["commits"]) > 250 {
+			return nil, errors.New("rebase lacks synthetic merge and bounded commit count")
+		}
+		if extra == nil {
+			extra = value.Map{}
+		}
+		extra["tree"], extra["commits"] = tree, m["commits"]
+	}
 	fresh, err := p.currentPull(ctx, pull.URL)
 	if err != nil {
 		return nil, err
@@ -102,7 +135,11 @@ func (p GitHubPublisher) mergeProof(ctx context.Context, request value.Map, pull
 	if err := (github.LifecyclePin{Pull: pull}).Check(github.LifecyclePin{Pull: fresh}, true, true, true); err != nil || pull.AuthorID <= 0 || fresh.AuthorID != pull.AuthorID || fresh.Title != pull.Title || fresh.Body != pull.Body {
 		return nil, errors.Join(err, errors.New("PR changed while checking merge readiness"))
 	}
-	return value.Map{"actor_id": actor["id"], "author_id": pull.AuthorID, "review_decision": decision, "checks": mergeChecksDigest(checks, workflows, value.List(snapshot["required_checks"]))}, nil
+	proof := value.Map{"actor_id": actor["id"], "author_id": pull.AuthorID, "review_decision": decision, "checks": mergeChecksDigest(checks, workflows, value.List(snapshot["required_checks"]))}
+	if extra != nil {
+		proof["service"] = extra
+	}
+	return proof, nil
 }
 
 func mergeChecksDigest(checks, workflows, required []any) string {
@@ -152,7 +189,11 @@ func (p GitHubPublisher) mergedEffect(ctx context.Context, request, expected val
 	for _, parent := range parents {
 		actual = append(actual, value.Obj(parent)["sha"])
 	}
-	if object["sha"] != commit || !value.Equal(actual, wanted) {
+	if request["method"] == "rebase" && object["sha"] == commit {
+		if err := p.verifyRebase(ctx, root, target, object, value.Obj(proof["service"])); err != nil {
+			return nil, err
+		}
+	} else if object["sha"] != commit || !value.Equal(actual, wanted) {
 		return nil, errors.New("merge commit parents do not match the reviewed target and method; do not resend")
 	}
 	raw, err = p.API.Call(ctx, "GET", root+"/git/ref/heads/"+url.PathEscape(value.String(pin["base_ref"])), nil)

@@ -40,6 +40,7 @@ type Runtime struct {
 
 func (r *Runtime) Bind() {
 	r.Engine.FixPlan = r.fixPlan
+	r.Engine.serviceDelivery = r.serviceDelivery
 	r.Engine.Finalize = r.selectedFinalizer
 
 	r.Engine.Workspace = r.Workspace
