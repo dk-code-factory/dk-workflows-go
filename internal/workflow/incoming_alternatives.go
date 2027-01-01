@@ -140,16 +140,13 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 	if err != nil {
 		return Outcome{}, err
 	}
-	local := value.Map{}
-	overrides := value.Obj(owner.Options["alternatives"])
-	if v, ok := overrides["scoring"]; ok {
-		local["scoring"] = v
+	var overrides []value.Map
+	if request.Invocation.Skill == provider && len(request.Invocation.Options) > 0 {
+		overrides = append(overrides, request.Invocation.Options)
 	}
-	if v, ok := overrides["auto_pick"]; ok {
-		local["selection"] = v
-	}
-	if request.Invocation.Skill == provider {
-		local = value.Merge(local, request.Invocation.Options)
+	local, err := config.AssessmentOptions(provider, owner.Options, overrides...)
+	if err != nil {
+		return Outcome{}, err
 	}
 	settings, err := r.Engine.Config.Effective(provider, r.Repository, r.Engine.Upstream, local)
 	if err != nil {
@@ -242,14 +239,14 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 		if manual != "" && stage != "assessment" {
 			value.Obj(d["inputs"])["alternatives_request"] = manual
 		}
-		behavior, err := r.Engine.Config.Behavior(provider, stage, r.Repository, r.Engine.Upstream, request.Invocation.Behavior, request.Invocation.Options)
+		behavior, err := r.Engine.Config.Behavior(provider, stage, r.Repository, r.Engine.Upstream, request.Invocation.Behavior, local)
 		if err != nil {
 			return Outcome{}, err
 		}
 		child := ciChild(request, task, "reviewer", behavior.Prompt+"\nReturn complete, findings, evidence, checklist and "+incomingOutputs[stage]+" Do not edit, coordinate or publish.\n"+request.Invocation.Instructions, value.Map{})
 		child.assessedTask = item
 		child.assessedCheck = check
-		child = child.withControllerEvidence("review_context", value.Map{"prior": prior, "decision": item["decision"], "pr": metadata, "feedback": feedback.Report, "instructions": owner.Instructions, "stage": stage, "behavior": behavior.Fingerprint, "policy": settings.Options})
+		child = child.withControllerEvidence("review_context", value.Map{"prior": prior, "decision": item["decision"], "pr": metadata, "feedback": feedback.Report, "instructions": owner.Instructions, "stage": stage, "behavior": behavior.Fingerprint, "policy": config.AssessmentPolicy(stage, settings.Options)})
 		out, err := r.Engine.execute(ctx, child, []string{consumer, provider})
 		if err != nil || !outcomeSatisfied(out) || len(out.NativeEvidence) == 0 {
 			return out, errors.Join(err, fmt.Errorf("dk-pr-alternatives %s lacks accepted native evidence", stage))

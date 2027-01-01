@@ -112,3 +112,28 @@ func TestGatePreservesSettledChoicesAcrossSelectionModes(t *testing.T) {
 		}
 	}
 }
+
+func TestPersistedMixedRubrics(t *testing.T) {
+	t.Parallel()
+	report := featureAssessment()
+	report["work_type"] = "mixed"
+	first := value.Obj(value.List(report["rubrics"])[0])
+	second := value.Merge(first, value.Map{"id": "fix", "work_type": "small_fix", "scope": "compatibility"})
+	report["rubrics"] = []any{first, second}
+	if got, err := AssessedRubric(report, "fix"); err != nil || got["scope"] != "compatibility" {
+		t.Fatal(got, err)
+	}
+	if _, err := AssessedRubric(report, "unknown"); err == nil {
+		t.Fatal("accepted missing scope")
+	}
+	for _, field := range []string{"weights", "anchors"} {
+		comparison := value.Map{"target_revision": "head", "rubric": "api", field: value.Map{"other": 100}}
+		if _, err := AssessedComparison(comparison, report, "api", "head", true); err == nil || err.Error() != "comparison cannot replace persisted rubric" {
+			t.Fatal(field, err)
+		}
+	}
+	second["id"] = "api"
+	if _, err := AssessedRubric(report, "api"); err == nil {
+		t.Fatal("duplicate rubric")
+	}
+}

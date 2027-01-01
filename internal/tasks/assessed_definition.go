@@ -45,39 +45,25 @@ func (s *Store) assessedDefinition(ctx context.Context, loader config.Loader, re
 	if value.Obj(workflow.Options["alternatives"])["enabled"] != true {
 		return errors.New("alternatives disabled")
 	}
-	local := value.Map{}
-	old := value.Obj(options["alternatives"])
-	if v, ok := old["scoring"]; ok {
-		local["scoring"] = v
-	}
-	if v, ok := old["auto_pick"]; ok {
-		local["selection"] = v
-	}
+	var overrides []value.Map
 	for _, name := range []string{"policy_options", "alternatives_options"} {
 		if raw, ok := item[name]; ok {
 			override := value.Obj(raw)
 			if override == nil {
 				return errors.New("invalid alternatives options")
 			}
-			if err := config.ValidateOptions(provider, override); err != nil {
-				return err
-			}
-			local = value.Merge(local, override)
+			overrides = append(overrides, override)
 		}
+	}
+	local, err := config.AssessmentOptions(provider, options, overrides...)
+	if err != nil {
+		return err
 	}
 	resolved, err := loader.Effective(provider, repo, upstream, local)
 	if err != nil {
 		return err
 	}
-	policy := value.Map{}
-	switch stage {
-	case "assessment", "inventory", "comparison":
-		for _, field := range []string{"assessment_prompt", "evaluation_prompt", "scoring"} {
-			policy[field] = resolved.Options[field]
-		}
-	case "selection":
-		policy["selection"] = resolved.Options["selection"]
-	}
+	policy := config.AssessmentPolicy(stage, resolved.Options)
 	assignedOwner := owner
 	if stage == "assessment" {
 		assignedOwner = "assessment-controller"
