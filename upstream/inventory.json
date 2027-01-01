@@ -138,7 +138,8 @@
         "internal/tasks.TestAssessedIdentity",
         "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
         "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart",
-        "internal/alternatives.TestReconcileRejection"
+        "internal/alternatives.TestReconcileRejection",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "goImplementation": [
         "internal/alternatives/assessment.go",
@@ -149,12 +150,13 @@
         "internal/alternatives/controller.go",
         "internal/workflow/develop.go",
         "internal/plugin/develop.go",
-        "internal/alternatives/rejection.go"
+        "internal/alternatives/rejection.go",
+        "internal/workflow/incoming_alternatives.go"
       ],
-      "issue": 510,
+      "issue": 512,
       "kind": "runtime",
       "path": "runtime/assessment_alternatives.py",
-      "scope": "Managed assessment, inventory, scoped comparisons, selections and answers, interactions, alignment and verification validate historical dependencies and targets. Review and fix consume initial design evidence. Inventory refresh preserves unchanged decisions. Verified review operations reconcile live rejections, requiring current alignment for explicit requests. Standalone manual planning still needs live alignment checks.",
+      "scope": "Managed assessment, inventory, scoped decisions, interactions, alignment and verification validate historical dependencies and pinned targets. Direct requests compare live body and head before handoff. Standalone enablement, analysis-only mode, post_review policy and reconciliation of verified reviews are checked. Operation-backed ordinary task admission remains to be verified.",
       "source_sha256": "fb2ad5b3bc18f1e6b52bb0a704258c9ec18b5ef275339c2071f8bb9eea064c0d",
       "status": "partial",
       "symbols": [

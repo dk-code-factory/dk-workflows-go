@@ -392,6 +392,30 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 		if err != nil || refreshed["outcome"] != "planned" || len(value.List(refreshed["governing_evidence"])) != 8 {
 			t.Fatal(refreshed, err)
 		}
+		for _, mode := range []string{"current", "head", "body", "disabled"} {
+			api := rejectionReader(func(path string) (any, error) {
+				if mode == "disabled" {
+					t.Fatal("disabled plan read PR")
+				}
+				if strings.Contains(path, "/git/ref/") {
+					return value.Map{"object": value.Map{"sha": pin}}, nil
+				}
+				head, body := pin, "body"
+				if mode == "head" {
+					head = strings.Repeat("b", 40)
+				}
+				if mode == "body" {
+					body = "new body"
+				}
+				return value.Map{"number": 7, "html_url": s.Subject["pr"], "body": body, "user": value.Map{"id": 9}, "head": value.Map{"sha": head}, "base": value.Map{"sha": pin, "ref": "main", "repo": value.Map{"full_name": "owner/repo"}}}, nil
+			})
+			options := value.Map{"alternatives": value.Map{"enabled": mode != "disabled"}}
+			got, err := CheckedAssessedPlan(ctx, s, reviewOwner, direct, options, false, api)
+			want := map[string]string{"current": "planned", "head": "alignment_blocked", "body": "alignment_blocked", "disabled": "disabled"}[mode]
+			if err != nil || got["outcome"] != want || got["release_reviewers"] != (mode == "disabled" || mode == "current") {
+				t.Fatal(mode, got, err)
+			}
+		}
 		m, err := s.Read()
 		if err != nil {
 			t.Fatal(err)

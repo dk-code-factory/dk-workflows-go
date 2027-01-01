@@ -427,6 +427,15 @@ dk-workflows task assessed-plan --repository "$repo" --pr "$pr" \
   --input "$original_request"
 ```
 
+Once the explicit request has reached alignment, planning reads the live
+PR through GitHub. A changed head or body returns `alignment_blocked`.
+A saved alignment remains historical context when inspecting without
+`--input`. The consumer's effective settings, including any `--options`
+file, control whether assessment is enabled. Use `--analysis-only` to
+withhold the proposed rejection even when `permissions.post_review` is
+enabled. With either restriction, a confirmed mismatch returns
+`publication_blocked`. Planning never posts a review.
+
 The plan keeps the shared purpose assessment and starts a fresh inventory.
 Prepare the returned descriptor in a new cycle. Verify the supplied paths
 and Git revisions before starting it. The same request resumes its next
