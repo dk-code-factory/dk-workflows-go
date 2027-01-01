@@ -1,0 +1,91 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+const configurationCancellation = "go_configuration_cancellation"
+
+// ConfigurationControl addresses only retained interactive configuration
+// requests. Resumption checks the binding under the normal scheduler lock.
+func (m *Manager) ConfigurationControl(ctx context.Context, id, dir, pr, action string, answer policies.Answer, reason string) (value.Map, error) {
+	if !runID.MatchString(id) {
+		return nil, errors.New("invalid configuration workflow ID")
+	}
+	binding := configurationBinding{directory: dir, pr: pr}
+	if action == "resume" {
+		return m.resume(ctx, id, tasks.Continuation{Retry: true}, &binding)
+	}
+	path := filepath.Join(m.root, id)
+	if action != "status" {
+		unlock, err := storage.TryLockExisting(filepath.Join(path, ".lock"))
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
+	raw, err := os.ReadFile(filepath.Join(path, "run.json"))
+	if err != nil {
+		return nil, err
+	}
+	var r record
+	if decodeRecord(raw, &r) != nil || r.Schema != 1 || r.ID != id || !validState(r.State) {
+		return nil, errors.New("invalid configuration workflow")
+	}
+	if err = binding.matches(r); err != nil {
+		return nil, err
+	}
+	switch action {
+	case "status":
+		return m.StatusContext(ctx, id)
+	case "answer":
+		if !strings.HasPrefix(answer.Question, "configuration-") {
+			return nil, errors.New("configuration question required")
+		}
+		return m.answerConfiguration(ctx, id, answer)
+	case "cancel":
+		if !value.Text(reason) || len(reason) > 4096 || r.State != "blocked" && r.State != "canceled" {
+			return nil, errors.New("cancellation requires a blocked request and reason")
+		}
+		w, err := tasks.OpenWorkflow(m.locations, id, r.Input.Directory)
+		if err != nil {
+			return nil, err
+		}
+		err = w.PolicyControl(ctx, func(state value.Map) error {
+			if value.Obj(state["go_plugin_admission"])["input_digest"] != value.MustDigest(r.Input) {
+				return errors.New("configuration admission changed")
+			}
+			if state["state"] == "canceled" && state[configurationCancellation] == reason {
+				return nil
+			}
+			if r.State != "blocked" || state["state"] != "blocked" || state[configurationCancellation] != nil {
+				return errors.New("configuration request already advanced")
+			}
+			state[configurationCancellation] = reason
+			state["state"] = "canceled"
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if r.State != "canceled" {
+			r.State, r.Error, r.Updated = "canceled", reason, time.Now().UTC()
+			if err = storage.Write(filepath.Join(path, "run.json"), r); err != nil {
+				return nil, err
+			}
+		}
+		return m.policyPublic(ctx, r, true)
+	default:
+		return nil, errors.New("unknown configuration control")
+	}
+}

@@ -173,7 +173,7 @@ func (m *Manager) ApplyConfiguration(ctx context.Context, id, directory, pr stri
 }
 
 // verify runs under the same run lock as the transition to queued.
-func (b *configurationBinding) verify(ctx context.Context, loc storage.Locations, r record) error {
+func (b *configurationBinding) matches(r record) error {
 	if r.Lifecycle != 1 || r.ServicePolicy != "" || r.Input.Skill != "dk-workflows:dk-config" || r.Input.Inputs["action"] != "request" || r.Input.PR != b.pr {
 		return errors.New("expected an interactive configuration request for this PR context")
 	}
@@ -184,6 +184,15 @@ func (b *configurationBinding) verify(ctx context.Context, loc storage.Locations
 	original, err := os.Stat(r.Input.Directory)
 	if err != nil || !os.SameFile(checkout, original) {
 		return errors.New("configuration checkout changed")
+	}
+	return nil
+}
+func (b *configurationBinding) verify(ctx context.Context, loc storage.Locations, r record) error {
+	if err := b.matches(r); err != nil {
+		return err
+	}
+	if b.admission == nil {
+		return nil
 	}
 	repo, upstream, err := github.RepositoryContext(ctx, r.Input.Directory, "", b.pr, "")
 	if err != nil {

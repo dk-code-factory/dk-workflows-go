@@ -1102,6 +1102,16 @@ func (m *Manager) resume(ctx context.Context, id string, continuation tasks.Cont
 	if err != nil {
 		return nil, err
 	}
+	if r.Input.Skill == "dk-workflows:dk-config" && r.Input.Inputs["action"] == "request" {
+		if err = control.InspectPolicies(ctx, func(state value.Map) error {
+			if state[configurationCancellation] != nil {
+				return errors.New("configuration request was canceled")
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
 	if r.PolicyVersion == 1 {
 		if _, err := m.retainedPolicies(ctx, r); err != nil {
 			return nil, err

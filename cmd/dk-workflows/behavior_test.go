@@ -153,3 +153,18 @@ func TestConfigHistoryCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigRequestCommands(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	path := filepath.Join(t.TempDir(), "ask.txt")
+	if err := os.WriteFile(path, []byte{0xff}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"start", "--ask-file", path}, {"start", "--input", path}, {"answer", "--request-id", "missing", "--input", path}, {"resume"}, {"cancel", "--reason", "stop"}, {"status", "--request-id", "../foreign"}} {
+		var out bytes.Buffer
+		if err := command(t.Context(), append([]string{"config", "request"}, args...), &out, io.Discard, loc); err == nil || out.Len() != 0 {
+			t.Fatal(args, err, out.String())
+		}
+	}
+}
