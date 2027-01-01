@@ -138,6 +138,7 @@ type Request struct {
 	integrationOwn            []integrationUse
 }
 type Outcome struct {
+	proseEdit             value.Map // Only set after independent verification by the selected finalizer.
 	reconciledDecisions   value.Map
 	incomingProof         *incomingProof
 	ID                    string           `json:"id"`
@@ -1350,6 +1351,16 @@ func (e *Engine) groupsForRole(ctx context.Context, parent Request, groups [][]c
 			}
 		}
 		groupErrors = append(groupErrors, errs...)
+		// The editor and verifier completed. Pause subsequent finalizers
+		// until the owning fix cycle commits, publishes and rechecks the source.
+		if parent.selectedFinalizer {
+			for n := range outcomes {
+				if verifiedProseEdit(outcomes[n]).ID != "" {
+					all[len(all)-len(outcomes)+n].awaitingPublication = true
+					return all, errors.Join(ci.ErrImplementationRound, errors.Join(groupErrors...))
+				}
+			}
+		}
 		if len(errs) > 0 && !scoped {
 			return all, errors.Join(groupErrors...)
 		}

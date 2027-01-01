@@ -340,7 +340,11 @@ func (r *Runtime) fixPlan(ctx context.Context, request Request, round func(conte
 		}
 		publishCandidate := fixAwaitingPublication(out) || before != after && (managedReadiness || ciMode && len(fixFindings(out)) > 0)
 		if publishCandidate && (ciMode || !failedSelectedFixValidation(out)) {
-			if implementation := selectedFixImplementation(out); implementation.ID != "" && (ciMode || managedReadiness) {
+			implementation := selectedFixImplementation(out)
+			if prose := verifiedProseEdit(out); prose.ID != "" {
+				implementation = prose
+			}
+			if implementation.ID != "" && (ciMode || managedReadiness) {
 				_, paths, err := r.Workspace.CommitChanges(ctx)
 				if err != nil {
 					return out, err
@@ -582,6 +586,9 @@ func (r *Runtime) publishSelectedFixImplementation(ctx context.Context, request 
 		return err
 	}
 	fields := value.Map{"implementation": out.NativeEvidence, "implementation_task": out.ID, "publication_only": true}
+	if out.proseEdit != nil {
+		fields["prose_edit"] = out.proseEdit
+	}
 	if err = updateFixRepair(ctx, request, record, fields); err != nil {
 		return err
 	}
@@ -623,6 +630,11 @@ func (r *Runtime) finishFixImplementation(ctx context.Context, request Request, 
 	}
 	if plan.ID == "" || plan.After.Head == pin.Pull.Head && !value.Text(record["operation"]) {
 		return errors.New("confirmed finding repair produced no new owned commit")
+	}
+	if edit := value.Obj(record["prose_edit"]); edit != nil {
+		if err := r.verifyProseCommit(ctx, edit, record, pin.Pull, plan.After.Head); err != nil {
+			return err
+		}
 	}
 	if localProof != nil {
 		if err = r.requireLocalFixPublication(ctx, request, plan.After.Head, localProof); err != nil {

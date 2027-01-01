@@ -3019,7 +3019,8 @@
         "internal/workflow.TestBundledCompatibility",
         "internal/tasks.TestProseOutputScope",
         "internal/workflow.TestProseFinalizerPatch",
-        "internal/workflow.TestFeedbackFinalizersProseNoOp"
+        "internal/workflow.TestFeedbackFinalizersProseNoOp",
+        "internal/workflow.TestFeedbackFinalizersProseEdit"
       ],
       "defaults": "codex/skills/dk-asd-ste100/config.json",
       "goImplementation": [
@@ -3028,10 +3029,12 @@
         "internal/tasks/definitions.go",
         "internal/workflow/prose_finalizer.go",
         "internal/workflow/feedback_finalizers.go",
-        "internal/workflow/sdk_worker.go"
+        "internal/workflow/sdk_worker.go",
+        "internal/workflow/implementation_effects.go",
+        "internal/workflow/fix_cycles.go"
       ],
-      "issue": 608,
-      "scope": "Managed task full/delta handoffs, candidate path and output tree checks, revisioned recovery, selected fix finalizer scoped patch delivery and independently verified no-ops. Managed edit and delta continuation remain.",
+      "issue": 610,
+      "scope": "Managed task full/delta handoffs, scoped native patches, independently verified edits and no-ops, authorized commit and publication with recovery after push. Later changes still require managed delta selection.",
       "skill": "dk-workflows:dk-asd-ste100",
       "source_sha256": "b811d3d5deb925c92ab71409a12a15e29f2045c9043df9d3d76fd9fddfa59f0b",
       "status": "partial"
@@ -3275,7 +3278,8 @@
         "internal/workflow.TestBundledCompatibility",
         "internal/tasks.TestProseOutputScope",
         "internal/workflow.TestProseFinalizerPatch",
-        "internal/workflow.TestFeedbackFinalizersProseNoOp"
+        "internal/workflow.TestFeedbackFinalizersProseNoOp",
+        "internal/workflow.TestFeedbackFinalizersProseEdit"
       ],
       "defaults": "codex/skills/dk-plain-english/config.json",
       "goImplementation": [
@@ -3284,10 +3288,12 @@
         "internal/tasks/definitions.go",
         "internal/workflow/prose_finalizer.go",
         "internal/workflow/feedback_finalizers.go",
-        "internal/workflow/sdk_worker.go"
+        "internal/workflow/sdk_worker.go",
+        "internal/workflow/implementation_effects.go",
+        "internal/workflow/fix_cycles.go"
       ],
-      "issue": 608,
-      "scope": "Managed task full/delta handoffs, candidate path and output tree checks, revisioned recovery, selected fix finalizer scoped patch delivery and independently verified no-ops. Managed edit and delta continuation remain.",
+      "issue": 610,
+      "scope": "Managed task full/delta handoffs, scoped native patches, independently verified edits and no-ops, authorized commit and publication with recovery after push. Later changes still require managed delta selection.",
       "skill": "dk-workflows:dk-plain-english",
       "source_sha256": "5123a5179f547aca1a922affcc1e46a1ced6ca3d3fd83cfdbaddd97484ca8869",
       "status": "partial"
