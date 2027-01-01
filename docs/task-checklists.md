@@ -646,3 +646,11 @@ journal file. With `--analysis-only` or without permission to post reviews,
 a mismatch on the current head returns `publication_blocked`. After a new
 commit, the verified initial rejection can provide context for ordinary
 review. The gate does not post feedback or authorize an edit.
+
+When `task prepare` returns `action: invoke` for a selection, read
+`alternatives_scores` beside the assignment. It contains the original
+weights and each option's ID, total, feasibility and material doubts.
+Assessed selections include `can_prompt`. Whole-problem selections
+include the scoring profile. The controller recomputes this information
+for the invocation. It is absent from stored assignments, reuse responses
+and unresolved claims.
