@@ -27,6 +27,9 @@ func (s *IntegrationStatus) Error() string {
 // ReadIntegration is a bounded version of the native gh read used for connector
 // preflight. The caller constructs the read route from a typed source identity.
 func (c CLI) ReadIntegration(ctx context.Context, path string) (any, error) {
+	return retryRead(ctx, func(call context.Context) (any, error) { return c.integrationAttempt(call, path) })
+}
+func (c CLI) integrationAttempt(ctx context.Context, path string) (any, error) {
 	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.ContainsAny(path, "\x00\r\n") || strings.HasPrefix(path, "-") {
 		return nil, errors.New("invalid GitHub read route")
 	}
@@ -43,6 +46,8 @@ func (c CLI) ReadIntegration(ctx context.Context, path string) (any, error) {
 	}
 	cmd.Env = env
 	cmd.Dir, cmd.Stdout = c.Directory, out
+	stderr := &nativeAPIOutput{limit: nativeAPIDisplayBytes}
+	cmd.Stderr = stderr
 	err := cmd.Run()
 	if out.count > int64(out.limit) {
 		return nil, errors.New("GitHub integration response exceeds bound")
@@ -54,6 +59,9 @@ func (c CLI) ReadIntegration(ctx context.Context, path string) (any, error) {
 		head, body, ok = bytes.Cut(out.prefix, []byte("\n\n"))
 	}
 	if !ok {
+		if err != nil {
+			return nil, readFailure(&IntegrationStatus{}, stderr)
+		}
 		return nil, &IntegrationStatus{}
 	}
 	line, headers, _ := strings.Cut(string(head), "\n")
@@ -69,7 +77,11 @@ func (c CLI) ReadIntegration(ctx context.Context, path string) (any, error) {
 		lower := strings.ToLower(strings.ReplaceAll(headers, "\r", ""))
 		limited := code == 429 || strings.Contains(lower, "x-ratelimit-remaining: 0\n") ||
 			strings.HasSuffix(lower, "x-ratelimit-remaining: 0") || strings.Contains("\n"+lower, "\nretry-after:")
-		return nil, &IntegrationStatus{Code: code, RateLimited: limited}
+		failure := &IntegrationStatus{Code: code, RateLimited: limited}
+		if code >= 500 && code < 600 && !limited && !permanent.Match(stderr.prefix) {
+			return nil, &transientRead{failure}
+		}
+		return nil, failure
 	}
 	return value.Decode(body)
 }

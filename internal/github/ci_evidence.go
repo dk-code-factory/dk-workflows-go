@@ -32,6 +32,17 @@ type CIJobLogTail struct {
 }
 
 func (c CLI) CIResource(ctx context.Context, path string, limit int) ([]byte, bool, error) {
+	type response struct {
+		data      []byte
+		truncated bool
+	}
+	result, err := retryRead(ctx, func(call context.Context) (response, error) {
+		data, truncated, e := c.resourceAttempt(call, path, limit)
+		return response{data, truncated}, e
+	})
+	return result.data, result.truncated, err
+}
+func (c CLI) resourceAttempt(ctx context.Context, path string, limit int) ([]byte, bool, error) {
 	read, cancel := context.WithCancel(ctx)
 	defer cancel()
 	out := &nativeAPIOutput{limit: limit, stop: cancel}
@@ -53,11 +64,13 @@ func (c CLI) CIJobLogTail(ctx context.Context, path string, limit int) (CIJobLog
 	if !strings.HasPrefix(path, "repos/") || !strings.Contains(path, "/actions/jobs/") || !strings.HasSuffix(path, "/logs") {
 		return CIJobLogTail{}, errors.New("CI log tail requires a named job log")
 	}
-	out := &ciLogTailOutput{nativeAPIOutput: nativeAPIOutput{digest: sha256.New()}, limit: limit}
-	if err := c.readCIResource(ctx, path, limit, out); err != nil {
-		return CIJobLogTail{}, err
-	}
-	return CIJobLogTail{Bytes: out.tail, Total: out.count, SHA256: hex.EncodeToString(out.digest.Sum(nil))}, nil
+	return retryRead(ctx, func(ctx context.Context) (CIJobLogTail, error) {
+		out := &ciLogTailOutput{nativeAPIOutput: nativeAPIOutput{digest: sha256.New()}, limit: limit}
+		if err := c.readCIResource(ctx, path, limit, out); err != nil {
+			return CIJobLogTail{}, err
+		}
+		return CIJobLogTail{Bytes: out.tail, Total: out.count, SHA256: hex.EncodeToString(out.digest.Sum(nil))}, nil
+	})
 }
 
 type ciLogTailOutput struct {
@@ -81,7 +94,7 @@ func (out *ciLogTailOutput) Write(data []byte) (int, error) {
 }
 
 func (c CLI) readCIResource(ctx context.Context, path string, limit int, out io.Writer) error {
-	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.ContainsAny(path, "\x00\r\n") || limit < 1 || limit > 1<<20 {
+	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.HasPrefix(path, "-") || strings.ContainsAny(path, "\x00\r\n") || limit < 1 || limit > 1<<20 {
 		return errors.New("invalid bounded CI resource")
 	}
 	cmd := exec.CommandContext(ctx, "gh", "api", "--hostname", c.Host, path)
@@ -94,10 +107,12 @@ func (c CLI) readCIResource(ctx context.Context, path string, limit int, out io.
 	}
 	cmd.Env = env
 	cmd.Dir = c.Directory
+	stderr := &nativeAPIOutput{limit: nativeAPIDisplayBytes}
+	cmd.Stderr = stderr
 	cmd.Stdout = out
 	err := cmd.Run()
 	if err != nil {
-		return fmt.Errorf("CI resource unavailable: %w", err)
+		return fmt.Errorf("CI resource unavailable: %w", readFailure(err, stderr))
 	}
 	return nil
 }

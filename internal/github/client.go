@@ -28,6 +28,9 @@ type API interface {
 type CLI struct{ Host, Directory string }
 
 func (c CLI) Call(ctx context.Context, method, path string, body value.Map) (any, error) {
+	if retryableRead(method, path, body) {
+		return retryRead(ctx, func(call context.Context) (any, error) { return c.call(call, method, path, body, nil) })
+	}
 	return c.call(ctx, method, path, body, nil)
 }
 
@@ -40,7 +43,7 @@ func (c CLI) CallRecorded(ctx context.Context, method, path string, body value.M
 	return c.call(ctx, method, path, body, retain)
 }
 func (c CLI) call(ctx context.Context, method, path string, body value.Map, retain func(value.Map) error) (any, error) {
-	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.ContainsAny(path, "\x00\r\n") {
+	if c.Host == "" || strings.ContainsAny(c.Host, "/\x00\r\n") || strings.HasPrefix(path, "-") || strings.ContainsAny(path, "\x00\r\n") {
 		return nil, errors.New("invalid GitHub host or API path")
 	}
 	env, bot, err := c.appEnvironment(ctx, method, path)
@@ -66,6 +69,12 @@ func (c CLI) call(ctx context.Context, method, path string, body value.Map, reta
 		}
 		args = append(args, "--input", "-")
 	}
+	bounded := retain == nil && retryableRead(method, path, body)
+	var stop context.CancelFunc
+	if bounded {
+		ctx, stop = context.WithCancel(ctx)
+		defer stop()
+	}
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = c.Directory
 	cmd.Env = env
@@ -73,7 +82,19 @@ func (c CLI) call(ctx context.Context, method, path string, body value.Map, reta
 	start := time.Now().UTC().Format(time.RFC3339Nano)
 	var output []byte
 	var stdout, stderr *nativeAPIOutput
-	if retain == nil {
+	if bounded {
+		stdout = &nativeAPIOutput{limit: 16 << 20, stop: stop}
+		stderr = &nativeAPIOutput{limit: nativeAPIDisplayBytes}
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		e = cmd.Run()
+		if stdout.count > int64(stdout.limit) {
+			return nil, errors.New("GitHub JSON exceeds read limit")
+		}
+		if e != nil {
+			return nil, fmt.Errorf("GitHub %s request failed: %w", method, readFailure(e, stderr))
+		}
+		output = stdout.prefix
+	} else if retain == nil {
 		output, e = cmd.Output()
 	} else {
 		stdout = &nativeAPIOutput{digest: sha256.New(), limit: nativeAPIResponseBytes}

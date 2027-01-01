@@ -1,0 +1,69 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
+)
+
+var queryStart = regexp.MustCompile(`^\s*(?:query\b|\{)`)
+var writes = regexp.MustCompile(`(?i)\b(?:mutation|subscription)\b`)
+var permanent = regexp.MustCompile(`(?i)HTTP (?:401|403|429)|not authenticated|authentication failed|bad credentials|rate limit`)
+var transient = regexp.MustCompile(`(?i)HTTP 5[0-9][0-9]\b|error connecting to|TLS handshake timeout|connection reset|connection refused|unexpected EOF|no such host|context deadline exceeded|net/http:.*timeout`)
+
+func retryableRead(method, path string, body value.Map) bool {
+	if path == "" || strings.HasPrefix(path, "-") {
+		return false
+	}
+	if path != "graphql" {
+		return method == "GET" && body == nil
+	}
+	query := value.String(body["query"])
+	return (method == "POST" || method == "GET") && queryStart.MatchString(query) && !writes.MatchString(query)
+}
+
+// Only a failed native read supplies this marker. Decoding, authentication,
+// journaling and validation failures must never cause another invocation.
+type transientRead struct{ cause error }
+
+func (e *transientRead) Error() string { return e.cause.Error() }
+func (e *transientRead) Unwrap() error { return e.cause }
+func readFailure(err error, stderr *nativeAPIOutput) error {
+	if err != nil && stderr != nil && stderr.count <= int64(stderr.limit) && !permanent.Match(stderr.prefix) && transient.Match(stderr.prefix) {
+		return &transientRead{err}
+	}
+	return err
+}
+func retryRead[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var zero T
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		result, err := call(ctx)
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		var again *transientRead
+		if !errors.As(err, &again) || attempt >= 2 {
+			return result, err
+		}
+		delay := (250 * time.Millisecond << attempt) + time.Duration(rand.Int64N(int64(250*time.Millisecond)))
+		deadline, _ := ctx.Deadline()
+		if time.Until(deadline) <= delay {
+			return zero, err
+		}
+		select {
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}

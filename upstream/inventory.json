@@ -1247,17 +1247,21 @@
     },
     {
       "acceptanceTests": [
-        "internal/github.TestPaginationRejectsChangingCountAndTruncation"
+        "internal/github.TestPaginationRejectsChangingCountAndTruncation",
+        "internal/github.TestNativeReadRetry",
+        "internal/github.TestRetryReadDeadline",
+        "internal/github.TestBoundedNativeReadsStopAtOverflow",
+        "internal/github.TestInitialNativeAPIResultBeforeLostTransportAndStrictProof"
       ],
       "goImplementation": [
         "internal/github"
       ],
-      "issue": 259,
+      "issue": 394,
       "kind": "runtime",
       "path": "runtime/shared/github_reads.py",
-      "scope": "Structured native gh API reads and complete bounded REST/GraphQL pagination.",
+      "scope": "Bounded native GitHub JSON, binary and integration reads. Only transient REST reads and GraphQL queries retry up to three attempts within one minute or the earlier caller deadline.",
       "source_sha256": "26ecebf883df47722a78afaee05c12b37bf3b5498a1251ee7f4680ea3901c0e3",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "_bounded_run",
         "read_only",
