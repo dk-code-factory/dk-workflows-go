@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -46,6 +47,15 @@ func (s *Store) Report(ctx context.Context) (Report, error) {
 		return r, err
 	}
 	defer rows.Close()
+	samples := map[string]map[string][]float64{}
+	add := func(repo, key string, v float64) {
+		for _, scope := range []string{repo, ""} {
+			if samples[scope] == nil {
+				samples[scope] = map[string][]float64{}
+			}
+			samples[scope][key] = append(samples[scope][key], v)
+		}
+	}
 	now := s.now().UnixMilli()
 	for rows.Next() {
 		var repo, state string
@@ -72,6 +82,7 @@ func (s *Store) Report(ctx context.Context) (Report, error) {
 			if started.Valid {
 				m["duration_seconds_sum"] += float64(max(0, updated-started.Int64)) / 1000
 				m["duration_count"]++
+				add(repo, "duration_seconds", float64(max(0, updated-started.Int64))/1000)
 			}
 		}
 		if state == "interrupted" || recovering && (state == "queued" || state == "running") {
@@ -87,6 +98,12 @@ func (s *Store) Report(ctx context.Context) (Report, error) {
 		var sample Metrics
 		if json.Unmarshal(data, &sample) != nil || !sample.valid() {
 			return r, errors.New("damaged metric observation")
+		}
+		for _, kind := range []string{"reported", "estimated", "charged"} {
+			key := kind + "_usd"
+			if v, ok := sample[key]; ok && sample[kind+"_receipts"] > 0 {
+				add(repo, key, v)
+			}
 		}
 		for k, v := range sample {
 			m[k] += v
@@ -125,6 +142,21 @@ func (s *Store) Report(ctx context.Context) (Report, error) {
 		m.ratios()
 	}
 	r.Total.ratios()
+	// Nearest-rank percentiles are computed from individual job samples.
+	// Never sum percentiles or treat absent provider costs as zero dollars.
+	for scope, series := range samples {
+		m := r.Repositories[scope]
+		if scope == "" {
+			m = r.Total
+		}
+		for key, values := range series {
+			slices.Sort(values)
+			m[key+"_samples"] = float64(len(values))
+			for suffix, n := range map[string]int{"_p50": 50, "_p90": 90, "_p95": 95, "_p99": 99} {
+				m[key+suffix] = values[(len(values)*n-1)/100]
+			}
+		}
+	}
 	return r, nil
 }
 func (m Metrics) ratios() {
