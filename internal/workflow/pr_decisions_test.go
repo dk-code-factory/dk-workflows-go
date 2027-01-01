@@ -49,6 +49,10 @@ func TestPRDecisionReconciliation(t *testing.T) {
 				req.Invocation.Behavior = value.Map{"default": value.Map{"override": "Replacement."}, "language-review": value.Map{"override": "Use familiar words."}}
 				req.Invocation.Options["language_review_passes"] = 1
 			}
+			if mode == "unchanged" {
+				_, edit := decisionExample(pr)
+				req.Inputs = value.Map{"public_decisions": edit["entries"]}
+			}
 			calls := 0
 			engine.Worker = workerFunc(func(ctx context.Context, child Request) (Outcome, error) {
 				calls++
@@ -114,6 +118,9 @@ func TestPRDecisionReconciliation(t *testing.T) {
 			// Repository catalogue maintenance is covered independently.
 			engine.BeforeLeaf, engine.AfterLeaf = nil, nil
 			out, err := engine.Execute(ctx, req)
+			if mode == "unchanged" && value.Obj(out.Report["proposed_publication"])["kind"] != "edit-pr" {
+				t.Fatal(err, out)
+			}
 			expected := map[string]int{"unchanged": 2, "reword": 3, "limit": 4, "override": 2, "empty": 1}[mode]
 			if expected == 0 {
 				if err == nil || out.Complete {

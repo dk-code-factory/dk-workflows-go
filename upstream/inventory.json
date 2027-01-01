@@ -3024,7 +3024,9 @@
         "internal/workflow.TestBundledCompatibility",
         "internal/decisions.TestDecisionSectionBoundaries",
         "internal/workflow.TestDescriptionMarkdownBoundaries",
-        "internal/workflow.TestPRDecisionReconciliation"
+        "internal/workflow.TestPRDecisionReconciliation",
+        "internal/workflow.TestBoundedDecisionEdit",
+        "internal/workflow.TestStandalonePublicationRetainsLostEdit"
       ],
       "defaults": "codex/skills/dk-pr-decisions/config.json",
       "goImplementation": [
@@ -3034,10 +3036,12 @@
         "internal/workflow/repository_decisions.go",
         "internal/decisions/sections.go",
         "internal/workflow/description.go",
-        "internal/workflow/pr_decisions.go"
+        "internal/workflow/pr_decisions.go",
+        "internal/workflow/decision_edit.go",
+        "internal/workflow/general_publication.go"
       ],
-      "issue": 464,
-      "scope": "PR discussion capture, scoped decisions with verified quotations and original native receipts, configured language review and stale evidence rejection. Publication and dependent handoffs remain.",
+      "issue": 466,
+      "scope": "PR discussion capture, scoped decisions, native receipts, language review and separately authorized bounded body edits with journal recovery. Dependent handoffs remain.",
       "skill": "dk-workflows:dk-pr-decisions",
       "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
       "status": "partial"

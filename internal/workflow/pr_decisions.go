@@ -33,11 +33,7 @@ func (r *Runtime) prDecisionInputs(ctx context.Context, req Request) (value.Map,
 	if section != nil {
 		record = p.Body[section.Start:section.End]
 	}
-	conversation, err := github.Conversation(ctx, r.API, p)
-	if err != nil {
-		return nil, err
-	}
-	conversation["threads"], err = github.Threads(ctx, r.API, p)
+	conversation, err := decisionDiscussion(ctx, r.API, p)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +80,11 @@ func validateDecisionReport(report, sources value.Map) error {
 			return errors.New("invalid decision question")
 		}
 	}
-	for _, raw := range value.List(report["decisions"]) {
+	return validateDecisionEntries(value.List(report["decisions"]), sources)
+}
+
+func validateDecisionEntries(entries []any, sources value.Map) error {
+	for _, raw := range entries {
 		item := value.Obj(raw)
 		if len(item) != 4 || !value.Text(item["choice"]) || !value.Text(item["scope"]) || len(value.List(item["sources"])) == 0 {
 			return errors.New("each decision needs a choice, scope, disposition and original sources")
@@ -205,6 +205,31 @@ Review only the wording of the supplied decisions under language_contract. Prese
 		out.Complete = false
 		out.Report["complete"] = false
 		return out, errors.New("unresolved PR decision questions block dependent work")
+	}
+	if selection, exists := req.Inputs["public_decisions"]; exists {
+		entries := value.List(selection)
+		for _, entry := range entries {
+			matched := false
+			for _, decision := range value.List(report["decisions"]) {
+				if value.Equal(entry, decision) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return Outcome{ID: req.ID}, errors.New("public selection differs from reconciled decisions")
+			}
+		}
+		p, err := r.pull(ctx)
+		if err != nil || !value.Equal(value.Clone(p), snapshot["pull"]) {
+			return needsRefresh(req.ID, errors.Join(err, errors.New("decision publication subject changed")))
+		}
+		discussion := value.Obj(snapshot["conversation"])
+		proposal, err := decisionEdit(p, discussion, value.Map{"heading": snapshot["section_heading"], "entries": entries, "rewrite": req.Inputs["authorize_decision_rewrite"] == true, "discussion": value.MustDigest(discussion)})
+		if err != nil {
+			return Outcome{ID: req.ID}, err
+		}
+		out.Report["proposed_publication"] = proposal
 	}
 	return out, nil
 }

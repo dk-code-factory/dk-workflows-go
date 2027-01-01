@@ -21,7 +21,7 @@ import (
 func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	for _, scenario := range []string{"recover", "metadata-changed", "moved-target", "permission-lost", "unrelated-pending"} {
+	for _, scenario := range []string{"recover", "decision-recover", "decision-changed", "decision-extra", "metadata-changed", "moved-target", "permission-lost", "unrelated-pending"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			const pr = "https://github.com/o/r/pull/1"
@@ -33,12 +33,24 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 			}
 			var sends, repoReads atomic.Int32
 			title := "original"
+			body := "original body"
+			discussion, edit := decisionExample(pr)
 			captured := descriptionContext(github.Pull{URL: pr, Head: head, Base: base, BaseTip: base, Title: title, Body: "original body"})
 			if scenario == "metadata-changed" {
 				title = "edited while drafting"
 			}
 			api := decisionAPI(func(ctx context.Context, method, route string, payload value.Map) (any, error) {
 				switch route {
+				case "repos/o/r/issues/1/comments?per_page=100&page=1":
+					if scenario == "decision-changed" {
+						return []any{}, nil
+					}
+					return discussion["comments"], nil
+				case "repos/o/r/pulls/1/reviews?per_page=100&page=1", "repos/o/r/pulls/1/comments?per_page=100&page=1":
+					return []any{}, nil
+				case "graphql":
+					connection := value.Map{"nodes": []any{}, "pageInfo": value.Map{"hasNextPage": false}}
+					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": pr, "headRefOid": head, "reviewThreads": connection}}}}, nil
 				case "user":
 					return value.Map{"id": 1, "login": "owner"}, nil
 				case "repos/o/r":
@@ -61,10 +73,14 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 						if err != nil || len(operations) != 1 || operations[0]["status"] != "pending" || !value.Equal(value.Obj(value.Obj(operations[0]["request"])["approved"])["fields"], payload) {
 							return nil, errors.Join(err, errors.New("missing original durable publication intent at send"))
 						}
-						title = value.String(payload["title"])
+						if payload["body"] != nil {
+							body = value.String(payload["body"])
+						} else {
+							title = value.String(payload["title"])
+						}
 						return nil, errors.New("lost response after applying exact edit")
 					}
-					return value.Merge(handlerPull(head), value.Map{"title": title, "body": "original body"}), nil
+					return value.Merge(handlerPull(head), value.Map{"title": title, "body": body}), nil
 				default:
 					return nil, fmt.Errorf("unexpected GitHub call %s %s", method, route)
 				}
@@ -104,9 +120,17 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = manager.Close(context.Background()) })
-			accepted, err := manager.Start(ctx, plugin.Input{Skill: publishSkill, PR: pr, Directory: dir, Request: "Publish the supplied exact PR title", Inputs: value.Map{"publication": value.Map{
-				"pr": pr, "kind": "edit-pr", "description_context": captured, "head": head, "base": base, "target": base, "fields": value.Map{"title": "accepted"},
-			}}})
+			payload := value.Map{"pr": pr, "kind": "edit-pr", "description_context": captured, "head": head, "base": base, "target": base, "fields": value.Map{"title": "accepted"}}
+			if strings.HasPrefix(scenario, "decision-") {
+				payload, err = decisionEdit(github.Pull{URL: pr, Head: head, Base: base, BaseTip: base, Title: title, Body: body}, discussion, edit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "decision-extra" {
+					value.Obj(payload["fields"])["title"] = "unexpected"
+				}
+			}
+			accepted, err := manager.Start(ctx, plugin.Input{Skill: publishSkill, PR: pr, Directory: dir, Request: "Publish the supplied exact PR edit", Inputs: value.Map{"publication": payload}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +139,7 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 			if err != nil || first["state"] != "failed" {
 				t.Fatal(first, err)
 			}
-			if scenario != "recover" {
+			if scenario != "recover" && scenario != "decision-recover" {
 				if sends.Load() != 0 {
 					t.Fatal("stale or uncertain authority sent a mutation", first)
 				}
