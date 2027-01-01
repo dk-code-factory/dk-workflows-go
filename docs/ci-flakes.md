@@ -11,6 +11,28 @@ calls only read endpoints. Use the base repository for PRs from forks.
 | `{"flakes":{"mode":"discover"}}` | Scan recent open issues for declarations, within configured lookback, issue and run limits. Only referenced attempts are inspected. |
 | `{"flakes":{"mode":"status"}}` | Read the first page of saved evidence without GitHub calls. Use `flakes.offset` with the returned offset for subsequent pages. |
 
+## Managed registry requests
+
+Use `inputs.flakes.mode` set to `registry` for the same discovery and
+inspection operations as `ci flakes`. For example, to request a bounded
+history and issue scan, pass this input to `dk-ci-flakes`.
+
+```json
+{"flakes":{"mode":"registry","action":"discover"}}
+```
+
+Set `lookback_days`, `max_runs` and `max_issues` in the workflow options.
+Supply `flakes.targets` to narrow discovery. Each target requires the
+exact workflow, job, test and signature. The `show` action requires one
+target in this array. Use `list` or `sync` to refresh links and `status`
+for saved evidence without network reads.
+
+Read `result.report.registry`. Compact pages default to 20 entries. Pass
+`offset` and `limit` inside `flakes` for subsequent pages. Set `compact`
+to false to inspect original proof details. Full `list` and `show`
+requests also accept `history` set to true. A completed scan grants no
+permission to waive failures, post issues or retry jobs.
+
 ## Declare known flaky tests
 
 Use the exact test name, signature and attempt fields from `inspect`. An issue

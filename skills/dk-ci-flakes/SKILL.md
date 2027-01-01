@@ -6,7 +6,7 @@ description: "Start Go to handle: Actively scan CI history and GitHub issues for
 Call the Go MCP server `dk_workflows_go` tool `start_workflow` with `skill: "dk-workflows:dk-ci-flakes"`.
 Forward the user's original request verbatim, the absolute current checkout directory, and any explicit PR URL, options, agent settings, an explicit reuse contract, explicit structured validation profile/test selections and structured inputs. Go preserves the existing `dk-workflows` configuration and state namespace.
 
-Forward the requested mode in inputs.flakes: status for saved evidence, inspect for the current PR's exact failed attempt, or discover for authorized issue and attempt reads. Forward explicit issue numbers in inputs.flakes.issues. See ../../docs/ci-flakes.md for declaration and recovery details. Flake inspection and discovery never rerun a job.
+Use inputs.flakes.mode registry for the PR base repository. Set action to discover for an explicitly requested history scan, status for offline pages, list or sync to refresh linked issues, or show with one exact target. Use targets to narrow discovery and offset and limit for paging. Set compact to false for original proof details. For a current PR failure use mode inspect. For issue declarations use mode discover with explicit issues. See ../../docs/ci-flakes.md. These actions grant no rerun permission.
 
 For a queued or running result, use `wait_workflow` with the same run ID (up to 20 seconds per wait) until terminal. This retrieves a result; it does not select or advance workflow stages. Use `cancel_workflow` if the user cancels. After an uncertain start response, inspect `list_workflows` rather than submitting again.
 

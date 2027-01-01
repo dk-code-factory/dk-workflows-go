@@ -26,6 +26,9 @@ func (r *Runtime) flakeEvidence(ctx context.Context, request Request) (Outcome, 
 	if request.Inputs["flakes"] != nil && raw == nil || raw["mode"] != nil && mode == "" {
 		return Outcome{}, errors.New("flake inputs require an object and a named mode")
 	}
+	if mode == "registry" {
+		return r.registryAction(ctx, request, raw)
+	}
 	if mode == "" {
 		mode = "status"
 	}

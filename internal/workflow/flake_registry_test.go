@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -135,6 +136,83 @@ func TestDiscoveryListingEvidence(t *testing.T) {
 		rows := value.List(listing["workflow_runs"])
 		if err != nil || len(rows) != 1 || value.Int(value.Obj(rows[0])["id"]) != i+1 || value.Obj(rows[0])["path"] != targets[i]["workflow"] {
 			t.Fatal(listing, err)
+		}
+	}
+}
+
+func TestManagedFlakeRegistry(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	const repo = "github.com/o/r"
+	r := Runtime{Locations: loc, Directory: t.TempDir(), Repository: repo, Engine: &Engine{Repository: repo, Config: config.Loader{Locations: loc}}}
+	r.Bind()
+	reg, err := ci.OpenRegistry(loc, r.Directory, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := value.Map{"repo": repo, "head": strings.Repeat("a", 40), "workflow": knownFlakeWorkflow, "job": "unit", "test": "First", "signature": "timeout", "run_id": 1, "attempt": 1, "job_id": 2, "url": "https://github.com/o/r/actions/runs/1/job/2", "completed_at": "2026-01-01T00:00:00Z", "outcome": "fail", "complete": true}
+	if err := reg.Save(t.Context(), []any{failure, value.Merge(failure, value.Map{"test": "Second"})}); err != nil {
+		t.Fatal(err)
+	}
+	target := value.Map{"workflow": knownFlakeWorkflow, "job": "unit", "test": "First", "signature": "timeout"}
+	issue := value.Map{"number": 42, "state": "open", "html_url": "https://github.com/o/r/issues/42", "updated_at": "2026-01-01T00:00:00Z", "body": "Known flaky test: `" + knownFlakeWorkflow + "` `unit` `First` `timeout`"}
+	reads := 0
+	r.API = repairEvidenceAPI{call: func(_ context.Context, method, path string, _ value.Map) (any, error) {
+		reads++
+		if method != "GET" {
+			t.Fatal(method)
+		}
+		if strings.HasPrefix(path, "repos/o/r/issues?") && strings.Contains(path, "per_page=3") {
+			return []any{issue}, nil
+		}
+		if path == "repos/o/r/issues/42" {
+			return issue, nil
+		}
+		t.Fatal(path)
+		return nil, nil
+	}}
+	invoke := func(action string, extra value.Map) (value.Map, error) {
+		req := Request{ID: "registry", Invocation: config.Invocation{Skill: ciFlakesSkill, Options: value.Map{"max_issues": 3}}, Inputs: value.Map{"flakes": value.Merge(value.Map{"mode": "registry", "action": action}, extra)}}
+		out, err := r.Engine.Execute(t.Context(), req)
+		if err == nil && (!out.Complete || out.Report["authority"] != false) {
+			t.Fatal(out)
+		}
+		return value.Obj(out.Report["registry"]), err
+	}
+	for _, bad := range []value.Map{{"targets": []any{}}, {"limit": 101}, {"offset": 0.5}, {"history": true}, {"compact": "no"}, {"issues": []any{1}}, {"targets": []any{value.Map{"job": "unit"}}}} {
+		if _, err := invoke("discover", bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	for n, name := range []string{"First", "Second"} {
+		page, err := invoke("status", value.Map{"limit": 1, "offset": n})
+		entries := value.List(page["entries"])
+		if err != nil || len(entries) != 1 || page["stored_only"] != true || value.Obj(entries[0])["test"] != name || reads != 0 {
+			t.Fatal(page, err, reads)
+		}
+	}
+	report, err := invoke("discover", value.Map{"targets": []any{target}})
+	if err != nil || !value.Text(report["evidence_file"]) || value.Int(value.Obj(report["counts"])["active"]) != 1 {
+		t.Fatal(report, err)
+	}
+	issue["state"] = "closed"
+	for _, action := range []string{"show", "list", "sync"} {
+		extra := value.Map{"compact": false}
+		if action == "show" {
+			extra["history"] = true
+			extra["targets"] = []any{target}
+		}
+		before := reads
+		page, err := invoke(action, extra)
+		entries := value.List(page["entries"])
+		if err != nil || len(entries) != 1 || value.Obj(entries[0])["status"] != "closed" || reads != before+1 {
+			t.Fatal(page, err, reads)
+		}
+		if action == "show" {
+			items := value.List(page["observations"])
+			if len(items) != 1 || value.Obj(items[0])["test"] != "First" {
+				t.Fatal(items)
+			}
 		}
 	}
 }
