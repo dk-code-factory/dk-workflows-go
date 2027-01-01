@@ -186,7 +186,7 @@ func TestConfigurationInspectionRetainsNativeReceipt(t *testing.T) {
 
 func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"approved", "stale", "interrupted", "reset", "clarify", "batch", "cancel"} {
+	for _, mode := range []string{"approved", "stale", "interrupted", "reset", "clarify", "batch", "cancel", "settled", "settled-clarify"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeContinuationFixture(t)
 			calls := 0
@@ -237,7 +237,7 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 							}
 						}
 					}
-					if mode == "clarify" {
+					if mode == "clarify" || mode == "settled-clarify" {
 						if calls > 1 && !strings.Contains(native.Prompt, "personal scope") {
 							return agents.Response{}, errors.New("lost first answer")
 						}
@@ -269,13 +269,16 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			m := finalManager(t, f.loc, runner)
 			ctx := t.Context()
 			skill, ask := "dk-workflows:dk-ci", "Set my CI timeout to 77 seconds"
-			if mode == "clarify" {
+			if mode == "clarify" || mode == "settled-clarify" {
 				ask = "Change the CI timeout"
 			}
 			if mode == "reset" {
 				skill, ask = "dk-workflows:dk-commit-message", "Reset my commit message options"
 			}
 			inputs := value.Map{"skill": skill}
+			if mode == "settled" || mode == "settled-clarify" {
+				inputs["apply_settled"] = true
+			}
 			if mode == "batch" {
 				ask = "Set my PR threshold to 750 added lines and my completion prompt to Check the final diff"
 				inputs = value.Map{}
@@ -287,6 +290,25 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			id := value.String(accepted["id"])
 			row := finalWait(t, m, id)
 			finalClose(t, m)
+			if mode == "settled" {
+				if row["state"] != "succeeded" || calls != 1 {
+					t.Fatal(row, calls)
+				}
+				got, err := f.loader.Effective(skill, "", "", nil)
+				if err != nil || !value.Equal(got.Options["timeout_seconds"], 77) {
+					t.Fatal(got, err)
+				}
+				m = finalManager(t, f.loc, runner)
+				if _, err = m.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
+					t.Fatal(err)
+				}
+				replay := finalWait(t, m, id)
+				finalClose(t, m)
+				if replay["state"] != "succeeded" || calls != 1 {
+					t.Fatal(replay, calls)
+				}
+				return
+			}
 			q := value.Obj(value.Obj(value.Obj(row["result"])["report"])["configuration_question"])
 			if row["state"] != "blocked" || q == nil {
 				t.Fatal(row)
@@ -334,7 +356,7 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 				finalClose(t, m)
 				return
 			}
-			if mode == "clarify" {
+			if mode == "clarify" || mode == "settled-clarify" {
 				for _, excerpt := range []string{"personal scope", "77 seconds"} {
 					if q["purpose"] != "clarification" {
 						t.Fatal(row)
@@ -360,6 +382,13 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 					}
 					row = finalWait(t, m, id)
 					finalClose(t, m)
+					if mode == "settled-clarify" && excerpt == "77 seconds" {
+						got, err := f.loader.Effective(skill, "", "", nil)
+						if err != nil || row["state"] != "succeeded" || calls != 3 || !value.Equal(got.Options["timeout_seconds"], 77) {
+							t.Fatal(row, calls, err)
+						}
+						return
+					}
 					q = value.Obj(value.Obj(value.Obj(row["result"])["report"])["configuration_question"])
 					if row["state"] != "blocked" || q == nil || q["question"] == clarification.Question {
 						t.Fatal(row)
@@ -451,7 +480,7 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 			if mode == "batch" {
 				wantCalls = 2
 			}
-			if mode == "clarify" {
+			if mode == "clarify" || mode == "settled-clarify" {
 				wantCalls = 3
 			}
 			if err != nil || calls != wantCalls {

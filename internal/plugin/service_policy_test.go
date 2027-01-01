@@ -57,6 +57,9 @@ func TestServicePolicyRestart(t *testing.T) {
 		return m
 	}
 	m := start(gate.Bind(ctx))
+	if _, err := m.Start(ctx, Input{Skill: "dk-workflows:dk-config", Request: "Save", PR: input.PR, Directory: input.Directory, Inputs: value.Map{"apply_settled": true}}); err == nil || !strings.Contains(err.Error(), "apply_settled") {
+		t.Fatal("service accepted interactive authorization", err)
+	}
 	other := input
 	other.PR = "https://github.com/o/other/pull/1"
 	if _, err := m.Start(ctx, other); err == nil {
