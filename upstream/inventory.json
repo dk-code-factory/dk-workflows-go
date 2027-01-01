@@ -3031,7 +3031,8 @@
         "internal/workflow.TestDecisionHandoffIsolation",
         "internal/workflow.TestCoordinatorDecisionOrder",
         "internal/workflow.TestIncomingAlternativesHistory",
-        "internal/workflow.TestPriorDecisionSources"
+        "internal/workflow.TestPriorDecisionSources",
+        "internal/workflow.TestDecisionQuestionResume"
       ],
       "defaults": "codex/skills/dk-pr-decisions/config.json",
       "goImplementation": [
@@ -3046,10 +3047,11 @@
         "internal/workflow/general_publication.go",
         "internal/workflow/decision_handoff.go",
         "internal/workflow/decision_history.go",
-        "internal/plugin/decision_history.go"
+        "internal/plugin/decision_history.go",
+        "internal/plugin/decision_questions.go"
       ],
-      "issue": 472,
-      "scope": "PR discussion, scoped choices, native receipts, language review, bounded explicit edits, selected handoffs, coordinator reconciliation and cross-run recovery of cited directions. Answering pending conflicts in the original managed run remains.",
+      "issue": 474,
+      "scope": "Scoped PR agreements, native receipt verification, wording review, bounded edits and fix handoffs. Managed question and answer recovery binds an exact source snapshot and original receipt. Cross-run use of clarified excerpts still needs verification.",
       "skill": "dk-workflows:dk-pr-decisions",
       "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
       "status": "partial"

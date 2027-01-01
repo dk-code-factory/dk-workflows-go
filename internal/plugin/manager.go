@@ -707,6 +707,23 @@ func (m *Manager) publicStatus(ctx context.Context, r record, opts runReadOption
 		}
 		policy["decision_reports"] = value.Clone(policies.InspectReports(control, state))
 	}
+	if r.Lifecycle == 1 && (r.State == "blocked" || r.State == "failed") && (r.Input.PR != "" || r.DevelopmentPR != nil) {
+		control, err := tasks.OpenWorkflow(m.locations, r.ID, r.Input.Directory)
+		if err != nil {
+			return nil, err
+		}
+		snapshot, err := control.ReadAdmission(ctx)
+		if err != nil {
+			return nil, err
+		}
+		questions, err := pendingDecisionQuestions(snapshot)
+		if err != nil {
+			return nil, err
+		}
+		if len(questions) > 0 {
+			policy["pr_decision_questions"] = questions
+		}
+	}
 	result := m.public(ctx, r, opts.includeResult)
 	maps.Copy(result, policy)
 	if err := m.developmentStatus(ctx, r, result, opts.immediate); err != nil {
