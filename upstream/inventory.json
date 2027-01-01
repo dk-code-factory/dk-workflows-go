@@ -446,15 +446,18 @@
       "acceptanceTests": [
         "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
         "internal/workflow.TestCIRerunRejectsChangedEvidence",
-        "internal/workflow.TestCIActionLimits"
+        "internal/workflow.TestCIActionLimits",
+        "internal/workflow.TestRetryInspection"
       ],
       "goImplementation": [
-        "internal/workflow/ci_repair.go"
+        "internal/workflow/ci_repair.go",
+        "internal/github/retry_inspection.go",
+        "internal/workflow/retry_inspection.go"
       ],
-      "issue": 263,
+      "issue": 432,
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/ci_retry.py",
-      "scope": "Managed infrastructure reruns recheck exact failure evidence and Git changes before dispatch. Retained per-head and repair limits supplement the overall request ceiling. Multiple failing workflows require focused repair.",
+      "scope": "Managed infrastructure reruns recheck current evidence and changes. Standalone multi-workflow inspection captures PR changes, failed jobs including hidden jobs, bounded private logs and effective behavior. Standalone diagnosis preparation and publication revalidation remain.",
       "source_sha256": "fed6800788e9efc906554bfe5acde3579f29686f09c987b609d801ac8240fef1",
       "status": "partial",
       "symbols": [
@@ -1125,15 +1128,18 @@
       "acceptanceTests": [
         "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
         "internal/workflow.TestCIRerunRejectsChangedEvidence",
-        "internal/workflow.TestCIActionLimits"
+        "internal/workflow.TestCIActionLimits",
+        "internal/workflow.TestRetryInspection"
       ],
       "goImplementation": [
-        "internal/workflow/ci_repair.go"
+        "internal/workflow/ci_repair.go",
+        "internal/github/retry_inspection.go",
+        "internal/workflow/retry_inspection.go"
       ],
-      "issue": 263,
+      "issue": 432,
       "kind": "runtime",
       "path": "runtime/shared/ci_retry.py",
-      "scope": "Managed infrastructure reruns recheck exact failure evidence and Git changes before dispatch. Retained per-head and repair limits supplement the overall request ceiling. Multiple failing workflows require focused repair.",
+      "scope": "Managed infrastructure reruns recheck current evidence and changes. Standalone multi-workflow inspection captures PR changes, failed jobs including hidden jobs, bounded private logs and effective behavior. Standalone diagnosis preparation and publication revalidation remain.",
       "source_sha256": "b092e276d7406a89d999064be92795e45c45bd8a6da93be1ac49bcb6e53c4554",
       "status": "partial",
       "symbols": [

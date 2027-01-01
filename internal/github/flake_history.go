@@ -97,7 +97,7 @@ func (a *attemptReader) CIResource(ctx context.Context, endpoint string, limit i
 	return a.data, a.truncated, a.err
 }
 
-func HistoryAttempt(ctx context.Context, api API, repo string, r HistoryRun, attempt int) (API, []any, string, error) {
+func HistoryAttempt(ctx context.Context, api API, repo string, r HistoryRun, attempt int) (*attemptReader, []any, string, error) {
 	if attempt < 1 || attempt > r.Attempts {
 		return nil, nil, "", errors.New("attempt outside historical run")
 	}
