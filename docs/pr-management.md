@@ -273,3 +273,13 @@ the configured task list and publication permissions unchanged. The native
 assessment keeps the full snapshot and receipt. Later tasks consume its
 assignment and scoped, quoted decisions so that a new head alone does not
 invalidate unrelated work.
+
+Before asking about a conflict, a managed reconciliation looks for earlier
+user directions in successful interactive Decisions, fix or iteration runs
+on the same PR. Each retained quotation must come from the original accepted
+request and a completed native assessment that cited at least one unchanged
+public source. The assessment receives the quoted direction, public citations
+and original task reference. It must still check applicability and follow
+newer direct instructions. Historical evidence grants no action permissions.
+Private quotations cannot serve as publication sources. A changed source,
+a different PR or an unresolved earlier report makes the quotation ineligible.
