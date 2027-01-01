@@ -232,25 +232,68 @@ func Git(ctx context.Context, checkout string, args ...string) ([]byte, error) {
 	}
 	return b, nil
 }
-func captureGit(ctx context.Context, source value.Map) (value.Map, value.Map, error) {
-	checkout := value.String(source["checkout"])
-	commits := value.Map{}
-	trees := value.Map{}
-	for _, key := range []string{"target", "base", "head"} {
+
+var captureOID = regexp.MustCompile("^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+// Batch only complete object names. Git may silently omit unresolved
+// arguments with --revs-only, so require exactly one ID per input.
+// Never cache a result across captures, including for immutable pins.
+func resolveCapturePins(ctx context.Context, checkout string, source value.Map, kind string) (value.Map, error) {
+	keys := [...]string{"target", "base", "head"}
+	immutable := true
+	args := []string{"rev-parse", "--revs-only", "--end-of-options"}
+	for _, key := range keys {
 		ref := value.String(source[key])
 		if !value.Text(ref) {
-			return nil, nil, errors.New("Git pins must be nonempty")
+			return nil, errors.New("Git pins must be nonempty")
 		}
-		b, e := Git(ctx, checkout, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
-		if e != nil {
-			return nil, nil, e
+		immutable = immutable && captureOID.MatchString(ref)
+		args = append(args, ref+"^{"+kind+"}")
+	}
+	result := value.Map{}
+	if immutable {
+		raw, err := Git(ctx, checkout, args...)
+		if err != nil {
+			return nil, err
 		}
-		commits[key] = strings.TrimSpace(string(b))
-		b, e = Git(ctx, checkout, "rev-parse", "--verify", "--end-of-options", value.String(commits[key])+"^{tree}")
-		if e != nil {
-			return nil, nil, e
+		ids := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+		if len(ids) != len(keys) {
+			return nil, fmt.Errorf("Git did not resolve all %s pins", kind)
 		}
-		trees[key] = strings.TrimSpace(string(b))
+		for i, key := range keys {
+			result[key] = ids[i]
+		}
+	} else {
+		resolved := map[string]string{}
+		for _, key := range keys {
+			ref := value.String(source[key])
+			if _, ok := resolved[ref]; !ok {
+				raw, err := Git(ctx, checkout, "rev-parse", "--verify", "--end-of-options", ref+"^{"+kind+"}")
+				if err != nil {
+					return nil, err
+				}
+				resolved[ref] = strings.TrimSuffix(string(raw), "\n")
+			}
+			result[key] = resolved[ref]
+		}
+	}
+	for _, key := range keys {
+		if !captureOID.MatchString(value.String(result[key])) {
+			return nil, fmt.Errorf("invalid Git %s for %s", kind, key)
+		}
+	}
+	return result, nil
+}
+
+func captureGit(ctx context.Context, source value.Map) (value.Map, value.Map, error) {
+	checkout := value.String(source["checkout"])
+	commits, e := resolveCapturePins(ctx, checkout, source, "commit")
+	if e != nil {
+		return nil, nil, e
+	}
+	trees, e := resolveCapturePins(ctx, checkout, commits, "tree")
+	if e != nil {
+		return nil, nil, e
 	}
 	diff, e := Git(ctx, checkout, "-c", "diff.renames=false", "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames", value.String(commits["base"]), value.String(commits["head"]), "--")
 	if e != nil {
