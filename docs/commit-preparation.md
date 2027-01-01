@@ -206,3 +206,39 @@ The command reads the effective `dk-commit-message` settings for the checkout,
 including `--pr`, `--repository` and `--upstream` context. Pass `--options`
 for invocation-local JSON. An explicit positive `--max-length` overrides
 `max_line_length` for that invocation.
+
+## Standalone commit policy
+
+Use these offline commands to pass a policy assignment to a native agent
+and check the returned guidance. Store the JSON in a private directory
+outside the checkout. Set `repo` to the canonical host/owner/repository
+and `pr` to its pull request URL.
+
+```sh
+umask 077
+dk-workflows commit policy spec --repository "$repo" --pr "$pr" \
+  --definition "$private/definition.json" > "$private/spec.json"
+dk-workflows commit policy handoff --repository "$repo" --pr "$pr" \
+  --spec "$private/spec.json" > "$private/handoff.json"
+dk-workflows commit policy verify --repository "$repo" --pr "$pr" \
+  --definition "$private/definition.json" --handoff "$private/handoff.json"
+```
+
+The definition supplies `skill_identity` (the selected provider or
+`dk-workflows:dk-commit-split` for default and literal policies),
+`assigned_instructions`, a nonempty `resources` map of labels to paths,
+and `governing_inputs_complete: true`. Supply all consumed `instructions`
+and `inputs` as path maps and execution `options` as an object. Supply
+`git.checkout`, full commit IDs for `git.target`, `git.base` and
+`git.head`, with `git.history` and `git.head_sensitive` both true.
+Relative paths resolve from `--cwd`, which defaults to the current directory.
+Pass the same local split settings with `--options FILE` on spec and verify.
+Handoff can reuse the captured settings.
+
+For a provider policy, run the selected provider in the native host after
+spec capture. Add `--report FILE` to handoff only in this case. The report
+must contain `complete: true`, a findings array, a nonempty `policy_prompt`
+and no blockers. Verification rebuilds the assignment from the independent
+original definition. A changed input requires fresh capture and assessment.
+This checks consistency only. It cannot authenticate a provider report,
+authorize Git writes or replace the managed workflow's native receipt.

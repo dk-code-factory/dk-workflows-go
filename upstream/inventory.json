@@ -2401,20 +2401,23 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestCommitPolicyRules",
-        "internal/workflow.TestCommitPolicyProvider"
+        "internal/workflow.TestCommitPolicyProvider",
+        "internal/tasks.TestCommitPolicyHandoff"
       ],
       "goImplementation": [
         "internal/gitstate/commit_policy.go",
         "internal/workflow/commit_preparation.go",
         "internal/workflow/commit_provider.go",
-        "internal/gitstate/commit_provider.go"
+        "internal/gitstate/commit_provider.go",
+        "internal/tasks/commit_policy.go",
+        "internal/tasks/capture.go"
       ],
-      "issue": 260,
+      "issue": 450,
       "kind": "entrypoint",
       "path": "scripts/commit_policy.py",
-      "scope": "Managed native policy guidance with original receipts, strict deterministic rules and whole-series message validation.",
+      "scope": "Standalone commit policy spec, handoff and independent verification with PR identity, pinned history, live resources, guidance, invocation overrides and provider reports. Advisory only. Managed commits still require original receipts.",
       "source_sha256": "b77698328c62d54883a5e46c71ec866ba70e6f38a92890d6e42eef26e3484418",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main"
       ]
