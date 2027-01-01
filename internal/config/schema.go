@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -108,7 +109,7 @@ func ValidateSchema(path string, v any) error {
 		return e
 	}
 	if e = existing.(*jsonschema.Schema).Validate(decoded); e != nil {
-		return fmt.Errorf("configuration fails %s: %w", path, e)
+		return diagnostics.Bind(fmt.Errorf("configuration fails %s: %w", path, e), "configuration_invalid", path)
 	}
 	return nil
 }

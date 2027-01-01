@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -354,7 +355,7 @@ func skillDefinition(loader config.Loader, repo string, item, d value.Map) (valu
 	if effective.parent != nil {
 		native, err := NativeRequired(value.Map{"task": value.Map{"id": d["responsibility"]}, "skill": value.Map{"identity": runner}, "native_review": d["native_review"]})
 		if err != nil || !native {
-			return nil, errors.New("workflow reviewer requires native execution evidence")
+			return nil, diagnostics.Bind(errors.New("workflow reviewer requires native execution evidence"), "execution_contract_missing")
 		}
 		binding["workflow"] = item["workflow"]
 		options["workflow_assignment"] = value.MustDigest(effective.parent)

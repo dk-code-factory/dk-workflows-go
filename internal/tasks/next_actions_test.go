@@ -105,7 +105,13 @@ func TestNextActionsCompletedAndDamaged(t *testing.T) {
 	if err = os.Remove(value.String(saved["result"])); err != nil {
 		t.Fatal(err)
 	}
-	if got := inspect(); got["action"] != "restore_evidence" {
+	if got := inspect(); got["action"] != "restore_evidence" || value.Obj(got["diagnostic"])["code"] != "evidence_missing" {
+		t.Fatal(got)
+	}
+	if err := os.WriteFile(value.String(saved["result"]), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := inspect(); got["action"] != "restore_evidence" || value.Obj(got["diagnostic"])["code"] != "evidence_damaged" {
 		t.Fatal(got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -243,7 +244,7 @@ func (u upgradeSession) prepare(ctx context.Context, h configlayout.History, row
 	}
 	for _, question := range unresolved {
 		if !value.Text(question) {
-			return nil, errors.New("unresolved upgrade conflicts require questions")
+			return nil, diagnostics.Bind(errors.New("unresolved upgrade conflicts require questions"), "admission_required")
 		}
 	}
 	for _, raw := range e.Candidates {
@@ -278,7 +279,7 @@ func (u upgradeSession) prepare(ctx context.Context, h configlayout.History, row
 func (u upgradeSession) reusable(ctx context.Context, h configlayout.History, row value.Map) (Admission, error) {
 	a, err := DecodeAdmission(row["go_admission"])
 	if err != nil || a.Batch == nil {
-		return Admission{}, errors.New("missing retained upgrade admission")
+		return Admission{}, diagnostics.Bind(errors.New("missing retained upgrade admission"), "admission_required")
 	}
 	e, err := u.sources(ctx, h, a.Batch.Operations)
 	if err != nil {

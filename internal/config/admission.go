@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/configlayout"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -122,14 +123,14 @@ func (l Loader) admit(ctx context.Context, a Admission, write func(string, any) 
 // lock as the target CAS. The journal handles an already-applied target.
 func (l Loader) AdmitProposal(ctx context.Context, a Admission, revisions value.Map) (value.Map, error) {
 	if a.Domain != "settings" || revisions[a.Scope] != a.Expected {
-		return nil, errors.New("missing configuration proposal revision")
+		return nil, diagnostics.Bind(errors.New("missing configuration proposal revision"), "admission_required")
 	}
 	return l.admitScoped(ctx, a, storage.Write, revisions)
 }
 
 func (l Loader) admitScoped(ctx context.Context, a Admission, write func(string, any) error, revisions value.Map) (value.Map, error) {
 	if !admissionID.MatchString(a.ID) || !validationDigest.MatchString(a.Expected) || a.Patch == nil || !value.Text(a.Source) || !value.Text(a.Quote) || !strings.Contains(a.Request, a.Quote) {
-		return nil, errors.New("admission requires stable id, expected raw digest, patch and original sourced request/quote")
+		return nil, diagnostics.Bind(errors.New("admission requires stable id, expected raw digest, patch and original sourced request/quote"), "admission_required")
 	}
 	if a.Reset != nil {
 		if a.Domain != "settings" || len(a.Patch) != 0 {
