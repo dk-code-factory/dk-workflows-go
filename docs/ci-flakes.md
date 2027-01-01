@@ -228,6 +228,15 @@ name and is restricted to this repository. Use `ci wait --flake-options FILE`
 with a JSON object such as `{"max_issues":20}` to bound searches and results
 (default 500). The observer never enumerates repository run history.
 
+Use `ci wait --no-discovery` to refresh previously linked issues without
+searching for new ones. This leaves new searches available for a later run.
+
+For a failed round, inspect `classification` for the time budget, elapsed
+time, last phase and timeout status. If classification times out, the
+failure report keeps the blockers observed so far and any available
+`evidence_file`, `targets_file`, discovery status and issue errors.
+Keep these files private. A late result cannot authorize a rerun.
+
 The private registry records the search claim before the first request.
 Repeated attempts with the same head, failures and exception policy reuse the claim, including
 after interruption. Use explicit discovery to investigate missing evidence.
