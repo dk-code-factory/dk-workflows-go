@@ -362,6 +362,31 @@ The default ceiling is three automatic retries per PR head. A lower
 ceiling on a retained intent persists across sessions. Zero disables new
 automatic retries. Preparation sends no retry and leaves CI unsatisfied.
 
+For an explicit request to retry one failed workflow, add
+`--user-retry "$private/request.json"` to the prepare command. Supply the
+full observed head, run ID, attempt and original user direction.
+
+```json
+{
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_id": 12345,
+  "attempt": 2,
+  "user_retry": {
+    "request_id": "original-request-17",
+    "authorization": "Retry the failed Validate workflow once",
+    "source": "User message 17"
+  }
+}
+```
+
+This prepares only the selected eligible failure, including when the
+automatic limit is zero. It still requires a current diagnosis. Reuse the
+same request and operation after interruption. The same request ID cannot
+move to a different attempt or head for that workflow. Separate requested
+workflows require separate selections. Refreshing a prepared automatic
+operation retains its earlier evidence and charge. A new explicit retry
+consumes no automatic slot and cannot increase the retained ceiling.
+
 ## Publish or reconcile one prepared retry
 
 Only use the publish command for an authorized retry of the exact operation.

@@ -41,37 +41,12 @@ func (r *Runtime) PublishRetry(ctx context.Context, head, path string, reconcile
 
 // Under the journal dispatch lock, account for other reservations and for
 // tighter limits retained since this attempt was first prepared.
-func (p *retryPublisher) allowance(op, a value.Map) error {
+func (p *retryPublisher) allowance(op value.Map) error {
 	ops, err := p.journal.Operations(p.runtime.PR)
 	if err != nil {
 		return err
 	}
-	limit, count, matched := 3, 0, 0
-	for _, row := range ops {
-		req := value.Obj(row["request"])
-		other := value.Obj(req["approved"])
-		if req["kind"] != "ci-rerun" || row["status"] == "not_applied" || other["head"] != a["head"] {
-			continue
-		}
-		count++
-		if raw := other["automatic_limit"]; raw != nil {
-			n := value.Int(raw)
-			if n < 0 || n > 3 || !value.Equal(n, raw) {
-				return errors.New("invalid retained retry limit")
-			}
-			limit = min(limit, n)
-		}
-		if value.Equal(a["run_id"], other["run_id"]) && value.Equal(a["attempt"], other["attempt"]) {
-			if row["operation_id"] != op["operation_id"] {
-				return errors.New("conflicting retry for this attempt")
-			}
-			matched++
-		}
-	}
-	if matched != 1 || count > limit || a["automatic_limit"] == nil {
-		return errors.New("retry reservation missing or allowance exhausted")
-	}
-	return nil
+	return publication.CheckRetryReservation(ops, op)
 }
 
 func (r *Runtime) validateRetry(ctx context.Context, a value.Map) error {
@@ -120,7 +95,7 @@ func (p *retryPublisher) Check(ctx context.Context, op value.Map, after bool) er
 	a := value.Obj(req["approved"])
 	r := p.runtime
 	if !after {
-		if err := p.allowance(op, a); err != nil {
+		if err := p.allowance(op); err != nil {
 			return err
 		}
 		_, err := ci.Classify(ctx, time.Minute, nil, func(call context.Context) (bool, error) { return true, r.evidenceReader().validateRetry(call, a) })

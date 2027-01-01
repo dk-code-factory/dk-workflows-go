@@ -29,9 +29,10 @@ func retryCommand(ctx context.Context, args []string, out, log io.Writer, loc st
 	if args[0] == "publish" {
 		flags.BoolVar(&authorize, "authorize-retry", false, "authorize this single prepared retry")
 	}
-	var diagnosis string
+	var diagnosis, userRetry string
 	var limit int
 	if args[0] == "prepare" {
+		flags.StringVar(&userRetry, "user-retry", "", "one explicit retry request JSON file")
 		flags.StringVar(&diagnosis, "diagnosis", "", "native diagnosis JSON file")
 		flags.IntVar(&limit, "automatic-limit", 3, "automatic retries per PR head (0..3)")
 	}
@@ -80,7 +81,14 @@ func retryCommand(ctx context.Context, args []string, out, log io.Writer, loc st
 		if err != nil {
 			return err
 		}
-		report, err := r.PrepareRetries(ctx, *head, decision, local, assessment, limit)
+		selection, err := read(userRetry)
+		if err != nil {
+			return err
+		}
+		if userRetry == "" {
+			selection = nil
+		}
+		report, err := r.PrepareSelectedRetry(ctx, *head, decision, local, assessment, limit, selection)
 		if err != nil {
 			return err
 		}
