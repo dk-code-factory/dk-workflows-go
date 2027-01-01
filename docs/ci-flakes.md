@@ -231,3 +231,9 @@ classification time. Missing logs cannot fail a successful check.
 Registry evidence can explain a red check in standalone output. A managed
 rerun still requires separate proof and permission. Readiness still requires
 successful current checks.
+
+The optional `learning` report lists observed attempts, their live source
+digests and any missing evidence. A `source_file` points to a private
+normalized report. The observer checks the latest run and job inventory
+before reusing a report. If a formerly failing step is absent, the observer
+fetches that attempt again and records any remaining missing step numbers.

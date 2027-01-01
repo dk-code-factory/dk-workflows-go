@@ -522,9 +522,12 @@ func (r *Runtime) pollCI(ctx context.Context, request Request, round bool, rerun
 		}
 	}
 	if decision["result"] == "success" {
-		_, _ = ci.Classify(ctx, waitOptions.ClassificationTimeout, nil, func(call context.Context) (value.Map, error) {
+		learned, _ := ci.Classify(ctx, waitOptions.ClassificationTimeout, nil, func(call context.Context) (value.Map, error) {
 			return r.evidenceReader().learnPRFlakes(call, request, pin, result)
 		})
+		if learned != nil {
+			decision["learning"] = learned["learning"]
+		}
 	}
 	if decision["result"] == "timeout" {
 		return Outcome{ID: request.ID, Report: decision}, errors.New("CI observation timed out")
