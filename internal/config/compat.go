@@ -125,3 +125,9 @@ func checkSemanticOptions(skill string, m value.Map) error {
 	}
 	return nil
 }
+
+// AlternativeOwnerOptions normalizes the shared historical PR review and
+// fix option names before the consuming owner validates its settings.
+func AlternativeOwnerOptions(options value.Map) (value.Map, error) {
+	return normalizedOptions("dk-workflows:dk-pr-review", options)
+}

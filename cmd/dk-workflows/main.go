@@ -190,6 +190,10 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		flags.StringVar(taskKey, "key", "", "retained prose task")
 		flags.StringVar(directory, "checkout", ".", "checkout directory")
 	}
+	var distributionRoot *string
+	if op == "task" && sub == "convert-descriptor" {
+		distributionRoot = flags.String("distribution-root", "", "absolute root of the original dk-workflows distribution")
+	}
 	var policyScope string
 	if op == "pr" && sub == "size" || op == "ci" && sub == "exceptions" {
 		flags.StringVar(&policyScope, "scope", "effective", "policy scope")
@@ -686,6 +690,17 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		return emit(out, m)
 	case "task":
+		if sub == "convert-descriptor" {
+			input, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			converted, err := tasks.CompatibleDescriptor(input, *distributionRoot)
+			if err != nil {
+				return err
+			}
+			return emit(out, converted)
+		}
 		if sub == "preflight" {
 			input, err := read(*inputPath)
 			if err != nil {
@@ -1029,7 +1044,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: convert-descriptor|preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

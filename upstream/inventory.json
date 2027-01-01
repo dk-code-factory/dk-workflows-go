@@ -60,17 +60,25 @@
     {
       "acceptanceTests": [
         "internal/config.TestLegacyAlternativeOptionsAndConflicts",
-        "internal/config.TestLegacyProposalPreservesStoredAddresses"
+        "internal/config.TestLegacyProposalPreservesStoredAddresses",
+        "internal/tasks.TestAlternativeDescriptorCompatibility",
+        "internal/tasks.TestSavedAlternativeLabels",
+        "internal/tasks.TestAssessedIdentity",
+        "internal/alternatives.TestManagedWholeProblem",
+        "internal/alternatives.TestManagedAssessedStages"
       ],
       "goImplementation": [
-        "internal/config/compat.go"
+        "internal/config/compat.go",
+        "internal/tasks/descriptor_compat.go",
+        "internal/tasks/definitions.go",
+        "internal/tasks/capture.go"
       ],
-      "issue": 255,
+      "issue": 496,
       "kind": "runtime",
       "path": "runtime/alternatives_compat.py",
-      "scope": "Read aliases, conflicting legacy settings and options. Historical definition migration remains.",
+      "scope": "Configuration aliases and conflicts, historical assignment and provider projection, exact bundled path conversion under an explicit distribution root, stable task keys and read-only reopening.",
       "source_sha256": "a8c0c86783d621b635fce851c3db1fa8c666333a27c23f27c76603bcc12c3d29",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "skill",
         "aliases",

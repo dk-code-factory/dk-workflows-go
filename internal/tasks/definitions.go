@@ -148,7 +148,14 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 	if err := absoluteTaskPaths(original, base); err != nil {
 		return nil, err
 	}
-	d := value.Clone(original).(value.Map)
+	// Keep the retained descriptor in its original vocabulary. Bind new
+	// guidance and behavior versions to the original definition below.
+	retained := descriptor
+	descriptor, err := CompatibleDescriptor(descriptor, "")
+	if err != nil {
+		return nil, err
+	}
+	d := value.Clone(descriptor["definition"]).(value.Map)
 	for k := range d {
 		switch k {
 		case "behavior_assets_version":
@@ -161,11 +168,14 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 		}
 	}
 	var fields value.Map
-	var err error
 	repo := value.String(s.Subject["repository"])
 	switch taskKind(descriptor) {
 	case "alternatives", "architecture":
 		err = s.legacyDefinition(ctx, p.loader, repo, descriptor, d)
+		if err == nil {
+			original["git"] = value.Obj(descriptor["definition"])["git"]
+			retained["dependencies"] = descriptor["dependencies"]
+		}
 	case "assessed-alternatives":
 		err = s.assessedDefinition(ctx, p.loader, repo, descriptor, d)
 	case "hook", "finalizer":
