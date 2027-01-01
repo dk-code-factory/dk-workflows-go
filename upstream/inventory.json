@@ -2995,20 +2995,30 @@
         "internal/workflow.TestManagedCIObservationInputs",
         "internal/workflow.TestWaitCIReportsExpiredRetainedObservationAsTimeout",
         "internal/workflow.TestCIRerunUsesActualAttemptAndWaitsWithoutEditing",
-        "internal/workflow.TestRetryInspection"
+        "internal/workflow.TestRetryInspection",
+        "internal/workflow.TestCIRerunMultipleWorkflows",
+        "internal/workflow.TestNextCIRerun",
+        "internal/workflow.TestCIRerunRejectsChangedEvidence",
+        "internal/workflow.TestCIRepairRetainsAndExhaustsOriginalRoundBudget",
+        "internal/publication.TestRetryReservations",
+        "internal/workflow.TestCISuccessRevalidation",
+        "internal/workflow.TestPRFlakes"
       ],
       "defaults": "codex/skills/dk-ci/config.json",
       "goImplementation": [
         "internal/workflow/ci_repair.go",
         "internal/workflow/handlers.go",
         "internal/workflow/ci_round.go",
-        "internal/ci/observation.go"
+        "internal/ci/observation.go",
+        "internal/workflow/ci_repair_publication.go",
+        "internal/workflow/retry_inspection.go",
+        "internal/publication/retry_reservation.go"
       ],
-      "issue": 572,
-      "scope": "Go CI polling and proof-based classification with managed flake overrides, explicit denied-access recovery and verified rerun observation. Managed repair handles one unambiguous rerun per round. Multiple failing workflows still need focused handling.",
+      "issue": 574,
+      "scope": "Managed and standalone CI polling with retained deadlines, scoped flake discovery, exact attempt and head revalidation, native diagnosis, repair and sequential multi-workflow retries. Each rerun requires fresh evidence and retained allowance. Explicit user retries use separate per-attempt reservations.",
       "skill": "dk-workflows:dk-ci",
       "source_sha256": "ab1b6bbafa66c8d47c67f575a112de8b6d43c267e59162ba1d1385c35a9d6ad9",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

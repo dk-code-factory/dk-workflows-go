@@ -1367,15 +1367,47 @@ func offerMalformedFormatArtifact(t *testing.T, x *initialFixture) {
 
 func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
 	t.Parallel()
-	x := newCIRepairFixture(t, "code")
+	testDistinctCIWorkflows(t, "code")
+}
+
+func TestCIRerunMultipleWorkflows(t *testing.T) {
+	t.Parallel()
+	testDistinctCIWorkflows(t, "rerun")
+}
+
+func testDistinctCIWorkflows(t *testing.T, kind string) {
+	x := newCIRepairFixture(t, kind)
+	attempts := map[int]int{11: 1, 22: 1}
+	var sends []int
 	originalCI := x.ci
 	x.ci = func(head string) ([]any, []any, []any) {
 		checks, runs, jobs := originalCI(head)
+		if kind == "rerun" {
+			checks, runs, jobs = fixtureRound(head, attempts[11], false)
+		}
 		check := value.Obj(value.Clone(checks[0]))
 		job := value.Obj(value.Clone(jobs[0]))
 		run := value.Obj(value.Clone(runs[0]))
-		check["id"] = 200
-		job["id"], job["run_id"], job["check_run_url"] = 200, 22, "https://api.github.com/repos/o/r/check-runs/200"
+		if kind == "rerun" {
+			for _, v := range []any{checks[0], jobs[0], runs[0]} {
+				if attempts[11] == 2 {
+					value.Obj(v)["conclusion"] = "success"
+				}
+			}
+			for _, v := range []value.Map{check, job, run} {
+				v["conclusion"] = "failure"
+				if attempts[22] == 2 {
+					v["conclusion"] = "success"
+				}
+			}
+			job["run_attempt"], run["run_attempt"] = attempts[22], attempts[22]
+		}
+		secondID := 200
+		if kind == "rerun" {
+			secondID = 300 + attempts[22]
+		}
+		check["id"] = secondID
+		job["id"], job["run_id"], job["check_run_url"] = secondID, 22, fmt.Sprintf("https://api.github.com/repos/o/r/check-runs/%d", secondID)
 		run["id"], run["workflow_id"] = 22, 8
 		return append(checks, check), append(runs, run), append(jobs, job)
 	}
@@ -1385,8 +1417,27 @@ func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
 			return err
 		}
 		a := r.API.(repairEvidenceAPI)
+		if kind == "rerun" {
+			a.read = func(context.Context, string, int) ([]byte, bool, error) {
+				return []byte("Runner disconnected before checkout"), false, nil
+			}
+		}
 		base := a.call
 		a.call = func(ctx context.Context, method, path string, body value.Map) (any, error) {
+			if kind == "rerun" {
+				for id, n := range attempts {
+					url := fmt.Sprintf("repos/o/r/actions/runs/%d", id)
+					if path == url+"/rerun-failed-jobs" && method == "POST" {
+						sends = append(sends, id)
+						attempts[id]++
+						return nil, nil
+					}
+					if path == url && method == "GET" {
+						head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+						return value.Map{"id": id, "head_sha": head, "run_attempt": n, "status": "completed"}, err
+					}
+				}
+			}
 			if strings.Contains(path, "/jobs?") {
 				head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
 				if err != nil {
@@ -1401,6 +1452,10 @@ func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
 					}
 				}
 				return value.Map{"total_count": len(selected), "jobs": selected}, nil
+			}
+			if path == "repos/o/r/actions/jobs/301" {
+				head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
+				return value.Map{"id": 301, "run_id": 22, "run_attempt": 1, "head_sha": head, "name": "failed", "status": "completed", "conclusion": "failure"}, err
 			}
 			if path == "repos/o/r/actions/jobs/200" {
 				head, err := gitstate.Resolve(ctx, x.remote, "refs/heads/dk-workflows/"+x.f.id, "commit")
@@ -1417,6 +1472,10 @@ func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
 			rows := []any{}
 			for _, raw := range value.List(evidence["failures"]) {
 				f := value.Obj(raw)
+				if kind == "rerun" {
+					rows = append(rows, value.Map{"name": f["name"], "kind": kind, "reason": "The runner disconnected before fetching any PR changes.", "named_failures": []any{"checkout"}, "references": []any{f["log_ref"]}})
+					continue
+				}
 				rows = append(rows, value.Map{"name": f["name"], "kind": "code", "reason": "The distinct job log names TestRegression.", "named_failures": []any{"TestRegression"}, "references": []any{f["log_ref"]}})
 			}
 			report["diagnoses"] = rows
@@ -1428,6 +1487,17 @@ func TestCIRepairDistinctWorkflowsMayShareFailedJobName(t *testing.T) {
 		t.Fatal(status, err)
 	}
 	operations := repairOperations(t, x)
+	if kind == "rerun" {
+		if !value.Equal(sends, []int{11, 22}) || len(operations) != 2 || iterationReport(status)["iteration_complete"] != true {
+			t.Fatal(sends, len(operations), status)
+		}
+		for _, op := range operations {
+			if op["status"] != "verified" || !value.Equal(value.Obj(op["receipt"])["attempt"], 2) {
+				t.Fatal(op)
+			}
+		}
+		return
+	}
 	if len(operations) != 1 || operations[0]["status"] != "verified" {
 		t.Fatal("equal job names blocked multi-workflow repair", operations, status)
 	}
@@ -1649,6 +1719,23 @@ func testCIRepairResumesPush(t *testing.T, stop string) {
 	for id, count := range value.Obj(calls) {
 		if strings.Contains(id, "/ci-repair/") && x.f.calls[id] != value.Int(count) {
 			t.Fatal("repeated repair work", id, count, x.f.calls[id])
+		}
+	}
+}
+
+func TestNextCIRerun(t *testing.T) {
+	t.Parallel()
+	failed := func(run, attempt int) value.Map {
+		return value.Map{"bucket": "fail", "run_id": run, "attempt": attempt}
+	}
+	for _, checks := range [][]any{nil, {failed(0, 1)}, {failed(1, 0)}, {failed(2, 1), failed(2, 2)}, {failed(2, 1), failed(0, 1)}} {
+		if _, _, err := nextCIRerun(value.Map{"checks": checks}); err == nil {
+			t.Fatal(checks)
+		}
+	}
+	for _, checks := range [][]any{{failed(5, 1), failed(2, 1), failed(2, 1)}, {failed(1, 2), failed(2, 1), value.Map{"bucket": "pass"}}} {
+		if run, n, err := nextCIRerun(value.Map{"checks": checks}); err != nil || run != 2 || n != 1 {
+			t.Fatal(checks, run, n, err)
 		}
 	}
 }

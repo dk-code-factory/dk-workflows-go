@@ -306,18 +306,36 @@ func (r *Runtime) publishRepair(ctx context.Context, request Request, pin github
 	_, err = journal.Execute(ctx, path, &ciRepairPublisher{r, request}, false)
 	return err
 }
-func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.LifecyclePin, snapshot, record value.Map) error {
+
+// Reassess every failure after each verified successor. Prefer the least
+// attempted workflow so one persistently failing run cannot monopolize retries.
+func nextCIRerun(snapshot value.Map) (int, int, error) {
 	runs := map[int]int{}
+	var run, attempt int
 	for _, raw := range value.List(snapshot["checks"]) {
 		c := value.Obj(raw)
-		if c["bucket"] == "fail" {
-			runs[value.Int(c["run_id"])] = value.Int(c["attempt"])
+		if c["bucket"] != "fail" {
+			continue
+		}
+		id, n := value.Int(c["run_id"]), value.Int(c["attempt"])
+		if id < 1 || n < 1 || !value.Equal(c["run_id"], id) || !value.Equal(c["attempt"], n) || runs[id] != 0 && runs[id] != n {
+			return 0, 0, errors.New("invalid or conflicting failed workflow attempt")
+		}
+		runs[id] = n
+		if run == 0 || n < attempt || n == attempt && id < run {
+			run, attempt = id, n
 		}
 	}
-	// One retained round schedules one unambiguous workflow rerun. Multiple
-	// failing workflows require focused repair rather than partial replay.
-	if len(runs) != 1 {
-		return errors.New("multiple failing workflows need focused repair; rerun remains incomplete")
+	if run == 0 {
+		return 0, 0, errors.New("no exact run available for rerun")
+	}
+	return run, attempt, nil
+}
+
+func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.LifecyclePin, snapshot, record value.Map) error {
+	run, attempt, err := nextCIRerun(snapshot)
+	if err != nil {
+		return err
 	}
 	journal, err := r.publicationJournal()
 	if err != nil {
@@ -326,39 +344,37 @@ func (r *Runtime) rerunCI(ctx context.Context, request Request, pin github.Lifec
 	if err = reserveCIAction(ctx, request, record, "rerun"); err != nil {
 		return err
 	}
-	for run, attempt := range runs {
-		var operation value.Map
-		approved := value.Map{"task": record["task"], "head": pin.Pull.Head, "run_id": run, "attempt": attempt}
-		if snapshot["flake_rerun_proof"] != nil {
-			approved["flake_rerun_proof"] = snapshot["flake_rerun_proof"]
-		} else {
-			approved["infrastructure"] = record["infrastructure"]
-		}
-		if path := value.String(record["operation"]); path != "" {
-			operation, err = journal.Load(path)
-			if err != nil {
-				return err
-			}
-			operation["operation"] = path
-			if status := operation["status"]; status == "not_applied" || status == "prepared" &&
-				!value.Equal(value.Obj(operation["request"])["approved"], approved) {
-				operation = nil // A prior intent is proved unsent. Prepare current evidence.
-			}
-		}
-		if operation == nil {
-			operation, err = journal.Prepare(ctx, "ci-rerun", r.PR, integrationExpected(pin), approved)
-		}
+
+	var operation value.Map
+	approved := value.Map{"task": record["task"], "head": pin.Pull.Head, "run_id": run, "attempt": attempt}
+	if snapshot["flake_rerun_proof"] != nil {
+		approved["flake_rerun_proof"] = snapshot["flake_rerun_proof"]
+	} else {
+		approved["infrastructure"] = record["infrastructure"]
+	}
+	if path := value.String(record["operation"]); path != "" {
+		operation, err = journal.Load(path)
 		if err != nil {
 			return err
 		}
-		path := value.String(operation["operation"])
-		if err = updateCIRepair(ctx, request, record, value.Map{"phase": "rerunning", "operation": path}); err != nil {
-			return err
+		operation["operation"] = path
+		if status := operation["status"]; status == "not_applied" || status == "prepared" &&
+			!value.Equal(value.Obj(operation["request"])["approved"], approved) {
+			operation = nil // A prior intent is proved unsent. Prepare current evidence.
 		}
-		_, err = journal.Execute(ctx, path, &ciRepairPublisher{r, request}, false)
+	}
+	if operation == nil {
+		operation, err = journal.Prepare(ctx, "ci-rerun", r.PR, integrationExpected(pin), approved)
+	}
+	if err != nil {
 		return err
 	}
-	return errors.New("no exact run available for rerun")
+	path := value.String(operation["operation"])
+	if err = updateCIRepair(ctx, request, record, value.Map{"phase": "rerunning", "operation": path}); err != nil {
+		return err
+	}
+	_, err = journal.Execute(ctx, path, &ciRepairPublisher{r, request}, false)
+	return err
 }
 
 type ciRepairReconciliationKey struct{}
