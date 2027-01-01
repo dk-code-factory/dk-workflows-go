@@ -17,7 +17,7 @@ func proseContract() (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	return value.Map{"revision": 1, "document": value.Hash(doc)}, nil
+	return value.Map{"revision": 2, "document": value.Hash(doc)}, nil
 }
 
 var proseOID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
@@ -183,11 +183,11 @@ func (s *Store) ProseHandoff(ctx context.Context, item value.Map, key, head stri
 		}
 	}
 	options["prose_cleanup"] = value.Map{"baseline": baseline, "head": head}
-	patch, err := Git(ctx, dir, "--no-replace-objects", "diff", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames", "--submodule=short", baseline, head, "--")
+	patch, err := ProsePatch(ctx, dir, baseline, head)
 	if err != nil {
 		return nil, err
 	}
-	return value.Map{"action": "prepare", "mode": mode, "baseline": baseline, "head": head, "previous": previous, "patch": strings.ToValidUTF8(string(patch), "�"), "request": proseRequest(item)}, nil
+	return value.Map{"action": "prepare", "mode": mode, "baseline": baseline, "head": head, "previous": previous, "patch": patch, "request": proseRequest(item)}, nil
 }
 
 func validateProseReport(ctx context.Context, c Capture, report value.Map) error {
@@ -195,9 +195,30 @@ func validateProseReport(ctx context.Context, c Capture, report value.Map) error
 	if !ok {
 		return nil
 	}
-	expected := value.Obj(raw)
+	checkout := value.String(c.Provenance["checkout"])
+	head := value.String(value.Obj(c.Provenance["commits"])["head"])
+	legacy := value.Equal(value.Obj(proseOptions(c.Components)["prose_contract"])["revision"], 1)
+	return validateProseOutput(ctx, checkout, head, value.Obj(raw), report, legacy)
+}
+
+// ProsePatch returns the same candidate diff for configured and direct passes.
+func ProsePatch(ctx context.Context, dir, baseline, head string) (string, error) {
+	if !proseOID.MatchString(baseline) || !proseOID.MatchString(head) {
+		return "", errors.New("immutable prose candidates required")
+	}
+	patch, err := Git(ctx, dir, "--no-replace-objects", "diff", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames", "--submodule=short", baseline, head, "--")
+	return strings.ToValidUTF8(string(patch), "�"), err
+}
+
+// ValidateProseOutput checks committed scope. Meaning and syntax still need
+// independent review against the supplied candidate patch.
+func ValidateProseOutput(ctx context.Context, dir, baseline, head string, report value.Map) error {
+	return validateProseOutput(ctx, dir, head, value.Map{"baseline": baseline, "head": head}, report, false)
+}
+
+func validateProseOutput(ctx context.Context, dir, head string, expected, report value.Map, legacy bool) error {
 	actual := value.Obj(report["prose_cleanup"])
-	if len(expected) != 2 || len(actual) != 3 || actual["baseline"] != expected["baseline"] || actual["head"] != expected["head"] || actual["head"] != value.Obj(c.Provenance["commits"])["head"] {
+	if len(expected) != 2 || len(actual) != 3 || actual["baseline"] != expected["baseline"] || actual["head"] != expected["head"] || actual["head"] != head {
 		return errors.New("prose report does not match assigned commits")
 	}
 	for _, name := range []string{"changed_locations", "validation", "unresolved_ambiguities", "reference_verification_limits"} {
@@ -205,7 +226,7 @@ func validateProseReport(ctx context.Context, c Capture, report value.Map) error
 			return errors.New("missing prose evidence: " + name)
 		}
 	}
-	dir := value.String(c.Provenance["checkout"])
+
 	for _, field := range []string{"baseline", "head", "output"} {
 		tree, err := proseTree(ctx, dir, value.String(actual[field]))
 		if err != nil {
@@ -216,6 +237,52 @@ func validateProseReport(ctx context.Context, c Capture, report value.Map) error
 			if err != nil || strings.TrimSpace(string(live)) != tree {
 				return errors.New("prose output differs from current committed tree")
 			}
+		}
+	}
+	if legacy {
+		return nil
+	}
+	for _, entry := range value.List(report["validation"]) {
+		if !value.Text(entry) && len(value.Obj(entry)) == 0 {
+			return errors.New("empty prose validation evidence")
+		}
+	}
+	output := value.String(actual["output"])
+	if output == head {
+		return nil
+	}
+	return checkProsePaths(ctx, dir, value.String(actual["baseline"]), head, output, value.List(report["changed_locations"]))
+}
+
+func checkProsePaths(ctx context.Context, dir, baseline, head, output string, locations []any) error {
+	candidates, err := Git(ctx, dir, "--no-replace-objects", "diff", "--name-only", "-z", "--no-relative", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-filter=AM", baseline, head, "--")
+	if err != nil {
+		return err
+	}
+	allowed := map[string]bool{}
+	for _, path := range strings.Split(string(candidates), "\x00") {
+		if path != "" {
+			allowed[path] = true
+		}
+	}
+	delta, err := Git(ctx, dir, "--no-replace-objects", "diff", "--raw", "-z", "--no-relative", "--no-renames", "--no-ext-diff", "--no-textconv", head, output, "--")
+	if err != nil {
+		return err
+	}
+	if len(delta) == 0 {
+		return errors.New("a prose no-op must reference the input head")
+	}
+	if len(locations) == 0 {
+		return errors.New("prose edits require changed locations")
+	}
+	fields := strings.Split(strings.TrimSuffix(string(delta), "\x00"), "\x00")
+	if len(fields)%2 != 0 {
+		return errors.New("incomplete prose output diff")
+	}
+	for i := 0; i < len(fields); i += 2 {
+		meta := strings.Fields(fields[i])
+		if !allowed[fields[i+1]] || len(meta) != 5 || meta[4] != "M" || meta[0] != ":"+meta[1] || (meta[1] != "100644" && meta[1] != "100755") {
+			return errors.New("prose output must modify only candidate files and preserve their modes")
 		}
 	}
 	return nil

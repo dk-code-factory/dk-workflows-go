@@ -173,12 +173,76 @@ func TestProseFinalizerSelection(t *testing.T) {
 			}
 			assignment := value.Obj(value.Obj(value.List(prepared["tasks"])[0])["assignment"])
 			contract := value.Obj(proseOptions(assignment)["prose_contract"])
-			if !value.Equal(contract["revision"], 1) || len(value.String(contract["document"])) != 64 {
+			if !value.Equal(contract["revision"], 2) || len(value.String(contract["document"])) != 64 {
 				t.Fatal("missing prose contract", contract)
 			}
 			if value.Obj(assignment["skill"])["identity"] != skill || !strings.Contains(value.String(value.Obj(assignment["task"])["instructions"]), "Preserve terminology.") || value.Obj(proseOptions(assignment)["prose_cleanup"])["head"] != head {
 				t.Fatal(assignment)
 			}
 		})
+	}
+}
+
+func TestProseOutputScope(t *testing.T) {
+	t.Parallel()
+	ctx, _, _, _ := taskDefinitionFixture(t)
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		raw, err := Git(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	git("init", "-q")
+	write := func(file, text string) {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "--", file)
+	}
+	commit := func() string {
+		git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "change")
+		return git("rev-parse", "HEAD")
+	}
+	write("other", "untouched")
+	write("guide", "before")
+	base := commit()
+	write("guide", "candidate")
+	head := commit()
+	report := value.Map{"changed_locations": []any{"guide"}, "validation": []any{"checked terminology"}, "unresolved_ambiguities": []any{}, "reference_verification_limits": []any{"dictionary unavailable"}}
+	check := func(output string, want bool) {
+		t.Helper()
+		report["prose_cleanup"] = value.Map{"baseline": base, "head": head, "output": output}
+		if err := ValidateProseOutput(ctx, dir, base, head, report); (err == nil) != want {
+			t.Fatal(output, err)
+		}
+	}
+	check(head, true)
+	check(commit(), false)
+	report["validation"] = []any{""}
+	check(head, false)
+	report["validation"] = []any{"reviewed patch"}
+	write("guide", "simpler")
+	out := commit()
+	check(out, true)
+	report["changed_locations"] = []any{}
+	check(out, false)
+	report["changed_locations"] = []any{"guide"}
+	git("update-index", "--chmod=+x", "guide")
+	check(commit(), false)
+	git("update-index", "--chmod=-x", "guide")
+	write("other", "unrelated edit")
+	check(commit(), false)
+	legacy := Capture{Provenance: value.Map{"checkout": dir, "commits": value.Map{"head": head}}, Components: value.Map{"options": value.Map{"prose_cleanup": value.Map{"baseline": base, "head": head}, "prose_contract": value.Map{"revision": 1}}}}
+	if err := validateProseReport(ctx, legacy, report); err != nil {
+		t.Fatal("legacy recovery", err)
+	}
+	value.Obj(proseOptions(legacy.Components)["prose_contract"])["revision"] = 2
+	if err := validateProseReport(ctx, legacy, report); err == nil {
+		t.Fatal("current report accepted unrelated edit")
+	}
+	if _, err := ProsePatch(ctx, dir, "HEAD", head); err == nil {
+		t.Fatal("mutable baseline")
 	}
 }

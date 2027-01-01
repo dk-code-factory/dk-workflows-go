@@ -3016,15 +3016,17 @@
       "acceptanceTests": [
         "internal/tasks.TestProseHandoff",
         "internal/tasks.TestProseFinalizerSelection",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/tasks.TestProseOutputScope"
       ],
       "defaults": "codex/skills/dk-asd-ste100/config.json",
       "goImplementation": [
         "internal/tasks/prose.go",
-        "internal/tasks/store.go"
+        "internal/tasks/store.go",
+        "internal/tasks/definitions.go"
       ],
-      "issue": 260,
-      "scope": "Managed full and delta review, pinned output tree, recovery and configured prose finalizer selection. Native references remain provider-owned.",
+      "issue": 606,
+      "scope": "Full and delta task handoffs, revisioned contract, candidate path and committed tree checks, retained claim recovery and configured prose finalizer selection. Selected managed workflow handoff remains.",
       "skill": "dk-workflows:dk-asd-ste100",
       "source_sha256": "b811d3d5deb925c92ab71409a12a15e29f2045c9043df9d3d76fd9fddfa59f0b",
       "status": "partial"
@@ -3265,15 +3267,17 @@
       "acceptanceTests": [
         "internal/tasks.TestProseHandoff",
         "internal/tasks.TestProseFinalizerSelection",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/tasks.TestProseOutputScope"
       ],
       "defaults": "codex/skills/dk-plain-english/config.json",
       "goImplementation": [
         "internal/tasks/prose.go",
-        "internal/tasks/store.go"
+        "internal/tasks/store.go",
+        "internal/tasks/definitions.go"
       ],
-      "issue": 260,
-      "scope": "Managed full and delta review, pinned output tree, recovery and configured prose finalizer selection. Native references remain provider-owned.",
+      "issue": 606,
+      "scope": "Full and delta task handoffs, revisioned contract, candidate path and committed tree checks, retained claim recovery and configured prose finalizer selection. Selected managed workflow handoff remains.",
       "skill": "dk-workflows:dk-plain-english",
       "source_sha256": "5123a5179f547aca1a922affcc1e46a1ced6ca3d3fd83cfdbaddd97484ca8869",
       "status": "partial"

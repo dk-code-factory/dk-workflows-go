@@ -132,7 +132,7 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 	}
 	// Existing claims retain their original assignment for recovery. A new
 	// preparation must use the contract that produced its candidate patch.
-	if options := value.Obj(original["options"]); !reopen && options["prose_cleanup"] != nil && options["prose_contract"] != nil {
+	if options := value.Obj(original["options"]); !reopen && options["prose_cleanup"] != nil {
 		live, err := proseContract()
 		if err != nil {
 			return nil, err
