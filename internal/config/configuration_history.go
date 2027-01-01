@@ -222,35 +222,8 @@ func (l Loader) readConfigurationCandidates(repository, upstream, pr string, sou
 			return nil, err
 		}
 	}
-	admissions := filepath.Join(dir, "admissions")
-	dirs, err := os.ReadDir(admissions)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := walkAdmissions(dir, h.goRecord); err != nil {
 		return nil, err
-	}
-	for _, folder := range dirs {
-		if !validationDigest.MatchString(folder.Name()) {
-			continue
-		}
-		if !folder.IsDir() {
-			return nil, errors.New("invalid admission history directory")
-		}
-		path := filepath.Join(admissions, folder.Name())
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".receipt.json") {
-				continue
-			}
-			if !entry.Type().IsRegular() {
-				return nil, errors.New("invalid admission history file")
-			}
-			if err = h.goRecord(filepath.Join(path, name)); err != nil {
-				return nil, fmt.Errorf("read configuration history %s: %w", name, err)
-			}
-		}
 	}
 	keys := []string{}
 	for key := range h.active {
@@ -264,4 +237,38 @@ func (l Loader) readConfigurationCandidates(repository, upstream, pr string, sou
 		active = append(active, h.active[key])
 	}
 	return active, nil
+}
+
+func walkAdmissions(dir string, visit func(string) error) error {
+	admissions := filepath.Join(dir, "admissions")
+	dirs, err := os.ReadDir(admissions)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, folder := range dirs {
+		if !validationDigest.MatchString(folder.Name()) {
+			continue
+		}
+		if !folder.IsDir() {
+			return errors.New("invalid admission history directory")
+		}
+		path := filepath.Join(admissions, folder.Name())
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".receipt.json") {
+				continue
+			}
+			if !entry.Type().IsRegular() {
+				return errors.New("invalid admission history file")
+			}
+			if err = visit(filepath.Join(path, name)); err != nil {
+				return fmt.Errorf("read configuration history %s: %w", name, err)
+			}
+		}
+	}
+	return nil
 }

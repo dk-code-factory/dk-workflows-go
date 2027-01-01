@@ -488,3 +488,20 @@ workflow outcome. It resumes the original request, waits for its disposition
 and reports failure if it did not succeed. The input file cannot grant
 approval. Repeating the command rechecks retained evidence and reconciles
 the same journal. Run it after the previous workflow owner releases the lock.
+
+## Inspect private configuration history
+
+Use `config history --repository github.com/o/r --domain completion --limit 20`
+to list retained request IDs, statuses and private references. The optional
+`--status` filter selects one state. Limits range from 1 to 100 and `more`
+signals additional matches. Repository filters include shared user and catalog
+operations. Private Git history determines the order of committed requests.
+Unversioned admissions follow in stable filename order.
+
+Use `config request-show --request-id ID --section ask` with an ID from this
+listing. The default section is `status`. Other choices are `context`,
+`operations`, `decisions`, `assessment` and `progress`. These sections can
+include private settings and original user text. Ambiguous IDs block readback.
+Use the scoped upgrade commands for sources and ownership. A configuration
+history ID identifies the saved request. Applying a proposal requires the
+original workflow ID.
