@@ -250,3 +250,14 @@ read of each page. Refresh before using a changed discussion. The private
 report retains the PR description separately from the discussion fingerprint
 so decisions and deferred work remain available alongside participant and
 thread context. A stable snapshot alone creates no reply obligation.
+
+### Multiple participants in one inline comment
+
+New managed inline answers include a private `requests` array. Give each
+distinct request's exact `excerpt`, intended `participant` (`author` or
+`peer`) and a `reason`. Keep excerpts non-overlapping and in source order.
+For every author request, quote its excerpt and give an answer in that order.
+Bundle these pairs into one reply. A peer question stays out of the public
+answer and keeps the thread open even if the author has answered every
+request directed to them. Peer-only comments use `no_reply`. Older retained
+assignments keep their original response contract.

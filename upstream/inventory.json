@@ -3626,15 +3626,17 @@
         "internal/workflow.TestFeedbackPayloadBoundToVerifiedSource",
         "internal/workflow.TestFeedbackReplyAttribution",
         "internal/workflow.TestFeedbackFinalizersSeparateSiblingReplies",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestFeedbackFinalizersMixedParticipants",
+        "internal/workflow.TestMixedFeedbackResolution"
       ],
       "defaults": "codex/skills/dk-pr-feedback-reply/config.json",
       "goImplementation": [
         "internal/workflow/feedback_publication.go",
         "internal/workflow/feedback_reply.go"
       ],
-      "issue": 259,
-      "scope": "Managed per-comment quotes, verified author headings, thread routing and separately authorized resolution. Standalone publication recovery remains separate.",
+      "issue": 662,
+      "scope": "Managed per-comment bundles, exact author excerpts, independent verification, private peer reasons and mixed-participant resolution guard. Standalone recovery exists. Managed reuse of verified reply dispositions still needs coverage.",
       "skill": "dk-workflows:dk-pr-feedback-reply",
       "source_sha256": "3e4138bfced92fb80ae2078b9b59b06f7047a569fdf4d0726d2b62c67a18e179",
       "status": "partial"
