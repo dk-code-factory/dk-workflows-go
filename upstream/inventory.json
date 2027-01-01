@@ -1166,18 +1166,20 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestFlakeShardEvidenceBindsExactArtifactAndFailure"
+        "internal/workflow.TestFlakeShardEvidenceBindsExactArtifactAndFailure",
+        "internal/ci.TestNamedStepReports"
       ],
       "goImplementation": [
         "internal/github/flake_logs.go",
         "internal/github/flake_artifact.go",
         "internal/ci/flake_report.go",
-        "internal/workflow/flake_shards.go"
+        "internal/workflow/flake_shards.go",
+        "internal/ci/test_reports.go"
       ],
       "issue": 263,
       "kind": "runtime",
       "path": "runtime/shared/flaky_actions.py",
-      "scope": "Bounded exact-attempt Go named-test evidence from direct JSON step output and matching sharded command artifacts. Other test report formats and scanning unlinked run history remain.",
+      "scope": "Bounded exact-attempt named-test evidence from direct JSON step output and matching sharded command artifacts. Scanning unlinked run history remain.",
       "source_sha256": "57c3acc08a473f3e717b6ee0776224b23c3d8e9db8791dcc561c694f4696825c",
       "status": "partial",
       "symbols": [
@@ -1560,17 +1562,22 @@
     },
     {
       "acceptanceTests": [
-        "internal/ci.TestFlakeStepTestsRefusesIncompleteOrNonTestFailures"
+        "internal/ci.TestFlakeStepTestsRefusesIncompleteOrNonTestFailures",
+        "internal/ci.TestNamedStepReports",
+        "internal/ci.TestIncompleteStepReports",
+        "internal/ci.TestReportDepthAndCancellation",
+        "internal/ci.TestFlakeStepTestsAttributesLeafFailures"
       ],
       "goImplementation": [
-        "internal/ci/flake_report.go"
+        "internal/ci/flake_report.go",
+        "internal/ci/test_reports.go"
       ],
-      "issue": 263,
+      "issue": 390,
       "kind": "runtime",
       "path": "runtime/shared/test_evidence.py",
-      "scope": "Go test report parsing rejects incomplete evidence. Other report formats need verification.",
+      "scope": "Go, JUnit, pytest and Jest JSON and text report readers with cooperative cancellation, nested totals and failure attribution. The Go controller retains diagnostic digests and rejects ambiguous evidence.",
       "source_sha256": "b1fb0030187954e2d343040f8e6bf58bb843dfc1f7ec04eadab67cf57451b786",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "clean",
         "result",
@@ -2631,14 +2638,16 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestKnownFlakeRerunWaitsForSuccessfulCurrentAttempt",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/ci.TestNamedStepReports"
       ],
       "defaults": "codex/skills/dk-ci-flakes/config.json",
       "goImplementation": [
-        "internal/workflow/flake_ci.go"
+        "internal/workflow/flake_ci.go",
+        "internal/ci/test_reports.go"
       ],
       "issue": 263,
-      "scope": "Private saved status, exact current PR failure inspection, and explicit bounded discovery or refresh of issue-linked Go flakes. Unlinked Actions history and non-Go reports remain.",
+      "scope": "Private saved status, exact current PR failure inspection, and explicit bounded discovery or refresh of issue-linked flakes. Unlinked Actions history remains.",
       "skill": "dk-workflows:dk-ci-flakes",
       "source_sha256": "114b012be17715b64ae918412d80e583cacda05c6be8619084991c084bded159",
       "status": "partial"

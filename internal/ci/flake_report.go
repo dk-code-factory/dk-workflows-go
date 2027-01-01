@@ -3,6 +3,7 @@ package ci
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -38,20 +39,20 @@ type goTestOutcome struct {
 // invocation. A shell wrapper or a second command can fail independently of a
 // named test and is ineligible. Log text is parsed as data only.
 func FlakeStepTests(log []byte, step string) ([]NamedTest, error) {
-	return parseFlakeGoTests(log, step, true)
+	return parseFlakeGoTests(context.Background(), log, step, true, false)
 }
 
 // FlakeGoArtifactTests parses an isolated machine stream authenticated by a
 // GitHub artifact and its run, attempt, job, command and stream manifest.
 func FlakeGoArtifactTests(log []byte, step string) ([]NamedTest, error) {
-	return parseFlakeGoTests(log, step, false)
+	return parseFlakeGoTests(context.Background(), log, step, false, false)
 }
 
 func ParseActionsLogLine(line string) string {
 	return actionColor.ReplaceAllString(actionTimestamp.ReplaceAllString(strings.TrimPrefix(line, "\ufeff"), ""), "")
 }
 
-func parseFlakeGoTests(log []byte, step string, actionLog bool) ([]NamedTest, error) {
+func parseFlakeGoTests(ctx context.Context, log []byte, step string, actionLog, isolated bool) ([]NamedTest, error) {
 	invalid := errors.New("step lacks complete isolated Go named-test evidence")
 	if !utf8.Valid(log) || (step != "success" && step != "failure") {
 		return nil, invalid
@@ -64,6 +65,9 @@ func parseFlakeGoTests(log []byte, step string, actionLog bool) ([]NamedTest, er
 	tests := map[[2]string]*goTestOutcome{}
 	extraOutput := map[string]bool{}
 	for lines.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		rawLine := lines.Text()
 		if actionLog {
 			rawLine = ParseActionsLogLine(rawLine)
@@ -118,7 +122,7 @@ func parseFlakeGoTests(log []byte, step string, actionLog bool) ([]NamedTest, er
 		key := [2]string{e.Package, e.Test}
 		test := tests[key]
 		if test == nil {
-			test = &goTestOutcome{}
+			test = &goTestOutcome{started: isolated && e.Action == "output"}
 			tests[key] = test
 		}
 		if test.state != "" {
