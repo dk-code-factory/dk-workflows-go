@@ -1328,6 +1328,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		if e != nil {
 			return e
 		}
+		var operationKind string
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "kind" {
+				operationKind = *kind
+			}
+		})
 		switch sub {
 		case "list":
 			result, e := j.Operations(*pr)
@@ -1336,13 +1342,13 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, result)
 		case "show":
-			result, e := j.Load(*operation)
+			result, e := j.LoadFor(*operation, operationKind, *pr)
 			if e != nil {
 				return e
 			}
 			return emit(out, result)
 		case "inspect-reply", "dispose-reply", "reconcile-reply", "inspect-review-request", "dispose-review-request", "reconcile-review-request", "reconcile":
-			retained, e := j.Load(*operation)
+			retained, e := j.LoadFor(*operation, operationKind, *pr)
 			if e != nil {
 				return e
 			}

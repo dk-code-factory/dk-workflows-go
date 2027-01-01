@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -15,6 +16,7 @@ import (
 // incoming-review evidence and owning permission; serialized booleans cannot
 // grant this capability. Reconciliation itself observes the original run only.
 type ForkCI struct {
+	Review        string
 	API           github.API
 	Ready         func(context.Context) error
 	ReconcileOnly bool
@@ -45,6 +47,9 @@ func (f ForkCI) Check(ctx context.Context, operation value.Map, after bool) erro
 			return nil
 		}
 		return errors.New("read-only reconciliation cannot dispatch approval")
+	}
+	if !after && (f.Review == "" || value.Obj(value.Obj(operation["request"])["expected"])["review"] != f.Review) {
+		return errors.New("fork approval review was refreshed")
 	}
 	if f.Ready == nil || f.API == nil {
 		return errors.New("current incoming-review evidence required")
@@ -125,4 +130,51 @@ func (f ForkCI) Observe(ctx context.Context, operation value.Map) (any, error) {
 		}
 	}
 	return value.Map{"run_id": a["run_id"], "attempt": a["attempt"], "execution_observed": true, "ci_success": nil}, nil
+}
+
+// The target preparation and dispatch locks are held by Journal.Prepare.
+// Only the review proof may change for this exact unsent fork gate.
+func refreshForkApproval(op, request value.Map) (value.Map, error) {
+	previous := value.Obj(op["request"])
+	if op["status"] != "prepared" || op["intent"] != nil || op["response"] != nil || op["receipt"] != nil || !value.Equal(previous["approved"], request["approved"]) {
+		return nil, errors.New("fork approval identity or dispatch state changed")
+	}
+	expected := value.Obj(request["expected"])
+	if len(expected) != 1 || !value.Text(expected["review"]) {
+		return nil, errors.New("current fork review reference required")
+	}
+	if value.Obj(previous["expected"])["review"] == expected["review"] {
+		return op, nil
+	}
+	path := value.String(op["operation"])
+	next := value.Clone(op).(value.Map)
+	delete(next, "operation")
+	next["preparations"] = append(value.List(next["preparations"]), previous)
+	refreshed := value.Merge(request, value.Map{"expected": value.Map{"previous_preparation": op["request_hash"]}})
+	next["request"], next["request_hash"] = refreshed, value.MustDigest(refreshed)
+	if err := storage.Write(path, next); err != nil {
+		return nil, err
+	}
+	next["operation"] = path
+	return next, nil
+}
+
+func checkForkPreparations(op, request value.Map) error {
+	history := value.List(op["preparations"])
+	if op["preparations"] != nil && len(history) == 0 {
+		return errors.New("invalid fork approval history")
+	}
+	var previous any
+	for _, raw := range history {
+		prior := value.Obj(raw)
+		expected := value.Obj(prior["expected"])
+		if prior["kind"] != request["kind"] || prior["target"] != request["target"] || !value.Equal(prior["approved"], request["approved"]) || !value.Text(expected["review"]) || expected["previous_preparation"] != previous {
+			return errors.New("fork approval preparation history changed")
+		}
+		previous = value.MustDigest(prior)
+	}
+	if value.Obj(request["expected"])["previous_preparation"] != previous {
+		return errors.New("missing or changed fork approval history")
+	}
+	return nil
 }

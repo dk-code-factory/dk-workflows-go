@@ -272,7 +272,7 @@ func (r *Runtime) approveForkCI(ctx context.Context, request Request) (Outcome, 
 		}
 		return r.CheckDecisionAction(ctx, request, policies.Action{Boundary: "publication", Changes: nil, Evidence: value.MustDigest(value.Map{"fork_review": e.evidence, "pin": e.pin})})
 	}
-	publisher := publication.ForkCI{API: r.API, Ready: ready, Wait: 20 * time.Second}
+	publisher := publication.ForkCI{API: r.API, Review: e.evidence, Ready: ready, Wait: 20 * time.Second}
 	p := e.pin.Pull
 	operations, err := journal.Operations(p.URL)
 	if err != nil {

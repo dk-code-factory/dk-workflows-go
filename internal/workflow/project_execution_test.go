@@ -197,8 +197,8 @@ func TestProjectExecutionCancellationDeadlineAndChildCleanup(t *testing.T) {
 			t.Parallel()
 			source := `package fixture
 import("testing";"os";"os/exec";"time";"strconv")
-func TestSelected(t *testing.T){if e:=os.WriteFile("parent.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};c:=exec.Command(os.Args[0],"-test.run=^TestChild$");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{t.Fatal(e)};for {if _,e:=os.Stat("child.pid");e==nil{break};time.Sleep(time.Millisecond)};if e:=os.WriteFile("started",[]byte("ready"),0600);e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
-func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
+func TestSelected(t *testing.T){if e:=os.WriteFile("parent.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};c:=exec.Command(os.Args[0],"-test.run=^TestChild$");c.Stdout=os.Stdout;c.Stderr=os.Stderr;if e:=c.Start();e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
+func TestChild(t *testing.T){if e:=os.WriteFile("child.pid",[]byte(strconv.Itoa(os.Getpid())),0600);e!=nil{t.Fatal(e)};if e:=os.WriteFile("started",[]byte("ready"),0600);e!=nil{t.Fatal(e)};for{if _,e:=os.Stat("fixture.stop");e==nil{return};time.Sleep(time.Millisecond)}}
 `
 			selected := config.GoTestSelection{Path: "answer_test.go", Name: "TestSelected"}
 			r, request := nativeValidationFixture(t, "ci", map[string]string{"answer_test.go": source}, selected)
