@@ -188,3 +188,17 @@ The original operation stays pending and delivery stays unknown. A disposition
 never authorizes another request. Replies remain possible. Other publications
 require a current decision at preparation and dispatch. If the PR head,
 recipients or relevant history change, inspect and reassess again.
+
+## Inspecting PR size settings
+
+```sh
+dk-workflows pr size --scope effective --target origin/main --head HEAD
+dk-workflows pr size --scope repo
+```
+
+Effective settings include user, upstream, repository and skill configuration.
+The report includes per-setting provenance and a fingerprint of checked files,
+including inherited files whose settings are overridden. Select `user`,
+`upstream` or `repo` to inspect a single saved layer over defaults.
+Supplying both revisions adds the final diff's added-line count and resolved
+commit IDs. Omit both for settings alone.

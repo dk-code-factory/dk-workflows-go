@@ -140,3 +140,8 @@ restart the window or drop previously observed sibling checks.
 Use `--options` for local dk-ci settings. Explicit `--timeout`, `--interval`,
 `--no-checks-grace`, `--classification-timeout`, and `--pending-extension`
 values are seconds. Set `--max-pending-extensions` to zero or one.
+
+Use `dk-workflows ci exceptions --scope effective` to inspect the current
+selection and source fingerprints. Use `--scope user` or `--scope repo` to
+inspect one layer. An empty repository file overrides user exceptions.
+Only an absent file inherits them. Upstream exceptions never apply.

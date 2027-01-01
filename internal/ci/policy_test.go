@@ -52,3 +52,22 @@ func TestTimeoutSurvivesEvaluationOfPendingRawSnapshot(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestScopedExceptionReceipt(t *testing.T) {
+	t.Parallel()
+	job := value.Map{"workflow": ".github/workflows/go.yml", "job": "tests", "test": "TestExample", "signature": "connection"}
+	test := value.Merge(job, value.Map{"kind": "test", "reason": "quarantine", "id": "ci-test"})
+	pipeline := value.Map{"workflow": job["workflow"], "kind": "pipeline", "job": nil, "reason": "disabled", "id": "ci-pipe"}
+	config := value.Map{"source": "repo", "file": "private.json", "fingerprint": "revision", "entries": []any{test, pipeline}}
+	for _, field := range []string{"job", "test", "signature", "workflow"} {
+		changed := value.Merge(job, value.Map{field: "different"})
+		if Excepted(config, "test", changed) || Excepted(config, "pipeline", changed) != (field != "workflow") {
+			t.Fatal(field)
+		}
+	}
+	got := exceptionReceipts(config, matches(value.List(config["entries"]), "test", job))
+	want := []any{value.Map{"id": "ci-test", "kind": "test", "reason": "quarantine", "scope": "repo", "file": "private.json", "fingerprint": "revision"}}
+	if !value.Equal(got, want) {
+		t.Fatal(got)
+	}
+}
