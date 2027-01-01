@@ -3302,19 +3302,25 @@
       "acceptanceTests": [
         "internal/gitstate.TestMessageLengthUsesCodepointsAndOriginalLineNumbers",
         "internal/workflow.TestCommitPolicyProvider",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestMessageDraft",
+        "internal/workflow.TestMessageDraftSDK",
+        "internal/gitstate.TestInspectChanges"
       ],
       "defaults": "codex/skills/dk-commit-message/config.json",
       "goImplementation": [
         "internal/gitstate/series.go",
         "internal/workflow/commit_provider.go",
-        "internal/gitstate/commit_provider.go"
+        "internal/gitstate/commit_provider.go",
+        "internal/workflow/message_draft.go",
+        "internal/gitstate/draft.go",
+        "internal/gitstate/inspect.go"
       ],
-      "issue": 260,
-      "scope": "Managed native policy guidance with original receipts, strict deterministic rules and whole-series message validation.",
+      "issue": 650,
+      "scope": "Read-only native drafting with configured message behavior, patches, current scope, exclusions, template, history, guidance, policy and sources. Recheck drift, deterministic message rules, managed whole-series assessments and original policy receipts.",
       "skill": "dk-workflows:dk-commit-message",
       "source_sha256": "4d69460b2c24d0f5116058075a460f625ebf38903aa061316c56322105a18cbd",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
