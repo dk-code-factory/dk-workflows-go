@@ -3628,18 +3628,24 @@
         "internal/workflow.TestFeedbackFinalizersSeparateSiblingReplies",
         "internal/workflow.TestBundledCompatibility",
         "internal/workflow.TestFeedbackFinalizersMixedParticipants",
-        "internal/workflow.TestMixedFeedbackResolution"
+        "internal/workflow.TestMixedFeedbackResolution",
+        "internal/publication.TestReplyRecovery",
+        "internal/workflow.TestFeedbackFinalizersReconcileDisposition",
+        "internal/workflow.TestFeedbackFinalizersRecoverLostReplyWithoutResend",
+        "internal/workflow.TestFeedbackReplyPolicyAndSDKBoundary"
       ],
       "defaults": "codex/skills/dk-pr-feedback-reply/config.json",
       "goImplementation": [
         "internal/workflow/feedback_publication.go",
-        "internal/workflow/feedback_reply.go"
+        "internal/workflow/feedback_reply.go",
+        "internal/publication/reply_recovery.go",
+        "internal/publication/reply_evidence.go"
       ],
-      "issue": 662,
-      "scope": "Managed per-comment bundles, exact author excerpts, independent verification, private peer reasons and mixed-participant resolution guard. Standalone recovery exists. Managed reuse of verified reply dispositions still needs coverage.",
+      "issue": 664,
+      "scope": "Managed source-bound bundled quotes and author attribution, independently verified private omissions, mixed participant and separate resolution checks. Journaled lost-response reconciliation, edited or missing reply reassessment, explicit linked replacements, and recovery without implicit resend.",
       "skill": "dk-workflows:dk-pr-feedback-reply",
       "source_sha256": "3e4138bfced92fb80ae2078b9b59b06f7047a569fdf4d0726d2b62c67a18e179",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
