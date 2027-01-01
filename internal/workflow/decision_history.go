@@ -13,8 +13,8 @@ import (
 
 // Only original user quotations can become historical instruction sources.
 // Keep the cited public evidence, never a model's paraphrase or permissions.
-func retainedDirections(direction string, old, current, report value.Map) []any {
-	if direction == "" || value.Obj(old["assignment"])["body"] != direction || validateDecisionReport(report, old) != nil || len(value.List(report["open_questions"])) != 0 {
+func retainedDirections(direction string, old, current, report, answers value.Map) []any {
+	if direction == "" || validateDecisionReport(report, old) != nil || len(value.List(report["open_questions"])) != 0 {
 		return nil
 	}
 	var result []any
@@ -24,8 +24,21 @@ func retainedDirections(direction string, old, current, report value.Map) []any 
 		for _, raw := range value.List(value.Obj(raw)["sources"]) {
 			cite := value.Obj(raw)
 			key := value.String(cite["source"])
-			if key == "assignment" {
-				quotes = append(quotes, cite["quote"])
+			if key == "assignment" || strings.HasPrefix(key, "answer:") {
+				if key == "assignment" {
+					if value.Obj(old[key])["body"] != direction {
+						usable = false
+						break
+					}
+					quotes = append(quotes, value.Map{"body": cite["quote"]})
+				} else {
+					if !value.Equal(answers[key], old[key]) {
+						usable = false
+						break
+					}
+					answer := value.Obj(answers[key])
+					quotes = append(quotes, value.Map{"body": answer["body"], "questions": answer["questions"], "question": answer["question"]})
+				}
 				continue
 			}
 			if strings.HasPrefix(key, "retained:") || !value.Equal(old[key], current[key]) {
@@ -36,7 +49,7 @@ func retainedDirections(direction string, old, current, report value.Map) []any 
 		}
 		if usable && len(public) > 0 {
 			for _, q := range quotes {
-				result = append(result, value.Map{"body": q, "public_sources": public})
+				result = append(result, value.Merge(value.Obj(q), value.Map{"public_sources": public}))
 			}
 		}
 	}
@@ -105,7 +118,26 @@ func (r *Runtime) priorDecisionSources(ctx context.Context, req Request, sources
 				return errors.New("prior decisions differ from original native report")
 			}
 		}
-		for _, raw := range retainedDirections(direction, value.Obj(discussion["sources"]), sources, report) {
+		var answers value.Map
+		if snapshot := value.String(value.Obj(request["inputs"])["clarification_snapshot"]); snapshot != "" {
+			stage, _, ok := strings.Cut(task, "/answers-")
+			if !ok {
+				return errors.New("missing prior clarification task identity")
+			}
+			control, err := tasks.OpenWorkflow(r.Locations, run, "")
+			if err != nil {
+				return err
+			}
+			dialog := plugin.DecisionDialog{Stage: stage, PR: r.PR, Snapshot: snapshot}
+			answers, err = dialog.Read(ctx, control, r.Locations)
+			if err != nil {
+				return err
+			}
+			if task != stage+"/answers-"+value.MustDigest(answers)+"/reconcile" {
+				continue
+			}
+		}
+		for _, raw := range retainedDirections(direction, value.Obj(discussion["sources"]), sources, report, answers) {
 			item := value.Obj(raw)
 			item["task"], item["fingerprint"] = task, saved["fingerprint"]
 			sources["retained:"+value.MustDigest(item)] = item

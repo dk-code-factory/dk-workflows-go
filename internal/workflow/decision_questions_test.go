@@ -43,14 +43,21 @@ func TestDecisionQuestionResume(t *testing.T) {
 			})
 			const excerpt = "Retain the API."
 			f.inspect = func(child Request, report value.Map) {
+				if child.Inputs["pass"] != nil {
+					report["decisions"] = child.Inputs["decisions"]
+					report["open_questions"] = []any{}
+					report["changed"] = false
+					return
+				}
 				report["open_questions"] = []any{"Which API should survive?"}
 				report["decisions"] = []any{}
 				for key, raw := range value.Obj(value.Obj(child.Inputs["discussion"])["sources"]) {
-					if strings.HasPrefix(key, "answer:") {
+					if strings.HasPrefix(key, "answer:") || strings.HasPrefix(key, "retained:") {
 						if value.Obj(raw)["body"] != excerpt {
 							t.Error("unrelated text was forwarded")
 						}
 						report["open_questions"] = []any{}
+						report["decisions"] = []any{value.Map{"choice": "Keep the public API.", "scope": "client", "disposition": "settled", "sources": []any{value.Map{"source": key, "quote": excerpt}, value.Map{"source": "pr", "quote": "Compatibility question"}}}}
 					}
 				}
 			}
@@ -119,6 +126,39 @@ func TestDecisionQuestionResume(t *testing.T) {
 			row, err = m.Wait(ctx, id, 15*time.Second)
 			if err != nil || !changed && row["state"] != "succeeded" || changed && (row["state"] != "blocked" || len(value.List(row["pr_decision_questions"])) != 1) {
 				t.Fatal(err, row)
+			}
+			if !changed {
+				for _, drift := range []bool{false, true} {
+					if drift {
+						pull["body"] = "Edited question"
+					}
+					next, err := m.Start(ctx, plugin.Input{Skill: prDecisionSkill, Request: "Check again", Directory: r.Directory, PR: r.PR})
+					if err != nil {
+						t.Fatal(err)
+					}
+					subsequent, err := m.Wait(ctx, value.String(next["id"]), 15*time.Second)
+					if err != nil || !drift && subsequent["state"] != "succeeded" || drift && subsequent["state"] != "blocked" {
+						t.Fatal(drift, err, subsequent)
+					}
+				}
+				control, err := tasks.OpenWorkflow(r.Locations, id, r.Directory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := control.PolicyControl(ctx, func(m value.Map) error {
+					rows := value.List(value.Obj(m["go_pr_decision_dialogs"])[id])
+					if len(rows) != 1 {
+						return fmt.Errorf("unexpected clarification count %d", len(rows))
+					}
+					value.Obj(rows[0])["excerpt"] = "Modified"
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.priorDecisionSources(ctx, Request{ID: tasks.ID()}, value.Map{}); err == nil {
+					t.Fatal("damaged answer was accepted")
+				}
+
 			}
 		})
 	}
