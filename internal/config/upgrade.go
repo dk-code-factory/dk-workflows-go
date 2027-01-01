@@ -120,13 +120,26 @@ func (u upgradeSession) check(ctx context.Context, h configlayout.History) (valu
 			return nil, errors.New("reconcile pending configuration batch before upgrading")
 		}
 	}
-	if _, err = u.readConfigurationCandidates(u.Repository, u.Upstream, u.PR, nil); err != nil {
+	if err = walkAdmissions(h.Directory, func(path string) error {
+		admission, err := admissionRecord(path)
+		if err != nil {
+			return err
+		}
+		if admission["status"] != "applied" {
+			return fmt.Errorf("reconcile pending configuration admission %s before upgrading", admission["id"])
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	if err = u.upgradeInventory(nil); err != nil {
 		return nil, err
 	}
-	return value.Map{"status": "upgrade_required", "layout_revision": u.target, "checkout_identity": identity, "scopes": required}, nil
+	fingerprint, err := u.checkFingerprint(ctx, h, required, identity)
+	if err != nil {
+		return nil, err
+	}
+	return value.Map{"status": "upgrade_required", "layout_revision": u.target, "checkout_identity": identity, "scopes": required, "fingerprint": fingerprint}, nil
 }
 
 func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, error) {
@@ -142,7 +155,9 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 	}
 	keys := []string{"action"}
 	switch action {
-	case "upgrade-check", "upgrade-start":
+	case "upgrade-check":
+	case "upgrade-start":
+		keys = append(keys, "fingerprint")
 	case "upgrade-ownership", "upgrade-resume", "upgrade-sources":
 		keys = append(keys, "id")
 	case "upgrade-preferences":
@@ -184,6 +199,9 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 			if err != nil {
 				return err
 			}
+			if expected, supplied := input["fingerprint"]; supplied && (!value.Text(expected) || status["fingerprint"] != expected) {
+				return errors.New("upgrade check changed, inspect current inputs before reserving")
+			}
 			if action == "upgrade-check" || status["status"] != "upgrade_required" {
 				result = status
 				return nil
@@ -193,12 +211,13 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 				return err
 			}
 			id := "cfg-" + upgradeID()
-			owner := value.Map{"scopes": status["scopes"], "claim": upgradeID(), "binding": nil, "checkout_identity": status["checkout_identity"]}
+			owner := value.Map{"check_fingerprint": status["fingerprint"], "scopes": status["scopes"], "claim": upgradeID(), "binding": nil, "checkout_identity": status["checkout_identity"]}
 			row := value.Map{"id": id, "go_upgrade": 1, "layout_revision": u.target, "status": "open", "context": u.contextValue(), "clarifications": []any{}, "upgrade": owner}
 			if err = saveUpgrade(ctx, h.Directory, row, "reserve"); err != nil {
 				return err
 			}
 			result = reservation(row, assignment)
+			result["fingerprint"] = owner["check_fingerprint"]
 			return nil
 		}
 		id := value.String(input["id"])
@@ -312,6 +331,7 @@ func (u upgradeSession) run(ctx context.Context, input value.Map) (value.Map, er
 			}
 			owner["claim"], owner["binding"], owner["reconciliation"] = upgradeID(), nil, value.Clone(evidence)
 			result = reservation(row, assignment)
+			result["fingerprint"] = owner["check_fingerprint"]
 		case "upgrade-cancel":
 			if row["status"] == "applying" || !value.Text(input["reason"]) {
 				return errors.New("only unwritten upgrades may be cancelled with a reason")

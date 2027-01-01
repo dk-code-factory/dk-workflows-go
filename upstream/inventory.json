@@ -491,7 +491,10 @@
         "internal/config.TestUpgradeScopedPreferences",
         "internal/config.TestPreferenceBatchScopeAndRevision",
         "internal/config.TestUpgradeLegacyDomainReceipts",
-        "internal/configlayout.TestLayoutConsumerReceipts"
+        "internal/configlayout.TestLayoutConsumerReceipts",
+        "internal/config.TestUpgradeCheckFingerprint",
+        "internal/config.TestUpgradeBlocksUnsettledAdmission",
+        "internal/config.TestSkillDomainUpgrade"
       ],
       "goImplementation": [
         "internal/configlayout/layout.go",
@@ -502,14 +505,16 @@
         "internal/config/instruction_batch.go",
         "internal/config/preference_batch.go",
         "internal/config/legacy_receipts.go",
-        "internal/configlayout/receipts.go"
+        "internal/configlayout/receipts.go",
+        "internal/config/request_history.go",
+        "internal/config/skill_batch.go"
       ],
-      "issue": 255,
+      "issue": 646,
       "kind": "runtime",
       "path": "runtime/config_upgrades.py",
-      "scope": "Baseline checks, shared reservations, binding and recovery, source lineage, clarification, assessment and interrupted application for workflow, text, CI exceptions and PR partition settings. Fork upgrades verify head ownership and select base CI. Instruction source selection survives partial application. Scoped preference commits retain per-record decisions. Historical readback namespaces survive relocation. Future layouts require receipts for consumed scopes.",
+      "scope": "Baseline no-op, scoped layout checks and input fingerprints, pending-write barriers, shared reservations, ownership recovery, source masks and lineage, assessment, conflict clarification, typed migration and interrupted application. Later layout revisions exercised with simulated targets.",
       "source_sha256": "d771154ab0c18b8558fe033315e7d8e4cbd605c13bd326b814201dea71a9e7e1",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "using_context",
         "revision",

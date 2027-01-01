@@ -580,3 +580,11 @@ supplied `override` and `append` fields. Reset omits `value` and restores
 inheritance for that skill's options or the selected role. Each scope has
 one shared workflow file, so combine edits targeting that file before
 submission. The journal records only changed workflow fields.
+
+For a layout requiring an upgrade, `upgrade-check` reports a `fingerprint`
+covering checkout identity, required scopes, current and inherited store
+revisions, selected guidance, decision sources and dependencies. Supply it
+to `upgrade-start` to require the same inputs at reservation. The reservation
+retains this initial fingerprint. Later assessments still check their own
+inputs and proposed operations. Reconcile any unfinished configuration
+admission before upgrading. The installed baseline remains a no-op.

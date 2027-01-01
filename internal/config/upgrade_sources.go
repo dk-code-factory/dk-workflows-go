@@ -214,3 +214,44 @@ func (u upgradeSession) sources(ctx context.Context, h configlayout.History, ope
 	}
 	return evidence, nil
 }
+
+// checkFingerprint identifies the source inventory before reservation.
+// The subsequent assessment independently binds the proposed operations.
+func (u upgradeSession) checkFingerprint(ctx context.Context, h configlayout.History, scopes []string, identity string) (string, error) {
+	evidence, err := u.sources(ctx, h, nil)
+	if err != nil {
+		return "", err
+	}
+	revisions := value.Map{}
+	capture := func(path string) error {
+		if err := storage.Outside(path, u.Checkout); err != nil {
+			return err
+		}
+		raw, err := domainBytes(path)
+		if err != nil {
+			return err
+		}
+		revisions[path] = domainRevision(raw)
+		return nil
+	}
+	for _, row := range evidence.Stores {
+		if err = capture(value.String(value.Obj(row)["path"])); err != nil {
+			return "", err
+		}
+	}
+	if u.Upstream != "" && u.Upstream != u.Repository {
+		for _, domain := range settingsDomains {
+			if domain == "ci-exceptions" {
+				continue
+			}
+			path, err := u.domainPath(domain, u.Upstream)
+			if err != nil {
+				return "", err
+			}
+			if err = capture(path); err != nil {
+				return "", err
+			}
+		}
+	}
+	return value.MustDigest(value.Map{"target": u.target, "context": u.contextValue(), "checkout": identity, "scopes": scopes, "sources": evidence.Sources, "decisions": evidence.Candidates, "inputs": revisions, "dependencies": evidence.Dependencies}), nil
+}
