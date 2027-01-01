@@ -210,3 +210,24 @@ per-workflow observations.
 Use `--compact` to page through linked entries and unique unlinked failures
 without proof history. `next_offset` is null on the last page. For a full
 report use `list --history` or `show --history` without compact output.
+
+## Learning during CI observation
+
+When no structured decision applies, the observer reads completed Actions
+jobs linked by the PR checks. It saves complete named failures and refreshes
+linked issues. It searches open issues only when every remaining blocker is
+a named failure without verified issue evidence. The query quotes the test
+name and is restricted to this repository. Use `ci wait --flake-options FILE`
+with a JSON object such as `{"max_issues":20}` to bound searches and results
+(default 500). The observer never enumerates repository run history.
+
+The private registry records the search claim before the first request.
+Repeated attempts with the same head and failures reuse the claim, including
+after interruption. Use explicit discovery to investigate missing evidence.
+Successful checks can supply later passes for previously failing steps on
+the same head. This optional collection uses up to half the remaining
+classification time. Missing logs cannot fail a successful check.
+
+Registry evidence can explain a red check in standalone output. A managed
+rerun still requires separate proof and permission. Readiness still requires
+successful current checks.
