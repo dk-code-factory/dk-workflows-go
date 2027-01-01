@@ -23,7 +23,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return errors.New("usage: service health|status|report|capabilities|queue|maintenance|emergency|reset-stop|pause|drain|resume|discover|onboard|submit|coordinate|mcp")
+		return errors.New("usage: service health|status|report|capabilities|improvements|queue|maintenance|emergency|reset-stop|pause|drain|resume|discover|onboard|submit|coordinate|mcp")
 	}
 	action := args[0]
 	env := func(name string) string {
@@ -87,6 +87,8 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 	var after int64
 	var wait time.Duration
 	switch action {
+	case "improvements":
+		flags.StringVar(&repo, "repository", "", "github.com/owner/repo")
 	case "onboard":
 		flags.StringVar(&repo, "repository", "", "github.com/owner/repo")
 		flags.StringVar(&dir, "directory", "", "absolute checkout root")
@@ -114,6 +116,8 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		return plugin.ServeService(ctx, in, out, func(call context.Context, op string, params value.Map) (value.Map, error) {
 			return service.Call(call, *socket, op, params)
 		})
+	case "improvements":
+		arguments = value.Map{"repository": repo}
 	case "onboard":
 		arguments = value.Map{"repository": repo, "directory": dir}
 	case "submit", "coordinate":

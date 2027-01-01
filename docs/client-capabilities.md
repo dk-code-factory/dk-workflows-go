@@ -32,3 +32,26 @@ directory named by the language suffixes, then run
 `DK_CLIENT_FIXTURES=/path/to/clients go test -v ./internal/clients`.
 The scan reads committed files only. Run the [validation adapters](client-validation.md)
 for execution evidence.
+
+## Proactive coverage investigation
+
+Use `service improvements --repository github.com/scylladb/alternator-client-golang`
+or MCP `service_improvements` for a read-only comparison. This needs the
+App and `intake.propose_improvements`. A candidate needs both documentation
+and source evidence, no matching local test reference and a peer with test
+evidence. A match with a recorded intentional difference stays advisory.
+
+For automatic filing, set `"improvements": {"compression": "issue"}` inside
+an exact repository policy and grant both `manage_backlog` and
+`create_issues`. The default is no automatic filing. Full polls search
+open issues, PRs and branches and look for previously filed coverage topics,
+including closed ones. The search is lexical and can miss differently
+worded work. The controller repeats the search before dispatch and uses
+the issue journal for recovery. A configured template requires manual
+assessment. Issue-only mode cannot be combined with intake of all issues.
+
+The `implement` mode also requires `intake.initiate_improvements`, issue
+intake, editing and validation. The issue receives the configured intake
+label in labeled mode. Subsequent polling uses the ordinary issue workflow,
+including investigation, original evidence, independent review and publication
+checks. A missing search match alone cannot grant implementation authority.

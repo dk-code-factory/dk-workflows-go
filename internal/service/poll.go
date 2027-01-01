@@ -32,7 +32,12 @@ func (s *Server) scan(ctx context.Context, p scheduler.Poll, since int64) ([]sch
 		}
 		out = append(out, scheduler.Observation{Number: v.Number, Pull: v.Pull != nil, Closed: v.State == "closed", Updated: v.Updated.Unix()})
 	}
-	_, err = gate.Current()
+	policy, err := gate.Current()
+	if err == nil && since == 0 && len(policy.Improvements) > 0 && policy.Intake["propose_improvements"] {
+		if _, e := s.improvements(ctx, p.Repository, true); e != nil && s.Log != nil {
+			s.Log.Warn("improvement assessment blocked", "repository", p.Repository)
+		}
+	}
 	return out, err
 }
 

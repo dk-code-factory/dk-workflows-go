@@ -26,6 +26,9 @@ func IssueSource(repo string, row value.Map) (string, error) {
 }
 
 func (g Gate) ForIssue(row value.Map, source string) (Gate, error) {
+	if !g.ImprovementAllowed(value.String(row["title"])) {
+		return Gate{}, errors.New("improvement initiation disabled")
+	}
 	observed, err := IssueSource(g.repo, row)
 	if err != nil || source != observed {
 		return Gate{}, errors.New("issue source changed")
@@ -54,4 +57,16 @@ func (g Gate) Issue() string {
 		return g.sourceHash
 	}
 	return ""
+}
+
+// This marker only narrows intake. Normal issue identity, labels and
+// operator permission remain necessary for every issue.
+func (g Gate) ImprovementAllowed(title string) bool {
+	text, ok := strings.CutPrefix(title, "[coverage/")
+	if !ok {
+		return true
+	}
+	topic, _, found := strings.Cut(text, "]")
+	p, err := g.Current()
+	return found && err == nil && p.Intake["initiate_improvements"] && p.Improvements[topic] == "implement"
 }
