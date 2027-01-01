@@ -211,6 +211,17 @@ func TestInspectSeriesMergeHistory(t *testing.T) {
 	if !value.Equal(merge["parents"], []string{main, side}) || !value.Equal(merge["changed_paths"], []string{"main", "side"}) {
 		t.Fatal(merge)
 	}
+	series, err := Series(t.Context(), dir, base, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = AttachCleanupPatches(t.Context(), dir, series); err != nil {
+		t.Fatal(err)
+	}
+	patches := value.List(value.Obj(value.List(series["commits"])[2])["parent_patches"])
+	if len(patches) != 2 || value.Obj(patches[0])["parent"] != main || !strings.Contains(value.String(value.Obj(patches[0])["patch"]), "+side") || value.Obj(patches[1])["parent"] != side || !strings.Contains(value.String(value.Obj(patches[1])["patch"]), "+main") || !strings.Contains(value.String(series["final_patch"]), "+main") {
+		t.Fatal(series)
+	}
 	git("switch", "--orphan", "other")
 	unrelated := commit("other")
 	if _, err := InspectSeries(t.Context(), dir, unrelated, main); err == nil {

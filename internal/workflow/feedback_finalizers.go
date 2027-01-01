@@ -295,6 +295,7 @@ func (r *Runtime) verifySemanticOutput(ctx context.Context, child Request, work 
 		}
 	}
 	verify.prosePatch = child.prosePatch
+	verify.cleanupOptions = child.cleanupOptions
 	verify.Inputs["candidate_digest"] = value.MustDigest(work.Report)
 	verify.Binding = child.Binding
 	if verify.Binding != nil && verify.Binding.Inputs != nil {
@@ -497,7 +498,8 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		child.Validate = func(report value.Map) error { return validateDraft(assignment, report) }
 	}
 	if skill == "dk-workflows:dk-commit-split" {
-		rules, governing, err := r.commitSettings()
+		child.cleanupOptions = value.Merge(value.Map{}, child.Invocation.Options)
+		rules, governing, err := r.scopedCommitSettings(child.cleanupOptions)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
@@ -513,10 +515,16 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
+		if head != pin.Pull.Head {
+			return Outcome{ID: request.ID}, errors.New("cleanup requires the published head")
+		}
+		if err = gitstate.AttachCleanupPatches(ctx, r.Directory, series); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
 		child.Inputs["commit_series"], child.Inputs["commit_policy"] = series, governing
-		child.Invocation.Instructions += " Assess the ENTIRE supplied commit series, including inherited commits, messages, grouping and attribution. Return series_digest (the supplied canonical digest), findings, concerns, evidence and checklist. Do not rewrite Git history. Required changes remain blocking until separately prepared by Go."
+		child.Invocation.Instructions += " Assess the ENTIRE supplied commit series, including inherited commits, messages, grouping and attribution. Read every parent patch and final_patch. For an unchanged series return outcome no_op, coverage (one {commit,reason} per commit in supplied order explaining boundary and message suitability), series_digest (the supplied canonical digest), findings, concerns, evidence and checklist. If any edit is required return blocked and complete false. Do not rewrite Git history. Required changes remain blocking until separately prepared by Go."
 		child.Inputs["series_digest"] = value.MustDigest(series)
-		guidance, err := r.commitGuidance(ctx, request, child.ID, governing, child.Inputs)
+		guidance, err := r.commitGuidance(ctx, request, child.ID, governing, child.Inputs, child.cleanupOptions)
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
@@ -525,10 +533,7 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 			if guidance != nil && report["policy_digest"] != value.MustDigest(guidance) {
 				return errors.New("commit finalizer omitted selected policy")
 			}
-			if report["series_digest"] != value.MustDigest(series) {
-				return errors.New("commit finalizer did not assess the full current series")
-			}
-			return nil
+			return validateCleanupCoverage(series, report)
 		}
 	}
 	// Domain controllers own the inputs of their generated stages. A synthesized
@@ -583,6 +588,24 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		return out, err
 	}
 	out.Report["finalizer_completion"] = value.Map{"version": 1, "skill": skill, "proof": proof}
+	if skill == splitSkill {
+		series := value.Obj(child.Inputs["commit_series"])
+		if err = r.requirePublishedFeedbackSource(ctx, request); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		pin, err := r.ObserveBoundary(ctx, "publication", request)
+		if err != nil || pin.Pull.Head != series["head"] || pin.Pull.BaseTip != series["base"] {
+			return Outcome{ID: request.ID}, errors.Join(err, errors.New("cleanup series changed during verification"))
+		}
+		_, fresh, err := r.scopedCommitSettings(child.cleanupOptions)
+		if err != nil || fresh != child.Inputs["commit_policy"] {
+			return Outcome{ID: request.ID}, errors.Join(err, errors.New("cleanup policy changed during verification"))
+		}
+		if err = validateCleanupCoverage(series, work.Report); err != nil {
+			return Outcome{ID: request.ID}, err
+		}
+		out.Report["cleanup"] = cleanupIdentity(series, work.Report)
+	}
 	if skill == "dk-workflows:dk-pr-description" {
 		out.Report["description_fields"] = work.Report["fields"]
 	}

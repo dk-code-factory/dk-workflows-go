@@ -176,6 +176,11 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 			}
 		} else if inputs["commit_series"] != nil {
 			report["series_digest"] = inputs["series_digest"]
+			coverage := []any{}
+			for _, c := range value.List(value.Obj(inputs["commit_series"])["commits"]) {
+				coverage = append(coverage, value.Map{"commit": value.Obj(c)["commit"], "reason": "Independent implementation and review changes match their messages."})
+			}
+			report["outcome"], report["coverage"] = "no_op", coverage
 		} else if inputs["description_feedback"] != nil {
 			report["fields"] = value.Map{"title": "Return the requested answer", "body": "Return two and preserve regression coverage.\n\nFixes #7\n"}
 		}
@@ -370,7 +375,7 @@ func TestFeedbackFinalizersScopedCodeAndFeedbackRefresh(t *testing.T) {
 	}
 	seriesInputs := value.Obj(f.x.f.observed[root+"finalizers/0/work"]["inputs"])
 	series := value.Obj(seriesInputs["commit_series"])
-	if len(value.List(series["commits"])) < 2 || seriesInputs["series_digest"] != value.MustDigest(series) {
+	if !value.Text(series["final_patch"]) || len(value.List(value.Obj(value.List(series["commits"])[0])["parent_patches"])) == 0 || len(value.List(series["commits"])) < 2 || seriesInputs["series_digest"] != value.MustDigest(series) {
 		t.Fatal("commit finalizer omitted earlier implementation commits or the current full-series binding", seriesInputs)
 	}
 	for _, id := range []string{reviewID + "/finalizer-verification", commentID + "/finalizer-verification", threadID + "/finalizer-verification"} {

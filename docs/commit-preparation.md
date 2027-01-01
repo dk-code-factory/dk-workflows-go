@@ -310,3 +310,19 @@ with the same read-only access. Drafting grants no Git write permissions and
 creates no workflow claim. The result is advisory. Managed cleanup still needs
 its own evidence. Changed inputs invalidate the draft. Untracked entries must
 be regular files of at most 32 MiB each so their contents can be rechecked.
+
+## Accepting an unchanged series
+
+The managed `dk-commit-split` finalizer assesses the complete published series.
+Its local `policy` and `max_passes` options participate in the assignment.
+A null policy selects the defaults. The worker receives each commit's patch
+against each parent and the complete final patch. For an unchanged series it
+must return `outcome: "no_op"`, the supplied `series_digest` and a `coverage`
+array in commit order. Each entry contains the full `commit` ID and a
+`reason` explaining the boundary and message. The old digest alone is
+insufficient. An independent verifier checks the assessment before the
+controller returns the original and final pins and an identity mapping.
+
+An unchanged assessment stops after one pass. Required edits block this
+finalizer until separately authorized preparation runs. No rewrite, push or
+other publication follows from a no-op assessment.

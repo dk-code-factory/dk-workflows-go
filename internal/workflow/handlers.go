@@ -297,7 +297,7 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 	}
 	var seriesPin *github.LifecyclePin
 	if _, selected := inputs["commit_series"]; selected {
-		rules, governing, err := r.commitSettings()
+		rules, governing, err := r.scopedCommitSettings(request.cleanupOptions)
 		if err != nil {
 			return request, err
 		}
@@ -313,6 +313,14 @@ func (r *Runtime) RefreshStageContext(ctx context.Context, request Request) (Req
 		series, err := gitstate.ValidateCommitSeries(ctx, r.Directory, pin.Pull.BaseTip, head, rules)
 		if err != nil {
 			return request, err
+		}
+		if request.cleanupOptions != nil {
+			if head != pin.Pull.Head {
+				return request, errors.New("cleanup head no longer published")
+			}
+			if err = gitstate.AttachCleanupPatches(ctx, r.Directory, series); err != nil {
+				return request, err
+			}
 		}
 		inputs["commit_series"], inputs["commit_policy"], inputs["series_digest"] = series, governing, value.MustDigest(series)
 	}
