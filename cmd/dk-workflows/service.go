@@ -23,7 +23,7 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return errors.New("usage: service health|status|report|capabilities|improvements|queue|maintenance|emergency|reset-stop|pause|drain|resume|discover|onboard|submit|coordinate|release|mcp")
+		return errors.New("usage: service backup|restore|health|status|report|capabilities|improvements|queue|maintenance|emergency|reset-stop|pause|drain|resume|discover|onboard|submit|coordinate|release|mcp")
 	}
 	action := args[0]
 	env := func(name string) string {
@@ -38,6 +38,32 @@ func serviceCommand(ctx context.Context, args []string, in io.Reader, out, diagn
 	}
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
+	if action == "backup" || action == "restore" {
+		dest := flags.String("destination", "", "new private directory")
+		var src, digest string
+		if action == "restore" {
+			flags.StringVar(&src, "backup", "", "snapshot directory")
+			flags.StringVar(&digest, "digest", "", "trusted manifest digest")
+		}
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 {
+			return errors.New("unexpected offline arguments")
+		}
+		if action == "backup" {
+			id, err := loc.Backup(ctx, *dest)
+			if err != nil {
+				return err
+			}
+			return emit(out, value.Map{"digest": id, "backup": *dest})
+		}
+		paths, err := storage.Restore(ctx, src, *dest, digest)
+		if err != nil {
+			return err
+		}
+		return emit(out, value.Map{"original_roots": paths, "staging_home": *dest})
+	}
 	socket := flags.String("socket", path, "private service socket")
 	if action == "serve" {
 		interval := flags.Duration("poll-interval", time.Minute, "GitHub change polling interval")

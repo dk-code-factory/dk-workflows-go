@@ -176,3 +176,5 @@ Reusing the same key and resolved inputs returns the same parent. Inspect
 `service status --id PARENT` for child jobs, outstanding merges and
 blocked dependencies. Only a fully successful group reports `complete`.
 Schema 9 adds the parent and child tables.
+
+See [offline backup, restore, upgrades and retention](service-operations.md) and [release control](releases.md).
