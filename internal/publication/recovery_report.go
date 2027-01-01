@@ -23,7 +23,23 @@ func (j Journal) RecoveryReport(target string, supplied []any) ([]any, error) {
 			row["action"] = "inspect_publication"
 		case "pending":
 			row["action"] = "reconcile_publication"
-			row["diagnostic"] = diagnostics.Condition("publication_uncertain", path)
+			d := diagnostics.Condition("publication_uncertain", path)
+			// Construct the supported read-only command locally. Never copy argv
+			// from a writable journal or bypass the owning managed workflow.
+			request := value.Obj(op["request"])
+			if value.Obj(request["approved"])["publication_authority"] == nil {
+				argv := []string{"dk-workflows", "publication", "reconcile", "--operation", path}
+				switch request["kind"] {
+				case "create-issue", "update-issue":
+					argv = []string{"dk-workflows", "issue", "reconcile", "--repository", value.String(request["target"]), "--operation", path}
+				case "commit-suggestion", "dismiss-suggestion":
+					argv = []string{"dk-workflows", "suggestion", "reconcile", "--operation", path}
+				}
+				if value.Equal(op["reconcile_argv"], argv) {
+					d["action"] = value.Map{"kind": "command", "argv": argv, "artifacts": []string{path}}
+				}
+			}
+			row["diagnostic"] = d
 		default:
 			return
 		}

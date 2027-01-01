@@ -48,16 +48,35 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	args := os.Args[1:]
+	structured := len(args) > 0 && args[0] == "--diagnostics-json"
+	if structured {
+		args = args[1:]
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if e := command(ctx, os.Args[1:], os.Stdout, os.Stderr, storage.Default()); e != nil {
-		if len(os.Args) > 2 && os.Args[1] == "task" && (os.Args[2] == "next-actions" || os.Args[2] == "spending") {
-			_ = emit(os.Stderr, diagnostics.Failure(e))
-		} else {
-			fmt.Fprintln(os.Stderr, e)
-		}
+	if e := runCLI(ctx, args, os.Stdout, os.Stderr, storage.Default(), structured); e != nil {
 		os.Exit(1)
 	}
+}
+func runCLI(ctx context.Context, args []string, out, stderr io.Writer, loc storage.Locations, structured bool) error {
+	log := stderr
+	if structured {
+		log = io.Discard
+	}
+	err := command(ctx, args, out, log, loc)
+	if err == nil {
+		return nil
+	}
+	switch {
+	case structured && len(args) >= 2 && args[0] == "publication" && args[1] == "prepare":
+		_ = emit(stderr, diagnostics.Preparation(err, args))
+	case structured || len(args) >= 2 && args[0] == "task" && (args[1] == "next-actions" || args[1] == "spending"):
+		_ = emit(stderr, diagnostics.CLI(err, args))
+	default:
+		fmt.Fprintln(stderr, err)
+	}
+	return err
 }
 func emit(out io.Writer, v any) error {
 	encoder := json.NewEncoder(out)

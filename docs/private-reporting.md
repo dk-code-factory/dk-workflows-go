@@ -68,3 +68,16 @@ a subscription estimate.
 Both reporting commands return a nonzero exit status on inspection errors.
 The diagnostic on standard error omits raw provider output. An unknown
 dispatch outcome requires checking the original evidence before retry.
+
+## Structured CLI errors
+
+Use `dk-workflows --diagnostics-json publication prepare --input request.json`
+with the usual publication arguments. The leading flag routes failures to a
+single JSON diagnostic on standard error and suppresses progress there.
+Standard output retains the command's normal result format. Keep both streams
+private. Diagnostic actions can include selected file paths and run identifiers.
+
+A preparation error precedes remote dispatch. An unknown outcome requires
+inspection of the original operation before any retry. For pending publications,
+the recovery report can include an argument array for read-only reconciliation.
+Managed operations retain the original workflow's permission checks.

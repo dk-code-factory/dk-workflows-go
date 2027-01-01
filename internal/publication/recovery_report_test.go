@@ -33,7 +33,7 @@ func TestPrivateRecoveryReport(t *testing.T) {
 	}
 	row := inspect()
 	d := value.Obj(row["diagnostic"])
-	if row["action"] != "reconcile_publication" || d["dispatched"] != true || d["outcome"] != "unknown" || p.sends != 1 {
+	if !value.Equal(value.Obj(d["action"])["argv"], []string{"dk-workflows", "publication", "reconcile", "--operation", path}) || row["action"] != "reconcile_publication" || d["dispatched"] != true || d["outcome"] != "unknown" || p.sends != 1 {
 		t.Fatal(row, p)
 	}
 }
