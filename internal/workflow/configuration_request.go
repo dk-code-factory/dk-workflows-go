@@ -38,7 +38,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		}
 		return result
 	}
-	if store == nil {
+	if store == nil && request.Inputs["inspect_only"] != true {
 		permit, err := plugin.ApprovedConfiguration(ctx, r.Engine.Lifecycle, request.ID, ask, r.Repository, r.Engine.Upstream)
 		if err != nil {
 			return Outcome{}, err
@@ -113,10 +113,23 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 		}
 		return out, nil
 	}
+	inspect := store == nil && request.Inputs["inspect_only"] == true
 	var domains []string
 	target := value.String(request.Inputs["skill"])
-	if store == nil && target == "" {
-		selected, err := run("target", "For skill settings select the relevant skill from catalog and return its exact identifier in target_skill. For saved domain settings return only the needed domains as a nonempty domains list from workflow, rules, drafting, completion, commit-policy, pr-size, ci-exceptions, instruction-sources and pr-partition (only for the current PR), instead of target_skill. If ambiguous, return complete=true, kind=clarify and a specific clarification question in summary.", value.Map{"catalog": config.Catalog()})
+	if inspect && request.Inputs["sections"] != nil {
+		if target != "" || len(value.List(request.Inputs["sections"])) == 0 {
+			return Outcome{}, errors.New("select either a skill or nonempty sections")
+		}
+		for _, name := range value.List(request.Inputs["sections"]) {
+			domains = append(domains, value.String(name))
+		}
+	}
+	if store == nil && target == "" && len(domains) == 0 {
+		targetGuide := "For skill settings select the relevant skill from catalog and return its exact identifier in target_skill. For saved domain settings return only the needed domains as a nonempty domains list from workflow, rules, drafting, completion, commit-policy, pr-size, ci-exceptions, instruction-sources and pr-partition (only for the current PR), instead of target_skill. If ambiguous, return complete=true, kind=clarify and a specific clarification question in summary."
+		if inspect {
+			targetGuide += " This inspection also supports the preferences domain. Select only the sections needed to answer the question."
+		}
+		selected, err := run("target", targetGuide, value.Map{"catalog": config.Catalog()})
 		if err != nil || !selected.Complete {
 			return selected, err
 		}
@@ -150,6 +163,13 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 			return visible, nil
 		}
 		if len(domains) > 0 {
+			if inspect {
+				settings, err := r.Engine.Config.Sections(ctx, r.Directory, r.Repository, r.Engine.Upstream, r.PR, "effective", domains)
+				if err != nil {
+					return nil, err
+				}
+				return value.Map{"domains": settings}, nil
+			}
 			layers, err := r.Engine.Config.DomainSnapshotForPR(domains, r.Repository, r.Engine.Upstream, r.PR)
 			if err != nil {
 				return nil, err
@@ -187,6 +207,9 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	if store != nil {
 		guide = "Use the supplied personal and repository preferences and current governing instructions, including new-file ancestors. Keep each instruction independently applicable. Preserve strength, conditions, exceptions and existing application modes. Prefer concrete path selectors, including new files. Use conditions for intent paths cannot express. When updating, supply the stable ID and complete replacement. Retain unrelated records. Omit application modes to preserve existing modes or use default_applies_to for new records. Preserve conditions, exceptions and strength. No source wins automatically. Ask about unresolved contradictions or ambiguous scope. Return kind=inspect for questions, kind=clarify with a question in summary for conflicts, or kind=propose with changes containing upsert and remove arrays following the preference contract. Never claim preferences were applied."
 	}
+	if inspect {
+		guide = "Explain only the requested effective settings and their sources using current. Return kind=inspect with a summary and evidence or kind=clarify with a precise question. Do not propose, prepare or apply changes."
+	}
 	assessment, err := run("assessment", guide, value.Map{"current": before})
 	if err != nil || !assessment.Complete {
 		return assessment, err
@@ -207,6 +230,9 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 	case "clarify":
 		return clarify(report), nil
 	case "propose":
+		if inspect {
+			return Outcome{}, errors.New("read-only configuration inspection cannot prepare changes")
+		}
 		result.Complete, result.State, result.Report["complete"] = false, "blocked", false
 		result.Report["workflow_state"] = "blocked"
 	default:

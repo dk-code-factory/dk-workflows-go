@@ -3329,7 +3329,10 @@
         "internal/config.TestPreferenceBatchScopeAndRevision",
         "internal/workflow.TestBundledCompatibility",
         "internal/config.TestConfigurationRequestHistory",
-        "internal/plugin.TestConfigurationList"
+        "internal/plugin.TestConfigurationList",
+        "internal/workflow.TestTransientConfigurationSections",
+        "internal/workflow.TestNativeConfigurationInspection",
+        "internal/config.TestUpgradeBindingRecoveryAndCancellation"
       ],
       "defaults": "codex/skills/dk-config/config.json",
       "goImplementation": [
@@ -3341,13 +3344,15 @@
         "internal/plugin/configuration_control.go",
         "internal/plugin/configuration.go",
         "internal/config/request_history.go",
-        "internal/plugin/manager.go"
+        "internal/plugin/manager.go",
+        "internal/config/sections.go",
+        "internal/config/upgrade.go"
       ],
-      "issue": 638,
-      "scope": "Interactive CLI and MCP workflow requests, retained clarification and approval, scoped execution, terminal cancellation and restart. Private workflow and admission history, pagination, selected ask, question and operation evidence. Advance authorization of settled changes and transient inspection remain.",
+      "issue": 642,
+      "scope": "Fresh tool-free native inspection of selected effective settings with no request history. Scoped write requests, clarification and conflict review with optional advance authorization, cancellation and recovery. Upgrade ownership and scoped preference admission remain separate.",
       "skill": "dk-workflows:dk-config",
       "source_sha256": "991654042ce3091fc019e5925874e5090a39c88631ccc6da094720bda44aabb8",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

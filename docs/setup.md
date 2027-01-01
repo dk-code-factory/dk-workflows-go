@@ -556,3 +556,18 @@ the original user excerpt and resume the same workflow. Once the configuration
 agent has resolved conflicts, the controller records the original start
 authority against the exact proposed admission and resumes the usual checked
 write. No separate approval answer is needed. An inspection remains read-only.
+
+### Ask a read-only question
+
+Use `config inspect --directory CHECKOUT --ask-file QUESTION.txt` for a
+private explanation without creating a configuration workflow. Specify
+`--skill dk-workflows:dk-ci` to inspect that skill's effective options and
+sources. Alternatively, repeat `--section` to select effective domains, or
+let the native worker select the target. Supply `--pr` for partition questions.
+The provider and model flags follow the interactive CLI.
+
+The fresh native assignment has no repository tools. It may explain the
+snapshot or request clarification. A proposed write, unavailable provider
+or change to the selected settings blocks completion. Ask a clarified
+question in a new invocation. The provider's own runtime may retain its
+normal execution logs.
