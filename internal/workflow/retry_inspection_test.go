@@ -15,6 +15,15 @@ import (
 
 func TestRetryInspection(t *testing.T) {
 	t.Parallel()
+	testRetryInspection(t, false)
+}
+
+func TestExplicitRetryInspection(t *testing.T) {
+	t.Parallel()
+	testRetryInspection(t, true)
+}
+
+func testRetryInspection(t *testing.T, user bool) {
 	head := strings.Repeat("a", 40)
 	loc := storage.Locations{Home: t.TempDir()}
 	r := Runtime{Locations: loc, Engine: &Engine{Config: config.Loader{Locations: loc}}, Directory: t.TempDir(), Repository: "github.com/o/r", PR: "https://github.com/o/r/pull/1"}
@@ -138,6 +147,18 @@ func TestRetryInspection(t *testing.T) {
 		t.Fatal(repeat, err)
 	}
 	op := value.String(value.Obj(value.List(prepared["operations"])[0])["operation"])
+	if user {
+		selection := value.Map{"head": head, "run_id": 10, "attempt": 1, "user_retry": value.Map{"request_id": "ask-1", "source": "user message 1", "authorization": "Retry workflow 10 once"}}
+		for _, change := range []value.Map{{"run_id": 99}, {"attempt": 2}, {"head": "other"}, {"user_retry": true}} {
+			if _, err = r.PrepareSelectedRetry(t.Context(), head, decision, nil, diagnosis, 0, value.Merge(selection, change)); err == nil {
+				t.Fatal(change)
+			}
+		}
+		explicit, err := r.PrepareSelectedRetry(t.Context(), head, decision, nil, diagnosis, 0, selection)
+		if err != nil || len(value.List(explicit["operations"])) != 1 || value.Obj(value.List(explicit["operations"])[0])["operation"] != op {
+			t.Fatal(explicit, err)
+		}
+	}
 	publish := func(reconcile bool) (value.Map, error) { return r.PublishRetry(t.Context(), head, op, reconcile) }
 	if _, err := publish(true); err == nil {
 		t.Fatal("reconciled unsent operation")

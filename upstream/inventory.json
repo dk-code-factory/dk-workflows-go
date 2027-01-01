@@ -3026,7 +3026,10 @@
         "internal/workflow.TestCIRepairRetainsAndExhaustsOriginalRoundBudget",
         "internal/publication.TestRetryReservations",
         "internal/workflow.TestCISuccessRevalidation",
-        "internal/workflow.TestPRFlakes"
+        "internal/workflow.TestPRFlakes",
+        "internal/workflow.TestExplicitRetryInspection",
+        "internal/publication.TestExplicitRetryReservations",
+        "internal/publication.TestUserRetryLeavesAutomaticCapacity"
       ],
       "defaults": "codex/skills/dk-ci/config.json",
       "goImplementation": [
@@ -3036,10 +3039,12 @@
         "internal/ci/observation.go",
         "internal/workflow/ci_repair_publication.go",
         "internal/workflow/retry_inspection.go",
-        "internal/publication/retry_reservation.go"
+        "internal/publication/retry_reservation.go",
+        "internal/workflow/retry_publication.go",
+        "internal/publication/journal.go"
       ],
-      "issue": 574,
-      "scope": "Managed and standalone CI polling with retained deadlines, scoped flake discovery, exact attempt and head revalidation, native diagnosis, repair and sequential multi-workflow retries. Each rerun requires fresh evidence and retained allowance. Explicit user retries use separate per-attempt reservations.",
+      "issue": 588,
+      "scope": "Managed and standalone polling with retained deadlines, scoped flake discovery, current attempt and head checks, native diagnosis, repair and sequential multi-workflow retries. Explicit retry selections bind original user direction and source to one run and attempt. The dispatch lock protects automatic charges, retained preparation history and lower ceilings.",
       "skill": "dk-workflows:dk-ci",
       "source_sha256": "ab1b6bbafa66c8d47c67f575a112de8b6d43c267e59162ba1d1385c35a9d6ad9",
       "status": "verified"

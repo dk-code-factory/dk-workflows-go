@@ -10,6 +10,7 @@ import (
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
+	"github.com/dk-code-factory/dk-workflows-go/internal/publication"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -160,6 +161,20 @@ func (r *Runtime) inspectRetry(ctx context.Context, head string, decision, behav
 
 // PrepareRetries writes only private intents. It grants no permission to dispatch.
 func (r *Runtime) PrepareRetries(ctx context.Context, head string, decision, behavior, diagnosis value.Map, limit int) (value.Map, error) {
+	return r.PrepareSelectedRetry(ctx, head, decision, behavior, diagnosis, limit, nil)
+}
+
+// PrepareSelectedRetry applies an explicit request only to its named failed
+// workflow. A nil selection preserves automatic multi-workflow preparation.
+func (r *Runtime) PrepareSelectedRetry(ctx context.Context, head string, decision, behavior, diagnosis value.Map, limit int, selection value.Map) (value.Map, error) {
+	if selection != nil {
+		if len(selection) != 4 || selection["head"] != head || value.Int(selection["run_id"]) < 1 || value.Int(selection["attempt"]) < 1 {
+			return nil, errors.New("explicit retry requires the exact head, run_id, attempt and user_retry")
+		}
+		if err := publication.ValidateUserRetry(selection["user_retry"]); err != nil {
+			return nil, err
+		}
+	}
 	if limit < 0 || limit > 3 {
 		return nil, errors.New("automatic retry limit must be 0..3")
 	}
@@ -174,6 +189,19 @@ func (r *Runtime) PrepareRetries(ctx context.Context, head string, decision, beh
 	journal, err := r.publicationJournal()
 	if err != nil {
 		return nil, err
+	}
+	if selection != nil {
+		var selected value.Map
+		for _, a := range eligible {
+			if value.Equal(a["run_id"], selection["run_id"]) && value.Equal(a["attempt"], selection["attempt"]) {
+				selected = a
+			}
+		}
+		if selected == nil {
+			return nil, errors.New("selected attempt is not eligible for a retry")
+		}
+		selected["user_retry"] = value.Clone(selection["user_retry"])
+		eligible = []value.Map{selected}
 	}
 	operations := []any{}
 	for _, approved := range eligible {

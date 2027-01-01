@@ -182,6 +182,9 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 	if !value.Text(target) {
 		return nil, errors.New("publication target required")
 	}
+	if kind == "ci-rerun" && approved["diagnosis"] != nil {
+		approved = value.Clone(approved).(value.Map)
+	}
 	request := value.Map{"kind": kind, "target": target, "expected": expected, "approved": approved}
 	digest := value.MustDigest(request)
 	// These addresses and lock ordering are shared with the Python runtime.
@@ -204,6 +207,13 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 		return nil, e
 	}
 	if kind == "ci-rerun" && approved["diagnosis"] != nil {
+		if _, supplied := approved["preparations_digest"]; supplied {
+			return nil, errors.New("retry preparation history is journal-owned")
+		}
+		account, err := retryAccountFor(existing, approved)
+		if err != nil {
+			return nil, err
+		}
 		for _, row := range existing {
 			if row["status"] != "pending" {
 				continue
@@ -215,7 +225,7 @@ func (j Journal) Prepare(ctx context.Context, kind, target string, expected, app
 			}
 			return nil, &Diagnostic{"publication_uncertain", value.String(row["operation"]), nil}
 		}
-		prior, err := reserveRetry(existing, request)
+		prior, err := reserveRetry(account, request)
 		if prior != nil || err != nil {
 			return prior, err
 		}
