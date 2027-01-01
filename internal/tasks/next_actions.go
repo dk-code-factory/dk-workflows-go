@@ -97,8 +97,24 @@ func (p *projection) describe(ctx context.Context, kind string, index int, call 
 	}
 	if entry["result"] != nil {
 		saved, e := p.store.Saved(entry)
-		if e != nil || status["reason"] == "checklist_stale" || status["execution_diagnostic"] != nil {
-			row["action"], row["diagnostic"] = "restore_evidence", diagnostics.Condition("evidence_damaged", c.Key)
+		if status["diagnostic"] != nil {
+			row["diagnostic"] = status["diagnostic"]
+		}
+		if status["execution_diagnostic"] != nil {
+			row["action"] = "restore_evidence"
+			return row
+		}
+		if e != nil || status["reason"] == "checklist_stale" {
+			code := "evidence_damaged"
+			if e != nil {
+				switch value.Obj(diagnostics.Failure(e)["diagnostic"])["code"] {
+				case "evidence_missing":
+					code = "evidence_missing"
+				case "evidence_unavailable":
+					code = "evidence_unavailable"
+				}
+			}
+			row["action"], row["diagnostic"] = "restore_evidence", diagnostics.Condition(code, c.Key)
 			return row
 		}
 		if status["reusable"] == true {

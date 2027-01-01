@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -56,6 +57,35 @@ func TestUnobservedNativeResultCannotBecomeComplete(t *testing.T) {
 	finished, e := s.Finish(context.Background(), c, value.String(value.Obj(started["claim"])["id"]), []byte("claims complete"), value.Map{"complete": true, "findings": []any{}}, "complete")
 	if e != nil || finished["status"] != "incomplete" || finished["reusable"] != false {
 		t.Fatal(finished, e)
+	}
+	manifest, err := s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := value.Obj(value.Obj(manifest["entries"])[c.Key])
+	saved, err := s.Saved(entry)
+	if err != nil || saved["diagnostic"] != nil || value.MustDigest(saved) != value.Obj(entry["result"])["hash"] {
+		t.Fatal(saved, err)
+	}
+	for _, report := range []value.Map{finished, s.Describe(c, entry)} {
+		d := value.Obj(report["diagnostic"])
+		if d["code"] != "execution_evidence_missing" || !value.Equal(value.Obj(d["action"])["artifacts"], []string{c.Key}) {
+			t.Fatal(report)
+		}
+	}
+}
+
+func TestNativeDiagnosticCauses(t *testing.T) {
+	t.Parallel()
+	_, err := NativeBinding(nil, nil)
+	if err == nil || value.Obj(diagnostics.Failure(err)["diagnostic"])["code"] != "execution_contract_missing" {
+		t.Fatal(err)
+	}
+	for problem, code := range map[string]string{"missing_contract": "execution_contract_missing", "unavailable_provenance": "execution_evidence_missing", "malformed_provenance": "execution_evidence_invalid"} {
+		cause := nativeProblem(context.Canceled, value.Map{"code": problem})
+		if value.Obj(diagnostics.Failure(cause)["diagnostic"])["code"] != code {
+			t.Fatal(cause)
+		}
 	}
 }
 

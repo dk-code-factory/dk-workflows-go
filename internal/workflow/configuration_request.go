@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -310,7 +311,7 @@ func (r *Runtime) configurationRequest(ctx context.Context, request Request, sto
 			return Outcome{}, errors.New("expected explicit configuration conflict assessment")
 		}
 		if raw, exists := assessment.Report["unresolved"]; exists && !value.Equal(raw, []any{}) {
-			return Outcome{}, errors.New("unresolved configuration conflicts require clarification")
+			return Outcome{}, diagnostics.Bind(errors.New("unresolved configuration conflicts require clarification"), "admission_required")
 		}
 		review.Summary = value.String(assessment.Report["summary"])
 		review.Reviewed = value.List(assessment.Report["reviewed"])

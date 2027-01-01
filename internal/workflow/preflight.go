@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	agents "github.com/dkropachev/universal-ai-sdk"
 )
@@ -189,7 +190,7 @@ func (e *Engine) preflightNativeReviewer(request Request) error {
 	}
 	provider, _ := sdk.selection(resolved)
 	if provider != agents.Codex && provider != agents.Claude {
-		return errors.New("selected reviewer model has no supported restricted native provider")
+		return diagnostics.Bind(errors.New("selected reviewer model has no supported restricted native provider"), "execution_capability_missing")
 	}
 	if resolved.Invocation.Skill != "" {
 		_, err := e.Config.Behavior(resolved.Invocation.Skill, resolved.BehaviorRole, e.Repository, e.Upstream, resolved.Invocation.Behavior, resolved.Invocation.Options)

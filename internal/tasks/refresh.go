@@ -40,7 +40,7 @@ func (s *Store) validateRefresh(m, entry value.Map, c Capture, cycle string) err
 		return errors.New("damaged original refresh capture")
 	}
 	if problem := s.savedNativeDiagnostic(old, saved); problem != nil {
-		return errors.New("invalid original native refresh evidence")
+		return nativeProblem(errors.New("invalid original native refresh evidence"), problem)
 	}
 	checks, err := s.completion(entry)
 	if err != nil {

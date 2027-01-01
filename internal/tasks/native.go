@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -230,7 +231,7 @@ func NativeRequired(components value.Map) (bool, error) {
 func NativeBinding(components, claim value.Map) (value.Map, error) {
 	expected := value.Obj(components["native_review"])
 	if expected == nil {
-		return nil, errors.New("missing native execution contract")
+		return nil, diagnostics.Bind(errors.New("missing native execution contract"), "execution_contract_missing")
 	}
 	if e := NativeContract(expected); e != nil {
 		return nil, e
@@ -499,4 +500,23 @@ func (s *Store) savedNativeDiagnostic(c Capture, saved value.Map) value.Map {
 		return diagnostic("malformed_provenance")
 	}
 	return s.assessNative(c.Components, value.Map{"id": saved["claim"], "fingerprint": saved["fingerprint"], "provenance": saved["provenance"], "go_external_review": saved["go_external_review"]}, original, evidence)
+}
+
+// Native problems are retained in their original vocabulary. Project the
+// recovery condition only when returning a report or a typed error.
+func nativeRecoveryCode(problem value.Map) string {
+	switch problem["code"] {
+	case "missing_contract":
+		return "execution_contract_missing"
+	case "unavailable_provenance":
+		return "execution_evidence_missing"
+	default:
+		return "execution_evidence_invalid"
+	}
+}
+func nativeProblem(err error, problem value.Map) error {
+	return diagnostics.Bind(err, nativeRecoveryCode(problem))
+}
+func nativeGuidance(problem value.Map, key string) value.Map {
+	return diagnostics.Condition(nativeRecoveryCode(problem), key)
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
@@ -287,7 +288,7 @@ func (s *Store) PrepareTasks(ctx context.Context, request value.Map) (value.Map,
 			return nil, err
 		}
 		if native && c.Components["native_review"] == nil {
-			return nil, errors.New("native execution contract required")
+			return nil, diagnostics.Bind(errors.New("native execution contract required"), "execution_contract_missing")
 		}
 		prepared[c.Key] = preparedTask{descriptor, spec, value.Obj(entries[c.Key])["managed"]}
 		captures = append(captures, c)

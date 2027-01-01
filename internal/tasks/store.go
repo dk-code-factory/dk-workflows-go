@@ -278,7 +278,7 @@ func (s *Store) CompletedNativeReport(entry value.Map) (value.Map, error) {
 		return nil, errors.New("retained result has no completed native capture")
 	}
 	if problem := s.savedNativeDiagnostic(Capture{Components: components}, saved); problem != nil {
-		return nil, errors.New("invalid retained native evidence")
+		return nil, nativeProblem(errors.New("invalid retained native evidence"), problem)
 	}
 	return saved, nil
 }
@@ -299,6 +299,9 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 	}
 	r["result"] = filepath.Join(s.Root, "results", value.String(value.Obj(entry["result"])["file"]))
 	if saved["status"] != "complete" {
+		if problem := value.Obj(value.Obj(saved["native_execution"])["diagnostic"]); problem != nil {
+			r["diagnostic"] = nativeGuidance(problem, c.Key)
+		}
 		r["reason"] = saved["status"]
 		return r
 	}
@@ -309,6 +312,7 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 	if problem := s.savedNativeDiagnostic(c, saved); problem != nil {
 		r["reason"] = problem["code"]
 		r["execution_diagnostic"] = problem
+		r["diagnostic"] = nativeGuidance(problem, c.Key)
 		return r
 	}
 	if err := bindManagedChecklist(entry, &c); err != nil {
@@ -480,7 +484,7 @@ func (s *Store) stageStart(m value.Map, c Capture, o StartOptions, charge func()
 			}
 			if entry["claim"] == nil && saved["status"] == "complete" {
 				if problem := s.savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved); problem != nil {
-					return errors.New("invalid retained native evidence; preserve original claims and allowances")
+					return nativeProblem(errors.New("invalid retained native evidence; preserve original claims and allowances"), problem)
 				}
 			}
 		}
@@ -577,7 +581,7 @@ func (s *Store) stageStart(m value.Map, c Capture, o StartOptions, charge func()
 					}
 					originalCapture := Capture{Components: value.Obj(entry["components"])}
 					if problem := s.savedNativeDiagnostic(originalCapture, saved); problem != nil {
-						return fmt.Errorf("historical evidence invalid: %s", problem["code"])
+						return nativeProblem(fmt.Errorf("historical evidence invalid: %s", problem["code"]), problem)
 					}
 					result = value.Map{"action": "once_complete", "result": filepath.Join(s.Root, "results", value.String(value.Obj(entry["result"])["file"]))}
 					return nil
@@ -1054,6 +1058,9 @@ func (s *Store) FinishWithProgress(ctx context.Context, c Capture, claimID strin
 			}
 		}
 		result = value.Map{"status": status, "result": path, "reusable": accepted && c.Cacheable}
+		if problem := value.Obj(value.Obj(native)["diagnostic"]); problem != nil {
+			result["diagnostic"] = nativeGuidance(problem, c.Key)
+		}
 		if complete && !accepted {
 			result["status"] = "acceptance_pending"
 		}
@@ -1129,7 +1136,7 @@ func (s *Store) validateOriginal(entry, reference value.Map, expected ...string)
 		return errors.New("required completion evidence is not accepted")
 	}
 	if problem := s.savedNativeDiagnostic(Capture{Components: components}, saved); problem != nil {
-		return fmt.Errorf("invalid original native evidence: %s", value.String(problem["code"]))
+		return nativeProblem(fmt.Errorf("invalid original native evidence: %s", value.String(problem["code"])), problem)
 	}
 	return nil
 }
@@ -1171,7 +1178,7 @@ func (s *Store) TerminalAttempt(key, claim string) (value.Map, value.Map, error)
 		return nil, nil, errors.New("terminal native ownership or capture changed")
 	}
 	if problem := s.savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved); problem != nil {
-		return nil, nil, fmt.Errorf("invalid terminal native evidence: %s", value.String(problem["code"]))
+		return nil, nil, nativeProblem(fmt.Errorf("invalid terminal native evidence: %s", value.String(problem["code"])), problem)
 	}
 	return saved, value.Obj(entry["result"]), nil
 }

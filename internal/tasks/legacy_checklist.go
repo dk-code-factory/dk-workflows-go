@@ -114,8 +114,8 @@ func (s *Store) taskChecks(entry, saved value.Map) (taskChecks, error) {
 	if entry["go_completion"] != nil || entry["claim"] != nil || entry["invalidated"] != nil || saved["status"] != "complete" || !value.Text(saved["claim"]) || saved["fingerprint"] != gate["fingerprint"] || gate["result"] != value.Obj(entry["result"])["hash"] || value.MustDigest(entry["components"]) != saved["fingerprint"] || rounds == nil || len(rounds) > max {
 		return result, errors.New("checklist does not match completed task")
 	}
-	if s.savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved) != nil {
-		return result, errors.New("checklist lacks valid native execution evidence")
+	if problem := s.savedNativeDiagnostic(Capture{Components: value.Obj(entry["components"])}, saved); problem != nil {
+		return result, nativeProblem(errors.New("checklist lacks valid native execution evidence"), problem)
 	}
 	seen, refs := map[string]bool{}, map[string]bool{}
 	collect := func(report, ref value.Map) {

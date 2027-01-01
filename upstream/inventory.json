@@ -1534,20 +1534,31 @@
         "internal/diagnostics.TestRecoveryPrivacy",
         "internal/publication.TestPrivateRecoveryReport",
         "internal/diagnostics.TestBoundDiagnostics",
-        "internal/config.TestConfigurationDiagnostic"
+        "internal/config.TestConfigurationDiagnostic",
+        "internal/tasks.TestNativeDiagnosticCauses",
+        "internal/tasks.TestUnobservedNativeResultCannotBecomeComplete",
+        "internal/tasks.TestNextActionsCompletedAndDamaged",
+        "internal/config.TestAdmissionDiagnostic",
+        "internal/workflow.TestUnsupportedReviewerDiagnostic"
       ],
       "goImplementation": [
         "internal/diagnostics/recovery.go",
         "internal/publication/recovery_report.go",
         "internal/diagnostics/cli.go",
-        "internal/config/config.go"
+        "internal/config/config.go",
+        "internal/tasks/native.go",
+        "internal/tasks/next_actions.go",
+        "internal/tasks/store.go",
+        "internal/config/admission.go",
+        "internal/config/schema.go",
+        "internal/workflow/preflight.go"
       ],
-      "issue": 426,
+      "issue": 430,
       "kind": "runtime",
       "path": "runtime/shared/recovery_diagnostics.py",
-      "scope": "Bound errors preserve original causes, deduplicate references, and retain configuration and pending publication guidance. Native execution and request admission call sites still need typed conditions.",
+      "scope": "Transient conditions for missing, damaged or inaccessible evidence, stale inputs, active claims, native contracts, terminal observations, reviewer capability, configuration admission and exhausted allowances. Wrapped causes preserve artifact order. Pending publication commands are reconstructed locally and managed authority stays with the owner.",
       "source_sha256": "9a6edcf7a623e4a2cdd90a98841f986ac41d1801223040dda7cfe3f2c612de76",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "Condition",
         "EvidenceProblem",
