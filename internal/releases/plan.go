@@ -30,6 +30,8 @@ var adapters = map[string]Adapter{
 }
 
 type Request struct {
+	Pull          int    `json:"pull"`
+	Method        string `json:"method"`
 	Repository    string `json:"repository"`
 	Action        string `json:"action"`
 	Version       string `json:"version"`
@@ -40,9 +42,10 @@ type Request struct {
 	Source        string `json:"source"`
 }
 type Controller struct {
-	API     github.API
-	Journal publication.Journal
-	Gate    servicepolicy.Gate
+	Directory string
+	API       github.API
+	Journal   publication.Journal
+	Gate      servicepolicy.Gate
 }
 
 func (c Controller) root() string {
@@ -117,6 +120,9 @@ func (c Controller) versions(ctx context.Context) ([]string, error) {
 					tag = strings.TrimPrefix(tag, module)
 				}
 			}
+			if c.language() == "csharp" && !strings.HasPrefix(tag, "v") {
+				tag = "v" + tag
+			}
 			names = append(names, tag)
 		}
 	}
@@ -135,7 +141,8 @@ func (c Controller) plan(ctx context.Context, r Request) (value.Map, error) {
 		return nil, err
 	}
 	adapter, ok := adapters[c.language()]
-	if !ok || r.Repository != c.Gate.Repository() || !strings.HasPrefix(r.Repository, clients.Prefix) {
+	_, pr := pullAdapters[c.language()]
+	if (!ok && !pr) || r.Repository != c.Gate.Repository() || !strings.HasPrefix(r.Repository, clients.Prefix) {
 		return nil, errors.New("unknown versioned release adapter")
 	}
 	for _, text := range []string{r.Notes, r.Changelog, r.Compatibility} {
@@ -158,6 +165,9 @@ func (c Controller) plan(ctx context.Context, r Request) (value.Map, error) {
 	head := value.String(value.Obj(branch["object"])["sha"])
 	if !sha.MatchString(head) {
 		return nil, errors.New("release requires main revision")
+	}
+	if pr {
+		return c.pullPlan(ctx, r, head, next, previous)
 	}
 	if err = c.workflow(ctx, head, "release-dry-run.yml", adapter.Preview); err != nil {
 		return nil, err

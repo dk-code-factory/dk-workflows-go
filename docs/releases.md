@@ -45,3 +45,33 @@ retry an ambiguous send or replace a published version. GitHub resolves main
 at dispatch time. A concurrent branch change can be detected on observation
 but cannot be prevented by the dispatch API. Check the actual run SHA before
 approving the environment.
+
+## C++ and C# release PRs
+
+Use the same plan fields and stable version syntax. The controller removes
+the leading v for the branch and project file. Select a version at least as
+high as the development version. A reviewed `open_approval` goes into
+`approval` with action `open`, source and explicit version. This creates an
+upstream branch, a single version commit based on main and a ready PR.
+Preparation, push, PR creation and readiness permissions are required.
+Repeat the identical request to resume verified steps. A lost native response
+blocks replay. Keep the original journal for investigation.
+
+Once validation passes, include the returned numeric `pull` and the selected
+`method` with action `plan` and the original version and review fields.
+Use an explicit merge policy plus publication permission. Review the exact
+merge proof including current checks, approvals, protected environment and
+C# validation package metadata. Submit the resulting `publication_approval`
+with action `publish` only when publication is authorized. The merge uses
+the configured GitHub queue where applicable. Queue admission does not
+establish landing. Check `status` with repository, version and pull.
+
+After a failed merge-triggered run, `recovery-plan` uses the same three
+identifiers. A skipped publication job on the first attempt with no matching
+tag or release can use the existing merged-PR workflow. For C# a failed
+publication job, existing tag, absent GitHub release and available history
+artifact allow the dedicated notes recovery workflow only. Verify the NuGet
+publication and signed history independently before approving it. Submit
+`recover` with a separate `recovery_approval` as the approval and a decision
+source. Unknown run identity, possible partial uploads and ambiguous sends
+require manual investigation. Never delete receipts or force-update tags.
