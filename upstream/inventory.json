@@ -1793,18 +1793,22 @@
     {
       "acceptanceTests": [
         "internal/github.TestRemoteIdentitiesAndPRContext",
-        "internal/storage.TestCheckoutBoundaries"
+        "internal/storage.TestCheckoutBoundaries",
+        "internal/github.TestSettingsChain",
+        "internal/github.TestSettingsParent",
+        "internal/config.TestExistingScopesPrecedenceAndEmptyPlan"
       ],
       "goImplementation": [
         "internal/github/context.go",
-        "internal/storage/checkout.go"
+        "internal/storage/checkout.go",
+        "internal/github/scopes.go"
       ],
-      "issue": 266,
+      "issue": 584,
       "kind": "runtime",
       "path": "runtime/shared/repository_scope.py",
-      "scope": "Canonical remote and PR identity, local path fallback, checkout, worktree and bare common directory protection for preference storage. No ambient network parent inference.",
+      "scope": "Read-only config scope inspection resolves a canonical Git origin or local path, prefers distinct configured upstream over direct GitHub parent and binds fork and base to live PR metadata. Ordered effective, repository and user selection, explicit offline mode, and worktree and bare storage protection. Publication authority remains base-scoped.",
       "source_sha256": "514abead2cfc730de8ebd186a591f88e54eb4a9bb6fd14336d6563682a5b1cbf",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "scope_keys",
         "checkout_roots",

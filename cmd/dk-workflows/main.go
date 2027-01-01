@@ -129,6 +129,9 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	if op == "pr" && sub == "approver-handoff" {
 		return approverHandoff(ctx, args, out, diagnostics, loc)
 	}
+	if op == "config" && len(args) > 0 && args[0] == "scope" {
+		return scopeCommand(ctx, args[1:], out, diagnostics, loc)
+	}
 	if op == "config" && len(args) > 0 && args[0] == "behavior-show" {
 		return behaviorCommand(ctx, args[1:], out, diagnostics, loc)
 	}
