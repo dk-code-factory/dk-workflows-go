@@ -40,18 +40,22 @@ guidance in subdirectories. The reviewer must cover every source. Resolve
 contradictions by answering the clarification with the desired replacement,
 narrowing or cancellation. No precedence rule settles an overlap.
 
-Use the returned proposal intact for explicit admission.
+Start a top-level `dk-workflows:dk-preferences` request with
+`start_workflow` in the target checkout. After the native assessment,
+save the blocked workflow ID as `request_id` and the exact
+`result.report.proposal` as a private JSON file. Use the same checkout
+for the write. Both commit and remove now require this ID.
 
 ```sh
-dk-workflows preferences commit --input proposal.json
+dk-workflows preferences commit --request-id "$request_id" --input proposal.json
 ```
 
 The command rechecks the proposal, catalog revision and governing guidance
 under lock. After a stale review, prepare again. After an uncertain result,
 inspect the saved IDs before retrying. The lower-level `preferences prepare`
-command remains available for manually reviewed changes. It requires the
-operator to check contradictions. To remove records include their stable IDs
-in the `remove` list and commit the resulting revision-bound proposal.
+command previews normalized changes. Its output alone cannot authorize
+a write. Keep the original workflow and its native receipts available
+until you have checked the saved records.
 
 ## Repository decisions
 
@@ -82,12 +86,13 @@ Without `--output`, the command returns the handoff directly.
 
 ## Removing preferences and reading saved results
 
-Run `preferences list` for the target repository. Use its revision and
-the exact IDs to remove in a private JSON file, for example
+Run `preferences list` for the target repository and request removal
+through the preference workflow. For a removal-only proposal, copy its
+revision and ordered `changes.remove` array into a private JSON file, for example
 `{"revision":3,"ids":["prefer-table-tests","old-format"]}`.
 
 ```sh
-dk-workflows preferences remove --repository "$repo" --input removal.json
+dk-workflows preferences remove --request-id "$request_id" --input removal.json
 dk-workflows preferences render --input saved.json
 ```
 

@@ -12,6 +12,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/preferences"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -621,5 +622,106 @@ func TestConfigurationConflictReview(t *testing.T) {
 				t.Fatal("invalid conflict resolution accepted", out)
 			}
 		})
+	}
+}
+
+func TestPreferenceRequestAcrossRestart(t *testing.T) {
+	t.Parallel()
+	f := newNativeContinuationFixture(t)
+	ctx := t.Context()
+	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", "https://github.com/o/r.git"}, {"-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "initial"}} {
+		if _, err := tasks.ControllerGit(ctx, f.directory, "", nil, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	instructions := filepath.Join(f.directory, "AGENTS.md")
+	if err := os.WriteFile(instructions, []byte("Keep errors clear."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := preferences.New(f.loc, f.directory, "remote:github.com/o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(id, dir string, input value.Map, remove bool) error {
+		_, err := plugin.CommitPreferenceRequest(ctx, f.loader, id, dir, store, input, remove)
+		return err
+	}
+	for _, remove := range []bool{false, true} {
+		ask := "Use explicit errors"
+		changes := value.Map{"upsert": []any{value.Map{"id": "one", "owner": value.Map{"type": "user"}, "prompt": ask, "scope": value.Map{"include": []any{value.Map{"type": "directory", "path": "."}}}}}}
+		if remove {
+			ask = "Remove one"
+			changes = value.Map{"remove": []any{"one"}}
+		}
+		runner := func(ctx context.Context, id string, in plugin.Input) (value.Map, error) {
+			control, err := tasks.OpenWorkflow(f.loc, id, in.Directory)
+			if err != nil {
+				return nil, err
+			}
+			w := f.worker()
+			calls := 0
+			w.Backend = leafBackend(func(_ context.Context, native agents.Request) (agents.Response, error) {
+				report := completionFixtureReport(value.Map{"complete": true, "kind": "propose", "summary": ask, "changes": changes, "findings": []any{}, "evidence": []any{"current"}})
+				calls++
+				if calls == 2 {
+					report["kind"] = "review"
+					delete(report, "changes")
+					report["reviewed"] = []any{"source:AGENTS.md"}
+					report["unresolved"] = []any{}
+				}
+				b, err := value.Canonical(report)
+				return agents.Response{Text: string(b)}, err
+			})
+			e := &Engine{Config: f.loader, Repository: w.Repository, Lifecycle: control, Worker: w, Freshness: func(ctx context.Context, r Request) (tasks.Capture, error) {
+				return w.ContinuationCapture(ctx, r, "fixture-external-runtime-contract")
+			}}
+			runtime := Runtime{Engine: e, Locations: f.loc, Directory: f.directory, Repository: w.Repository}
+			runtime.Bind()
+			out, err := e.Execute(ctx, Request{ID: id, Invocation: config.Invocation{Skill: in.Skill, Instructions: in.Request, Options: in.Options}, Inputs: in.Inputs})
+			return value.Obj(value.Clone(out)), err
+		}
+		m := finalManager(t, f.loc, runner)
+		accepted, err := m.Start(ctx, plugin.Input{Skill: "dk-workflows:dk-preferences", Request: ask, Directory: f.directory, ReuseContract: "fixture-external-runtime-contract"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := value.String(accepted["id"])
+		row := finalWait(t, m, id)
+		finalClose(t, m)
+		input := value.Obj(value.Obj(value.Obj(row["result"])["report"])["proposal"])
+		if input == nil {
+			t.Fatal(row)
+		}
+		if remove {
+			input = value.Map{"revision": 1, "ids": []any{"one"}}
+		}
+		bad := value.Clone(input).(value.Map)
+		if remove {
+			bad["ids"] = []any{"other"}
+		} else {
+			delete(bad, "review")
+		}
+		if apply(id, f.directory, bad, remove) == nil || apply(id, t.TempDir(), input, remove) == nil {
+			t.Fatal("accepted unrelated proposal or checkout")
+		}
+		if err := os.WriteFile(instructions, []byte("New rules"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(id, f.directory, input, remove); err == nil || !strings.Contains(err.Error(), "guidance changed") {
+			t.Fatal("stale guidance", err)
+		}
+		if err := os.WriteFile(instructions, []byte("Keep errors clear."), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(id, f.directory, input, remove); err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(id, f.directory, input, remove); err == nil || !strings.Contains(err.Error(), "stale") {
+			t.Fatal("replay", err)
+		}
+		_, err = store.Show("one")
+		if (err != nil) != remove {
+			t.Fatal(remove, err)
+		}
 	}
 }
