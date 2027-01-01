@@ -3017,16 +3017,21 @@
         "internal/tasks.TestProseHandoff",
         "internal/tasks.TestProseFinalizerSelection",
         "internal/workflow.TestBundledCompatibility",
-        "internal/tasks.TestProseOutputScope"
+        "internal/tasks.TestProseOutputScope",
+        "internal/workflow.TestProseFinalizerPatch",
+        "internal/workflow.TestFeedbackFinalizersProseNoOp"
       ],
       "defaults": "codex/skills/dk-asd-ste100/config.json",
       "goImplementation": [
         "internal/tasks/prose.go",
         "internal/tasks/store.go",
-        "internal/tasks/definitions.go"
+        "internal/tasks/definitions.go",
+        "internal/workflow/prose_finalizer.go",
+        "internal/workflow/feedback_finalizers.go",
+        "internal/workflow/sdk_worker.go"
       ],
-      "issue": 606,
-      "scope": "Full and delta task handoffs, revisioned contract, candidate path and committed tree checks, retained claim recovery and configured prose finalizer selection. Selected managed workflow handoff remains.",
+      "issue": 608,
+      "scope": "Managed task full/delta handoffs, candidate path and output tree checks, revisioned recovery, selected fix finalizer scoped patch delivery and independently verified no-ops. Managed edit and delta continuation remain.",
       "skill": "dk-workflows:dk-asd-ste100",
       "source_sha256": "b811d3d5deb925c92ab71409a12a15e29f2045c9043df9d3d76fd9fddfa59f0b",
       "status": "partial"
@@ -3268,16 +3273,21 @@
         "internal/tasks.TestProseHandoff",
         "internal/tasks.TestProseFinalizerSelection",
         "internal/workflow.TestBundledCompatibility",
-        "internal/tasks.TestProseOutputScope"
+        "internal/tasks.TestProseOutputScope",
+        "internal/workflow.TestProseFinalizerPatch",
+        "internal/workflow.TestFeedbackFinalizersProseNoOp"
       ],
       "defaults": "codex/skills/dk-plain-english/config.json",
       "goImplementation": [
         "internal/tasks/prose.go",
         "internal/tasks/store.go",
-        "internal/tasks/definitions.go"
+        "internal/tasks/definitions.go",
+        "internal/workflow/prose_finalizer.go",
+        "internal/workflow/feedback_finalizers.go",
+        "internal/workflow/sdk_worker.go"
       ],
-      "issue": 606,
-      "scope": "Full and delta task handoffs, revisioned contract, candidate path and committed tree checks, retained claim recovery and configured prose finalizer selection. Selected managed workflow handoff remains.",
+      "issue": 608,
+      "scope": "Managed task full/delta handoffs, candidate path and output tree checks, revisioned recovery, selected fix finalizer scoped patch delivery and independently verified no-ops. Managed edit and delta continuation remain.",
       "skill": "dk-workflows:dk-plain-english",
       "source_sha256": "5123a5179f547aca1a922affcc1e46a1ced6ca3d3fd83cfdbaddd97484ca8869",
       "status": "partial"

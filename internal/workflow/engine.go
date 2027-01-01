@@ -39,6 +39,7 @@ func joinObservedFailure(cause, observation error) error {
 }
 
 type Request struct {
+	prosePatch                       *string // Transient native input. The managed assignment retains only pins and digest.
 	mergeGate                        value.Map
 	compareBeforeFix                 bool
 	prDecisionReview                 bool

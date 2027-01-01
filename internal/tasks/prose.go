@@ -203,10 +203,23 @@ func validateProseReport(ctx context.Context, c Capture, report value.Map) error
 
 // ProsePatch returns the same candidate diff for configured and direct passes.
 func ProsePatch(ctx context.Context, dir, baseline, head string) (string, error) {
+	return ScopedProsePatch(ctx, dir, baseline, head, nil)
+}
+
+// ScopedProsePatch treats selected paths literally. An explicit empty scope
+// must never become a request for the entire patch.
+func ScopedProsePatch(ctx context.Context, dir, baseline, head string, paths *[]string) (string, error) {
 	if !proseOID.MatchString(baseline) || !proseOID.MatchString(head) {
 		return "", errors.New("immutable prose candidates required")
 	}
-	patch, err := Git(ctx, dir, "--no-replace-objects", "diff", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames", "--submodule=short", baseline, head, "--")
+	args := []string{"--no-replace-objects", "--literal-pathspecs", "diff", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames", "--submodule=short", baseline, head, "--"}
+	if paths != nil {
+		if len(*paths) == 0 {
+			return "", nil
+		}
+		args = append(args, (*paths)...)
+	}
+	patch, err := Git(ctx, dir, args...)
 	return strings.ToValidUTF8(string(patch), "�"), err
 }
 

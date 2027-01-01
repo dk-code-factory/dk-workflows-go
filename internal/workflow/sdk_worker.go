@@ -534,6 +534,12 @@ func (w *SDKWorker) prepareWithKnowledge(ctx context.Context, request Request, c
 		return agents.Deny, nil
 	}}
 	payload := value.Map{"repository_setup": setup, "assignment": request.ID, "role": request.Role, "skill": request.Invocation.Skill, "options": selected.Options, "inputs": request.Inputs, "validation_profile": request.ValidationProfile}
+	if request.prosePatch != nil {
+		if value.Obj(request.Inputs["prose_candidate"])["patch_digest"] != value.Hash([]byte(*request.prosePatch)) {
+			return agents.AgentConfig{}, "", errors.New("prose patch differs from captured assignment")
+		}
+		payload["prose_patch"] = *request.prosePatch
+	}
 	if err := w.deliverKnowledgeCache(request, &cfg, payload, cache); err != nil {
 		return agents.AgentConfig{}, "", err
 	}
