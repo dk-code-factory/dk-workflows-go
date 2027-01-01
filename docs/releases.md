@@ -75,3 +75,35 @@ publication and signed history independently before approving it. Submit
 `recover` with a separate `recovery_approval` as the approval and a decision
 source. Unknown run identity, possible partial uploads and ambiguous sends
 require manual investigation. Never delete receipts or force-update tags.
+
+## Verifying publication
+
+Poll `status` with the same version and repository, also supplying the PR
+number for C++ and C#. A landed PR, successful queue entry or successful
+dispatch alone is insufficient. Use `verify` with the same identifiers to
+recheck the successful run, annotated tag verification reported by GitHub,
+published stable release, asset metadata and registry downloads. The first
+verification receipt stays in the repository's operations directory.
+Subsequent checks must reproduce it. A missing receipt after an interruption
+can be generated again by the read-only verification operation.
+
+| Client | Additional checks |
+| --- | --- |
+| Go | All module tags share the root commit. Fetch each version and zip from proxy.golang.org. |
+| Java | Compare Maven Central jar digest with the GitHub release asset. |
+| JavaScript | Check the scoped package, tarball and npm integrity metadata. |
+| Python | Check the expected wheel and source archive against PyPI digests. |
+| Rust | Check the non-yanked crate against the crates.io checksum. |
+| C# | Fetch the exact version from NuGet and check the signed release tree against the landing. |
+| C++ | Require an immutable GitHub release and matching signed release tree. |
+
+Java and C# tags omit the leading v. Keep the v in service requests.
+Registry checks use direct public HTTPS without installation credentials.
+Allow up to ten minutes for a release request. Registry responses are bounded
+to 4 MiB of metadata and 64 MiB per archive. The verifier checks package
+format signatures and records SHA-256 digests without installing packages.
+Go and NuGet use the registry download as the initial digest baseline.
+These checks rely on GitHub for tag signature verification and the approved
+workflows for signer identity and build provenance. Inspect signing evidence
+before accepting a release. Delayed registry visibility should be handled by
+repeating verification only. Never redispatch to resolve missing evidence.

@@ -124,7 +124,17 @@ func (c Controller) pullStatus(ctx context.Context, r Request) (value.Map, error
 		if e != nil || merged == nil || merged["head"] != receipt["head"] || merged["base"] != "main" {
 			return nil, errors.Join(e, errors.New("release merge unverified"))
 		}
-		return value.Map{"merge": merged}, nil
+		result, err := c.status(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		result["merge"] = merged
+		if run, e := c.landedRun(ctx, merged); e == nil {
+			result["publish"] = value.Map{"state": run["status"], "conclusion": run["conclusion"], "attempt": run["run_attempt"], "receipt": value.Map{"run": run["id"], "head": merged["commit"]}}
+		} else {
+			result["publication_unconfirmed"] = true
+		}
+		return result, nil
 	}
 	pin, err := github.ObserveLifecycle(ctx, c.API, r.Repository, value.String(receipt["url"]))
 	if err != nil {
