@@ -18,6 +18,9 @@ const historyObservationLimit = 4096
 
 type historyScan struct {
 	collector             *flakeCollector
+	cache                 string
+	cached                int
+	cacheErrors           int
 	job, test             string
 	attempts, jobs        int
 	limited               bool
@@ -37,6 +40,12 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 	if err != nil {
 		return err
 	}
+	path := s.cachePath(run, attempt, source)
+	if s.reuse(ctx, path, source, run, attempt, rows) {
+		return nil
+	}
+	start, missingBefore := len(s.observations), len(s.missing)
+	complete := true
 	matched := false
 	for _, raw := range rows {
 		if err := ctx.Err(); err != nil {
@@ -49,6 +58,7 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 		matched = true
 		if s.full() {
 			s.limited = true
+			complete = false
 			break
 		}
 		s.jobs++
@@ -67,6 +77,11 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 			}
 			missing(0, "job identity, status or logs unavailable")
 			continue
+		}
+		// Artifact-backed shard reports also depend on separately expiring
+		// artifacts. Re-fetch them until their own digest can be revalidated.
+		if goShardJob.MatchString(job.Job) {
+			complete = false
 		}
 		for _, step := range job.Steps {
 			report, digest, err := s.collector.namedTests(ctx, job, step, s.test)
@@ -95,6 +110,11 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 				}
 				s.observations = append(s.observations, value.Map{"workflow": job.Workflow, "workflow_id": job.WorkflowID, "job": job.Job, "test": test.Test, "signature": test.Signature, "outcome": test.Outcome, "evidence": value.Clone(flakeRunProof(job, step, digest)), "source_digest": source})
 			}
+		}
+	}
+	if complete && s.cache != "" && ctx.Err() == nil && len(s.missing) == missingBefore && len(s.observations) > start {
+		if err := s.saveAttempt(path, source, s.observations[start:]); err != nil {
+			s.cacheErrors++
 		}
 	}
 	if !matched {
@@ -140,7 +160,12 @@ func (r *Runtime) flakeHistory(ctx context.Context, request Request, raw value.M
 	if err != nil {
 		return Outcome{}, err
 	}
-	s := historyScan{collector: c, job: value.String(raw["job"]), test: value.String(raw["test"]), limited: limited, observations: []any{}, missing: []any{}}
+	cache := filepath.Join(dir, "attempts")
+	resolved, err := storage.ResolveExisting(cache)
+	if err != nil || resolved != cache {
+		return Outcome{}, errors.New("private history cache path required")
+	}
+	s := historyScan{collector: c, cache: cache, job: value.String(raw["job"]), test: value.String(raw["test"]), limited: limited, observations: []any{}, missing: []any{}}
 	// Reserve time to persist an honest partial report when a long history
 	// exceeds the evidence budget. Never detach from caller cancellation.
 	scanCtx, cancel := context.WithTimeout(ctx, 55*time.Second)
@@ -167,7 +192,7 @@ scan:
 	if err := ci.Phase(ctx, "record history"); err != nil {
 		return Outcome{}, err
 	}
-	report := value.Map{"schema_version": 1, "repository": c.repository, "checked_at": c.now.Format(time.RFC3339Nano), "filters": raw, "lookback_days": days, "max_runs": limit, "runs": len(runs), "attempts": s.attempts, "jobs": s.jobs, "limited": s.limited, "missing": s.missing, "observations": s.observations, "authority": false}
+	report := value.Map{"schema_version": 1, "repository": c.repository, "checked_at": c.now.Format(time.RFC3339Nano), "filters": raw, "lookback_days": days, "max_runs": limit, "runs": len(runs), "attempts": s.attempts, "cached_attempts": s.cached, "cache_write_errors": s.cacheErrors, "jobs": s.jobs, "limited": s.limited, "missing": s.missing, "observations": s.observations, "authority": false}
 	digest := value.MustDigest(report)
 	path := filepath.Join(dir, digest+".json")
 	if err := storage.Write(path, report); err != nil {

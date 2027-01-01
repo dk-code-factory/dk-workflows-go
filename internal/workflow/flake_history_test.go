@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -104,6 +106,47 @@ func TestFlakeHistory(t *testing.T) {
 					t.Fatal(saved)
 				}
 			}
+			again, err := r.flakeEvidence(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "missing" {
+				if downloads != 4 || value.Int(again.Report["cached_attempts"]) != 0 {
+					t.Fatal("cached missing evidence", again)
+				}
+			} else if mode == "stale" {
+				if downloads != 1 || value.Int(again.Report["cached_attempts"]) != 1 {
+					t.Fatal(again, downloads)
+				}
+			} else if downloads != 2 || value.Int(again.Report["cached_attempts"]) != 2 || !value.Equal(again.Report["observations"], observed) {
+				t.Fatal("failed reuse", again, downloads)
+			}
+			if mode == "target" {
+				dir := filepath.Dir(value.String(out.Report["evidence_file"]))
+				files, err := filepath.Glob(filepath.Join(dir, "attempts", "*.json"))
+				if err != nil || len(files) != 2 {
+					t.Fatal(files, err)
+				}
+				if err = os.WriteFile(files[0], []byte("corrupt"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				repaired, err := r.flakeEvidence(t.Context(), req)
+				if err != nil || downloads != 3 || value.Int(repaired.Report["cached_attempts"]) != 1 {
+					t.Fatal(repaired, err, downloads)
+				}
+				metadata := value.Obj(rows["repos/o/r/actions/runs/10/attempts/1"])
+				metadata["updated_at"] = "new revision"
+				changed, err := r.flakeEvidence(t.Context(), req)
+				if err != nil || downloads != 4 || value.Int(changed.Report["cached_attempts"]) != 1 {
+					t.Fatal(changed, err, downloads)
+				}
+				filters["test"] = "different"
+				other, err := r.flakeEvidence(t.Context(), req)
+				if err != nil || downloads != 6 || value.Int(other.Report["cached_attempts"]) != 0 || value.Int(other.Report["observation_count"]) != 0 {
+					t.Fatal(other, err, downloads)
+				}
+			}
+
 		})
 	}
 }
