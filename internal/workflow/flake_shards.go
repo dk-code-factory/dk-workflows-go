@@ -44,7 +44,7 @@ type flakeShardManifest struct {
 }
 
 func (c *flakeCollector) namedTests(ctx context.Context, job github.FlakeJob, step github.FlakeStep, test string) ([]ci.NamedTest, string, error) {
-	named, err := ci.FlakeStepTests(step.Log, step.Conclusion)
+	named, err := ci.NamedStepTests(ctx, step.Log, step.Conclusion)
 	if err == nil {
 		return named, value.Hash(step.Log), nil
 	}
