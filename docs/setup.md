@@ -469,3 +469,22 @@ filename in the original readback receipt against known store locations.
 It never opens the historical path. Moving the private data root preserves
 ownership. If a receipt is missing or malformed, restore the original
 history before starting an upgrade.
+
+## Applying an approved configuration from the CLI
+
+After answering the configuration question with explicit approval, save the
+exact `result.report.admission` object in a private JSON file. Use the original
+workflow ID and checkout.
+
+```sh
+dk-workflows config apply --request-id "$RUN_ID" --directory "$CHECKOUT" \
+  --input "$PRIVATE_DIR/admission.json"
+```
+
+Include the original `--pr` for PR requests. Use the same `--provider`,
+`--runtime` and `--model` settings as the plugin. The command compares the
+whole proposal, including every operation in a batch, with the approved
+workflow outcome. It resumes the original request, waits for its disposition
+and reports failure if it did not succeed. The input file cannot grant
+approval. Repeating the command rechecks retained evidence and reconciles
+the same journal. Run it after the previous workflow owner releases the lock.

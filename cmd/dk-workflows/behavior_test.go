@@ -107,3 +107,18 @@ func TestWorkflowProcessCommands(t *testing.T) {
 		t.Fatal("process scope ignored")
 	}
 }
+
+func TestConfigurationApplyRequiresApproval(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	path := filepath.Join(t.TempDir(), "admission.json")
+	if err := os.WriteFile(path, []byte(`{"domain":"settings","patch":{"arbitrary":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--input", path}, {"--request-id", "missing"}, {"--input", path, "--request-id", "missing"}} {
+		var out bytes.Buffer
+		if err := command(t.Context(), append([]string{"config", "apply"}, args...), &out, io.Discard, loc); err == nil || out.Len() != 0 {
+			t.Fatal(args, out.String(), err)
+		}
+	}
+}

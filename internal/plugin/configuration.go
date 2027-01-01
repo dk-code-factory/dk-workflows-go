@@ -10,6 +10,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -125,6 +126,10 @@ type ConfigurationPermit struct {
 // ApprovedConfiguration retrieves only a previously answered immutable
 // controller outcome. Native output and workflow inputs cannot supply a permit.
 func ApprovedConfiguration(ctx context.Context, w *tasks.Workflow, id, ask, repository, upstream string) (*ConfigurationPermit, error) {
+	return configurationPermit(ctx, w, id, ask, repository, upstream, true)
+}
+
+func configurationPermit(ctx context.Context, w *tasks.Workflow, id, ask, repository, upstream string, running bool) (*ConfigurationPermit, error) {
 	if w == nil || filepath.Base(w.Root) != id {
 		return nil, nil
 	}
@@ -137,7 +142,7 @@ func ApprovedConfiguration(ctx context.Context, w *tasks.Workflow, id, ask, repo
 		row := value.Obj(value.Clone(raw))
 		digest := row["digest"]
 		delete(row, "digest")
-		if state["state"] != "running" || digest != value.MustDigest(row) || !value.Equal(row["version"], 1) || row["permit"] != true || !value.Text(row["statement"]) || !value.Text(row["interpretation"]) || !strings.Contains(value.String(row["statement"]), value.String(row["interpretation"])) {
+		if (running && state["state"] != "running") || digest != value.MustDigest(row) || !value.Equal(row["version"], 1) || row["permit"] != true || !value.Text(row["statement"]) || !value.Text(row["interpretation"]) || !strings.Contains(value.String(row["statement"]), value.String(row["interpretation"])) {
 			return errors.New("invalid retained configuration permit")
 		}
 		a, q, err := readConfigurationProposal(w, state, value.Obj(row["outcome"]), id, ask, repository, upstream)
@@ -151,4 +156,60 @@ func ApprovedConfiguration(ctx context.Context, w *tasks.Workflow, id, ask, repo
 		return nil
 	})
 	return approved, err
+}
+
+type configurationBinding struct {
+	directory, pr string
+	admission     value.Map
+}
+
+// ApplyConfiguration resumes only the exact interactive proposal already approved
+// by the user. The supplied admission is a comparison value, never a write input.
+func (m *Manager) ApplyConfiguration(ctx context.Context, id, directory, pr string, admission value.Map) (value.Map, error) {
+	if len(admission) == 0 {
+		return nil, errors.New("original admission required")
+	}
+	return m.resume(ctx, id, tasks.Continuation{Retry: true}, &configurationBinding{directory, pr, admission})
+}
+
+// verify runs under the same run lock as the transition to queued.
+func (b *configurationBinding) verify(ctx context.Context, loc storage.Locations, r record) error {
+	if r.Lifecycle != 1 || r.ServicePolicy != "" || r.Input.Skill != "dk-workflows:dk-config" || r.Input.Inputs["action"] != "request" || r.Input.PR != b.pr {
+		return errors.New("expected an interactive configuration request for this PR context")
+	}
+	checkout, err := os.Stat(b.directory)
+	if err != nil {
+		return err
+	}
+	original, err := os.Stat(r.Input.Directory)
+	if err != nil || !os.SameFile(checkout, original) {
+		return errors.New("configuration checkout changed")
+	}
+	repo, upstream, err := github.RepositoryContext(ctx, r.Input.Directory, "", b.pr, "")
+	if err != nil {
+		return err
+	}
+	w, err := tasks.OpenWorkflow(loc, r.ID, r.Input.Directory)
+	if err != nil {
+		return err
+	}
+	if err = w.ValidateLocalOriginals(ctx, loc); err != nil {
+		return err
+	}
+	if err = w.InspectPolicies(ctx, func(state value.Map) error {
+		if value.Obj(state["go_plugin_admission"])["input_digest"] != value.MustDigest(r.Input) {
+			return errors.New("configuration workflow input changed")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	permit, err := configurationPermit(ctx, w, r.ID, r.Input.Request, repo, upstream, false)
+	if err != nil {
+		return err
+	}
+	if permit == nil || !value.Equal(value.Clone(permit.Admission), b.admission) {
+		return errors.New("configuration request requires the exact approved admission")
+	}
+	return nil
 }

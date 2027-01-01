@@ -2731,21 +2731,32 @@
         "internal/tasks.TestSkillCalls",
         "internal/tasks.TestSkillCallRecursion",
         "internal/config.TestWorkflowSettings",
-        "internal/tasks.TestProcessCalls"
+        "internal/tasks.TestProcessCalls",
+        "internal/config.TestSelectedSettingsSections",
+        "internal/config.TestBehaviorSections",
+        "internal/config.TestConfigurationResetRecovery",
+        "internal/workflow.TestConfigurationBehaviorProposal",
+        "internal/workflow.TestConfigurationApprovalAcrossRestart",
+        "internal/config.TestDomainBatchAdapters"
       ],
       "goImplementation": [
         "internal/config/config.go",
         "internal/tasks/reviewer_plan.go",
         "internal/tasks/skill_preflight.go",
         "internal/config/workflow_settings.go",
-        "internal/tasks/process_preflight.go"
+        "internal/tasks/process_preflight.go",
+        "internal/config/sections.go",
+        "internal/plugin/configuration.go",
+        "internal/config/reset.go",
+        "internal/workflow/configuration_request.go",
+        "internal/config/behavior.go"
       ],
-      "issue": 618,
+      "issue": 624,
       "kind": "entrypoint",
       "path": "scripts/config.py",
-      "scope": "Workflow, skill, plan and behavior inspection, recursive skill and named process preflight, scoped approval-based configuration changes. Selected settings sections remain.",
+      "scope": "Workflow and selected section inspection, skill and behavior views, planning, recursive skill and named process preflight. Scoped set and reset use config apply with the exact retained admission and approved workflow ID.",
       "source_sha256": "64fc911a1075363cdedd2769b076c9764071b98e8196ab3dacbb8e2de1e6f8aa",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main",
         "dispatch"
@@ -2857,21 +2868,32 @@
         "internal/config.TestDomainBatchInterruptedRecovery",
         "internal/config.TestDomainBatchSparseWorkflowHistory",
         "internal/config.TestUpgradeLegacyDomainReceipts",
-        "internal/configlayout.TestLayoutConsumerReceipts"
+        "internal/configlayout.TestLayoutConsumerReceipts",
+        "internal/config.TestPolicySectionScopes",
+        "internal/config.TestSelectedSettingsSections",
+        "internal/config.TestPartitionBinding",
+        "internal/config.TestCIExceptionSettings",
+        "internal/config.TestDomainBatchPartialResetAndContext",
+        "internal/workflow.TestConfigurationApprovalAcrossRestart"
       ],
       "goImplementation": [
         "internal/config/config.go",
         "internal/config/domains.go",
         "internal/config/batch.go",
         "internal/config/legacy_receipts.go",
-        "internal/configlayout/receipts.go"
+        "internal/configlayout/receipts.go",
+        "internal/config/sections.go",
+        "internal/plugin/configuration.go",
+        "internal/config/partition.go",
+        "internal/config/ci_exceptions.go",
+        "internal/config/pr_size.go"
       ],
-      "issue": 255,
+      "issue": 624,
       "kind": "entrypoint",
       "path": "scripts/pr_config.py",
-      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy and PR size with checked recovery. Scoped CI and PR partition settings use reviewed operations. Historical readback namespaces survive relocation. Future layouts require receipts for consumed scopes.",
+      "scope": "Scoped policy inspection and PR-specific partition history. Set, reset, exception, size and partition changes use the original approved configuration workflow and exact admission with replay checks.",
       "source_sha256": "05d1228439a5df34ef0297d2d584ea91c227cffc658003b3128fb9bbfac60c5c",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main",
         "dispatch"

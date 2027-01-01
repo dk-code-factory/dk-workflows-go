@@ -25,26 +25,13 @@ func pluginCommand(ctx context.Context, args []string, input io.Reader, out, dia
 	}
 	flags := flag.NewFlagSet("plugin serve", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
-	env := func(key string) string {
-		if loc.Env != nil {
-			return loc.Env(key)
-		}
-		return ""
-	}
-	defaultRuntime := env("DK_WORKFLOWS_RUNTIME")
-	if defaultRuntime == "" {
-		base := env("XDG_DATA_HOME")
-		if base == "" {
-			base = filepath.Join(loc.Home, ".local", "share")
-		}
-		if !filepath.IsAbs(base) {
-			return errors.New("XDG_DATA_HOME must be absolute")
-		}
-		defaultRuntime = filepath.Join(base, "dk-workflows-go", "native")
+	defaultRuntime, defaultModel, err := pluginDefaults(loc)
+	if err != nil {
+		return err
 	}
 	runtimeDir := flags.String("runtime", defaultRuntime, "private SDK runtime; defaults to DK_WORKFLOWS_RUNTIME or the XDG data root")
 	provider := flags.String("provider", "codex", "default native provider: codex or claude")
-	model := flags.String("model", env("DK_WORKFLOWS_MODEL"), "explicit native model; otherwise use saved workflow configuration")
+	model := flags.String("model", defaultModel, "explicit native model; otherwise use saved workflow configuration")
 	concurrency := flags.Int("concurrency", 4, "native leaf concurrency within the active workflow")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -149,4 +136,25 @@ func workflowRunner(loc storage.Locations, runtimeDir, provider, model string, c
 		}
 		return normalized, err
 	}
+}
+
+func pluginDefaults(loc storage.Locations) (string, string, error) {
+	env := func(key string) string {
+		if loc.Env != nil {
+			return loc.Env(key)
+		}
+		return ""
+	}
+	defaultRuntime := env("DK_WORKFLOWS_RUNTIME")
+	if defaultRuntime == "" {
+		base := env("XDG_DATA_HOME")
+		if base == "" {
+			base = filepath.Join(loc.Home, ".local", "share")
+		}
+		if !filepath.IsAbs(base) {
+			return "", "", errors.New("XDG_DATA_HOME must be absolute")
+		}
+		defaultRuntime = filepath.Join(base, "dk-workflows-go", "native")
+	}
+	return defaultRuntime, env("DK_WORKFLOWS_MODEL"), nil
 }
