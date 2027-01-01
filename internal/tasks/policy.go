@@ -67,18 +67,20 @@ func validateTaskPolicy(ctx context.Context, spec value.Map, repo string) (map[s
 		}
 		return nil, nil
 	}
+	// Standalone assignments carry user invocation syntax. Internal managed
+	// captures already hold the resolved invocation with default fields.
+	options := value.Obj(spec["options"])
+	if invocation, ok := options["invocation"]; ok {
+		if _, err := config.ParseInvocation(invocation); err != nil {
+			return nil, err
+		}
+	}
 	live, err := p.guidance(ctx, spec, repo)
 	if err != nil {
 		return nil, err
 	}
 	if (live.Binding != nil || spec["instruction_policy"] != nil) && !value.Equal(live.Binding, spec["instruction_policy"]) {
-		return nil, errors.New("repository instruction selection changed; rebuild assignment with task bind")
-	}
-	options := value.Obj(spec["options"])
-	if invocation, ok := options["invocation"]; ok {
-		if _, err = config.ParseInvocation(invocation); err != nil {
-			return nil, err
-		}
+		return nil, diagnostics.Bind(errors.New("repository instruction selection changed; rebuild assignment with task bind"), "stale_inputs")
 	}
 	if raw := spec["behavior_configuration"]; raw != nil {
 		selection := value.Obj(raw)

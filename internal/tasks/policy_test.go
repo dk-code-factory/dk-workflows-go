@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
+	"github.com/dk-code-factory/dk-workflows-go/internal/diagnostics"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
@@ -43,7 +44,7 @@ func TestTaskGuidanceBinding(t *testing.T) {
 		t.Fatal("accepted stale policy without live checkout")
 	}
 	write("AGENTS.md", "changed")
-	if _, err = CaptureSpec(ctx, bound); err == nil {
+	if _, err = CaptureSpec(ctx, bound); err == nil || value.Obj(diagnostics.Failure(err)["diagnostic"])["code"] != "stale_inputs" {
 		t.Fatal("reused stale instructions")
 	}
 	root, err := loader.Locations.Path("config")
@@ -274,5 +275,25 @@ func TestBoundRoleSelection(t *testing.T) {
 	selection["extra"] = true
 	if _, err := bind(); err == nil {
 		t.Fatal("unsupported selection key accepted")
+	}
+}
+
+func TestCapturePolicyInputs(t *testing.T) {
+	t.Parallel()
+	_, spec, _ := testStore(t)
+	ctx := WithTaskPolicy(t.Context(), config.Loader{Locations: storage.Locations{Home: t.TempDir()}}, t.TempDir())
+	git := value.Map{"checkout": t.TempDir(), "target": "main", "head": "HEAD", "base": "main"}
+	for _, patch := range []value.Map{
+		{"git": false}, {"git": nil}, {"git": value.Merge(git, value.Map{"checkout": ""})},
+		{"git": value.Merge(git, value.Map{"history": 1})}, {"git": value.Merge(git, value.Map{"head_sensitive": "false"})},
+		{"options": value.Map{"invocation": false}}, {"options": nil},
+		{"governing_inputs_complete": "true", "cacheable": false}, {"cacheable": 1},
+		{"native_review": false}, {"native_review": value.Map{"schema": 2, "required": true}},
+	} {
+		draft := value.Merge(spec, patch)
+		value.Obj(draft["skill"])["resources"] = value.Map{"missing": filepath.Join(t.TempDir(), "absent")}
+		if _, err := CaptureSpec(ctx, draft); err == nil || os.IsNotExist(err) {
+			t.Fatalf("failed to reject before capture %v: %v", patch, err)
+		}
 	}
 }
