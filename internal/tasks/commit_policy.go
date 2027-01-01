@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"regexp"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
@@ -12,7 +11,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-const policyOwner = "dk-workflows:dk-commit-split"
+const policyOwner = config.CommitPolicySkill
 
 var policyPin = regexp.MustCompile("^[a-fA-F0-9]{40}([a-fA-F0-9]{24})?$")
 
@@ -82,16 +81,13 @@ func (p CommitPolicy) Spec(ctx context.Context, definition value.Map) (value.Map
 		return nil, err
 	}
 	original := value.Clone(d)
-	effective, err := p.Loader.Effective(policyOwner, repo, p.Upstream, p.Options)
+	selected, err := p.Loader.CommitPolicy(repo, p.Upstream, "effective", p.Options)
 	if err != nil {
 		return nil, err
 	}
-	policy := effective.Options["policy"]
-	source := effective.Provenance["policy"]
-	selected := value.Map{"value": policy, "source": source}
-	if filepath.IsAbs(source) {
-		selected["file"] = source
-		value.Obj(d["instructions"])["commit_policy_configuration"] = source
+	policy := selected["value"]
+	if file, ok := selected["file"]; ok {
+		value.Obj(d["instructions"])["commit_policy_configuration"] = file
 	}
 	raw := policy
 	if _, literal := value.Obj(policy)["prompt"]; literal || policy == nil {

@@ -82,6 +82,48 @@ func TestCommitPolicyHandoff(t *testing.T) {
 	s = spec()
 	report := value.Map{"complete": true, "findings": []any{}, "policy_prompt": "Explain intent."}
 	h = round(s, report, "Explain intent.")
+	store, err := New(p.Loader.Locations, p.Repository, p.PR, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture := func() Capture {
+		t.Helper()
+		captured, err := CaptureSpec(WithTaskPolicy(ctx, p.Loader, dir), spec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return captured
+	}
+	captured := capture()
+	start, err := store.Start(ctx, captured, StartOptions{})
+	if err != nil || start["action"] != "invoke" {
+		t.Fatal(start, err)
+	}
+	data, err := value.Canonical(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Finish(ctx, captured, value.String(value.Obj(start["claim"])["id"]), data, report, "complete"); err != nil {
+		t.Fatal(err)
+	}
+	policies, err := p.Loader.Locations.Path("policies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(filepath.Join(policies, "drafting.json"), value.Map{"issue_description": "other:issue"}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(p.Loader.Locations, p.Repository, p.PR, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reopened.Start(ctx, capture(), StartOptions{}); err != nil || got["action"] != "reuse" {
+		t.Fatal(got, err)
+	}
+	if _, err := p.Verify(ctx, d, h); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, bad := range []value.Map{nil, {"complete": false}, {"findings": nil}, {"blockers": []any{"blocked"}}, {"policy_prompt": "bad\x00text"}} {
 		var r value.Map
 		if bad != nil {

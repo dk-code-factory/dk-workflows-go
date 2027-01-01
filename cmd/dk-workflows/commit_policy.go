@@ -15,7 +15,7 @@ import (
 
 func commitPolicyCommand(ctx context.Context, args []string, out, log io.Writer, loc storage.Locations) error {
 	if len(args) == 0 {
-		return errors.New("commit policy requires spec, handoff or verify")
+		return errors.New("commit policy requires show, spec, handoff or verify")
 	}
 	action := args[0]
 	flags := flag.NewFlagSet("commit policy "+action, flag.ContinueOnError)
@@ -26,8 +26,10 @@ func commitPolicyCommand(ctx context.Context, args []string, out, log io.Writer,
 	flags.StringVar(&p.Upstream, "upstream", "", "upstream repository")
 	flags.StringVar(&p.Directory, "cwd", ".", "base for relative definition paths")
 	options := flags.String("options", "", "invocation-local commit split options")
-	var input, extra string
+	var input, extra, scope string
 	switch action {
+	case "show":
+		flags.StringVar(&scope, "scope", "effective", "effective, repo or user")
 	case "spec", "verify":
 		flags.StringVar(&input, "definition", "", "original assignment JSON")
 		if action == "verify" {
@@ -42,7 +44,7 @@ func commitPolicyCommand(ctx context.Context, args []string, out, log io.Writer,
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || p.Repository == "" || p.PR == "" || input == "" || action == "verify" && extra == "" {
+	if flags.NArg() != 0 || p.Repository == "" || action != "show" && (p.PR == "" || input == "") || action == "verify" && extra == "" {
 		return errors.New("repository, PR and action-specific input files required")
 	}
 	var err error
@@ -55,6 +57,13 @@ func commitPolicyCommand(ctx context.Context, args []string, out, log io.Writer,
 		if err != nil {
 			return err
 		}
+	}
+	if action == "show" {
+		selected, err := p.Loader.CommitPolicy(p.Repository, p.Upstream, scope, p.Options)
+		if err != nil {
+			return err
+		}
+		return emit(out, selected)
 	}
 	first, err := storage.Read(input)
 	if err != nil {
