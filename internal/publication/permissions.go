@@ -30,6 +30,11 @@ func ConfigAuthorization(loader config.Loader, owner, repository, upstream strin
 			key = "dismiss_suggestions"
 		case "commit-suggestion":
 			key = "push_commits"
+		case "create-draft-pr":
+			if owner != "dk-workflows:dk-pr-fix" {
+				return errors.New("draft requires owned fix workflow")
+			}
+			key = "create_draft_prs"
 		case "edit-pr":
 			key = "edit_pr"
 		case "resolve-thread":

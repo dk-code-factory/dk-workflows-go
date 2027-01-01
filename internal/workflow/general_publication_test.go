@@ -21,7 +21,7 @@ import (
 func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	for _, scenario := range []string{"recover", "decision-recover", "decision-changed", "decision-extra", "metadata-changed", "moved-target", "permission-lost", "unrelated-pending"} {
+	for _, scenario := range []string{"draft-recover", "draft-competing", "draft-stale", "draft-denied", "draft-ambiguous", "draft-wrong-actor", "recover", "decision-recover", "decision-changed", "decision-extra", "metadata-changed", "moved-target", "permission-lost", "unrelated-pending"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			const pr = "https://github.com/o/r/pull/1"
@@ -32,6 +32,8 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 				t.Fatal(err)
 			}
 			var sends, repoReads atomic.Int32
+			draft := strings.HasPrefix(scenario, "draft-")
+			tip := strings.Repeat("d", 40)
 			title := "original"
 			body := "original body"
 			discussion, edit := decisionExample(pr)
@@ -53,11 +55,37 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 					return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": pr, "headRefOid": head, "reviewThreads": connection}}}}, nil
 				case "user":
 					return value.Map{"id": 1, "login": "owner"}, nil
+				case "repos/o/r/pulls":
+					if method != "POST" || !draft || !value.Equal(payload, value.Map{"head": "part", "base": "main", "title": "Split part", "body": "Details", "draft": true}) {
+						return nil, errors.New("unexpected draft")
+					}
+					sends.Add(1)
+					return nil, errors.New("response lost")
+				case "repos/o/r/git/ref/heads/part":
+					if scenario == "draft-stale" {
+						return value.Map{"object": value.Map{"sha": head}}, nil
+					}
+					return value.Map{"object": value.Map{"sha": tip}}, nil
+				case "repos/o/r/pulls?state=all&head=o%3Apart&per_page=100&page=1":
+					rows := []any{value.Map{"state": "closed", "id": 12}}
+					if scenario == "draft-competing" || sends.Load() > 0 {
+						d := handlerPull(tip)
+						d["number"], d["id"], d["html_url"], d["title"], d["body"] = 2, 23, "https://github.com/o/r/pull/2", "Split part", "Details"
+						value.Obj(d["head"])["ref"] = "part"
+						if scenario == "draft-wrong-actor" {
+							value.Obj(d["user"])["id"] = 2
+						}
+						rows = append(rows, d)
+						if scenario == "draft-ambiguous" {
+							rows = append(rows, d)
+						}
+					}
+					return rows, nil
 				case "repos/o/r":
 					if repoReads.Add(1) > 1 && scenario == "permission-lost" {
 						return value.Map{"permissions": value.Map{"pull": false, "push": false}}, nil
 					}
-					return value.Map{"permissions": value.Map{"pull": true, "push": true}}, nil
+					return value.Map{"default_branch": "main", "permissions": value.Map{"pull": true, "push": scenario != "draft-denied"}}, nil
 				case "repos/o/r/git/ref/heads/main":
 					target := base
 					if scenario == "moved-target" {
@@ -121,6 +149,9 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = manager.Close(context.Background()) })
 			payload := value.Map{"pr": pr, "kind": "edit-pr", "description_context": captured, "head": head, "base": base, "target": base, "fields": value.Map{"title": "accepted"}}
+			if draft {
+				payload = value.Map{"kind": "create-draft-pr", "pr": pr, "head": head, "base": base, "target": base, "head_branch": "part", "base_branch": "main", "branch_sha": tip, "base_sha": base, "title": "Split part", "body": "Details"}
+			}
 			if strings.HasPrefix(scenario, "decision-") {
 				payload, err = decisionEdit(github.Pull{URL: pr, Head: head, Base: base, BaseTip: base, Title: title, Body: body}, discussion, edit)
 				if err != nil {
@@ -139,7 +170,7 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 			if err != nil || first["state"] != "failed" {
 				t.Fatal(first, err)
 			}
-			if scenario != "recover" && scenario != "decision-recover" {
+			if scenario != "recover" && scenario != "decision-recover" && scenario != "draft-recover" && scenario != "draft-ambiguous" && scenario != "draft-wrong-actor" {
 				if sends.Load() != 0 {
 					t.Fatal("stale or uncertain authority sent a mutation", first)
 				}
@@ -152,6 +183,12 @@ func TestStandalonePublicationRetainsLostEdit(t *testing.T) {
 				t.Fatal(err)
 			}
 			final, err := manager.Wait(ctx, id, 10*time.Second)
+			if scenario == "draft-ambiguous" || scenario == "draft-wrong-actor" {
+				if err != nil || final["state"] != "failed" || sends.Load() != 1 {
+					t.Fatal(final, err, sends.Load())
+				}
+				return
+			}
 			if err != nil || final["state"] != "succeeded" || sends.Load() != 1 {
 				t.Fatal(final, err, sends.Load())
 			}

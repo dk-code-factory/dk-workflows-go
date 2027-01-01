@@ -191,6 +191,12 @@ func (p GitHubPublisher) Prepare(ctx context.Context, raw value.Map) (value.Map,
 	}
 	expected := value.Map{"metadata": meta}
 	switch kind {
+	case "create-draft-pr":
+		existing, err := p.draftState(ctx, request, meta, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		expected["existing"] = existing
 	case "edit-pr":
 		fields := value.Obj(request["fields"])
 		if len(fields) == 0 {
@@ -419,6 +425,15 @@ func (p GitHubPublisher) Check(ctx context.Context, operation value.Map, verifie
 	if !value.Equal(meta, wanted) {
 		return errors.New("PR head or governing metadata changed")
 	}
+	if kind == "create-draft-pr" {
+		existing, err := p.draftState(ctx, request, meta, !verified)
+		if err != nil {
+			return err
+		}
+		if !verified && !value.Equal(existing, expected["existing"]) {
+			return errors.New("draft candidates changed before publication")
+		}
+	}
 	if kind == "resolve-thread" {
 		if e := p.checkAnsweredThread(ctx, request); e != nil {
 			return e
@@ -509,6 +524,12 @@ func (p GitHubPublisher) Send(ctx context.Context, operation value.Map) (any, er
 		return nil, e
 	}
 	switch request["kind"] {
+	case "create-draft-pr":
+		response, err := p.API.Call(ctx, "POST", root+"/pulls", value.Map{"head": request["head_branch"], "base": request["base_branch"], "title": request["title"], "body": request["body"], "draft": true})
+		if response == nil {
+			return nil, err
+		}
+		return projection(value.Obj(response), "id", "html_url"), err
 	case "edit-pr":
 		fields := value.Obj(request["fields"])
 		same := true
@@ -568,6 +589,8 @@ func (p GitHubPublisher) Observe(ctx context.Context, operation value.Map) (any,
 		return nil, e
 	}
 	switch request["kind"] {
+	case "create-draft-pr":
+		return p.observeCreatedDraft(ctx, operation, request, expected)
 	case "edit-pr":
 		// Effect reconciliation remains possible after closure/deletion. A
 		// separate live Check controls readiness; a receipt grants no permission.
