@@ -16,23 +16,28 @@ import (
 
 func TestManagedAssessedStages(t *testing.T) {
 	t.Parallel()
-	managedStages(t, false, "", false)
+	managedStages(t, false, "", "aligned")
 }
 func TestPendingAssessedChoice(t *testing.T) {
 	t.Parallel()
-	managedStages(t, true, "", false)
+	managedStages(t, true, "", "aligned")
 }
 func TestManagedWholeProblem(t *testing.T) {
 	t.Parallel()
 	for _, owner := range []string{reviewOwner, fixOwner} {
-		t.Run(owner, func(t *testing.T) { t.Parallel(); managedStages(t, false, owner, false) })
+		t.Run(owner, func(t *testing.T) { t.Parallel(); managedStages(t, false, owner, "legacy") })
 	}
 }
 func TestAssessedRejectionAdmission(t *testing.T) {
 	t.Parallel()
-	managedStages(t, false, "", true)
+	managedStages(t, false, "", "rejected")
 }
-func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool) {
+func TestReviewImpactAdmission(t *testing.T) {
+	t.Parallel()
+	managedStages(t, false, reviewOwner, "impact")
+}
+
+func managedStages(t *testing.T, manual bool, legacyOwner, scenario string) {
 	t.Helper()
 	loc := storage.Locations{Home: t.TempDir()}
 	dir := t.TempDir()
@@ -224,7 +229,11 @@ func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool)
 		}
 		item := ordinary(reviewOwner)
 		d := value.Obj(item["definition"])
-		value.Obj(d["options"])["alternatives_review_operation"] = path
+		if legacyOwner == reviewOwner {
+			value.Obj(d["options"])["alternatives_evidence"] = value.Map{"review_operation": path}
+		} else {
+			value.Obj(d["options"])["alternatives_review_operation"] = path
+		}
 		value.Obj(d["git"])["head"] = live
 		if _, err := prepare(item); err == nil || !strings.Contains(err.Error(), "alternatives_rejected") {
 			t.Fatal("same head", err)
@@ -260,6 +269,55 @@ func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool)
 		}
 		value.Obj(template["inputs"])["alternatives_current_pr"] = initial
 		start := value.Map{"skill": legacyOwner, "kind": "alternatives", "stage": "assessment", "definition": template}
+		if scenario == "impact" {
+			finish(start, value.Map{"complete": true, "required": false, "reason": "no change", "evidence": []any{"tree"}})
+			plan, err := LegacyPlan(ctx, s, reviewOwner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refs := value.Obj(plan["references"])
+			template["skill_identity"] = reviewOwner
+			finish(value.Map{"skill": reviewOwner, "kind": "alternatives", "stage": "impact", "dependencies": refs, "definition": template}, value.Map{"complete": true, "impact": "nonmaterial", "reason": "no design change", "evidence": []any{"tree"}})
+			snapshot, err := s.LegacyAlternativeStages(reviewOwner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refs["impact"] = value.Obj(value.Obj(snapshot["stages"])["impact"])["key"]
+			body := "original"
+			api := rejectionReader(func(path string) (any, error) {
+				switch path {
+				case "repos/owner/repo/pulls/7":
+					return value.Map{"number": 7, "html_url": s.Subject["pr"], "body": body, "user": value.Map{"id": 9}, "head": value.Map{"sha": pin}, "base": value.Map{"sha": pin, "ref": "main", "repo": value.Map{"full_name": "owner/repo"}}}, nil
+				case "repos/owner/repo/git/ref/heads/main":
+					return value.Map{"object": value.Map{"sha": pin}}, nil
+				}
+				return nil, fmt.Errorf("unexpected %s", path)
+			})
+			ctx = tasks.WithAssessedController(ctx, Controller{ReviewJournal: func(*tasks.Store) (publication.Journal, error) { return publication.Journal{ReviewAPI: api}, nil }})
+			item := ordinary(reviewOwner)
+			d := value.Obj(item["definition"])
+			value.Obj(d["options"])["alternatives_evidence"] = refs
+			for _, name := range []string{"base", "target", "head"} {
+				value.Obj(d["git"])[name] = "HEAD"
+				if _, err := prepare(item); err == nil || !strings.Contains(err.Error(), "differs from impact") {
+					t.Fatal(name, err)
+				}
+				value.Obj(d["git"])[name] = pin
+			}
+			row, err := prepare(item)
+			if err != nil {
+				t.Fatal(err)
+			}
+			inputs := value.Obj(value.Obj(row["assignment"])["inputs"])
+			if !value.Text(inputs["alternatives_impact"]) || !value.Text(inputs["alternatives_applicability"]) {
+				t.Fatal(inputs)
+			}
+			body = "updated"
+			if _, err := prepare(value.Map{"key": row["key"]}); err == nil {
+				t.Fatal("impact reused after PR body changed")
+			}
+			return
+		}
 		finish(start, value.Map{"complete": true, "required": true, "reason": "compare API", "evidence": []any{"tree"}})
 		run("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "later")
 		value.Obj(template["git"])["head"] = "HEAD"
@@ -431,7 +489,7 @@ func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool)
 		t.Fatal(err)
 	}
 	value.Obj(value.Obj(alignment["definition"])["inputs"])["alternatives_current_pr"] = metadata
-	if rejected {
+	if scenario == "rejected" {
 		finish(alignment, value.Map{"complete": true, "alignment": "mismatch", "reason": "API", "required_changes": "revise API", "evidence": []any{"tree"}})
 		finish(next("verification"), value.Map{"complete": true, "disposition": "confirmed", "reason": "API", "required_changes": "revise API", "evidence": []any{"tree"}})
 		admitRevision("6")

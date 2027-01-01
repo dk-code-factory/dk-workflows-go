@@ -10,21 +10,29 @@
         "internal/alternatives.TestHardSelectionRulesCannotBeOverriddenByConfidence",
         "internal/alternatives.TestDecisionDraft",
         "internal/alternatives.TestReconcileRejection",
-        "internal/alternatives.TestGoverningBody"
+        "internal/alternatives.TestGoverningBody",
+        "internal/alternatives.TestManagedWholeProblem",
+        "internal/alternatives.TestReviewImpactAdmission",
+        "internal/alternatives.TestIncomingGate",
+        "internal/alternatives.TestLegacyPlan"
       ],
       "goImplementation": [
         "internal/alternatives/scoring.go",
         "internal/alternatives/impact.go",
         "internal/alternatives/decision.go",
         "internal/alternatives/rejection.go",
-        "internal/alternatives/governing_body.go"
+        "internal/alternatives/governing_body.go",
+        "internal/alternatives/controller.go",
+        "internal/alternatives/incoming.go",
+        "internal/tasks/alternatives_handoff.go",
+        "internal/tasks/legacy_alternatives.go"
       ],
-      "issue": 518,
+      "issue": 526,
       "kind": "runtime",
       "path": "runtime/alternatives.py",
-      "scope": "Rubrics, comparison arithmetic, selection and report validation. Impact checks bind selections, scoring, PR metadata and alignment. Reconciles submitted rejections, renders bounded decisions and restores governing body through verified edit history. Integrated decision publication checks remain.",
+      "scope": "Original stage assignments, comparison arithmetic, selection handoffs and report validation. Explicit incoming and impact gates check policy, current Git pins, PR metadata, selection and alignment. Ordinary task admission binds applicability and impact or governing reports. Verified rejections and bounded Decisions body history are reconciled without publication.",
       "source_sha256": "0e81ce54be15af58c7308a4887f51141d6976215ef5c9100cf9455d49e74dfed",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "legacy_options",
         "text",

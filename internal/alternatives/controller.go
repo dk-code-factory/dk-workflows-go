@@ -17,15 +17,9 @@ type Controller struct {
 }
 
 func (c Controller) GoverningRejection(ctx context.Context, store *tasks.Store, path string) (value.Map, error) {
-	if c.ReviewJournal == nil {
-		return nil, errors.New("live review journal required for prior rejection")
-	}
-	journal, err := c.ReviewJournal(store)
+	journal, err := c.reviewReader(store)
 	if err != nil {
 		return nil, err
-	}
-	if journal.ReviewAPI == nil {
-		return nil, errors.New("live review reader required")
 	}
 	history, err := store.AlternativeHistory("", reviewOwner)
 	if err != nil {
@@ -241,4 +235,26 @@ func (Controller) SelectionScores(c tasks.Capture, prior value.Map) (value.Map, 
 		return nil, err
 	}
 	return value.Map{"profile": compared["profile"], "scores": selectionScores(compared), "weights": compared["weights"]}, nil
+}
+
+func (c Controller) reviewReader(store *tasks.Store) (publication.Journal, error) {
+	if c.ReviewJournal == nil {
+		return publication.Journal{}, errors.New("live review journal required")
+	}
+	journal, err := c.ReviewJournal(store)
+	if err != nil {
+		return publication.Journal{}, err
+	}
+	if journal.ReviewAPI == nil {
+		return publication.Journal{}, errors.New("live review reader required")
+	}
+	return journal, nil
+}
+
+func (c Controller) GoverningImpact(ctx context.Context, store *tasks.Store, options, refs value.Map) (value.Map, error) {
+	journal, err := c.reviewReader(store)
+	if err != nil {
+		return nil, err
+	}
+	return IncomingGate(ctx, store, options, refs, true, journal, journal.ReviewAPI)
 }
