@@ -174,7 +174,11 @@ stay in memory. The report grants no waiver or rerun permission.
 
 Repeated history scans reread live run metadata and job inventories. The
 reader can reuse complete, private, digest-checked named outcomes for the
-same repository, workflow, revision, attempt, filters and parser version.
+same repository, workflow, revision, attempt, selected jobs and parser
+version. Changing the test name within those jobs reuses the verified job
+reports. The scan returns only matching tests and adds only those tests
+to the registry. Older caches scoped to a single test require a fresh
+download on first use.
 Incomplete records, changed inputs, corrupt files and separately expiring
 shard artifacts require fresh collection. `cached_attempts` counts hits.
 `cache_write_errors` counts failures to retain optional cache entries.

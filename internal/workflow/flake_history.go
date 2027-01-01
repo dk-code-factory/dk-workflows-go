@@ -65,7 +65,10 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 		// Refresh the exact linked attempt once before declaring evidence missing.
 		s.cached, s.jobs, s.observations = 0, 0, nil
 	}
-	start, missingBefore := len(s.observations), len(s.missing)
+	missingBefore := len(s.missing)
+	// Cache complete job evidence independently of the requested test.
+	// Only filtered observations may reach the report and registry.
+	var attemptRows []any
 	complete := true
 	matched := false
 	for _, raw := range rows {
@@ -122,22 +125,33 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 				if err := ctx.Err(); err != nil {
 					return err
 				}
-				if s.test != "" && test.Test != s.test {
+				selected := s.test == "" || test.Test == s.test
+				if len(attemptRows) >= historyObservationLimit {
+					complete = false
+				}
+				if !selected && !complete {
+					continue
+				}
+				observation := value.Map{"workflow": job.Workflow, "workflow_id": job.WorkflowID, "job": job.Job, "test": test.Test, "signature": test.Signature, "outcome": test.Outcome, "evidence": value.Clone(flakeRunProof(job, step, digest)), "source_digest": source}
+				if complete {
+					attemptRows = append(attemptRows, observation)
+				}
+				if !selected {
 					continue
 				}
 				if len(s.observations) >= historyObservationLimit {
 					s.limited = true
 					return nil
 				}
-				s.observations = append(s.observations, value.Map{"workflow": job.Workflow, "workflow_id": job.WorkflowID, "job": job.Job, "test": test.Test, "signature": test.Signature, "outcome": test.Outcome, "evidence": value.Clone(flakeRunProof(job, step, digest)), "source_digest": source})
+				s.observations = append(s.observations, observation)
 			}
 		}
 	}
 	if s.followup != nil && len(s.followup.missing(s.observations)) > 0 {
 		complete = false
 	}
-	if complete && s.cache != "" && ctx.Err() == nil && len(s.missing) == missingBefore && len(s.observations) > start {
-		if saved, err := s.saveAttempt(path, source, s.observations[start:]); err != nil {
+	if complete && s.cache != "" && ctx.Err() == nil && len(s.missing) == missingBefore && len(attemptRows) > 0 {
+		if saved, err := s.saveAttempt(path, source, attemptRows); err != nil {
 			s.cacheErrors++
 		} else if saved && s.followup != nil {
 			s.followup.file = path

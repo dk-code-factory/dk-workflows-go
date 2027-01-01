@@ -12,11 +12,11 @@ import (
 
 // Increment when the archive or named-test reader changes. The digest of
 // freshly read attempt metadata and jobs is part of every lookup.
-const historyReaderVersion = 1
+const historyReaderVersion = 2
 const maxHistoryCacheBytes = 8 << 20
 
 func (s *historyScan) cachePath(run github.HistoryRun, attempt int, source string) string {
-	key := value.MustDigest(value.Map{"reader": historyReaderVersion, "repo": s.collector.repository, "head": run.Head, "run": run.ID, "attempt": attempt, "workflow": run.Workflow, "job": s.job, "jobs": s.selectedJobs, "test": s.test, "source": source})
+	key := value.MustDigest(value.Map{"reader": historyReaderVersion, "repo": s.collector.repository, "head": run.Head, "run": run.ID, "attempt": attempt, "workflow": run.Workflow, "job": s.job, "jobs": s.selectedJobs, "source": source})
 	return filepath.Join(s.cache, key+".json")
 }
 
@@ -44,9 +44,10 @@ func (s *historyScan) reuse(ctx context.Context, path, source string, run github
 			jobs[value.Int(row["id"])] = row
 		}
 	}
-	if len(jobs) == 0 || s.jobs+len(jobs) > historyJobLimit || len(observations) == 0 || len(observations)+len(s.observations) > historyObservationLimit {
+	if len(jobs) == 0 || s.jobs+len(jobs) > historyJobLimit || len(observations) == 0 || len(observations) > historyObservationLimit {
 		return false
 	}
+	selected := []any{}
 	for _, raw := range observations {
 		o := value.Obj(raw)
 		proof := value.Obj(o["evidence"])
@@ -54,13 +55,19 @@ func (s *historyScan) reuse(ctx context.Context, path, source string, run github
 		if ctx.Err() != nil || job == nil || job["name"] != o["job"] || o["workflow"] != run.Workflow || value.Int(o["workflow_id"]) != run.WorkflowID || o["source_digest"] != source || proof["head"] != run.Head || value.Int(proof["run"]) != run.ID || value.Int(proof["attempt"]) != attempt || value.Int(proof["step"]) < 1 || !validHistoryDigest(value.String(proof["log_digest"])) {
 			return false
 		}
-		if !value.Text(o["test"]) || s.test != "" && o["test"] != s.test || o["outcome"] != "pass" && o["outcome"] != "fail" && o["outcome"] != "skip" {
+		if !value.Text(o["test"]) || o["outcome"] != "pass" && o["outcome"] != "fail" && o["outcome"] != "skip" {
 			return false
 		}
+		if s.test == "" || s.test == o["test"] {
+			selected = append(selected, raw)
+		}
+	}
+	if len(s.observations)+len(selected) > historyObservationLimit {
+		return false
 	}
 	s.jobs += len(jobs)
 	s.cached++
-	s.observations = append(s.observations, observations...)
+	s.observations = append(s.observations, selected...)
 	return true
 }
 
