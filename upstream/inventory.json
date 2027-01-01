@@ -2988,15 +2988,21 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestStandalonePublicationRetainsLostEdit"
+        "internal/workflow.TestStandalonePublicationRetainsLostEdit",
+        "internal/workflow.TestStandaloneBranchPublication",
+        "internal/tasks.TestInitialBranchPushExactLeaseAndNativeProof"
       ],
       "goImplementation": [
-        "internal/workflow/general_publication.go"
+        "internal/workflow/general_publication.go",
+        "internal/workflow/branch_publication.go",
+        "internal/publication/create_draft.go",
+        "internal/publication/journal.go",
+        "internal/tasks/git_controller.go"
       ],
-      "issue": 262,
+      "issue": 630,
       "kind": "entrypoint",
       "path": "scripts/publish.py",
-      "scope": "Standalone description edit and recovery. Complete publication command parity remains open.",
+      "scope": "Explicit PR edits, replies, reviews, reviewer requests, thread resolution, drafts, CI actions and authorized merge. Standalone creation and advancement of owned branches use original push receipts and exact leases. Broader original rejection evidence remains.",
       "source_sha256": "13c7fcbae7be44ce19451eaf42a43f6c99c36df351e85260c1f91e0521229742",
       "status": "partial",
       "symbols": [
@@ -3578,16 +3584,22 @@
         "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview",
         "internal/workflow.TestMergeReviewRetainsCleanIndependentVerification",
         "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse",
-        "internal/publication.TestExplicitMergeBlocksUnverifiedPrerequisites"
+        "internal/publication.TestExplicitMergeBlocksUnverifiedPrerequisites",
+        "internal/workflow.TestStandaloneBranchPublication",
+        "internal/tasks.TestInitialBranchPushExactLeaseAndNativeProof"
       ],
       "defaults": "codex/skills/dk-pr-publish/config.json",
       "goImplementation": [
         "internal/workflow/general_publication.go",
         "internal/workflow/merge_bridge.go",
-        "internal/workflow/merge_publication_review.go"
+        "internal/workflow/merge_publication_review.go",
+        "internal/workflow/branch_publication.go",
+        "internal/publication/create_draft.go",
+        "internal/publication/journal.go",
+        "internal/tasks/git_controller.go"
       ],
-      "issue": 586,
-      "scope": "Explicit metadata, replies, reviews, reviewer requests, thread resolution and authorized merge with current authority and read-only recovery. Direct merge continues through incoming review for fork execution gates, reobserves CI and preserves separate independent merge proof. Remaining publication paths tracked under qualification.",
+      "issue": 630,
+      "scope": "Explicit PR edits, replies, reviews, reviewer requests, thread resolution, drafts, CI actions and authorized merge. Standalone creation and advancement of owned branches use original push receipts and exact leases. Broader original rejection evidence remains.",
       "skill": "dk-workflows:dk-pr-publish",
       "source_sha256": "517f4060a89d613655c25df6f01ac0c1aaae406bb0f4f1b284b9b9df972c2c7c",
       "status": "partial"
