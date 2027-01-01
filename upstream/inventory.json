@@ -2282,18 +2282,27 @@
       "acceptanceTests": [
         "internal/config.TestAllBundledSchemasAndDefaults",
         "internal/config.TestExistingScopesPrecedenceAndEmptyPlan",
-        "internal/tasks.TestResolvedSkillPlan"
+        "internal/tasks.TestResolvedSkillPlan",
+        "internal/tasks.TestSkillCalls",
+        "internal/tasks.TestSkillCallRecursion",
+        "internal/tasks.TestTaskSkillSelection",
+        "internal/tasks.TestTaskOccurrenceRecovery",
+        "internal/tasks.TestWorkflowReviewerSelection"
       ],
       "goImplementation": [
         "internal/config",
-        "internal/tasks/reviewer_plan.go"
+        "internal/tasks/reviewer_plan.go",
+        "internal/tasks/skill_preflight.go",
+        "internal/tasks/occurrences.go",
+        "internal/tasks/policy.go",
+        "internal/config/config.go"
       ],
-      "issue": 614,
+      "issue": 616,
       "kind": "runtime",
       "path": "runtime/skill_config.py",
-      "scope": "Bundled settings, inherited call options, scoped provenance and live workflow-bound grouped reviewer plans with stable occurrence indices. Recursive skill preflight remains.",
+      "scope": "Bundled catalog, defaults and schemas, domain and scoped precedence, occurrence selections and live owner assignments, grouped plans, nested preflight, and original task binding rechecks.",
       "source_sha256": "03cc7d28f86a3360636725a2768ba844a67258346741d175783e50eaf4fb23da",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "directory",
         "catalog",
@@ -2700,16 +2709,19 @@
     {
       "acceptanceTests": [
         "internal/config.TestExistingScopesPrecedenceAndEmptyPlan",
-        "internal/tasks.TestResolvedSkillPlan"
+        "internal/tasks.TestResolvedSkillPlan",
+        "internal/tasks.TestSkillCalls",
+        "internal/tasks.TestSkillCallRecursion"
       ],
       "goImplementation": [
         "internal/config/config.go",
-        "internal/tasks/reviewer_plan.go"
+        "internal/tasks/reviewer_plan.go",
+        "internal/tasks/skill_preflight.go"
       ],
-      "issue": 614,
+      "issue": 616,
       "kind": "entrypoint",
       "path": "scripts/config.py",
-      "scope": "Scoped configuration reads, explicit skill options and resolved plans with live owner controls. Workflow-level inspection and recursive preflight remain.",
+      "scope": "Skill and behavior inspection, live resolved plans, scoped configuration reads and recursive skill preflight. Workflow-level inspection and process preflight remain.",
       "source_sha256": "64fc911a1075363cdedd2769b076c9764071b98e8196ab3dacbb8e2de1e6f8aa",
       "status": "partial",
       "symbols": [

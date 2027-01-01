@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -40,6 +42,33 @@ func TestSkillPlanCommand(t *testing.T) {
 		report, err := value.Object(out.Bytes())
 		if err != nil || report["options"] == nil || (action == "skill-plan") != (len(value.List(report["resolved_groups"])) > 0) {
 			t.Fatal(err, report)
+		}
+	}
+}
+
+func TestSkillPreflightCommand(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	path := filepath.Join(t.TempDir(), "skills.json")
+	args := []string{"config", "skill-preflight", "--skill", "dk-workflows:dk-plain-english", "--directory", t.TempDir(), "--available", path}
+	for _, raw := range []string{"[]", `["dk-workflows:dk-plain-english"]`, "{}"} {
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := command(t.Context(), args, &out, io.Discard, loc)
+		if raw == "{}" {
+			if err == nil {
+				t.Fatal("malformed inventory")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := value.Object(out.Bytes())
+		if err != nil || report["ready"] != (raw != "[]") {
+			t.Fatal(report, err)
 		}
 	}
 }
