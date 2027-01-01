@@ -1,5 +1,16 @@
 # PR management
 
+## Inspect ownership
+
+Run `dk-workflows pr route --pr URL --directory CHECKOUT` for a read-only
+decision. Optional `--upstream HOST/OWNER/REPO` and `--options FILE` select
+the same inherited settings and invocation overrides used by the iteration
+controller. The report shows the canonical PR, revision, author and actor,
+host-scoped ownership, configured process and invocation. Bundled skills
+also show effective options separately so inherited settings retain their
+scope. Keep this report private. Starting work rechecks live identity and
+the lifecycle of both branches.
+
 ## Review requests
 
 Run `dk-workflows pr approvers --pr URL --head SHA --directory CHECKOUT` privately.

@@ -1293,18 +1293,24 @@
     },
     {
       "acceptanceTests": [
-        "internal/github.TestRemoteIdentitiesAndPRContext"
+        "internal/github.TestRemoteIdentitiesAndPRContext",
+        "internal/github.TestPullRepositoryConsistency",
+        "internal/github.TestLifecycleObservationRejectsMidSnapshotChangesAndUnknownState",
+        "internal/github.TestForkGateIdentityAndEmptyAssociation"
       ],
       "goImplementation": [
         "internal/tasks/capture.go",
-        "internal/github/context.go"
+        "internal/github/context.go",
+        "internal/github/client.go",
+        "internal/github/lifecycle.go",
+        "internal/github/repository_identity.go"
       ],
-      "issue": 261,
+      "issue": 396,
       "kind": "runtime",
       "path": "runtime/shared/pr_identity.py",
-      "scope": "Canonical PR subjects and repository/remote identity resolution.",
+      "scope": "Canonical REST pull and fork metadata with owner, ref, numeric ID and node consistency, lifecycle and missing-head checks. Direct REST reads avoid guessing from incomplete CLI names.",
       "source_sha256": "00c63b68e3ca1ed8eb9da08049cf8ef6278c380022b01d2fa456fe6e3aa67281",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "resolve"
       ]
@@ -1313,35 +1319,42 @@
       "acceptanceTests": [
         "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse",
         "internal/publication.TestMergeCommitRecovery",
-        "internal/publication.TestMergeProofSourceDrift"
+        "internal/publication.TestMergeProofSourceDrift",
+        "internal/publication.TestMergeGraphIdentity",
+        "internal/publication.TestExplicitMergeBlocksUnverifiedPrerequisites",
+        "internal/publication.TestJournaledMergeQueue"
       ],
       "goImplementation": [
-        "internal/publication/merge.go"
+        "internal/publication/merge.go",
+        "internal/publication/merge_queue.go"
       ],
-      "issue": 262,
+      "issue": 396,
       "kind": "runtime",
       "path": "runtime/shared/pr_merge.py",
-      "scope": "Explicit merge and squash with current checks, stable source, actor, target ancestry and uncertain response recovery.",
+      "scope": "Conditional head-bound merge, squash and recovery with current review and CI, actor and target identity, closed PR attribution and exact commit parents.",
       "source_sha256": "ef190cf8ea7bdc7df9867822caf794b125c443fe61bc76d2c7bb2807bd8febec",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "Merge"
       ]
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestNumericOwnership"
+        "internal/workflow.TestNumericOwnership",
+        "internal/workflow.TestInspectOwnershipRoute",
+        "internal/config.TestAccountUniquenessNormalizesIntegralNumbers"
       ],
       "goImplementation": [
         "internal/workflow/engine.go",
-        "internal/workflow/handlers.go"
+        "internal/workflow/handlers.go",
+        "internal/workflow/route.go"
       ],
-      "issue": 258,
+      "issue": 396,
       "kind": "runtime",
       "path": "runtime/shared/pr_ownership.py",
-      "scope": "Numeric GitHub ownership routing with saved personal accounts and configured routes.",
+      "scope": "Host-scoped personal and active IDs choose own or incoming routes, with account logins required on public inspection.",
       "source_sha256": "1f17763f34bc1a7c8ed1347a388f744e599fa611a82bccfa463e275cbe48c95a",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "classify"
       ]
@@ -2456,17 +2469,21 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestOwnershipRoutingPreservesWorkflowAncestors"
+        "internal/workflow.TestOwnershipRoutingPreservesWorkflowAncestors",
+        "internal/workflow.TestInspectOwnershipRoute",
+        "internal/config.TestLegacyOwnershipRoutesResolveConfiguredCoordinators"
       ],
       "goImplementation": [
-        "internal/workflow/handlers.go"
+        "internal/workflow/handlers.go",
+        "internal/workflow/route.go",
+        "internal/config/config.go"
       ],
-      "issue": 258,
+      "issue": 396,
       "kind": "entrypoint",
       "path": "scripts/pr_route.py",
-      "scope": "Ownership routing preserves ancestors. Complete route compatibility remains open.",
+      "scope": "Read-only canonical PR, author and actor inspection with configured process, skill and invocation. Scoped options are shown separately to preserve inherited provenance.",
       "source_sha256": "06e56a6af40879f8958eb2edc4b41efc0dc2ede94f03d14efe42911698f59b94",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "route",
         "main"

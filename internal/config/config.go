@@ -19,6 +19,7 @@ import (
 
 type Loader struct{ Locations storage.Locations }
 type Effective struct {
+	RouteNames map[string]string  `json:"-"`
 	Validation *ValidationProfile `json:"validation_profile"`
 	Skill      string             `json:"skill"`
 	Options    value.Map          `json:"options"`
@@ -271,6 +272,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 	}
 	routes := value.Map{}
 	if skill == "dk-workflows:dk-pr-iter" {
+		result.RouteNames = map[string]string{"own_pr": "pr-fix", "other_pr": "pr-review"}
 		for _, s := range Catalog() {
 			routes[strings.TrimPrefix(s, "dk-workflows:dk-")] = value.Map{"skill": s, "options": value.Map{}, "required": true}
 		}
@@ -334,6 +336,7 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 						return result, errors.New("legacy route selects unknown process")
 					}
 					mapped[k] = coordinator
+					result.RouteNames[k] = process
 				}
 				layer["routes"] = mapped
 			}
@@ -344,6 +347,9 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 			if e != nil {
 				return result, e
 			}
+		}
+		for key := range value.Obj(shared["routes"]) {
+			delete(result.RouteNames, key)
 		}
 		layer = mergeOptions(layer, shared)
 		if e = ValidateOptions(skill, layer); e != nil {
@@ -364,6 +370,9 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 	if e = ValidateOptions(skill, options); e != nil {
 		return result, e
 	}
+	for key := range value.Obj(options["routes"]) {
+		delete(result.RouteNames, key)
+	}
 	result.Options = mergeOptions(result.Options, options)
 	for k := range options {
 		result.Provenance[k] = "invocation"
@@ -373,6 +382,32 @@ func (l Loader) Effective(skill, repository, upstream string, options value.Map)
 	}
 	if e = checkSemanticOptions(skill, result.Options); e != nil {
 		return result, e
+	}
+	if result.RouteNames != nil {
+		for key, raw := range value.Obj(result.Options["routes"]) {
+			if result.RouteNames[key] != "" {
+				continue
+			}
+			selected, e := ParseInvocation(raw)
+			if e != nil {
+				return result, e
+			}
+			name := ""
+			for process, coordinator := range routes {
+				call, e := ParseInvocation(coordinator)
+				if e == nil && call.Skill == selected.Skill {
+					if name != "" {
+						name = ""
+						break
+					}
+					name = process
+				}
+			}
+			if name == "" {
+				name = selected.Skill
+			}
+			result.RouteNames[key] = name
+		}
 	}
 	result.Checked, result.Sources = unique(result.Checked), unique(result.Sources)
 	profile, err := l.validation(repository, upstream, nil, readScope)

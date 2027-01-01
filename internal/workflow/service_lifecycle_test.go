@@ -61,7 +61,7 @@ func TestRepairedIssueThroughMergeHandoff(t *testing.T) {
 			}
 			return m, nil
 		case path == "graphql" && strings.Contains(value.String(body["query"]), "mergeStateStatus"):
-			return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": pr, "headRefOid": head, "baseRefOid": base, "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN"}}}}, nil
+			return value.Map{"data": value.Map{"repository": value.Map{"pullRequest": value.Map{"url": pr, "headRefOid": head, "baseRefOid": base, "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN", "state": "OPEN", "baseRefName": "main", "isDraft": false, "mergeable": "MERGEABLE"}}}}, nil
 		case path == "repos/o/r/pulls/9/merge" && method == "PUT":
 			if !authorized || body["sha"] != head || body["merge_method"] != "merge" || commit != "" {
 				return nil, errors.New("unexpected merge")
