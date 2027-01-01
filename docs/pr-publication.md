@@ -34,12 +34,21 @@ scope permission.
 | `resolve-thread` | GraphQL `thread`, numeric root comment `parent`, and `answer_operation` from a verified inline reply on the same thread and head. |
 | `request-review` | `reviewers` and/or `team_reviewers` with explicit GitHub logins and organization team slugs. Go verifies current recipient identities and repository access. |
 | `post-review` | `event` (`COMMENT`, `REQUEST_CHANGES`, or `APPROVE`), `body` and/or `comments` with `path`, `line`, `side`, and `body`. Inline locations must identify changed lines at the reviewed head. `dk-pr-review-post` accepts this same explicit payload. |
-| `merge-pr` | Separate explicit `authorize_merge: true` and optional `method` (`squash` or `merge`). Omission uses the configured `default_merge_method`. |
+| `merge-pr` | Separate explicit `authorize_merge: true` and optional `method` (`squash`, `merge` or `rebase`). Omission uses the configured `default_merge_method`. |
 
 The current owning fix or incoming-review policy governs each action. Approval
 also needs separate approval permission, and the author cannot approve their
 own PR. Merge has its own explicit authorization, which can apply to the
 author's PR without posting an approval.
+
+A fresh explicit merge first checks for uncertain publications and reconciles
+pending fork approvals without resending. When a fork needs permission to
+run CI, the controller performs the configured incoming review with posting
+disabled. It requires the configured execution approval finalizer and current
+permission. A changed target, uncertain finding or unavailable review blocks
+the action. It then observes CI at the authorized head. A retry uses the same
+publication authority and retained observation deadline. A pending or
+verified merge goes directly to reconciliation.
 
 For merge, use a clean checkout at the published head with configured native
 reviewers and a prepared runtime. Go requires completed clean review evidence

@@ -3446,14 +3446,20 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestStandalonePublicationRetainsLostEdit",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview",
+        "internal/workflow.TestMergeReviewRetainsCleanIndependentVerification",
+        "internal/publication.TestExplicitMergeUsesCurrentChecksAndReconcilesLostResponse",
+        "internal/publication.TestExplicitMergeBlocksUnverifiedPrerequisites"
       ],
       "defaults": "codex/skills/dk-pr-publish/config.json",
       "goImplementation": [
-        "internal/workflow/general_publication.go"
+        "internal/workflow/general_publication.go",
+        "internal/workflow/merge_bridge.go",
+        "internal/workflow/merge_publication_review.go"
       ],
-      "issue": 262,
-      "scope": "Explicit metadata, reply, review, review-request, verified thread resolution and separately authorized merge dispatch; managed feedback retains its own proofs. Current prerequisite checks and read-only recovery use the common journal.",
+      "issue": 586,
+      "scope": "Explicit metadata, replies, reviews, reviewer requests, thread resolution and authorized merge with current authority and read-only recovery. Direct merge continues through incoming review for fork execution gates, reobserves CI and preserves separate independent merge proof. Remaining publication paths tracked under qualification.",
       "skill": "dk-workflows:dk-pr-publish",
       "source_sha256": "517f4060a89d613655c25df6f01ac0c1aaae406bb0f4f1b284b9b9df972c2c7c",
       "status": "partial"
