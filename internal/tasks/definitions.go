@@ -414,7 +414,7 @@ func (s *Store) ResumeTasks(ctx context.Context, keys []any, run string, explain
 	if err != nil {
 		return nil, err
 	}
-	status, err := s.statusFromManifest(m, run)
+	status, err := s.statusFromManifest(m, run, true)
 	if err != nil {
 		return nil, err
 	}
@@ -438,13 +438,16 @@ func (s *Store) ResumeTasks(ctx context.Context, keys []any, run string, explain
 			continue
 		}
 		entry := value.Obj(entries[key])
+		location := s.Manifest() + "#" + taskPointer([]string{"entries", key})
 		if entry["managed"] == nil {
+			summary["diagnostic"] = diagnostics.Condition("definition_required", location)
 			summary["reason"] = "definition_required"
 			unmanaged = append(unmanaged, summary)
 			continue
 		}
 		spec, c, err := s.savedTask(ctx, key, entry)
 		if err != nil {
+			summary["diagnostic"] = diagnostics.Failure(err, location+"/managed")["diagnostic"]
 			summary["reason"], summary["detail"], summary["reusable"], summary["coverage_complete"] = "refresh_required", err.Error(), false, false
 			rows = append(rows, summary)
 			continue

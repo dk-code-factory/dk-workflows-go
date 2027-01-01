@@ -82,7 +82,7 @@ func TestSavedTaskResume(t *testing.T) {
 	if err = os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := inspect(); got["reason"] != "refresh_required" {
+	if got := inspect(); got["reason"] != "refresh_required" || value.Obj(got["diagnostic"])["code"] != "evidence_missing" {
 		t.Fatal(got)
 	}
 	after, err := os.ReadFile(s.Manifest())
@@ -290,5 +290,53 @@ func TestBehaviorAssetCapture(t *testing.T) {
 	}
 	if _, err := CaptureSpec(ctx, replacement); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResumeAcrossRuns(t *testing.T) {
+	t.Parallel()
+	ctx, s, item, _ := taskDefinitionFixture(t)
+	prepare := func(run string, item value.Map) value.Map {
+		t.Helper()
+		result, err := s.PrepareTasks(ctx, value.Map{"run": run, "cycle": "one", "tasks": []any{item}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.Obj(value.List(result["tasks"])[0])
+	}
+	first := prepare("first", item)
+	c, err := CaptureSpec(ctx, value.Obj(first["assignment"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.String(value.Obj(first["claim"])["id"])
+	if _, err := s.Finish(ctx, c, id, []byte("done"), checklistReport(true), "complete"); err != nil {
+		t.Fatal(err)
+	}
+	second := prepare("second", value.Merge(item, value.Map{"definition": value.Map{"responsibility": "inspect-other"}}))
+	status, err := s.Status("second")
+	if err != nil || len(value.List(status["tasks"])) != 1 || value.Obj(value.List(status["tasks"])[0])["key"] != second["key"] {
+		t.Fatal(status, err)
+	}
+	resumed, err := s.ResumeTasks(ctx, []any{first["key"]}, "second", false)
+	if err != nil || len(value.List(resumed["tasks"])) != 1 || value.Obj(value.List(resumed["tasks"])[0])["reusable"] != true || len(value.List(resumed["unfinished"])) != 1 {
+		t.Fatal(resumed, err)
+	}
+}
+
+func TestUnmanagedResumeDiagnostic(t *testing.T) {
+	t.Parallel()
+	s, _, c := testStore(t)
+	if _, err := s.Start(t.Context(), c, StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := s.ResumeTasks(t.Context(), nil, "", false)
+	if err != nil || len(value.List(resumed["unmanaged"])) != 1 {
+		t.Fatal(resumed, err)
+	}
+	row := value.Obj(value.List(resumed["unmanaged"])[0])
+	diagnostic := value.Obj(row["diagnostic"])
+	if diagnostic["code"] != "definition_required" || !value.Equal(value.Obj(diagnostic["action"])["artifacts"], []any{s.Manifest() + "#/entries/" + c.Key}) {
+		t.Fatal(row)
 	}
 }

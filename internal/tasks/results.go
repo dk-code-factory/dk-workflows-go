@@ -170,9 +170,9 @@ func (s *Store) Status(run string) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.statusFromManifest(m, run)
+	return s.statusFromManifest(m, run, false)
 }
-func (s *Store) statusFromManifest(m value.Map, run string) (value.Map, error) {
+func (s *Store) statusFromManifest(m value.Map, run string, resume bool) (value.Map, error) {
 	runs, err := s.budgetRuns(m)
 	if err != nil {
 		return nil, err
@@ -220,7 +220,14 @@ func (s *Store) statusFromManifest(m value.Map, run string) (value.Map, error) {
 		if claim := entry["claim"]; claim != nil {
 			active = append(active, claim)
 		}
-		if run != "" {
+		if run != "" && resume {
+			// Ordinary evidence is reusable across runs. Occurrences belong
+			// only to their retained workflow, even if no attempt was charged.
+			managed := value.Obj(entry["managed"])
+			if occurrenceTask(managed) && managed["run"] != run {
+				continue
+			}
+		} else if run != "" {
 			matched := false
 			for _, attempt := range attempts {
 				if value.Obj(attempt)["run"] == run {

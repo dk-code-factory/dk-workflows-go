@@ -58,6 +58,12 @@ func TestTaskOccurrenceRecovery(t *testing.T) {
 			if err != nil || value.Obj(value.List(status["tasks"])[0])["reusable"] != true || len(value.List(value.Obj(value.Obj(status["runs"])["run"])["cycles"])) != 0 {
 				t.Fatal(status, err)
 			}
+			req["run"] = "other"
+			other := prepare()
+			filtered, err := s.ResumeTasks(ctx, nil, "run", false)
+			if err != nil || len(value.List(filtered["tasks"])) != 1 || value.Obj(value.List(filtered["tasks"])[0])["key"] != row["key"] || other["key"] == row["key"] {
+				t.Fatal(filtered, err)
+			}
 			if err = storage.Write(path, value.Map{"processes": value.Map{"pr-fix": value.Map{"hooks": value.Map{"before_cycle": []any{}}, "finalizers": []any{}}}}); err != nil {
 				t.Fatal(err)
 			}
