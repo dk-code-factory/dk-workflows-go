@@ -69,3 +69,30 @@ func Render(input value.Map) (string, error) {
 	}
 	return strings.Join(sections, "\n\n") + "\n", nil
 }
+
+// confirmation reports only affected IDs from the verified catalog snapshot.
+func confirmation(result value.Map) (value.Map, error) {
+	changes := value.Obj(result["changes"])
+	ids := map[string]bool{}
+	for _, raw := range value.List(changes["upsert"]) {
+		ids[value.String(value.Obj(raw)["id"])] = true
+	}
+	for _, raw := range value.List(result["reused"]) {
+		ids[value.String(value.Obj(raw)["id"])] = true
+	}
+	records := []any{}
+	for _, raw := range value.List(result["records"]) {
+		if ids[value.String(value.Obj(raw)["id"])] {
+			records = append(records, raw)
+		}
+	}
+	markdown := ""
+	if len(records) > 0 {
+		var err error
+		markdown, err = Render(value.Map{"records": records})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return value.Map{"revision": result["revision"], "markdown": markdown, "removed": append([]any{}, value.List(changes["remove"])...)}, nil
+}

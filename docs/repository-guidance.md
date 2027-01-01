@@ -104,3 +104,12 @@ Save the JSON output of list, show, commit or resolve to render it later.
 Rendering a file uses the saved records even after changes to the catalog.
 Omit `--input` to render the current list or use `--preference-id` for
 one current record.
+
+## Checking the result
+
+The writer reads the private catalog back before releasing its locks.
+Check `confirmation.revision`, `confirmation.markdown` for changed or
+reused records and `confirmation.removed` for deleted IDs. The Markdown
+is empty for a removal-only change. The full `records` array remains
+available for private catalog inspection. If verification fails, inspect
+the current revision and affected IDs before taking further action.

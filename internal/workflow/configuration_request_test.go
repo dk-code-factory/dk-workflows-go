@@ -643,7 +643,13 @@ func TestPreferenceRequestAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	apply := func(id, dir string, input value.Map, remove bool) error {
-		_, err := plugin.CommitPreferenceRequest(ctx, f.loader, id, dir, store, input, remove)
+		result, err := plugin.CommitPreferenceRequest(ctx, f.loader, id, dir, store, input, remove)
+		if err == nil {
+			confirmation := value.Obj(result["confirmation"])
+			if remove && !value.Equal(confirmation["removed"], []any{"one"}) || !remove && !strings.Contains(value.String(confirmation["markdown"]), "Use explicit errors") {
+				t.Fatal(confirmation)
+			}
+		}
 		return err
 	}
 	for _, remove := range []bool{false, true} {
