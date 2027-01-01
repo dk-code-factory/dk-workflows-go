@@ -3030,7 +3030,8 @@
         "internal/workflow.TestSelectedDecisionHandoff",
         "internal/workflow.TestDecisionHandoffIsolation",
         "internal/workflow.TestCoordinatorDecisionOrder",
-        "internal/workflow.TestIncomingAlternativesHistory"
+        "internal/workflow.TestIncomingAlternativesHistory",
+        "internal/workflow.TestPriorDecisionSources"
       ],
       "defaults": "codex/skills/dk-pr-decisions/config.json",
       "goImplementation": [
@@ -3043,10 +3044,12 @@
         "internal/workflow/pr_decisions.go",
         "internal/workflow/decision_edit.go",
         "internal/workflow/general_publication.go",
-        "internal/workflow/decision_handoff.go"
+        "internal/workflow/decision_handoff.go",
+        "internal/workflow/decision_history.go",
+        "internal/plugin/decision_history.go"
       ],
-      "issue": 470,
-      "scope": "PR discussion, scoped choices, native receipts, language review, explicit bounded edits, selected handoffs and coordinator checks before and after alternatives. Reuse of earlier sourced answers across independent runs still requires qualification.",
+      "issue": 472,
+      "scope": "PR discussion, scoped choices, native receipts, language review, bounded explicit edits, selected handoffs, coordinator reconciliation and cross-run recovery of cited directions. Answering pending conflicts in the original managed run remains.",
       "skill": "dk-workflows:dk-pr-decisions",
       "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
       "status": "partial"
