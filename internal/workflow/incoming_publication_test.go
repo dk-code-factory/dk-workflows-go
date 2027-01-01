@@ -43,6 +43,12 @@ func TestIncomingReviewActions(t *testing.T) {
 	if err != nil || actions[0]["body"] != "Guard the boundary" {
 		t.Fatal(actions, err)
 	}
+	report["partial"] = true
+	actions, err = reviewActions(report, nil, options, "Guard the boundary")
+	if err != nil || len(actions) != 1 || actions[0]["event"] != "COMMENT" || actions[0]["body"] != "" {
+		t.Fatal(actions, err)
+	}
+	delete(report, "partial")
 	row["previouslyReported"] = true
 	if _, err := reviewActions(report, nil, options, ""); err == nil {
 		t.Fatal("missing historical route")

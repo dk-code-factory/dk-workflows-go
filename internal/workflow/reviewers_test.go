@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
@@ -311,5 +312,47 @@ func TestOptionalPlanReviewerPreflightUsesRetainedSlots(t *testing.T) {
 	request.Inputs = value.Map{"task_bindings": value.Map{stage.ID + "/1": value.Map{"inputs": []any{"head"}}}}
 	if err := e.Preflight(request); err != nil {
 		t.Fatal("preflight lost the remaining reviewer's original slot", err)
+	}
+}
+
+func TestReviewerParallelLimitAndOptionalFailure(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	active, peak, finished := 0, 0, 0
+	ready := make(chan struct{})
+	e := reviewerEngine(t, workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
+		mu.Lock()
+		active++
+		if active > peak {
+			peak = active
+			if peak == 2 {
+				close(ready)
+			}
+		}
+		mu.Unlock()
+		defer func() { mu.Lock(); active--; finished++; mu.Unlock() }()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return Outcome{}, ctx.Err()
+		}
+		if r.Invocation.Skill == "test:optional" {
+			return Outcome{ID: r.ID}, errors.New("reviewer unavailable")
+		}
+		return complete(r, value.Map{"findings": []any{}}), nil
+	}))
+	e.Concurrency = 4
+	req := Request{ID: "review", Invocation: config.Invocation{Skill: "dk-workflows:dk-pr-reviewers-run", Options: value.Map{"execution": "parallel", "max_parallel": 2, "reviewers": []any{"test:first", value.Map{"skill": "test:optional", "required": false}, "test:third", "test:fourth"}}}}
+	out, err := e.Execute(ctx, req)
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || !out.Complete || active != 0 || peak != 2 || finished != 4 || e.Concurrency != 4 || !partialIncomingCoverage(out) {
+		t.Fatal(err, active, peak, finished, out)
+	}
+	children := out.Report["tasks"].([]Outcome)
+	if len(children) != 4 || !children[1].Optional || children[1].Error == "" || !outcomeSatisfied(children[0]) || !outcomeSatisfied(children[2]) || !outcomeSatisfied(children[3]) {
+		t.Fatal(children)
 	}
 }

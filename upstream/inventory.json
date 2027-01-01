@@ -3786,35 +3786,46 @@
         "internal/publication.TestApprovalLostResponse",
         "internal/workflow.TestIncomingReviewActions",
         "internal/workflow.TestIncomingReviewLostResponse",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestIncomingHandoff",
+        "internal/workflow.TestIncomingFollowupEvidence",
+        "internal/feedback.TestFollowupPlan",
+        "internal/feedback.TestInlineCoverage"
       ],
       "defaults": "codex/skills/dk-pr-review-post/config.json",
       "goImplementation": [
         "internal/publication/github.go",
         "internal/workflow/incoming_publication.go",
-        "internal/workflow/incoming_handoff.go"
+        "internal/workflow/incoming_handoff.go",
+        "internal/workflow/incoming_followups.go"
       ],
-      "issue": 262,
-      "scope": "Managed incoming publication of verified public comments and inline follow-ups, partial review limits and receipt-based recovery. Approval uses a separate clean review gate.",
+      "issue": 670,
+      "scope": "Managed verified findings, exclusive inline and changed-line routes, partial coverage across nested stages, configured events and private summary boundaries. Original receipt and discussion checks govern dispatch and recovery.",
       "skill": "dk-workflows:dk-pr-review-post",
       "source_sha256": "12c7ba40c40de08f0ae36781ca71f7ce46fa0c7b004984addcf219fd33cd0f07",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
         "internal/workflow.TestReviewerRunPhasesAndDependencies",
         "internal/workflow.TestIncomingExternalConflict",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestReviewerParallelLimitAndOptionalFailure",
+        "internal/workflow.TestConfiguredExternalReviewRecoversOriginalClaimAndReusesNativeSibling",
+        "internal/workflow.TestConfiguredReviewerCapabilityBlocksBeforeWorkspacePreparation",
+        "internal/workflow.TestConfiguredExternalReviewReadinessRequiresSupportedTerminalEvidence",
+        "internal/workflow.TestSimplificationFindings"
       ],
       "defaults": "codex/skills/dk-pr-reviewers-run/config.json",
       "goImplementation": [
-        "internal/workflow/reviewers.go"
+        "internal/workflow/reviewers.go",
+        "internal/workflow/incoming_handoff.go"
       ],
-      "issue": 258,
-      "scope": "Configured sequential/parallel native and scoped HTTPS external reviewers, historical boundary schedules, current-head terminal evidence and retained claim recovery. Default publication orchestration and live external service verification remain.",
+      "issue": 670,
+      "scope": "Configured sequential and bounded parallel review, retained sibling and optional omissions, phase scheduling, capability preflight, original terminal evidence, simplification and external claim recovery. External services exercised with fixtures.",
       "skill": "dk-workflows:dk-pr-reviewers-run",
       "source_sha256": "992f61e160c54e1aef9757bbc1fb0914ec130edd4009be6922a84a975930a12c",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
