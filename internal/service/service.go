@@ -137,7 +137,9 @@ func (s *Server) resolveAdmission(ctx context.Context, sub submission, trigger *
 			return spec, in, gate, errors.New("event admission requires App")
 		}
 		expected := issueAdmission(repo, dir, trigger.Number)
-		if trigger.Kind == "pull" {
+		if trigger.Kind == "regression" {
+			gate, expected, err = regressionAdmission(ctx, s.GitHub(repo, dir), gate, dir, trigger)
+		} else if trigger.Kind == "pull" {
 			gate, err = currentPull(ctx, s.GitHub(repo, dir), gate, trigger.Number)
 			if err != nil {
 				return spec, in, gate, err
@@ -381,6 +383,16 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 	}
 	reason = "manager"
 	gate = gate.WithControls(s.Queue.Controls(c))
+	if gate.Regression() != "" {
+		origin := gate
+		gate = gate.WithRegressionCheck(func(call context.Context) error {
+			fresh, _, err := regressionAdmission(call, s.GitHub(c.Repository, in.Directory), origin, in.Directory, c.Spec.Trigger)
+			if err != nil || fresh.Digest() != origin.Digest() {
+				return errors.Join(err, errors.New("post-merge failure or target changed"))
+			}
+			return nil
+		})
+	}
 	var prior pending
 	runCtx := servicepolicy.WithEffectCheck(gate.Bind(ctx), func(call context.Context) error { return prior.check(call) })
 	manager, err := plugin.New(runCtx, s.Locations, s.Runner)
@@ -435,7 +447,7 @@ func (s *Server) run(ctx context.Context, c scheduler.Claim) (state string) {
 			if err != nil || len(fresh.operations) != 0 {
 				return "interrupted"
 			}
-			if t := c.Spec.Trigger; t != nil && (t.Kind == "pull" || t.Kind == "issue" && linked != "") || strings.HasPrefix(c.Spec.Key, "parent:") && (linked != "" || c.Spec.PR != 0) {
+			if t := c.Spec.Trigger; t != nil && (t.Kind == "pull" || (t.Kind == "issue" || t.Kind == "regression") && linked != "") || strings.HasPrefix(c.Spec.Key, "parent:") && (linked != "" || c.Spec.PR != 0) {
 				reason = "pr_handoff"
 				n := c.Spec.PR
 				if linked != "" {

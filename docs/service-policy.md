@@ -146,3 +146,21 @@ The default is two repairs after the initial implementation. Zero requires
 the first candidate to pass. Provider limits apply throughout. The service
 retains rounds across restarts and checks the reviewed workspace snapshot
 and native results again before publication.
+
+### Post-merge monitoring
+
+The service polls up to 16 outstanding merges per repository per scan,
+starting with the least recently checked. `monitor_merges` enables observation.
+The original job's status includes the check result, evidence digest and
+any corrective job ID under `handoff.post_merge`. Absent checks, unfinished
+attempts and canceled validation stay pending. Success closes observation.
+
+Set `permissions.repair_regressions` to true to allow one corrective
+development job per failing merge. This switch defaults to false. Editing,
+validation, commit preparation, generated drafts, pushes and PR creation must
+also be enabled. The job investigates causality and requests regression tests.
+The service rechecks the merged revision, target branch and failing result
+before dispatch and initial publication. A successful rerun or changed target
+blocks stale publication. Repair still uses workflow budgets and review gates.
+The schema 10 upgrade keeps merge observations and the corrective job link
+in the scheduler database.

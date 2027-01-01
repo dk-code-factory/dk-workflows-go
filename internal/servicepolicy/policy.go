@@ -37,6 +37,7 @@ var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(?::[0-9]+)?(?:/[a-z0-
 
 var intake = []string{"incoming_prs", "owned_prs", "propose_improvements", "initiate_improvements", "requested"}
 var actions = []string{
+	"repair_regressions",
 	"generate_draft", "create_issues", "edit_issues", "edit_code", "push_commits", "create_prs", "edit_pr", "mark_ready",
 	"respond_to_feedback", "resolve_threads", "dismiss_suggestions", "request_reviews", "post_review",
 	"approve_prs", "approve_fork_ci", "rerun_ci", "repair_ci", "prepare_commits", "manage_backlog",
@@ -321,14 +322,16 @@ func (s Source) read() ([]byte, error) {
 // Gate is reconstituted from a trusted queue record. Any effective change
 // requires fresh admission, so a later grant cannot expand an existing job.
 type Gate struct {
-	pull         Pull
-	sourceHash   string
-	controls     Controls
-	installation Installation
-	source       Source
-	repo, digest string
-	event        string
-	labels       []string
+	regressionCheck func(context.Context) error
+	regression      string
+	pull            Pull
+	sourceHash      string
+	controls        Controls
+	installation    Installation
+	source          Source
+	repo, digest    string
+	event           string
+	labels          []string
 }
 
 func (s Source) Admit(repo, checkout string) (Gate, error) {
@@ -390,7 +393,29 @@ func (g Gate) ForEvent(kind string, labels []string) (Gate, error) {
 	g.labels = slices.Clone(labels)
 	return g, nil
 }
-func (g Gate) CheckIntake() error { return g.Intake(g.event, g.labels) }
+func (g Gate) CheckIntake() error {
+	if g.regression != "" {
+		p, err := g.Current()
+		if err != nil {
+			return err
+		}
+		for _, key := range []string{"monitor_merges", "repair_regressions", "edit_code", "validate", "prepare_commits", "generate_draft", "push_commits", "create_prs"} {
+			if !p.Permissions[key] {
+				return errors.New("regression permission missing: " + key)
+			}
+		}
+		return nil
+	}
+	return g.Intake(g.event, g.labels)
+}
+func (g Gate) ForRegression(target, source string) (Gate, error) {
+	if !pullSHA.MatchString(target) || source == "" {
+		return Gate{}, errors.New("invalid regression target")
+	}
+	g.regression, g.sourceHash, g.event = target, source, "regression"
+	return g, g.CheckIntake()
+}
+func (g Gate) Regression() string { return g.regression }
 
 type gateKey struct{}
 
@@ -427,3 +452,8 @@ func Check(ctx context.Context, repo string, permissions ...string) error {
 
 // Repository identifies the operator-selected target for typed adapters.
 func (g Gate) Repository() string { return g.repo }
+
+func (g Gate) WithRegressionCheck(check func(context.Context) error) Gate {
+	g.regressionCheck = check
+	return g
+}
