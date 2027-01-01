@@ -756,19 +756,26 @@
         "internal/config.TestInstructionSourceBatch",
         "internal/config.TestUpgradeInstructionPolicyRecovery",
         "internal/config.TestInstructionProposalFreshness",
-        "internal/config.TestInstructionInspection"
+        "internal/config.TestInstructionInspection",
+        "internal/config.TestInstructionPolicyOrdering",
+        "internal/config.TestSetupGuidanceClassifierKeepsDocumentsAndRejectsArtifacts",
+        "internal/config.TestInstructionSelectionReadiness",
+        "internal/tasks.TestTaskGuidanceBinding"
       ],
       "goImplementation": [
         "internal/config/setup.go",
         "internal/config/instruction_batch.go",
-        "internal/config/instruction_inspection.go"
+        "internal/config/instruction_inspection.go",
+        "internal/config/task_guidance.go",
+        "internal/tasks/capture.go",
+        "internal/tasks/policy.go"
       ],
-      "issue": 266,
+      "issue": 488,
       "kind": "runtime",
       "path": "runtime/instruction_sources.py",
-      "scope": "Repository guidance inspection and policy-selected reads with separate evidence-only discovery, private source selection, proposal freshness and setup blockers.",
+      "scope": "Sorted revision-1 selection, reset and bootstrap recovery, bounded discovery, selected-source fingerprints, evidence-only reads and excluded resource checks. Go retains its document-only default classifier for broad prefixes and rule folders. Custom inclusion supports other files.",
       "source_sha256": "4047d8abbf6b6e07410fc29e4a7de7251ef0e6dab9e82c150997d707b3cf499c",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "key",
         "policy_path",
