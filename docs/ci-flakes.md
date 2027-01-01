@@ -97,6 +97,13 @@ Every failure must be covered. A standalone observation can finish with
 reason, source and fingerprint in the exception receipts. Required checks
 still have to pass. Fork runs have separate [approval rules](fork-ci-approval.md).
 
+A failed round can include configured exceptions, managed flake proofs
+and registry links. The observer searches only for uncovered named tests
+and refreshes the linked issues. A stale or withdrawn managed proof
+blocks this fallback. If the exception policy changes during discovery,
+discard the decision and observe the new policy. A combined result keeps
+each failure’s evidence and grants no rerun permission.
+
 An infrastructure retry needs a diagnosis for each failed job with its log
 reference and a reason the failure is transient and unrelated to the PR.
 The controller supplies the Git diff and commit series, then checks the
@@ -222,7 +229,7 @@ with a JSON object such as `{"max_issues":20}` to bound searches and results
 (default 500). The observer never enumerates repository run history.
 
 The private registry records the search claim before the first request.
-Repeated attempts with the same head and failures reuse the claim, including
+Repeated attempts with the same head, failures and exception policy reuse the claim, including
 after interruption. Use explicit discovery to investigate missing evidence.
 Successful checks can supply later passes for previously failing steps on
 the same head. This optional collection uses up to half the remaining

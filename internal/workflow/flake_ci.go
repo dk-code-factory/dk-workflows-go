@@ -43,7 +43,7 @@ func (r *Runtime) observeRoundFlakes(ctx context.Context, request Request, pin g
 			return nil, errors.Join(err, errors.New("current exact failed workflow attempt unavailable"))
 		}
 	}
-	verified, err := r.classifyRound(ctx, pin.Pull, snapshot, exceptions)
+	verified, err := r.classifyRound(ctx, pin.Pull, snapshot, exceptions, &request)
 	if err != nil || verified == nil {
 		return nil, err
 	}
@@ -133,10 +133,10 @@ func (r *Runtime) verifyRoundFlakes(ctx context.Context, p github.Pull, snapshot
 	if err != nil {
 		return nil, err
 	}
-	return r.classifyRound(ctx, p, snapshot, exceptions)
+	return r.classifyRound(ctx, p, snapshot, exceptions, nil)
 }
 
-func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, exceptions value.Map) (value.Map, error) {
+func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, exceptions value.Map, request *Request) (value.Map, error) {
 	configured := len(value.List(exceptions["entries"])) > 0
 	store, err := r.decisionStore()
 	if err != nil {
@@ -175,6 +175,10 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 	checkedAt := c.now.Format(time.RFC3339Nano)
 	evidence, entries, receipts := []any{}, []any{}, []any{}
 	unresolved := []any{}
+	// Retry authorization uses only managed proofs. Interactive observation
+	// may also discover unregistered failures alongside configured exceptions.
+	discover := configured && request != nil
+	observations := []any{}
 	for _, check := range jobs {
 		if err := ci.Phase(ctx, "failed job"); err != nil {
 			return nil, err
@@ -185,7 +189,7 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 				return (m["job"] == nil || m["job"] == check["name"]) && (workflow == "" || m["workflow"] == workflow)
 			})
 		}
-		if !candidate("") && !matchingCheck(check) {
+		if !discover && !candidate("") && !matchingCheck(check) {
 			continue // The classifier will reject this uncovered job.
 		}
 		if candidate("") {
@@ -193,7 +197,7 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 			if err != nil || job.Head != p.Head || !strings.EqualFold(job.HeadRepository, p.HeadRepository) || job.Job != check["name"] || !value.Equal(job.WorkflowID, check["workflow"]) || job.Conclusion != "failure" {
 				return nil, errors.Join(err, errors.New("exception job differs from failed check"))
 			}
-			if !candidate(job.Workflow) && !matchingCheck(check) {
+			if !discover && !candidate(job.Workflow) && !matchingCheck(check) {
 				continue
 			}
 			if ci.Excepted(exceptions, "pipeline", value.Map{"workflow": job.Workflow, "job": job.Job}) {
@@ -226,8 +230,15 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 				if ci.Excepted(exceptions, "test", value.Map{"workflow": job.Workflow, "job": job.Job, "test": test.Test, "signature": test.Signature}) {
 					continue
 				}
-				found, err := c.currentProof(ctx, store, catalog, records, job, flakeRunProof(job, step, digest), test)
+				proof := flakeRunProof(job, step, digest)
+				found, err := c.currentProof(ctx, store, catalog, records, job, proof, test)
 				if err != nil {
+					if !errors.Is(err, errNoFlakeProof) {
+						// Never use registry discovery to override stale or withdrawn evidence.
+						discover = false
+					} else if discover {
+						observations = append(observations, value.Map{"test": test.Test, "outcome": "fail", "signature": test.Signature, "workflow": job.Workflow, "job": job.Job, "evidence": value.Clone(proof)})
+					}
 					unresolved = append(unresolved, value.Map{"test": test.Test, "reason": err.Error()})
 					continue
 				}
@@ -248,9 +259,35 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 	if err := ci.Phase(ctx, "failure policy"); err != nil {
 		return nil, err
 	}
-	decision := ci.Evaluate(snapshot, value.Map{"repo": r.Repository, "head": p.Head, "checks": evidence},
-		value.Map{"checked_at": checkedAt, "entries": entries}, r.Repository, exceptions)
+	source := value.Map{"repo": r.Repository, "head": p.Head, "checks": evidence}
+	current := value.Map{"checked_at": checkedAt, "entries": entries}
+	decision := ci.Evaluate(snapshot, source, current, r.Repository, exceptions)
 	decision["flake_checks"] = value.Map{"verified_at": checkedAt, "reverified": receipts, "unresolved": unresolved}
+	if discover && len(observations) > 0 && decision["result"] == "failure" {
+		registry, err := ci.OpenRegistry(r.Locations, r.Directory, r.Repository)
+		if err != nil {
+			return nil, err
+		}
+		if err = registry.Save(ctx, historyObservations(r.Repository, observations)); err != nil {
+			return nil, err
+		}
+		settings, err := r.Engine.Config.Effective(ciFlakesSkill, r.Repository, r.Engine.Upstream, request.flakeOptions)
+		if err != nil {
+			return nil, err
+		}
+		combined, err := registry.ClassifyPR(ctx, c.api, snapshot, source, settings.Options, exceptions, current)
+		if err != nil {
+			return nil, err
+		}
+		if combined != nil {
+			live, err := r.Engine.Config.CIExceptions(r.Repository)
+			if err != nil || live["fingerprint"] != exceptions["fingerprint"] {
+				return nil, errors.Join(err, errors.New("CI exceptions changed during registry refresh"))
+			}
+			combined["flake_checks"] = value.Map{"source": "registry", "verified_at": combined["verified_at"], "reverified": receipts, "managed_verified_at": checkedAt}
+			return combined, nil
+		}
+	}
 	if decision["result"] == "known_flakes" {
 		decision["summary"] = "CI failed; every failed named test has current flake evidence"
 		// The intent digest is stable across two live verification passes.
@@ -264,6 +301,8 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 	}
 	return decision, nil
 }
+
+var errNoFlakeProof = errors.New("no exact test, signature, workflow and job proof")
 
 func (c *flakeCollector) currentProof(ctx context.Context, store *decisions.Store, catalog decisions.Catalog, records []decisions.Knowledge, job github.FlakeJob, current decisions.FlakeRun, test ci.NamedTest) (value.Map, error) {
 	var diagnostic error
@@ -336,7 +375,7 @@ func (c *flakeCollector) currentProof(ctx context.Context, store *decisions.Stor
 		return receipt, nil
 	}
 	if diagnostic == nil {
-		diagnostic = errors.New("no exact test, signature, workflow and job proof")
+		diagnostic = errNoFlakeProof
 	}
 	return nil, diagnostic
 }

@@ -101,7 +101,8 @@ func (r Registry) evidenceFile(data value.Map) (string, error) {
 
 // ClassifyPR refreshes prior links on every call. Only the first observer of
 // an entirely named failure may search, including across process restarts.
-func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evidence, options value.Map) (value.Map, error) {
+func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evidence, options, exceptions, current value.Map) (value.Map, error) {
+	managed := activeEntries(current)
 	targets := []value.Map{}
 	index := map[string]value.Map{}
 	keyFor := func(link, step any, test value.Map) string {
@@ -120,6 +121,9 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 					continue
 				}
 				target := value.Merge(test, value.Map{"workflow": item["workflow"], "job": item["job"]})
+				if slices.ContainsFunc(managed, func(entry value.Map) bool { return value.Equal(identity(entry), identity(target)) }) || Excepted(exceptions, "pipeline", target) || Excepted(exceptions, "test", target) {
+					continue
+				}
 				targets = append(targets, target)
 				index[keyFor(item["link"], step["number"], test)] = target
 			}
@@ -133,7 +137,7 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 		if err != nil {
 			return nil, err
 		}
-		return Evaluate(snapshot, evidence, verified, r.Repository, nil), nil
+		return evaluate(snapshot, evidence, verified, r.Repository, exceptions, managed), nil
 	}
 	decision, err := refresh(nil)
 	if err != nil {
@@ -161,6 +165,9 @@ func (r Registry) ClassifyPR(ctx context.Context, api github.API, snapshot, evid
 		return nil, errors.New("expected 1..500 issues")
 	}
 	key := failureKey(evidence)
+	if len(value.List(exceptions["entries"])) > 0 {
+		key = registryDigest(value.Map{"failure": key, "exceptions": exceptions["fingerprint"]})
+	}
 	legacy := key
 	if limit != 500 || value.Int(options["lookback_days"]) != 30 || value.Int(options["max_runs"]) != 100 {
 		legacy = registryDigest(value.Map{"failure": key, "discovery_options": options})
