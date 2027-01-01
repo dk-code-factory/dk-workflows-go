@@ -130,3 +130,14 @@ allowances and can reuse successful unchanged siblings.
 
 Offline TLS fixtures cover the protocol and runtime gates. Live service
 deployment and quota behavior remain unverified.
+
+### Native driver evidence
+
+When the host explicitly declares command observations unavailable, each
+role with required drivers must include exactly one
+`NATIVE_REVIEW_DRIVERS_JSON=` line in its original terminal output. The JSON
+array must match the ordered argument lists and report completed commands
+with integer exit code zero. This is reported evidence. Any supplied command
+trace must independently satisfy the captured contract, including unique
+call IDs, role handles, outputs and receipts. A report cannot override a
+failed or incomplete trace.

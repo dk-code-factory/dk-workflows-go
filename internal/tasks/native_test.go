@@ -108,3 +108,70 @@ func TestStructuredDevelopmentAssessmentReceiptRequiresNativeBoundedChannels(t *
 		}
 	}
 }
+
+func TestNativeDriverEvidence(t *testing.T) {
+	t.Parallel()
+	commands := []any{[]any{"inspect", "file"}, []any{"check"}}
+	components := value.Map{"native_review": value.Map{"schema": 1, "skill_version": "1", "passes": []any{value.Map{"role": "standards", "drivers": commands}}}, "skill": value.Map{"identity": "review:code-review", "resources": value.Map{}}}
+	claim := value.Map{"id": "claim", "fingerprint": "fp", "provenance": value.Map{}}
+	observed, err := NativeBinding(components, claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("review")
+	root := value.Map{"handle": "root", "state": "completed", "output_sha256": value.Hash(original), "receipt": "terminal"}
+	observed["availability"], observed["invocation"], observed["tool_observations"] = "available", root, false
+	const report = `NATIVE_REVIEW_DRIVERS_JSON=[{"argv":["inspect","file"],"state":"completed","exit_code":0},{"argv":["check"],"state":"completed","exit_code":0}]`
+	pass := value.Map{"role": "standards", "handle": "child", "parent": "root", "state": "completed", "output": report, "spawn_receipt": "spawn", "terminal_receipt": "terminal"}
+	observed["passes"] = []any{pass}
+	check := func(want string) {
+		t.Helper()
+		raw, err := value.Canonical(observed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := AssessNative(components, claim, original, raw)
+		if value.String(got["code"]) != want {
+			t.Fatalf("want %q, got %v", want, got)
+		}
+	}
+	for _, sep := range []string{"\r", "\r\n", "\n", "\v", "\f", "\x1c", "\x1d", "\x1e", "\u0085", "\u2028", "\u2029"} {
+		pass["output"] = "summary" + sep + report
+		check("")
+		pass["output"] = report + sep + "summary\n" + report
+		check("missing_driver_report")
+	}
+	for _, invalid := range []string{"false", "0.0", "1", "null"} {
+		pass["output"] = strings.Replace(report, `"exit_code":0`, `"exit_code":`+invalid, 1)
+		check("missing_driver_report")
+	}
+	pass["output"] = "NATIVE_REVIEW_DRIVERS_JSON={"
+	check("malformed_provenance")
+	pass["output"] = report
+	observed["tool_observations"] = true
+	check("unavailable_provenance")
+	observed["inventory_complete"] = true
+	check("malformed_provenance")
+	first := value.Map{"call_id": "a", "handle": "child", "state": "completed", "exit_code": 0, "output": "ok", "receipt": "observed", "argv": commands[0]}
+	second := value.Obj(value.Clone(first))
+	second["call_id"], second["argv"] = "b", commands[1]
+	for _, tools := range []bool{true, false} {
+		observed["tool_observations"] = tools
+		pass["drivers"] = []any{first}
+		check("missing_driver")
+		pass["drivers"] = []any{nil, second}
+		check("malformed_provenance")
+		pass["drivers"] = []any{second, first}
+		check("missing_driver")
+		pass["drivers"] = []any{first, second}
+		check("")
+		for key, bad := range map[string]any{"call_id": "a", "handle": "root", "exit_code": 1, "output": " ", "receipt": 0.0, "state": "running"} {
+			saved := second[key]
+			second[key] = bad
+			check("incomplete_driver")
+			second[key] = saved
+		}
+	}
+	root["receipt"] = 0.0
+	check("malformed_provenance")
+}
