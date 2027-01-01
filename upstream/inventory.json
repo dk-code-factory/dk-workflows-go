@@ -2226,19 +2226,26 @@
         "internal/tasks.TestTaskGuidanceBinding",
         "internal/tasks.TestTaskBehaviorBinding",
         "internal/tasks.TestTaskSkillSelection",
-        "internal/config.TestTaskGuidanceUpstreamFingerprint"
+        "internal/config.TestTaskGuidanceUpstreamFingerprint",
+        "internal/tasks.TestCapturePolicyInputs",
+        "internal/tasks.TestWorkflowReviewerSelection",
+        "internal/tasks.TestBehaviorAssetCapture",
+        "internal/tasks.TestTaskDefinitionsPreserveRoleAndNativeRequirements"
       ],
       "goImplementation": [
         "internal/tasks/policy.go",
         "internal/config/task_guidance.go",
-        "internal/config/task_process.go"
+        "internal/config/task_process.go",
+        "internal/tasks/capture.go",
+        "internal/tasks/definitions.go",
+        "internal/tasks/reviewer_plan.go"
       ],
-      "issue": 256,
+      "issue": 492,
       "kind": "runtime",
       "path": "runtime/task_policy.py",
-      "scope": "Standalone capture revalidates repository guidance, selected role behavior, invocation options and skill plan positions. Legacy process selections include task, hook, reviewer, coordinator and finalizer positions. Nested workflow selections remain open.",
+      "scope": "Managed definitions bind selected instructions, resources, behavior, Git and native review contracts. Capture validates cache controls and live skill, workflow reviewer and process selections before traversal. Standalone task bind explicitly refreshes guidance.",
       "source_sha256": "cc369914fdf1138ed3aef0bdca97c65c44dc754993e248638dae37c22f5f8476",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "make_spec",
         "validate_current",

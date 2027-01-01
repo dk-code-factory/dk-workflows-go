@@ -60,6 +60,12 @@ func validateTaskPolicy(ctx context.Context, spec value.Map, repo string) (map[s
 	if spec["behavior_assets"] != nil && spec["behavior_configuration"] == nil {
 		return nil, errors.New("behavior assets require live role selection")
 	}
+	options := value.Obj(spec["options"])
+	if invocation, ok := options["invocation"]; ok {
+		if _, err := config.ParseInvocation(invocation); err != nil {
+			return nil, err
+		}
+	}
 	p, ok := ctx.Value(taskPolicyKey{}).(taskPolicy)
 	if !ok {
 		if spec["instruction_policy"] != nil || spec["behavior_configuration"] != nil || spec["skill_options_configuration"] != nil || spec["skill_configuration"] != nil || spec["configuration"] != nil {
@@ -72,13 +78,7 @@ func validateTaskPolicy(ctx context.Context, spec value.Map, repo string) (map[s
 		return nil, err
 	}
 	if (live.Binding != nil || spec["instruction_policy"] != nil) && !value.Equal(live.Binding, spec["instruction_policy"]) {
-		return nil, errors.New("repository instruction selection changed; rebuild assignment with task bind")
-	}
-	options := value.Obj(spec["options"])
-	if invocation, ok := options["invocation"]; ok {
-		if _, err = config.ParseInvocation(invocation); err != nil {
-			return nil, err
-		}
+		return nil, diagnostics.Bind(errors.New("repository instruction selection changed; rebuild assignment with task bind"), "stale_inputs")
 	}
 	if raw := spec["behavior_configuration"]; raw != nil {
 		selection := value.Obj(raw)

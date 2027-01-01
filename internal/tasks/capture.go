@@ -311,6 +311,46 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	if e = config.ValidateSkill(value.String(skill["identity"])); e != nil {
 		return c, e
 	}
+	options := value.Obj(spec["options"])
+	if options == nil {
+		return c, errors.New("options object required")
+	}
+	if complete, ok := spec["governing_inputs_complete"]; ok {
+		if _, valid := complete.(bool); !valid {
+			return c, errors.New("governing inputs flag must be boolean")
+		}
+	}
+	if raw, ok := spec["git"]; ok {
+		git := value.Obj(raw)
+		for _, key := range []string{"checkout", "target", "base", "head"} {
+			if !value.Text(git[key]) {
+				return c, fmt.Errorf("nonempty Git %s required", key)
+			}
+		}
+		for _, key := range []string{"history", "head_sensitive"} {
+			if raw, ok := git[key]; ok {
+				if _, valid := raw.(bool); !valid {
+					return c, fmt.Errorf("Git %s must be boolean", key)
+				}
+			}
+		}
+	}
+	if raw, ok := spec["native_review"]; ok {
+		if err := NativeContract(value.Obj(raw)); err != nil {
+			return c, err
+		}
+	}
+	cacheable := true
+	if v, ok := spec["cacheable"]; ok {
+		var valid bool
+		cacheable, valid = v.(bool)
+		if !valid {
+			return c, errors.New("cacheable must be boolean")
+		}
+	}
+	if cacheable && (len(value.Obj(skill["resources"])) == 0 || spec["governing_inputs_complete"] != true) {
+		return c, errors.New("cache requires captured resources and complete governing inputs")
+	}
 	capturer := NewResourceCapturer(ctx)
 	capturer.excluded, e = validateTaskPolicy(ctx, spec, value.String(subject["repository"]))
 	if e != nil {
@@ -350,17 +390,6 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	if e != nil {
 		return c, e
 	}
-	cacheable := true
-	if v, ok := spec["cacheable"]; ok {
-		var valid bool
-		cacheable, valid = v.(bool)
-		if !valid {
-			return c, errors.New("cacheable must be boolean")
-		}
-	}
-	if cacheable && (len(resources) == 0 || spec["governing_inputs_complete"] != true) {
-		return c, errors.New("cache requires captured resources and complete governing inputs")
-	}
 	// Embedded files augment the existing resource set only after checking
 	// the caller's own resource and completeness requirements.
 	for label, digest := range value.Obj(spec["behavior_assets"]) {
@@ -383,10 +412,6 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 		}
 		inputs["git"] = captured
 		provenance = p
-	}
-	options := value.Obj(spec["options"])
-	if options == nil {
-		return c, errors.New("options object required")
 	}
 	options = value.Clone(options).(value.Map)
 	if _, err := processLimits(options["process_limits"]); err != nil {
