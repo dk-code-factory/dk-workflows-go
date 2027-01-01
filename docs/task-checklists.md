@@ -458,6 +458,20 @@ missing stage across restarts. A new request cannot take over unfinished
 work or inherit an earlier user choice. Preserve the prior request files
 and results for validation.
 
+### Agreements during comparison
+
+The native reviewer reads the original discussion, direct instructions
+and any scoped Decisions handoff. Keep conditions, exceptions and excluded
+choices explicit. Identify the source and scope of conflicting advice in
+the relevant rationale, tradeoffs or reason. Permission to reconsider an
+approach allows comparison only.
+
+The fixing coordinator reconciles the resulting comparison against current
+sources before dependent work. An unresolved agreement question blocks
+that work even when ranking is automatic. On restart, the same comparison
+can supply evidence without reopening the ranking. Read-only review and
+direct analysis confer no edit or publication permission.
+
 ### Governing evidence for ordinary tasks
 
 When alternatives are enabled, review and fix assignments wait for the

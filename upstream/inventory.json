@@ -3425,7 +3425,10 @@
         "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart",
         "internal/workflow.TestBundledCompatibility",
         "internal/workflow.TestIncomingAlternativesHistory",
-        "internal/alternatives.TestEvaluateIssue"
+        "internal/alternatives.TestEvaluateIssue",
+        "internal/alternatives.TestManagedWholeProblem",
+        "internal/workflow.TestCoordinatorDecisionOrder",
+        "internal/workflow.TestDecisionQuestionResume"
       ],
       "defaults": "codex/skills/dk-issue-alternatives/config.json",
       "goImplementation": [
@@ -3433,13 +3436,14 @@
         "internal/plugin/develop.go",
         "internal/workflow/develop.go",
         "internal/workflow/incoming_alternatives.go",
-        "internal/alternatives/issue.go"
+        "internal/alternatives/issue.go",
+        "internal/workflow/decision_handoff.go"
       ],
-      "issue": 520,
-      "scope": "In-memory and managed issue evaluation, rubric scoring, native evidence, scoped choices, direct PR assignments and historical handoff. Agreement conflicts on PR routes need further verification.",
+      "issue": 668,
+      "scope": "Whole-problem issue evaluation, weighted scoring, sourced choice and original evidence. Managed PR routes pass scoped agreements through comparison and block dependent edits on unresolved conflicts.",
       "skill": "dk-workflows:dk-issue-alternatives",
       "source_sha256": "133bb0f539444ae4254f23dc87b509d35fadf7ab4f4207860ecfd867a0d083ee",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
@@ -3474,20 +3478,23 @@
         "internal/alternatives.TestPendingAssessedChoice",
         "internal/alternatives.TestManagedAssessedStages",
         "internal/workflow.TestIncomingAlternativesHistory",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/alternatives.TestGateRequiresIndependentVerificationAndBlocksInteractions",
+        "internal/alternatives.TestIncomingGate"
       ],
       "defaults": "codex/skills/dk-pr-alternatives/config.json",
       "goImplementation": [
         "internal/alternatives/controller.go",
         "internal/tasks/assessed_definition.go",
         "internal/workflow/incoming_alternatives.go",
-        "internal/tasks/assessed_sdk.go"
+        "internal/tasks/assessed_sdk.go",
+        "internal/workflow/decision_handoff.go"
       ],
-      "issue": 257,
-      "scope": "Initial managed per-decision PR assessment, comparison, selection and alignment. Explicit requests, scoped inventory refresh and workflow handoff.",
+      "issue": 668,
+      "scope": "Read-only per-decision assessment, inventory, comparisons, selection, interaction and alignment with original agreement constraints. Current independent verification and publication gates remain separate.",
       "skill": "dk-workflows:dk-pr-alternatives",
       "source_sha256": "a1ab9a8f8f9d16e1ed246576b083c10e6c3f483615d191cab98e9389c93a1a8f",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
@@ -3756,19 +3763,22 @@
       "acceptanceTests": [
         "internal/alternatives.TestManagedAssessedStages",
         "internal/workflow.TestBundledCompatibility",
-        "internal/workflow.TestIncomingAlternativesHistory"
+        "internal/workflow.TestIncomingAlternativesHistory",
+        "internal/alternatives.TestAssessedPlan",
+        "internal/alternatives.TestIncomingGate"
       ],
       "defaults": "codex/skills/dk-pr-review-alternatives/config.json",
       "goImplementation": [
         "internal/tasks/assessed_request.go",
         "internal/alternatives/assessed_plan.go",
-        "internal/workflow/incoming_alternatives.go"
+        "internal/workflow/incoming_alternatives.go",
+        "internal/workflow/decision_handoff.go"
       ],
-      "issue": 257,
-      "scope": "Direct user comparison requests, restart, replay guards and unchanged shared purpose. Scoped refresh retains unchanged comparisons and checks changed siblings.",
+      "issue": 668,
+      "scope": "Direct user comparison requests, scoped refresh, stable identity, replay protection and restart. Reuse shared purpose and unchanged siblings, recheck live alignment and keep comparisons private.",
       "skill": "dk-workflows:dk-pr-review-alternatives",
       "source_sha256": "f778383e6afb3172ec109b950ddc00f073f276a721d2ad6836161cb82d6b152a",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

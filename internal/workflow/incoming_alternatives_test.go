@@ -14,13 +14,17 @@ import (
 
 func TestIncomingAlternativesHistory(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"reopen", "fix", "direct", "issue", "manual", "manual stale", "request drift", "legacy alias", "interrupted", "body drift", "discussion drift", "mismatch"} {
+	for _, mode := range []string{"reopen", "fix", "agreement conflict", "direct", "issue", "manual", "manual stale", "request drift", "legacy alias", "interrupted", "body drift", "discussion drift", "mismatch"} {
 		t.Run(mode, func(t *testing.T) { t.Parallel(); testIncomingAlternatives(t, mode) })
 	}
 }
 func testIncomingAlternatives(t *testing.T, mode string) {
 	t.Helper()
 	var stages []string
+	conflict := mode == "agreement conflict"
+	fix := mode == "fix" || conflict
+	const condition = "Preserve the original API except for private helpers."
+	const reason = "Removing the public API conflicts with the assignment."
 	ctx := t.Context()
 	dir := t.TempDir()
 	git := func(args ...string) string {
@@ -83,11 +87,20 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 		}}
 		worker := workerFunc(func(ctx context.Context, r Request) (Outcome, error) {
 			stage := value.String(r.assessedTask["stage"])
-			if mode == "fix" && stage == "" {
+			if fix && stage == "" {
 				stage = "reconciliation"
 			} else {
-				if mode == "fix" && !r.hasControllerEvidence(decisionHandoffField) {
+				if fix && !r.hasControllerEvidence(decisionHandoffField) {
 					return Outcome{}, fmt.Errorf("missing constraints before comparison")
+				}
+				if !strings.Contains(r.Invocation.Instructions, agreementInstructions) {
+					return Outcome{}, fmt.Errorf("missing agreement contract")
+				}
+				if conflict {
+					decisions := value.List(value.Obj(r.Inputs[decisionHandoffField])["decisions"])
+					if len(decisions) != 1 || value.Obj(decisions[0])["scope"] != "except for private helpers" {
+						return Outcome{}, fmt.Errorf("lost scoped agreement")
+					}
 				}
 				stages = append(stages, stage)
 			}
@@ -103,6 +116,24 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 			switch stage {
 			case "reconciliation":
 				report["decisions"], report["open_questions"] = []any{}, []any{}
+				if conflict {
+					switch {
+					case r.Inputs["language_contract"] != nil:
+						report["decisions"], report["changed"] = r.Inputs["decisions"], false
+					case strings.Contains(r.ID, "decisions-selection"):
+						comparison := value.List(value.Obj(r.Inputs["prior_context"])["comparison"])
+						if len(comparison) != 1 {
+							return Outcome{}, fmt.Errorf("missing comparison")
+						}
+						prior := value.Obj(value.Obj(value.Obj(comparison[0])["report"])["design_context"])
+						if value.Obj(prior["alignment"])["reason"] != reason {
+							return Outcome{}, fmt.Errorf("lost alignment conflict: %v", prior)
+						}
+						report["open_questions"] = []any{"Does the exception also cover the public API?"}
+					default:
+						report["decisions"] = []any{value.Map{"choice": "Preserve the original API.", "scope": "except for private helpers", "disposition": "conditional", "sources": []any{value.Map{"source": "assignment", "quote": condition}}}}
+					}
+				}
 				if strings.Contains(r.ID, "decisions-selection") && len(value.List(value.Obj(r.Inputs["prior_context"])["comparison"])) != 1 {
 					return Outcome{}, fmt.Errorf("missing selection evidence")
 				}
@@ -118,6 +149,9 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 				report["compatible"] = true
 			case "alignment":
 				report["alignment"] = "aligned"
+				if conflict {
+					report["reason"] = reason
+				}
 				if mode == "mismatch" {
 					report["alignment"] = "mismatch"
 					report["required_changes"] = "change api"
@@ -142,6 +176,9 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 		e.Worker = &ManagedWorker{Store: store, Spec: leaf.Spec, Worker: worker, Start: tasks.StartOptions{Run: run, Cycle: "one"}}
 		req := Request{ID: run, Invocation: config.Invocation{Skill: incomingOwner, Required: true, Options: value.Map{"tasks": []any{}, "finalizers": []any{}, "simplification": value.Map{"enabled": false}}}}
 		switch mode {
+		case "agreement conflict":
+			req.Invocation.Instructions = condition
+			fallthrough
 		case "fix":
 			req.Invocation.Skill = fixOwner
 		case "direct":
@@ -156,6 +193,12 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 			req.Inputs = value.Map{"alternatives_request": manualPath}
 		}
 		out, err := e.Execute(ctx, req)
+		if conflict {
+			if err == nil || !strings.Contains(err.Error(), errDecisionQuestions.Error()) || out.Complete || len(stages) != 4 {
+				t.Fatal(stages, err, out)
+			}
+			continue
+		}
 		if mode == "manual stale" && resumed {
 			if err == nil || out.Complete || !strings.Contains(err.Error(), "alignment_blocked") || len(stages) != 4 {
 				t.Fatal(stages, err, out)
