@@ -598,3 +598,13 @@ original rubric and includes the reasons for accepting or rejecting each
 option. Only the Alternatives decisions subsection under the configured
 heading changes. An existing Architecture decisions heading is preserved.
 The command cannot authorize or submit an edit.
+
+### Recovering the text used for assessment
+
+Use `task alternatives-governing-body` with `--repository`, `--pr`,
+`--operation` pointing to a verified PR edit and `--input` pointing to
+JSON containing the current `body`. The command walks the PR's edit
+receipts backward while each change replaces only the alternatives
+subsection. It returns the earlier body without writing to the PR or
+journal. External changes to the latest text are returned unchanged.
+Conflicting predecessors and cycles require inspection.

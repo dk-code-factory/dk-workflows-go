@@ -114,6 +114,10 @@ func renderDecision(compared, selected value.Map) (string, error) {
 }
 
 func replaceDecision(body, heading, rendered string) (string, error) {
+	return replaceNamedDecision(body, heading, rendered, "Alternatives decisions")
+}
+
+func replaceNamedDecision(body, heading, rendered, name string) (string, error) {
 	if !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
 		return "", errors.New("invalid PR text")
 	}
@@ -134,26 +138,12 @@ func replaceDecision(body, heading, rendered string) (string, error) {
 	if parent.Level >= 6 {
 		return "", errors.New("no depth available for alternatives")
 	}
-	sections, err := decisions.Sections(body)
+	existing, err := subsection(body, parent)
 	if err != nil {
 		return "", err
 	}
-	var existing *decisions.Section
-	for i, s := range sections {
-		if s.Start < parent.Content || s.Start >= parent.End || s.Level != parent.Level+1 {
-			continue
-		}
-		title := strings.Join(strings.Fields(s.Title), " ")
-		if title != "Alternatives decisions" && title != "Architecture decisions" {
-			continue
-		}
-		if existing != nil {
-			return "", errors.New("ambiguous alternatives subsection")
-		}
-		existing = &sections[i]
-	}
 	start, end := parent.End, parent.End
-	prefix := strings.Repeat("#", parent.Level+1) + " Alternatives decisions\n\n"
+	prefix := strings.Repeat("#", parent.Level+1) + " " + name + "\n\n"
 	if existing != nil {
 		start, end = existing.Content, existing.End
 		prefix = ""
@@ -167,4 +157,25 @@ func replaceDecision(body, heading, rendered string) (string, error) {
 		return "", err
 	}
 	return result, nil
+}
+func subsection(body string, parent *decisions.Section) (*decisions.Section, error) {
+	sections, err := decisions.Sections(body)
+	if err != nil {
+		return nil, err
+	}
+	var existing *decisions.Section
+	for i, s := range sections {
+		if s.Start < parent.Content || s.Start >= parent.End || s.Level != parent.Level+1 {
+			continue
+		}
+		title := strings.Join(strings.Fields(s.Title), " ")
+		if title != "Alternatives decisions" && title != "Architecture decisions" {
+			continue
+		}
+		if existing != nil {
+			return nil, errors.New("ambiguous alternatives subsection")
+		}
+		existing = &sections[i]
+	}
+	return existing, nil
 }

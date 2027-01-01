@@ -750,7 +750,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		switch sub {
-		case "next-actions", "spending", "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "alternatives-decision", "assessed-plan":
+		case "next-actions", "spending", "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "alternatives-decision", "alternatives-governing-body", "assessed-plan":
 			store, err := taskStore(loc, *repo, *pr, *directory)
 			if err != nil {
 				return err
@@ -844,6 +844,24 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 					return readErr
 				}
 				switch sub {
+				case "alternatives-governing-body":
+					body, ok := request["body"].(string)
+					if !ok || *operation == "" || !value.Text(store.Subject["pr"]) {
+						return errors.New("body, PR and verified edit operation required")
+					}
+					settings, e := loader.Effective("dk-workflows:dk-pr-decisions", value.String(store.Subject["repository"]), *upstream, nil)
+					if e != nil {
+						return e
+					}
+					journal, e := publication.New(loc, *directory)
+					if e != nil {
+						return e
+					}
+					original, e := alternatives.GoverningBody(journal, value.String(store.Subject["pr"]), *operation, body, value.String(settings.Options["section_heading"]))
+					if e != nil {
+						return e
+					}
+					result = value.Map{"body": original}
 				case "alternatives-decision":
 					u, e := url.Parse(value.String(store.Subject["pr"]))
 					if e != nil || u.Host == "" {
@@ -1092,7 +1110,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: convert-descriptor|preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|alternatives-decision|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: convert-descriptor|preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|alternatives-decision|alternatives-governing-body|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

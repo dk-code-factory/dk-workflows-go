@@ -9,18 +9,20 @@
         "internal/alternatives.TestImpactPlan",
         "internal/alternatives.TestHardSelectionRulesCannotBeOverriddenByConfidence",
         "internal/alternatives.TestDecisionDraft",
-        "internal/alternatives.TestReconcileRejection"
+        "internal/alternatives.TestReconcileRejection",
+        "internal/alternatives.TestGoverningBody"
       ],
       "goImplementation": [
         "internal/alternatives/scoring.go",
         "internal/alternatives/impact.go",
         "internal/alternatives/decision.go",
-        "internal/alternatives/rejection.go"
+        "internal/alternatives/rejection.go",
+        "internal/alternatives/governing_body.go"
       ],
-      "issue": 516,
+      "issue": 518,
       "kind": "runtime",
       "path": "runtime/alternatives.py",
-      "scope": "Rubrics, comparison arithmetic, selection and report validation. Impact checks bind selections, scoring, PR metadata and alignment. Reconciles submitted rejections and renders bounded decisions. Governing body recovery remains.",
+      "scope": "Rubrics, comparison arithmetic, selection and report validation. Impact checks bind selections, scoring, PR metadata and alignment. Reconciles submitted rejections, renders bounded decisions and restores governing body through verified edit history. Integrated decision publication checks remain.",
       "source_sha256": "0e81ce54be15af58c7308a4887f51141d6976215ef5c9100cf9455d49e74dfed",
       "status": "partial",
       "symbols": [
@@ -2426,17 +2428,19 @@
       "acceptanceTests": [
         "internal/alternatives.TestManagedWholeProblem",
         "internal/workflow.TestIssueAlternativesScopedAutomaticChoicesReuseTheirOriginalDesignEvidence",
-        "internal/alternatives.TestDecisionDraft"
+        "internal/alternatives.TestDecisionDraft",
+        "internal/alternatives.TestGoverningBody"
       ],
       "goImplementation": [
         "internal/alternatives/controller.go",
         "internal/workflow/develop.go",
-        "internal/alternatives/decision.go"
+        "internal/alternatives/decision.go",
+        "internal/alternatives/governing_body.go"
       ],
-      "issue": 516,
+      "issue": 518,
       "kind": "entrypoint",
       "path": "scripts/alternatives.py",
-      "scope": "Managed issue choices, initial and impact evidence, explicit requests, verified rejection reconciliation and bounded read-only decision drafts. Standalone issue evaluation and governing body recovery remain.",
+      "scope": "Managed issue choices, initial and impact evidence, explicit requests, verified rejection reconciliation, bounded decision drafts and recovery of governing PR text. Standalone issue evaluation remains.",
       "source_sha256": "a71284d536739ac6bbe408fc3e5cfd53c1e3b0de29f2a919b7ebb0501b7a0a3e",
       "status": "partial",
       "symbols": [
