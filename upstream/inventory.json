@@ -898,17 +898,24 @@
     },
     {
       "acceptanceTests": [
-        "internal/alternatives.TestFeatureRubricExcludesChangeVolumeAndRequiresAnchors"
+        "internal/alternatives.TestFeatureRubricExcludesChangeVolumeAndRequiresAnchors",
+        "internal/config.TestAssessmentOptions",
+        "internal/alternatives.TestPersistedMixedRubrics",
+        "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "goImplementation": [
-        "internal/alternatives/assessment.go"
+        "internal/alternatives/assessment.go",
+        "internal/config/assessment.go",
+        "internal/tasks/assessed_definition.go",
+        "internal/workflow/incoming_alternatives.go"
       ],
-      "issue": 257,
+      "issue": 498,
       "kind": "runtime",
       "path": "runtime/pr_assessment.py",
-      "scope": "Purpose and scoped rubric validation; pinned comparison and selection contracts.",
+      "scope": "Shared assessment option precedence and stage-specific policy delivery for issue and PR providers, purpose, constraints and mixed-scope rubric validation. Comparisons require an original rubric and target.",
       "source_sha256": "08adc181303cab65e2c9daeee4684327461c585bf3c4f2b8adfee03f0dbf96e7",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "resolve",
         "translate",

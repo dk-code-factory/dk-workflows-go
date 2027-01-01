@@ -105,6 +105,10 @@ func testIncomingAlternatives(t *testing.T, mode string) {
 					return Outcome{}, fmt.Errorf("missing selection evidence")
 				}
 			case "assessment":
+				policy := value.Obj(value.Obj(r.Inputs["review_context"])["policy"])
+				if len(policy) != 3 || policy["scoring"] == nil || policy["selection"] != nil {
+					return Outcome{}, fmt.Errorf("assessment received unrelated settings")
+				}
 				report = value.Merge(report, value.Map{"purpose": "Add API", "scope": "API", "rationale": "new behavior", "work_type": "feature", "mandatory_constraints": []any{}, "rubrics": []any{value.Map{"id": "api", "scope": "API", "rationale": "quality", "evidence": []any{"tree"}, "work_type": "feature", "weights": value.Map{"quality": 100}, "anchors": value.Map{"quality": value.Map{"0": "unsupported", "50": "partial", "100": "proven"}}}}})
 			case "inventory":
 				report["coverage"], report["decisions"] = "entire branch", []any{}
