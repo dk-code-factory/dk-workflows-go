@@ -308,6 +308,13 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		return emit(out, result)
 	case "pr", "feedback":
+		if op == "pr" && sub == "partition-policy" {
+			result, err := loader.Partition(*repo, *upstream, *pr)
+			if err != nil {
+				return err
+			}
+			return emit(out, result)
+		}
 		if op == "pr" && sub == "size" {
 			report, err := loader.PRSize(*repo, *upstream, policyScope)
 			if err != nil {
@@ -344,7 +351,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		r := workflow.Runtime{Engine: &workflow.Engine{Config: loader, Repository: *repo, Upstream: *upstream}, API: github.CLI{Host: u.Host, Directory: *directory}, Locations: loc, Repository: *repo, PR: *pr, Directory: *directory}
 		if op == "pr" {
 			if sub != "route" && sub != "approvers" && sub != "partition" && sub != "prepare-partition" {
-				return errors.New("pr requires size, route, approvers, partition or prepare-partition")
+				return errors.New("pr requires partition-policy, size, route, approvers, partition or prepare-partition")
 			}
 			options, err := read(*optionsPath)
 			if err != nil {

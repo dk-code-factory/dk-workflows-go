@@ -202,3 +202,11 @@ including inherited files whose settings are overridden. Select `user`,
 `upstream` or `repo` to inspect a single saved layer over defaults.
 Supplying both revisions adds the final diff's added-line count and resolved
 commit IDs. Omit both for settings alone.
+
+Use `dk-workflows pr partition-policy --pr "$url"` to inspect the active
+decision, the original instruction source, history and proposal declines.
+A decline blocks the matching behavior and action ID. It changes the audit
+record revision while preserving the governing policy fingerprint for other
+candidates. Changing the active decision requires a fresh assessment.
+Older plans that included the entire file revision still require that
+original revision.

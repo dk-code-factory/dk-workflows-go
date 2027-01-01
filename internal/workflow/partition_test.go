@@ -155,6 +155,31 @@ func TestPartitionPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	decline := func(id string) {
+		t.Helper()
+		op := value.Map{"domain": "pr-partition", "scope": "pr", "action": "decline", "source": "operator", "reason": "Keep changes together", "behavior": proposal["behavior"], "action_id": id}
+		admission, err := r.Engine.Config.PrepareBatchForPR("decline-"+id, "Decline proposal", r.Repository, "", pr, []any{op})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = r.Engine.Config.Admit(ctx, admission); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alternate := value.Obj(value.Clone(proposal))
+	value.Obj(value.List(alternate["parts"])[0])["branch"] = "other-candidate"
+	other, err := r.Partition(ctx, nil, alternate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decline(value.String(other["action_id"]))
+	if _, err = r.Partition(ctx, nil, alternate); err == nil || !strings.Contains(err.Error(), "previously declined") {
+		t.Fatal("declined candidate accepted", err)
+	}
+	current, err := r.Partition(ctx, nil, proposal)
+	if err != nil || current["digest"] != plan["digest"] {
+		t.Fatal("unrelated decline invalidated plan", current, err)
+	}
 	raw := value.Map{"pr": pr, "head": head, "base": base, "target": base, "kind": "partition-pr", "proposal": proposal, "plan_digest": plan["digest"], "authorize_partition": true}
 	if _, err := explicitPublicationPayload(pr, raw); err != nil {
 		t.Fatal(err)
@@ -178,5 +203,22 @@ func TestPartitionPublication(t *testing.T) {
 		if err != nil || !out.Complete || sends != 1 || ref("topic") != cleanup || ref("component") != component || git("rev-parse", value.String(out.Report["recovery"])) != head {
 			t.Fatal(out, err)
 		}
+	}
+}
+
+func TestPartitionLegacyContext(t *testing.T) {
+	t.Parallel()
+	prior := value.Map{"policy": value.Map{"enabled": true, "instructions": nil}, "revision": "absent", "declines": []any{}, "history": nil}
+	legacy := value.MustDigest(value.Map{"head": "original", "saved": prior})
+	current := value.Map{"head": "original", "context": "new", "saved": value.Merge(prior, value.Map{"history": []any{}, "fingerprint": "current"})}
+	proposal := value.Map{"context": legacy}
+	acceptPriorPartitionContext(current, proposal)
+	if current["context"] != legacy {
+		t.Fatal("unchanged original context rejected")
+	}
+	current["head"], current["context"] = "changed", "new"
+	acceptPriorPartitionContext(current, proposal)
+	if current["context"] != "new" {
+		t.Fatal("accepted legacy proposal after head change")
 	}
 }
