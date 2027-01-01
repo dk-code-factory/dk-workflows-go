@@ -239,3 +239,14 @@ view adds unresolved thread IDs. Viewing checks the stored bytes and subject.
 Verification also reads GitHub again and follows the original instruction
 paths. Recollect and reassess when a check fails. Verification does not
 authorize publication.
+
+## Discussion stability
+
+Managed feedback collection reads every REST comment and review page and
+every GraphQL thread and nested comment page twice. A changed discussion,
+duplicate identity within a listing, incomplete page, changed description or
+changed PR identity invalidates the observation. This costs an additional
+read of each page. Refresh before using a changed discussion. The private
+report retains the PR description separately from the discussion fingerprint
+so decisions and deferred work remain available alongside participant and
+thread context. A stable snapshot alone creates no reply obligation.

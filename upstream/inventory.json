@@ -3602,17 +3602,24 @@
     {
       "acceptanceTests": [
         "internal/workflow.TestFeedbackRejectsLifecycleChangesDuringPagination",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/github.TestStableFeedback",
+        "internal/workflow.TestFeedbackItemsKeepCompleteLocationsAndStableIdentities",
+        "internal/feedback.TestConversationSnapshot",
+        "internal/feedback.TestThreadSnapshot",
+        "internal/feedback.TestPREvidenceHandoff"
       ],
       "defaults": "codex/skills/dk-pr-feedback-read/config.json",
       "goImplementation": [
-        "internal/workflow/handlers.go"
+        "internal/workflow/handlers.go",
+        "internal/github/feedback.go",
+        "internal/workflow/feedback_finalizers.go"
       ],
-      "issue": 259,
-      "scope": "Conversation and nested thread collection with per-finding revision evidence for incoming verification.",
+      "issue": 660,
+      "scope": "Managed stable REST and nested GraphQL feedback collection with PR description and participant evidence, lifecycle rechecks and separate comment identities. Private supplied snapshot inspection, historical follow-up evidence and independent response assessment.",
       "skill": "dk-workflows:dk-pr-feedback-read",
       "source_sha256": "b13920dfff7920c2eafaf397c9cd9d5f9357179882b0a05a1cb494ff29a41b2c",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
