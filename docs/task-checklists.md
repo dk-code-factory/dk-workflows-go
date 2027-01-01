@@ -839,3 +839,19 @@ The following variants take the same PR and definition flags.
 
 Hooks and finalizers default to `pr-fix`. Use `--process` to change the
 process and `--upstream` to specify an inherited repository.
+
+### Fix completion guidance
+
+Set `completion_instructions` on `dk-pr-fix` for additional completion
+checks. A configured `completion` role override replaces the shipped prompt
+and specialized instructions. Its addition follows the resolved prompt.
+Custom guidance adds one read-only assessment after the selected fix plan,
+including when the finalizer list is empty. The default plan incurs no
+additional model call.
+
+The assessment receives the assignment, selected stages, results and
+revision. A verified native receipt, evidence, a private summary and an
+explicitly empty list of remaining obligations are required. Changed
+sources or settings block acceptance. The private `fix_completion` report
+describes the selected plan only. Current PR readiness, review, CI and
+publication still have their own checks.

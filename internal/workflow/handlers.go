@@ -42,6 +42,7 @@ func (r *Runtime) Bind() {
 	r.Engine.FixPlan = r.fixPlan
 	r.Engine.fixDecisions = r.coordinateDecisions
 	r.Engine.serviceDelivery = r.serviceDelivery
+	r.Engine.finishFix = r.finishFix
 	r.Engine.mergeAfter = r.mergeAfter
 	r.Engine.Finalize = r.selectedFinalizer
 
