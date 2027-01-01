@@ -54,6 +54,10 @@ func TestDescriptionDraft(t *testing.T) {
 	if inputs["fabricated"] != nil || inputs["body"] != body || inputs["head"] != head {
 		t.Fatal(inputs)
 	}
+	refs := value.Obj(inputs["references"])
+	if !value.Text(refs["fields"]) || !value.Text(refs["language"]) || !value.Text(refs["decisions"]) || !value.Equal(inputs["language_review_passes"], 3) {
+		t.Fatal("missing field or decision guidance")
+	}
 	draft := strings.Replace(body, "Original", "Updated", 1)
 	if err := request.Validate(value.Map{"fields": value.Map{"body": draft}}); err != nil {
 		t.Fatal(err)
@@ -83,5 +87,20 @@ func TestStandaloneDescriptionScope(t *testing.T) {
 	req.policyRoot = ""
 	if standaloneDescription(req) {
 		t.Fatal("historical description reclassified as standalone")
+	}
+}
+
+func TestDescriptionProtectedHistory(t *testing.T) {
+	t.Parallel()
+	const old = "## Fix\nBefore\n<details open>\n<summary>Superseded</summary>\nOriginal\n</details>\n## Agreements ##  \r\n- Keep the existing format.\n"
+	inputs := value.Map{"body": old, "options": value.Map{"update_body": true, "fallback_sections": []any{"Fix", "Agreements"}}, "decision_heading": "Agreements", "source": value.Map{"template": value.Map{"body": "## Fix\n## Agreements\n## Alternatives"}}}
+	check := func(body string) error { return validateDraft(inputs, value.Map{"fields": value.Map{"body": body}}) }
+	if err := check(strings.Replace(old, "Before", "After", 1)); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{strings.Replace(old, "Original", "Revised", 1), strings.Replace(old, "Keep", "Remove", 1), old + "## Agreements\n- Replace the format.", old + "## Alternatives\nprivate"} {
+		if check(body) == nil {
+			t.Fatal("changed protected record", body)
+		}
 	}
 }

@@ -180,6 +180,17 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 		out.Report = value.Merge(out.Report, value.Map{})
 		out.Report["issue_change"] = value.Map{"issue": selector, "context": current["context"], "fields": out.Report["fields"]}
 	}
+	if r.PR != "" && request.Inputs["description_feedback"] != nil && out.Complete && !request.retainedCompletionCheck {
+		current := value.Obj(refreshed.Inputs["description_current"])
+		if !value.Equal(current, request.Inputs["description_current"]) || !value.Equal(refreshed.Inputs["description_feedback"], request.Inputs["description_feedback"]) {
+			return needsRefresh(request.ID, errors.New("description evidence changed during finalization"))
+		}
+		if request.Invocation.Skill == descriptionSkill {
+			if err := validateDraft(current, out.Report); err != nil {
+				return needsRefresh(request.ID, err)
+			}
+		}
+	}
 	if r.PR != "" && standaloneDescription(request) && out.Complete {
 		current, err := r.descriptionInputs(ctx, request.Invocation.Options)
 		if err != nil || !value.Equal(current, request.Inputs["pr_description"]) {

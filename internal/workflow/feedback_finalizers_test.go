@@ -594,6 +594,10 @@ func TestFeedbackFinalizersPreserveExternalDescriptionSections(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		snapshot := value.Obj(value.Obj(payload["inputs"])["description_current"])
+		if snapshot["decision_heading"] != "Decisions" || !value.Text(value.Obj(snapshot["references"])["fields"]) || value.Obj(value.Obj(snapshot["source"])["series"])["head"] != snapshot["head"] || !value.Text(snapshot["head"]) {
+			return fmt.Errorf("verifier missing pinned description evidence")
+		}
 		contract := value.Obj(value.Obj(payload["inputs"])["producer_contract"])
 		invocation, options, behavior := value.Obj(contract["invocation"]), value.Obj(contract["options"]), value.Obj(contract["behavior"])
 		if payload["role"] != "finalizer-verifier" || payload["skill"] != "" || !strings.Contains(native.Agent.Instructions, "Independently check the candidate against producer_contract") || invocation["skill"] != "dk-workflows:dk-pr-description" || !strings.Contains(value.String(invocation["instructions"]), descriptionTitleRule) || options["update_title"] != true || options["update_body"] != true || behavior["effective"] != descriptionBehaviorRule || behavior["fingerprint"] != value.Hash([]byte(descriptionBehaviorRule)) {
