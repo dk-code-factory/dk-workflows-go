@@ -169,8 +169,10 @@ and 100 missing evidence records. It reserves the final five seconds of
 the one-minute budget for the report. Check `limited` and `missing_count`
 before drawing conclusions. The response previews 20 items per list.
 The private `evidence_file` contains the full collected lists, revision,
-run, attempt, job and step identities, source and log digests. Raw logs
-stay in memory. The report grants no waiver or rerun permission.
+run, attempt, job and step identities, source and log digests. Each
+`attempt_sources` entry points to private metadata and the downloaded
+Actions archive when available. An interrupted scan reports its partial
+evidence path in the error. The report grants no waiver or rerun permission.
 
 Repeated history scans reread live run metadata and job inventories. The
 reader can reuse complete, private, digest-checked named outcomes for the
@@ -179,6 +181,8 @@ version. Changing the test name within those jobs reuses the verified job
 reports. The scan returns only matching tests and adds only those tests
 to the registry. Older caches scoped to a single test require a fresh
 download on first use.
+Each cache hit requires matching metadata and archive digests under
+`attempts/sources`. A source file must be a private regular file.
 Incomplete records, changed inputs, corrupt files and separately expiring
 shard artifacts require fresh collection. `cached_attempts` counts hits.
 `cache_write_errors` counts failures to retain optional cache entries.
@@ -249,7 +253,9 @@ log ZIP (up to 1 MiB) when downloaded. These archives can contain logs
 from other jobs in the attempt. Treat their contents as sensitive,
 untrusted input. Never publish them or extract them into the checkout.
 The directory must be private and cannot be a symbolic link. Files use
-mode 0600. Historical scans continue to cache normalized reports only.
+mode 0600. Historical scans and targeted follow-ups use the same file permissions
+for originals under their private history directory. A scan can retain
+up to 200 bounded archives. Identical downloads share a digest path.
 
 The `discovery` report includes the search fingerprint, target count,
 query count, number of unique open issues, limits and private evidence

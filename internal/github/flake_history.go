@@ -131,3 +131,8 @@ func HistoryAttempt(ctx context.Context, api API, repo string, r HistoryRun, att
 	reader := &attemptReader{api: api, base: base, metadata: m, inventory: inventory}
 	return reader, jobs, value.MustDigest(value.Map{"run": m, "jobs": inventory}), nil
 }
+
+// Source returns the exact metadata and inventory behind the attempt digest.
+func (a *attemptReader) Source() ([]byte, error) {
+	return value.Canonical(value.Map{"run": a.metadata, "jobs": a.inventory})
+}

@@ -1359,7 +1359,8 @@
         "internal/workflow.TestFlakeHistory",
         "internal/workflow.TestPRFlakes",
         "internal/workflow.TestInterruptedPRClassification",
-        "internal/workflow.TestFlakeRegistryDiscovery"
+        "internal/workflow.TestFlakeRegistryDiscovery",
+        "internal/workflow.TestInterruptedHistorySources"
       ],
       "goImplementation": [
         "internal/github/flake_logs.go",
@@ -1371,12 +1372,14 @@
         "internal/workflow/flake_history.go",
         "internal/workflow/flake_cache.go",
         "internal/ci/current_evidence.go",
-        "internal/workflow/pr_flakes.go"
+        "internal/workflow/pr_flakes.go",
+        "internal/workflow/history_sources.go",
+        "internal/workflow/flake_registry.go"
       ],
-      "issue": 556,
+      "issue": 562,
       "kind": "runtime",
       "path": "runtime/shared/flaky_actions.py",
-      "scope": "Bounded completed-run history, digest-checked normalized outcomes, attempt metadata, named reports and sharded artifacts. Current failure classification preserves private attempt source and archive evidence during interruption. Historical interruption evidence remains outstanding.",
+      "scope": "Bounded completed-run history, private metadata, archive members, cache revalidation across test filters and partial source reports during interruption. Current failed checks retain original evidence. Explicit discovery still needs issue and run listing evidence and byte limits.",
       "source_sha256": "57c3acc08a473f3e717b6ee0776224b23c3d8e9db8791dcc561c694f4696825c",
       "status": "partial",
       "symbols": [
