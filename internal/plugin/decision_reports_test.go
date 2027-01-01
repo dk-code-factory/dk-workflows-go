@@ -142,10 +142,18 @@ func TestDecisionAnswerWaitsForActualOwnerReleaseAfterTerminalSave(t *testing.T)
 	case <-time.After(2 * time.Second):
 		t.Fatal("owner fixture did not start")
 	}
-	// Terminal save precedes the manager mutex and owner unlock. Deliberately
-	// suspend that real transition so no amount of status polling joins it.
+	// Suspend the actual file lock release after the terminal save.
+	// Status polling cannot establish that the owner has released it.
+	releaseOwner := make(chan struct{})
 	m.mu.Lock()
-	unlock := sync.OnceFunc(m.mu.Unlock)
+	j := m.active[id]
+	original := j.unlock
+	j.unlock = func() {
+		<-releaseOwner
+		original()
+	}
+	m.mu.Unlock()
+	unlock := sync.OnceFunc(func() { close(releaseOwner) })
 	t.Cleanup(unlock)
 	finish()
 	result := waitTerminal(t, m, id)
