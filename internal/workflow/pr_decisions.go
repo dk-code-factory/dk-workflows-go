@@ -13,6 +13,8 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
+var errDecisionQuestions = errors.New("unresolved PR decision questions block dependent work")
+
 const prDecisionSkill = "dk-workflows:dk-pr-decisions"
 
 func (r *Runtime) prDecisionInputs(ctx context.Context, req Request) (value.Map, error) {
@@ -157,6 +159,8 @@ func (r *Runtime) prDecisions(ctx context.Context, req Request) (Outcome, error)
 	if req.ID == req.policyRoot && !req.selectedFinalizer && (r.PR == "" || action == "search" || action == "get" || action == "resolve") {
 		return r.decisions(ctx, req)
 	}
+	req = bindDecisionHandoff(ctx, req)
+	req.Invocation.Instructions = decisionInstructions(ctx, req)
 	snapshot, err := r.prDecisionInputs(ctx, req)
 	if err != nil {
 		return Outcome{ID: req.ID}, err
@@ -204,7 +208,7 @@ Review only the wording of the supplied decisions under language_contract. Prese
 		out.State = "blocked"
 		out.Complete = false
 		out.Report["complete"] = false
-		return out, errors.New("unresolved PR decision questions block dependent work")
+		return out, errDecisionQuestions
 	}
 	if selection, exists := req.Inputs["public_decisions"]; exists {
 		entries := value.List(selection)
@@ -231,5 +235,6 @@ Review only the wording of the supplied decisions under language_contract. Prese
 		}
 		out.Report["proposed_publication"] = proposal
 	}
+	out.reconciledDecisions = value.Map{"task": req.ID, "original_instructions": req.Invocation.Instructions, "decisions": report["decisions"], "snapshot": out.Report["decision_snapshot"], "receipts": receipts}
 	return out, nil
 }

@@ -255,3 +255,11 @@ before supplying it unchanged as `inputs.publication` on a separate explicit
 checks the discussion digest and PR metadata, and uses the normal edit journal.
 Only the body field goes to GitHub. Resume the same publication run after an
 uncertain response so the journal can check whether the edit was applied.
+
+In a fix plan, a completed Decisions stage supplies `pr_decision_handoff`
+to subsequent native tasks, including feedback assessors, verifiers and
+finalizers. It contains scoped choices, original instructions and evidence
+references. Narrow input selectors retain this field. A caller cannot supply
+it. Tasks running in parallel with Decisions see only earlier evidence.
+Open questions remain blocking for dependent work even if the Decisions
+stage itself was marked optional.

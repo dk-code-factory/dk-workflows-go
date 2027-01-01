@@ -551,6 +551,7 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 			return work, err
 		}
 		out := aggregate(request.ID, []Outcome{work})
+		out.reconciledDecisions = work.reconciledDecisions
 		// Keep the domain controller's public evidence fields available to its
 		// existing consumers, alongside the exact child and finalizer proof.
 		for key, field := range work.Report {
