@@ -315,6 +315,17 @@ Its assignment follows the workflow's priority and scope even for a
 replacement reviewer. Changing the simplification scope refreshes that
 reviewer while unaffected siblings retain their evidence.
 
+For the bundled PR simplifier, each actionable finding must include
+`path`, `line`, `description`, `complexity_reduced`, `edit_scope`,
+`priority`, `priority_tradeoff`, `behavior_preservation`, `verification`
+and the boolean `touches_untouched_code`. The controller checks the line
+against additions in the current GitHub patch and rechecks the PR revision.
+A proposal that reaches outside the changed hunks also requires the
+governing option and a `related_reason`. Put other suggestions in
+`deferred_observations`. A review with no actionable recommendations
+returns an empty `findings` array. The verifier still assesses the benefit
+and whether the proposed scope is justified.
+
 If a hook's configuration changes during execution, the old spec may no
 longer pass live validation. After stopping the worker and inspecting its
 effects, use the subject and task key to retire the exact active claim.

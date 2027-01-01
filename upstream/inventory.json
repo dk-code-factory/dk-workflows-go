@@ -3130,20 +3130,23 @@
         "internal/workflow.TestCustomSimplificationReviewerHasAControllerAssignedRole",
         "internal/workflow.TestMergeReviewRetainsCleanIndependentVerification",
         "internal/workflow.TestLifecyclePreflightUsesActualSimplificationGroupsBeforeBoundaryWork",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/workflow.TestSimplificationFindings"
       ],
       "defaults": "codex/skills/dk-code-simplify/config.json",
       "goImplementation": [
         "internal/tasks/reviewer_plan.go",
         "internal/config/simplification.go",
         "internal/workflow/merge_publication_review.go",
-        "internal/workflow/engine.go"
+        "internal/workflow/engine.go",
+        "internal/workflow/simplification.go",
+        "internal/workflow/handlers.go"
       ],
-      "issue": 258,
-      "scope": "Review and merge planning apply workflow priority and read-only scope to built-in and replacement providers. Nested reviewers re-resolve parent prompts, permissions, scope and stable occurrence identities.",
+      "issue": 604,
+      "scope": "Bundled read-only PR recommendations enforce priority, changed-line anchors, scoped edit rationale, tradeoff, behavior and verification fields. Deferred observations stay separate. Parent policy governs replacement reviewers and independent ordinary review remains required.",
       "skill": "dk-workflows:dk-code-simplify",
       "source_sha256": "a4f50f59c1c3446880bff16afd128ff0639b9a94faa73133c07c3291cc3aa819",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

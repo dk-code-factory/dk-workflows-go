@@ -134,6 +134,9 @@ func (r *Runtime) beforeStageLeaf(ctx context.Context, request Request) (Request
 	if request.Invocation.Skill == partitionSkill && r.PR != "" {
 		return bindPartition(request), nil
 	}
+	if r.PR != "" && request.Invocation.Skill == config.Simplifier && !request.retainedCompletionCheck {
+		return r.bindSimplification(request)
+	}
 	return r.bindPublishedReview(ctx, request)
 }
 
@@ -166,6 +169,11 @@ func (r *Runtime) afterStageLeaf(ctx context.Context, request Request, out Outco
 		out.Complete = false
 		out.State = "blocked"
 		return out, errors.Join(err, errors.New("selected repository setup changed before acceptance; needs-refresh"))
+	}
+	if r.PR != "" && request.Invocation.Skill == config.Simplifier && !request.retainedCompletionCheck && out.Complete {
+		if err := r.checkSimplification(ctx, request, out.Report); err != nil {
+			return needsRefresh(request.ID, err)
+		}
 	}
 	if request.Invocation.Skill == issues.Skill && !request.retainedCompletionCheck && out.Complete {
 		current, err := r.issueContext(ctx, request)
