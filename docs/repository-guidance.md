@@ -32,9 +32,14 @@ dk-workflows preferences render
 
 Only personal records and records owned by the current repository appear.
 The Markdown view preserves the instruction, owner, application modes,
-conditions and path exceptions. Keep this output private.
+conditions and path exceptions. Managed list and show actions also
+return this view as `preferences.markdown`. Keep this output private.
 
-A natural-language `dk-preferences` request compares additions and edits with
+A natural-language `dk-preferences` request uses the read-only
+`configuration-agent` role from `dk-config`. Its assignment includes
+the resolved preference prompt, saved guidance, the original request,
+clarifications and the application modes for new records. The agent
+compares additions and edits with
 current personal and repository records and selected instructions, including
 guidance in subdirectories. The reviewer must cover every source. Resolve
 contradictions by answering the clarification with the desired replacement,
