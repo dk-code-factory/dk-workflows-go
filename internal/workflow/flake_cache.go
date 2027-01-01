@@ -16,7 +16,7 @@ const historyReaderVersion = 1
 const maxHistoryCacheBytes = 8 << 20
 
 func (s *historyScan) cachePath(run github.HistoryRun, attempt int, source string) string {
-	key := value.MustDigest(value.Map{"reader": historyReaderVersion, "repo": s.collector.repository, "head": run.Head, "run": run.ID, "attempt": attempt, "workflow": run.Workflow, "job": s.job, "test": s.test, "source": source})
+	key := value.MustDigest(value.Map{"reader": historyReaderVersion, "repo": s.collector.repository, "head": run.Head, "run": run.ID, "attempt": attempt, "workflow": run.Workflow, "job": s.job, "jobs": s.selectedJobs, "test": s.test, "source": source})
 	return filepath.Join(s.cache, key+".json")
 }
 
@@ -40,7 +40,7 @@ func (s *historyScan) reuse(ctx context.Context, path, source string, run github
 	jobs := map[int]value.Map{}
 	for _, raw := range rows {
 		row := value.Obj(raw)
-		if s.job == "" || row["name"] == s.job {
+		if s.includeJob(value.String(row["name"])) {
 			jobs[value.Int(row["id"])] = row
 		}
 	}

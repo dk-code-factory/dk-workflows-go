@@ -188,3 +188,25 @@ the same commit from a distinct job attempt. Partial context stays a
 candidate. Closed or unavailable issues lose active status. This historical
 registry cannot independently authorize a rerun, waive a check or establish
 merge readiness.
+
+## Registry CLI
+
+```sh
+dk-workflows ci flakes status --repo github.com/o/r --compact --offset 0 --limit 20
+dk-workflows ci flakes list --repo github.com/o/r --history
+dk-workflows ci flakes sync --repo github.com/o/r
+dk-workflows ci flakes discover --repo github.com/o/r --days 30 --max-runs 20 --max-issues 100
+dk-workflows ci flakes show --repo github.com/o/r --workflow .github/workflows/test.yml --job test --test 'fixture::TestIntermittent' --signature "$signature" --history
+```
+
+Only `status` is offline. A saved entry can be stale. The other commands
+refresh linked issues directly. Discovery reads open issues and completed
+Actions runs. Supply `--targets FILE` to restrict discovery to a JSON list
+of exact workflow, job, test and signature objects. Active targets skip
+history collection. Check `missing`, `limits_reached` and the verification
+report before relying on the scan. The evidence files contain private
+per-workflow observations.
+
+Use `--compact` to page through linked entries and unique unlinked failures
+without proof history. `next_offset` is null on the last page. For a full
+report use `list --history` or `show --history` without compact output.

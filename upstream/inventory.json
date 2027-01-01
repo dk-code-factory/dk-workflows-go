@@ -491,17 +491,22 @@
     },
     {
       "acceptanceTests": [
-        "internal/workflow.TestFlakeDiscoveryRestoresSupportedScope"
+        "internal/workflow.TestFlakeDiscoveryRestoresSupportedScope",
+        "internal/workflow.TestFlakeRegistryDiscovery",
+        "internal/ci.TestRegistrySynchronization",
+        "internal/workflow.TestFlakeHistory"
       ],
       "goImplementation": [
-        "internal/workflow/flake_entry.go"
+        "internal/workflow/flake_entry.go",
+        "internal/workflow/flake_registry.go",
+        "internal/ci/registry_report.go"
       ],
-      "issue": 263,
+      "issue": 420,
       "kind": "runtime",
       "path": "runtime/dk-ci/scripts/flaky_tests.py",
-      "scope": "Bounded issue-linked collection, exact PR failure inspection, and offline saved status through the Go controller. The CLI and legacy registry layout differ.",
+      "scope": "Offline status and live list, sync, exact show and bounded discovery. Target filtering, issue refresh, optional observation history, unlinked candidates, evidence references and compact pagination through ci flakes.",
       "source_sha256": "ed7b2861b52c912eb5a3228730b4691abd3d0414b25ca5e0811703aafdd94ab9",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "main"
       ]
