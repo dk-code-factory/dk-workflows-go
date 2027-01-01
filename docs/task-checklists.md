@@ -791,3 +791,10 @@ choices are `workflow`, `rules`, `commit-policy`, `pr-size`, `ci-exceptions`,
 Workflow sections include built-in defaults. Drafting reports each role's
 winning file, while completion falls back to the bundled prompt only when
 no saved prompt exists. Unselected domains are skipped.
+
+Use `--scope user` or `--scope repo` with one or more of `rules`, `drafting`,
+`completion`, `commit-policy`, `pr-size` and `ci-exceptions` to inspect a single
+layer. For example, `config show --repository github.com/o/r --scope repo
+--section rules --section drafting` excludes user and upstream settings.
+The default scope is `effective`. A missing scoped completion prompt still
+returns the bundled default.

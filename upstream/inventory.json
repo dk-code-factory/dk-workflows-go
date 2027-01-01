@@ -1112,7 +1112,11 @@
         "internal/config.TestPartitionUpgrade",
         "internal/config.TestUpgradeLegacyDomainReceipts",
         "internal/configlayout.TestLayoutConsumerReceipts",
-        "internal/config.TestSelectedSettingsSections"
+        "internal/config.TestSelectedSettingsSections",
+        "internal/config.TestPolicySectionScopes",
+        "internal/config.TestPRSizeInspection",
+        "internal/config.TestScopedCIExceptions",
+        "internal/config.TestCommitPolicyScope"
       ],
       "goImplementation": [
         "internal/config/config.go",
@@ -1122,14 +1126,16 @@
         "internal/config/partition.go",
         "internal/config/legacy_receipts.go",
         "internal/configlayout/receipts.go",
-        "internal/config/sections.go"
+        "internal/config/sections.go",
+        "internal/config/commit_policy.go",
+        "internal/config/pr_size.go"
       ],
-      "issue": 620,
+      "issue": 622,
       "kind": "runtime",
       "path": "runtime/settings.py",
-      "scope": "Selected effective sections with source paths, per-role drafting inheritance, embedded completion fallback, exact PR policy, checkout preferences and instruction inventory. Explicit user-only and repository-only policy reads remain.",
+      "scope": "Ten selected effective sections with repository, upstream and user precedence, scoped policy reads, per-role drafting attribution, embedded completion fallback, exact PR partition, preferences and instruction inspection.",
       "source_sha256": "c8f648b904e27a8a9a0182aa739ab7ceca770687afb67af843c439fb9d11f26b",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "domain_path",
         "domain_load",
