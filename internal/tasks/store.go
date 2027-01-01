@@ -369,6 +369,7 @@ func (s *Store) Describe(c Capture, entry value.Map) value.Map {
 			return r
 		}
 	}
+	r["coverage_complete"] = true
 	if c.Cacheable && saved["cacheable"] == true {
 		r["reusable"] = true
 		r["reason"] = "reusable"
