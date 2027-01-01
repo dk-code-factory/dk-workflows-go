@@ -505,3 +505,27 @@ include private settings and original user text. Ambiguous IDs block readback.
 Use the scoped upgrade commands for sources and ownership. A configuration
 history ID identifies the saved request. Applying a proposal requires the
 original workflow ID.
+
+## Interactive configuration requests from the CLI
+
+Run `config request start --directory CHECKOUT --ask-file ASK.txt` to retain
+the original UTF-8 request and run the configuration agent. Add `--skill`
+for a specific target skill. Keep the returned workflow ID. Supply the same
+checkout and PR context for subsequent commands. The original provider,
+runtime and model flags are available on start and resume.
+
+* `config request status --request-id ID` reads the workflow and its current
+  result, including any configuration question.
+* `config request answer --request-id ID --input ANSWER.json` records the
+  original statement and interpretation against the exact question and
+  governing digest. Use the MCP answer fields described above. Only an
+  explicit approval uses `permit: true`. An answer alone changes no settings.
+* `config request resume --request-id ID` continues the same workflow after
+  clarification or approval. To check an approved admission file before
+  continuing, use `config apply`.
+* `config request cancel --request-id ID --reason TEXT` permanently cancels
+  a blocked request. Repeating the same reason is safe. Cancellation cannot
+  undo an applied operation.
+
+These commands handle interactive requests. A service-owned run remains
+under its original service policy.

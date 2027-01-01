@@ -7,20 +7,37 @@ import (
 	"io"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/plugin"
+	"github.com/dk-code-factory/dk-workflows-go/internal/policies"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
+	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 )
 
-func applyConfigCommand(ctx context.Context, args []string, out, log io.Writer, loc storage.Locations) error {
+func configRequestCommand(ctx context.Context, action string, args []string, out, log io.Writer, loc storage.Locations) error {
 	defaultRuntime, defaultModel, err := pluginDefaults(loc)
 	if err != nil {
 		return err
 	}
-	f := flag.NewFlagSet("config apply", flag.ContinueOnError)
+	f := flag.NewFlagSet("config "+action, flag.ContinueOnError)
 	f.SetOutput(log)
-	id := f.String("request-id", "", "approved dk-config workflow ID")
-	input := f.String("input", "", "original admission JSON")
+	var id, input, ask, skill, reason string
+	if action != "start" {
+		f.StringVar(&id, "request-id", "", "configuration workflow ID")
+	}
+	switch action {
+	case "start":
+		f.StringVar(&ask, "ask-file", "", "original user request text")
+		f.StringVar(&skill, "skill", "", "optional target skill")
+	case "apply", "answer":
+		f.StringVar(&input, "input", "", "original admission or sourced answer JSON")
+	case "cancel":
+		f.StringVar(&reason, "reason", "", "cancellation reason")
+	case "status", "resume":
+	default:
+		return errors.New("config request start, status, answer, resume, apply or cancel")
+	}
 	dir := f.String("directory", ".", "original checkout")
 	pr := f.String("pr", "", "original PR URL")
 	runtime := f.String("runtime", defaultRuntime, "original private SDK runtime")
@@ -29,10 +46,10 @@ func applyConfigCommand(ctx context.Context, args []string, out, log io.Writer, 
 	if err = f.Parse(args); err != nil {
 		return err
 	}
-	if f.NArg() != 0 || *id == "" || *input == "" || !filepath.IsAbs(*runtime) || (*provider != "codex" && *provider != "claude") {
-		return errors.New("config apply requires --request-id, --input, an absolute runtime and provider codex or claude")
+	if f.NArg() != 0 || action != "start" && id == "" || !filepath.IsAbs(*runtime) || (*provider != "codex" && *provider != "claude") {
+		return errors.New("expected a workflow ID for existing requests, absolute runtime and provider codex or claude")
 	}
-	admission, err := read(*input)
+	absolute, err := filepath.Abs(*dir)
 	if err != nil {
 		return err
 	}
@@ -45,9 +62,41 @@ func applyConfigCommand(ctx context.Context, args []string, out, log io.Writer, 
 		defer cancel()
 		_ = m.Close(grace)
 	}()
-	result, err := m.ApplyConfiguration(ctx, *id, *dir, *pr, admission)
-	for err == nil && (result["state"] == "queued" || result["state"] == "running") {
-		result, err = m.Wait(ctx, *id, 20*time.Second)
+	var result value.Map
+	var answer policies.Answer
+	switch action {
+	case "start":
+		raw, _, e := storage.ReadRegular(ask, 1<<20)
+		if e != nil || !utf8.Valid(raw) || !value.Text(string(raw)) {
+			return errors.Join(e, errors.New("original UTF-8 --ask-file required"))
+		}
+		in := plugin.Input{Skill: "dk-workflows:dk-config", Directory: absolute, PR: *pr, Request: string(raw), Inputs: value.Map{}}
+		if skill != "" {
+			in.Inputs["skill"] = skill
+		}
+		result, err = m.Start(ctx, in)
+		id = value.String(result["id"])
+	case "apply":
+		admission, e := read(input)
+		if e != nil {
+			return e
+		}
+		result, err = m.ApplyConfiguration(ctx, id, absolute, *pr, admission)
+	default:
+		if action == "answer" {
+			raw, _, e := storage.ReadRegular(input, policies.MaxAnswerBytes)
+			if e != nil {
+				return e
+			}
+			answer, e = decodeDecisionAnswer(raw)
+			if e != nil {
+				return e
+			}
+		}
+		result, err = m.ConfigurationControl(ctx, id, absolute, *pr, action, answer, reason)
+	}
+	for action != "status" && err == nil && (result["state"] == "queued" || result["state"] == "running") {
+		result, err = m.Wait(ctx, id, 20*time.Second)
 	}
 	if err != nil {
 		return err
@@ -55,7 +104,7 @@ func applyConfigCommand(ctx context.Context, args []string, out, log io.Writer, 
 	if err = emit(out, result); err != nil {
 		return err
 	}
-	if result["state"] != "succeeded" {
+	if action == "apply" && result["state"] != "succeeded" || (action == "resume" || action == "start") && result["state"] == "failed" {
 		return errors.New("configuration did not complete, inspect the retained workflow")
 	}
 	return nil

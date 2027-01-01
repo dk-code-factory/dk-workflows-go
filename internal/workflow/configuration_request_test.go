@@ -186,7 +186,7 @@ func TestConfigurationInspectionRetainsNativeReceipt(t *testing.T) {
 
 func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"approved", "stale", "interrupted", "reset", "clarify", "batch"} {
+	for _, mode := range []string{"approved", "stale", "interrupted", "reset", "clarify", "batch", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newNativeContinuationFixture(t)
 			calls := 0
@@ -292,28 +292,58 @@ func TestConfigurationApprovalAcrossRestart(t *testing.T) {
 				t.Fatal(row)
 			}
 			m = finalManager(t, f.loc, runner)
+			control := func(action, reason string, a policies.Answer) (value.Map, error) {
+				return m.ConfigurationControl(ctx, id, f.directory, "", action, a, reason)
+			}
+			if _, err = m.ConfigurationControl(ctx, id, t.TempDir(), "", "status", policies.Answer{}, ""); err == nil {
+				t.Fatal("foreign checkout")
+			}
+			if status, err := control("status", "", policies.Answer{}); err != nil || status["state"] != "blocked" {
+				t.Fatal(status, err)
+			}
+			if mode == "cancel" {
+				if _, err := control("cancel", "", policies.Answer{}); err == nil {
+					t.Fatal("no reason")
+				}
+				for range 2 {
+					status, err := control("cancel", "No longer needed", policies.Answer{})
+					if err != nil || status["state"] != "canceled" {
+						t.Fatal(status, err)
+					}
+					finalClose(t, m)
+					m = finalManager(t, f.loc, runner)
+				}
+				if _, err := control("cancel", "Different", policies.Answer{}); err == nil {
+					t.Fatal("changed reason")
+				}
+				if _, err := m.Resume(ctx, id, tasks.Continuation{Retry: true}); err == nil {
+					t.Fatal("canceled request resumed")
+				}
+				finalClose(t, m)
+				return
+			}
 			if mode == "clarify" {
 				for _, excerpt := range []string{"personal scope", "77 seconds"} {
 					if q["purpose"] != "clarification" {
 						t.Fatal(row)
 					}
 					clarification := policies.Answer{Question: value.String(q["question"]), Governing: value.String(q["governing"]), Statement: "I want " + excerpt, Interpretation: excerpt, Permit: true}
-					if _, err = m.Answer(ctx, id, clarification); err == nil {
+					if _, err = control("answer", "", clarification); err == nil {
 						t.Fatal("clarification accepted a permit")
 					}
 					clarification.Permit = false
 					for range 2 {
-						if _, err = m.Answer(ctx, id, clarification); err != nil {
+						if _, err = control("answer", "", clarification); err != nil {
 							t.Fatal(err)
 						}
 					}
 					clarification.Statement = "Use " + excerpt
-					if _, err = m.Answer(ctx, id, clarification); err == nil {
+					if _, err = control("answer", "", clarification); err == nil {
 						t.Fatal("replaced clarification")
 					}
 					finalClose(t, m)
 					m = finalManager(t, f.loc, runner)
-					if _, err = m.Resume(ctx, id, tasks.Continuation{Retry: true}); err != nil {
+					if _, err = control("resume", "", policies.Answer{}); err != nil {
 						t.Fatal(err)
 					}
 					row = finalWait(t, m, id)
