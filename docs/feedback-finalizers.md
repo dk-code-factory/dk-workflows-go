@@ -188,3 +188,26 @@ Set `artifact` to true to receive a compact receipt and store the full snapshot
 under private operations storage outside the checkout. Receipts bind the
 subject, file size, content hash, counts and ordered source references.
 The snapshot records an observation and grants no reply or resolution rights.
+
+## Review thread snapshots
+
+`dk-workflows feedback threads --pr URL` captures the full discussion and a
+sorted view of unresolved inline threads. It checks the PR metadata, closing
+issues and every thread and comment page twice. A third collection can
+confirm a change between the first two observations. Supply a review or inline
+comment link to select its thread references while retaining the full snapshot.
+A numeric PR selector uses the specified repository or the current checkout.
+Omit the selector to use the current branch's PR.
+
+To keep the raw thread and conversation snapshots in private state, pass an
+input file containing `{"artifact":true}`. For example, from a checkout with
+an associated pull request, run the following in a private shell.
+
+```sh
+umask 077
+work=$(mktemp -d)
+printf '%s\n' '{"artifact":true}' > "$work/options.json"
+dk-workflows feedback threads --input "$work/options.json" > "$work/threads.json"
+jq '{snapshot: ., artifact: true}' "$work/threads.json" > "$work/request.json"
+dk-workflows feedback conversation --pr "$(jq -r .pr "$work/threads.json")" --input "$work/request.json"
+```

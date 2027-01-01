@@ -562,17 +562,21 @@
     },
     {
       "acceptanceTests": [
-        "internal/github.TestThreadsReadEveryCommentPageAndRejectChangedHead"
+        "internal/github.TestThreadsReadEveryCommentPageAndRejectChangedHead",
+        "internal/feedback.TestThreadSnapshot"
       ],
       "goImplementation": [
-        "internal/github/threads.go"
+        "internal/github/threads.go",
+        "internal/github/snapshot_threads.go",
+        "internal/feedback/threads.go",
+        "internal/feedback/snapshots.go"
       ],
-      "issue": 259,
+      "issue": 480,
       "kind": "runtime",
       "path": "runtime/dk-pr-feedback-address/scripts/fetch_unresolved_review_threads.py",
-      "scope": "Complete nested thread/comment pagination and resolution/outdated state. Native CLI output shape differs.",
+      "scope": "feedback threads resolves current, numeric and linked PRs, retains review and inline anchors, collects nested metadata and comments with full IDs, and checks sorted complete and unresolved views over consecutive reads with private receipts.",
       "source_sha256": "2b6bcb9173a37a70c62feceb0320847559c278de1500ad320b9a7d55fd5ff677",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "FetchError",
         "run_gh",

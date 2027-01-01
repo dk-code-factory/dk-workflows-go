@@ -253,6 +253,14 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return err
 		}
 	}
+	var feedbackAnchor string
+	if op == "feedback" && sub == "threads" {
+		canonical, anchor, err := github.ResolveThreadURL(ctx, *directory, *repo, *pr)
+		if err != nil {
+			return err
+		}
+		*pr, feedbackAnchor = canonical, anchor
+	}
 	switch op {
 	case "instructions", "issue", "pr", "feedback", "setup", "config", "plan", "state", "preferences", "run", "decisions":
 		resolvedRepo, resolvedUpstream, e := github.RepositoryContext(ctx, contextDirectory, *repo, *pr, *upstream)
@@ -427,6 +435,12 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				}
 			}
 			return err
+		}
+		if feedbackAnchor != "" {
+			if _, exists := input["anchor"]; exists {
+				return errors.New("provide one thread selection")
+			}
+			input["anchor"] = feedbackAnchor
 		}
 		result, err := r.Followups(ctx, sub, input)
 		if err != nil {

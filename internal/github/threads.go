@@ -47,6 +47,10 @@ func page(connection value.Map, seen map[string]bool) ([]any, string, bool, erro
 // Threads includes every comment page in every review thread. REST inline
 // comments alone omit thread resolution and therefore cannot establish closure.
 func Threads(ctx context.Context, api API, p Pull) ([]any, error) {
+	return collectThreads(ctx, api, p, threadsQuery, commentsQuery, false)
+}
+
+func collectThreads(ctx context.Context, api API, p Pull, threadQuery, commentQuery string, snapshot bool) ([]any, error) {
 	parts := strings.Split(p.Repository, "/")
 	if len(parts) != 2 {
 		return nil, errors.New("invalid repository")
@@ -55,7 +59,7 @@ func Threads(ctx context.Context, api API, p Pull) ([]any, error) {
 	result := []any{}
 	cursors, ids := map[string]bool{}, map[string]bool{}
 	for n := 0; n < 10000; n++ {
-		data, e := graph(ctx, api, threadsQuery, variables)
+		data, e := graph(ctx, api, threadQuery, variables)
 		if e != nil {
 			return nil, e
 		}
@@ -92,7 +96,7 @@ func Threads(ctx context.Context, api API, p Pull) ([]any, error) {
 				if pages >= 10000 {
 					return nil, errors.New("thread comment pagination exceeded bound")
 				}
-				data, e = graph(ctx, api, commentsQuery, value.Map{"id": id, "cursor": commentCursor})
+				data, e = graph(ctx, api, commentQuery, value.Map{"id": id, "cursor": commentCursor})
 				if e != nil {
 					return nil, e
 				}
@@ -108,15 +112,20 @@ func Threads(ctx context.Context, api API, p Pull) ([]any, error) {
 				}
 				comments = append(comments, items...)
 			}
-			commentIDs := map[string]bool{}
+			commentIDs := map[string]any{}
+			unique := []any{}
 			for _, r := range comments {
 				cid := value.String(value.Obj(r)["id"])
-				if cid == "" || commentIDs[cid] {
+				if snapshot && cid != "" && commentIDs[cid] != nil && value.Equal(commentIDs[cid], r) {
+					continue
+				}
+				if cid == "" || commentIDs[cid] != nil {
 					return nil, errors.New("missing or repeated review thread comment")
 				}
-				commentIDs[cid] = true
+				commentIDs[cid] = r
+				unique = append(unique, r)
 			}
-			thread["comments"] = comments
+			thread["comments"] = unique
 			result = append(result, thread)
 		}
 		if !more {
