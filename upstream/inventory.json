@@ -2253,7 +2253,13 @@
         "internal/tasks.TestInvalidatePreservesOriginalAttempts",
         "internal/tasks.TestReviewBudgetContinuation",
         "internal/tasks.TestDevelopmentBudgetContinuationOwner",
-        "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse"
+        "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse",
+        "internal/tasks.TestPinnedTaskKeys",
+        "internal/tasks.TestOriginalEnvelopeContract",
+        "internal/tasks.TestManagedV2Fixture",
+        "internal/tasks.TestBatchStatus",
+        "internal/tasks.TestCaptureGitPins",
+        "internal/tasks.TestTaskExplanationHashesInstructions"
       ],
       "goImplementation": [
         "internal/tasks/store.go",
@@ -2261,14 +2267,18 @@
         "internal/tasks/hooks.go",
         "internal/tasks/reassessment.go",
         "internal/tasks/batch.go",
-        "internal/tasks/original_checks.go"
+        "internal/tasks/original_checks.go",
+        "internal/tasks/capture.go",
+        "internal/tasks/batch_status.go",
+        "internal/tasks/explain.go",
+        "internal/tasks/policy.go"
       ],
-      "issue": 256,
+      "issue": 536,
       "kind": "runtime",
       "path": "runtime/state.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Saved task, skill, hook, completion and finalizer definitions reopen by key.",
+      "scope": "Contract-v2 store and compatibility entry points preserve original task keys, hash inputs, Git and file capture, historical results, hook and budget history, component explanations, batch status and explicit task recovery. Managed SDK operations keep controller-owned lifecycle rules.",
       "source_sha256": "63c958f796e77ef6cf6a0d2f3698bc527f0ef78388ea7dc48cecb3765ddb9477",
-      "status": "partial",
+      "status": "verified",
       "symbols": []
     },
     {

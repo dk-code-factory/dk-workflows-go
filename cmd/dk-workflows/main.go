@@ -794,7 +794,22 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			case "spending":
 				result, err = store.Spending(ctx, *run)
 			case "status":
-				result, err = store.Status(*run)
+				if *specPath == "" && *inputPath == "" {
+					result, err = store.Status(*run)
+					break
+				}
+				path := *specPath
+				if *inputPath != "" {
+					if path != "" {
+						return errors.New("supply one task status batch")
+					}
+					path = *inputPath
+				}
+				batch, e := read(path)
+				if e != nil {
+					return e
+				}
+				result, err = store.BatchStatus(ctx, batch, *run, *compact, *explain)
 			case "progress":
 				result, err = store.Progress(*run, *after, *limit)
 			case "result":

@@ -689,3 +689,17 @@ Paginated `consume_result` items identify the retained task keys and
 governing results. Assignment and claim pointers refer to the private
 manifest. Use `task prepare` for the full instructions. Inspecting a
 next action cannot establish readiness or reserve an attempt.
+
+### Comparing a batch without starting it
+
+Pass `task status --repository "$repo" --pr "$pr" --spec batch.json`
+a JSON object with a `specs` array of task specifications. Every entry
+must belong to that subject. The command recaptures inputs and compares
+them with a single saved manifest. Use `--explain` for hashed changes
+and blockers. Set `tolerate_missing` to true in the object to report
+unavailable inputs on their own rows.
+
+The full batch report includes findings for reusable tasks and progress
+for the selected runs. With `--compact`, it shows counts and pointers
+into the private manifest. Without a batch, status keeps its usual
+summary of retained attempts.

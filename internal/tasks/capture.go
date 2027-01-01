@@ -333,16 +333,7 @@ type Capture struct {
 
 func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 	var c Capture
-	var subject value.Map
-	var e error
-	if spec["subject_kind"] == "repository" {
-		if value.String(spec["pr"]) != "" {
-			return c, errors.New("repository subject cannot carry a PR")
-		}
-		subject, e = RepositoryIdentity(value.String(spec["repository"]))
-	} else {
-		subject, e = Identity(value.String(spec["repository"]), value.String(spec["pr"]))
-	}
+	subject, e := specSubject(spec)
 	if e != nil {
 		return c, e
 	}
@@ -503,4 +494,14 @@ func CaptureSpec(ctx context.Context, spec value.Map) (Capture, error) {
 func ContinuationResourceContext(ctx context.Context, path string) (value.Map, error) {
 	remaining := resourceNodeLimit
 	return resourcePolicy(ctx, path, map[string]bool{}, &remaining, true, nil)
+}
+
+func specSubject(spec value.Map) (value.Map, error) {
+	if spec["subject_kind"] == "repository" {
+		if value.String(spec["pr"]) != "" {
+			return nil, errors.New("repository subject cannot carry a PR")
+		}
+		return RepositoryIdentity(value.String(spec["repository"]))
+	}
+	return Identity(value.String(spec["repository"]), value.String(spec["pr"]))
 }

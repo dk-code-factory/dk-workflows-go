@@ -201,6 +201,11 @@ func (s *Store) statusFromManifest(m value.Map, run string, resume bool) (value.
 		if owner != nil {
 			state = value.Obj(m["go_linked_progress"])
 		}
+		parts := []string{"runs", name, "progress"}
+		if owner != nil {
+			parts = []string{"go_linked_progress", "progress"}
+		}
+		summary["progress_ref"] = value.Map{"manifest": s.Manifest(), "pointer": taskPointer(parts)}
 		summary["review_budget"], summary["cycle"], summary["progress_count"] = budget, latest, len(value.List(state["progress"]))
 		summaries[name] = summary
 	}
