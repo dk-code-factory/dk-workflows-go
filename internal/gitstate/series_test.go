@@ -200,3 +200,41 @@ func TestSeriesRejectsShallowMergeSideDespiteBaseAncestry(t *testing.T) {
 		t.Fatal("incomplete merge-side history accepted", err)
 	}
 }
+
+func TestCheckMessages(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ctx := t.Context()
+	git := func(args ...string) string {
+		t.Helper()
+		raw, err := tasks.Git(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	git("init", "-q")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "fixture@example.invalid")
+	git("config", "commit.gpgsign", "false")
+	commit := func(msg string) string {
+		git("commit", "--allow-empty", "-q", "-m", msg)
+		return git("rev-parse", "HEAD")
+	}
+	base := commit("excluded long line")
+	one := commit("short\n\n界界界界界界")
+	two := commit("second")
+	n, err := CheckMessages(ctx, dir, "", base, 5)
+	if n != 2 || err == nil || err.Error() != one[:12]+": line 3 has 6 characters (maximum 5)\n"+two[:12]+": line 1 has 6 characters (maximum 5)" {
+		t.Fatal(n, err)
+	}
+	if n, err = CheckMessages(ctx, dir, "", base, 6); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	git("checkout", "-q", "--detach", one)
+	for _, ref := range []string{two, one, "--all", ""} {
+		if _, err := CheckMessages(ctx, dir, "", ref, 80); err == nil {
+			t.Fatal("accepted invalid base", ref)
+		}
+	}
+}

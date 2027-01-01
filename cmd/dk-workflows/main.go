@@ -145,6 +145,14 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	discovery := flags.Bool("discovery", false, "inspect an unselected instruction source as evidence only")
 	preferenceID := flags.String("preference-id", "", "saved preference identity")
 	operation := flags.String("operation", "", "private publication operation path")
+	var draft, base string
+	var maximum int
+	if op == "commit" && sub == "check" {
+		flags.StringVar(directory, "cwd", ".", "checkout directory")
+		flags.StringVar(&draft, "file", "", "UTF-8 draft message")
+		flags.StringVar(&base, "base", "", "exclusive ancestor of HEAD")
+		flags.IntVar(&maximum, "max-length", 0, "override maximum characters per line")
+	}
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
@@ -252,12 +260,41 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		var result value.Map
 		var err error
 		switch sub {
+		case "check":
+			repository, parent, err := github.RepositoryContext(ctx, *directory, *repo, *pr, *upstream)
+			if err != nil {
+				return err
+			}
+			options, err := read(*optionsPath)
+			if err != nil {
+				return err
+			}
+			flags.Visit(func(f *flag.Flag) {
+				if f.Name == "max-length" {
+					options["max_line_length"] = maximum
+				}
+			})
+			settings, err := loader.Effective("dk-workflows:dk-commit-message", repository, parent, options)
+			if err != nil {
+				return err
+			}
+			maximum = value.Int(settings.Options["max_line_length"])
+			count, err := gitstate.CheckMessages(ctx, *directory, draft, base, maximum)
+			if err != nil {
+				return err
+			}
+			noun := "message"
+			if count != 1 {
+				noun = "messages"
+			}
+			_, err = fmt.Fprintf(out, "validated %d commit %s; all lines are at most %d characters\n", count, noun, maximum)
+			return err
 		case "changes":
 			result, err = gitstate.InspectChanges(ctx, *directory)
 		case "series":
 			result, err = gitstate.InspectSeries(ctx, *directory, *targetRef, *taskHead)
 		default:
-			return errors.New("commit requires changes or series")
+			return errors.New("commit requires changes, series or check")
 		}
 		if err != nil {
 			return err
