@@ -939,10 +939,41 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, result)
 		}
+		explicitStatus := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "status" {
+				explicitStatus = true
+			}
+		})
+		var followUp value.Map
+		var response []byte
+		if (sub == "check" || sub == "finish" && *round != "") && (*progressPath != "" || *evidencePath != "" || explicitStatus) {
+			return errors.New("checklist responses cannot change primary status, progress or evidence")
+		}
 		if *taskKey != "" && *specPath == "" {
 			store, err := taskStore(loc, *repo, *pr, *directory)
 			if err != nil {
 				return err
+			}
+			if sub == "finish" && *round != "" {
+				followUp, err = read(*inputPath)
+				if err != nil {
+					return err
+				}
+				response, err = os.ReadFile(*originalPath)
+				if err != nil {
+					return err
+				}
+				reply, handled, err := store.FinishHistorical(ctx, *taskKey, *claim, *round, response, followUp)
+				if err != nil {
+					return err
+				}
+				if handled {
+					if *compact {
+						delete(reply, "assignment")
+					}
+					return emit(out, reply)
+				}
 			}
 			spec, e = store.SavedTaskSpec(ctx, *taskKey)
 		} else {
@@ -1078,27 +1109,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, started)
 		case "record", "check", "finish":
-			report, e := read(*inputPath)
-			if e != nil {
-				return e
-			}
-			original, e := os.ReadFile(*originalPath)
-			if e != nil {
-				return e
+			report, original := followUp, response
+			if report == nil {
+				report, e = read(*inputPath)
+				if e != nil {
+					return e
+				}
+				original, e = os.ReadFile(*originalPath)
+				if e != nil {
+					return e
+				}
 			}
 			if sub == "finish" && (*taskKey == "" || *specPath != "") {
 				return errors.New("finish requires a saved task key")
 			}
-			explicitStatus := false
-			flags.Visit(func(f *flag.Flag) {
-				if f.Name == "status" {
-					explicitStatus = true
-				}
-			})
 			if sub == "check" || sub == "finish" && *round != "" {
-				if *progressPath != "" || *evidencePath != "" || explicitStatus {
-					return errors.New("checklist responses cannot change primary status, progress or evidence")
-				}
 				reply, err := s.SubmitChecklist(ctx, c, *claim, *round, original, report)
 				if err != nil {
 					return err

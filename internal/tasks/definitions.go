@@ -279,6 +279,9 @@ func (s *Store) PrepareTasks(ctx context.Context, request value.Map) (value.Map,
 		return nil, err
 	}
 	entries := value.Obj(m["entries"])
+	if reply, ok, err := s.historicalPreparation(entries, request); ok || err != nil {
+		return reply, err
+	}
 	prepared := map[string]preparedTask{}
 	var captures []Capture
 	var group string

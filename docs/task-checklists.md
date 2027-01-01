@@ -664,3 +664,17 @@ body before admitting the review. Even when comparison was skipped, the
 task captures the original applicability result and current impact.
 A previous rejection can instead be supplied as `review_operation` within
 `alternatives_evidence` without an impact key.
+
+### Completing a historical alternatives checklist
+
+When the primary result is complete, pass only the saved task key in
+each `task prepare` descriptor to reopen the retained checklist. A
+historical assignment carries `historical_completion_only`, its original
+definition, revision pins and result path. Do not request retries,
+recovery allowances or reassessment for this operation.
+
+Use `task finish` with the original key, claim and pending round. The
+follow-up can supply only its own response and checklist report. It
+cannot change primary evidence, progress or status. Completing the
+original checklist preserves the attempt history and leaves current
+alignment and ordinary review outstanding.
