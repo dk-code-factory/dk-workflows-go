@@ -12,7 +12,7 @@ import (
 
 // Increment when the archive or named-test reader changes. The digest of
 // freshly read attempt metadata and jobs is part of every lookup.
-const historyReaderVersion = 2
+const historyReaderVersion = 3
 const maxHistoryCacheBytes = 8 << 20
 
 func (s *historyScan) cachePath(run github.HistoryRun, attempt int, source string) string {
@@ -20,7 +20,7 @@ func (s *historyScan) cachePath(run github.HistoryRun, attempt int, source strin
 	return filepath.Join(s.cache, key+".json")
 }
 
-func (s *historyScan) reuse(ctx context.Context, path, source string, run github.HistoryRun, attempt int, rows []any) bool {
+func (s *historyScan) reuse(ctx context.Context, path, source string, run github.HistoryRun, attempt int, rows []any, item value.Map) bool {
 	if s.cache == "" {
 		return false
 	}
@@ -65,6 +65,13 @@ func (s *historyScan) reuse(ctx context.Context, path, source string, run github
 	if len(s.observations)+len(selected) > historyObservationLimit {
 		return false
 	}
+	if !s.verifySources(item, source, value.String(record["archive"])) {
+		return false
+	}
+	for _, raw := range selected {
+		row := value.Obj(raw)
+		row["source_file"], row["archive_file"] = item["source_file"], item["archive_file"]
+	}
 	s.jobs += len(jobs)
 	s.cached++
 	s.observations = append(s.observations, selected...)
@@ -75,8 +82,8 @@ func validHistoryDigest(digest string) bool {
 	return len(digest) == 64 && strings.Trim(digest, "0123456789abcdef") == ""
 }
 
-func (s *historyScan) saveAttempt(path, source string, observations []any) (bool, error) {
-	record := value.Map{"key": filepath.Base(path), "source": source, "observations": observations}
+func (s *historyScan) saveAttempt(path, source, archive string, observations []any) (bool, error) {
+	record := value.Map{"key": filepath.Base(path), "source": source, "archive": archive, "observations": observations}
 	data, err := value.Canonical(value.Map{"record": record, "digest": value.MustDigest(record)})
 	if err != nil {
 		return false, err

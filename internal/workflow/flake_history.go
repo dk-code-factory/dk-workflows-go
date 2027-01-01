@@ -17,16 +17,16 @@ const historyJobLimit = 200
 const historyObservationLimit = 4096
 
 type historyScan struct {
-	followup              *followupJob
-	collector             *flakeCollector
-	cache                 string
-	cached                int
-	cacheErrors           int
-	job, test             string
-	selectedJobs          map[string]bool
-	attempts, jobs        int
-	limited               bool
-	observations, missing []any
+	followup                       *followupJob
+	collector                      *flakeCollector
+	cache                          string
+	cached                         int
+	cacheErrors                    int
+	job, test                      string
+	selectedJobs                   map[string]bool
+	attempts, jobs                 int
+	limited                        bool
+	observations, missing, sources []any
 }
 
 func (s *historyScan) includeJob(name string) bool {
@@ -53,7 +53,9 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 		}
 		s.followup.source = source
 	}
-	if s.reuse(ctx, path, source, run, attempt, rows) {
+	item := value.Map{"run": run.ID, "attempt": attempt, "head": run.Head, "workflow": run.Workflow}
+	s.sources = append(s.sources, item)
+	if s.reuse(ctx, path, source, run, attempt, rows, item) {
 		if s.followup == nil {
 			return nil
 		}
@@ -65,6 +67,21 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 		// Refresh the exact linked attempt once before declaring evidence missing.
 		s.cached, s.jobs, s.observations = 0, 0, nil
 	}
+	metadata, err := reader.Source()
+	if err != nil || value.Hash(metadata) != source || len(metadata) > maxHistoryCacheBytes {
+		return errors.New("historical source differs from checked inventory or exceeds bound")
+	}
+	if err = s.saveSource(item, "source", ".json", metadata); err != nil {
+		return err
+	}
+	delete(item, "archive_file")
+	delete(item, "archive_digest")
+	capture := github.WithAttemptSources(ctx, func(metadata value.Map, archive []byte) error {
+		if metadata != nil || item["archive_file"] != nil {
+			return nil
+		}
+		return s.saveSource(item, "archive", ".zip", archive)
+	})
 	missingBefore := len(s.missing)
 	// Cache complete job evidence independently of the requested test.
 	// Only filtered observations may reach the report and registry.
@@ -94,8 +111,11 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 			}
 			s.missing = append(s.missing, value.Map{"run": run.ID, "attempt": attempt, "job": id, "step": step, "reason": reason})
 		}
-		job, err := github.FlakeAttempt(ctx, reader, s.collector.repo, run.ID, attempt, id)
+		job, err := github.FlakeAttempt(capture, reader, s.collector.repo, run.ID, attempt, id)
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if errors.Is(err, github.ErrAccessDenied) {
 				return err
 			}
@@ -132,7 +152,7 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 				if !selected && !complete {
 					continue
 				}
-				observation := value.Map{"workflow": job.Workflow, "workflow_id": job.WorkflowID, "job": job.Job, "test": test.Test, "signature": test.Signature, "outcome": test.Outcome, "evidence": value.Clone(flakeRunProof(job, step, digest)), "source_digest": source}
+				observation := value.Map{"workflow": job.Workflow, "workflow_id": job.WorkflowID, "job": job.Job, "test": test.Test, "signature": test.Signature, "outcome": test.Outcome, "evidence": value.Clone(flakeRunProof(job, step, digest)), "source_digest": source, "archive_member": step.ArchiveMember, "archive_file": item["archive_file"], "source_file": item["source_file"]}
 				if complete {
 					attemptRows = append(attemptRows, observation)
 				}
@@ -151,7 +171,7 @@ func (s *historyScan) collect(ctx context.Context, run github.HistoryRun, attemp
 		complete = false
 	}
 	if complete && s.cache != "" && ctx.Err() == nil && len(s.missing) == missingBefore && len(attemptRows) > 0 {
-		if saved, err := s.saveAttempt(path, source, attemptRows); err != nil {
+		if saved, err := s.saveAttempt(path, source, value.String(item["archive_digest"]), attemptRows); err != nil {
 			s.cacheErrors++
 		} else if saved && s.followup != nil {
 			s.followup.file = path
@@ -222,9 +242,10 @@ scan:
 			}
 			if err := s.collect(scanCtx, run, n); err != nil {
 				if ctx.Err() != nil || errors.Is(err, github.ErrAccessDenied) {
-					return Outcome{}, err
+					return Outcome{}, s.interrupted(err)
 				}
 				if scanCtx.Err() != nil {
+					s.missing = append(s.missing, value.Map{"run": run.ID, "attempt": n, "reason": scanCtx.Err().Error()})
 					s.limited = true
 					break scan
 				}
@@ -233,9 +254,9 @@ scan:
 		}
 	}
 	if err := ci.Phase(ctx, "record history"); err != nil {
-		return Outcome{}, err
+		return Outcome{}, s.interrupted(err)
 	}
-	report := value.Map{"schema_version": 1, "repository": c.repository, "checked_at": c.now.Format(time.RFC3339Nano), "filters": raw, "selected_jobs": jobs, "lookback_days": days, "max_runs": limit, "runs": len(runs), "attempts": s.attempts, "cached_attempts": s.cached, "cache_write_errors": s.cacheErrors, "jobs": s.jobs, "limited": s.limited, "missing": s.missing, "observations": s.observations, "authority": false}
+	report := value.Map{"schema_version": 1, "repository": c.repository, "checked_at": c.now.Format(time.RFC3339Nano), "filters": raw, "selected_jobs": jobs, "lookback_days": days, "max_runs": limit, "runs": len(runs), "attempts": s.attempts, "attempt_sources": s.sources, "cached_attempts": s.cached, "cache_write_errors": s.cacheErrors, "jobs": s.jobs, "limited": s.limited, "missing": s.missing, "observations": s.observations, "authority": false}
 	digest := value.MustDigest(report)
 	path := filepath.Join(dir, digest+".json")
 	if err := storage.Write(path, report); err != nil {
@@ -248,6 +269,7 @@ scan:
 	if err := registry.Save(ctx, historyObservations(c.repository, s.observations)); err != nil {
 		return Outcome{}, err
 	}
+	delete(report, "attempt_sources")
 	report["registry_file"] = registry.Path
 	report["evidence_file"], report["digest"] = path, digest
 	report["observation_count"] = len(s.observations)

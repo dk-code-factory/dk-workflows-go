@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -124,13 +126,34 @@ func TestFlakeHistory(t *testing.T) {
 			} else if downloads != 2 || value.Int(again.Report["cached_attempts"]) != 2 || !value.Equal(again.Report["observations"], observed) {
 				t.Fatal("failed reuse", again, downloads)
 			}
+			if mode == "unfiltered" {
+				refs := value.List(saved["attempt_sources"])
+				if len(refs) != 2 {
+					t.Fatal(saved)
+				}
+				for n, key := range []string{"archive", "source"} {
+					ref := value.Obj(refs[n])
+					path := value.String(ref[key+"_file"])
+					if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					repaired, err := r.flakeEvidence(t.Context(), req)
+					if err != nil || value.Int(repaired.Report["cached_attempts"]) != 1 || downloads != 3+n {
+						t.Fatal(repaired, err, downloads)
+					}
+					original, mode, err := storage.ReadRegular(path, maxHistoryCacheBytes)
+					if err != nil || mode.Perm() != 0600 || value.Hash(original) != ref[key+"_digest"] {
+						t.Fatal(path, err)
+					}
+				}
+			}
 			if mode == "target" {
 				registry, err := storage.Read(value.String(out.Report["registry_file"]))
 				if err != nil || len(value.List(registry["observations"])) != 2 {
 					t.Fatal("unexpected sibling evidence", registry, err)
 				}
 				for _, item := range value.List(registry["observations"]) {
-					if value.Obj(item)["test"] != knownFlakeTest {
+					if value.Obj(item)["test"] != knownFlakeTest || value.Obj(item)["archive_member"] != "test/3_Run go test.txt" || !value.Text(value.Obj(item)["archive_file"]) || !value.Text(value.Obj(item)["source_file"]) {
 						t.Fatal(item)
 					}
 				}
@@ -169,6 +192,77 @@ func TestFlakeHistory(t *testing.T) {
 				}
 			}
 
+		})
+	}
+}
+
+func TestInterruptedHistorySources(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"download", "parse"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			loc := storage.Locations{Home: t.TempDir()}
+			r := Runtime{Locations: loc, Directory: t.TempDir(), Repository: "github.com/o/r", Engine: &Engine{Config: config.Loader{Locations: loc}}}
+			head := strings.Repeat("a", 40)
+			run, jobs := flakeAttemptResponses(10, 1, 101, head, knownFlakeWorkflow, "unit", "failure", time.Now().UTC().Format(time.RFC3339))
+			run["created_at"] = time.Now().UTC().Format(time.RFC3339)
+			archive := makeFlakeArchive(t, "unit", "TestRetry", "timeout", "fail")
+			const base = "repos/o/r/actions/runs/10/attempts/1"
+			r.API = repairEvidenceAPI{call: func(_ context.Context, method, path string, _ value.Map) (any, error) {
+				switch {
+				case strings.HasPrefix(path, "repos/o/r/actions/runs?"):
+					return value.Map{"total_count": 1, "workflow_runs": []any{run}}, nil
+				case path == base:
+					return run, nil
+				case path == base+"/jobs?per_page=100":
+					return jobs, nil
+				}
+				t.Fatal(method, path)
+				return nil, nil
+			}, read: func(context.Context, string, int) ([]byte, bool, error) {
+				if phase == "download" {
+					cancel()
+					return nil, false, ctx.Err()
+				}
+				return archive, false, nil
+			}}
+			_, err := ci.Classify(ctx, time.Minute, func(event value.Map) {
+				if event["phase"] == "named test report" {
+					cancel()
+				}
+			}, func(call context.Context) (Outcome, error) {
+				return r.evidenceReader().flakeHistory(call, Request{ID: "history"}, value.Map{"mode": "history"})
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			dir, _ := loc.Path("ci")
+			files, e := filepath.Glob(filepath.Join(dir, "history", "*", "*.json"))
+			if e != nil || len(files) != 1 || !strings.Contains(err.Error(), files[0]) {
+				t.Fatal(files, err, e)
+			}
+			report, e := storage.Read(files[0])
+			refs := value.List(report["attempt_sources"])
+			if e != nil || len(refs) != 1 || report["authority"] != false || report["limited"] != true {
+				t.Fatal(report, e)
+			}
+			item := value.Obj(refs[0])
+			source, e := storage.Read(value.String(item["source_file"]))
+			if e != nil || !value.Equal(source["run"], run) || !value.Equal(source["jobs"], jobs) {
+				t.Fatal(source, e)
+			}
+			if phase == "download" {
+				if item["archive_file"] != nil {
+					t.Fatal(item)
+				}
+			} else {
+				data, mode, e := storage.ReadRegular(value.String(item["archive_file"]), 1<<20)
+				if e != nil || mode.Perm() != 0600 || value.Hash(data) != value.Hash(archive) {
+					t.Fatal(item, mode, e)
+				}
+			}
 		})
 	}
 }
