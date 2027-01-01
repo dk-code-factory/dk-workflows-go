@@ -175,6 +175,15 @@ func (s *Store) taskDefinition(ctx context.Context, descriptor value.Map, reopen
 		if err == nil {
 			original["git"] = value.Obj(descriptor["definition"])["git"]
 			retained["dependencies"] = descriptor["dependencies"]
+			if source := value.Obj(d["inputs"])["alternatives_current_pr"]; source != nil {
+				paths := value.Obj(original["inputs"])
+				if _, old := paths["architecture_current_pr"]; old {
+					paths["architecture_current_pr"] = source
+				}
+				if _, old := paths["architecture_current_pr"]; !old || paths["alternatives_current_pr"] != nil {
+					paths["alternatives_current_pr"] = source
+				}
+			}
 		}
 	case "assessed-alternatives":
 		err = s.assessedDefinition(ctx, p.loader, repo, descriptor, d)

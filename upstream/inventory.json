@@ -1002,18 +1002,23 @@
     {
       "acceptanceTests": [
         "internal/alternatives.TestManagedAssessedStages",
-        "internal/alternatives.TestPendingAssessedChoice"
+        "internal/alternatives.TestPendingAssessedChoice",
+        "internal/tasks.TestInitialReviewMetadata",
+        "internal/alternatives.TestManagedWholeProblem",
+        "internal/workflow.TestIncomingAlternativesHistory"
       ],
       "goImplementation": [
         "internal/tasks/alternatives_handoff.go",
-        "internal/alternatives/controller.go"
+        "internal/alternatives/controller.go",
+        "internal/tasks/legacy_alternatives.go",
+        "internal/tasks/definitions.go"
       ],
-      "issue": 257,
+      "issue": 500,
       "kind": "runtime",
       "path": "runtime/review_alternatives.py",
-      "scope": "Review assignment admission, initial governing files and stale completion guards. Publication reconciliation remains.",
+      "scope": "Initial managed PR review stages retain original Git and PR metadata, reject ambiguous stage inputs and changed captures, and preserve separate impact and assessed paths. Review evidence alone grants no publication rights.",
       "source_sha256": "0035aeb1958cf34799cbd88b1ca583a63ef89a4691141bbaa39ba1f0152141a1",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "entry",
         "initial",

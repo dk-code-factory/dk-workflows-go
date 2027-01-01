@@ -1,7 +1,9 @@
 package tasks
 
 import (
+	"github.com/dk-code-factory/dk-workflows-go/internal/storage"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -131,4 +133,35 @@ func TestAlternativeHistoryAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	reject()
+}
+
+func TestInitialReviewMetadata(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "pr.json")
+	if err := storage.Write(path, value.Map{"body": "original"}); err != nil {
+		t.Fatal(err)
+	}
+	capture, err := ResourceContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "architecture_current_pr"
+	entry := value.Map{"managed": value.Map{"kind": "architecture", "stage": "assessment", "definition": value.Map{"inputs": value.Map{key: path}}}, "components": value.Map{"inputs": value.Map{key: capture}}}
+	if _, err := initialAlternativeEntry(value.Map{"a": entry, "b": entry}, reviewOwner, "comparison"); err == nil {
+		t.Fatal("duplicate initial records")
+	}
+	inputs := value.Map{"alternatives_current_pr": "other"}
+	if err := pinReviewMetadata(entry, inputs); err != nil || inputs["alternatives_current_pr"] != path {
+		t.Fatal(inputs, err)
+	}
+	if err := storage.Write(path, value.Map{"body": "changed"}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := ResourceContext(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReviewMetadata(entry, Capture{Components: value.Map{"inputs": value.Map{"alternatives_current_pr": changed}}}); err == nil {
+		t.Fatal("accepted changed metadata")
+	}
 }

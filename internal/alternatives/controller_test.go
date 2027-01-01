@@ -149,10 +149,20 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 	if legacyOwner != "" {
 		template := value.Obj(next("assessment")["definition"])
 		template["skill_identity"] = "dk-workflows:dk-alternatives-review"
+		initial := filepath.Join(dir, "original-pr")
+		if legacyOwner == reviewOwner {
+			if err := storage.Write(initial, value.Map{"headRefOid": pin, "body": "original"}); err != nil {
+				t.Fatal(err)
+			}
+			value.Obj(template["inputs"])["alternatives_current_pr"] = initial
+		}
 		start := value.Map{"skill": legacyOwner, "kind": "alternatives", "stage": "assessment", "definition": template}
 		finish(start, value.Map{"complete": true, "required": true, "reason": "compare API", "evidence": []any{"tree"}})
 		run("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "--no-gpg-sign", "-qm", "later")
 		value.Obj(template["git"])["head"] = "HEAD"
+		if legacyOwner == reviewOwner {
+			value.Obj(template["inputs"])["alternatives_current_pr"] = filepath.Join(dir, "missing-replacement")
+		}
 		perform := func(stage string, report value.Map) {
 			t.Helper()
 			plan, err := LegacyPlan(ctx, s, legacyOwner)
@@ -170,7 +180,11 @@ func managedStages(t *testing.T, manual bool, legacyOwner string) {
 		perform("comparison", legacyComparison())
 		perform("selection", value.Map{"mode": "auto", "confident": true, "sensitivity": "stable", "choice": "pr", "rejection_reasons": value.Map{"smallest": "quality"}})
 		metadata := filepath.Join(dir, "metadata")
-		if err := storage.Write(metadata, value.Map{"body": "body", "headRefOid": pin}); err != nil {
+		metadataHead := pin
+		if legacyOwner == reviewOwner {
+			metadataHead = run("rev-parse", "HEAD")
+		}
+		if err := storage.Write(metadata, value.Map{"body": "body", "headRefOid": metadataHead}); err != nil {
 			t.Fatal(err)
 		}
 		value.Obj(template["inputs"])["alternatives_current_pr"] = metadata

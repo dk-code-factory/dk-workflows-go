@@ -106,15 +106,16 @@ func (s *Store) legacyDefinition(ctx context.Context, loader config.Loader, repo
 	git := value.Obj(d["git"])
 	git["head_sensitive"] = true
 	if stage != "impact" && deps["impact"] == nil {
-		pinStage := "assessment"
-		if stage == "verification" {
-			pinStage = "alignment"
+		entry, err := initialAlternativeEntry(entries, owner, stage)
+		if err != nil {
+			return err
 		}
-		for _, raw := range entries {
-			entry := value.Obj(raw)
+		if entry != nil {
 			managed := value.Obj(entry["managed"])
-			if !legacyDescriptor(managed) || alternativeOwner(managed) != owner || managed["stage"] != pinStage {
-				continue
+			if owner == reviewOwner {
+				if err := pinReviewMetadata(entry, inputs); err != nil {
+					return err
+				}
 			}
 			prior := value.Obj(value.Obj(managed["definition"])["git"])
 			if key := value.String(entry["key"]); key != "" && entry["claim"] == nil && entry["result"] != nil {
@@ -187,6 +188,15 @@ func (s *Store) admitLegacy(ctx context.Context, entries, item value.Map, c Capt
 		return errors.New("complete native assignment and mandatory checklist required")
 	}
 	owner := alternativeOwner(item)
+	if owner == reviewOwner && item["stage"] != "impact" && value.Obj(item["dependencies"])["impact"] == nil {
+		entry, err := initialAlternativeEntry(entries, owner, value.String(item["stage"]))
+		if err != nil {
+			return err
+		}
+		if err := checkReviewMetadata(entry, c); err != nil {
+			return err
+		}
+	}
 	for key, raw := range entries {
 		other := value.Obj(value.Obj(raw)["managed"])
 		if legacyDescriptor(other) && alternativeOwner(other) == owner && other["stage"] == item["stage"] && key != c.Key {
@@ -206,4 +216,65 @@ func (s *Store) admitLegacy(ctx context.Context, entries, item value.Map, c Capt
 		return err
 	}
 	return controller.AdmitLegacy(ctx, s, item, c)
+}
+
+// Reopen the stage against its original inputs. A new independent
+// verification inherits alignment evidence, including the original PR text.
+func initialAlternativeEntry(entries value.Map, owner, stage string) (value.Map, error) {
+	byStage := map[string]value.Map{}
+	for _, raw := range entries {
+		entry := value.Obj(raw)
+		item := value.Obj(entry["managed"])
+		if !legacyDescriptor(item) || alternativeOwner(item) != owner {
+			continue
+		}
+		name := value.String(item["stage"])
+		if byStage[name] != nil {
+			return nil, errors.New("ambiguous original alternatives stage")
+		}
+		byStage[name] = entry
+	}
+	if owner == reviewOwner && byStage[stage] != nil {
+		return byStage[stage], nil
+	}
+	if stage == "verification" && byStage["alignment"] != nil {
+		return byStage["alignment"], nil
+	}
+	return byStage["assessment"], nil
+}
+
+func pinReviewMetadata(entry, inputs value.Map) error {
+	def := value.Obj(value.Obj(entry["managed"])["definition"])
+	paths := value.Obj(def["inputs"])
+	captures := value.Obj(value.Obj(entry["components"])["inputs"])
+	var source string
+	for _, key := range []string{"alternatives_current_pr", "architecture_current_pr"} {
+		path, present := paths[key]
+		if !present && captures[key] == nil {
+			continue
+		}
+		if !value.Text(path) || source != "" && source != path {
+			return errors.New("ambiguous original PR metadata")
+		}
+		source = value.String(path)
+		if value.Obj(captures[key])["kind"] != "file" {
+			return errors.New("missing original PR metadata capture")
+		}
+	}
+	if source != "" {
+		inputs["alternatives_current_pr"] = source
+	}
+	return nil
+}
+
+// Compare the actual captured file at admission, after resource traversal.
+func checkReviewMetadata(entry value.Map, c Capture) error {
+	prior := value.Obj(value.Obj(entry["components"])["inputs"])
+	current := value.Obj(c.Components["inputs"])["alternatives_current_pr"]
+	for _, key := range []string{"alternatives_current_pr", "architecture_current_pr"} {
+		if previous := prior[key]; previous != nil && !value.Equal(previous, current) {
+			return errors.New("original review metadata changed or unavailable")
+		}
+	}
+	return nil
 }
