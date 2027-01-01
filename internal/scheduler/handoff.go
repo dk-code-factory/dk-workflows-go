@@ -35,7 +35,9 @@ func (s *Store) TrackPull(ctx context.Context, c Claim, n int) error {
 		return errors.New("invalid tracked PR")
 	}
 	issue := 0
-	if t.Kind == "issue" {
+	if t.Kind == "regression" {
+		issue = 0
+	} else if t.Kind == "issue" {
 		issue = t.Number
 	} else if t.Kind != "pull" || n != t.Number || c.Spec.PR != n {
 		return errors.New("unexpected PR association")
@@ -64,26 +66,27 @@ func (s *Store) SaveMerge(ctx context.Context, repo string, n int, row value.Map
 }
 
 func (s *Store) Handoff(ctx context.Context, id string) (value.Map, error) {
-	var repo, source, policy string
+	var repo, source, policy, result, evidence, correction string
 	var n, issue int
 	var raw []byte
-	err := s.db.QueryRowContext(ctx, `SELECT repo,pr,issue,source,policy,revision FROM pull_jobs LEFT JOIN merged USING(repo,pr) WHERE job=?`, id).Scan(&repo, &n, &issue, &source, &policy, &raw)
+	err := s.db.QueryRowContext(ctx, `SELECT repo,pr,issue,source,policy,revision,coalesce(result,''),coalesce(evidence,''),coalesce(correction,'') FROM pull_jobs LEFT JOIN merged USING(repo,pr) WHERE job=?`, id).Scan(&repo, &n, &issue, &source, &policy, &raw, &result, &evidence, &correction)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	result := value.Map{"repository": repo, "number": n, "source": source, "policy": policy}
+	status := value.Map{"repository": repo, "number": n, "source": source, "policy": policy}
 	if issue > 0 {
-		result["issue"] = issue
+		status["issue"] = issue
 	}
 	if raw != nil {
 		revision, err := value.Object(raw)
 		if err != nil {
 			return nil, err
 		}
-		result["merged"] = revision
+		status["merged"] = revision
+		status["post_merge"] = value.Map{"result": result, "evidence": evidence, "correction": correction}
 	}
-	return result, nil
+	return status, nil
 }

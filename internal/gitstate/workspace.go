@@ -172,8 +172,11 @@ func PrepareWorkspace(ctx context.Context, loc storage.Locations, id, source, id
 		return nil, err
 	}
 	r := workspaceRecord{Schema: workspaceSchema, ID: id, Identity: identity, Source: source, Common: common, CommonIdentity: commonIdentity, Directory: filepath.Join(w.root, "checkout"), Branch: "refs/heads/dk-workflows/" + id, Base: snap.Head, SourceFingerprint: value.MustDigest(snap), SeriesBase: snap.Head, SourceChanges: changes, State: "prepared", Owned: []string{}}
-	if gate, ok := servicepolicy.Bound(ctx); ok && gate.Pull().Number > 0 {
+	if gate, ok := servicepolicy.Bound(ctx); ok && (gate.Pull().Number > 0 || gate.Regression() != "") {
 		pin := gate.Pull()
+		if tip := gate.Regression(); tip != "" {
+			pin.Head, pin.Base, pin.Target = tip, tip, tip
+		}
 		for _, sha := range []string{pin.Head, pin.Target, pin.Base} {
 			if got, e := Resolve(ctx, source, sha, "commit"); e == nil && got == sha {
 				continue

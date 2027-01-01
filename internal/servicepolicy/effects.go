@@ -100,6 +100,15 @@ func Dispatch(ctx context.Context, request value.Map) error {
 	}
 	switch kind {
 	case "initial-push", "initial-draft":
+		if g.regression != "" {
+			if g.regressionCheck == nil {
+				return errors.New("missing regression recheck")
+			}
+			if err := g.regressionCheck(ctx); err != nil {
+				return err
+			}
+			return g.CheckIntake()
+		}
 		if g.Issue() != "" {
 			return Check(ctx, g.repo, "generate_draft", "create_prs", "push_commits")
 		}
