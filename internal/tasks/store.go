@@ -655,6 +655,9 @@ func (s *Store) stageStart(m value.Map, c Capture, o StartOptions, charge func()
 		if c.TaskContract != nil {
 			entry["checklist"] = freshTaskGate(c, value.Obj(entry["result"])["hash"])
 		}
+		if value.Obj(entry["invalidated"])["ordinary_attempt"] != nil {
+			delete(entry, "invalidated")
+		}
 		entry["claim"] = claim
 		entry["components"] = c.Components
 		attempt := value.Merge(claim, value.Map{"status": "started"})

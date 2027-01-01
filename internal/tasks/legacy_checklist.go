@@ -369,6 +369,13 @@ func (s *Store) prepareTaskChecks(entry value.Map, c Capture, o StartOptions) (v
 
 	if entry["invalidated"] != nil {
 		attempts := value.List(entry["attempts"])
+		if len(attempts) > 0 && gate == nil && entry["managed"] != nil && taskKind(value.Obj(entry["managed"])) == "task" {
+			last := value.Obj(attempts[len(attempts)-1])
+			marker := value.Obj(entry["invalidated"])
+			if last["checklist"] != nil && marker["ordinary_attempt"] == value.MustDigest(last) && value.Text(marker["reason"]) && last["invalidation_reason"] == marker["reason"] {
+				return nil, nil
+			}
+		}
 		if len(attempts) > 0 && gate == nil && c.HookPhase != nil && taskKind(value.Obj(entry["managed"])) == "hook" {
 			last := value.Obj(attempts[len(attempts)-1])
 			if last["status"] == "interrupted" && last["hook_phase"] == value.MustDigest(c.HookPhase["occurrence"]) && last["checklist"] != nil && value.Text(last["recovery"]) {

@@ -2383,7 +2383,13 @@
         "internal/tasks.TestInvalidatePreservesOriginalAttempts",
         "internal/tasks.TestReviewBudgetContinuation",
         "internal/tasks.TestDevelopmentBudgetContinuationOwner",
-        "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse"
+        "internal/tasks.TestAtomicClaimCompletionAndFreshProcessReuse",
+        "internal/tasks.TestInvalidateOrdinaryChecklist",
+        "internal/tasks.TestManagedClaimCannotDropChecklist",
+        "internal/tasks.TestTaskProgressAndResult",
+        "internal/tasks.TestBatchStatus",
+        "internal/tasks.TestTaskChecklistExhaustion",
+        "internal/tasks.TestResumeAcrossRuns"
       ],
       "goImplementation": [
         "internal/tasks/store.go",
@@ -2391,14 +2397,18 @@
         "internal/tasks/hooks.go",
         "internal/tasks/reassessment.go",
         "internal/tasks/batch.go",
-        "internal/tasks/original_checks.go"
+        "internal/tasks/original_checks.go",
+        "internal/tasks/results.go",
+        "internal/tasks/batch_status.go",
+        "internal/tasks/legacy_checklist.go",
+        "internal/tasks/explain.go"
       ],
-      "issue": 256,
+      "issue": 538,
       "kind": "runtime",
       "path": "runtime/task_runtime.py",
-      "scope": "Go claim, reuse and checklist lifecycle, retained process limits, CI spending and explicit continuation grants. Hook snapshot recovery and explicit invalidation for ordinary tasks. Explicit initial fix reassessment retains original requests and budgets. Atomic batch admission and historical task checklist recovery. Saved task, skill, hook, completion and finalizer definitions reopen by key.",
+      "scope": "Claims, completion, replay, process limits, review and CI budgets, explicit continuation, native evidence and original checklist follow-ups. Read-only status and explanations cover fresh and retained inputs. Atomic invalidation preserves ordinary attempts, responses and retry accounting. Hook changes require reconciliation and specialized SDK tasks retain their own controls.",
       "source_sha256": "11f39602f3bccf11ff99ec1a09878d9f27a4ed321d19734b07e721c6a88f9c04",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "_pointer",
         "_component_changes",
