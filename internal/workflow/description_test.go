@@ -104,3 +104,25 @@ func TestDescriptionProtectedHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestDescriptionMarkdownBoundaries(t *testing.T) {
+	t.Parallel()
+	const example = "~~~md\n## Decisions\nexample\n~~~"
+	const record = "Decisions\n---------\n- Retain old behavior.\n\n"
+	const old = "## Fix\n" + example + "\n\n" + record + "## Issue\nOriginal"
+	inputs := value.Map{"body": old, "options": value.Map{"update_body": true, "fallback_sections": []any{"Fix", "Issue"}}, "decision_heading": "Decisions"}
+	check := func(body string) error { return validateDraft(inputs, value.Map{"fields": value.Map{"body": body}}) }
+	if err := check(strings.Replace(old, "example", "updated", 1)); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		strings.Replace(old, "Retain", "Drop", 1),
+		strings.Replace(old, record, "", 1) + "\n~~~\n" + record + "~~~",
+		old + "\n## Decisions\nOverride",
+		old + "\n<!--",
+	} {
+		if check(body) == nil {
+			t.Fatal("unsafe section change", body)
+		}
+	}
+}

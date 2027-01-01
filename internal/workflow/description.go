@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	workflows "github.com/dk-code-factory/dk-workflows-go"
+	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
@@ -62,34 +63,48 @@ func (r *Runtime) descriptionAssignment(ctx context.Context, p github.Pull, opti
 	}, nil
 }
 
-var bodyHeading = regexp.MustCompile("(?m)^ {0,3}(#{1,6})[ \\t]+([^\\n]+)")
-
 var collapsedHistory = regexp.MustCompile(`(?is)<details(?:\s[^>]*)?>.*?</details\s*>`)
 
 func descriptionHeading(raw string) string {
-	return strings.ToLower(strings.TrimSpace(strings.TrimRight(strings.TrimSpace(raw), "#")))
+	return strings.ToLower(strings.TrimSpace(raw))
 }
 
-// Preserve sections outside the drafting contract, including superseded
-// decision history. A separate decision reconciliation can authorize edits.
-func protectedSections(body string, editable map[string]bool) []string {
-	headings := bodyHeading.FindAllStringSubmatchIndex(body, -1)
-	var result []string
-	for i, h := range headings {
-		title := descriptionHeading(body[h[4]:h[5]])
-		if editable[title] && !strings.Contains(title, "alternatives") {
+// Preserve the exact bytes of existing sections and count headings that
+// cannot be introduced through the description workflow.
+func protectedSections(body, decision string, editable map[string]bool) (map[string]int, int, error) {
+	// Older PRs place a decision record directly after a collapsed block
+	// without the blank line Markdown requires. Protect that record as well.
+	// Change only the parsing view, leaving every original byte offset intact.
+	view := collapsedHistory.ReplaceAllStringFunc(body, func(block string) string {
+		line := strings.LastIndexAny(block, "\r\n") + 1
+		if !strings.EqualFold(strings.TrimSpace(block[line:]), "</details>") {
+			return block
+		}
+		return block[:line] + strings.Repeat(" ", len(block)-line)
+	})
+	sections, err := decisions.Sections(view)
+	if err != nil {
+		return nil, 0, err
+	}
+	protected := map[string]int{}
+	restricted := 0
+	seen := map[string]bool{}
+	for _, s := range sections {
+		title := descriptionHeading(s.Title)
+		if title == "decisions" || title == decision {
+			if seen[title] {
+				return nil, 0, errors.New("ambiguous decision heading")
+			}
+			seen[title] = true
+			restricted++
+		} else if strings.Contains(title, "alternatives") {
+			restricted++
+		} else if editable[title] {
 			continue
 		}
-		end := len(body)
-		for _, next := range headings[i+1:] {
-			if next[3]-next[2] <= h[3]-h[2] {
-				end = next[0]
-				break
-			}
-		}
-		result = append(result, strings.TrimRight(body[h[0]:end], "\r\n"))
+		protected[strings.TrimRight(body[s.Start:s.End], "\r\n")]++
 	}
-	return result
+	return protected, restricted, nil
 }
 
 func validateDraft(inputs, report value.Map) error {
@@ -107,25 +122,23 @@ func validateDraft(inputs, report value.Map) error {
 		editable[descriptionHeading(value.String(name))] = true
 	}
 	template := value.String(value.Obj(value.Obj(inputs["source"])["template"])["body"])
-	for _, h := range bodyHeading.FindAllStringSubmatch(template, -1) {
-		editable[descriptionHeading(h[2])] = true
+	headings, err := decisions.Sections(template)
+	if err != nil {
+		return err
 	}
-	delete(editable, "decisions")
+	for _, h := range headings {
+		editable[descriptionHeading(h.Title)] = true
+	}
 	decision := descriptionHeading(value.String(inputs["decision_heading"]))
-	delete(editable, decision)
-	// A second copy with a different outcome can leave the old section intact
-	// while changing the effective decision seen by readers.
-	count := func(text string) int {
-		n := 0
-		for _, h := range bodyHeading.FindAllStringSubmatch(text, -1) {
-			title := descriptionHeading(h[2])
-			if title == "decisions" || title == decision || strings.Contains(title, "alternatives") {
-				n++
-			}
-		}
-		return n
+	before, oldCount, err := protectedSections(old, decision, editable)
+	if err != nil {
+		return err
 	}
-	if count(body) != count(old) {
+	after, newCount, err := protectedSections(body, decision, editable)
+	if err != nil {
+		return err
+	}
+	if oldCount != newCount {
 		return errors.New("decision and alternatives sections require separate review")
 	}
 	for _, block := range collapsedHistory.FindAllString(old, -1) {
@@ -133,19 +146,9 @@ func validateDraft(inputs, report value.Map) error {
 			return errors.New("draft changed collapsed PR history")
 		}
 	}
-	remaining := map[string]int{}
-	for _, section := range protectedSections(body, editable) {
-		remaining[section]++
-	}
-	for _, section := range protectedSections(old, editable) {
-		remaining[section]--
-		if remaining[section] < 0 {
+	for section, count := range before {
+		if after[section] < count {
 			return errors.New("draft changed a protected PR section")
-		}
-	}
-	for _, h := range bodyHeading.FindAllStringSubmatch(body, -1) {
-		if strings.Contains(strings.ToLower(h[2]), "alternatives") && !strings.Contains(old, h[0]) {
-			return errors.New("keep alternatives analysis private")
 		}
 	}
 	return nil

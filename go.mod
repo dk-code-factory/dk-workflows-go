@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/dkropachev/universal-ai-sdk v0.2.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
+	github.com/yuin/goldmark v1.8.7
 	golang.org/x/net v0.65.0
 	modernc.org/sqlite v1.64.0
 )
