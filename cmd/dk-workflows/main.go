@@ -791,6 +791,21 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				}
 				result, err = alternatives.ImpactPlan(ctx, store, loader, *upstream, options, github.CLI{Host: u.Host, Directory: *directory})
 			case "legacy-alternatives-plan":
+				if *operation != "" {
+					if *skill != "dk-workflows:dk-pr-review" || *optionsPath != "" {
+						return errors.New("rejection reconciliation requires the incoming PR review owner without overrides")
+					}
+					journal, e := publication.New(loc, *directory)
+					if e != nil {
+						return e
+					}
+					u, e := url.Parse(value.String(store.Subject["pr"]))
+					if e != nil || u.Host == "" {
+						return errors.New("PR required for rejection reconciliation")
+					}
+					result, err = alternatives.ReconcileRejection(ctx, store, journal, *operation, github.CLI{Host: u.Host, Directory: *directory})
+					break
+				}
 				options, readErr := read(*optionsPath)
 				if readErr != nil {
 					return readErr
