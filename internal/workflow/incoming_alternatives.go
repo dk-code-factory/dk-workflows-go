@@ -50,6 +50,9 @@ func (w *ManagedWorker) captureAssignment(ctx context.Context, request Request, 
 	return w.Store.CaptureAssessedSDK(ctx, item)
 }
 
+const agreementInstructions = `
+Identify effective agreements, conditions and exceptions from the original PR, discussion and direct instructions. Apply the scoped pr_decision_handoff when present. Keep excluded and superseded choices separate. Treat governing agreements as mandatory constraints. Explicit reconsideration permits comparison only. Label conflicting advice or selections in the relevant rationale, tradeoffs or reason with the original source and scope. Carry unresolved conflicts to the coordinator. Ranking cannot grant permission to change an agreement.`
+
 var incomingOutputs = map[string]string{
 	"assessment":   "purpose, scope, rationale, work_type (small_fix, feature or mixed), mandatory_constraints, rubrics [{id,scope,rationale,evidence,work_type,weights,anchors}]. Use per-criterion integer weights totaling 100 and text anchors keyed by 0, 50 and 100.",
 	"inventory":    "coverage and decisions [{id,origin,scope,decision,reason,questionable,evidence,rubric}]. Use short stable alphanumeric IDs.",
@@ -248,7 +251,7 @@ func (r *Runtime) incomingAlternatives(ctx context.Context, request Request) (Ou
 		if err != nil {
 			return Outcome{}, err
 		}
-		child := ciChild(request, task, "reviewer", behavior.Prompt+"\nReturn complete, findings, evidence, checklist and "+incomingOutputs[stage]+" Do not edit, coordinate or publish.\n"+request.Invocation.Instructions, value.Map{})
+		child := ciChild(request, task, "reviewer", behavior.Prompt+agreementInstructions+"\nReturn complete, findings, evidence, checklist and "+incomingOutputs[stage]+" Do not edit, coordinate or publish.\n"+request.Invocation.Instructions, value.Map{})
 		child.assessedTask = item
 		child.assessedCheck = check
 		child = child.withControllerEvidence("review_context", value.Map{"prior": prior, "decision": item["decision"], "pr": metadata, "feedback": feedback.Report, "instructions": owner.Instructions, "stage": stage, "behavior": behavior.Fingerprint, "policy": config.AssessmentPolicy(stage, settings.Options)})
