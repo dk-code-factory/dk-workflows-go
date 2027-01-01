@@ -798,17 +798,25 @@
     },
     {
       "acceptanceTests": [
-        "internal/config.TestInvocationRolesUseConfigurationPrecedence"
+        "internal/config.TestInvocationRolesUseConfigurationPrecedence",
+        "internal/tasks.TestInvocationPreflight",
+        "internal/config.TestInvocationRejectsMissingPurposeAndInvalidRoleSyntax",
+        "internal/config.TestConfiguredRequiredDistinguishesOmittedAndExplicit",
+        "internal/config.TestConfiguredPoliciesReplaceAcrossScopes",
+        "internal/workflow.TestLifecycleNestedPreflightUsesExecutionTaskIDs"
       ],
       "goImplementation": [
-        "internal/config/invocation.go"
+        "internal/config/invocation.go",
+        "internal/tasks/preflight.go",
+        "internal/tasks/native.go",
+        "internal/workflow/preflight.go"
       ],
-      "issue": 255,
+      "issue": 494,
       "kind": "runtime",
       "path": "runtime/invocation.py",
-      "scope": "Validation, configured invocation defaults, ordered and parallel groups.",
+      "scope": "Schema-validated calls, canonical skill names, scoped defaults, replacement policies, ordered and parallel groups, host control and per-occurrence evidence preflight with typed diagnostics. Live execution independently verifies evidence.",
       "source_sha256": "e23c76155c146144afc744018218eaf139d0a7fee83e146c6a54c0794fdb11d6",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "text",
         "additional_instructions",
