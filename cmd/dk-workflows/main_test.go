@@ -216,6 +216,30 @@ func TestCLIReopensPreferenceProposalAcrossCommands(t *testing.T) {
 	if e != nil || value.Int(m["revision"]) != 1 {
 		t.Fatal(m, e)
 	}
+	saved := filepath.Join(t.TempDir(), "saved.json")
+	if err := storage.Write(saved, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Write(changes, value.Map{"revision": 1, "ids": []any{"one"}}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := command(t.Context(), []string{"preferences", "remove", "--repository", "remote:github.com/o/r", "--input", changes}, &out, &diagnostics, loc); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := value.Object(out.Bytes())
+	if err != nil || value.Int(removed["revision"]) != 2 || len(value.List(removed["records"])) != 0 {
+		t.Fatal(removed, err)
+	}
+	out.Reset()
+	args := []string{"preferences", "render", "--input", saved}
+	if err := command(t.Context(), args, &out, &diagnostics, loc); err != nil || !strings.Contains(out.String(), "Use explicit errors") {
+		t.Fatal(out.String(), err)
+	}
+	if err := command(t.Context(), append(args, "--preference-id", "one"), &out, &diagnostics, loc); err == nil {
+		t.Fatal("conflicting render sources")
+	}
+
 }
 
 func TestPreferencesInferRemoteAndPRRepositoryIdentity(t *testing.T) {

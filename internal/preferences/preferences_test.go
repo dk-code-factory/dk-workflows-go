@@ -237,3 +237,54 @@ func TestPreferenceInspection(t *testing.T) {
 		t.Fatal("removed preference still shown")
 	}
 }
+
+func TestPreferenceRemoval(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	a, _ := New(loc, "", "remote:github.com/o/a")
+	b, _ := New(loc, "", "remote:github.com/o/b")
+	local := pref("local")
+	local["owner"] = value.Map{"type": "repo", "repository": a.Repository}
+	p, err := a.Prepare(value.Map{"upsert": []any{local, pref("global")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := a.Commit(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove := func(store Store, input value.Map) error {
+		proposal, err := store.RemovalProposal(input)
+		if err != nil {
+			return err
+		}
+		_, err = store.Commit(t.Context(), proposal)
+		return err
+	}
+	both := value.Map{"revision": 1, "ids": []any{"global", "local"}}
+	if remove(b, both) == nil {
+		t.Fatal("foreign removal")
+	}
+	for _, bad := range []value.Map{
+		{"revision": 1, "ids": []any{}},
+		{"revision": 1, "ids": []any{"global"}, "repository": a.Repository},
+		{"revision": 1, "ids": []any{"global", "unknown"}},
+		{"revision": 1, "ids": []any{"global", "global"}},
+		{"revision": 0, "ids": []any{"global"}},
+	} {
+		if remove(a, bad) == nil {
+			t.Fatal(bad)
+		}
+	}
+	if err := remove(a, both); err != nil {
+		t.Fatal(err)
+	}
+	current, err := a.List()
+	if err != nil || len(value.List(current["records"])) != 0 || value.Int(current["revision"]) != 2 {
+		t.Fatal(current, err)
+	}
+	text, err := Render(saved)
+	if err != nil || !strings.Contains(text, "### local") || !strings.Contains(text, "### global") {
+		t.Fatal(text, err)
+	}
+}

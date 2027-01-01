@@ -79,3 +79,23 @@ matching record and context. An incomplete response lists the pending
 conditions and leaves any earlier file alone. Use the returned path only
 when `complete` is true. An unchanged handoff retains its original file.
 Without `--output`, the command returns the handoff directly.
+
+## Removing preferences and reading saved results
+
+Run `preferences list` for the target repository. Use its revision and
+the exact IDs to remove in a private JSON file, for example
+`{"revision":3,"ids":["prefer-table-tests","old-format"]}`.
+
+```sh
+dk-workflows preferences remove --repository "$repo" --input removal.json
+dk-workflows preferences render --input saved.json
+```
+
+Removal applies the whole list together. A stale revision, unknown ID,
+duplicate ID or record owned by another repository blocks the change.
+Removing a user preference affects every repository where it applied.
+
+Save the JSON output of list, show, commit or resolve to render it later.
+Rendering a file uses the saved records even after changes to the catalog.
+Omit `--input` to render the current list or use `--preference-id` for
+one current record.

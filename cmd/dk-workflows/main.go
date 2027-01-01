@@ -259,6 +259,16 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return err
 		}
 	}
+	if op == "preferences" && sub == "render" && *inputPath != "" {
+		if *preferenceID != "" {
+			return errors.New("choose either --input or --preference-id")
+		}
+		saved, err := read(*inputPath)
+		if err != nil {
+			return err
+		}
+		return renderPreferences(out, saved)
+	}
 	var feedbackAnchor string
 	if op == "feedback" && sub == "threads" {
 		canonical, anchor, err := github.ResolveThreadURL(ctx, *directory, *repo, *pr)
@@ -1228,12 +1238,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if sub == "show" {
 				return emit(out, result)
 			}
-			markdown, err := preferences.Render(result)
-			if err != nil {
-				return err
-			}
-			_, err = io.WriteString(out, markdown)
-			return err
+			return renderPreferences(out, result)
 		case "list":
 			result, e := s.List()
 			if e != nil {
@@ -1297,10 +1302,16 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				return e
 			}
 			return emit(out, result)
-		case "commit":
+		case "commit", "remove":
 			input, e := read(*inputPath)
 			if e != nil {
 				return e
+			}
+			if sub == "remove" {
+				input, e = s.RemovalProposal(input)
+				if e != nil {
+					return e
+				}
 			}
 			result, e := loader.CommitPreferences(ctx, *directory, *repo, s, input)
 			if e != nil {
@@ -1308,7 +1319,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, result)
 		default:
-			return errors.New("preferences subcommand: list|show|render|resolve|handoff|prepare|commit")
+			return errors.New("preferences subcommand: list|show|render|resolve|handoff|prepare|commit|remove")
 		}
 	case "publication":
 		j, e := publication.New(loc, *directory)
@@ -1674,4 +1685,13 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	default:
 		return fmt.Errorf("unknown command %q", strings.TrimSpace(op))
 	}
+}
+
+func renderPreferences(out io.Writer, result value.Map) error {
+	markdown, err := preferences.Render(result)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(out, markdown)
+	return err
 }

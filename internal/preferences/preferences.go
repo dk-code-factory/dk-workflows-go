@@ -734,3 +734,12 @@ func (s Store) Handoff(mode string, paths []any, conditionContext any, previous 
 	}
 	return value.Map{"complete": len(pending) == 0, "handoff": value.Map{"selection": selection, "condition_context": value.Clone(conditionContext), "decisions": retained}, "pending": pending}, nil
 }
+
+// RemovalProposal binds the caller's observed revision to this repository.
+// Commit checks the revision and ownership of every ID under the catalog lock.
+func (s Store) RemovalProposal(input value.Map) (value.Map, error) {
+	if !keys(input, []string{"revision", "ids"}) || len(value.List(input["ids"])) == 0 {
+		return nil, errors.New("removal requires revision and nonempty ids")
+	}
+	return value.Map{"repository": s.Repository, "revision": input["revision"], "changes": value.Map{"remove": input["ids"]}}, nil
+}
