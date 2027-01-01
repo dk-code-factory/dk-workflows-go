@@ -692,11 +692,7 @@ func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error
 	if e != nil {
 		return Outcome{}, e
 	}
-	conversation, e := github.Conversation(ctx, r.API, p)
-	if e != nil {
-		return Outcome{}, e
-	}
-	threads, e := github.Threads(ctx, r.API, p)
+	conversation, e := github.StableFeedback(ctx, r.API, p)
 	if e != nil {
 		return Outcome{}, e
 	}
@@ -708,13 +704,16 @@ func (r *Runtime) feedback(ctx context.Context, request Request) (Outcome, error
 	if err := pin.Check(github.LifecyclePin{Pull: fresh}, true, true, true); err != nil {
 		return Outcome{}, fmt.Errorf("PR changed while collecting feedback; retry a fresh snapshot: %w", err)
 	}
-	conversation["threads"], conversation["pr"], conversation["head"], conversation["base"], conversation["target"] = threads, p.URL, p.Head, p.Base, p.BaseTip
+	if p.Title != fresh.Title || p.Body != fresh.Body || p.AuthorID != fresh.AuthorID {
+		return Outcome{}, errors.New("PR description or author changed during feedback collection")
+	}
+	conversation["pr"], conversation["head"], conversation["base"], conversation["target"] = p.URL, p.Head, p.Base, p.BaseTip
 	suggestions, e := github.Suggestions(value.List(conversation["inline_comments"]), p)
 	if e != nil {
 		return Outcome{}, e
 	}
 	conversation["suggestions"] = value.Clone(suggestions)
-	out := complete(request, value.Map{"conversation": conversation, "evidence": []any{p.URL}, "fingerprint": value.MustDigest(conversation)})
+	out := complete(request, value.Map{"pull_request": value.Map{"title": p.Title, "body": p.Body, "author_id": p.AuthorID}, "conversation": conversation, "evidence": []any{p.URL}, "fingerprint": value.MustDigest(conversation)})
 	out.LiveCheck = "feedback"
 	return out, nil
 }

@@ -126,7 +126,7 @@ func TestConfigurationFailureNeverReportsComplete(t *testing.T) {
 
 func TestFeedbackRejectsLifecycleChangesDuringPagination(t *testing.T) {
 	t.Parallel()
-	for _, change := range []string{"base", "head ref", "draft", "merged"} {
+	for _, change := range []string{"base", "head ref", "draft", "merged", "body"} {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
 			r := suggestionRuntime(t)
@@ -142,6 +142,8 @@ func TestFeedbackRejectsLifecycleChangesDuringPagination(t *testing.T) {
 				case path == "repos/o/r/pulls/1" && paginated:
 					p := handlerPull(strings.Repeat("a", 40))
 					switch change {
+					case "body":
+						p["body"] = "Deferred work changed"
 					case "base":
 						value.Obj(p["base"])["sha"] = strings.Repeat("c", 40)
 					case "head ref":
@@ -156,7 +158,7 @@ func TestFeedbackRejectsLifecycleChangesDuringPagination(t *testing.T) {
 				return api.Call(ctx, method, path, body)
 			})
 			out, err := r.feedback(context.Background(), Request{ID: "feedback"})
-			want := map[string]string{"base": "base_changed", "head ref": "pr_identity_changed", "draft": "draft_changed", "merged": "pr_merged"}[change]
+			want := map[string]string{"base": "base_changed", "head ref": "pr_identity_changed", "draft": "draft_changed", "merged": "pr_merged", "body": "PR description"}[change]
 			if err == nil || !strings.Contains(err.Error(), want) || out.Complete {
 				t.Fatal(change, out, err)
 			}
