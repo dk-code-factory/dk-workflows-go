@@ -686,6 +686,17 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 		}
 		return emit(out, m)
 	case "task":
+		if sub == "preflight" {
+			input, err := read(*inputPath)
+			if err != nil {
+				return err
+			}
+			report, err := tasks.InvocationPreflight(input)
+			if err != nil {
+				return err
+			}
+			return emit(out, report)
+		}
 		ctx = tasks.WithTaskPolicy(ctx, loader, *directory)
 		ctx = tasks.WithAssessedController(ctx, alternatives.Controller{})
 		var spec value.Map
@@ -1018,7 +1029,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

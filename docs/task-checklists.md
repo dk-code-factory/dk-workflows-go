@@ -486,3 +486,34 @@ An override replaces the shipped prompt. An append still depends on it.
 These resources participate in the task fingerprint and native evidence
 binding. Existing caller labels are preserved. Reopening a definition
 saved before this feature keeps its original resource set.
+
+## Native capability preflight
+
+Run `dk-workflows task preflight --input host.json` before claiming work.
+Supply the selected invocations after applying configuration defaults and
+the installed host inventory. Each occurrence needs a unique location.
+
+```json
+{
+  "calls": [
+    {"location": "reviewer", "invocation": "example:code-review"}
+  ],
+  "available": ["example:code-review"],
+  "capabilities": {
+    "delegation": true,
+    "models": {"example-model": ["medium", "high"]},
+    "native_evidence": {"availability": "available", "invocation_results": true}
+  },
+  "native_reviews": {
+    "reviewer": {"schema": 2, "required": true, "skill_version": "1", "passes": []}
+  }
+}
+```
+
+Check `ready` in the returned JSON. Missing skills, unsupported agent
+settings and missing review evidence produce a negative report. Malformed
+requests return a command error. Reviews with passes require child results.
+If the host supplies tool observations, it must supply a complete inventory.
+Otherwise the child results must report required driver completion.
+The command reads supplied capabilities only. It launches no work and
+grants no permission. Live execution still checks the actual host and results.
