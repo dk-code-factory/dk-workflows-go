@@ -273,7 +273,11 @@ proposed change remains incomplete with `applied: false`. Go prepares a
 schema-checked, revision-bound `admission` for skill options or one installed behavior role, or a preference
 `proposal`. Use the original request and exact operation for structured
 admission or preference commit. These proposals do not authorize changes.
-Application requires a separate explicit approval and resume.
+For settings, approve and resume as described below. Preference writes
+require a retained top-level preference workflow and its original native
+receipts. Use the [preference commands](repository-guidance.md) with
+`--request-id` and the reviewed proposal. Standalone inspection and
+preview commands do not issue a workflow ID.
 
 ## Applying a reviewed settings proposal over MCP
 

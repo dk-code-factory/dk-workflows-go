@@ -2788,21 +2788,23 @@
         "internal/preferences.TestPreferenceInspection",
         "internal/workflow.TestPreferenceConflictReview",
         "internal/preferences.TestPrivatePreferenceHandoff",
-        "internal/preferences.TestPreferenceRemoval"
+        "internal/preferences.TestPreferenceRemoval",
+        "internal/workflow.TestPreferenceRequestAcrossRestart"
       ],
       "goImplementation": [
         "internal/preferences/preferences.go",
         "internal/preferences/inspection.go",
         "internal/workflow/configuration_request.go",
         "internal/config/instruction_inspection.go",
-        "internal/preferences/handoff_file.go"
+        "internal/preferences/handoff_file.go",
+        "internal/plugin/preference_request.go"
       ],
-      "issue": 542,
+      "issue": 544,
       "kind": "entrypoint",
       "path": "scripts/preferences.py",
-      "scope": "Owner-scoped listing, inspection, rendering live and saved JSON, revision-bound removal, preparation, commit, path resolution and private handoff reuse. Explicit operator commands still lack mandatory agent request binding.",
+      "scope": "Owner-scoped list, show, saved and live rendering, proposal preparation, revision-bound commit and removal from retained native requests, path resolution and private conditional handoff reuse.",
       "source_sha256": "401d85f0c4d468c9517046aaa49c279293c837b452cd1febf3ddad112a884157",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "load",
         "main"

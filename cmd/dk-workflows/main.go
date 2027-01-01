@@ -182,6 +182,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	status := flags.String("status", "complete", "explicit task terminal status")
 	sourcePath := flags.String("source", "", "repository-relative instruction path")
 	discovery := flags.Bool("discovery", false, "inspect an unselected instruction source as evidence only")
+	preferenceRequest := flags.String("request-id", "", "retained preference workflow ID")
 	preferenceID := flags.String("preference-id", "", "saved preference identity")
 	operation := flags.String("operation", "", "private publication operation path")
 	if op == "instructions" || op == "commit" && (sub == "changes" || sub == "series") {
@@ -1307,13 +1308,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			if e != nil {
 				return e
 			}
-			if sub == "remove" {
-				input, e = s.RemovalProposal(input)
-				if e != nil {
-					return e
-				}
-			}
-			result, e := loader.CommitPreferences(ctx, *directory, *repo, s, input)
+			result, e := plugin.CommitPreferenceRequest(ctx, loader, *preferenceRequest, *directory, s, input, sub == "remove")
 			if e != nil {
 				return e
 			}

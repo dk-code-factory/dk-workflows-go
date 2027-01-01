@@ -127,7 +127,7 @@ func ReviewedPreference(proposal, guidance value.Map, request string, replies []
 
 func (l Loader) CommitPreferences(ctx context.Context, dir, repo string, store preferences.Store, input value.Map) (value.Map, error) {
 	if _, ok := input["review"]; !ok {
-		return store.Commit(ctx, input)
+		return nil, errors.New("reviewed preference proposal required")
 	}
 	review := value.Obj(input["review"])
 	proposal := value.Clone(input).(value.Map)

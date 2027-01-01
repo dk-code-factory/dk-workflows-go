@@ -192,7 +192,7 @@ func TestCLIReadsDefaultsWithoutCreatingPrivateState(t *testing.T) {
 		t.Fatal("read-only command created state", entries, e)
 	}
 }
-func TestCLIReopensPreferenceProposalAcrossCommands(t *testing.T) {
+func TestCLIRequiresPreferenceRequest(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	loc := storage.Locations{Home: home}
@@ -209,27 +209,18 @@ func TestCLIReopensPreferenceProposalAcrossCommands(t *testing.T) {
 		t.Fatal(e)
 	}
 	out.Reset()
-	if e := command(context.Background(), []string{"preferences", "commit", "--repository", "remote:github.com/o/r", "--input", proposal}, &out, &diagnostics, loc); e != nil {
-		t.Fatal(e)
-	}
-	m, e := value.Object(out.Bytes())
-	if e != nil || value.Int(m["revision"]) != 1 {
-		t.Fatal(m, e)
+	for _, action := range []string{"commit", "remove"} {
+		if err := command(t.Context(), []string{"preferences", action, "--repository", "remote:github.com/o/r", "--input", proposal}, &out, &diagnostics, loc); err == nil || !strings.Contains(err.Error(), "--request-id") {
+			t.Fatal(action, err)
+		}
 	}
 	saved := filepath.Join(t.TempDir(), "saved.json")
-	if err := storage.Write(saved, m); err != nil {
+	prepared, err := storage.Read(proposal)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.Write(changes, value.Map{"revision": 1, "ids": []any{"one"}}); err != nil {
+	if err := storage.Write(saved, value.Map{"records": value.Obj(prepared["changes"])["upsert"]}); err != nil {
 		t.Fatal(err)
-	}
-	out.Reset()
-	if err := command(t.Context(), []string{"preferences", "remove", "--repository", "remote:github.com/o/r", "--input", changes}, &out, &diagnostics, loc); err != nil {
-		t.Fatal(err)
-	}
-	removed, err := value.Object(out.Bytes())
-	if err != nil || value.Int(removed["revision"]) != 2 || len(value.List(removed["records"])) != 0 {
-		t.Fatal(removed, err)
 	}
 	out.Reset()
 	args := []string{"preferences", "render", "--input", saved}
