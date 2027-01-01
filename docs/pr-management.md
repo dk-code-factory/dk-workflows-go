@@ -58,8 +58,10 @@ its own verified edit by matching the recorded fields and publication
 receipt. Other changes require a fresh assessment.
 
 Review the returned `fields` privately. The workflow checks enabled fields
-and protects published Decisions and unrelated Markdown hash-heading
-sections, including collapsed history. Use the decision workflow for revisions to settled decisions.
+and protects published Decisions and unrelated Markdown sections, including collapsed history. Both hash and
+underlined headings bound sections. Headings inside example fences, raw
+HTML blocks, lists or quotes do not create document sections. Ambiguous
+decision headings and unclosed examples block automated body edits. Use the decision workflow for revisions to settled decisions.
 For an authorized standalone `edit-pr`, include `description_context` from
 the draft alongside the exact reviewed fields and revision pins. This
 detects title or body edits made between drafting and dispatch. Existing

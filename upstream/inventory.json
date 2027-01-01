@@ -3021,17 +3021,21 @@
         "internal/decisions.TestVerifyAndReconcileRetainOneConflictWithoutSettlingIt",
         "internal/decisions.TestUserResolutionInvalidatesOnGoverningEvidenceChange",
         "internal/decisions.TestReconciliationReverifiesItsNewSupersession",
-        "internal/workflow.TestBundledCompatibility"
+        "internal/workflow.TestBundledCompatibility",
+        "internal/decisions.TestDecisionSectionBoundaries",
+        "internal/workflow.TestDescriptionMarkdownBoundaries"
       ],
       "defaults": "codex/skills/dk-pr-decisions/config.json",
       "goImplementation": [
         "internal/workflow/decision_delivery.go",
         "internal/decisions/controller.go",
         "internal/decisions/discovery.go",
-        "internal/workflow/repository_decisions.go"
+        "internal/workflow/repository_decisions.go",
+        "internal/decisions/sections.go",
+        "internal/workflow/description.go"
       ],
-      "issue": 266,
-      "scope": "Pinned discovery, question provenance, restart before advancing the live tip, durable conflicts, sourced resolution invalidation, reverified supersession and paged applicable decision delivery.",
+      "issue": 462,
+      "scope": "Configured Markdown section boundaries and protected description edits. Repository discovery, conflict tracking and sourced resolution support are shared. PR-specific discussion reconciliation, language review and bounded publication remain.",
       "skill": "dk-workflows:dk-pr-decisions",
       "source_sha256": "e42afafe17e73cca5e7e20abae1c3deaedc42a4bbacf201761c32ec90cf3e4fc",
       "status": "partial"
