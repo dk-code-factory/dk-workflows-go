@@ -22,7 +22,7 @@ func TestForkApprovalJournalRecoveryAndGuards(t *testing.T) {
 			sends, jobs, attempt := 0, 0, 1
 			status, conclusion := "completed", "action_required"
 			fork, base := value.Map{"id": 2, "full_name": "guest/r"}, value.Map{"id": 1, "full_name": "o/r"}
-			assoc := value.Map{"number": 1, "html_url": p.URL, "head": value.Map{"sha": p.Head, "ref": p.HeadRef, "repo": fork}, "base": value.Map{"ref": p.BaseRef, "repo": base}}
+			assoc := value.Map{"number": 1, "html_url": p.URL, "head": value.Map{"sha": p.Head, "ref": p.HeadRef, "repo": fork}, "base": value.Map{"sha": p.Base, "ref": p.BaseRef, "repo": base}}
 			api := gitHubAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
 				switch {
 				case method == "POST" && strings.HasSuffix(path, "/approve"):

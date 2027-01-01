@@ -174,7 +174,7 @@ func (p LifecyclePin) Check(current LifecyclePin, head, base, target bool) error
 	if err := active(b); err != nil {
 		return err
 	}
-	if a.URL != b.URL || a.HeadRef != b.HeadRef || a.HeadRepository != b.HeadRepository || a.BaseRef != b.BaseRef {
+	if a.HeadRepositoryID != b.HeadRepositoryID || a.BaseRepositoryID != b.BaseRepositoryID || a.URL != b.URL || a.HeadRef != b.HeadRef || a.HeadRepository != b.HeadRepository || a.BaseRef != b.BaseRef {
 		return lifecycleError("pr_identity_changed", "block dependent work and reconcile the original PR identity", nil)
 	}
 	if head && a.Head != b.Head {

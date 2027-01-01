@@ -982,12 +982,14 @@
         "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview"
       ],
       "goImplementation": [
-        "internal/workflow/fork_ci.go"
+        "internal/workflow/fork_ci.go",
+        "internal/workflow/fork_bridge.go",
+        "internal/github/fork_runs.go"
       ],
-      "issue": 263,
+      "issue": 398,
       "kind": "runtime",
       "path": "runtime/shared/ci_approval.py",
-      "scope": "Fork approval after a clean review. Standalone upstream option parity remains unverified.",
+      "scope": "Managed approval with repeated gate discovery, live source, discussion and policy checks. The standalone bridge and snapshot direct approval through native review. Imported approval files cannot authorize execution. Review request dispositions remain separate.",
       "source_sha256": "7515fb600d22fcd107ae0090466efcb3229c30641ab49dc1fdd0ffd29f81bd1f",
       "status": "partial",
       "symbols": [
@@ -2250,12 +2252,14 @@
         "internal/workflow.TestAutomaticForkCIApprovalAfterCleanReview"
       ],
       "goImplementation": [
-        "internal/workflow/fork_ci.go"
+        "internal/workflow/fork_ci.go",
+        "internal/workflow/fork_bridge.go",
+        "internal/github/fork_runs.go"
       ],
-      "issue": 263,
+      "issue": 398,
       "kind": "entrypoint",
       "path": "scripts/ci_approve.py",
-      "scope": "Fork approval after a clean review. Standalone upstream option parity remains unverified.",
+      "scope": "Managed approval with repeated gate discovery, live source, discussion and policy checks. The standalone bridge and snapshot direct approval through native review. Imported approval files cannot authorize execution. Review request dispositions remain separate.",
       "source_sha256": "b006a0c10a1bf061bc3b0851e64384bba55d1c288029ba706c18679c02fe9dfe",
       "status": "partial",
       "symbols": [
@@ -2668,10 +2672,12 @@
       ],
       "defaults": "codex/skills/dk-ci-approve/config.json",
       "goImplementation": [
-        "internal/workflow/fork_ci.go"
+        "internal/workflow/fork_ci.go",
+        "internal/workflow/fork_bridge.go",
+        "internal/github/fork_runs.go"
       ],
-      "issue": 263,
-      "scope": "Fork approval after a clean review. Standalone upstream option parity remains unverified.",
+      "issue": 398,
+      "scope": "Managed approval with repeated gate discovery, live source, discussion and policy checks. The standalone bridge and snapshot direct approval through native review. Imported approval files cannot authorize execution. Review request dispositions remain separate.",
       "skill": "dk-workflows:dk-ci-approve",
       "source_sha256": "a983686a07a79037b12fe19c0806889cdd953321aeb3ac9797fdb207f89499c4",
       "status": "partial"

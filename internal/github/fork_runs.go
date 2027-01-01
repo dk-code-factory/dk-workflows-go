@@ -64,13 +64,17 @@ func forkRun(ctx context.Context, api API, p Pull, id, attempt int, association 
 		}
 		pr := value.Obj(prs[0])
 		head, base := value.Obj(pr["head"]), value.Obj(pr["base"])
-		if value.Int(pr["number"]) != p.Number || head["sha"] != p.Head || head["ref"] != p.HeadRef || base["ref"] != p.BaseRef {
+		if !value.Equal(pr["number"], p.Number) || p.Base == "" || base["sha"] != p.Base || head["sha"] != p.Head || head["ref"] != p.HeadRef || base["ref"] != p.BaseRef {
 			return nil, errors.New("fork run PR association differs from reviewed source")
 		}
 		// The abbreviated run association has numeric repository IDs; full PR
 		// associations have names as well. Neither can redirect the base or fork.
+		forkID, baseID := value.Int(value.Obj(run["head_repository"])["id"]), value.Int(value.Obj(run["repository"])["id"])
+		if forkID == baseID || p.HeadRepositoryID > 0 && p.HeadRepositoryID != forkID || p.BaseRepositoryID > 0 && p.BaseRepositoryID != baseID {
+			return nil, errors.New("fork and target IDs changed")
+		}
 		for _, pair := range [][2]value.Map{{value.Obj(head["repo"]), value.Obj(run["head_repository"])}, {value.Obj(base["repo"]), value.Obj(run["repository"])}} {
-			if value.Int(pair[0]["id"]) <= 0 || !value.Equal(pair[0]["id"], pair[1]["id"]) {
+			if !value.Equal(pair[0]["id"], value.Int(pair[0]["id"])) || value.Int(pair[0]["id"]) <= 0 || !value.Equal(pair[0]["id"], pair[1]["id"]) {
 				return nil, errors.New("fork run association repository IDs differ")
 			}
 		}
@@ -106,14 +110,18 @@ func ForkGates(ctx context.Context, api API, p Pull) ([]value.Map, error) {
 	seen := map[int]bool{}
 	for _, raw := range runs {
 		run := value.Obj(raw)
+		id := value.Int(run["id"])
+		if id <= 0 || !value.Equal(run["id"], id) || seen[id] {
+			return nil, errors.New("missing or duplicate workflow run identity")
+		}
+		seen[id] = true
 		if run["head_sha"] != p.Head || run["event"] != "pull_request" || !actionRequired(run) {
 			continue
 		}
-		id, attempt := value.Int(run["id"]), value.Int(run["run_attempt"])
-		if id <= 0 || seen[id] {
-			return nil, errors.New("missing or duplicate fork run identity")
+		attempt := value.Int(run["run_attempt"])
+		if attempt < 1 || !value.Equal(run["run_attempt"], attempt) {
+			return nil, errors.New("invalid fork run attempt")
 		}
-		seen[id] = true
 		gate, err := ForkRun(ctx, api, p, id, attempt)
 		if err != nil {
 			return nil, err
