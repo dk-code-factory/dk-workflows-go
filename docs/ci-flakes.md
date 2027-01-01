@@ -138,10 +138,16 @@ retains its overall ceiling of three rounds or fewer across heads.
 
 ## Classification deadlines
 
-Each failed CI observation gets one `classification_timeout_seconds` budget
+Each terminal CI observation gets one `classification_timeout_seconds` budget
 (default 60 seconds) for evidence reads, parsing, policy evaluation and
 revalidation. A shorter caller deadline wins. A late result cannot justify
 an exception or rerun. The failure report retains the evidence blocker.
+
+After optional same-head learning, the observer reads the successful
+checks and PR identity again within that budget. A replaced check or
+changed target blocks success. A new PR head yields `head_changed` and
+the observed SHA. A failed final read cannot initiate a repair of a
+previously successful job.
 
 Standalone inspection and discovery each use one minute. A managed rerun
 checks its evidence again before dispatch, allowing 45 seconds for known

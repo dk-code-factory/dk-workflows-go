@@ -218,7 +218,7 @@ func TestInterruptedPRClassification(t *testing.T) {
 					cancel()
 				}
 			}
-			got, err := ci.ClassifyFailure(ctx, time.Second, progress, snapshot, func(call context.Context) (value.Map, error) {
+			got, err := ci.ClassifyTerminal(ctx, time.Second, progress, snapshot, func(call context.Context) (value.Map, error) {
 				return r.evidenceReader().learnPRFlakes(call, Request{}, pin, snapshot)
 			})
 			if err == nil || got["result"] != "failure" || got["flake_rerun_proof"] != nil {

@@ -201,7 +201,12 @@ func TestCIStablePollingReusesCompletedSDKDependentAcrossSessions(t *testing.T) 
 			if !stable && row["state"] == "succeeded" {
 				t.Fatal("changed CI evidence erased from dependency identity", row)
 			}
-			if f.read != 2 || f.native.calls[id+"/0"] != 1 || f.native.calls[id+"/2"] != 1 {
+			// Each success requires a second live snapshot after optional learning.
+			expectedReads := 4
+			if mode == "failed conclusion" {
+				expectedReads = 3
+			}
+			if f.read != expectedReads || f.native.calls[id+"/0"] != 1 || f.native.calls[id+"/2"] != 1 {
 				t.Fatal("fresh CI missing or native work duplicated", f.read, f.native.calls)
 			}
 			after := retainedTask(t, f.native.control, id+"/2")
@@ -324,7 +329,8 @@ func TestInterruptedCIPendingResumesExistingWindowAcrossSessions(t *testing.T) {
 				t.Fatal("read-only CI remains permanently interrupted", row)
 			}
 			finalClose(t, second)
-			if f.read != 2 || f.native.calls[id+"/0"] != 1 || f.native.calls[id+"/2"] != 1 {
+			// One interrupted pending read, then two matching successful reads.
+			if f.read != 3 || f.native.calls[id+"/0"] != 1 || f.native.calls[id+"/2"] != 1 {
 				t.Fatal("continuation duplicated native work or skipped observation", f.read, f.native.calls)
 			}
 			after, err := storage.Read(f.observationPath)
