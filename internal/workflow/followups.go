@@ -13,8 +13,11 @@ import (
 // Followups reobserves the discussion for each inspection or assessment.
 // It cannot prepare or execute a publication operation.
 func (r *Runtime) Followups(ctx context.Context, action string, input value.Map) (value.Map, error) {
+	if action == "conversation" {
+		return (feedback.Snapshots{Directory: r.Directory, Locations: r.Locations, API: r.API, Repository: r.Repository, PR: r.PR}).Conversation(ctx, input)
+	}
 	if action != "inspect" && action != "plan" {
-		return nil, errors.New("feedback requires inspect or plan")
+		return nil, errors.New("feedback requires conversation, inspect or plan")
 	}
 	return r.followups(ctx, action, input, nil)
 }

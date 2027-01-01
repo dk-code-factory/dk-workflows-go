@@ -174,3 +174,17 @@ to a separate approval for that publication. The journal links one replacement
 per decision. Resume that operation if interrupted. Reconciliation checks the
 linked answer is still present and reports the original historical receipt.
 Thread resolution still requires a live matching answer.
+
+## Top-level conversation snapshots
+
+Run `dk-workflows feedback conversation --repository github.com/OWNER/REPO --pr https://github.com/OWNER/REPO/pull/NUMBER --input request.json`.
+Set `snapshot` in that JSON object to the complete thread snapshot or its
+private `dk-pr-snapshot-v1` receipt. The PR number, URL, head, item count
+and compact UTF-8 item digest must agree. The command reads all top-level
+reviews and issue comments and checks the live head after each collection.
+It requires two consecutive matching collections in at most three attempts.
+
+Set `artifact` to true to receive a compact receipt and store the full snapshot
+under private operations storage outside the checkout. Receipts bind the
+subject, file size, content hash, counts and ordered source references.
+The snapshot records an observation and grants no reply or resolution rights.
