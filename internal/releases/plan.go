@@ -120,7 +120,7 @@ func (c Controller) versions(ctx context.Context) ([]string, error) {
 					tag = strings.TrimPrefix(tag, module)
 				}
 			}
-			if c.language() == "csharp" && !strings.HasPrefix(tag, "v") {
+			if (c.language() == "csharp" || c.language() == "java") && !strings.HasPrefix(tag, "v") {
 				tag = "v" + tag
 			}
 			names = append(names, tag)

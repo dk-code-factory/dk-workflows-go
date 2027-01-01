@@ -112,6 +112,9 @@ func (c Controller) Execute(ctx context.Context, r Request) (value.Map, error) {
 	if r.Repository != c.Gate.Repository() {
 		return nil, errors.New("release repository changed")
 	}
+	if r.Action == "verify" {
+		return c.verify(ctx, r)
+	}
 	if _, ok := pullAdapters[c.language()]; ok {
 		return c.pullAction(ctx, r)
 	}

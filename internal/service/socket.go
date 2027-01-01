@@ -67,7 +67,11 @@ func Call(ctx context.Context, path, action string, args value.Map) (value.Map, 
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	if err = conn.SetDeadline(time.Now().Add(35 * time.Second)); err != nil {
+	timeout := 35 * time.Second
+	if action == "release" {
+		timeout = 10*time.Minute + 5*time.Second
+	}
+	if err = conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return nil, err
 	}
 	if err = json.NewEncoder(conn).Encode(value.Map{"action": action, "args": args}); err != nil {
@@ -104,6 +108,14 @@ func (s *Server) serveOne(parent context.Context, conn net.Conn) {
 		if len(m) != 2 || value.Obj(m["args"]) == nil {
 			err = errors.New("invalid service request")
 		} else {
+			if m["action"] == "release" {
+				stop()
+				extended, end := context.WithTimeout(parent, 10*time.Minute)
+				defer end()
+				closeOnTimeout := context.AfterFunc(extended, func() { conn.Close() })
+				defer closeOnTimeout()
+				ctx = extended
+			}
 			reply, err = s.Handle(ctx, value.String(m["action"]), value.Obj(m["args"]))
 		}
 	}
