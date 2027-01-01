@@ -179,7 +179,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 	discovery := flags.Bool("discovery", false, "inspect an unselected instruction source as evidence only")
 	preferenceID := flags.String("preference-id", "", "saved preference identity")
 	operation := flags.String("operation", "", "private publication operation path")
-	if op == "instructions" {
+	if op == "instructions" || op == "commit" && (sub == "changes" || sub == "series") {
 		flags.StringVar(directory, "checkout", ".", "checkout directory")
 	}
 	var policyScope string

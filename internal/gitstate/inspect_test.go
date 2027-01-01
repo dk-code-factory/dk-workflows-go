@@ -154,3 +154,70 @@ func TestInspectChangesRejectsUnmerged(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInspectChangesSubmodule(t *testing.T) {
+	t.Parallel()
+	dir, git, write := inspectionFixture(t)
+	git("init", "-q", "-b", "main", "child")
+	child := func(args ...string) string { return git(append([]string{"-C", "child"}, args...)...) }
+	write("child/file", "first\n")
+	write("child/.gitattributes", "file filter=childOnly\n")
+	child("add", ".")
+	child("-c", "user.name=Fixture", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "child")
+	git("update-index", "--add", "--cacheinfo", "160000,"+child("rev-parse", "HEAD")+",child")
+	git("commit", "-qm", "base")
+	git("config", "diff.submodule", "diff")
+	child("config", "filter.childOnly.clean", "touch marker; cat")
+	child("config", "filter.childOnly.required", "true")
+	write("child/file", "dirty content\n")
+	nested := filepath.Join(dir, "nested")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	physical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := InspectChanges(t.Context(), nested)
+	if err != nil || result["checkout"] != physical || !slices.Contains(value.List(value.Clone(result["disabled_filter_drivers"])), any("childOnly")) || !strings.Contains(value.String(result["unstaged_patch"]), "-dirty") {
+		t.Fatal(result, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "child", "marker")); !os.IsNotExist(err) {
+		t.Fatal("child filter ran", err)
+	}
+}
+
+func TestInspectSeriesMergeHistory(t *testing.T) {
+	t.Parallel()
+	dir, git, write := inspectionFixture(t)
+	commit := func(path string) string {
+		write(path, path)
+		git("add", path)
+		git("commit", "-qm", path)
+		return git("rev-parse", "HEAD")
+	}
+	base := commit("base")
+	git("switch", "-qc", "side")
+	side := commit("side")
+	git("switch", "-q", "main")
+	main := commit("main")
+	git("merge", "-q", "--no-ff", "-m", "merge", "side")
+	result, err := InspectSeries(t.Context(), dir, base, "HEAD")
+	commits := value.List(result["commits"])
+	if err != nil || len(commits) != 3 || result["reviewed_tree"] != git("rev-parse", "HEAD^{tree}") {
+		t.Fatal(result, err)
+	}
+	merge := value.Obj(commits[2])
+	if !value.Equal(merge["parents"], []string{main, side}) || !value.Equal(merge["changed_paths"], []string{"main", "side"}) {
+		t.Fatal(merge)
+	}
+	git("switch", "--orphan", "other")
+	unrelated := commit("other")
+	if _, err := InspectSeries(t.Context(), dir, unrelated, main); err == nil {
+		t.Fatal("accepted unrelated histories")
+	}
+	write(".git/shallow", base+"\n")
+	if _, err := InspectSeries(t.Context(), dir, base, main); err == nil || !strings.Contains(err.Error(), "complete history") {
+		t.Fatal(err)
+	}
+}

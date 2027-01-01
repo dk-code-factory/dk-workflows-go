@@ -2381,17 +2381,18 @@
       "acceptanceTests": [
         "internal/gitstate.TestInspectChanges",
         "internal/gitstate.TestInspectChangesIgnoresRouting",
-        "internal/gitstate.TestInspectChangesRejectsUnmerged"
+        "internal/gitstate.TestInspectChangesRejectsUnmerged",
+        "internal/gitstate.TestInspectChangesSubmodule"
       ],
       "goImplementation": [
         "internal/gitstate/inspect.go"
       ],
-      "issue": 260,
+      "issue": 448,
       "kind": "entrypoint",
       "path": "scripts/commit_changes.py",
-      "scope": "Read-only stable candidate capture, filter isolation, unchanged index, conflicts and ambient routing. Invalid UTF-8 fails closed.",
+      "scope": "Read-only stable candidate capture including unborn HEAD, nested checkout and initialized submodule filter isolation, unchanged index, conflicts and ambient routing. Invalid UTF-8 fails closed.",
       "source_sha256": "bc17a8c03df26e7e77606eac17907ec52f1ee3cdbc36da43824846659f698c5c",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "inspect_changes",
         "main"
@@ -2421,18 +2422,19 @@
     {
       "acceptanceTests": [
         "internal/gitstate.TestSeriesPinsUTF8DespiteLogOutputEncoding",
-        "internal/gitstate.TestInspectSeries"
+        "internal/gitstate.TestInspectSeries",
+        "internal/gitstate.TestInspectSeriesMergeHistory"
       ],
       "goImplementation": [
         "internal/gitstate/series.go",
         "internal/gitstate/inspect.go"
       ],
-      "issue": 260,
+      "issue": 448,
       "kind": "entrypoint",
       "path": "scripts/commit_series.py",
-      "scope": "Pinned UTF-8 series, merge base, topological commit metadata, authors, committers and changed paths.",
+      "scope": "Pinned UTF-8 topological series, unique merge base, merge parents, authors, committers, tree and changed paths. Reject shallow and disconnected history. Invalid UTF-8 fails closed.",
       "source_sha256": "109a60b3d9a946572cae85828c2f3bdb84b52a9bcb010d4cdb5a39f0b9fc5497",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "inspect_series",
         "main"
