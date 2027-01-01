@@ -91,7 +91,7 @@ func TestPreferenceConflictReview(t *testing.T) {
 			if mode == "tampered" {
 				value.Obj(proposal["changes"])["remove"] = []any{"old"}
 			}
-			_, err = r.Engine.Config.CommitPreferences(t.Context(), r.Directory, r.Repository, store, proposal)
+			_, err = r.Engine.Config.CommitPreferences(t.Context(), req.ID, r.Directory, r.Repository, store, proposal)
 			if (err == nil) != (mode == "accepted") {
 				t.Fatal(err)
 			}

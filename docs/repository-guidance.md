@@ -113,3 +113,18 @@ reused records and `confirmation.removed` for deleted IDs. The Markdown
 is empty for a removal-only change. The full `records` array remains
 available for private catalog inspection. If verification fails, inspect
 the current revision and affected IDs before taking further action.
+
+### Recovering an interrupted preference write
+
+Keep the private configuration directory and workflow together. After a
+lost response, use the same command, checkout, request ID and unchanged
+input. The writer checks the workflow and current guidance again. It
+compares the current catalog with the original and expected digests
+recorded under `preference-requests` in the configuration directory.
+
+An unfinished write can proceed if the original catalog is still intact.
+If the expected catalog is already present, the command verifies it and
+returns `recovered: true` without replacing the catalog. A different
+catalog, a damaged receipt or a changed review blocks recovery. Inspect
+the saved records before preparing any new request. Keep the receipt
+even if a later edit supersedes the original result.

@@ -125,7 +125,7 @@ func ReviewedPreference(proposal, guidance value.Map, request string, replies []
 	return value.Merge(proposal, value.Map{"review": binding})
 }
 
-func (l Loader) CommitPreferences(ctx context.Context, dir, repo string, store preferences.Store, input value.Map) (value.Map, error) {
+func (l Loader) CommitPreferences(ctx context.Context, id, dir, repo string, store preferences.Store, input value.Map) (value.Map, error) {
 	if _, ok := input["review"]; !ok {
 		return nil, errors.New("reviewed preference proposal required")
 	}
@@ -135,7 +135,7 @@ func (l Loader) CommitPreferences(ctx context.Context, dir, repo string, store p
 	if len(review) != 4 || !value.Text(review["request"]) || !value.Text(review["assessment"]) || review["proposal"] != value.MustDigest(proposal) || sourceIdentity(store.Repository) != sourceIdentity(repo) {
 		return nil, errors.New("reviewed preference proposal changed")
 	}
-	return store.CommitChecked(ctx, proposal, func() error {
+	return store.CommitRequest(ctx, id, proposal, review, func() error {
 		live, err := l.preferenceGuidance(ctx, dir, repo)
 		if err != nil || review["guidance"] != live["fingerprint"] {
 			return errors.Join(err, errors.New("preference guidance changed, repeat review"))

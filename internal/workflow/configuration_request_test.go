@@ -722,7 +722,7 @@ func TestPreferenceRequestAcrossRestart(t *testing.T) {
 		if err := apply(id, f.directory, input, remove); err != nil {
 			t.Fatal(err)
 		}
-		if err := apply(id, f.directory, input, remove); err == nil || !strings.Contains(err.Error(), "stale") {
+		if err := apply(id, f.directory, input, remove); err != nil {
 			t.Fatal("replay", err)
 		}
 		_, err = store.Show("one")
