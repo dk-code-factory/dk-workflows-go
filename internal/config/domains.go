@@ -54,6 +54,9 @@ func (l Loader) domainPath(domain, scope string) (string, error) {
 		root, err := l.Locations.Path("policies")
 		return filepath.Join(root, "pr-partition", relative), err
 	}
+	if skillDomainEdit(domain) {
+		return l.ScopePath(scope)
+	}
 	if !slices.Contains(settingsDomains, domain) {
 		return "", errors.New("unsupported settings domain")
 	}
@@ -99,7 +102,7 @@ func validateDomain(domain, scope string, v any) error {
 		}
 	case "commit-policy":
 		return validatePolicy(v)
-	case "workflow":
+	case "workflow", "skill", "behavior":
 		if m == nil {
 			return errors.New("workflow requires a settings object")
 		}
@@ -253,6 +256,9 @@ func projectDomain(op value.Map, scope string, raw []byte) ([]byte, error) {
 
 func projectSettings(op value.Map, scope string, raw []byte, migrating bool) ([]byte, error) {
 	domain := value.String(op["domain"])
+	if skillDomainEdit(domain) {
+		return projectSkillDomain(op, raw)
+	}
 	if domain == "pr-partition" {
 		return projectPartition(op, scope, raw)
 	}

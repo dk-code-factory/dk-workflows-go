@@ -369,7 +369,10 @@
         "internal/config.TestUpgradeInstructionPolicyRecovery",
         "internal/config.TestInstructionProposalFreshness",
         "internal/config.TestUpgradeScopedPreferences",
-        "internal/config.TestPreferenceBatchScopeAndRevision"
+        "internal/config.TestPreferenceBatchScopeAndRevision",
+        "internal/config.TestSkillDomainBatch",
+        "internal/config.TestSkillDomainUpgrade",
+        "internal/config.TestSkillDomainAlias"
       ],
       "goImplementation": [
         "internal/config/proposal.go",
@@ -379,14 +382,17 @@
         "internal/config/ci_exceptions.go",
         "internal/config/partition.go",
         "internal/config/instruction_batch.go",
-        "internal/config/preference_batch.go"
+        "internal/config/preference_batch.go",
+        "internal/config/skill_batch.go",
+        "internal/config/configuration_review.go",
+        "internal/config/workflow_changes.go"
       ],
-      "issue": 255,
+      "issue": 644,
       "kind": "runtime",
       "path": "runtime/config_adapters.py",
-      "scope": "Scoped user and repository settings for workflow, rules, drafting, completion, commit policy, PR size and CI exceptions with checked recovery. PR-scoped partition decisions preserve prior declines. Repository instruction selections support set and reset. Upgrade proposals support scoped preference commits.",
+      "scope": "Typed workflow, skill option replacement and reset, role updates, PR settings, instructions and scoped preferences. Shared destination validation, operation projections, sparse workflow history, current context checks and replay with retained aliases.",
       "source_sha256": "cdef68f802b3bfa38e28edb59bb6c119eb8f8938d33fe8cefbfe68f3b3bdd612",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "normalize",
         "chain",

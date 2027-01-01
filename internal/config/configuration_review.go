@@ -114,8 +114,20 @@ func describeDecisions(a Admission, before []any, includeOperation bool) ([]any,
 		if domain == "pr-partition" {
 			owner = a.Batch.PR
 		}
-		if domain == "workflow" && op["action"] == "set" {
-			for _, raw := range value.List(op["changes"]) {
+		if skillDomainEdit(domain) || domain == "workflow" && op["action"] == "set" {
+			changes := value.List(op["changes"])
+			if skillDomainEdit(domain) {
+				domain = "workflow"
+				changes = value.List(value.Obj(before[i])["changes"])
+				if changes == nil {
+					var err error
+					changes, err = skillChanges(op, value.Obj(value.Obj(before[i])["value"]))
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
+			for _, raw := range changes {
 				change := value.Obj(raw)
 				left, had := change["before"]
 				right, has := change["after"]

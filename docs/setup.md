@@ -571,3 +571,12 @@ snapshot or request clarification. A proposed write, unavailable provider
 or change to the selected settings blocks completion. Ask a clarified
 question in a new invocation. The provider's own runtime may retain its
 normal execution logs.
+
+A reviewed batch or layout translation may include `skill` and `behavior`
+operations after inspecting the workflow store. Use the installed skill
+identifier in `skill`. A `skill` set replaces the complete local options
+object. A `behavior` set also needs a shipped `role` and updates only the
+supplied `override` and `append` fields. Reset omits `value` and restores
+inheritance for that skill's options or the selected role. Each scope has
+one shared workflow file, so combine edits targeting that file before
+submission. The journal records only changed workflow fields.
