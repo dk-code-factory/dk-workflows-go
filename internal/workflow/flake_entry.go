@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/decisions"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/tasks"
@@ -36,16 +37,17 @@ func (r *Runtime) flakeEvidence(ctx context.Context, request Request) (Outcome, 
 	if mode == "status" {
 		return r.flakeStatus(request, store, raw)
 	}
-	call, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	switch mode {
-	case "inspect":
-		return r.inspectFlakeEvidence(call, request)
-	case "discover":
-		return r.discoverFlakeEvidence(call, request, store, raw)
-	default:
-		return Outcome{}, errors.New("flake mode must be status, inspect or discover")
-	}
+	return ci.Classify(ctx, time.Minute, nil, func(call context.Context) (Outcome, error) {
+		reader := r.evidenceReader()
+		switch mode {
+		case "inspect":
+			return reader.inspectFlakeEvidence(call, request)
+		case "discover":
+			return reader.discoverFlakeEvidence(call, request, store, raw)
+		default:
+			return Outcome{}, errors.New("flake mode must be status, inspect or discover")
+		}
+	})
 }
 
 func (r *Runtime) flakeStatus(request Request, store *decisions.Store, raw value.Map) (Outcome, error) {
@@ -173,6 +175,9 @@ func (r *Runtime) discoverFlakeEvidence(ctx context.Context, request Request, st
 	atLimit := func() bool { return len(discovered)+len(unresolved) >= 32 }
 discovery:
 	for _, n := range numbers {
+		if err := ctx.Err(); err != nil {
+			return Outcome{}, err
+		}
 		if atLimit() {
 			break
 		}
@@ -192,6 +197,9 @@ discovery:
 			if err != nil {
 				unresolved = append(unresolved, value.Map{"issue": n, "test": d.Test, "reason": err.Error()})
 				continue
+			}
+			if err := ci.Phase(ctx, "save flake evidence"); err != nil {
+				return Outcome{}, err
 			}
 			record, err := c.persist(ctx, store, selectedPR, d, proof, issue.data, window)
 			switch {

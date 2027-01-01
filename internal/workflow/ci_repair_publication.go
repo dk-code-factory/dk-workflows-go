@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dk-code-factory/dk-workflows-go/internal/ci"
 	"github.com/dk-code-factory/dk-workflows-go/internal/config"
 	"github.com/dk-code-factory/dk-workflows-go/internal/github"
 	"github.com/dk-code-factory/dk-workflows-go/internal/gitstate"
@@ -62,36 +63,22 @@ func (p *ciRepairPublisher) Check(ctx context.Context, operation value.Map, afte
 		}
 	}
 	if req["kind"] == "ci-rerun" {
-		if !after && a["flake_rerun_proof"] != nil {
-			call, cancel := context.WithTimeout(ctx, 45*time.Second)
-			defer cancel()
-			snapshot, err := github.RoundSnapshot(call, r.API, pin.Pull)
+		if !after {
+			timeout := time.Minute
+			if a["flake_rerun_proof"] != nil {
+				timeout = 45 * time.Second
+			}
+			_, err := ci.Classify(ctx, timeout, nil, func(call context.Context) (bool, error) {
+				reader := r.evidenceReader()
+				if err := reader.checkRerunEvidence(call, pin, a); err != nil {
+					return false, err
+				}
+				return true, requireCIRerunAttempt(call, reader.API, pin.Pull, a, false)
+			})
 			if err != nil {
 				return err
 			}
-			verified, err := r.verifyRoundFlakes(call, pin.Pull, snapshot)
-			if err != nil || verified["result"] != "known_flakes" || !value.Equal(verified["flake_rerun_proof"], a["flake_rerun_proof"]) {
-				return errors.Join(err, errors.New("flake rerun evidence changed or is unavailable"))
-			}
-			fresh, err := github.RoundSnapshot(call, r.API, pin.Pull)
-			if err != nil || !sameFlakeRound(snapshot, fresh) {
-				return errors.Join(err, errors.New("flake rerun attempt changed while checking proof"))
-			}
-		}
-		if !after && a["flake_rerun_proof"] == nil {
-			proof := value.Obj(a["infrastructure"])
-			call, cancel := context.WithTimeout(ctx, 60*time.Second)
-			defer cancel()
-			snapshot, err := github.RoundSnapshot(call, r.API, pin.Pull)
-			if err != nil {
-				return err
-			}
-			evidence, err := r.diagnosisEvidence(call, pin.Pull, snapshot, value.Bool(proof["tails"]))
-			if err != nil || !value.Text(proof["diagnosis"]) || evidence["changes"] == nil || proof["capture"] != value.MustDigest(evidence) {
-				return errors.Join(err, errors.New("infrastructure rerun evidence changed or unavailable"))
-			}
-		}
-		if err := requireCIRerunAttempt(ctx, r.API, pin.Pull, a, after); err != nil {
+		} else if err := requireCIRerunAttempt(ctx, r.API, pin.Pull, a, true); err != nil {
 			return err
 		}
 		candidate := p.request
@@ -433,4 +420,28 @@ func (r *Runtime) deferCIRepairRouting(ctx context.Context, request Request) (bo
 		}
 	}
 	return false, nil
+}
+
+func (r *Runtime) checkRerunEvidence(call context.Context, pin github.LifecyclePin, a value.Map) error {
+	snapshot, err := github.RoundSnapshot(call, r.API, pin.Pull)
+	if err != nil {
+		return err
+	}
+	if a["flake_rerun_proof"] != nil {
+		verified, err := r.verifyRoundFlakes(call, pin.Pull, snapshot)
+		if err != nil || verified["result"] != "known_flakes" || !value.Equal(verified["flake_rerun_proof"], a["flake_rerun_proof"]) {
+			return errors.Join(err, errors.New("flake rerun evidence changed or is unavailable"))
+		}
+		fresh, err := github.RoundSnapshot(call, r.API, pin.Pull)
+		if err != nil || !sameFlakeRound(snapshot, fresh) {
+			return errors.Join(err, errors.New("flake rerun attempt changed while checking proof"))
+		}
+	} else {
+		proof := value.Obj(a["infrastructure"])
+		evidence, err := r.diagnosisEvidence(call, pin.Pull, snapshot, value.Bool(proof["tails"]))
+		if err != nil || !value.Text(proof["diagnosis"]) || evidence["changes"] == nil || proof["capture"] != value.MustDigest(evidence) {
+			return errors.Join(err, errors.New("infrastructure rerun evidence changed or unavailable"))
+		}
+	}
+	return nil
 }

@@ -44,8 +44,8 @@ func FlakeStepTests(log []byte, step string) ([]NamedTest, error) {
 
 // FlakeGoArtifactTests parses an isolated machine stream authenticated by a
 // GitHub artifact and its run, attempt, job, command and stream manifest.
-func FlakeGoArtifactTests(log []byte, step string) ([]NamedTest, error) {
-	return parseFlakeGoTests(context.Background(), log, step, false, false)
+func FlakeGoArtifactTests(ctx context.Context, log []byte, step string) ([]NamedTest, error) {
+	return parseFlakeGoTests(ctx, log, step, false, false)
 }
 
 func ParseActionsLogLine(line string) string {

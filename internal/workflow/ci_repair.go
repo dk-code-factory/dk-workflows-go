@@ -517,9 +517,9 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		request.commitImplementation = native
 	} else {
 		diagnosisContract := value.String(record["diagnosis_output"])
-		call, cancel := context.WithTimeout(ctx, 60*time.Second)
-		evidence, e := r.diagnosisEvidence(call, pin.Pull, snapshot, diagnosisContract != "")
-		cancel()
+		evidence, e := ci.Classify(ctx, time.Minute, nil, func(call context.Context) (value.Map, error) {
+			return r.evidenceReader().diagnosisEvidence(call, pin.Pull, snapshot, diagnosisContract != "")
+		})
 		if e != nil {
 			return e
 		}
@@ -570,9 +570,9 @@ func (r *Runtime) repairCIFailure(ctx context.Context, request Request, pin gith
 		var patch *remoteFormatPatch
 		for _, raw := range value.List(diagnosis.Report["diagnoses"]) {
 			if value.Obj(raw)["kind"] == "format" {
-				call, cancel = context.WithTimeout(ctx, 60*time.Second)
-				patch, e = r.remoteFormatting(call, evidence)
-				cancel()
+				patch, e = ci.Classify(ctx, time.Minute, nil, func(call context.Context) (*remoteFormatPatch, error) {
+					return r.evidenceReader().remoteFormatting(call, evidence)
+				})
 				if e != nil {
 					return e
 				}

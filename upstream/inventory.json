@@ -1001,17 +1001,24 @@
     },
     {
       "acceptanceTests": [
-        "internal/ci.TestRetainedDeadlineAndSinglePendingExtension"
+        "internal/ci.TestRetainedDeadlineAndSinglePendingExtension",
+        "internal/ci.TestClassificationDeadline",
+        "internal/workflow.TestLiveCIExceptions",
+        "internal/workflow.TestCIRerunRejectsChangedEvidence"
       ],
       "goImplementation": [
-        "internal/ci/observation.go"
+        "internal/ci/observation.go",
+        "internal/ci/deadline.go",
+        "internal/workflow/handlers.go",
+        "internal/workflow/ci_repair_publication.go",
+        "internal/workflow/flake_shards.go"
       ],
-      "issue": 263,
+      "issue": 406,
       "kind": "runtime",
       "path": "runtime/shared/ci_deadline.py",
-      "scope": "Retained timeout budget with a single pending extension.",
+      "scope": "Single monotonic classification deadline across GitHub calls, streams, local report parsing, policy and revalidation. Phase progress, caller cancellation and late-result rejection are independent of retained polling time.",
       "source_sha256": "a67a89a01ebadcb908318fefa3f236fa26fb02193ae4a8a147f99545d6eae5cc",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "check_budget",
         "ClassificationTimeout",

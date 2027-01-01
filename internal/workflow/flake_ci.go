@@ -17,6 +17,12 @@ import (
 const ciFlakesSkill = "dk-workflows:dk-ci-flakes"
 const flakeMaxJobReads = 24
 
+// Keep the original API on the runtime used for publication.
+func (r Runtime) evidenceReader() *Runtime {
+	r.API = ci.EvidenceAPI(r.API)
+	return &r
+}
+
 func (r *Runtime) observeRoundFlakes(ctx context.Context, request Request, pin github.LifecyclePin, snapshot value.Map) (value.Map, error) {
 	exceptions, err := r.Engine.Config.CIExceptions(r.Repository)
 	if err != nil {
@@ -170,6 +176,9 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 	evidence, entries, receipts := []any{}, []any{}, []any{}
 	unresolved := []any{}
 	for _, check := range jobs {
+		if err := ci.Phase(ctx, "failed job"); err != nil {
+			return nil, err
+		}
 		candidate := func(workflow string) bool {
 			return slices.ContainsFunc(value.List(exceptions["entries"]), func(raw any) bool {
 				m := value.Obj(raw)
@@ -204,6 +213,9 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 			}
 			tests := []any{}
 			for _, test := range report {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				if test.Outcome != "fail" {
 					continue
 				}
@@ -232,6 +244,9 @@ func (r *Runtime) classifyRound(ctx context.Context, p github.Pull, snapshot, ex
 	}
 	if len(evidence) == 0 {
 		return nil, nil
+	}
+	if err := ci.Phase(ctx, "failure policy"); err != nil {
+		return nil, err
 	}
 	decision := ci.Evaluate(snapshot, value.Map{"repo": r.Repository, "head": p.Head, "checks": evidence},
 		value.Map{"checked_at": checkedAt, "entries": entries}, r.Repository, exceptions)
