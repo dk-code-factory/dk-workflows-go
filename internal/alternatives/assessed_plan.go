@@ -50,6 +50,10 @@ func assessedDependencies(step Step, refs value.Map) value.Map {
 }
 
 func assessedPlan(ctx context.Context, owner, consumer string, stages value.Map) (value.Map, error) {
+	return assessedPlanWithEvidence(ctx, owner, consumer, stages, nil)
+}
+
+func assessedPlanWithEvidence(ctx context.Context, owner, consumer string, stages value.Map, consumed *[]any) (value.Map, error) {
 	gate := Gate{HasPR: true, Fix: consumer == fixOwner, Records: map[string]Record{}, UserChoices: map[string]value.Map{}, selectionPolicies: map[string]value.Map{}}
 	refs, files := value.Map{}, value.Map{}
 	evidence := []any{}
@@ -112,6 +116,9 @@ func assessedPlan(ctx context.Context, owner, consumer string, stages value.Map)
 			scores = append(scores, value.Map{"id": option["id"], "total": option["total"], "feasible": option["feasible"], "material_doubts": option["material_doubts"]})
 		}
 		reply["weights"], reply["scores"] = result["weights"], scores
+	}
+	if consumed != nil {
+		*consumed = evidence
 	}
 	if step.ReleaseReviewers {
 		reply["governing_evidence"] = evidence

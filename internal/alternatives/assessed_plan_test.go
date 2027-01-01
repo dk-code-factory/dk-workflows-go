@@ -5,6 +5,7 @@ import (
 	"github.com/dk-code-factory/dk-workflows-go/internal/value"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -71,6 +72,16 @@ func TestAssessedPlan(t *testing.T) {
 	if len(value.List(expect("planned")["governing_evidence"])) != 6 {
 		t.Fatal("missing governing records")
 	}
+	alignment := value.Obj(value.Obj(stages["alignment"])["record"])
+	alignmentReport := value.Obj(alignment["report"])
+	alignmentReport["alignment"], alignmentReport["required_changes"] = "mismatch", "fix mismatch"
+	value.Obj(alignment["commits"])["head"] = strings.Repeat("a", 40)
+	verify := add("verification", value.Map{"disposition": "confirmed", "reason": "checked", "required_changes": "fix mismatch"})
+	value.Obj(value.Obj(verify["record"])["commits"])["head"] = strings.Repeat("a", 40)
+	checkRejection(t, stages, true, 7)
+	delete(stages, "verification")
+	alignmentReport["alignment"] = "aligned"
+	delete(alignmentReport, "required_changes")
 	pins := value.Obj(value.Obj(selection["record"])["commits"])
 	pins["target"] = "different"
 	expect("recovery_required")

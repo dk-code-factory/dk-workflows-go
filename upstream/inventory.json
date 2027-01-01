@@ -137,7 +137,8 @@
         "internal/alternatives.TestAssessedPlan",
         "internal/tasks.TestAssessedIdentity",
         "internal/alternatives.TestGatePreservesSettledChoicesAcrossSelectionModes",
-        "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart"
+        "internal/workflow.TestIssueAlternativesControllerVerifiedPrerequisiteAndRestart",
+        "internal/alternatives.TestReconcileRejection"
       ],
       "goImplementation": [
         "internal/alternatives/assessment.go",
@@ -147,12 +148,13 @@
         "internal/tasks/assessed_definition.go",
         "internal/alternatives/controller.go",
         "internal/workflow/develop.go",
-        "internal/plugin/develop.go"
+        "internal/plugin/develop.go",
+        "internal/alternatives/rejection.go"
       ],
-      "issue": 257,
+      "issue": 510,
       "kind": "runtime",
       "path": "runtime/assessment_alternatives.py",
-      "scope": "Deterministic validation and next-stage gate with managed native purpose, comparison, selection and scoped human answers in pre-PR development. Read-only PR decision plans check historical dependencies and pinned targets. Managed PR stages validate prerequisites, native reports and checklists. Direct comparison requests preserve shared purpose. Review and fix tasks consume initial governing evidence. Inventory-only refresh retains unchanged decisions and original comparisons.",
+      "scope": "Managed assessment, inventory, scoped comparisons, selections and answers, interactions, alignment and verification validate historical dependencies and targets. Review and fix consume initial design evidence. Inventory refresh preserves unchanged decisions. Verified review operations reconcile live rejections, requiring current alignment for explicit requests. Standalone manual planning still needs live alignment checks.",
       "source_sha256": "fb2ad5b3bc18f1e6b52bb0a704258c9ec18b5ef275339c2071f8bb9eea064c0d",
       "status": "partial",
       "symbols": [
