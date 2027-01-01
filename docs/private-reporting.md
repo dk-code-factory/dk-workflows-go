@@ -77,7 +77,9 @@ single JSON diagnostic on standard error and suppresses progress there.
 Standard output retains the command's normal result format. Keep both streams
 private. Diagnostic actions can include selected file paths and run identifiers.
 
-A preparation error precedes remote dispatch. An unknown outcome requires
+A preparation error precedes dispatch of that request. If the journal reports
+an earlier pending operation, the diagnostic retains its path and unknown
+outcome even during preparation. An unknown outcome requires
 inspection of the original operation before any retry. For pending publications,
 the recovery report can include an argument array for read-only reconciliation.
 Managed operations retain the original workflow's permission checks.

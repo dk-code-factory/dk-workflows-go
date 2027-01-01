@@ -47,6 +47,15 @@ func (d *Diagnostic) Error() string {
 	}
 	return fmt.Sprintf("%s: %s", d.Code, d.Operation)
 }
+func (d *Diagnostic) RecoveryCondition() (string, string) {
+	switch d.Code {
+	case "publication_uncertain", "publication_not_ready", "fresh_preparation_required", "publication_not_dispatched", "artifact_storage":
+		return d.Code, d.Operation
+	default:
+		return "unclassified_failure", d.Operation
+	}
+}
+
 func (d *Diagnostic) Unwrap() error { return d.Err }
 func New(loc storage.Locations, checkout string) (Journal, error) {
 	root, e := loc.Path("operations")
