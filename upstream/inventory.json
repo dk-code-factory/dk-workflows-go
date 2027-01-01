@@ -3031,13 +3031,14 @@
         "internal/workflow/feedback_finalizers.go",
         "internal/workflow/sdk_worker.go",
         "internal/workflow/implementation_effects.go",
-        "internal/workflow/fix_cycles.go"
+        "internal/workflow/fix_cycles.go",
+        "internal/workflow/prose_history.go"
       ],
-      "issue": 610,
-      "scope": "Managed task full/delta handoffs, scoped native patches, independently verified edits and no-ops, authorized commit and publication with recovery after push. Later changes still require managed delta selection.",
+      "issue": 612,
+      "scope": "Managed full and delta candidates with scoped patch delivery, independently verified edits and no-ops, committed file checks, limited reference reporting, original finalizer proof and push recovery. Native providers assess prose meaning and authoritative references.",
       "skill": "dk-workflows:dk-asd-ste100",
       "source_sha256": "b811d3d5deb925c92ab71409a12a15e29f2045c9043df9d3d76fd9fddfa59f0b",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [
@@ -3290,13 +3291,14 @@
         "internal/workflow/feedback_finalizers.go",
         "internal/workflow/sdk_worker.go",
         "internal/workflow/implementation_effects.go",
-        "internal/workflow/fix_cycles.go"
+        "internal/workflow/fix_cycles.go",
+        "internal/workflow/prose_history.go"
       ],
-      "issue": 610,
-      "scope": "Managed task full/delta handoffs, scoped native patches, independently verified edits and no-ops, authorized commit and publication with recovery after push. Later changes still require managed delta selection.",
+      "issue": 612,
+      "scope": "Managed full and delta candidates with scoped patch delivery, independently verified edits and no-ops, committed file checks, limited reference reporting, original finalizer proof and push recovery. Native providers assess prose meaning and authoritative references.",
       "skill": "dk-workflows:dk-plain-english",
       "source_sha256": "5123a5179f547aca1a922affcc1e46a1ced6ca3d3fd83cfdbaddd97484ca8869",
-      "status": "partial"
+      "status": "verified"
     },
     {
       "acceptanceTests": [

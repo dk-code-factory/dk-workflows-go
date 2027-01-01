@@ -128,6 +128,40 @@ func TestFeedbackFinalizersProseNoOp(t *testing.T) {
 	if in["prose_candidate"] == nil || !value.Equal(in["prose_candidate"], verified["prose_candidate"]) {
 		t.Fatal("missing independent candidate verification")
 	}
+	r := f.x.f.last
+	control := r.Engine.Lifecycle
+	id := strings.TrimSuffix(root, "/work")
+	var row value.Map
+	if err := control.InspectPolicies(t.Context(), func(m value.Map) error { row = value.Obj(value.Obj(m["tasks"])[id]); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := control.Outcome(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accepted Outcome
+	if err := decodeOutcome(raw, &accepted); err != nil {
+		t.Fatal(err)
+	}
+	history := accepted.Report
+	c := value.Obj(history["prose_candidate"])
+	pin := github.Pull{URL: value.String(c["pr"]), Base: value.String(c["base"]), BaseTip: value.String(c["target"]), Head: strings.Repeat("b", 40)}
+	governing := value.String(c["governing"])
+	if governing == "" {
+		t.Fatal("missing governing digest")
+	}
+	baseline, previous, err := r.proseBaseline(t.Context(), id, governing, pin, history)
+	if err != nil || baseline != c["head"] || previous == "" {
+		t.Fatal("delta", err, baseline, previous)
+	}
+	baseline, previous, err = r.proseBaseline(t.Context(), id, "changed", pin, history)
+	if err != nil || baseline != pin.Base || previous != "" {
+		t.Fatal("full", err, baseline)
+	}
+	value.Obj(history["prose_cleanup"])["output"] = pin.Head
+	if _, _, err := r.proseBaseline(t.Context(), id, governing, pin, history); err == nil {
+		t.Fatal("damaged output accepted")
+	}
 }
 
 func TestFeedbackFinalizersProseEdit(t *testing.T) {

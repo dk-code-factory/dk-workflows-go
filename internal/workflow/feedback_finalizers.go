@@ -475,7 +475,7 @@ func (r *Runtime) selectedFinalizer(ctx context.Context, request Request) (Outco
 		if err != nil {
 			return Outcome{ID: request.ID}, err
 		}
-		if prior, found, err := r.committedProse(ctx, request, pin.Pull); err != nil || found {
+		if prior, found, err := r.committedProse(ctx, request, child, pin.Pull); err != nil || found {
 			return prior, err
 		}
 		if err = r.bindProseFinalizer(ctx, &child, pin.Pull); err != nil {
