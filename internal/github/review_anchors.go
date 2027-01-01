@@ -185,6 +185,9 @@ func reportHead(p Pull, r reviewRevision, pushes []value.Map) (string, string, s
 	if !ok || footer == nil || len(all) == 0 || !comments[footer[0]+strings.Index(r.body[footer[0]:], "<!--")] {
 		return "", "", ""
 	}
+	if _, outside, valid := findingCode(r.body[:footer[0]]); !valid || uncertainCode.MatchString(outside) {
+		return "", "", ""
+	}
 	url, sha := all[0][1], all[0][2]
 	for _, m := range all {
 		if m[2] != sha {
@@ -195,7 +198,13 @@ func reportHead(p Pull, r reviewRevision, pushes []value.Map) (string, string, s
 	var push string
 	for _, event := range pushes {
 		at, err := reviewTime(event["createdAt"])
-		if value.Obj(event["afterCommit"])["oid"] == sha && err == nil && !at.After(r.at) && at.After(latest) {
+		if value.Obj(event["afterCommit"])["oid"] != sha {
+			continue
+		}
+		if err != nil {
+			return "", "", ""
+		}
+		if !at.After(r.at) && at.After(latest) {
 			latest, push = at, value.String(event["id"])
 		}
 	}

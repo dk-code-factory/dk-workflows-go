@@ -117,3 +117,49 @@ func TestReviewAnchors(t *testing.T) {
 		t.Error("accepted duplicate thread comments")
 	}
 }
+
+func TestFindingCodeBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, code := range []string{
+		"\n````md\n```\n</details> x  y\n```\n````\n",
+		"\n> ~~~~~\n> x  y </details>\n> ~~~~~\n",
+		"inline ````x  y `` </details>````",
+		"inline ``x  y ` </details>``",
+		"<PRE title='>'>x  y </details></PRE>",
+	} {
+		body := reportTitle + strings.Replace(reportBlock, "`x + y`", code, 1)
+		before, ok := qodoFindings(body)
+		after, valid := qodoFindings(strings.Replace(body, "Check bounds", "Check   **bounds**", 1))
+		changed, _ := qodoFindings(strings.Replace(body, "x  y", "x y", 1))
+		key := "qodo:" + findingKey
+		if !ok || !valid || before[key] == "" || before[key] != after[key] || changed[key] == before[key] {
+			t.Errorf("incorrect code classification for %q", code)
+		}
+	}
+	for _, bad := range []string{"\n````go\nx\n```\n", "\n~~~~\nx\n~~~~~\n", "inline ``x```", "</details bogus>", "<code>"} {
+		if ids, ok := qodoFindings(reportTitle + reportBlock + bad); ok || len(ids) != 1 {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestFindingArrivalEvidence(t *testing.T) {
+	t.Parallel()
+	p := Pull{Host: "github.com", Repository: "o/r"}
+	sha := strings.Repeat("f", 40)
+	at := time.Now().UTC()
+	event := value.Map{"afterCommit": value.Map{"oid": sha}, "id": "event", "createdAt": at.Format(time.RFC3339Nano)}
+	footer := "<!-- https://github.com/o/r/commit/" + sha + " -->"
+	for _, prefix := range []string{"````\n", "~~~\n", "<code>", "<blockquote>", "inline `\n"} {
+		if got, _, _ := reportHead(p, reviewRevision{"rev", prefix + footer, at}, []value.Map{event}); got != "" {
+			t.Error(prefix)
+		}
+	}
+	r := reviewRevision{"rev", "````\n" + footer + "\n````\n" + footer, at}
+	if got, _, _ := reportHead(p, r, []value.Map{event}); got != sha {
+		t.Fatal(got)
+	}
+	if got, _, _ := reportHead(p, r, []value.Map{event, {"afterCommit": value.Map{"oid": sha}, "id": "unknown"}}); got != "" {
+		t.Error("accepted ambiguous push history")
+	}
+}
