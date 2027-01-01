@@ -768,3 +768,39 @@ func commitOwnedFiles(ctx context.Context, directory string, before WorkspaceSna
 	}
 	return files, nil
 }
+
+// ChangedSources reads only owned regular postimages whose contents changed
+// relative to the candidate's original commit. Mode changes alone do not count.
+func ChangedSources(ctx context.Context, dir string, before WorkspaceSnapshot, paths []string, visit func(string, []byte)) error {
+	tree, err := integrationTree(ctx, dir, before.Head)
+	if err != nil {
+		return err
+	}
+	for _, name := range paths {
+		if !safeWorkspacePath(name) {
+			return errors.New("invalid candidate path")
+		}
+		state := before.Files[name]
+		if state.Kind != "file" {
+			continue
+		}
+		old, err := integrationFileState(ctx, dir, tree[name])
+		if err != nil {
+			return err
+		}
+		if old.Hash == state.Hash {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		actual, err := filepath.EvalSymlinks(path)
+		if err != nil || actual != path {
+			return errors.New("ambiguous candidate source")
+		}
+		data, _, err := storage.ReadRegular(path, 8<<20)
+		if err != nil || value.Hash(data) != state.Hash {
+			return errors.New("candidate source changed since review")
+		}
+		visit(name, data)
+	}
+	return nil
+}
