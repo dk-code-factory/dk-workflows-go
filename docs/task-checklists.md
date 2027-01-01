@@ -547,3 +547,14 @@ Only exact bundled resource and instruction paths under that directory
 are translated. Omit the root to convert contract names alone. The command
 does not load those files or change the task store. Ordinary preparation
 still verifies the selected resources and current governing inputs.
+
+### Checking a previously posted rejection
+
+Use `task legacy-alternatives-plan --skill dk-workflows:dk-pr-review`
+with `--repository`, `--pr` and `--operation` pointing to the verified
+review journal file. This reads the original independent verification,
+the current PR head and the submitted review. The review must request
+exactly the verified changes without inline comments. A rejection on
+the same head stops ordinary review. After a new head arrives the
+evidence serves as historical design context and ordinary review remains
+due. This command cannot publish a review.
