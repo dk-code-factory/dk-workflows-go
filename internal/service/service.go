@@ -207,6 +207,11 @@ func (s *Server) resolveAdmission(ctx context.Context, sub submission, trigger *
 
 func (s *Server) Handle(ctx context.Context, action string, args value.Map) (value.Map, error) {
 	switch action {
+	case "capabilities":
+		if len(args) != 0 {
+			return nil, errors.New("unexpected capability options")
+		}
+		return s.capabilities(ctx)
 	case "report":
 		if len(args) != 0 {
 			return nil, errors.New("unexpected report options")
