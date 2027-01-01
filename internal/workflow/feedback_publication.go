@@ -428,7 +428,11 @@ func (r *Runtime) feedbackAnswer(proof value.Map) (value.Map, error) {
 	if err != nil {
 		return nil, err
 	}
-	return value.Map{"feedback": item, "body": body, "source": source, "proof": proof, "resolve_thread": value.Obj(inputs["feedback_policy"])["resolve_thread"]}, nil
+	resolve, err := feedbackResolution(value.Obj(inputs["feedback_policy"]), item, report)
+	if err != nil {
+		return nil, err
+	}
+	return value.Map{"feedback": item, "body": body, "source": source, "proof": proof, "resolve_thread": resolve}, nil
 }
 
 func (r *Runtime) feedbackPayloadMatchesProof(approved value.Map) error {
@@ -461,7 +465,11 @@ func feedbackPayloadMatches(approved, original, report value.Map) error {
 		if item == nil || item["id"] != approved["feedback_identity"] || item["kind"] != kind || !value.Equal(item["parent"], approved["parent"]) || !value.Equal(item["path"], approved["path"]) {
 			return errors.New("publication target differs from the original verified feedback source")
 		}
-		if approved["kind"] == "resolve-thread" && (!feedbackThreadTarget(approved) || item["thread"] != approved["thread"] || value.Obj(inputs["feedback_policy"])["resolve_thread"] != true) {
+		resolve, err := feedbackResolution(value.Obj(inputs["feedback_policy"]), item, report)
+		if err != nil {
+			return err
+		}
+		if approved["kind"] == "resolve-thread" && (!feedbackThreadTarget(approved) || item["thread"] != approved["thread"] || !resolve) {
 			return errors.New("thread resolution lacks the selected original verified thread authority")
 		}
 	}

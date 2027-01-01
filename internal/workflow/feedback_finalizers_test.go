@@ -172,7 +172,16 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 				report["disposition"] = "actionable"
 				report["findings"] = []any{value.Map{"path": "first.go", "description": "Return two: " + value.String(item["id"])}}
 			} else {
-				report["disposition"], report["answer"] = "answered", "> "+strings.TrimSuffix(value.String(item["body"]), " Additional context.")+"\n\nAddressed: "+value.String(item["id"])
+				excerpt := strings.TrimSuffix(value.String(item["body"]), " Additional context.")
+				if item["kind"] == "reply-inline" {
+					author, peer, mixed := strings.Cut(excerpt, " @peer ")
+					report["requests"] = []any{value.Map{"participant": "author", "excerpt": author, "reason": "Author owns implementation."}}
+					if mixed {
+						report["requests"] = append(value.List(report["requests"]), value.Map{"participant": "peer", "excerpt": peer, "reason": "Directed to peer."})
+					}
+					excerpt = author
+				}
+				report["disposition"], report["answer"] = "answered", "> "+excerpt+"\n\nAddressed: "+value.String(item["id"])
 			}
 		} else if inputs["commit_series"] != nil {
 			report["series_digest"] = inputs["series_digest"]
@@ -732,5 +741,28 @@ func TestFeedbackFinalizersSeparateSiblingReplies(t *testing.T) {
 	}
 	if !seen[301] || !seen[302] {
 		t.Fatal(seen)
+	}
+}
+
+func TestFeedbackFinalizersMixedParticipants(t *testing.T) {
+	if runParallelComponentProcess(t) {
+		return
+	}
+	f := newFeedbackFixture(t)
+	f.startWithCorrectSource()
+	f.selectReplyOnly()
+	f.comments, f.reviews = []any{}, []any{}
+	options := value.Obj(value.Obj(value.Obj(f.x.f.iterationOptions["routes"])["own_pr"])["options"])
+	options["finalizers"] = value.List(options["finalizers"])[2:]
+	value.Obj(f.inline[0])["body"] = "Tests added? @peer Can you check packaging?"
+	status, err := f.x.f.run(nil)
+	if err != nil || iterationReport(status)["iteration_complete"] != true || f.replies != 1 || f.resolutions != 0 {
+		t.Fatal(status["error"], err, f.replies, f.resolutions)
+	}
+	for _, op := range feedbackJournal(t, f) {
+		a := value.Obj(value.Obj(op["request"])["approved"])
+		if a["kind"] == "resolve-thread" || strings.Contains(value.String(a["body"]), "packaging") {
+			t.Fatal(a)
+		}
 	}
 }
