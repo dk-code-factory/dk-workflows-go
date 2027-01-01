@@ -161,3 +161,120 @@ func TestApproverHandoff(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedApprovers(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"default", "disabled", "custom", "empty", "missing", "duplicate", "ineligible", "receipt", "drift", "assignment", "wrong-pr", "bad-options"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			loc := storage.Locations{Home: t.TempDir()}
+			e := &Engine{Config: config.Loader{Locations: loc}, Repository: "github.com/o/r"}
+			head := strings.Repeat("a", 40)
+			pull := handlerPull(head)
+			user := value.Map{"login": "Alice", "type": "User", "id": 2}
+			reads, calls := 0, 0
+			r := Runtime{Engine: e, Locations: loc, Repository: e.Repository, PR: value.String(pull["html_url"]), Directory: t.TempDir(), API: decisionAPI(func(_ context.Context, method, path string, _ value.Map) (any, error) {
+				reads++
+				switch method + " " + path {
+				case "GET repos/o/r/pulls/1":
+					return value.Clone(pull), nil
+				case "GET repos/o/r/git/ref/heads/main":
+					return value.Map{"object": value.Map{"sha": strings.Repeat("b", 40)}}, nil
+				case "GET repos/o/r/pulls/1/requested_reviewers?per_page=100&page=1":
+					return value.Map{"users": []any{user}, "teams": []any{}}, nil
+				case "GET repos/o/r/pulls/1/reviews?per_page=100&page=1", "GET repos/o/r/teams?per_page=100&page=1":
+					return []any{}, nil
+				case "GET repos/o/r/collaborators?affiliation=all&per_page=100&page=1":
+					return []any{user}, nil
+				}
+				t.Fatal(method, path)
+				return nil, nil
+			})}
+			req := Request{ID: "approvers", Invocation: config.Invocation{Skill: approverSkill}, Inputs: value.Map{"head": head}}
+			if mode != "default" && mode != "assignment" {
+				req.Invocation.Behavior = value.Map{"default": value.Map{"override": "Only prior reviewers."}}
+			}
+			switch mode {
+			case "disabled":
+				req.Inputs["publisher_options"] = value.Map{"review_requests": value.Map{"reviewers": []any{}, "team_reviewers": []any{}}}
+			case "assignment":
+				req.Invocation.Instructions = "Only prior reviewers."
+			case "wrong-pr":
+				req.Inputs["pr"] = "https://github.com/o/r/pull/2"
+			case "bad-options":
+				req.Inputs["publisher_options"] = "ignored"
+			}
+			e.Worker = workerFunc(func(ctx context.Context, child Request) (Outcome, error) {
+				calls++
+				if child.Role != "reviewer" || !strings.Contains(child.Invocation.Instructions, "Only prior reviewers.") {
+					t.Fatal(child.Role, child.Invocation.Instructions)
+				}
+				report := value.Map{"complete": true, "evidence": []any{r.PR}, "findings": []any{}, "reviewers": []any{"alice"}, "team_reviewers": []any{}, "reasons": value.Map{"alice": "prior request"}}
+				switch mode {
+				case "empty", "missing":
+					report["reviewers"] = []any{}
+					report["reasons"] = value.Map{"none": "no prior review"}
+					if mode == "missing" {
+						delete(report, "reasons")
+					}
+				case "duplicate":
+					report["reviewers"] = []any{"alice", "alice"}
+				case "ineligible":
+					report["reviewers"] = []any{"bob"}
+					report["reasons"] = value.Map{"bob": "suggestion"}
+				case "drift":
+					user["id"] = 3
+				}
+				data, err := value.Canonical(report)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := tasks.ID()
+				native := value.Map{"taskId": id, "text": string(data), "cost": value.Map{"status": "completed"}}
+				if err := tasks.SaveNativeReceipt(ctx, loc, child.ID, native); err != nil {
+					t.Fatal(err)
+				}
+				ref, err := tasks.NativeReceiptReference(ctx, loc, child.ID, id, data, native)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mode == "receipt" {
+					report["reasons"] = value.Map{"alice": "changed"}
+				}
+				out := complete(child, report)
+				out.NativeEvidence = ref
+				return out, nil
+			})
+			r.Bind()
+			e.BeforeLeaf, e.AfterLeaf = nil, nil
+			out, err := e.Execute(t.Context(), req)
+			switch mode {
+			case "default", "disabled", "custom", "empty", "assignment":
+				if err != nil || !out.Complete || out.Report["selection_digest"] == nil {
+					t.Fatal(err, out.State, out.Error)
+				}
+				if mode == "disabled" && (reads != 0 || out.Report["source"] != "override") {
+					t.Fatal(reads, out.Report)
+				}
+				if mode == "default" || mode == "disabled" {
+					if calls != 0 {
+						t.Fatal(calls)
+					}
+				} else if calls != 1 || out.Report["selection_receipt"] == nil {
+					t.Fatal(calls)
+				}
+			default:
+				if err == nil || out.Complete {
+					t.Fatal("accepted", mode)
+				}
+				if mode == "wrong-pr" || mode == "bad-options" {
+					if reads != 0 || calls != 0 {
+						t.Fatal(reads, calls)
+					}
+				} else if calls != 1 {
+					t.Fatal(calls, err)
+				}
+			}
+		})
+	}
+}

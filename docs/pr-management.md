@@ -31,6 +31,14 @@ ten most recent commits per path for up to ten changed files. Custom prompt
 overrides and additions require native assessment. A blocked report cannot
 be used for publication.
 
+For managed selection, use `dk-workflows:dk-pr-approvers` with the canonical
+PR, `inputs.head` and optional `inputs.publisher_options`. The controller
+handles configured lists directly. Custom behavior or assignment instructions
+trigger a private, read-only review of eligible candidates. The controller
+checks the original native receipt and repeats discovery before returning the
+selection. Custom results include the reasons, sources and receipt for the
+caller. The standalone digest check below supports deterministic results only.
+
 Discovery never sends requests. To use a complete selection in an authorized
 standalone publisher request, include both returned arrays and
 `selection_digest` in the original `request-review` payload alongside

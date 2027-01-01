@@ -86,6 +86,7 @@ func (r *Runtime) Bind() {
 	r.Engine.Handlers[config.ValidationSkill] = r.runValidation
 	r.Engine.Handlers[config.RepoDecisions] = r.decisions
 	r.Engine.Handlers[prDecisionSkill] = r.prDecisions
+	r.Engine.Handlers[approverSkill] = r.selectApprovers
 	r.Engine.BeforeLeaf = r.beforeStageLeaf
 	r.Engine.AfterLeaf = r.afterStageLeaf
 }

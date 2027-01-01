@@ -11,6 +11,7 @@ import (
 )
 
 var controlled = map[string]bool{
+	approverSkill:                    true,
 	config.ValidationSkill:           true,
 	ciFlakesSkill:                    true,
 	"dk-workflows:dk-repo-onboard":   true,
