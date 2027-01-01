@@ -68,6 +68,10 @@ func matchesPR(ctx context.Context, entry value.Map, live github.Pull) bool {
 }
 
 func impactPlan(ctx context.Context, stages, policy value.Map, live github.Pull) (value.Map, error) {
+	return checkedImpact(ctx, stages, policy, live, false)
+}
+
+func checkedImpact(ctx context.Context, stages, policy value.Map, live github.Pull, reconcile bool) (value.Map, error) {
 	blocked := func(outcome, stage string) value.Map {
 		return value.Map{"outcome": outcome, "stage": stage, "release_reviewers": false}
 	}
@@ -168,7 +172,9 @@ func impactPlan(ctx context.Context, stages, policy value.Map, live github.Pull)
 		if !value.Equal(value.Obj(value.Obj(stages["verification"])["record"])["commits"], pins) {
 			return blocked("impact_required", "verification"), nil
 		}
-		reply["outcome"] = "publication_blocked"
+		if !reconcile {
+			reply["outcome"] = "publication_blocked"
+		}
 	} else {
 		reply["outcome"] = "aligned"
 	}

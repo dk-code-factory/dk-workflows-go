@@ -766,7 +766,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			return emit(out, result)
 		}
 		switch sub {
-		case "next-actions", "spending", "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "alternatives-decision", "alternatives-governing-body", "assessed-plan":
+		case "next-actions", "spending", "original", "check-original", "progress", "result", "status", "prose", "prepare", "resume", "saved-spec", "alternatives-history", "legacy-alternatives-plan", "alternatives-impact", "alternatives-gate", "alternatives-decision", "alternatives-governing-body", "assessed-plan":
 			store, err := taskStore(loc, *repo, *pr, *directory)
 			if err != nil {
 				return err
@@ -799,7 +799,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				result, err = store.Progress(*run, *after, *limit)
 			case "result":
 				result, err = store.Result(*taskKey, *section)
-			case "alternatives-impact":
+			case "alternatives-impact", "alternatives-gate":
 				options, errRead := read(*optionsPath)
 				if errRead != nil {
 					return errRead
@@ -807,6 +807,22 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 				u, errParse := url.Parse(value.String(store.Subject["pr"]))
 				if errParse != nil || u.Host == "" {
 					return errors.New("impact requires a PR")
+				}
+				if sub == "alternatives-gate" {
+					refs, e := read(*inputPath)
+					if e != nil {
+						return e
+					}
+					journal, e := publication.New(loc, *directory)
+					if e != nil {
+						return e
+					}
+					settings, e := loader.Effective("dk-workflows:dk-pr-review", value.String(store.Subject["repository"]), *upstream, options)
+					if e != nil {
+						return e
+					}
+					result, err = alternatives.IncomingGate(ctx, store, settings.Options, refs, *analysisOnly, journal, github.CLI{Host: u.Host, Directory: *directory})
+					break
 				}
 				result, err = alternatives.ImpactPlan(ctx, store, loader, *upstream, options, github.CLI{Host: u.Host, Directory: *directory})
 			case "assessed-plan", "legacy-alternatives-plan":
@@ -1126,7 +1142,7 @@ func command(ctx context.Context, args []string, out, diagnostics io.Writer, loc
 			}
 			return emit(out, finished)
 		default:
-			return errors.New("task subcommand: convert-descriptor|preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|alternatives-decision|alternatives-governing-body|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
+			return errors.New("task subcommand: convert-descriptor|preflight|prose|prepare|finish|resume|saved-spec|alternatives-history|legacy-alternatives-plan|alternatives-impact|alternatives-gate|alternatives-decision|alternatives-governing-body|assessed-plan|bind|capture|inspect|start|start-batch|native-binding|record|status|next-actions|spending|progress|result|check|original|check-original|continue|reconcile-hooks|invalidate|reassess")
 		}
 	case "preferences":
 		preferenceRepo := *repo

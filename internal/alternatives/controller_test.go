@@ -191,6 +191,22 @@ func managedStages(t *testing.T, manual bool, legacyOwner string, rejected bool)
 		if err := storage.Write(path, op); err != nil {
 			t.Fatal(err)
 		}
+		if legacyOwner == reviewOwner {
+			legacy, err := LegacyPlan(ctx, s, reviewOwner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refs := value.Merge(value.Obj(legacy["references"]), value.Map{"review_operation": path})
+			settings, err := (config.Loader{Locations: loc}).Effective(reviewOwner, "github.com/owner/repo", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			value.Obj(settings.Options["permissions"])["post_review"] = true
+			gate, err := IncomingGate(ctx, s, settings.Options, refs, false, j, j.ReviewAPI)
+			if err != nil || gate["outcome"] != "alternatives_rejected" || gate["ordinary_review_complete"] != false {
+				t.Fatal(gate, err)
+			}
+		}
 		item := ordinary(reviewOwner)
 		d := value.Obj(item["definition"])
 		value.Obj(d["options"])["alternatives_review_operation"] = path

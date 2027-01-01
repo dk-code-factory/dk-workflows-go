@@ -2431,21 +2431,25 @@
         "internal/alternatives.TestDecisionDraft",
         "internal/alternatives.TestGoverningBody",
         "internal/alternatives.TestEvaluateIssue",
-        "internal/alternatives.TestAlternativesPolicy"
+        "internal/alternatives.TestAlternativesPolicy",
+        "internal/alternatives.TestIncomingGate",
+        "internal/alternatives.TestImpactPlan",
+        "internal/alternatives.TestAssessedRejectionAdmission"
       ],
       "goImplementation": [
         "internal/alternatives/controller.go",
         "internal/workflow/develop.go",
         "internal/alternatives/decision.go",
         "internal/alternatives/governing_body.go",
-        "internal/alternatives/issue.go"
+        "internal/alternatives/issue.go",
+        "internal/alternatives/incoming.go"
       ],
-      "issue": 520,
+      "issue": 522,
       "kind": "entrypoint",
       "path": "scripts/alternatives.py",
-      "scope": "Standalone policy resolution, pre-PR issue evaluation at a resolved commit, assessed and legacy planning, verified rejections, decision drafts and governing body recovery. Legacy incoming gate still needs explicit reference checks.",
+      "scope": "Standalone policy and issue evaluation against a resolved Git target, fix and review plans, explicit whole-problem references with current policy, manual and impact checks, rejection reconciliation, decision drafts and recovery of governing PR text.",
       "source_sha256": "a71284d536739ac6bbe408fc3e5cfd53c1e3b0de29f2a919b7ebb0501b7a0a3e",
-      "status": "partial",
+      "status": "verified",
       "symbols": [
         "body_text",
         "main"

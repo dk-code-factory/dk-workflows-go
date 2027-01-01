@@ -630,3 +630,19 @@ and a distinct alternative. A manual selection must cite its nonempty
 `user_source` file in `evidence`. The result includes calculated scores,
 the choice or null and whether the coordinator can ask for a choice.
 This command evaluates the reports in memory and grants no edit authority.
+
+### Checking explicit incoming review references
+
+Use `task alternatives-gate --repository "$repo" --pr "$pr" --input refs.json`
+for a retained whole-problem review. Supply the plan's `references` object
+with the original stage keys. Include `impact` for an impact review or
+set `manual` to true to require the original direct request and current
+alignment. The gate checks the configured reviewer, scoring policy,
+selection settings, revision pins and original stage dependencies.
+Optional `--options` applies incoming review overrides.
+
+For a confirmed mismatch, `review_operation` names the verified rejection
+journal file. With `--analysis-only` or without permission to post reviews,
+a mismatch on the current head returns `publication_blocked`. After a new
+commit, the verified initial rejection can provide context for ordinary
+review. The gate does not post feedback or authorize an edit.
