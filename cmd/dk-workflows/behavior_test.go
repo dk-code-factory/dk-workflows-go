@@ -168,3 +168,16 @@ func TestConfigRequestCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigRequestList(t *testing.T) {
+	t.Parallel()
+	loc := storage.Locations{Home: t.TempDir()}
+	var out bytes.Buffer
+	if err := command(t.Context(), []string{"config", "request", "list", "--directory", t.TempDir(), "--state", "blocked", "--limit", "1"}, &out, io.Discard, loc); err != nil {
+		t.Fatal(err)
+	}
+	report, err := value.Object(out.Bytes())
+	if err != nil || !value.Equal(report["requests"], []any{}) || report["next_before"] != "" {
+		t.Fatal(report, err)
+	}
+}

@@ -23,7 +23,9 @@ func configRequestCommand(ctx context.Context, action string, args []string, out
 	f := flag.NewFlagSet("config "+action, flag.ContinueOnError)
 	f.SetOutput(log)
 	var id, input, ask, skill, reason string
-	if action != "start" {
+	var filter plugin.ConfigurationFilter
+	var section string
+	if action != "start" && action != "list" {
 		f.StringVar(&id, "request-id", "", "configuration workflow ID")
 	}
 	switch action {
@@ -34,9 +36,15 @@ func configRequestCommand(ctx context.Context, action string, args []string, out
 		f.StringVar(&input, "input", "", "original admission or sourced answer JSON")
 	case "cancel":
 		f.StringVar(&reason, "reason", "", "cancellation reason")
-	case "status", "resume":
+	case "list":
+		f.StringVar(&filter.Before, "before", "", "previous next_before cursor")
+		f.StringVar(&filter.State, "state", "", "workflow state")
+		f.IntVar(&filter.Limit, "limit", 20, "maximum listed requests (1..100)")
+	case "status":
+		f.StringVar(&section, "section", "status", "status, context, ask, admission or question")
+	case "resume":
 	default:
-		return errors.New("config request start, status, answer, resume, apply or cancel")
+		return errors.New("config request start, list, status, answer, resume, apply or cancel")
 	}
 	dir := f.String("directory", ".", "original checkout")
 	pr := f.String("pr", "", "original PR URL")
@@ -46,7 +54,7 @@ func configRequestCommand(ctx context.Context, action string, args []string, out
 	if err = f.Parse(args); err != nil {
 		return err
 	}
-	if f.NArg() != 0 || action != "start" && id == "" || !filepath.IsAbs(*runtime) || (*provider != "codex" && *provider != "claude") {
+	if f.NArg() != 0 || action != "start" && action != "list" && id == "" || !filepath.IsAbs(*runtime) || (*provider != "codex" && *provider != "claude") {
 		return errors.New("expected a workflow ID for existing requests, absolute runtime and provider codex or claude")
 	}
 	absolute, err := filepath.Abs(*dir)
@@ -65,6 +73,16 @@ func configRequestCommand(ctx context.Context, action string, args []string, out
 	var result value.Map
 	var answer policies.Answer
 	switch action {
+	case "list":
+		filter.PR = *pr
+		result, err = m.ListConfiguration(ctx, absolute, filter)
+	case "status":
+		switch section {
+		case "status", "context", "ask", "admission", "question":
+			result, err = m.ConfigurationControl(ctx, id, absolute, *pr, section, answer, "")
+		default:
+			return errors.New("invalid configuration request section")
+		}
 	case "start":
 		raw, _, e := storage.ReadRegular(ask, 1<<20)
 		if e != nil || !utf8.Valid(raw) || !value.Text(string(raw)) {

@@ -1209,6 +1209,10 @@ func (m *Manager) ListAdmissionContext(ctx context.Context, directory, admission
 // the last observed immutable creation-order boundary, never starts/resumes work,
 // and works for unkeyed requests after the original response/ID was lost.
 func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, before string) ([]value.Map, string, error) {
+	return m.listPage(ctx, directory, admissionKey, before, 20, nil)
+}
+
+func (m *Manager) listPage(ctx context.Context, directory, admissionKey, before string, limit int, filter *ConfigurationFilter) ([]value.Map, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if before != "" && !runID.MatchString(before) {
@@ -1257,6 +1261,9 @@ func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, 
 		}
 		var created time.Time
 		if errors.Is(err, os.ErrNotExist) {
+			if filter != nil {
+				continue
+			}
 			partial, scope, err := m.partialAdmission(ctx, id)
 			if err != nil {
 				return nil, "", err
@@ -1278,6 +1285,18 @@ func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, 
 			var skill string
 			if json.Unmarshal(route.Input.Skill, &skill) != nil || skill == "" {
 				return nil, "", fmt.Errorf("unreadable retained admission scope %s", id)
+			}
+			if filter != nil {
+				if skill != "dk-workflows:dk-config" {
+					continue
+				}
+				var r record
+				if decodeRecord(raw, &r) != nil || r.ID != id || !validState(r.State) {
+					return nil, "", errors.New("damaged configuration workflow")
+				}
+				if !filter.matches(r) {
+					continue
+				}
 			}
 			if admissionKey != "" {
 				if skill != config.DevelopSkill {
@@ -1311,12 +1330,21 @@ func (m *Manager) ListPageContext(ctx context.Context, directory, admissionKey, 
 		page = page[index+1:]
 	}
 	next := ""
-	if len(page) > 20 {
-		page = page[:20]
-		next = page[19].id
+	if len(page) > limit {
+		page = page[:limit]
+		next = page[limit-1].id
 	}
 	rows := make([]value.Map, 0, len(page))
 	for _, c := range page {
+		if filter != nil {
+			raw, err := os.ReadFile(filepath.Join(m.root, c.id, "run.json"))
+			var r record
+			if err != nil || decodeRecord(raw, &r) != nil || r.ID != c.id || r.Input.Directory != directory || !filter.matches(r) || !r.Created.Equal(c.created) {
+				return nil, "", errors.New("configuration workflow changed during listing")
+			}
+			rows = append(rows, value.Map{"id": r.ID, "state": r.State, "pr": r.Input.PR, "created": r.Created, "updated": r.Updated})
+			continue
+		}
 		row, err := m.readRun(ctx, c.id, runReadOptions{})
 		if err != nil {
 			return nil, "", err
