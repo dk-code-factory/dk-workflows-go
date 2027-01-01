@@ -654,3 +654,13 @@ Assessed selections include `can_prompt`. Whole-problem selections
 include the scoring profile. The controller recomputes this information
 for the invocation. It is absent from stored assignments, reuse responses
 and unresolved claims.
+
+For ordinary managed review after a nonmaterial update, put the incoming
+gate's stage keys, including `impact`, in
+`definition.options.alternatives_evidence`. Use the same full Git IDs for
+head, base and target as the impact record. The controller checks out no
+code. It requires the current head to be checked out and rechecks the live
+body before admitting the review. Even when comparison was skipped, the
+task captures the original applicability result and current impact.
+A previous rejection can instead be supplied as `review_operation` within
+`alternatives_evidence` without an impact key.

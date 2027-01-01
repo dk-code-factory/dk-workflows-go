@@ -25,7 +25,7 @@ func governingOwner(item value.Map) string {
 }
 
 func governingInput(name string) bool {
-	return name == "alternatives_review_operation" || name == "alternatives_applicability" || strings.HasPrefix(name, "alternatives_governing_") || strings.HasPrefix(name, "alternatives_fix_governing_")
+	return name == "alternatives_impact" || name == "alternatives_review_operation" || name == "alternatives_applicability" || strings.HasPrefix(name, "alternatives_governing_") || strings.HasPrefix(name, "alternatives_fix_governing_")
 }
 
 // governingPaths obtains the trusted plan independently of the worker's
@@ -50,9 +50,21 @@ func (s *Store) governingPaths(ctx context.Context, item value.Map) (value.Map, 
 	}
 	definition := value.Obj(item["definition"])
 	execution := value.Obj(definition["options"])
+	refs := value.Obj(execution["alternatives_evidence"])
+	if _, ok := execution["alternatives_evidence"]; ok && refs == nil {
+		return nil, errors.New("expected alternatives evidence object")
+	}
+	raw, provided := execution["alternatives_review_operation"]
+	if nested, ok := refs["review_operation"]; ok {
+		if provided && !value.Equal(nested, raw) {
+			return nil, errors.New("conflicting review operations")
+		}
+		raw, provided = nested, true
+	}
+	_, impact := refs["impact"]
 	if value.Obj(settings.Options["alternatives"])["enabled"] == false {
-		if _, provided := execution["alternatives_review_operation"]; provided {
-			return nil, errors.New("prior rejection requires enabled alternatives")
+		if provided || impact {
+			return nil, errors.New("prior rejection or impact requires enabled alternatives")
 		}
 		return paths, nil
 	}
@@ -61,7 +73,28 @@ func (s *Store) governingPaths(ctx context.Context, item value.Map) (value.Map, 
 		return nil, errors.New("PR task requires an alternatives controller")
 	}
 	var plan value.Map
-	if raw, provided := execution["alternatives_review_operation"]; provided {
+	if impact {
+		if owner != reviewOwner || !value.Text(refs["impact"]) || provided {
+			return nil, errors.New("expected incoming impact evidence without a rejection")
+		}
+		plan, err = controller.GoverningImpact(ctx, s, settings.Options, refs)
+		if err == nil && plan["release_reviewers"] == true {
+			git := value.Obj(definition["git"])
+			pins := value.Obj(plan["impact_commits"])
+			for _, name := range []string{"head", "base", "target"} {
+				if !value.Text(pins[name]) || pins[name] != git[name] {
+					return nil, fmt.Errorf("ordinary review %s differs from impact", name)
+				}
+			}
+			if err := checkReviewCheckout(ctx, git); err != nil {
+				return nil, err
+			}
+			if !value.Text(plan["impact_reference"]) {
+				return nil, errors.New("missing impact reference")
+			}
+			paths["alternatives_impact"] = plan["impact_reference"]
+		}
+	} else if provided {
 		path := value.String(raw)
 		if owner != reviewOwner || !filepath.IsAbs(path) {
 			return nil, errors.New("prior rejection requires incoming review and absolute operation path")
@@ -73,9 +106,8 @@ func (s *Store) governingPaths(ctx context.Context, item value.Map) (value.Map, 
 			if head == "" || git["head"] != head {
 				return nil, errors.New("review requires the current PR head after rejection")
 			}
-			current, e := Git(ctx, value.String(git["checkout"]), "rev-parse", "HEAD")
-			if e != nil || strings.TrimSpace(string(current)) != head {
-				return nil, errors.New("review checkout differs from current PR head after rejection")
+			if err := checkReviewCheckout(ctx, git); err != nil {
+				return nil, err
 			}
 			paths["alternatives_review_operation"] = path
 		}
@@ -93,12 +125,21 @@ func (s *Store) governingPaths(ctx context.Context, item value.Map) (value.Map, 
 	if owner == fixOwner {
 		prefix = "alternatives_fix_governing_"
 	} else if plan["outcome"] == "skipped" {
-		return value.Map{"alternatives_applicability": evidence[0]}, nil
+		paths["alternatives_applicability"] = evidence[0]
+		return paths, nil
 	}
 	for i, path := range evidence {
 		paths[fmt.Sprintf("%s%d", prefix, i)] = path
 	}
 	return paths, nil
+}
+
+func checkReviewCheckout(ctx context.Context, git value.Map) error {
+	current, err := Git(ctx, value.String(git["checkout"]), "rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(string(current)) != git["head"] {
+		return errors.New("review checkout differs from current PR head")
+	}
+	return nil
 }
 
 func (s *Store) bindGoverning(ctx context.Context, item, definition value.Map) error {
@@ -131,6 +172,14 @@ func (s *Store) checkGoverning(ctx context.Context, item value.Map, c Capture) e
 	}
 	if paths["alternatives_review_operation"] != nil && value.Obj(c.Provenance["commits"])["head"] != value.Obj(value.Obj(item["definition"])["git"])["head"] {
 		return errors.New("captured review head changed after rejection")
+	}
+	if paths["alternatives_impact"] != nil {
+		git := value.Obj(value.Obj(item["definition"])["git"])
+		for _, name := range []string{"head", "base", "target"} {
+			if value.Obj(c.Provenance["commits"])[name] != git[name] {
+				return errors.New("captured review revisions differ from impact")
+			}
+		}
 	}
 	actual := value.Map{}
 	for name, raw := range value.Obj(c.Components["inputs"]) {

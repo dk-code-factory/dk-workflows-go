@@ -29,6 +29,10 @@ func IncomingGate(ctx context.Context, store *tasks.Store, options, refs value.M
 	if err != nil {
 		return nil, err
 	}
+	if refs["impact"] != nil && plan["release_reviewers"] == true {
+		impact := value.Obj(value.Obj(value.Obj(snapshot["stages"])["impact"])["record"])
+		plan["impact_reference"], plan["impact_commits"] = impact["reference"], impact["commits"]
+	}
 	fresh, err := store.LegacyAlternativeStages(reviewOwner)
 	if err != nil || !value.Equal(snapshot, fresh) {
 		return nil, errors.New("review evidence changed during gate evaluation")
